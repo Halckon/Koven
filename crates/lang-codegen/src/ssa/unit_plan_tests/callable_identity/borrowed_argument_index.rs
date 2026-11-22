@@ -26,6 +26,7 @@ fn borrowed_arguments_remain_local_to_each_caller_at_scale() {
         assert_eq!(fixture.counts(&plan, &["accept"]), [1]);
         assert_eq!(plan, fixture.reversed_plan());
         let callables = plan.callable_plan();
+        let accept = fixture.target("accept");
         let mut all = std::collections::BTreeSet::new();
         for i in 0..count {
             let target = fixture.target(&format!("client{i}"));
@@ -34,6 +35,13 @@ fn borrowed_arguments_remain_local_to_each_caller_at_scale() {
                 .find(|instance| instance.key().target() == target)
                 .unwrap();
             let owner = instance.source_token();
+            let mut routes = callables.routes_for(owner);
+            assert_eq!(routes.len(), 2, "both calls stay in this caller bucket");
+            assert!(routes.all(|route| {
+                route
+                    .dispatch_key()
+                    .is_some_and(|key| key.target() == accept)
+            }));
             let bucket = callables.borrowed_arguments(owner);
             assert_eq!(bucket.len(), 2, "do not walk other caller buckets");
             let mut expressions = Vec::new();
@@ -65,6 +73,10 @@ fn borrowed_arguments_remain_local_to_each_caller_at_scale() {
                 .find(|instance| instance.key().target() == target)
                 .unwrap()
                 .source_token();
+            assert_eq!(
+                callables.routes_for(source).len(),
+                if name == "entry" { count } else { 0 }
+            );
             assert_eq!(callables.borrowed_arguments(source).len(), 0);
         }
         assert_eq!(all.len(), 2 * count);

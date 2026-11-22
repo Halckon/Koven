@@ -52,9 +52,9 @@ impl UnitPlannedCallableReturn {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnitCallablePlan {
     arena: CallableArena<UnitFunctionInstanceKey, UnitExpressionId>,
-    routes: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
+    routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
-    runtime_callbacks: BTreeMap<(SourceToken, UnitExpressionId), CallableToken>,
+    runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
     /// expression. The callee receives a view, so the callable never specializes the callee.
     borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -175,7 +175,9 @@ impl<'a> CallablePlanner<'a> {
             {
                 self.plan
                     .runtime_callbacks
-                    .insert((caller, descriptor.expression()), token);
+                    .entry(caller)
+                    .or_default()
+                    .insert(descriptor.expression(), token);
             }
         }
         for descriptor in self.typed.map_with_values() {
@@ -205,7 +207,11 @@ impl<'a> CallablePlanner<'a> {
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
             if let Some(token) = self.origin(caller, substitutions, action, pending, action_span)? {
-                self.plan.runtime_callbacks.insert((caller, call), token);
+                self.plan
+                    .runtime_callbacks
+                    .entry(caller)
+                    .or_default()
+                    .insert(call, token);
             }
         }
         Ok(())
@@ -218,23 +224,15 @@ impl<'a> CallablePlanner<'a> {
     ) -> BTreeSet<UnitExpressionId> {
         let tokens = self
             .plan
-            .routes
-            .iter()
-            .filter(|((caller, _), _)| *caller == source)
-            .flat_map(|(_, route)| {
+            .routes_for(source)
+            .flat_map(|route| {
                 route
                     .key
                     .callable_arguments()
                     .iter()
                     .map(|(_, token)| *token)
             })
-            .chain(
-                self.plan
-                    .runtime_callbacks
-                    .iter()
-                    .filter(|((caller, _), _)| *caller == source)
-                    .map(|(_, token)| *token),
-            )
+            .chain(self.plan.runtime_callbacks_for(source))
             .chain(self.plan.borrowed_arguments(source))
             .chain(
                 self.plan

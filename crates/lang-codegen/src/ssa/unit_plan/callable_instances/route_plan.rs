@@ -22,31 +22,32 @@ impl UnitCallablePlan {
         dispatches: bool,
         span: Span,
     ) -> Result<(), LoweringError> {
-        use std::collections::btree_map::Entry;
-
-        match self.routes.entry((caller, expression)) {
-            Entry::Occupied(slot) => {
-                let previous = slot.get();
-                if previous.key() != resolved.key()
-                    || previous.delegation() != resolved.delegation()
-                    || previous.dispatches != dispatches
-                {
-                    return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
-                }
+        if let Some(previous) = self.call_site(caller, expression) {
+            if previous.key() != resolved.key()
+                || previous.delegation() != resolved.delegation()
+                || previous.dispatches != dispatches
+            {
+                return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
             }
-            Entry::Vacant(slot) => {
-                if dispatches {
-                    self.arena
-                        .intern_source(resolved.key().clone())
-                        .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-                }
-                slot.insert(PlannedUnitCallSite {
-                    key: resolved.key.clone(),
-                    delegation: resolved.delegation.clone(),
-                    dispatches,
-                });
-            }
+            return Ok(());
         }
+
+        // Do not create a caller bucket or publish an entry before the dispatch
+        // source is actually registered.
+        if dispatches {
+            self.arena
+                .intern_source(resolved.key().clone())
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        }
+        self.routes.entry(caller).or_default().insert(
+            expression,
+            PlannedUnitCallSite {
+                key: resolved.key.clone(),
+                delegation: resolved.delegation.clone(),
+                dispatches,
+            },
+        );
+
         Ok(())
     }
 
@@ -66,7 +67,7 @@ impl UnitCallablePlan {
         caller: SourceToken,
         expression: UnitExpressionId,
     ) -> Option<&PlannedUnitCallSite> {
-        self.routes.get(&(caller, expression))
+        self.routes.get(&caller)?.get(&expression)
     }
 
     pub(in crate::ssa) fn runtime_callback(
@@ -74,7 +75,31 @@ impl UnitCallablePlan {
         source: SourceToken,
         constructor: UnitExpressionId,
     ) -> Option<CallableToken> {
-        self.runtime_callbacks.get(&(source, constructor)).copied()
+        self.runtime_callbacks
+            .get(&source)?
+            .get(&constructor)
+            .copied()
+    }
+
+    pub(in crate::ssa) fn routes_for(
+        &self,
+        source: SourceToken,
+    ) -> impl ExactSizeIterator<Item = &PlannedUnitCallSite> {
+        self.routes
+            .get(&source)
+            .map(BTreeMap::values)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn runtime_callbacks_for(
+        &self,
+        source: SourceToken,
+    ) -> impl ExactSizeIterator<Item = CallableToken> + '_ {
+        self.runtime_callbacks
+            .get(&source)
+            .map(BTreeMap::values)
+            .unwrap_or_default()
+            .copied()
     }
 
     #[cfg(test)]
