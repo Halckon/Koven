@@ -1,70 +1,85 @@
 use super::*;
 
+fn assert_unit_replacement(text: &str, expected: &[&str]) {
+    with_iteration_unit_evidence(text, |_, _, _, owned| {
+        let codes = owned
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{text}: {:?}", owned.diagnostics());
+        assert_eq!(
+            owned.clone().validate().is_ok(),
+            expected.is_empty(),
+            "{:?}",
+            owned.deferred()
+        );
+    });
+}
+
 #[test]
 fn closure_reassignment_preserves_new_capture_and_releases_old_capture() {
     for tail in [
         "val releasedOld = consume(xs)\nval used = f()\nval releasedNew = consume(ys)",
         "val used = f()\nval releasedOld = consume(xs)\nval releasedNew = consume(ys)",
     ] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>) {{ var f: () -> Unit = {{ read(xs) }}\nf = ({{ read(ys) }})\n{tail} }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{tail}: {:?}",
-            owned.diagnostics()
+        assert_unit_replacement(
+            &format!(
+                "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>) {{ var f: () -> Unit = {{ read(xs) }}\nf = ({{ read(ys) }})\n{tail} }}"
+            ),
+            &[],
         );
     }
     for rhs in [
         "({ read(xs) })",
         "if (flag) ({ read(xs) }) else ({ read(ys) })",
     ] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun run(xs: List<Int>, ys: List<Int>, flag: Boolean): () -> Unit {{ var f: () -> Unit = {{}}\nf = {rhs}\nreturn f }}"
-        ));
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
-            "assigned closure cannot hide its borrowed origin: {:?}",
-            owned.diagnostics()
+        assert_unit_replacement(
+            &format!(
+                "fun read(xs: List<Int>) {{}}\nfun run(xs: List<Int>, ys: List<Int>, flag: Boolean): () -> Unit {{ var f: () -> Unit = {{}}\nf = {rhs}\nreturn f }}"
+            ),
+            &["L0137"],
         );
     }
 }
 
 #[test]
 fn assigned_closure_retains_its_source_until_the_new_value_is_dropped() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) { var f: () -> Unit = {}\nf = ({ read(xs) })\nval used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let source = owned
-        .captures()
-        .iter()
-        .find_map(|capture| match capture.source() {
-            ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-            _ => None,
-        })
-        .unwrap();
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-        .unwrap();
-    let drops = owned
-        .drops()
-        .iter()
-        .filter(|fact| fact.target() == DropTarget::Named(source))
-        .collect::<Vec<_>>();
-    assert_eq!(drops.len(), 1, "{drops:?}");
-    assert_eq!(
-        drops[0].point(),
-        DropPoint::CallReturn(call),
-        "assignment must transfer captures to the new binding"
-    );
+    use lang_frontend::{
+        ownership_checking::{UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget},
+        type_checking::UnitExpressionId,
+    };
+    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) { var f: () -> Unit = {}\nf = ({ read(xs) })\nval used = f() }";
+    with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.clone().validate().is_ok(), "{:?}", owned.deferred());
+        let [capture] = owned.captures() else {
+            panic!("one actual capture after replacement");
+        };
+        let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+            panic!("expected the original parameter root");
+        };
+        assert_eq!(source.source_unit(), unit);
+        assert_eq!(sources.slice(capture.reference_span()), Ok("xs"));
+        let call = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                (sources.slice(node.span()) == Ok("f()")).then_some(UnitExpressionId::new(unit, id))
+            })
+            .unwrap();
+        assert_eq!(owned.call_may_dispatch(call), Some(true));
+        let drops = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.target() == UnitDropTarget::Named(source))
+            .collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("replacement must retain the source until a single actual release: {drops:?}");
+        };
+        assert_eq!(drop.point(), UnitDropPoint::CallReturn(call));
+    });
 }
 
 #[test]
@@ -74,40 +89,28 @@ fn closure_reassignment_tracks_aliases_unused_values_and_field_escape() {
         "f = if (flag) g else g\nval used = f()",
         "f = g",
     ] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ var f: () -> Unit = {{}}\nval g: () -> Unit = {{ read(xs) }}\n{update}\nval released = consume(xs) }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{update}: {:?}",
-            owned.diagnostics()
+        assert_unit_replacement(
+            &format!(
+                "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ var f: () -> Unit = {{}}\nval g: () -> Unit = {{ read(xs) }}\n{update}\nval released = consume(xs) }}"
+            ),
+            &[],
         );
     }
-    let (_, _, owned) = checked(
-        "class Sink(var callback: () -> Unit) {}\nfun read(xs: List<Int>) {}\nfun store(sink: Sink, xs: List<Int>, flag: Boolean) { sink.callback = if (flag) ({ read(xs) }) else ({ read(xs) }) }",
-    );
-    assert!(
-        owned
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
-        "conditional field RHS must not hide borrowed captures: {:?}",
-        owned.diagnostics()
+    // The old source borrows the receiver; its immutable field place is rejected before
+    // the RHS may escape. An explicitly writable receiver exercises the escape check itself.
+    let field = "class Sink(var callback: () -> Unit) {}\nfun read(xs: List<Int>) {}\nfun store(sink: Sink, xs: List<Int>, flag: Boolean) { sink.callback = if (flag) ({ read(xs) }) else ({ read(xs) }) }";
+    assert_unit_replacement(field, &["L0134"]);
+    assert_unit_replacement(
+        &field.replace("store(sink:", "store(inout sink:"),
+        &["L0137"],
     );
 }
 
 #[test]
 fn closure_reassignment_keeps_old_capture_until_the_entire_rhs_finishes() {
-    let (_, _, owned) = checked(
+    assert_unit_replacement(
         "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { val old = f()\nval invalid = consume(xs)\nval replacement: () -> Unit = { read(ys) }\nreplacement } else ({ read(ys) })\nval used = f() }",
-    );
-    assert!(
-        owned
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0135"),
-        "RHS has not delivered a replacement, so the old environment still borrows xs: {:?}",
-        owned.diagnostics()
+        &["L0135"],
     );
 }
 
