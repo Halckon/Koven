@@ -1,4 +1,4 @@
-//! Narrow same-owner two-call route; independent of optional observer and single-call receipts.
+//! Narrow same-owner receiver sequence route; independent of optional observer and single-call receipts.
 use super::{Checker, RefineBody};
 use lang_frontend::{
     ownership_checking::{UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget},
@@ -10,7 +10,7 @@ use lang_frontend::{
 };
 
 impl Checker<'_, '_> {
-    pub(super) fn two_owned_receiver_route(&self) -> Option<()> {
+    pub(super) fn owned_receiver_sequence_route(&self) -> Option<()> {
         let inputs = self.inputs;
         if inputs.receiver.is_some()
             || inputs.static_self.is_some()
@@ -57,15 +57,15 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [first, second] = elements.as_slice() else {
+        if !(2..=3).contains(&elements.len()) {
             return None;
-        };
+        }
         let caller = inputs.source_plan.source(inputs.source_token)?;
         let receivers = inputs.single_receiver_facts?;
-        let paired_facts = inputs.two_receiver_facts?;
+        let sequence_facts = inputs.owned_receiver_sequence_facts?;
         let mut previous = None;
-        let mut checks = [None; 2];
-        for (index, statement) in [first, second].into_iter().enumerate() {
+        let mut checks = [None; 3];
+        for (slot, statement) in checks.iter_mut().zip(elements) {
             let Statement::Expression { expression } =
                 ast.statements().get(*statement).ok()?.payload()
             else {
@@ -144,11 +144,11 @@ impl Checker<'_, '_> {
                 return None;
             }
 
-            checks[index] = Some((id, fact));
+            *slot = Some((id, fact));
             previous = Some((id, node.span().end()));
         }
-        paired_facts
-            .validates(inputs.owned, *symbol, checks[0]?, checks[1]?)
+        sequence_facts
+            .validates(inputs.owned, *symbol, &checks[..elements.len()])
             .then_some(())
     }
 }

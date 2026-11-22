@@ -381,7 +381,7 @@ mod receiver_route {
             "class Node { fun touch(): Unit {} }\nfun run(node: Node): Unit { node.touch() }",
             "class Node { fun touch(): Int = 1 }\nfun run(node: Node): Unit { (node).touch() }",
             "class Node { fun touch(): Int = 1 }\nfun run(node: Node, unused: Int): Unit { node.touch() }",
-            "class Node { fun touch(): Int = 1 }\nfun run(own node: Node): Unit { node.touch(); node.touch(); node.touch() }",
+            "class Node { fun touch(): Int = 1 }\nfun run(own node: Node): Unit { node.touch(); node.touch(); node.touch(); node.touch() }",
             "class Node { fun touch(): Int = 1 }\nfun run(own node: Node): Unit { node.touch(); (node).touch() }",
             "class Node { fun touch(): Int = 1; fun other(): Boolean = true }\nfun run(own node: Node): Unit { node.touch(); node.other() }",
             "class Node { fun touch(): Int = 1 }\nfun run(node: Node): Unit { node.touch(); node.touch() }",

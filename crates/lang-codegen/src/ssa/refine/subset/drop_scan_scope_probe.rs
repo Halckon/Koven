@@ -135,7 +135,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             names: &names,
             typed: typed_unit,
             owned: owned.ownership(),
-            two_receiver_facts: None,
+            owned_receiver_sequence_facts: None,
             single_receiver_receipts: None,
             single_receiver_facts: None,
             subset_drop_index: Some(&index),

@@ -11,11 +11,24 @@ fn paired_receiver_facts_stay_source_qualified_in_a_multi_source_unit() {
 class Node { fun touch(): Int = 1 }
 fun run(own node: Node): Unit { node.touch(); node.touch() }
 fun launch(): Unit { run(Node()) }";
+    check_receiver_sequence::<2>(BODY);
+}
+
+#[test]
+fn three_shared_receiver_calls_keep_three_loans_and_one_terminal_drop() {
+    const BODY: &str = "
+class Node { fun touch(): Int = 1; fun other(): Int = 2 }
+fun run(own node: Node): Unit { node.touch(); node.other(); node.touch() }
+fun launch(): Unit { run(Node()) }";
+    check_receiver_sequence::<3>(BODY);
+}
+
+fn check_receiver_sequence<const N: usize>(body: &str) {
     let mut sources = SourceMap::new();
     let (left, left_file) =
-        unit_lower_test_support::parsed(&mut sources, "p/run.ko", &format!("package p{BODY}"));
+        unit_lower_test_support::parsed(&mut sources, "p/run.ko", &format!("package p{body}"));
     let (right, right_file) =
-        unit_lower_test_support::parsed(&mut sources, "q/run.ko", &format!("package q{BODY}"));
+        unit_lower_test_support::parsed(&mut sources, "q/run.ko", &format!("package q{body}"));
     let (entry_source, entry_file) = unit_lower_test_support::parsed(
         &mut sources,
         "r/entry.ko",
@@ -33,8 +46,8 @@ fun launch(): Unit { run(Node()) }";
             unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
         let entry = unit_lower_test_support::declaration(&names, "r", "entry");
         let facts = owned.ownership();
-        let left_calls = receiver_calls(facts, left);
-        let right_calls = receiver_calls(facts, right);
+        let left_calls = receiver_calls::<N>(facts, left);
+        let right_calls = receiver_calls::<N>(facts, right);
         for (a, b) in left_calls.into_iter().zip(right_calls) {
             assert_eq!(
                 a.expression(),
@@ -63,7 +76,7 @@ fun launch(): Unit { run(Node()) }";
             assert!(callers.next().is_none());
             assert!(routes.contains(&caller.name), "actual route: {routes:?}");
             assert!(receipts.iter().all(|receipt| receipt.caller != caller.id()));
-            assert_lifecycle(facts, calls, caller, module);
+            assert_lifecycle(&sources, facts, calls, caller, module);
         }
         verify_program(&program).unwrap();
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
@@ -87,24 +100,28 @@ fun launch(): Unit { run(Node()) }";
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"");
 }
 
-fn receiver_calls(owned: &CompilationUnitOwnership, source: SourceId) -> [UnitExpressionId; 2] {
+fn receiver_calls<const N: usize>(
+    owned: &CompilationUnitOwnership,
+    source: SourceId,
+) -> [UnitExpressionId; N] {
     let mut facts = owned
         .receiver_facts()
         .iter()
         .filter(|fact| fact.begin_span().source_id() == source)
         .collect::<Vec<_>>();
     facts.sort_by_key(|fact| fact.begin_span().start());
-    let [first, second] = facts.as_slice() else {
-        panic!("two actual receiver facts in source {source:?}");
-    };
+    let facts: [&_; N] = facts
+        .try_into()
+        .unwrap_or_else(|facts| panic!("expected {N} receiver facts in {source:?}, got {facts:?}"));
+    let first = facts[0];
     let UnitReceiverOwnershipTarget::Place(place) = first.target() else {
-        panic!("paired receiver must be a place");
+        panic!("receiver sequence must use a place");
     };
     assert!(place.is_root());
-    assert_eq!(first.target(), second.target());
     assert_eq!(place.root().source_unit(), first.call().source_unit());
-    assert_eq!(first.call().source_unit(), second.call().source_unit());
-    for fact in [*first, *second] {
+    for fact in facts {
+        assert_eq!(first.target(), fact.target());
+        assert_eq!(first.call().source_unit(), fact.call().source_unit());
         assert_eq!(owned.receiver_fact(fact.call()), Some(fact));
         assert_eq!(
             owned
@@ -124,13 +141,14 @@ fn receiver_calls(owned: &CompilationUnitOwnership, source: SourceId) -> [UnitEx
     let [drop] = drops.as_slice() else {
         panic!("one original, source-qualified owner drop");
     };
-    assert_eq!(drop.point(), UnitDropPoint::CallReturn(second.call()));
-    [first.call(), second.call()]
+    assert_eq!(drop.point(), UnitDropPoint::CallReturn(facts[N - 1].call()));
+    facts.map(|fact| fact.call())
 }
 
-fn assert_lifecycle(
+fn assert_lifecycle<const N: usize>(
+    sources: &SourceMap,
     owned: &CompilationUnitOwnership,
-    calls: [UnitExpressionId; 2],
+    calls: [UnitExpressionId; N],
     caller: &Function,
     module: &Module,
 ) {
@@ -182,9 +200,20 @@ fn assert_lifecycle(
                     .receiver_fact(calls[next])
                     .expect("this caller's real fact");
                 assert_eq!(instruction.origin.span(), fact.end_span());
-                assert_eq!(
-                    module.function(callee).unwrap().origin.span().source_id(),
-                    fact.end_span().source_id()
+                let dispatched = module.function(callee).unwrap().origin.span();
+                assert_eq!(dispatched.source_id(), fact.end_span().source_id());
+                let member = sources
+                    .slice(fact.end_span())
+                    .unwrap()
+                    .strip_prefix("node.")
+                    .unwrap()
+                    .strip_suffix("()")
+                    .unwrap();
+                assert!(
+                    sources
+                        .slice(dispatched)
+                        .unwrap()
+                        .starts_with(&format!("fun {member}("))
                 );
                 next += 1;
             }
@@ -201,5 +230,5 @@ fn assert_lifecycle(
             _ => {}
         }
     }
-    assert_eq!((loans.len(), next, closed, drops), (2, 2, 2, 1));
+    assert_eq!((loans.len(), next, closed, drops), (N, N, N, 1));
 }
