@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
 impl BodyChecker<'_> {
     /// 若类型是 `Map<K, V>` 或 `MutableMap<K, V>`，返回 `(constructor, key_type, value_type)`。
@@ -273,7 +273,7 @@ impl BodyChecker<'_> {
                     source,
                     expression,
                     receiver,
-                    receiver_result.falls_through,
+                    receiver_result,
                     key_type,
                     value_type,
                     arguments,
@@ -493,7 +493,7 @@ impl BodyChecker<'_> {
         source: SourceUnitId,
         expression: ExpressionId,
         receiver: ExpressionId,
-        receiver_falls_through: bool,
+        receiver_result: ExpressionCheck,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -510,16 +510,29 @@ impl BodyChecker<'_> {
             self.check_construction_operands(source, arguments, return_type)?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: receiver_falls_through,
+                falls_through: receiver_result.falls_through,
             });
         }
 
+        let mut flow = CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
         let key_arg = &arguments[0];
         let val_arg = &arguments[1];
-        let key_result =
-            self.check_expression(source, key_arg.value, Some(key_type), None, return_type)?;
-        let val_result =
-            self.check_expression(source, val_arg.value, Some(value_type), None, return_type)?;
+        let key_result = flow.check(
+            self,
+            source,
+            key_arg.value,
+            Some(key_type),
+            None,
+            return_type,
+        )?;
+        let val_result = flow.check(
+            self,
+            source,
+            val_arg.value,
+            Some(value_type),
+            None,
+            return_type,
+        )?;
 
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
@@ -555,8 +568,8 @@ impl BodyChecker<'_> {
             )?;
         }
 
-        let falls_through =
-            receiver_falls_through && key_result.falls_through && val_result.falls_through;
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
+        let falls_through = flow.falls_through();
         if self.is_error(key_result.ty) || self.is_error(val_result.ty) {
             return Ok(ExpressionCheck {
                 ty: self.error_type(),

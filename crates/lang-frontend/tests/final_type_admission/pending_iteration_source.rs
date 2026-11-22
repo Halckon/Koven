@@ -275,6 +275,9 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 | "map index preserves receiver exit"
                 | "list index write skips rhs after index exit"
                 | "map index write skips rhs after key exit"
+                | "mutable list insertAt skips its value after index exit"
+                | "mutable map put skips its value after key exit"
+                | "special method skips argument after receiver exit"
         );
         let mut sources = SourceMap::new();
         let text = format!(

@@ -17,7 +17,10 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck, assignment::AssignmentExpression};
+use super::{
+    BodyChecker, ExpressionCheck, assignment::AssignmentExpression,
+    call_operand_flow::CallOperandFlow,
+};
 
 impl BodyChecker<'_> {
     pub(super) fn check_container_assignment(
@@ -406,8 +409,18 @@ impl BodyChecker<'_> {
                 }));
             }
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let element_arg = &arguments[0];
-        let element_result = self.check_expression(
+        let element_result = flow.check(
+            self,
             source,
             element_arg.value,
             Some(element_type),
@@ -440,6 +453,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
@@ -475,7 +489,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: unit_type,
-            falls_through: falls_through && element_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 
@@ -882,9 +896,24 @@ impl BodyChecker<'_> {
                 }));
             }
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let index_arg = &arguments[0];
-        let index_result =
-            self.check_expression(source, index_arg.value, Some(int_type), None, return_type)?;
+        let index_result = flow.check(
+            self,
+            source,
+            index_arg.value,
+            Some(int_type),
+            None,
+            return_type,
+        )?;
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -909,7 +938,8 @@ impl BodyChecker<'_> {
             )?;
         }
         let element_arg = &arguments[1];
-        let element_result = self.check_expression(
+        let element_result = flow.check(
+            self,
             source,
             element_arg.value,
             Some(element_type),
@@ -942,6 +972,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
@@ -978,9 +1009,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: unit_type,
-            falls_through: falls_through
-                && index_result.falls_through
-                && element_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 }
