@@ -4,8 +4,8 @@ use lang_frontend::{
         SourceUnitInput, SourceUnitKey, index_compilation_unit, resolve_compilation_unit_names,
     },
     ownership_checking::{
-        ConstEnabledOwnedUnit, ConstantMaterializationKind, UnitDropTarget, UnitLoanTarget,
-        check_compilation_unit_constant_ownership,
+        CompilationUnitConstantOwnership, ConstEnabledOwnedUnit, ConstantMaterializationKind,
+        UnitDropTarget, UnitLoanTarget, check_compilation_unit_constant_ownership,
     },
     parser::{BinaryOperator, Expression, Item, NameMarker, StringPart},
     source::SourceMap,
@@ -19,6 +19,29 @@ pub(super) fn checked(
     text: &str,
     rooted: bool,
 ) -> (SourceMap, ConstEnabledTypedUnit, ConstEnabledOwnedUnit) {
+    let (sources, typed, owned) = analyze(text, rooted);
+    assert!(
+        owned.ownership().diagnostics().is_empty(),
+        "{:?}",
+        owned.ownership().diagnostics()
+    );
+    assert!(
+        owned.ownership().deferred().is_empty(),
+        "{:?}",
+        owned.ownership().deferred()
+    );
+    let owned = owned.validate().unwrap();
+    (sources, typed, owned)
+}
+
+pub(super) fn analyze(
+    text: &str,
+    rooted: bool,
+) -> (
+    SourceMap,
+    ConstEnabledTypedUnit,
+    CompilationUnitConstantOwnership,
+) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("constants.ko", text).unwrap();
     let parsed = super::parser_test_assertions::parse_file_twice(
@@ -61,18 +84,7 @@ pub(super) fn checked(
     let owned =
         check_compilation_unit_constant_ownership(&sources, &inputs, &names, &types, &typed)
             .unwrap();
-    assert!(
-        owned.ownership().diagnostics().is_empty(),
-        "{:?}",
-        owned.ownership().diagnostics()
-    );
-    assert!(
-        owned.ownership().deferred().is_empty(),
-        "{:?}",
-        owned.ownership().deferred()
-    );
     assert!(owned.is_compatible_with(&typed));
-    let owned = owned.validate().unwrap();
     (sources, typed, owned)
 }
 
