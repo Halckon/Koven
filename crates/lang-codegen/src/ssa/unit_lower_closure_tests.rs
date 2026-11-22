@@ -21,6 +21,9 @@ pub(in crate::ssa) mod direct_prefix;
 #[allow(unused_imports)]
 pub(in crate::ssa) use direct_prefix::shared_capture;
 
+#[path = "unit_lower_closure_tests/expected_move_call.rs"]
+mod expected_move_call;
+
 #[test]
 fn lowers_no_capture_lambdas_as_deterministic_function_pointers() {
     let mut sources = SourceMap::new();
