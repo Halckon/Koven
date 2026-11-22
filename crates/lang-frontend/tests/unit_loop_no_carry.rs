@@ -1,15 +1,11 @@
 //! Core no-carry loop borrowing, independent of research observation features.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
-    ownership_checking::{
-        DropPoint, UnitDropPoint, check_compilation_unit_ownership, check_ownership,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
+    ownership_checking::{UnitDropPoint, check_compilation_unit_ownership},
     parser::{Expression, Statement, parse_file},
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 fn observing<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     #[cfg(feature = "loan-observation-test-support")]
@@ -55,46 +51,6 @@ fn ordinary_loop_local_borrow_ends_at_last_consumer_without_carry() {
             .unwrap()
             .0;
         let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &environment).unwrap();
-        assert!(names.diagnostics().is_empty());
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        for enabled in [false, true] {
-            let checked = observing(enabled, || {
-                check_ownership(&sources, &parsed, &names, &typed).unwrap()
-            });
-            assert!(
-                checked.diagnostics().is_empty(),
-                "single/{count}/{enabled}: {:?}",
-                checked.diagnostics()
-            );
-            let baseline = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-            assert_eq!(checked.diagnostics(), baseline.diagnostics());
-            assert_eq!(checked.borrow_results(), baseline.borrow_results());
-            assert_eq!(checked.loans(), baseline.loans());
-            assert_eq!(checked.loan_ends(), baseline.loan_ends());
-            let [binding] = checked.borrow_results().bindings() else {
-                panic!("one real local binding")
-            };
-            let [end] = checked.borrow_results().ends() else {
-                panic!("one exact last-use End")
-            };
-            assert_eq!(end.binding(), binding.binding());
-            assert_eq!(end.point(), DropPoint::AfterStatement(last));
-            let loan = binding.source_loan().expect("actual call handoff");
-            assert_eq!(loan.call(), binding.initializer());
-            let Expression::Call { arguments, .. } = parsed
-                .ast()
-                .expressions()
-                .get(loan.call())
-                .unwrap()
-                .payload()
-            else {
-                panic!()
-            };
-            assert_eq!(arguments.len(), 1);
-            assert_eq!(loan.argument(), arguments[0].value);
-        }
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "no-carry.ko", source, &parsed)
