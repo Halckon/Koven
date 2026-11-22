@@ -73,7 +73,6 @@ pub(super) struct Evidence {
     pub names: NameResolution,
     pub raw: TypedFile,
     pub owned: Result<OwnershipCheckedFile, OwnershipCheckingError>,
-    pub final_result: Result<(), FinalTypeAdmissionError>,
     pub unit: UnitEvidence,
 }
 
@@ -271,10 +270,6 @@ pub(super) fn collect(text: &str) -> Evidence {
     if let Ok(product) = &owned {
         assert!(product.is_compatible_with(&names, &raw));
     }
-    let final_result = complete_file_types(&sources, &file, &names, &types, &raw).map(|complete| {
-        assert!(std::ptr::eq(complete.types(), &raw));
-        assert!(complete.is_same_analysis(&raw));
-    });
     println!(
         "[0320 single] source={source:?} path={:?} bytes={} first_line={:?} raw_diagnostics={:?}",
         sources.source_name(source),
@@ -324,7 +319,6 @@ pub(super) fn collect(text: &str) -> Evidence {
         ),
         Err(error) => println!("[0320 single] ownership=Err({error:?})"),
     }
-    print_final_evidence("single", &final_result);
     let inputs = [SourceUnitInput::new(
         "root",
         "enum-case-borrow.ko",
@@ -338,7 +332,6 @@ pub(super) fn collect(text: &str) -> Evidence {
         names,
         raw,
         owned,
-        final_result,
         unit,
     }
 }

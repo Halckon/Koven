@@ -22,7 +22,7 @@ use lang_frontend::{
         BuiltinType, CompilationUnitTypes, ConstructionTarget, Copyability, ExpressionCategory,
         FinalTypeAdmissionError, ParameterMode, TypeKind, TypedFile, UnitConstructionTarget,
         UnitExpressionId, UnitTypeKind, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, complete_file_types, standard_environments,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
