@@ -474,7 +474,7 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         mut candidate: CallCandidate,
         mapping: &[usize],
-        prechecked_argument_types: Option<&[Option<UnitTypeId>]>,
+        prechecked: Option<&generic::PrecheckedArguments>,
         candidate_types: Option<super::type_graph::CandidateTypes>,
         argument_start: ArgumentCheckStart,
         pending_instance: bool,
@@ -556,8 +556,8 @@ impl BodyChecker<'_> {
                     PartialLambdaContext::WrongHeader(_) | PartialLambdaContext::Unresolved => {}
                 }
             }
-            let actual = match prechecked_argument_types
-                .and_then(|types| types.get(argument_index))
+            let actual = match prechecked
+                .and_then(|arguments| arguments.types.get(argument_index))
                 .copied()
                 .flatten()
             {
@@ -574,7 +574,15 @@ impl BodyChecker<'_> {
                     } else {
                         expected
                     };
-                    self.check_loop_paths(ordinary, arguments_exit, |checker| {
+                    let postponed =
+                        prechecked.and_then(|checked| checked.postponed.get(&argument_index));
+                    let saved = postponed.map(|input| {
+                        (
+                            std::mem::replace(&mut self.flow_facts, input.facts.clone()),
+                            std::mem::replace(&mut self.flow_versions, input.versions.clone()),
+                        )
+                    });
+                    let result = self.check_loop_paths(ordinary, arguments_exit, |checker| {
                         checker.check_expression_with_expectation(
                             source,
                             argument.value,
@@ -582,8 +590,12 @@ impl BodyChecker<'_> {
                             expected_span,
                             return_type,
                         )
-                    })?
-                    .ty
+                    });
+                    if let Some((facts, versions)) = saved {
+                        self.flow_facts = facts;
+                        self.flow_versions = versions;
+                    }
+                    result?.ty
                 }
             };
             ordinary &= self.operand_falls_through(source, argument.value);

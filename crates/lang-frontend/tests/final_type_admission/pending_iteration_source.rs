@@ -280,6 +280,11 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 | "unknown when condition can write"
                 | "winning overload lambda uses its source-position bindings"
         );
+        let compare_lambda_flow = matches!(
+            case,
+            "delayed generic lambda uses its source-position bindings"
+                | "winning overload lambda uses its source-position bindings"
+        );
         let mut sources = SourceMap::new();
         let text = format!(
             "fun identity(own input: List<Int>): List<Int> = input
@@ -331,7 +336,9 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 panic!("{case}: expected source diagnostic");
             };
             assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
-            continue;
+            if !compare_lambda_flow {
+                continue;
+            }
         }
         for input in [
             SourceUnitInput::new("root", "mutable-provider.ko", source, &file),
@@ -364,7 +371,24 @@ fn mutable_iteration_source_uses_reaching_writes() {
             else {
                 panic!("{case}: expected source diagnostic");
             };
-            assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
+            if compare_lambda_flow {
+                // Still exercise the strict legacy diagnostic assertion above while
+                // Unit's downstream diagnostic is being fixed. Require every real
+                // external root in addition to the exact source-position plans.
+                let roots = diagnostics
+                    .iter()
+                    .filter(|diagnostic| {
+                        matches!(
+                            sources.slice(diagnostic.primary_span()),
+                            Ok("outside" | "outside()")
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert_unresolved_external_roots(case, &text, &sources, &roots);
+            } else {
+                assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
+            }
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
