@@ -1,8 +1,11 @@
 use super::*;
 use lang_frontend::{
+    analysis::{UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery},
     ownership_checking::{DropPoint, IterationCleanupAction, check_ownership},
     parser::{Expression, Statement},
-    type_checking::{FinalTypeAdmissionError, complete_file_types},
+    type_checking::{
+        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
+    },
 };
 
 #[test]
@@ -324,7 +327,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
 }
 
 #[test]
-fn single_pending_iteration_sources_keep_types_without_publishing_provider_plans() {
+fn unit_pending_iteration_sources_keep_types_without_publishing_provider_plans() {
     let mut premature = Vec::new();
     for (provider, binding, alias) in [
         ("List<Int>", "item", false),
@@ -348,14 +351,24 @@ fn single_pending_iteration_sources_keep_types_without_publishing_provider_plans
             }}"
         );
         let mut sources = SourceMap::new();
-        let (_, file) = parsed(&mut sources, "pending-iteration.ko", &text);
+        let (source, file) = parsed(&mut sources, "pending-iteration.ko", &text);
         let (mut names_env, types_env) = standard_environments();
         names_env.declare_function("outside").unwrap();
-        let names = resolve_names(&sources, &file, &names_env).unwrap();
-        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-        let typed = check_types(&sources, &file, &names, &types_env).unwrap();
+        let snapshot = analyze_parsed_unit_names(
+            sources,
+            vec![(UnitSourceDescriptor::memory_document(source), file)],
+            names_env,
+        )
+        .unwrap();
+        let (typed, owned) = analyze_unit_recovery(&snapshot, &types_env).unwrap();
+        let names = snapshot.validated_names().unwrap();
+        let inputs = snapshot.inputs();
+        let sources = snapshot.sources();
+        let file = inputs[0].parsed();
+        let unit = names.names().index().source_units()[0].id();
+        let key = |text| UnitExpressionId::new(unit, expression(sources, file, text));
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        let pending_ty = typed.expression_type(expression(&sources, &file, iteration_source));
+        let pending_ty = typed.expression_type(key(iteration_source));
         let is_map = provider.starts_with("Map");
         let plan_ids = if is_map {
             typed
@@ -374,7 +387,13 @@ fn single_pending_iteration_sources_keep_types_without_publishing_provider_plans
             .iter()
             .map(|&id| {
                 sources
-                    .slice(file.ast().expressions().get(id).unwrap().span())
+                    .slice(
+                        file.ast()
+                            .expressions()
+                            .get(id.expression())
+                            .unwrap()
+                            .span(),
+                    )
                     .unwrap()
             })
             .collect::<Vec<_>>();
@@ -383,7 +402,7 @@ fn single_pending_iteration_sources_keep_types_without_publishing_provider_plans
         }
         assert_eq!(pending_ty, typed.expression_type(*plan_ids.last().unwrap()));
         let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
-            complete_file_types(&sources, &file, &names, &types_env, &typed)
+            complete_compilation_unit_types(sources, &inputs, names, &types_env, &typed)
         else {
             panic!("{provider}: final admission must return a source diagnostic");
         };
@@ -395,52 +414,22 @@ fn single_pending_iteration_sources_keep_types_without_publishing_provider_plans
             sources.slice(diagnostic.primary_span()),
             Ok("outside" | "outside()")
         ));
-        if is_map || provider == "IntRange" {
-            let owned = check_ownership(&sources, &file, &names, &typed).unwrap();
-            let owned_sources = if is_map {
-                owned
-                    .map_iterations()
-                    .iter()
-                    .map(|plan| plan.descriptor().source())
-                    .collect::<Vec<_>>()
-            } else {
-                owned
-                    .iterations()
-                    .iter()
-                    .map(|plan| plan.descriptor().source())
-                    .collect()
-            };
-            let stable = *plan_ids.last().unwrap();
-            if is_map {
-                // Existing ownership diagnostics can suppress the entire Map table.
-                assert!(owned_sources.iter().all(|&source| source == stable));
-            } else {
-                assert_eq!(owned_sources, [stable], "alias={alias}");
-                let source = expression(&sources, &file, iteration_source);
-                let (pending_statement, _) = file
-                    .ast()
-                    .statements()
-                    .iter()
-                    .find(|(_, node)| {
-                        matches!(node.payload(), Statement::For { source: candidate, .. } if *candidate == source)
-                    })
-                    .unwrap();
-                assert!(
-                    !owned.cleanup_steps().iter().any(|(_, action)| {
-                        matches!(
-                            action,
-                            IterationCleanupAction::EndBinding { statement, .. }
-                            | IterationCleanupAction::EndElement(statement)
-                            | IterationCleanupAction::FinishProvider(statement)
-                            | IterationCleanupAction::EndSource(statement)
-                            if *statement == pending_statement
-                        )
-                    }),
-                    "{:?}",
-                    owned.cleanup_steps()
-                );
-            }
-        }
+        // A stable type descriptor can survive recovery, but it grants no ownership
+        // authority to the pending provider or to the whole Unit.
+        let stable = *plan_ids.last().unwrap();
+        assert!(
+            owned
+                .iterations()
+                .iter()
+                .all(|plan| plan.descriptor().source() == stable)
+        );
+        assert!(
+            owned
+                .map_iterations()
+                .iter()
+                .all(|plan| plan.descriptor().source() == stable)
+        );
+        assert!(owned.validate().is_err());
     }
     assert!(premature.is_empty(), "{premature:?}");
 }
