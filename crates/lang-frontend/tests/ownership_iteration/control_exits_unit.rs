@@ -806,3 +806,107 @@ fn iteration_plan_publication_is_atomic_on_ownership_error() {
         },
     );
 }
+
+#[test]
+fn iteration_local_shared_captures_cannot_escape_through_break_or_continue() {
+    let text = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>, gate: Boolean) {
+        var f: () -> Unit = {}
+        for (_ in flags) {
+            val xs = listOf(1)
+            if (gate) {
+                f = ({ read(xs) })
+                continue
+            }
+            f = ({ read(xs) })
+            break
+        }
+        val used = f()
+    }";
+    // Both assignments formerly produced a Single phi despite borrowing a dying local.
+    // Check the two distinct capture uses and their common declaration in source order.
+    with_unit_outcomes(text, |sources, _, _, owned| {
+        use lang_frontend::diagnostic::DiagnosticDetail;
+        let sites = text
+            .match_indices("read(xs)")
+            .map(|(start, _)| start + "read(".len());
+        assert_eq!(owned.diagnostics().len(), 2);
+        for (diagnostic, start) in owned.diagnostics().iter().zip(sites) {
+            assert_eq!(diagnostic.code().to_string(), "L0135");
+            let span = diagnostic.primary_span();
+            assert_eq!(span.start() as usize, start);
+            assert_eq!(sources.slice(span), Ok("xs"));
+            let [DiagnosticDetail::Label(label)] = diagnostic.details() else {
+                panic!(
+                    "expected only the declaration label: {:?}",
+                    diagnostic.details()
+                )
+            };
+            assert_eq!(
+                label.span().start() as usize,
+                text.find("val xs").unwrap() + "val ".len()
+            );
+            assert_eq!(sources.slice(label.span()), Ok("xs"));
+        }
+        assert!(owned.clone().validate().is_err());
+        assert!(owned.iterations().is_empty());
+        assert!(owned.drops().is_empty());
+        assert!(owned.captures().is_empty());
+        assert!(owned.loans().is_empty());
+    });
+}
+
+#[test]
+fn distinct_live_capture_identities_end_on_their_own_loop_edges() {
+    use lang_frontend::ownership_checking::{
+        UnitIterationCleanupAction as Action, UnitIterationExitKind as ExitKind,
+    };
+    with_units(
+        "class Node {}\nfun touch(n: Node) {}\nfun run(xs: List<Node>, gate: Boolean, jump: Boolean) { for (n in xs) { if (gate) { val f = { touch(n) }\nif (jump) { continue }\nf() } else { val g = { touch(n) }\nif (jump) { break }\ng() } } }",
+        |sources, _, unit, owned| {
+            let [plan] = owned.iterations() else {
+                panic!("one provider")
+            };
+            let [first, second] = owned.captures() else {
+                panic!("two formed captures")
+            };
+            assert_ne!(first.lambda(), second.lambda());
+            assert_eq!(first.source(), second.source());
+            for capture in [first, second] {
+                assert_eq!(capture.lambda().source_unit(), unit);
+                assert_eq!(sources.slice(capture.reference_span()), Ok("n"));
+            }
+            for (edge, capture) in [("continue", first), ("break", second)] {
+                let exit = plan
+                    .exits()
+                    .iter()
+                    .find(|exit| {
+                        matches!(
+                            (edge, exit.kind()),
+                            ("continue", ExitKind::Continue(_)) | ("break", ExitKind::Break(_))
+                        )
+                    })
+                    .unwrap();
+                let actions = exit.actions();
+                let witness = actions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, action)| match action {
+                        Action::EndCaptureLoan { closure, source } => {
+                            Some((index, *closure, *source))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let [(capture_end, lambda, source)] = witness.as_slice() else {
+                    panic!("exactly one executed capture ends on {edge}: {actions:?}")
+                };
+                assert_eq!((*lambda, *source), (capture.lambda(), capture.source()));
+                let binding_end = actions
+                    .iter()
+                    .position(|action| matches!(action, Action::EndBinding { .. }))
+                    .unwrap();
+                assert!(*capture_end < binding_end);
+            }
+        },
+    );
+}

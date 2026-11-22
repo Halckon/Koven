@@ -43,8 +43,6 @@ mod capture_escape;
 mod capture_owner_identity;
 #[path = "ownership_iteration/conditional_cleanup.rs"]
 mod conditional_cleanup;
-#[path = "ownership_iteration/control_exits.rs"]
-mod control_exits;
 #[path = "ownership_iteration/elvis_continuations.rs"]
 mod elvis_continuations;
 #[path = "ownership_iteration/enclosing_leaf_snapshots.rs"]
