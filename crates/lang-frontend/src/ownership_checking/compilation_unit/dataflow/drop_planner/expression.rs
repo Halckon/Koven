@@ -277,6 +277,14 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Expression::Binary {
                 left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } if let Some(can_select_left) = self.checker.copyable_elvis_source(id, left)? => {
+                self.copyable_elvis(id, left, right, can_select_left, state)
+            }
+            Expression::Binary {
+                left,
                 operator,
                 right,
                 ..

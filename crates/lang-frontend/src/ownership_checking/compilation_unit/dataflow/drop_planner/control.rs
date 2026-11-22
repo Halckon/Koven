@@ -17,6 +17,32 @@ use super::{
 };
 
 impl DropPlanner<'_, '_> {
+    pub(super) fn copyable_elvis(
+        &mut self,
+        id: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        can_select_left: bool,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if !self.expression(left, DropExpressionUse::Read, state)? {
+            return Ok(false);
+        }
+        let mut continuing = Vec::new();
+        if can_select_left {
+            let mut non_null = state.clone();
+            self.drop_branch_exit(id, 0, &mut non_null);
+            continuing.push(non_null);
+        }
+        if self.expression(right, DropExpressionUse::Read, state)? {
+            self.drop_branch_exit(id, 1, state);
+            continuing.push(std::mem::take(state));
+        }
+        let falls_through = !continuing.is_empty();
+        *state = super::model::merge_value_states(continuing);
+        Ok(falls_through)
+    }
+
     /// Execute the release selected by the loan checker against concrete planner owners.
     pub(super) fn drop_branch_entry(
         &mut self,

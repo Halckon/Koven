@@ -643,6 +643,18 @@ impl Builder<'_, '_> {
             | Expression::Propagate { value: operand, .. } => {
                 self.expression(operand, ExpressionUse::Read, live_after)
             }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } if let Some(can_select_left) = self.checker.copyable_elvis_source(id, left)? => {
+                let mut live = self.expression(right, ExpressionUse::Read, live_after.clone())?;
+                if can_select_left {
+                    live.extend(live_after);
+                }
+                self.expression(left, ExpressionUse::Read, live)
+            }
             Expression::Binary { left, right, .. } => {
                 let live = self.expression(right, ExpressionUse::Read, live_after)?;
                 self.expression(left, ExpressionUse::Read, live)

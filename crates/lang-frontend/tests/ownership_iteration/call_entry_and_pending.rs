@@ -1,29 +1,5 @@
 use super::*;
 
-fn call_units(
-    text: &str,
-    mut check: impl FnMut(
-        &lang_frontend::source::SourceMap,
-        &lang_frontend::parser::ParsedFile,
-        lang_frontend::name_resolution::SourceUnitId,
-        &lang_frontend::ownership_checking::CompilationUnitOwnership,
-    ),
-) {
-    for rooted in [false, true] {
-        let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
-            text,
-            "iteration.ko",
-            rooted,
-            standard_environments(),
-        );
-        let [source] = names.names().index().source_units() else {
-            panic!("one source");
-        };
-        assert_eq!(source.source_id(), parsed.source_id());
-        check(&sources, &parsed, source.id(), &owned);
-    }
-}
-
 #[test]
 fn call_entry_transports_owned_opaque_function_without_guessing_a_lambda() {
     use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
@@ -82,7 +58,7 @@ fn lambda_unused_owned_parameters_drop_at_callable_entry() {
         let text = format!(
             "fun run() {{ val f: (own List<Int>) -> Unit = {{ {header} for (_ in listOf(1)) {{}} }} }}"
         );
-        call_units(&text, |_, parsed, unit, owned| {
+        with_iteration_unit_evidence(&text, |_, parsed, unit, owned| {
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
             let entries = owned
@@ -261,7 +237,7 @@ fn control_argument_keeps_pending_callee_and_borrowed_argument_capture_loans() {
             let text = format!(
                 "fun read(xs: List<Int>) {{}}\nfun take(own xs: List<Int>): Int {{ return 0 }}\nfun invoke(f: (Int, Int) -> Unit, a: Int, b: Int) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ val f: (Int, Int) -> Unit = {{ a, b -> read(xs) }}\nval result = {body} }}"
             );
-            call_units(&text, |sources, _, _, owned| {
+            with_iteration_unit_evidence(&text, |sources, _, _, owned| {
                 if invalid {
                     let [diagnostic] = owned.diagnostics() else {
                         panic!("{body}: {:?}", owned.diagnostics());
@@ -296,7 +272,7 @@ fn captured_owner_and_callee_survive_branch_cleanup_until_call_returns() {
         let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ for (_ in listOf(0)) {{ val f: (Int) -> Unit = {{ n -> read(xs) }}\nif (flag) {{}} else {{}}\nval used = {call}\nbreak }} }}"
         );
-        call_units(&text, |sources, parsed, unit, owned| {
+        with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             let source = owned
                 .captures()
@@ -354,7 +330,7 @@ fn pending_callee_scope_cleanup_orders_local_capture_before_its_source() {
         let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean) {{ for (_ in listOf(0)) {{ val xs = listOf(1)\nval f: (Int) -> Unit = {{ n -> read(xs) }}\nval used = f(if (flag) {transfer} else 0) }} }}"
         );
-        call_units(&text, |sources, parsed, unit, owned| {
+        with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             let [capture] = owned.captures() else {
                 panic!("one shared capture");

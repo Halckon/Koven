@@ -40,56 +40,70 @@ fn elvis_closure_result_keeps_capture_until_the_selected_call() {
 
 #[test]
 fn elvis_return_does_not_hide_the_non_null_continuation() {
-    let (_, _, owned) = checked(
+    with_iteration_unit_evidence(
         "fun take(own xs: List<Int>) {}\nfun run(own xs: List<Int>, maybe: Int?) {
             val moved = take(xs)
             val selected = maybe ?: return
             val reused = take(xs)
         }",
-    );
-    let codes = owned
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes,
-        ["L0131"],
-        "non-null skips the return and reaches the invalid reuse"
+        |sources, _, _, owned| {
+            let codes = owned
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                codes,
+                ["L0131"],
+                "non-null skips the return and reaches the invalid reuse"
+            );
+            let diagnostic = &owned.diagnostics()[0];
+            let primary = diagnostic.primary_span();
+            let text = sources.source_text(primary.source_id()).unwrap();
+            assert_eq!(sources.slice(primary), Ok("xs"));
+            assert_eq!(primary.start(), text.rfind("xs").unwrap());
+            assert!(owned.clone().validate().is_err());
+        },
     );
 }
 
 #[test]
 fn elvis_borrowed_closure_cannot_escape_through_the_result() {
-    let (_, _, owned) = checked(
+    with_iteration_unit_evidence(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>): () -> Unit {
             val none: Nothing? = null
             return none ?: ({ read(xs) })
         }",
-    );
-    let codes = owned
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes,
-        ["L0137"],
-        "Elvis must preserve the selected closure's escape restriction"
+        |_, _, _, owned| {
+            let codes = owned
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                codes,
+                ["L0137"],
+                "Elvis must preserve the selected closure's escape restriction"
+            );
+            assert!(owned.clone().validate().is_err());
+        },
     );
 }
 
 #[test]
 fn elvis_nothing_nullable_has_no_non_null_successor() {
-    let (_, _, owned) = checked(
+    with_iteration_unit_evidence(
         "fun take(own xs: List<Int>) {}\nfun run(own xs: List<Int>) {
             val moved = take(xs)
             val none: Nothing? = null
             val selected = none ?: return
             val reused = take(xs)
         }",
+        |_, _, _, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
 }
 
 #[test]
@@ -132,31 +146,46 @@ fn elvis_move_only_source_transfers_only_on_the_non_null_edge() {
 
 #[test]
 fn elvis_return_keeps_named_owner_live_on_the_non_null_successor() {
-    use lang_frontend::ownership_checking::{DropPoint, DropTarget};
-    let (sources, parsed, owned) = checked(
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint as DropPoint, UnitDropTarget as DropTarget,
+    };
+    with_iteration_unit_evidence(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, maybe: Int?) {
             val selected = maybe ?: return
             val used = read(xs)
         }",
+        |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| matches!(fact.target(), DropTarget::Named(_)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                drops.len(),
+                2,
+                "each path releases xs exactly once: {drops:?}"
+            );
+            assert_eq!(drops[0].target(), drops[1].target());
+            assert_eq!(drops[0].value_origin(), drops[1].value_origin());
+            let syntax = |id: lang_frontend::type_checking::UnitExpressionId| {
+                assert_eq!(id.source_unit(), unit);
+                sources
+                    .slice(
+                        parsed
+                            .ast()
+                            .expressions()
+                            .get(id.expression())
+                            .unwrap()
+                            .span(),
+                    )
+                    .unwrap()
+            };
+            assert!(drops.iter().any(|fact| matches!(fact.point(), DropPoint::ControlTransfer(id) if syntax(id) == "return")));
+            assert!(drops.iter().any(|fact| matches!(fact.point(), DropPoint::CallReturn(id) if syntax(id) == "read(xs)" && owned.call_may_dispatch(id) == Some(true))));
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let drops = owned
-        .drops()
-        .iter()
-        .filter(|fact| matches!(fact.target(), DropTarget::Named(_)))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        drops.len(),
-        2,
-        "each path releases xs exactly once: {drops:?}"
-    );
-    assert!(
-        drops
-            .iter()
-            .any(|fact| matches!(fact.point(), DropPoint::ControlTransfer(_)))
-    );
-    assert!(drops.iter().any(|fact| matches!(fact.point(), DropPoint::CallReturn(id)
-        if sources.slice(parsed.ast().expressions().get(id).unwrap().span()).unwrap() == "read(xs)")));
 }
 
 #[test]
