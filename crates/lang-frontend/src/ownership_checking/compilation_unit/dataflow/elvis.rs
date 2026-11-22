@@ -4,7 +4,10 @@ use crate::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     parser::{Expression, LiteralKind},
-    type_checking::{BuiltinType, Copyability, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
+        UnitCallTarget, UnitTypeId, UnitTypeKind,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -16,6 +19,9 @@ pub(super) enum ElvisSelection {
         owner: ExpressionId,
     },
     BorrowedProjection,
+    MoveFromTemporary {
+        owner: ExpressionId,
+    },
     Move {
         expression: ExpressionId,
         symbol: UnitSymbolId,
@@ -25,11 +31,12 @@ pub(super) enum ElvisSelection {
 impl ElvisSelection {
     pub(super) fn rhs_use(self) -> ExpressionUse {
         match self {
-            Self::Move { .. } | Self::BorrowedProjection | Self::OnlyNullClosure => {
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                }
-            }
+            Self::Move { .. }
+            | Self::MoveFromTemporary { .. }
+            | Self::BorrowedProjection
+            | Self::OnlyNullClosure => ExpressionUse::Consume {
+                parameter_span: None,
+            },
             _ => ExpressionUse::Read,
         }
     }
@@ -80,6 +87,58 @@ impl Checker<'_> {
             self.parsed.ast().expressions().get(right)?.payload(),
             Expression::Lambda { .. }
         ))
+    }
+
+    fn owned_call_with_diverging_fallback(
+        &self,
+        selection: ExpressionId,
+        call: ExpressionId,
+        result: UnitTypeId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let Expression::Binary { right, .. } =
+            self.parsed.ast().expressions().get(selection)?.payload()
+        else {
+            return Ok(false);
+        };
+        let call = self.unit_expression(call);
+        let Some(UnitTypeKind::Nullable(inner)) = self
+            .typed
+            .expression_type(call)
+            .and_then(|ty| self.typed.types().get(ty))
+        else {
+            return Ok(false);
+        };
+        if *inner != result
+            || self.typed.expression_category(call) != Some(ExpressionCategory::Temporary)
+            || self.type_has_closure_storage(result)
+            || self.typed.is_resource_type(result) != Some(false)
+            || !self
+                .typed
+                .expression_type(self.unit_expression(*right))
+                .is_some_and(|ty| {
+                    self.typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing))
+                })
+        {
+            return Ok(false);
+        }
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = self.typed.types().get(result)
+        else {
+            return Ok(false);
+        };
+        Ok(arguments.is_empty()
+            && self
+                .typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+            && self.typed.call(call).is_some_and(|descriptor| {
+                matches!(descriptor.target(), UnitCallTarget::Declaration(_))
+                    && descriptor.result_source() == CallableResultSource::Owned
+            }))
     }
 
     /// Classify only operands whose selection and owner cleanup are known.
@@ -153,6 +212,10 @@ impl Checker<'_> {
                         }));
                     }
                     return Ok(None);
+                }
+                Expression::Call { .. } if result_copy == Copyability::MoveOnly => {
+                    return Ok(self.owned_call_with_diverging_fallback(expression, left, result)?
+                        .then_some(ElvisSelection::MoveFromTemporary { owner: left }));
                 }
                 Expression::Member { .. } | Expression::Index { .. }
                     if result_copy == Copyability::MoveOnly

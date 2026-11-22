@@ -37,6 +37,10 @@ impl DropPlanner<'_, '_> {
             self.defer_resource(id);
         }
         let moves = matches!(selection, ElvisSelection::Move { .. });
+        let temporary_move = match selection {
+            ElvisSelection::MoveFromTemporary { owner } => Some(owner),
+            _ => None,
+        };
         let backing_owner = match selection {
             ElvisSelection::CopyFromTemporary { owner } => Some(owner),
             _ => None,
@@ -72,13 +76,19 @@ impl DropPlanner<'_, '_> {
             self.drop_branch_exit(id, 0, &mut non_null);
             continuing.push(non_null);
         }
-        let right_use = if moves {
+        if let Some(owner) = temporary_move {
+            // The non-null successor transfers the evaluated result. Only the null
+            // successor retains its wrapper while evaluating the diverging fallback.
+            let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+            self.register_pending_temporary(id, owner, origin, false, state)?;
+        }
+        let right_use = if moves || temporary_move.is_some() {
             DropExpressionUse::Consume
         } else {
             DropExpressionUse::Read
         };
         if self.expression(right, right_use, state)? {
-            if backing_owner.is_some() {
+            if backing_owner.is_some() || temporary_move.is_some() {
                 self.finish_pending_temporaries(
                     id,
                     PlannerDropPoint::BranchExit {
