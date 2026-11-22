@@ -22162,3 +22162,10 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 
 - 前端和 Codegen 共用原 `view(source)`、`borrow val item`、`println(item)` 源码；两 Unit 布局仍在结果端点而非 handoff 清理具名 owner。
 - 同一原源码的已验证 SSA 使用实际 `BorrowCall` 返回的 loan 执行 `PrintString`，再唯一结束结果 loan 和真实源 loan，之后才清理同一根 owner。以完整已验证指令序列替代旧 Single 的「调用时没有结束 source」对照，不把 Unit 有界观察表当成完整结束事件流。
+
+### D10：最终类型及相邻旧测试对照收口
+
+- 原循环写入矩阵 50 项在同一源码的 Rooted 和 MemoryDocument 布局保留正确的 provider 序号与原始根因诊断。修复操作数提前退出、布尔条件/分支、延迟 lambda 参数位置与重复 L0165；只有已诊断的真实来源才解释下游别名，间接写入及无已知根的循环不会据此获得执行资格。最终类型测试目标不再调用旧前端入口。
+- Range 的旧 API 拒绝断言改用两布局，保留固定诊断和零事实。运行时 `Any` 保留两布局实际 L0084 原始诊断，不冻结旧路径多出的 L0165。原可空借用与 `inout` 冲突测试保留原源码、完整 L0135 两个有序标签及无可执行事实；独立 last-use 和递归捕获清理用例不动。
+- 全局字段替换的原 `val` / `var` 源码仍在两布局测试。Unit 在类型阶段报告 L0122，不产生 primitive 事实，最终类型和基础验证均拒绝；不以旧路径进入 ownership 但未生成事实作为要求。
+- 以上为局部 Mac 定向验证，不代表旧公开入口已退役。其他仓内消费者继续按实际源码、诊断和生命周期合同迁移；不改实验 CLI 或 Unit Compatibility。
