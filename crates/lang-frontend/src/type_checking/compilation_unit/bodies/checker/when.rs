@@ -85,6 +85,14 @@ impl BodyChecker<'_> {
         };
         let baseline = self.flow_facts.clone();
         let baseline_versions = self.flow_versions.clone();
+        let mut subject_pending_edges = match subject.zip(subject_type) {
+            Some((subject, ty))
+                if subject_reaches_arms && self.is_builtin(ty, BuiltinType::Boolean) =>
+            {
+                Some(self.boolean_pending_edges(source, subject, &baseline_versions)?)
+            }
+            _ => None,
+        };
         let mut remaining_facts = baseline.clone();
         let mut remaining_versions = baseline_versions.clone();
         let mut remaining_pending =
@@ -210,11 +218,38 @@ impl BodyChecker<'_> {
                             missed = WhenFlowDomain::Empty;
                         }
                     }
-                    let pending = if reachable {
-                        self.pending_when_selector_edges(source, subject.is_none(), &checked)?
-                    } else {
-                        PendingBooleanEdges::default()
-                    };
+                    // Only inert literal selectors can reuse the subject's flow snapshot.
+                    // After any dynamic selector, its effects lead the remaining miss path.
+                    let pending =
+                        match (subject_pending_edges.as_ref(), checked.coverage.as_slice()) {
+                            (Some(edges), [CoverageAtom::Boolean(value)]) if checked.valid => {
+                                let (yes, no) = if *value {
+                                    (&edges.yes, &edges.no)
+                                } else {
+                                    (&edges.no, &edges.yes)
+                                };
+                                if reachable {
+                                    PendingBooleanEdges {
+                                        yes: yes.clone(),
+                                        no: no.clone(),
+                                    }
+                                } else {
+                                    PendingBooleanEdges::default()
+                                }
+                            }
+                            _ => {
+                                subject_pending_edges = None;
+                                if reachable {
+                                    self.pending_when_selector_edges(
+                                        source,
+                                        subject.is_none(),
+                                        &checked,
+                                    )?
+                                } else {
+                                    PendingBooleanEdges::default()
+                                }
+                            }
+                        };
                     super::nullable_when::record_alternative(
                         &mut nullable_entry,
                         source,

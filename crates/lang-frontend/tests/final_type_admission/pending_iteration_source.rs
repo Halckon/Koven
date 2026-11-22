@@ -269,8 +269,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
         // gaps are being closed. All other rows use both Unit layouts now.
         let needs_legacy_comparison = matches!(
             case,
-            "Boolean when subject keeps literal match correlation"
-                | "break does not reach header"
+            "break does not reach header"
                 | "continue backedge"
                 | "delayed generic lambda uses its source-position bindings"
                 | "fallthrough backedge"
@@ -369,6 +368,69 @@ fn mutable_iteration_source_uses_reaching_writes() {
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn boolean_when_subject_edges_do_not_cross_a_dynamic_selector() {
+    for (subject, arms, has_provider) in [
+        (
+            "flag || (if (flag) true else { row = p; false })",
+            "(false) -> { for (item in row) {} }; else -> {}",
+            true,
+        ),
+        (
+            "flag && (if (flag) { row = p; true } else false)",
+            "if (flag) { row = if (outside()) p else p; false } else false -> {}; true -> { for (item in row) {} }; else -> {}",
+            false,
+        ),
+    ] {
+        let text = format!(
+            "fun test(p: List<Int>, flag: Boolean): Unit {{
+            var row = if (outside()) p else p
+            when ({subject}) {{ {arms} }}
+        }}"
+        );
+        let mut sources = SourceMap::new();
+        let (source, file) = parsed(&mut sources, "when-selector.ko", &text);
+        let (mut names_env, types_env) = standard_environments();
+        names_env.declare_function("outside").unwrap();
+        for input in [
+            SourceUnitInput::new("root", "when-selector.ko", source, &file),
+            SourceUnitInput::memory_document(source, &file),
+        ] {
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let typed =
+                check_compilation_unit_types(&sources, &inputs, &names, &types_env).unwrap();
+            assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+            assert_eq!(
+                typed.sequential_iterations().len(),
+                usize::from(has_provider),
+                "{arms}"
+            );
+            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+                complete_compilation_unit_types(&sources, &inputs, &names, &types_env, &typed)
+            else {
+                panic!("unresolved source must not qualify");
+            };
+            assert_eq!(
+                diagnostics
+                    .iter()
+                    .filter(|diagnostic| diagnostic.code().to_string() == "L0165"
+                        && matches!(
+                            sources.slice(diagnostic.primary_span()),
+                            Ok("outside" | "outside()")
+                        ))
+                    .count(),
+                text.matches("outside()").count(),
+                "{diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
