@@ -4,6 +4,8 @@ mod compilation_unit;
 mod error;
 mod model;
 mod resolver;
+#[cfg(test)]
+mod resolver_contract_tests;
 
 use std::thread;
 

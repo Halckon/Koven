@@ -1,6 +1,6 @@
 //! SPEC-0018 单文件作用域、symbol 与名称诊断契约测试。
 
-use lang_frontend::{
+use crate::{
     diagnostic::{Diagnostic, DiagnosticDetail},
     name_resolution::{
         NameEnvironment, Namespace, ReferenceTarget, ScopeKind, SymbolKind, resolve_names,
@@ -10,7 +10,7 @@ use lang_frontend::{
 };
 use std::{fs, path::Path};
 
-#[path = "support/parser_test_assertions.rs"]
+#[path = "../../tests/support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 
 use parser_test_assertions::parse_file_twice;
