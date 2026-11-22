@@ -5,7 +5,7 @@ use lang_frontend::{
     parser::{Expression, Item, ParameterModeMarker, Statement},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitTypeKind,
+        UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget, UnitTypeKind,
     },
 };
 
@@ -91,10 +91,12 @@ impl Checker<'_, '_> {
             let root_id = self.id(*root);
             let call = inputs.typed.call(id)?;
             let receiver = call.receiver()?;
+            let UnitCallTarget::Symbol(member) = call.target() else {
+                return None;
+            };
             if !arguments.is_empty()
                 || !matches!(root_node.payload(), Expression::Name)
                 || self.reference(*root) != Some(*symbol)
-                || !matches!(call.target(), UnitCallTarget::Symbol(_))
                 || call.aborts()
                 || !call.arguments().is_empty()
                 || !call.instance().type_arguments().is_empty()
@@ -113,19 +115,14 @@ impl Checker<'_, '_> {
             let site = inputs.source_plan.call_site(inputs.source_token, id)?;
             let dispatch = site.dispatch_key()?;
             if dispatch == caller
+                || dispatch.target() != UnitCallableTarget::Symbol(member)
                 || !site.delegation().is_empty()
                 || !inputs.function_ids.contains_key(dispatch)
             {
                 return None;
             }
-            if previous.is_some_and(
-                |(earlier, span, target, key): (_, lang_frontend::source::Span, _, _)| {
-                    earlier == id
-                        || span.end() > node.span().start()
-                        || target != call.target()
-                        || key != dispatch
-                },
-            ) {
+            // The loans share a root, not a callee. Each call proved its own direct dispatch.
+            if previous.is_some_and(|(earlier, end)| earlier == id || end > node.span().start()) {
                 return None;
             }
 
@@ -148,7 +145,7 @@ impl Checker<'_, '_> {
             }
 
             checks[index] = Some((id, fact));
-            previous = Some((id, node.span(), call.target(), dispatch));
+            previous = Some((id, node.span().end()));
         }
         paired_facts
             .validates(inputs.owned, *symbol, checks[0]?, checks[1]?)
