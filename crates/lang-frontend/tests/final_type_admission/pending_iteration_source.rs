@@ -273,6 +273,8 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 | "unary operand propagates abrupt exit"
                 | "index expression preserves receiver exit"
                 | "map index preserves receiver exit"
+                | "list index write skips rhs after index exit"
+                | "map index write skips rhs after key exit"
         );
         let mut sources = SourceMap::new();
         let text = format!(

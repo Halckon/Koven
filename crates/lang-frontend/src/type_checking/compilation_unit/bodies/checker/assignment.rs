@@ -22,6 +22,30 @@ pub(super) struct AssignmentExpression {
 }
 
 impl BodyChecker<'_> {
+    pub(super) fn check_container_assignment_value(
+        &mut self,
+        source: SourceUnitId,
+        assignment: &AssignmentExpression,
+        target_result: ExpressionCheck,
+        expected: Option<UnitTypeId>,
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let target_completes =
+            self.has_pending_expression_exit(source, assignment.target, target_result)?;
+        let mut value =
+            self.check_loop_paths(target_result.falls_through, target_completes, |checker| {
+                checker.check_expression(source, assignment.value, expected, None, return_type)
+            })?;
+        let completes = target_completes
+            && self.has_pending_expression_exit(source, assignment.value, value)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, assignment.expression)),
+            completes,
+        );
+        value.falls_through &= target_result.falls_through;
+        Ok(value)
+    }
+
     pub(super) fn check_assignment(
         &mut self,
         source: SourceUnitId,
@@ -32,12 +56,10 @@ impl BodyChecker<'_> {
             expression,
             target,
             operator,
-            operator_span,
             value,
+            ..
         } = assignment;
-        if let Some(result) =
-            self.check_map_assignment(source, target, operator, operator_span, value, return_type)?
-        {
+        if let Some(result) = self.check_map_assignment(source, &assignment, return_type)? {
             if !self.is_error(result.ty)
                 && self
                     .parts
@@ -52,14 +74,7 @@ impl BodyChecker<'_> {
             }
             return Ok(result);
         }
-        if let Some(result) = self.check_container_assignment(
-            source,
-            target,
-            operator,
-            operator_span,
-            value,
-            return_type,
-        )? {
+        if let Some(result) = self.check_container_assignment(source, &assignment, return_type)? {
             return Ok(result);
         }
         let target_result = self.check_expression(source, target, None, None, return_type)?;

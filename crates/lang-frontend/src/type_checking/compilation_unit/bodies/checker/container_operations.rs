@@ -17,20 +17,22 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, assignment::AssignmentExpression};
 
 impl BodyChecker<'_> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_container_assignment(
         &mut self,
         source: SourceUnitId,
-        target: ExpressionId,
-        operator: AssignmentOperator,
-        operator_span: Span,
-        value: ExpressionId,
+        assignment: &AssignmentExpression,
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
-        self.check_expression(source, target, None, None, return_type)?;
+        let &AssignmentExpression {
+            target,
+            operator,
+            operator_span,
+            ..
+        } = assignment;
+        let target_result = self.check_expression(source, target, None, None, return_type)?;
         if let Some((container, element)) = self.sequential_element_contract(source, target) {
             let mut valid = container.elements_are_mutable();
             if !valid {
@@ -40,8 +42,13 @@ impl BodyChecker<'_> {
                     operator_span,
                 )?;
             }
-            let value_result =
-                self.check_expression(source, value, Some(element), None, return_type)?;
+            let value_result = self.check_container_assignment_value(
+                source,
+                assignment,
+                target_result,
+                Some(element),
+                return_type,
+            )?;
             valid &= !self.is_error(value_result.ty) && !self.is_deferred(value_result.ty);
             if operator != AssignmentOperator::Assign && !self.is_numeric(element) {
                 self.emit(
@@ -61,7 +68,13 @@ impl BodyChecker<'_> {
             }));
         }
         if self.is_read_only_container_size(source, target)? {
-            let value_result = self.check_expression(source, value, None, None, return_type)?;
+            let value_result = self.check_container_assignment_value(
+                source,
+                assignment,
+                target_result,
+                None,
+                return_type,
+            )?;
             self.emit(
                 codes::IMMUTABLE_CONTAINER_PLACE,
                 "sequential container size is read-only",

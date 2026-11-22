@@ -774,12 +774,16 @@ impl BodyChecker<'_> {
     pub(super) fn check_map_assignment(
         &mut self,
         source: SourceUnitId,
-        target: ExpressionId,
-        operator: AssignmentOperator,
-        operator_span: Span,
-        value: ExpressionId,
+        assignment: &super::assignment::AssignmentExpression,
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
+        let &super::assignment::AssignmentExpression {
+            target,
+            operator,
+            operator_span,
+            value,
+            ..
+        } = assignment;
         let Expression::Index { receiver, index } = self
             .file(source)
             .ast()
@@ -816,34 +820,50 @@ impl BodyChecker<'_> {
             key_type,
             value_type,
         );
-        if constructor != IntrinsicTypeConstructor::MutableMap {
+        let read_only = constructor != IntrinsicTypeConstructor::MutableMap;
+        if read_only {
             self.emit(
                 codes::IMMUTABLE_CONTAINER_PLACE,
                 "cannot mutate read-only Map; use MutableMap",
                 operator_span,
             )?;
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
-            self.check_expression(source, value, Some(value_type), None, return_type)?;
-            self.parts
-                .storage_recovery
-                .unpublished_map_writes
-                .insert(target, put);
-            return Ok(Some(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            }));
-        }
-
-        if operator != AssignmentOperator::Assign {
+        } else if operator != AssignmentOperator::Assign {
             self.emit(
                 codes::INVALID_CONTAINER_MEMBER,
                 "Map subscript assignment supports only '=' operator",
                 operator_span,
             )?;
         }
+        let index_result = self.check_subscript_operand(
+            target,
+            receiver,
+            receiver_result,
+            index,
+            Some(key_type),
+            return_type,
+        )?;
+        let target_result = ExpressionCheck {
+            ty: value_type,
+            falls_through: receiver_result.falls_through && index_result.falls_through,
+        };
+        if read_only {
+            let value = self.check_container_assignment_value(
+                source,
+                assignment,
+                target_result,
+                Some(value_type),
+                return_type,
+            )?;
+            self.parts
+                .storage_recovery
+                .unpublished_map_writes
+                .insert(target, put);
+            return Ok(Some(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: value.falls_through,
+            }));
+        }
 
-        let index_result =
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
@@ -860,8 +880,13 @@ impl BodyChecker<'_> {
             )?;
         }
 
-        let val_result =
-            self.check_expression(source, value, Some(value_type), None, return_type)?;
+        let val_result = self.check_container_assignment_value(
+            source,
+            assignment,
+            target_result,
+            Some(value_type),
+            return_type,
+        )?;
         if !self.assignable(val_result.ty, value_type)
             && !self.is_error(val_result.ty)
             && !self.is_deferred(val_result.ty)
@@ -893,9 +918,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: self.builtin(BuiltinType::Unit),
-            falls_through: receiver_result.falls_through
-                && index_result.falls_through
-                && val_result.falls_through,
+            falls_through: val_result.falls_through,
         }))
     }
 
