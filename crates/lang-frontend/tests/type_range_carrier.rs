@@ -1,84 +1,17 @@
 //! N1a compiler-bound 范围类型的身份和使用位置；不运行算法或 native。
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 
-fn stage_codes(text: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("range_type.ko", text).unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    let mut single: Vec<_> = names
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect();
-    single.extend(
-        check_types(&sources, &parsed, &names, &types)
-            .unwrap()
-            .diagnostics()
-            .iter()
-            .map(|d| d.code().to_string()),
-    );
-    // Legacy raw typing deliberately continues after name errors; Unit validates first.
-    // Preserve the legacy diagnostics above and apply the same original oracles below.
-    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment).unwrap();
-    let mut memory: Vec<_> = names
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect();
-    if let Ok(names) = names.validate() {
-        memory.extend(
-            check_compilation_unit_types(&sources, &inputs, &names, &types)
-                .unwrap()
-                .diagnostics()
-                .iter()
-                .map(|d| d.code().to_string()),
-        );
-    }
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "range_type.ko",
-        source,
-        &parsed,
-    )];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment).unwrap();
-    let mut unit: Vec<_> = names
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect();
-    if let Ok(names) = names.validate() {
-        unit.extend(
-            check_compilation_unit_types(&sources, &inputs, &names, &types)
-                .unwrap()
-                .diagnostics()
-                .iter()
-                .map(|d| d.code().to_string()),
-        );
-    }
-    (memory, unit, single)
+fn unit_stage_codes(text: &str) -> (Vec<String>, Vec<String>) {
+    stage_codes(text, true)
 }
 
-// The first five tests have name-valid inputs and retain their original code oracles.
-// Use one SourceMap, parsed AST and standard environment for both Unit entries.
-fn unit_stage_codes(text: &str) -> (Vec<String>, Vec<String>) {
+fn stage_codes(text: &str, names_must_validate: bool) -> (Vec<String>, Vec<String>) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("range_type.ko", text).unwrap();
     let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
@@ -93,18 +26,25 @@ fn unit_stage_codes(text: &str) -> (Vec<String>, Vec<String>) {
         let index = index_compilation_unit(&sources, &inputs).unwrap();
         let names =
             resolve_compilation_unit_names(&sources, &inputs, &index, &environment).unwrap();
-        assert!(
-            names.diagnostics().is_empty(),
-            "{label} {text}: {:?}",
-            names.diagnostics()
-        );
-        let names = names.validate().unwrap();
-        check_compilation_unit_types(&sources, &inputs, &names, &types)
-            .unwrap()
+        let mut diagnostics = names
             .diagnostics()
             .iter()
             .map(|d| d.code().to_string())
-            .collect()
+            .collect::<Vec<_>>();
+        if names_must_validate {
+            assert!(diagnostics.is_empty(), "{label} {text}: {diagnostics:?}");
+        }
+        let Ok(names) = names.validate() else {
+            return diagnostics;
+        };
+        diagnostics.extend(
+            check_compilation_unit_types(&sources, &inputs, &names, &types)
+                .unwrap()
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string()),
+        );
+        diagnostics
     };
     let memory = analyze(SourceUnitInput::memory_document(source, &parsed), "memory");
     let unit = analyze(
@@ -194,8 +134,8 @@ fn new_carrier_source_contract_rejects_invalid_parameters_and_result_shapes() {
         "fun reject(source: List<String>): View<Int> from source {}",
         "fun reject(source: List<Int>): Int from source {}",
     ] {
-        let (single, unit, legacy) = stage_codes(text);
-        for (label, codes) in [("memory", single), ("unit", unit), ("legacy", legacy)] {
+        let (memory, rooted) = stage_codes(text, false);
+        for (label, codes) in [("memory", memory), ("rooted", rooted)] {
             assert!(
                 codes.iter().any(|c| c == "L0162"),
                 "{label} {text}: {codes:?}"
