@@ -649,39 +649,18 @@ pub(super) mod handoff_runtime {
 mod canonical_callable_tests {
     //! Borrow Fn helper specialization must reuse frontend identities without weakening Fn modes.
 
-    use crate::ssa::lower_frontend::instances::*;
-    use crate::ssa::lower_frontend::*;
+    use super::LoweringErrorKind;
+    use crate::ssa::unit_lower_test_support::{analyze, parsed};
     use crate::test_support::diagnostics::assert_diagnostic;
     use lang_frontend::{
-        lexer::lex,
-        name_resolution::resolve_names,
-        parser::parse_file,
+        name_resolution::SourceUnitInput,
         source::SourceMap,
-        type_checking::{BuiltinType, check_types, standard_environments},
+        type_checking::{BuiltinType, UnitTypeKind, standard_environments},
     };
-
-    fn analyze_types(text: &str) -> (ParsedFile, TypedFile) {
-        let mut sources = SourceMap::new();
-        let source = sources.add_source("canonical-callable.ko", text).unwrap();
-        let lexed = lex(&sources, source).unwrap();
-        let parsed = parse_file(&sources, &lexed).unwrap();
-        let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &environment).unwrap();
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(
-            parsed.diagnostics().is_empty(),
-            "{:?}",
-            parsed.diagnostics()
-        );
-        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        (parsed, typed)
-    }
+    use std::collections::BTreeMap;
 
     #[test]
-    fn canonical_callable_single_specialization_keeps_modes_move_and_container_return() {
-        use crate::ssa::unit_lower_test_support::{analyze, parsed};
-        use lang_frontend::{name_resolution::SourceUnitInput, type_checking::UnitTypeKind};
+    fn canonical_callable_unit_specialization_keeps_modes_move_and_container_return() {
         let mut failures = Vec::new();
         for (function_type, concrete_type) in [
             ("(borrow Int) -> T", "(borrow Int) -> Int"),
@@ -753,25 +732,62 @@ mod canonical_callable_tests {
     }
 
     #[test]
-    fn canonical_callable_single_missing_canonical_target_is_structured_and_readonly() {
-        let (parsed, typed) = analyze_types(
-            "fun <T> helper(f: (Int) -> T): Unit {}\n\
-             fun entry(f: (Int) -> Int): Unit { helper<Int>(f) }",
-        );
-        let helper = &typed.callables()[0];
-        let substitutions = BTreeMap::from([(
-            helper.type_parameters()[0],
-            typed.types().builtin(BuiltinType::Boolean).unwrap(),
-        )]);
-        let len = typed.types().len();
-        let error = resolve_concrete_type(
-            &typed,
-            helper.parameters()[0].ty,
-            &substitutions,
-            parsed.ast().items().get(parsed.roots()[0]).unwrap().span(),
-        )
-        .expect_err("absent (Int)->Boolean may not be created in codegen");
-        assert_eq!(error.kind, LoweringErrorKind::MissingFact);
-        assert_eq!(typed.types().len(), len);
+    fn canonical_callable_unit_missing_canonical_target_is_structured_and_readonly() {
+        const NAME: &str = "canonical-callable.ko";
+        let text = "fun <T> helper(f: (Int) -> T): Unit {}\n\
+             fun entry(f: (Int) -> Int): Unit { helper<Int>(f) }";
+        let mut sources = SourceMap::new();
+        let (source, file) = parsed(&mut sources, NAME, text);
+        let (environment, types) = standard_environments();
+        for input in [
+            SourceUnitInput::memory_document(source, &file),
+            SourceUnitInput::new("root", NAME, source, &file),
+        ] {
+            let inputs = [input];
+            let (names, typed, _) = analyze(&sources, &inputs, &environment, &types);
+            let signature = |name| {
+                let declaration = names
+                    .names()
+                    .index()
+                    .declarations()
+                    .iter()
+                    .find(|declaration| declaration.name() == name)
+                    .expect("original callable declaration");
+                assert_eq!(declaration.name_span().source_id(), source);
+                typed
+                    .types()
+                    .signatures()
+                    .declaration(declaration.id())
+                    .unwrap()
+                    .callable()
+                    .unwrap()
+            };
+            let helper = signature("helper");
+            let entry = signature("entry");
+            let arena = typed.types().types();
+            let len = arena.len();
+            let span = file.ast().items().get(file.roots()[0]).unwrap().span();
+            let resolve = |builtin| {
+                crate::ssa::unit_plan::resolve_concrete_type(
+                    typed.types(),
+                    helper.parameters()[0].ty(),
+                    &BTreeMap::from([(
+                        helper.type_parameters()[0],
+                        arena.builtin(builtin).unwrap(),
+                    )]),
+                    None,
+                    span,
+                )
+            };
+            assert_eq!(
+                resolve(BuiltinType::Int).unwrap(),
+                entry.parameters()[0].ty()
+            );
+            let error = resolve(BuiltinType::Boolean)
+                .expect_err("absent (Int)->Boolean may not be created in codegen");
+            assert_eq!(error.kind, LoweringErrorKind::MissingFact);
+            assert_eq!(error.span, Some(span));
+            assert_eq!(arena.len(), len);
+        }
     }
 }
