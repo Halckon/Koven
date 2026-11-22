@@ -465,7 +465,7 @@ impl Checker<'_, '_> {
         let borrowed = lender.is_some_and(|(_, loan)| {
             let call = loan.call();
             let abandoned_callback = ty.is_some_and(|ty| self.view_function(ty))
-                && self.inputs.owned.call_may_dispatch(call) == Some(false);
+                && self.callback_abandoned_at(expression, transfer, loan);
             let abandoned_borrow_result = self.inputs.abandoned_borrow_result_call(call)
                 && (self.inputs.borrow_return.is_none()
                     || self.returns_from_string_entry(transfer.expression()));

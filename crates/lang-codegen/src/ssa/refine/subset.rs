@@ -12,6 +12,7 @@ mod imported_receiver_route;
 mod map;
 pub(super) mod named_route;
 mod nullable_when;
+mod pending_callback_exit;
 mod range_borrow;
 mod scalar_text;
 mod two_owned_receiver_route;

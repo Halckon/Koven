@@ -494,39 +494,77 @@ fn pending_owned_closure_drops_slots_only_before_value_delivery() {
     }
 }
 
+// The Unit marker is an input to the environment's drop, not a second runtime
+// end of the capture loan. Assert the actual original holders and both edges.
 #[test]
 fn pending_temporary_capture_ends_between_environment_and_source_drop() {
-    use lang_frontend::ownership_checking::{
-        ClosureCaptureSource, DropTarget, IterationCleanupAction as Action, IterationExitKind,
+    use lang_frontend::{
+        ownership_checking::{
+            UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget,
+            UnitIterationCleanupAction as Action, UnitLoanTarget,
+        },
+        type_checking::UnitExpressionId,
     };
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let capture = owned
-        .captures()
-        .iter()
-        .find(|capture| matches!(capture.source(), ClosureCaptureSource::Symbol(_)))
-        .unwrap();
-    let ClosureCaptureSource::Symbol(source) = capture.source() else {
-        unreachable!()
-    };
-    let exit = owned
-        .iterations()
-        .iter()
-        .flat_map(|plan| plan.exits())
-        .find(|exit| matches!(exit.kind(), IterationExitKind::Return(_)))
-        .unwrap();
-    let actions = exit.actions();
-    let end = actions.iter().position(|action| matches!(action, Action::EndCaptureLoan { source: candidate, .. } if *candidate == capture.source())).unwrap();
-    assert!(
-        matches!(actions[end-1], Action::Drop(fact) if matches!(fact.target(), DropTarget::Temporary(_))),
-        "{actions:?}"
-    );
-    assert!(
-        matches!(actions[end+1], Action::Drop(fact) if fact.target() == DropTarget::Named(source)),
-        "{actions:?}"
-    );
+    let text = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }";
+    with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let expr = |text| {
+            parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find(|(_, node)| sources.slice(node.span()) == Ok(text))
+                .map(|(id, _)| UnitExpressionId::new(unit, id))
+                .unwrap()
+        };
+        let argument = expr("({ read(xs) })");
+        let call = expr("invoke(({ read(xs) }), if (early) return else 0)");
+        let early = UnitDropPoint::ControlTransfer(expr("return"));
+        let normal = UnitDropPoint::CallReturn(call);
+        let [capture] = owned.captures() else {
+            panic!("one real capture");
+        };
+        let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+            panic!("real lexical source");
+        };
+        assert_eq!(capture.lambda(), expr("{ read(xs) }"));
+        assert_eq!(sources.slice(capture.reference_span()), Ok("xs"));
+
+        let target_environment = UnitDropTarget::Temporary(argument);
+        let target_source = UnitDropTarget::Named(source);
+        for target in [target_environment, target_source] {
+            let points = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == target)
+                .map(|fact| fact.point())
+                .collect::<Vec<_>>();
+            assert_eq!(points, [early, normal], "no pre-dispatch drop: {target:?}");
+        }
+        let actions = owned
+            .iteration_cleanup_at(early)
+            .expect("early provider exit");
+        assert!(matches!(actions.get(..4), Some([
+            Action::EndCallLoan(loan),
+            Action::EndCaptureLoan { closure, source },
+            Action::Drop(environment),
+            Action::Drop(backing),
+        ]) if loan.call() == call
+            && loan.argument() == argument
+            && loan.target() == &UnitLoanTarget::Temporary(argument)
+            && *closure == capture.lambda()
+            && *source == capture.source()
+            && environment.target() == target_environment
+            && backing.target() == target_source));
+        let drops = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.point() == normal)
+            .map(|fact| fact.target())
+            .collect::<Vec<_>>();
+        assert_eq!(drops, [target_environment, target_source]);
+        assert!(owned.clone().validate().is_ok());
+    });
 }
 
 #[test]
