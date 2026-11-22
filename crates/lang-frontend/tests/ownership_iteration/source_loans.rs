@@ -1,5 +1,19 @@
 use super::*;
 
+fn loan_units(
+    text: &str,
+    mut check: impl FnMut(
+        &lang_frontend::source::SourceMap,
+        &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    ),
+) {
+    for rooted in [false, true] {
+        let (sources, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        check(&sources, &owned);
+    }
+}
+
 #[test]
 fn source_loan_prevents_move_replacement_and_exclusive_access() {
     for (parameter, body, expected) in [
@@ -8,23 +22,28 @@ fn source_loan_prevents_move_replacement_and_exclusive_access() {
         ("inout xs: List<Int>", "replace(&xs)\nbreak", "&"),
         ("inout xs: List<Int>", "xs = listOf(2)\nbreak", "xs"),
     ] {
-        let (sources, _, owned) = checked(&format!(
-            "fun consume(own xs: List<Int>) {{}}\nfun replace(inout xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in xs) {{ {body} }} }}"
-        ));
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{body}: {:?}",
-            owned.diagnostics()
+        loan_units(
+            &format!(
+                "fun consume(own xs: List<Int>) {{}}\nfun replace(inout xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in xs) {{ {body} }} }}"
+            ),
+            |sources, owned| {
+                assert_eq!(
+                    owned.diagnostics().len(),
+                    1,
+                    "{body}: {:?}",
+                    owned.diagnostics()
+                );
+                assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135", "{body}");
+                assert_eq!(
+                    sources
+                        .slice(owned.diagnostics()[0].primary_span())
+                        .unwrap(),
+                    expected
+                );
+                assert!(owned.drops().is_empty(), "invalid plans must not escape");
+                assert!(owned.clone().validate().is_err());
+            },
         );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135", "{body}");
-        assert_eq!(
-            sources
-                .slice(owned.diagnostics()[0].primary_span())
-                .unwrap(),
-            expected
-        );
-        assert!(owned.drops().is_empty(), "invalid plans must not escape");
     }
 }
 
@@ -38,11 +57,16 @@ fn element_and_component_bindings_cannot_transfer_move_only_owners() {
             "value class Pair(val node: Node, val flag: Boolean)",
         ),
     ] {
-        let (_, _, owned) = checked(&format!(
-            "class Node {{}}\n{prefix}\nfun consume(own n: Node) {{}}\nfun run(xs: List<{element}>) {{ for ({binding} in xs) {{ consume(n)\nbreak }} }}"
-        ));
-        assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0133");
+        loan_units(
+            &format!(
+                "class Node {{}}\n{prefix}\nfun consume(own n: Node) {{}}\nfun run(xs: List<{element}>) {{ for ({binding} in xs) {{ consume(n)\nbreak }} }}"
+            ),
+            |_, owned| {
+                assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
+                assert_eq!(owned.diagnostics()[0].code().to_string(), "L0133");
+                assert!(owned.clone().validate().is_err());
+            },
+        );
     }
 }
 
@@ -100,29 +124,34 @@ fn returns_and_nested_loops_keep_the_outer_provider_loan_active() {
         let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>): List<Int> {{ for (_ in xs) {{ {body} }}; return xs }}"
         );
-        let (sources, _, owned) = checked(&text);
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{body}: {:?}",
-            owned.diagnostics()
-        );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
-        let operand_start = text.find("return xs").unwrap() + "return ".len();
-        assert_eq!(
-            owned.diagnostics()[0].primary_span().start(),
-            operand_start,
-            "the diagnostic must point to the return operand inside the loop"
-        );
-        assert_eq!(
-            sources.slice(owned.diagnostics()[0].primary_span()),
-            Ok("xs")
-        );
+        loan_units(&text, |sources, owned| {
+            assert_eq!(
+                owned.diagnostics().len(),
+                1,
+                "{body}: {:?}",
+                owned.diagnostics()
+            );
+            assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+            let operand_start = text.find("return xs").unwrap() + "return ".len();
+            assert_eq!(
+                owned.diagnostics()[0].primary_span().start(),
+                operand_start,
+                "the diagnostic must point to the return operand inside the loop"
+            );
+            assert_eq!(
+                sources.slice(owned.diagnostics()[0].primary_span()),
+                Ok("xs")
+            );
+            assert!(owned.clone().validate().is_err());
+        });
     }
-    let (_, _, owned) = checked(
+    loan_units(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>): List<Int> { for (n in xs) { read(xs)\nfor (m in xs) { val x: Int = m } }; return xs }",
+        |_, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
 }
 
 #[test]
@@ -133,8 +162,9 @@ fn borrowed_iteration_binding_preserves_copy_inout_and_capture_rules() {
             "L0134",
         ),
         (
+            // A Shared element never grants a mutable field place in Unit.
             "class Node(var field: Int) {}\nfun run(xs: List<Node>) { for (n in xs) { n.field = 2 } }",
-            "L0135",
+            "L0134",
         ),
         (
             "class Node {}\nfun consume(n: Node) {}\nfun run(xs: List<Node>) { for (n in xs) { val capture = move { consume(n) } } }",
@@ -145,18 +175,25 @@ fn borrowed_iteration_binding_preserves_copy_inout_and_capture_rules() {
             "L0133",
         ),
     ] {
-        let (_, _, owned) = checked(text);
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{text}: {:?}",
-            owned.diagnostics()
-        );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), code);
+        loan_units(text, |_, owned| {
+            assert_eq!(
+                owned.diagnostics().len(),
+                1,
+                "{text}: {:?}",
+                owned.diagnostics()
+            );
+            assert_eq!(owned.diagnostics()[0].code().to_string(), code);
+            assert!(owned.iterations().is_empty());
+            assert!(owned.clone().validate().is_err());
+        });
     }
-    let (_, _, owned) =
-        checked("fun run(xs: List<Int>): Int { for (n in xs) { return n }; return 0 }");
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    loan_units(
+        "fun run(xs: List<Int>): Int { for (n in xs) { return n }; return 0 }",
+        |_, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok());
+        },
+    );
 }
 
 #[test]
@@ -165,105 +202,129 @@ fn copyable_fields_are_reads_through_the_borrowed_element() {
         "value class Point(val x: Int)",
         "class Point(val x: Int) {}",
     ] {
-        let (_, _, owned) = checked(&format!(
-            "{declaration}\nfun run(xs: List<Point>) {{ for (p in xs) {{ val n: Int = p.x }} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        loan_units(
+            &format!(
+                "{declaration}\nfun run(xs: List<Point>) {{ for (p in xs) {{ val n: Int = p.x }} }}"
+            ),
+            |_, owned| {
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                assert!(owned.clone().validate().is_ok());
+            },
+        );
     }
 }
 
 #[test]
 fn source_category_plans_preserve_place_and_owner_capabilities() {
     use lang_frontend::ownership_checking::{
-        DropTarget, IterationCleanupAction as Action, LoanTarget,
+        UnitDropTarget as DropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationSourceAccess as Access, UnitLoanTarget as LoanTarget,
     };
-    for (parameter, source, fields, owns) in [
-        ("own xs: List<Int>", "xs", 0, true),
-        ("xs: List<Int>", "xs", 0, false),
-        ("inout xs: List<Int>", "xs", 0, false),
-        ("own h: Holder", "h.xs", 1, true),
-        ("h: Holder", "h.xs", 1, false),
+    for (parameter, source, fields, access) in [
+        ("own xs: List<Int>", "xs", 0, Access::Owned),
+        ("xs: List<Int>", "xs", 0, Access::Shared),
+        ("inout xs: List<Int>", "xs", 0, Access::Exclusive),
+        ("own h: Holder", "h.xs", 1, Access::Owned),
+        ("h: Holder", "h.xs", 1, Access::Shared),
     ] {
-        let (_, _, owned) = checked(&format!(
-            "class Holder(val xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in {source}) {{}} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let plan = &owned.iterations()[0];
-        let Some(LoanTarget::Place(place)) = plan.source() else {
-            panic!("expected source place")
-        };
-        assert_eq!(place.fields().len(), fields);
-        let drops = plan.exits().iter().flat_map(|exit| exit.actions()).filter(|action| matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(place.root()))).count();
-        assert_eq!(drops, usize::from(owns), "{parameter}");
+        loan_units(
+            &format!(
+                "class Holder(val xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in {source}) {{}} }}"
+            ),
+            |_, owned| {
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                let plan = &owned.iterations()[0];
+                let Some(LoanTarget::Place(place)) = plan.source() else {
+                    panic!("expected source place")
+                };
+                assert_eq!(place.fields().len(), fields);
+                assert_eq!(plan.source_access(), access, "{parameter}");
+                assert_eq!(
+                    place.root().source_unit(),
+                    plan.descriptor().statement().source_unit()
+                );
+                let drops = plan.exits().iter().flat_map(|exit| exit.actions()).filter(|action| matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(place.root()))).count();
+                assert_eq!(drops, usize::from(access == Access::Owned), "{parameter}");
+                assert!(owned.clone().validate().is_ok());
+            },
+        );
     }
 }
 
 #[test]
 fn provider_loan_ends_before_an_inout_source_is_replaced_after_the_loop() {
     use lang_frontend::ownership_checking::{
-        IterationCleanupAction as Action, IterationExitKind, LoanTarget,
+        UnitIterationCleanupAction as Action, UnitIterationExitKind as IterationExitKind,
+        UnitLoanTarget as LoanTarget,
     };
 
     for (parameter, source, replacement) in [
         ("inout xs: List<Int>", "xs", "xs = listOf(2)"),
         ("inout h: Holder", "h.xs", "h.xs = listOf(2)"),
     ] {
-        let (_, _, owned) = checked(&format!(
-            "class Holder(var xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in {source}) {{ break }}\n{replacement} }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{source}: {:?}",
-            owned.diagnostics()
-        );
-        let plan = &owned.iterations()[0];
-        assert!(matches!(plan.source(), Some(LoanTarget::Place(_))));
-        assert_eq!(
-            plan.exits()
-                .iter()
-                .filter(|exit| matches!(exit.kind(), IterationExitKind::Exhaustion))
-                .count(),
-            1
-        );
-        assert_eq!(
-            plan.exits()
-                .iter()
-                .filter(|exit| matches!(exit.kind(), IterationExitKind::Break(_)))
-                .count(),
-            1
-        );
-        let statement = plan.descriptor().statement();
-        for exit in plan.exits().iter().filter(|exit| {
-            matches!(
-                exit.kind(),
-                IterationExitKind::Exhaustion | IterationExitKind::Break(_)
-            )
-        }) {
-            let actions = exit.actions();
-            let finish = actions
-                .iter()
-                .position(|action| matches!(action, Action::FinishProvider(id) if *id == statement))
-                .unwrap();
-            let end = actions
-                .iter()
-                .position(|action| matches!(action, Action::EndSource(id) if *id == statement))
-                .unwrap();
-            assert_eq!(end, finish + 1, "{source}: {:?}", exit.kind());
-            assert_eq!(
-                actions
+        loan_units(
+            &format!(
+                "class Holder(var xs: List<Int>) {{}}\nfun run({parameter}) {{ for (_ in {source}) {{ break }}\n{replacement} }}"
+            ),
+            |_, owned| {
+                assert!(
+                    owned.diagnostics().is_empty(),
+                    "{source}: {:?}",
+                    owned.diagnostics()
+                );
+                let plan = &owned.iterations()[0];
+                assert!(matches!(plan.source(), Some(LoanTarget::Place(_))));
+                assert_eq!(
+                    plan.exits()
+                        .iter()
+                        .filter(|exit| matches!(exit.kind(), IterationExitKind::Exhaustion))
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    plan.exits()
+                        .iter()
+                        .filter(|exit| matches!(exit.kind(), IterationExitKind::Break(_)))
+                        .count(),
+                    1
+                );
+                let statement = plan.descriptor().statement();
+                for exit in plan.exits().iter().filter(|exit| {
+                    matches!(
+                        exit.kind(),
+                        IterationExitKind::Exhaustion | IterationExitKind::Break(_)
+                    )
+                }) {
+                    let actions = exit.actions();
+                    let finish = actions
                     .iter()
-                    .filter(|action| matches!(action, Action::FinishProvider(_)))
-                    .count(),
-                1
-            );
-            assert_eq!(
-                actions
-                    .iter()
-                    .filter(|action| matches!(action, Action::EndSource(_)))
-                    .count(),
-                1
-            );
-        }
+                    .position(|action| matches!(action, Action::FinishProvider(id) if *id == statement))
+                    .unwrap();
+                    let end = actions
+                        .iter()
+                        .position(
+                            |action| matches!(action, Action::EndSource(id) if *id == statement),
+                        )
+                        .unwrap();
+                    assert_eq!(end, finish + 1, "{source}: {:?}", exit.kind());
+                    assert_eq!(
+                        actions
+                            .iter()
+                            .filter(|action| matches!(action, Action::FinishProvider(_)))
+                            .count(),
+                        1
+                    );
+                    assert_eq!(
+                        actions
+                            .iter()
+                            .filter(|action| matches!(action, Action::EndSource(_)))
+                            .count(),
+                        1
+                    );
+                }
+                assert!(owned.clone().validate().is_ok());
+            },
+        );
     }
 }
 
@@ -378,44 +439,57 @@ fn source_reuse_and_moved_entry_follow_the_original_owner() {
 #[test]
 fn component_bindings_end_in_reverse_order_without_owning_element_drops() {
     use lang_frontend::ownership_checking::{
-        IterationCleanupAction as Action, IterationExitKind, OwnershipBindingKind,
+        OwnershipBindingKind, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind as IterationExitKind,
     };
-    let (_, _, owned) = checked(
+    loan_units(
         "class Node {}\nvalue class Parts(val first: Node, val flag: Int, val second: Node)\nfun run(xs: List<Parts>) { for ((a, _, b) in xs) { continue } }",
-    );
-    let plan = &owned.iterations()[0];
-    assert_eq!(plan.bindings().len(), 2);
-    assert!(
-        plan.bindings()
-            .iter()
-            .all(|binding| binding.kind() == OwnershipBindingKind::Shared)
-    );
-    let exit = plan
-        .exits()
-        .iter()
-        .find(|exit| matches!(exit.kind(), IterationExitKind::Continue(_)))
-        .unwrap();
-    let ended = exit
-        .actions()
-        .iter()
-        .filter_map(|action| match action {
-            Action::EndBinding { symbol, .. } => Some(*symbol),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        ended,
-        plan.bindings()
-            .iter()
-            .rev()
-            .map(|binding| binding.symbol())
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        !exit
-            .actions()
-            .iter()
-            .any(|action| matches!(action, Action::Drop(_)))
+        |sources, owned| {
+            let plan = &owned.iterations()[0];
+            assert_eq!(
+                plan.bindings()
+                    .iter()
+                    .map(|binding| sources.slice(binding.declaration_span()).unwrap())
+                    .collect::<Vec<_>>(),
+                ["a", "b"]
+            );
+            assert!(
+                plan.bindings()
+                    .iter()
+                    .all(|binding| binding.kind() == OwnershipBindingKind::Shared)
+            );
+            let exit = plan
+                .exits()
+                .iter()
+                .find(|exit| matches!(exit.kind(), IterationExitKind::Continue(_)))
+                .unwrap();
+            let ended = exit
+                .actions()
+                .iter()
+                .filter_map(|action| match action {
+                    Action::EndBinding { statement, symbol } => {
+                        assert_eq!(*statement, plan.descriptor().statement());
+                        Some(*symbol)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                ended,
+                plan.bindings()
+                    .iter()
+                    .rev()
+                    .map(|binding| binding.symbol())
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                !exit
+                    .actions()
+                    .iter()
+                    .any(|action| matches!(action, Action::Drop(_)))
+            );
+            assert!(owned.clone().validate().is_ok());
+        },
     );
 }
 
@@ -550,12 +624,15 @@ fn source_index_exit_cleans_only_the_evaluated_backing_owner() {
 
 #[test]
 fn source_borrow_conflicts_with_an_earlier_exclusive_argument() {
-    let (_, _, owned) = checked(
+    loan_units(
         "fun use(inout xs: List<Int>, n: Int) {}\nfun run(inout xs: List<Int>, flag: Boolean) { use(&xs, if (flag) { for (_ in xs) {}\n0 } else 0) }",
+        |_, owned| {
+            assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
+            assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+            assert!(owned.iterations().is_empty());
+            assert!(owned.clone().validate().is_err());
+        },
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
@@ -615,12 +692,15 @@ fn multi_index_source_keeps_the_original_temporary_owner() {
 
 #[test]
 fn multi_index_named_source_blocks_owner_move_and_keeps_it_alive() {
-    let (_, _, owned) = checked(
+    loan_units(
         "fun consume(own xs: List<List<List<Int>>>) {}\nfun run(own xs: List<List<List<Int>>>) { for (_ in xs[0][0]) { consume(xs)\nbreak } }",
+        |_, owned| {
+            assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
+            assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+            assert!(owned.iterations().is_empty());
+            assert!(owned.clone().validate().is_err());
+        },
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
