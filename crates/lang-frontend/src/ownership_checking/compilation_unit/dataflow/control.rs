@@ -240,7 +240,17 @@ impl Checker<'_> {
                 self.check_expression_with_escape(expression, state, usage, true)
             }
             _ => {
+                let diagnostics = self.diagnostics.len();
                 self.reject_borrowed_closure_escape(expression, &state)?;
+                // Keep traversing an already-rejected value for diagnostics, but
+                // do not perform its rejected ownership transfer as well.
+                let usage = if self.diagnostics.len() != diagnostics
+                    && matches!(usage, ExpressionUse::Consume { .. })
+                {
+                    ExpressionUse::Read
+                } else {
+                    usage
+                };
                 self.check_expression(expression, state, usage)
             }
         }

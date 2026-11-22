@@ -325,7 +325,16 @@ impl Checker<'_> {
                 != Some(&crate::type_checking::UnitTypeKind::Builtin(
                     crate::type_checking::BuiltinType::Unit,
                 )) {
-            self.check_control_body(body, body_state, ExpressionUse::Read, true)
+            // A MoveOnly tail transfers its result just like an explicit return.
+            // Reading it would let a borrowed place leave the lambda as an owner.
+            let usage = if self.typed.copyability(ty) == Copyability::MoveOnly {
+                ExpressionUse::Consume {
+                    parameter_span: None,
+                }
+            } else {
+                ExpressionUse::Read
+            };
+            self.check_control_body(body, body_state, usage, true)
         } else {
             self.check_statement(body, body_state)
         };

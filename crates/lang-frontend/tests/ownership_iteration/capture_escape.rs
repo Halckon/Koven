@@ -126,12 +126,10 @@ fn nested_iteration_capture_cleanup_keeps_the_selected_branch_guard() {
 
 #[test]
 fn returned_moved_closure_cannot_hide_an_iteration_borrowed_capture() {
-    let (_, _, owned) = checked(
+    assert_unit_escape_rejected(
         "fun read(n: Int) {}\nfun run(xs: List<Int>): move () -> Unit { for (n in xs) {\nval g: () -> Unit = { read(n) }\nval f: move () -> Unit = move { g() }\nreturn f }\nreturn move {} }",
+        "L0137",
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0137");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
@@ -144,21 +142,64 @@ fn moved_closure_keeps_the_captured_value_before_source_reassignment() {
 
 #[test]
 fn lambda_tail_cannot_return_borrowed_move_only_source() {
-    let (_, _, owned) =
-        checked("fun run() { val f: (List<Int>) -> List<Int> = { xs -> for (_ in xs) {}\nxs } }");
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0133");
-    assert!(owned.iterations().is_empty());
+    let original = "fun run() { val f: (List<Int>) -> List<Int> = { xs -> for (_ in xs) {}\nxs } }";
+    let explicit = original.replace("\nxs", "\nreturn xs");
+    for text in [original, &explicit] {
+        for rooted in [false, true] {
+            let (sources, owned) = borrow_rejection_unit::checked(
+                text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("exactly one borrowed move: {:?}", owned.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0133");
+            let span = diagnostic.primary_span();
+            assert_eq!(span.start(), text.rfind("xs").unwrap());
+            assert_eq!(sources.slice(span), Ok("xs"));
+            assert!(owned.iterations().is_empty());
+            assert!(owned.drops().is_empty());
+            assert!(owned.validate().is_err());
+        }
+    }
+}
+
+#[test]
+fn lambda_tail_can_transfer_owned_or_copyable_source() {
+    let text = "fun run() {
+        val owned: (own List<Int>) -> List<Int> = { xs -> for (_ in xs) {}\nxs }
+        val copied: (Int) -> Int = { n -> n }
+    }";
+    for rooted in [false, true] {
+        let (sources, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert_eq!(owned.iterations().len(), 1);
+        let transferred = owned
+            .bindings()
+            .iter()
+            .find(|binding| sources.slice(binding.declaration_span()) == Ok("xs"))
+            .expect("actual owned lambda parameter")
+            .symbol();
+        assert!(
+            owned.drops().iter().all(|drop| {
+                drop.target()
+                    != lang_frontend::ownership_checking::UnitDropTarget::Named(transferred)
+            }),
+            "the returned owner must not be dropped in the lambda"
+        );
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
 fn lambda_tail_cannot_return_a_borrowed_closure() {
-    let (_, _, owned) = checked(
+    assert_unit_escape_rejected(
         "fun read(xs: List<Int>) {}\nfun run() { val f: (List<Int>) -> () -> Unit = { xs -> for (_ in xs) {}\nval inner = { read(xs) }\ninner } }",
+        "L0137",
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0137");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
@@ -168,19 +209,28 @@ fn returning_control_tails_cannot_hide_borrowed_closures() {
         "when { flag -> inner\nelse -> inner }",
         "if (flag) { val local = { read(xs) }\nlocal } else inner",
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean) {{ val f: (List<Int>) -> () -> Unit = {{ xs -> for (_ in xs) {{}}\nval inner = {{ read(xs) }}\n{tail} }} }}"
-        ));
-        assert!(!owned.diagnostics().is_empty(), "{tail}");
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .all(|d| d.code().to_string() == "L0137"),
-            "{tail}: {:?}",
-            owned.diagnostics()
         );
-        assert!(owned.iterations().is_empty());
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(!owned.diagnostics().is_empty(), "{tail}");
+            assert!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .all(|d| d.code().to_string() == "L0137"),
+                "{tail}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(owned.iterations().is_empty());
+            assert!(owned.validate().is_err(), "{tail}");
+        }
     }
 }
 
@@ -191,15 +241,24 @@ fn local_control_results_do_not_escape_and_returned_calls_do_not_return_the_clos
         "if (flag) inner() else inner()",
         "when { flag -> inner()\nelse -> inner() }",
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean) {{ val f: (List<Int>) -> Unit = {{ xs -> for (_ in xs) {{}}\nval inner = {{ read(xs) }}\n{tail} }} }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{tail}: {:?}",
-            owned.diagnostics()
         );
-        assert_eq!(owned.iterations().len(), 1);
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{tail}: {:?}",
+                owned.diagnostics()
+            );
+            assert_eq!(owned.iterations().len(), 1);
+            assert!(owned.validate().is_ok(), "{tail}");
+        }
     }
 }
 
@@ -211,19 +270,28 @@ fn control_result_aliases_preserve_each_borrowed_closure_origin() {
         "when { flag -> first\nelse -> second }",
         "if (flag) { val branch = { read(xs) }\nbranch } else second",
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun leak(xs: List<Int>, flag: Boolean): () -> Unit {{ for (_ in xs) {{}}\nval first = {{ read(xs) }}\nval second = {{ read(xs) }}\nval alias = {initializer}\nreturn alias }}"
-        ));
-        assert!(!owned.diagnostics().is_empty(), "{initializer}");
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .all(|d| d.code().to_string() == "L0137"),
-            "{initializer}: {:?}",
-            owned.diagnostics()
         );
-        assert!(owned.iterations().is_empty());
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(!owned.diagnostics().is_empty(), "{initializer}");
+            assert!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .all(|d| d.code().to_string() == "L0137"),
+                "{initializer}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(owned.iterations().is_empty());
+            assert!(owned.validate().is_err(), "{initializer}");
+        }
     }
 }
 
