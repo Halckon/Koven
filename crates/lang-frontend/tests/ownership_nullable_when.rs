@@ -575,17 +575,7 @@ fn inner_value_delivery_copies_original_nullable_body_payload() {
 fn inner_value_delivery_records_consume() {
     let text =
         "class Node {}\nfun test(own x: Node?): Node = when (x) { null -> Node(); else -> x }";
-    let owned = checked(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let [plan] = owned.nullable_whens() else {
-        panic!("one original nullable when")
-    };
-    let [extraction] = plan.extractions() else {
-        panic!("one original consume")
-    };
-    assert_eq!(extraction.kind(), NullableWhenExtractionKind::Consume);
-    assert_eq!((extraction.entry(), extraction.alternative()), (1, None));
-    assert_ne!(extraction.expression(), plan.subject());
+    retained_boundaries::assert_owned_nullable_payload_moves_root(text);
 }
 
 #[test]
@@ -596,39 +586,13 @@ fn named_nullable_read_borrows_without_extracting() {
 #[test]
 fn nullable_field_keeps_place_but_does_not_narrow_a_repeated_read() {
     let text = include_str!("ownership_nullable_when/fixtures/unstable-field.ko");
-    assert_legacy_projection(text);
     projection_proof::assert_unit_projection(text, true);
 }
 
 #[test]
 fn nullable_index_keeps_place_but_does_not_narrow_a_repeated_read() {
     let text = include_str!("ownership_nullable_when/fixtures/unstable-index.ko");
-    assert_legacy_projection(text);
     projection_proof::assert_unit_projection(text, false);
-}
-
-fn assert_legacy_projection(text: &str) {
-    let owned = checked(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.nullable_whens().len(), 1);
-    let plan = &owned.nullable_whens()[0];
-    assert!(owned.nullable_when(plan.expression()).is_some());
-    let view = plan.branches()[1]
-        .view()
-        .expect("non-null internal subject view");
-    assert_eq!(view.subject(), plan.subject());
-    assert!(
-        view.stable_symbol().is_none(),
-        "repeated field/index reads are not stable smart-cast keys"
-    );
-    assert!(
-        view.place().is_some(),
-        "proof must retain the existing place identity"
-    );
-    assert!(
-        plan.extractions().is_empty(),
-        "borrowing the repeated read is not inner extraction"
-    );
 }
 
 #[test]
@@ -765,20 +729,7 @@ fn owned_move_only_inner_can_transfer_the_whole_root() {
         "value class Token(val item: Int)\nfun extract(own x: Box<Token>?, own fallback: Box<Token>): Box<Token> = when (x) { null -> fallback; else -> x }",
         "fun extract(own x: Rc<Int>?, own fallback: Rc<Int>): Rc<Int> = when (x) { null -> fallback; else -> x }",
     ] {
-        let owned = checked(text);
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{text}: {:?}",
-            owned.diagnostics()
-        );
-        assert!(
-            owned.rc_effects().is_empty(),
-            "whole-root extraction must not introduce retain/share effects"
-        );
-        assert_eq!(
-            owned.nullable_whens()[0].extractions()[0].kind(),
-            NullableWhenExtractionKind::Consume
-        );
+        retained_boundaries::assert_owned_nullable_payload_moves_root(text);
     }
 }
 
