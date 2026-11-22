@@ -114,16 +114,25 @@ impl Checker<'_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
-            } if let Some(can_select_left) = self.copyable_elvis_source(id, left)? => {
+            } if let Some(selection) = self.elvis_selection(id, left)? => {
+                let errors = self.diagnostics.len();
                 let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
                 if let Some(next) = flows.next.take() {
-                    if can_select_left {
-                        flows.merge(Flows::next(next.clone()));
+                    if selection.may_skip_rhs() {
+                        let mut selected = next.clone();
+                        if self.diagnostics.len() == errors
+                            && let super::super::elvis::ElvisSelection::Move { expression, .. } =
+                                selection
+                        {
+                            let span = self.parsed.ast().expressions().get(expression)?.span();
+                            self.use_name(expression, span, selection.rhs_use(), &mut selected)?;
+                        }
+                        flows.merge(Flows::next(selected));
                     }
                     let right = if escaping {
-                        self.check_escaping_expression(right, next, ExpressionUse::Read)?
+                        self.check_escaping_expression(right, next, selection.rhs_use())?
                     } else {
-                        self.check_expression(right, next, ExpressionUse::Read)?
+                        self.check_expression(right, next, selection.rhs_use())?
                     };
                     flows.merge(right);
                 }

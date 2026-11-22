@@ -648,9 +648,9 @@ impl Builder<'_, '_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
-            } if let Some(can_select_left) = self.checker.copyable_elvis_source(id, left)? => {
-                let mut live = self.expression(right, ExpressionUse::Read, live_after.clone())?;
-                if can_select_left {
+            } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
+                let mut live = self.expression(right, selection.rhs_use(), live_after.clone())?;
+                if selection.may_skip_rhs() {
                     live.extend(live_after);
                 }
                 self.expression(left, ExpressionUse::Read, live)

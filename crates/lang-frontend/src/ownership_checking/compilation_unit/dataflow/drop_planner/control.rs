@@ -17,24 +17,39 @@ use super::{
 };
 
 impl DropPlanner<'_, '_> {
-    pub(super) fn copyable_elvis(
+    pub(super) fn named_elvis(
         &mut self,
         id: ExpressionId,
         left: ExpressionId,
         right: ExpressionId,
-        can_select_left: bool,
+        selection: super::super::elvis::ElvisSelection,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
-        if !self.expression(left, DropExpressionUse::Read, state)? {
+        use super::super::elvis::ElvisSelection;
+        let moves = matches!(selection, ElvisSelection::Move { .. });
+        let left_use = if moves {
+            DropExpressionUse::Place
+        } else {
+            DropExpressionUse::Read
+        };
+        if !self.expression(left, left_use, state)? {
             return Ok(false);
         }
         let mut continuing = Vec::new();
-        if can_select_left {
+        if selection.may_skip_rhs() {
             let mut non_null = state.clone();
+            if let ElvisSelection::Move { expression, symbol } = selection {
+                self.take_named(expression, symbol, &mut non_null);
+            }
             self.drop_branch_exit(id, 0, &mut non_null);
             continuing.push(non_null);
         }
-        if self.expression(right, DropExpressionUse::Read, state)? {
+        let right_use = if moves {
+            DropExpressionUse::Consume
+        } else {
+            DropExpressionUse::Read
+        };
+        if self.expression(right, right_use, state)? {
             self.drop_branch_exit(id, 1, state);
             continuing.push(std::mem::take(state));
         }

@@ -108,6 +108,7 @@ fn elvis_nothing_nullable_has_no_non_null_successor() {
 
 #[test]
 fn elvis_move_only_source_transfers_only_on_the_non_null_edge() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
     for (text, expected) in [
         (
             "class Node {}\nfun fallback(x: Node?): Node = Node()\nfun run(own x: Node?): Node = x ?: fallback(x)",
@@ -125,6 +126,57 @@ fn elvis_move_only_source_transfers_only_on_the_non_null_edge() {
             "class Node {}\nfun run(inout x: Node?): Node = x ?: Node()",
             vec!["L0133"],
         ),
+    ] {
+        with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
+            assert_eq!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .map(|d| d.code().to_string())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{text}"
+            );
+            assert_eq!(
+                owned.clone().validate().is_ok(),
+                expected.is_empty(),
+                "{text}: {:?}",
+                owned.deferred()
+            );
+            if expected.is_empty() {
+                let origin = text.find("own x").unwrap() + "own ".len();
+                let cleanup = owned.drops().iter().filter(|fact| {
+                    matches!(fact.target(), UnitDropTarget::Named(symbol) if symbol.source_unit()==unit)
+                        && fact.value_origin().start() == origin
+                        && sources.slice(fact.value_origin()) == Ok("x")
+                }).collect::<Vec<_>>();
+                let [drop] = cleanup.as_slice() else {
+                    panic!("only the unselected wrapper still needs a drop: {cleanup:?}");
+                };
+                let UnitDropPoint::CallReturn(call) = drop.point() else {
+                    panic!("cleanup must follow the actual fallback borrow");
+                };
+                assert_eq!(call.source_unit(), unit);
+                assert_eq!(
+                    sources.slice(
+                        parsed
+                            .ast()
+                            .expressions()
+                            .get(call.expression())
+                            .unwrap()
+                            .span()
+                    ),
+                    Ok("fallback(x)")
+                );
+                assert_eq!(owned.call_may_dispatch(call), Some(true));
+            }
+        });
+    }
+}
+
+#[test]
+fn legacy_elvis_projection_requires_a_full_source_transfer_contract() {
+    for (text, expected) in [
         (
             "class Node {}\nclass Holder(val item: Node?)\nfun run(own h: Holder): Node = h.item ?: Node()",
             vec!["L0132"],
