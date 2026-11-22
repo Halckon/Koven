@@ -277,7 +277,6 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 | "nested loop break"
                 | "one branch writes pending"
                 | "reachable later constructor operand still writes"
-                | "required Elvis rhs preserves the true edge"
                 | "transitive backedge retains independent provider"
                 | "unknown when condition can write"
                 | "winning overload lambda uses its source-position bindings"
@@ -370,6 +369,49 @@ fn mutable_iteration_source_uses_reaching_writes() {
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
+}
+
+#[test]
+fn nullable_boolean_elvis_keeps_the_bypass_path_pending() {
+    let text = "fun test(p: List<Int>, flag: Boolean, maybe: Boolean?): Unit {
+        var row = if (outside()) p else p
+        if (maybe ?: (if (flag) { row = p; true } else false)) { for (item in row) {} }
+    }";
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, "elvis-bypass.ko", text);
+    let (mut names_env, types_env) = standard_environments();
+    names_env.declare_function("outside").unwrap();
+    for input in [
+        SourceUnitInput::new("root", "elvis-bypass.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types_env).unwrap();
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(
+            typed.sequential_iterations().is_empty(),
+            "the non-null true path skips the write"
+        );
+        let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+            complete_compilation_unit_types(&sources, &inputs, &names, &types_env, &typed)
+        else {
+            panic!("unresolved source must not qualify");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code().to_string() == "L0165"
+                    && matches!(
+                        sources.slice(diagnostic.primary_span()),
+                        Ok("outside" | "outside()")
+                    ))
+        );
+    }
 }
 
 fn assert_unresolved_external_roots(
