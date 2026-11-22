@@ -1,4 +1,4 @@
-//! 已审的八份普通源码；每份分别经 single/unit 真实阶段分析。
+//! Eight ordinary sources, each checked in both Unit input layouts.
 use lang_frontend::type_checking::{BuiltinType, IntrinsicTypeConstructor};
 
 #[derive(Clone, Copy, Debug)]
