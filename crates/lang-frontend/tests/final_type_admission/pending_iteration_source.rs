@@ -265,19 +265,22 @@ fn mutable_iteration_source_uses_reaching_writes() {
         ),
     ];
     for &(case, body, expected) in cases {
-        let migrated = matches!(
+        // Preserve the strict legacy observer only while these Unit recovery
+        // gaps are being closed. All other rows use both Unit layouts now.
+        let needs_legacy_comparison = matches!(
             case,
-            "listOf inferred first element propagates exit"
-                | "listOf explicit element skips later write and continue"
-                | "runtime length is evaluated before initializer creation"
-                | "unary operand propagates abrupt exit"
-                | "index expression preserves receiver exit"
-                | "map index preserves receiver exit"
-                | "list index write skips rhs after index exit"
-                | "map index write skips rhs after key exit"
-                | "mutable list insertAt skips its value after index exit"
-                | "mutable map put skips its value after key exit"
-                | "special method skips argument after receiver exit"
+            "Boolean when subject keeps literal match correlation"
+                | "break does not reach header"
+                | "continue backedge"
+                | "delayed generic lambda uses its source-position bindings"
+                | "fallthrough backedge"
+                | "nested loop break"
+                | "one branch writes pending"
+                | "reachable later constructor operand still writes"
+                | "required Elvis rhs preserves the true edge"
+                | "transitive backedge retains independent provider"
+                | "unknown when condition can write"
+                | "winning overload lambda uses its source-position bindings"
         );
         let mut sources = SourceMap::new();
         let text = format!(
@@ -307,7 +310,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 .filter_map(|(ordinal, &(id, _))| has_plan(id).then_some(ordinal))
                 .collect::<Vec<_>>()
         };
-        if !migrated {
+        if needs_legacy_comparison {
             let names = resolve_names(&sources, &file, &names_env).unwrap();
             assert!(
                 names.diagnostics().is_empty(),
