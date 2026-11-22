@@ -22152,3 +22152,8 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - [合入后主干 CI](https://github.com/Halckon/Koven/actions/runs/44988577691) 的两端 Targeted 日志均执行了精确的 `recursive_callable_auxiliary_preserves_exact_shared_lifetimes_and_native_release`。原 240 字节源码在两种 Unit 布局验证 SSA、LLVM、借用终止顺序与原 owner 释放。前端测试保留原源码和 Unit drop 端点，移除已被替代的 Single 对照。
 - 重复同一个回调仍只占一个实际 helper 键。在两端通过的 1025 次 CI 用例之外，普通测试用三次传递保留原来源、键和操作数断言；只退役同结果的旧重复回调压力用例。保留旧两条有意不同的压力对照，直到其历史合同完成独立收口。
 - 下一步继续迁移仍调用单文件前端入口的仓内用例，再直接移除公开入口；保留 Unit 共用的每源名称解析、错误类型和共享实现。此处不改实验 CLI 或 Unit Compatibility，不标记 SPEC-0341 完成。
+
+### D10：按 Unit 新合同退役旧 callable planner 夹具
+
+- 旧递归 owner 特化增长与旧「每个闭包都产生一个 helper 实例」按 ADR-0034 不再是生产合同；对照已在双平台主干以原源码验证，分别改为递归借用 view 有限闭合、不同借用操作数共享一个 helper 键。实际 1024 / 1025 个不同专门化键上限另有 Unit 双平台验证，不以这两个用例替代。
+- 删除只服务于两项历史断言的私有 Single planner 测试引擎及内部数值 guard；保留 Unit 模式、借用来源、精确标准配额和普通重复来源用例。不改 Unit 生产实例规划，也不删除共享 callable arena。
