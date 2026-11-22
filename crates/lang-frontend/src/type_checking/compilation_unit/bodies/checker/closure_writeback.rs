@@ -93,8 +93,18 @@ impl BodyChecker<'_> {
         if let Some(origin) = self.closure_origin(callee)
             && let Some(effect) = self.closure_effects.get(&origin)
         {
-            self.flow_versions
-                .mark_pending(effect.captures.iter().copied().map(FlowKey::Symbol));
+            for symbol in effect.captures.iter().copied() {
+                let key = FlowKey::Symbol(symbol);
+                self.flow_versions.replace_pending(key, true);
+                if self.flow_versions.tracks_mutable(key) {
+                    self.parts
+                        .storage_recovery
+                        .pending_mutable_origins
+                        .entry(symbol)
+                        .or_default()
+                        .indirect = true;
+                }
+            }
         }
     }
 }

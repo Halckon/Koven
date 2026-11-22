@@ -269,21 +269,10 @@ fn mutable_iteration_source_uses_reaching_writes() {
         // gaps are being closed. All other rows use both Unit layouts now.
         let needs_legacy_comparison = matches!(
             case,
-            "break does not reach header"
-                | "continue backedge"
-                | "delayed generic lambda uses its source-position bindings"
+            "continue backedge"
                 | "fallthrough backedge"
                 | "nested loop break"
-                | "one branch writes pending"
-                | "reachable later constructor operand still writes"
                 | "transitive backedge retains independent provider"
-                | "unknown when condition can write"
-                | "winning overload lambda uses its source-position bindings"
-        );
-        let compare_lambda_flow = matches!(
-            case,
-            "delayed generic lambda uses its source-position bindings"
-                | "winning overload lambda uses its source-position bindings"
         );
         let mut sources = SourceMap::new();
         let text = format!(
@@ -336,9 +325,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 panic!("{case}: expected source diagnostic");
             };
             assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
-            if !compare_lambda_flow {
-                continue;
-            }
+            continue;
         }
         for input in [
             SourceUnitInput::new("root", "mutable-provider.ko", source, &file),
@@ -371,24 +358,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
             else {
                 panic!("{case}: expected source diagnostic");
             };
-            if compare_lambda_flow {
-                // Still exercise the strict legacy diagnostic assertion above while
-                // Unit's downstream diagnostic is being fixed. Require every real
-                // external root in addition to the exact source-position plans.
-                let roots = diagnostics
-                    .iter()
-                    .filter(|diagnostic| {
-                        matches!(
-                            sources.slice(diagnostic.primary_span()),
-                            Ok("outside" | "outside()")
-                        )
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                assert_unresolved_external_roots(case, &text, &sources, &roots);
-            } else {
-                assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
-            }
+            assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
@@ -498,6 +468,46 @@ fn nullable_boolean_elvis_keeps_the_bypass_path_pending() {
                     ))
         );
     }
+}
+
+#[test]
+fn an_indirect_writeback_does_not_borrow_a_local_diagnostic_origin() {
+    let text = "fun update(inout row: List<Int>, p: List<Int>): Unit {
+        row = if (outside()) p else p
+    }
+    fun run(p: List<Int>, flag: Boolean): Unit {
+        var row = p
+        if (flag) { row = if (outside()) p else p }
+        row = p
+        update(&row, p)
+        for (value in row) {}
+    }";
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, "indirect-provider.ko", text);
+    let (mut environment, types) = standard_environments();
+    environment.declare_function("outside").unwrap();
+    let inputs = [SourceUnitInput::memory_document(source, &file)];
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    assert!(typed.sequential_iterations().is_empty());
+    let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed)
+    else {
+        panic!("indirect pending provider must not qualify");
+    };
+    let header = text.rfind("in row").unwrap() + "in ".len();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().to_string() == "L0165"
+                && diagnostic.primary_span().start() == header
+                && sources.slice(diagnostic.primary_span()) == Ok("row")),
+        "{diagnostics:?}"
+    );
 }
 
 fn assert_unresolved_external_roots(

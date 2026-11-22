@@ -135,12 +135,16 @@ impl BodyChecker<'_> {
             && checks_storage
             && let Some(key) = self.pending_flow_key(source, target)
         {
-            self.flow_versions.replace_pending(
-                key,
-                replacement_pending
-                    || self.contains_unresolved_call_type(target_type)
-                    || operator != AssignmentOperator::Assign && target_pending,
-            );
+            let unresolved_target = self.contains_unresolved_call_type(target_type);
+            let pending = replacement_pending
+                || unresolved_target
+                || operator != AssignmentOperator::Assign && target_pending;
+            self.flow_versions.replace_pending(key, pending);
+            if pending {
+                let origin = (operator == AssignmentOperator::Assign && !unresolved_target)
+                    .then_some(value_id);
+                self.note_pending_mutable_origin(key, origin);
+            }
         }
         if (operator != AssignmentOperator::Assign && !integer_statement)
             || self.is_deferred(target_result.ty)
