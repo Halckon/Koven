@@ -661,80 +661,89 @@ fn cross_file_case_aliases_preserve_source_qualified_identity() {
 #[test]
 fn inout_case_temporaries_keep_l0122_and_mutable_places_stay_valid() {
     let grouped = INOUT.replace("&Flag.On", "&((Flag.On))");
-    let invalid = [INOUT, &grouped].map(collect);
-    let valid = collect(MUTABLE);
-    for checked in &invalid {
-        let parameter = parameter_span(&checked.sources, &checked.file, "touch");
-        assert_eq!(checked.sources.slice(parameter), Ok("inout value: Flag"));
-        assert_eq!((parameter.start(), parameter.end()), (38, 55));
-        let single_parameter = checked
-            .names
-            .symbols()
-            .iter()
-            .find(|symbol| symbol.kind() == SymbolKind::ValueParameter && symbol.name() == "value")
-            .expect("selected single parameter symbol")
-            .span();
-        assert_eq!((single_parameter.start(), single_parameter.end()), (44, 49));
-        assert_eq!(checked.sources.slice(single_parameter), Ok("value"));
-        let marker = checked
-            .sources
-            .span(checked.file.source_id(), 91, 92)
-            .unwrap();
-        assert_eq!(checked.sources.slice(marker), Ok("&"));
-        for (diagnostics, parameter_label) in [
-            (checked.raw.diagnostics(), single_parameter),
-            (checked.unit.raw.diagnostics(), parameter),
-        ] {
-            assert_eq!(
-                diagnostics.len(),
-                1,
-                "type-stage diagnostics: {diagnostics:?}"
-            );
-            let diagnostic = &diagnostics[0];
-            assert_eq!(diagnostic.code().to_string(), "L0122");
-            assert_eq!(diagnostic.primary_span(), marker);
-            let labels = diagnostic
-                .details()
+    for rooted in [false, true] {
+        let collect = |text: &str| collect_unit_fixture(text, rooted);
+        let invalid = [INOUT, &grouped].map(collect);
+        let valid = collect(MUTABLE);
+        for checked in &invalid {
+            let parameter = parameter_span(&checked.sources, &checked.file, "touch");
+            assert_eq!(checked.sources.slice(parameter), Ok("inout value: Flag"));
+            assert_eq!((parameter.start(), parameter.end()), (38, 55));
+            let marker = checked
+                .sources
+                .span(checked.file.source_id(), 91, 92)
+                .unwrap();
+            assert_eq!(checked.sources.slice(marker), Ok("&"));
+            for diagnostics in [
+                checked.unit.raw.diagnostics(),
+                source_diagnostics(&checked.unit.final_result),
+            ] {
+                let [diagnostic] = diagnostics else {
+                    panic!("one Inout diagnostic: {diagnostics:?}")
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0122");
+                assert_eq!(diagnostic.primary_span(), marker);
+                assert!(diagnostic.details().iter().any(|detail|
+                    matches!(detail, DiagnosticDetail::Label(label) if label.span() == parameter)
+                ), "selected parameter label: {diagnostic:?}");
+            }
+            assert!(matches!(
+                checked.unit.owned,
+                UnitOwnershipResult::Unqualified
+            ));
+        }
+        assert!(valid.unit.raw.diagnostics().is_empty());
+        assert!(
+            valid.unit.final_result.is_ok(),
+            "{:?}",
+            valid.unit.final_result
+        );
+        let call = valid.unit_expression("touch(&value)");
+        let operand = valid.unit_expression("value");
+        let [argument] = valid
+            .unit
+            .raw
+            .call(call)
+            .expect("typed touch call")
+            .arguments()
+        else {
+            panic!("one mutable argument");
+        };
+        assert_eq!(argument.parameter_index(), 0);
+        assert_eq!(argument.mode(), ParameterMode::Inout);
+        assert_eq!(argument.category(), ExpressionCategory::Place);
+        assert_eq!(
+            valid.unit.raw.expression_category(operand),
+            Some(ExpressionCategory::Place)
+        );
+        let loan = assert_unit_loan(
+            &valid.sources,
+            &valid.file,
+            &valid.unit,
+            call,
+            operand,
+            LoanKind::Exclusive,
+            false,
+        );
+        let UnitLoanTarget::Place(place) = loan.target() else {
+            panic!("mutable place loan");
+        };
+        assert!(place.is_root());
+        assert!(valid.unit.names.names().references().iter().any(
+            |reference| reference.source_unit() == operand.source_unit()
+                && reference.span() == span(&valid.file, operand.expression())
+                && reference.namespace() == Some(Namespace::Value)
+                && reference.target() == &UnitReferenceTarget::Symbol(place.root())
+        ));
+        let resolution =
+            valid.unit.names.names().source_units()[operand.source_unit().index()].resolution();
+        assert!(
+            resolution
+                .symbols()
                 .iter()
-                .filter_map(|detail| match detail {
-                    DiagnosticDetail::Label(label) => Some(label.span()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert!(
-                labels.contains(&parameter_label),
-                "actual selected parameter label: {labels:?}"
-            );
-        }
-        for result in [&checked.final_result, &checked.unit.final_result] {
-            let diagnostics = source_diagnostics(result);
-            assert_eq!(diagnostics.len(), 1, "no final cascade: {diagnostics:?}");
-            assert_eq!(diagnostics[0].code().to_string(), "L0122");
-            assert_eq!(diagnostics[0].primary_span(), marker);
-        }
+                .any(|symbol| symbol.id() == place.root().symbol()
+                    && symbol.name() == "value"
+                    && symbol.kind() == SymbolKind::Variable)
+        );
     }
-    valid.clean_raw();
-    assert_argument_category(
-        &valid,
-        "touch(&value)",
-        "value",
-        0,
-        ParameterMode::Inout,
-        ExpressionCategory::Place,
-    );
-    assert_place_loan(
-        &valid,
-        "touch(&value)",
-        "value",
-        "value",
-        None,
-        false,
-        LoanKind::Exclusive,
-    );
-    assert!(valid.final_result.is_ok(), "{:?}", valid.final_result);
-    assert!(
-        valid.unit.final_result.is_ok(),
-        "{:?}",
-        valid.unit.final_result
-    );
 }
