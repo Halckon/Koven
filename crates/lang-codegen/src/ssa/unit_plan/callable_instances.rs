@@ -62,11 +62,53 @@ pub(crate) struct UnitCallablePlan {
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
 
+/// Only matching checked loans admit synchronous runtime callback operands.
+#[derive(Default)]
+struct RuntimeCallbackLoans {
+    constructors: BTreeSet<UnitExpressionId>,
+    map_actions: BTreeSet<(UnitExpressionId, UnitExpressionId)>,
+}
+
+impl RuntimeCallbackLoans {
+    fn collect(typed: &CompilationUnitTypes, owned: &dyn UnitLoweringFacts) -> Self {
+        let mut index = Self::default();
+        let constructors = typed
+            .container_constructions()
+            .iter()
+            .filter(|descriptor| {
+                descriptor.kind()
+                    == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
+            })
+            .map(|descriptor| descriptor.expression())
+            .collect::<BTreeSet<_>>();
+        let map_actions = typed
+            .map_with_values()
+            .iter()
+            .map(|descriptor| (descriptor.expression(), descriptor.action()))
+            .collect::<BTreeSet<_>>();
+        if constructors.is_empty() && map_actions.is_empty() {
+            return index;
+        }
+        for loan in owned.loans() {
+            let call = loan.call();
+            if constructors.contains(&call) {
+                index.constructors.insert(call);
+            }
+            let action = (call, loan.argument());
+            if map_actions.contains(&action) {
+                index.map_actions.insert(action);
+            }
+        }
+        index
+    }
+}
+
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
     parsed: &'a [&'a ParsedFile],
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
+    runtime_callback_loans: RuntimeCallbackLoans,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
 }
@@ -84,6 +126,7 @@ impl<'a> CallablePlanner<'a> {
             parsed,
             typed,
             owned,
+            runtime_callback_loans: RuntimeCallbackLoans::collect(typed, owned),
             templates,
             by_target,
         }
@@ -125,10 +168,8 @@ impl<'a> CallablePlanner<'a> {
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
         for descriptor in self.typed.container_constructions() {
             if descriptor.expression().source_unit() != source_unit
-                || descriptor.kind()
-                    != lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
                 // A source constructor that never establishes its first Borrow does not run.
-                || !self.owned.loans().iter().any(|loan| loan.call() == descriptor.expression())
+                || !self.runtime_callback_loans.constructors.contains(&descriptor.expression())
             {
                 continue;
             }
@@ -184,10 +225,9 @@ impl<'a> CallablePlanner<'a> {
             let call = descriptor.expression();
             if call.source_unit() != source_unit
                 || !self
-                    .owned
-                    .loans()
-                    .iter()
-                    .any(|loan| loan.call() == call && loan.argument() == descriptor.action())
+                    .runtime_callback_loans
+                    .map_actions
+                    .contains(&(call, descriptor.action()))
             {
                 continue;
             }
