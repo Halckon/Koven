@@ -1,10 +1,11 @@
 use super::*;
 use lang_frontend::{
     analysis::{UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery},
-    ownership_checking::{DropPoint, IterationCleanupAction, check_ownership},
+    ownership_checking::{UnitDropPoint, UnitIterationCleanupAction as Action},
     parser::{Expression, Statement},
     type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
+        FinalTypeAdmissionError, UnitStatementId, complete_compilation_unit_types,
+        complete_file_types,
     },
 };
 
@@ -576,54 +577,112 @@ fn resolved_forward_constant_keeps_single_iteration_plan() {
 }
 
 #[test]
-fn pending_inner_loop_jumps_do_not_end_the_outer_provider() {
-    let mut sources = SourceMap::new();
-    let (_, file) = parsed(
-        &mut sources,
-        "nested-pending-loop.ko",
-        "fun test(range: IntRange, flag: Boolean, stop: Boolean): Unit {
-             for (outer in range) {
-                 for (inner in if (outside()) range else range) {
-                     if (flag) { break }
-                     if (stop) { return }
-                     continue
-                 }
+fn pending_inner_loop_cannot_publish_cleanup_and_resolved_jumps_keep_outer_lifetime() {
+    let template = "fun test(range: IntRange, flag: Boolean, stop: Boolean): Unit {
+         for (outer in range) {
+             for (inner in SOURCE) {
+                 if (flag) { break }
+                 if (stop) { return }
+                 continue
              }
-         }",
-    );
-    let (mut names_env, types_env) = standard_environments();
-    names_env.declare_function("outside").unwrap();
-    let names = resolve_names(&sources, &file, &names_env).unwrap();
-    let typed = check_types(&sources, &file, &names, &types_env).unwrap();
-    let owned = check_ownership(&sources, &file, &names, &typed).unwrap();
-    let [outer] = owned.iterations() else {
-        panic!("expected only the outer provider: {:?}", owned.iterations());
-    };
-    let outer_statement = outer.descriptor().statement();
-    for (jump, node) in file.ast().expressions().iter() {
-        let ended = owned
-            .cleanup_steps()
+         }
+     }";
+    for pending in [true, false] {
+        let text = template.replace(
+            "SOURCE",
+            if pending {
+                "if (outside()) range else range"
+            } else {
+                "range"
+            },
+        );
+        let mut sources = SourceMap::new();
+        let (source, file) = parsed(&mut sources, "nested-provider.ko", &text);
+        let (mut names_env, types_env) = standard_environments();
+        names_env.declare_function("outside").unwrap();
+        let snapshot = analyze_parsed_unit_names(
+            sources,
+            vec![(UnitSourceDescriptor::memory_document(source), file)],
+            names_env,
+        )
+        .unwrap();
+        let (typed, owned) = analyze_unit_recovery(&snapshot, &types_env).unwrap();
+        let inputs = snapshot.inputs();
+        let names = snapshot.validated_names().unwrap();
+        let source_id = names.names().index().source_units()[0].id();
+        let file = inputs[0].parsed();
+        let mut statements = file
+            .ast()
+            .statements()
             .iter()
-            .filter_map(|(point, action)| match action {
-                IterationCleanupAction::FinishProvider(statement)
-                    if *point == DropPoint::ControlTransfer(jump) =>
-                {
-                    Some(*statement)
-                }
-                _ => None,
-            })
+            .filter(|(_, node)| matches!(node.payload(), Statement::For { .. }))
             .collect::<Vec<_>>();
-        match node.payload() {
-            Expression::Break { .. } | Expression::Continue { .. } => {
-                assert!(ended.is_empty(), "{:?}", owned.cleanup_steps());
-                assert!(!owned.cleanup_steps().iter().any(|(point, action)| {
-                    *point == DropPoint::ControlTransfer(jump)
-                        && matches!(action, IterationCleanupAction::EndElement(_))
-                }));
-            }
-            Expression::Return { .. } => assert_eq!(ended, [outer_statement]),
-            _ => {}
+        statements.sort_unstable_by_key(|(_, node)| node.span().start());
+        let [outer, inner] = statements
+            .into_iter()
+            .map(|(local, _)| UnitStatementId::new(source_id, local))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("exactly two loops");
+        assert!(typed.sequential_iteration(outer).is_some());
+        assert_eq!(typed.sequential_iteration(inner).is_some(), !pending);
+        let complete =
+            complete_compilation_unit_types(snapshot.sources(), &inputs, names, &types_env, &typed);
+        if pending {
+            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = complete else {
+                panic!("pending inner provider must fail final admission");
+            };
+            let [diagnostic] = diagnostics.as_slice() else {
+                panic!("{diagnostics:?}")
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0165");
+            assert!(matches!(
+                snapshot.sources().slice(diagnostic.primary_span()),
+                Ok("outside" | "outside()")
+            ));
+            assert!(owned.iterations().is_empty());
+            assert!(owned.validate().is_err());
+            continue;
         }
+        complete.expect("resolved control case must pass final admission");
+        assert!(owned.iteration(outer).is_some());
+        assert!(owned.iteration(inner).is_some());
+        let mut seen_jumps = 0;
+        for (jump, node) in file.ast().expressions().iter() {
+            let expected: &[_] = match node.payload() {
+                Expression::Break { .. } => &[inner],
+                Expression::Continue { .. } => &[],
+                Expression::Return { .. } => &[inner, outer],
+                _ => continue,
+            };
+            seen_jumps += 1;
+            let actions = owned
+                .iteration_cleanup_at(UnitDropPoint::ControlTransfer(UnitExpressionId::new(
+                    source_id, jump,
+                )))
+                .expect("resolved jump has a cleanup sequence");
+            let ended = actions
+                .iter()
+                .filter_map(|action| match action {
+                    Action::FinishProvider(statement) => Some(*statement),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ended, expected);
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|action| matches!(
+                        action, Action::EndElement(statement) if *statement == outer
+                    ))
+                    .count(),
+                usize::from(matches!(node.payload(), Expression::Return { .. }))
+            );
+        }
+        assert_eq!(seen_jumps, 3);
+        owned
+            .validate()
+            .expect("resolved provider cleanup must be valid");
     }
 }
 
