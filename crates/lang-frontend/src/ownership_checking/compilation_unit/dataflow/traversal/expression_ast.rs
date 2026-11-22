@@ -116,7 +116,15 @@ impl Checker<'_> {
                 ..
             } if let Some(selection) = self.elvis_selection(id, left)? => {
                 let errors = self.diagnostics.len();
-                let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
+                let left_use = if matches!(
+                    selection,
+                    super::super::elvis::ElvisSelection::BorrowedProjection
+                ) {
+                    selection.rhs_use()
+                } else {
+                    ExpressionUse::Read
+                };
+                let mut flows = self.check_expression(left, state, left_use)?;
                 if let Some(next) = flows.next.take() {
                     if selection.may_skip_rhs() {
                         let mut selected = next.clone();

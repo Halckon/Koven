@@ -11,6 +11,7 @@ use crate::{
 pub(super) enum ElvisSelection {
     OnlyNull,
     Copy,
+    BorrowedProjection,
     Move {
         expression: ExpressionId,
         symbol: UnitSymbolId,
@@ -20,7 +21,7 @@ pub(super) enum ElvisSelection {
 impl ElvisSelection {
     pub(super) fn rhs_use(self) -> ExpressionUse {
         match self {
-            Self::Move { .. } => ExpressionUse::Consume {
+            Self::Move { .. } | Self::BorrowedProjection => ExpressionUse::Consume {
                 parameter_span: None,
             },
             _ => ExpressionUse::Read,
@@ -75,16 +76,31 @@ impl Checker<'_> {
                         && result_copy == Copyability::MoveOnly
                         && !self.type_has_closure_storage(*inner)
                         && let Some(place) = self.place(left)?
-                        && place.is_root()
-                        && self.symbol_kind(place.root())
-                            != Some(crate::name_resolution::SymbolKind::Field)
                     {
-                        return Ok(Some(ElvisSelection::Move {
-                            expression: left,
-                            symbol: place.root(),
-                        }));
+                        return Ok(Some(
+                            if place.is_root() && self.symbol_kind(place.root()) != Some(crate::name_resolution::SymbolKind::Field) {
+                                ElvisSelection::Move {
+                                    expression: left,
+                                    symbol: place.root(),
+                                }
+                            } else {
+                                ElvisSelection::BorrowedProjection
+                            },
+                        ));
                     }
                     return Ok(None);
+                }
+                Expression::Member { .. } | Expression::Index { .. }
+                    if result_copy == Copyability::MoveOnly
+                        && self.typed.expression_type(self.unit_expression(left)).is_some_and(|ty| {
+                            matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nullable(inner))
+                                if self.typed.copyability(*inner) == Copyability::MoveOnly)
+                        })
+                        && self.place(left)?.is_some_and(|place| !place.is_root()) =>
+                {
+                    // A resolved field/element must pass the usual partial-move
+                    // checks before it could select an owned result.
+                    return Ok(Some(ElvisSelection::BorrowedProjection));
                 }
                 _ => return Ok(None),
             }

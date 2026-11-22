@@ -26,6 +26,10 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         use super::super::elvis::ElvisSelection;
+        if matches!(selection, ElvisSelection::BorrowedProjection) {
+            // Recovery must never publish an owned projected Elvis transfer.
+            self.defer_resource(id);
+        }
         let moves = matches!(selection, ElvisSelection::Move { .. });
         let left_use = if moves {
             DropExpressionUse::Place

@@ -175,24 +175,35 @@ fn elvis_move_only_source_transfers_only_on_the_non_null_edge() {
 }
 
 #[test]
-fn legacy_elvis_projection_requires_a_full_source_transfer_contract() {
-    for (text, expected) in [
+fn elvis_cannot_move_a_field_or_indexed_element_out_of_its_owner() {
+    for (text, expected, operand) in [
         (
             "class Node {}\nclass Holder(val item: Node?)\nfun run(own h: Holder): Node = h.item ?: Node()",
-            vec!["L0132"],
+            "L0132",
+            "item",
+        ),
+        (
+            "class Node {}\nclass Holder(val item: Node?) { own fun run(): Node = item ?: Node() }",
+            "L0132",
+            "item",
         ),
         (
             "class Node {}\nfun run(own xs: List<Node?>): Node = xs[0] ?: Node()",
-            vec!["L0136"],
+            "L0136",
+            "xs[0]",
         ),
     ] {
-        let (_, _, owned) = checked(text);
-        let codes = owned
-            .diagnostics()
-            .iter()
-            .map(|d| d.code().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(codes, expected, "{text}");
+        with_iteration_unit_evidence(text, |sources, _, _, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{text}: {:?}", owned.diagnostics());
+            };
+            let span = diagnostic.primary_span();
+            assert_eq!(diagnostic.code().to_string(), expected);
+            assert_eq!(sources.slice(span), Ok(operand));
+            assert_eq!(span.start(), text.rfind(operand).unwrap());
+            assert!(owned.drops().is_empty());
+            assert!(owned.clone().validate().is_err());
+        });
     }
 }
 
