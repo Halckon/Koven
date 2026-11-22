@@ -1,19 +1,15 @@
-//! 同步借用结果的双 Unit 合同及仍独立比较的 Single nullable 对照。
+//! 同步借用结果的双 Unit 合同。
 use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitId, SourceUnitInput, SourceUnitKey, ValidatedCompilationUnitNames,
-        index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        index_compilation_unit, resolve_compilation_unit_names,
     },
-    ownership_checking::{
-        CompilationUnitOwnership, OwnershipCheckedFile, check_compilation_unit_ownership,
-        check_ownership,
-    },
+    ownership_checking::{CompilationUnitOwnership, check_compilation_unit_ownership},
     parser::{ParsedFile, parse_file},
     source::SourceMap,
     type_checking::{
-        check_compilation_unit_types, check_types, complete_compilation_unit_types,
-        standard_environments,
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -32,58 +28,6 @@ mod owned_auxiliary;
 #[path = "ownership_nested_borrow_arguments/parent_transport.rs"]
 mod parent_transport;
 
-struct Checked {
-    single: OwnershipCheckedFile,
-    unit: CompilationUnitOwnership,
-}
-
-fn checked(text: &str, rooted: bool) -> Checked {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("nested_borrow.ko", text).unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let single = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    let inputs = [if rooted {
-        SourceUnitInput::new("root", "nested_borrow.ko", source, &parsed)
-    } else {
-        SourceUnitInput::memory_document(source, &parsed)
-    }];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let [indexed] = index.source_units() else {
-        panic!("one original source")
-    };
-    assert_eq!(indexed.source_id(), source);
-    match (rooted, indexed.key()) {
-        (false, lang_frontend::name_resolution::SourceUnitKey::MemoryDocument) => {}
-        (true, lang_frontend::name_resolution::SourceUnitKey::Rooted { root, logical_path }) => {
-            assert_eq!(root.as_str(), "root");
-            assert_eq!(logical_path.as_str(), "nested_borrow.ko");
-        }
-        _ => panic!("requested entry identity"),
-    }
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let unit = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
-    Checked { single, unit }
-}
-
-// Unit-only cases use the original source in both layouts. Other positive cases
-// retain independent Single event checks until Unit equivalents are proved.
 struct UnitChecked {
     sources: SourceMap,
     parsed: ParsedFile,
@@ -735,22 +679,6 @@ fn nullable_parent_conflict_reports_the_unit_selected_inout_parameter() {
         expect_span(parameter.span(), (80, 98), "inout changed: Int");
     }
     assert_rejected_without_executable_ownership(&checked);
-}
-
-#[test]
-fn nullable_copy_preserves_a_live_parent_and_ends_a_last_use_source() {
-    // Keep the historical Single/Unit test identity for the L0135 rejection.
-    // The independent source-last-use positive now has its own Unit fixture.
-
-    for rooted in [false, true] {
-        let Checked { single, unit, .. } = checked(NULLABLE_PARENT_OVERLAP, rooted);
-        for diagnostics in [single.diagnostics(), unit.diagnostics()] {
-            let [diagnostic] = diagnostics else {
-                panic!("{diagnostics:?}")
-            };
-            assert_eq!(diagnostic.code().to_string(), "L0135");
-        }
-    }
 }
 
 #[test]
