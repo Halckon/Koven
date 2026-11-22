@@ -219,147 +219,137 @@ fn selected_case_values_are_temporary_but_bindings_and_fields_are_places() {
 
 #[test]
 fn selected_case_qualifiers_keep_final_admission_precise() {
-    let grouped = DIRECT.replace("read(Flag.On)", "read((Flag.On))");
-    let positive = [SHORT, DIRECT, &grouped, GENERIC, PLACES].map(collect);
-    let negative = [
+    for rooted in [false, true] {
+        let collect = |text: &str| collect_unit_fixture(text, rooted);
+        let grouped = DIRECT.replace("read(Flag.On)", "read((Flag.On))");
+        let positive = [SHORT, DIRECT, &grouped, GENERIC, PLACES].map(collect);
+        let negative = [
         ("enum class Flag { On, Off }\nfun invalid(Flag: String): Int = Flag.On\n", "Flag.On", "On", "L0080"),
         ("enum class Flag { On, Off }\nvalue class Holder(val Flag: String)\nfun invalid(holder: Holder): Int = holder.Flag.On\n", "holder.Flag.On", "On", "L0080"),
         ("enum class Maybe<T> { Some(item: T), None }\nfun invalid(): Unit { val missing = Maybe.None }\n", "Maybe.None", "None", "L0144"),
     ].map(|(text, operand, token, code)| (collect(text), operand, token, code));
-    let mixed = collect(MIXED_FAILURES);
-    for (checked, operand, _, _) in &negative {
-        log_unselected_member(checked, operand);
-    }
-    for member in ["Maybe.None", "n.fooBar", "(Maybe).None"] {
-        log_unselected_member(&mixed, member);
-    }
-    assert_failed_case_raw(&negative[2].0, "Maybe.None");
-    assert_failed_case_raw(&mixed, "Maybe.None");
-    // Rejected runtime receivers and unfinished constructions must not acquire static
-    // qualifier privileges. These controls are examined independently of positive final.
-    for (checked, operand, token, code) in &negative {
-        let Expression::Member { name_span, .. } = checked
-            .file
-            .ast()
-            .expressions()
-            .get(checked.expression(operand))
-            .unwrap()
-            .payload()
-        else {
-            panic!("negative source Member");
-        };
-        let expected_primary = *name_span;
-        assert!(
-            checked
-                .raw
-                .construction(checked.expression(operand))
-                .is_none()
-        );
-        assert!(
-            checked
-                .unit
-                .raw
-                .construction(checked.unit_expression(operand))
-                .is_none()
-        );
-        for result in [&checked.final_result, &checked.unit.final_result] {
-            let diagnostics = source_diagnostics(result);
-            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-            assert_eq!(diagnostics[0].code().to_string(), *code);
-            assert_eq!(
-                diagnostics[0].primary_span(),
-                expected_primary,
-                "reject the actual runtime member or unfinished case token"
+        let mixed = collect(MIXED_FAILURES);
+        assert_failed_case_raw(&negative[2].0, "Maybe.None");
+        assert_failed_case_raw(&mixed, "Maybe.None");
+        // Rejected runtime receivers and unfinished constructions must not acquire static
+        // qualifier privileges. These controls are examined independently of positive final.
+        for (checked, operand, token, code) in &negative {
+            let Expression::Member { name_span, .. } = checked
+                .file
+                .ast()
+                .expressions()
+                .get(checked.expression(operand))
+                .unwrap()
+                .payload()
+            else {
+                panic!("negative source Member");
+            };
+            let expected_primary = *name_span;
+            assert!(
+                checked
+                    .unit
+                    .raw
+                    .construction(checked.unit_expression(operand))
+                    .is_none()
             );
+            {
+                let diagnostics = source_diagnostics(&checked.unit.final_result);
+                assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+                assert_eq!(diagnostics[0].code().to_string(), *code);
+                assert_eq!(
+                    diagnostics[0].primary_span(),
+                    expected_primary,
+                    "reject the actual runtime member or unfinished case token"
+                );
+                assert_eq!(
+                    checked.sources.slice(diagnostics[0].primary_span()),
+                    Ok(*token)
+                );
+                assert_eq!(
+                    diagnostics[0].primary_span().source_id(),
+                    checked.file.source_id()
+                );
+            }
+        }
+        let expected = [
+            (
+                "L0144".to_owned(),
+                case_token_span(&mixed.file, mixed.expression("Maybe.None")),
+            ),
+            (
+                "L0080".to_owned(),
+                case_token_span(&mixed.file, mixed.expression("n.fooBar")),
+            ),
+            (
+                "L0080".to_owned(),
+                case_token_span(&mixed.file, mixed.expression("(Maybe).None")),
+            ),
+        ];
+        {
+            let actual = source_diagnostics(&mixed.unit.final_result)
+                .iter()
+                .map(|diagnostic| (diagnostic.code().to_string(), diagnostic.primary_span()))
+                .collect::<Vec<_>>();
             assert_eq!(
-                checked.sources.slice(diagnostics[0].primary_span()),
-                Ok(*token)
-            );
-            assert_eq!(
-                diagnostics[0].primary_span().source_id(),
-                checked.file.source_id()
+                actual, expected,
+                "the failed case cannot suppress independent runtime roots"
             );
         }
-    }
-    let expected = [
-        (
-            "L0144".to_owned(),
-            case_token_span(&mixed.file, mixed.expression("Maybe.None")),
-        ),
-        (
-            "L0080".to_owned(),
-            case_token_span(&mixed.file, mixed.expression("n.fooBar")),
-        ),
-        (
-            "L0080".to_owned(),
-            case_token_span(&mixed.file, mixed.expression("(Maybe).None")),
-        ),
-    ];
-    for result in [&mixed.final_result, &mixed.unit.final_result] {
-        let actual = source_diagnostics(result)
-            .iter()
-            .map(|diagnostic| (diagnostic.code().to_string(), diagnostic.primary_span()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            actual, expected,
-            "the failed case cannot suppress independent runtime roots"
-        );
-    }
-    for (checked, construction) in [
-        (&positive[1], "Flag.On"),
-        (&positive[2], "Flag.On"),
-        (&positive[3], "Maybe.None"),
-    ] {
-        let id = checked.expression(construction);
-        let Expression::Member { receiver, .. } =
-            checked.file.ast().expressions().get(id).unwrap().payload()
-        else {
-            panic!("qualified construction");
-        };
-        let qualifier_span = span(&checked.file, *receiver);
-        let ConstructionTarget::EnumCase(case_id) = checked.raw.construction(id).unwrap().target()
-        else {
-            panic!("selected enum case");
-        };
-        let case = checked
-            .raw
-            .enum_cases()
-            .iter()
-            .find(|case| case.id() == case_id)
-            .unwrap();
-        assert!(
-            checked
-                .names
-                .references()
-                .iter()
-                .any(|reference| reference.span() == qualifier_span
-                    && reference.namespace() == Namespace::Type
-                    && reference.target() == &ReferenceTarget::Symbol(case.root().symbol()))
-        );
-        assert!(
-            checked
+        for (checked, construction) in [
+            (&positive[1], "Flag.On"),
+            (&positive[2], "Flag.On"),
+            (&positive[3], "Maybe.None"),
+        ] {
+            let id = checked.expression(construction);
+            let Expression::Member { receiver, .. } =
+                checked.file.ast().expressions().get(id).unwrap().payload()
+            else {
+                panic!("qualified construction");
+            };
+            let qualifier_span = span(&checked.file, *receiver);
+            let id = checked.unit_expression(construction);
+            assert_unit_case_descriptor(
+                &checked.unit,
+                &checked.file,
+                id,
+                0,
+                construction == "Maybe.None",
+            );
+            let descriptor = checked
                 .unit
-                .names
-                .names()
-                .references()
-                .iter()
-                .any(|reference| reference.span() == qualifier_span
-                    && reference.namespace() == Some(Namespace::Type)
-                    && matches!(reference.target(), UnitReferenceTarget::Declaration(_)))
-        );
-    }
-    for checked in &positive {
-        checked.clean_raw();
-        assert!(
-            checked.final_result.is_ok(),
-            "single final: {:?}",
-            checked.final_result
-        );
-        assert!(
-            checked.unit.final_result.is_ok(),
-            "unit final: {:?}",
-            checked.unit.final_result
-        );
+                .raw
+                .construction(id)
+                .expect("selected enum case");
+            let Some(UnitTypeKind::Nominal { declaration, .. }) =
+                checked.unit.raw.types().get(descriptor.result_type())
+            else {
+                panic!("enum result root");
+            };
+            assert!(
+                checked
+                    .unit
+                    .names
+                    .names()
+                    .references()
+                    .iter()
+                    .any(|reference| reference.source_unit() == id.source_unit()
+                        && reference.span() == qualifier_span
+                        && reference.namespace() == Some(Namespace::Type)
+                        && reference.target() == &UnitReferenceTarget::Declaration(*declaration))
+            );
+        }
+        for checked in &positive {
+            assert!(
+                checked.unit.raw.diagnostics().is_empty(),
+                "{:?}",
+                checked.unit.raw.diagnostics()
+            );
+            assert!(
+                checked.unit.final_result.is_ok(),
+                "unit final: {:?}",
+                checked.unit.final_result
+            );
+        }
     }
 }
 

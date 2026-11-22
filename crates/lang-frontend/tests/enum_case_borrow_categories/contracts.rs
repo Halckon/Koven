@@ -762,45 +762,42 @@ pub(super) fn assert_place_loan(
     assert_eq!(place.element().is_some(), element);
 }
 
-// Preserve the two existing recovery representations; neither is a selected construction.
-pub(super) fn assert_failed_case_raw(checked: &Evidence, member: &str) {
-    let id = checked.expression(member);
-    let unit_id = checked.unit_expression(member);
-    let token = case_token_span(&checked.file, id);
+// Recovery retains the actual case binding but must not publish a construction.
+pub(super) fn assert_failed_case_raw(checked: &UnitFixture, member: &str) {
+    let id = checked.unit_expression(member);
+    let token = case_token_span(&checked.file, id.expression());
+    let raw = &checked.unit.raw;
     let reference = checked
+        .unit
         .names
+        .names()
         .references()
         .iter()
-        .find(|reference| reference.span() == token && reference.namespace() == Namespace::Value)
+        .find(|reference| {
+            reference.source_unit() == id.source_unit()
+                && reference.span() == token
+                && reference.namespace() == Some(Namespace::Value)
+        })
         .expect("failed case still has its original value reference");
-    let ReferenceTarget::Symbol(symbol) = reference.target() else {
+    let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
         panic!("real source enum case symbol");
     };
-    let case = checked
-        .raw
-        .enum_cases()
+    let case = raw
+        .signatures()
+        .declarations()
         .iter()
+        .filter_map(|decl| decl.nominal())
+        .flat_map(|nominal| nominal.enum_cases())
         .find(|case| case.value_symbol() == *symbol)
         .expect("same-analysis case descriptor");
+    assert_eq!(case.name(), "None");
     assert!(case.payloads().is_empty());
-    assert_eq!(checked.raw.expression_type(id), Some(case.root_type()));
-    assert!(
-        matches!(checked.raw.types().get(case.root_type()), Some(TypeKind::Nominal { nominal, arguments }) if *nominal == case.root() && !arguments.is_empty())
-    );
-    let unit_ty = checked
-        .unit
-        .raw
-        .expression_type(unit_id)
-        .expect("real failed Member type");
-    assert_eq!(
-        checked.unit.raw.types().get(unit_ty),
-        Some(&UnitTypeKind::Error)
-    );
-    assert!(checked.raw.construction(id).is_none());
-    assert!(checked.unit.raw.construction(unit_id).is_none());
-    for diagnostics in [checked.raw.diagnostics(), checked.unit.raw.diagnostics()] {
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].code().to_string(), "L0144");
-        assert_eq!(diagnostics[0].primary_span(), token);
-    }
+    let ty = raw.expression_type(id).expect("real recovered Member type");
+    assert_eq!(raw.types().get(ty), Some(&UnitTypeKind::Error));
+    assert!(raw.construction(id).is_none());
+    let [diagnostic] = raw.diagnostics() else {
+        panic!("one raw case diagnostic")
+    };
+    assert_eq!(diagnostic.code().to_string(), "L0144");
+    assert_eq!(diagnostic.primary_span(), token);
 }

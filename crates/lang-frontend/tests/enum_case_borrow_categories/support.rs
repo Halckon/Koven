@@ -143,8 +143,8 @@ pub(super) fn collect_unit(
         inputs
             .iter()
             .map(|input| (
-                input.root_identity().expect("rooted source"),
-                input.logical_path().expect("rooted source"),
+                input.root_identity(),
+                input.logical_path(),
                 input.source_id(),
                 sources.source_text(input.source_id()).map(str::len)
             ))
@@ -210,6 +210,53 @@ pub(super) fn collect_unit(
         raw,
         owned,
         final_result,
+    }
+}
+
+pub(super) struct UnitFixture {
+    pub sources: SourceMap,
+    pub file: ParsedFile,
+    pub unit: UnitEvidence,
+}
+
+impl UnitFixture {
+    pub(super) fn expression(&self, text: &str) -> ExpressionId {
+        expression(&self.sources, &self.file, text)
+    }
+
+    pub(super) fn unit_expression(&self, text: &str) -> UnitExpressionId {
+        UnitExpressionId::new(
+            source_unit(&self.unit.names, self.file.source_id()),
+            self.expression(text),
+        )
+    }
+}
+
+pub(super) fn collect_unit_fixture(text: &str, rooted: bool) -> UnitFixture {
+    let mut sources = SourceMap::new();
+    let path = "enum-case-borrow.ko";
+    let (source, file) = parsed(&mut sources, path, text);
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", path, source, &file)
+    } else {
+        SourceUnitInput::memory_document(source, &file)
+    }];
+    let unit = collect_unit(&sources, &inputs, false);
+    let [entry] = unit.names.names().index().source_units() else {
+        panic!("one original source");
+    };
+    assert_eq!(entry.source_id(), source);
+    assert_eq!(
+        matches!(
+            entry.key(),
+            lang_frontend::name_resolution::SourceUnitKey::Rooted { .. }
+        ),
+        rooted,
+    );
+    UnitFixture {
+        sources,
+        file,
+        unit,
     }
 }
 
@@ -436,90 +483,4 @@ pub(super) fn place_source_path(file: &ParsedFile, id: ExpressionId) -> (Span, V
         Expression::Name => (node.span(), Vec::new()),
         other => panic!("fixture has a source binding/field/element path: {other:?}"),
     }
-}
-
-// Retain failed construction input facts without changing raw type/diagnostic products.
-pub(super) fn log_unselected_member(checked: &Evidence, text: &str) {
-    let id = checked.expression(text);
-    let unit_id = checked.unit_expression(text);
-    let Expression::Member {
-        receiver,
-        name_span,
-        ..
-    } = checked.file.ast().expressions().get(id).unwrap().payload()
-    else {
-        panic!("observation fixture Member");
-    };
-    let receiver = checked.file.ast().expressions().get(*receiver).unwrap();
-    let qualifier_span = match receiver.payload() {
-        Expression::Member { name_span, .. } => *name_span,
-        _ => receiver.span(),
-    };
-    println!(
-        "[0320 failed-member] source={:?} member={:?} token={name_span:?} qualifier={qualifier_span:?}",
-        checked.file.source_id(),
-        span(&checked.file, id)
-    );
-    println!(
-        "[0320 failed-member single] type={:?} construction={:?} diagnostics={:?}",
-        checked
-            .raw
-            .expression_type(id)
-            .map(|ty| (ty, checked.raw.types().get(ty))),
-        checked.raw.construction(id).map(|fact| fact.target()),
-        diagnostic_evidence(checked.raw.diagnostics())
-    );
-    println!("[0320 failed-member single] references={:?} enum_cases={:?}",
-        checked.names.references().iter().filter(|reference| reference.span() == *name_span || reference.span() == qualifier_span).map(|reference| (reference.span(), reference.namespace(), reference.target())).collect::<Vec<_>>(),
-        checked.raw.enum_cases().iter().map(|case| (case.id(), case.value_symbol(), case.root())).collect::<Vec<_>>());
-    println!(
-        "[0320 failed-member single] symbols={:?}",
-        checked
-            .names
-            .symbols()
-            .iter()
-            .filter(|symbol| matches!(
-                symbol.kind(),
-                SymbolKind::EnumVariant | SymbolKind::Classifier
-            ))
-            .map(|symbol| (symbol.id(), symbol.kind(), symbol.span()))
-            .collect::<Vec<_>>()
-    );
-    println!(
-        "[0320 failed-member unit] type={:?} construction={:?} diagnostics={:?}",
-        checked
-            .unit
-            .raw
-            .expression_type(unit_id)
-            .map(|ty| (ty, checked.unit.raw.types().get(ty))),
-        checked
-            .unit
-            .raw
-            .construction(unit_id)
-            .map(|fact| fact.target()),
-        diagnostic_evidence(checked.unit.raw.diagnostics())
-    );
-    println!(
-        "[0320 failed-member unit] references={:?} enum_cases={:?}",
-        checked
-            .unit
-            .names
-            .names()
-            .references()
-            .iter()
-            .filter(|reference| reference.source_unit() == unit_id.source_unit()
-                && (reference.span() == *name_span || reference.span() == qualifier_span))
-            .map(|reference| (reference.span(), reference.namespace(), reference.target()))
-            .collect::<Vec<_>>(),
-        checked
-            .unit
-            .raw
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|declaration| declaration.nominal())
-            .flat_map(|nominal| nominal.enum_cases())
-            .map(|case| (case.value_symbol(), case.name_span()))
-            .collect::<Vec<_>>()
-    );
 }
