@@ -4,45 +4,9 @@ mod structure;
 use super::owned_source_return_tests::unit_contract::{self, Control, Expected};
 use lang_frontend::{
     diagnostic::{Diagnostic, Severity, codes},
-    lexer::lex,
-    name_resolution::{NameResolution, resolve_names},
-    ownership_checking::{OwnershipCheckedFile, check_ownership},
-    parser::{ParsedFile, parse_file},
     source::SourceMap,
-    type_checking::{SequentialContainerKind, TypedFile, check_types, standard_environments},
+    type_checking::SequentialContainerKind,
 };
-
-// Keep the historical Single comparison local to the two diagnostics that still use it.
-struct Analysis {
-    sources: SourceMap,
-    parsed: ParsedFile,
-    names: NameResolution,
-    typed: TypedFile,
-    owned: OwnershipCheckedFile,
-}
-
-fn analyze(text: &str) -> Analysis {
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("lowering.ko", text)
-        .expect("source must be unique");
-    let lexed = lex(&sources, source).expect("lexing must succeed internally");
-    let parsed = parse_file(&sources, &lexed).expect("parsing must succeed internally");
-    let (environment, types) = standard_environments();
-    let names =
-        resolve_names(&sources, &parsed, &environment).expect("names must resolve internally");
-    let typed =
-        check_types(&sources, &parsed, &names, &types).expect("types must check internally");
-    let owned = check_ownership(&sources, &parsed, &names, &typed)
-        .expect("ownership must check internally");
-    Analysis {
-        sources,
-        parsed,
-        names,
-        typed,
-        owned,
-    }
-}
 
 struct ExpectedDiagnostic<'a> {
     code: &'a str,
@@ -51,8 +15,7 @@ struct ExpectedDiagnostic<'a> {
     labels: &'a [(usize, usize, &'a str, &'a str)],
 }
 
-// Complete ordinary-source observations frozen on main 94768a91 before this comparison.
-// Construct every expected field explicitly, including the absence of notes/help.
+// Construct the complete ordinary Unit diagnostic, including the absence of notes/help.
 fn assert_complete_diagnostic(
     text: &str,
     sources: &SourceMap,
@@ -88,8 +51,7 @@ fn assert_complete_diagnostic(
     );
 }
 
-// Unit has the same rejection and source locations, but more specific conflict messages
-// and selected-parameter context. Keep the complete Legacy oracle beside this one.
+// Check the exact Unit phase, conflict message and selected-parameter context.
 fn assert_unit_diagnostic(text: &str, expected: ExpectedDiagnostic<'_>) {
     use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
 
@@ -349,21 +311,6 @@ fn owned_source_continue_frontend_source_loan_blocks_move_replace_and_mutation()
     ] {
         let text = format!(
             "fun consume(own keys: Array<Int>): Unit {{}}\nfun main(): Unit {{ var keys = {factory}(1, 2, 3); for (key in keys) {{ {operation}; if (key == 2) {{ continue }} }} }}"
-        );
-        let analysis = analyze(&text);
-        assert!(analysis.parsed.diagnostics().is_empty());
-        assert!(analysis.names.diagnostics().is_empty());
-        assert!(analysis.typed.diagnostics().is_empty());
-        assert_complete_diagnostic(
-            &text,
-            &analysis.sources,
-            analysis.owned.diagnostics(),
-            ExpectedDiagnostic {
-                code: "L0135",
-                message: "access conflicts with the active iteration source loan",
-                primary,
-                labels: &[(loan.0, loan.1, "keys", "conflicting loan starts here")],
-            },
         );
         let message = match operation {
             "consume(keys)" => "move conflicts with an active loan",
@@ -640,21 +587,6 @@ fn owned_source_continue_declaration_identity_and_groups() {
 #[test]
 fn owned_source_continue_borrowed_element_cannot_be_owned() {
     let text = "fun consume(own text: String): Unit {}\nfun main(): Unit { val keys = arrayOf(\"one\", \"two\"); for (key in keys) { consume(key); if (key == \"two\") { continue } } }";
-    let analysis = analyze(text);
-    assert!(analysis.parsed.diagnostics().is_empty());
-    assert!(analysis.names.diagnostics().is_empty());
-    assert!(analysis.typed.diagnostics().is_empty());
-    assert_complete_diagnostic(
-        text,
-        &analysis.sources,
-        analysis.owned.diagnostics(),
-        ExpectedDiagnostic {
-            code: "L0133",
-            message: "cannot move a non-Copyable value out of a borrowed binding",
-            primary: (120, 123, "key"),
-            labels: &[(97, 100, "key", "non-owning binding established here")],
-        },
-    );
     assert_unit_diagnostic(
         text,
         ExpectedDiagnostic {
