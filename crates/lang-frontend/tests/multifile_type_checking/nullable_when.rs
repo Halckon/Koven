@@ -1,4 +1,4 @@
-//! Ordinary source checks for the unit nullable-when flow gap (Phase 2 only).
+//! Source-qualified nullable-when flow and admission checks (Phase 2).
 //! Fixtures reuse the existing single-file cases in tests/type_checking.rs.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -7,17 +7,16 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     diagnostic::Diagnostic,
     name_resolution::{
-        NameResolution, Namespace, ReferenceTarget, SourceUnitId, SourceUnitInput, Symbol,
-        SymbolId, SymbolKind, UnitReferenceTarget, UnitSymbolId, ValidatedCompilationUnitNames,
-        index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        NameResolution, Namespace, SourceUnitId, SourceUnitInput, Symbol, SymbolKind,
+        UnitReferenceTarget, UnitSymbolId, ValidatedCompilationUnitNames, index_compilation_unit,
+        resolve_compilation_unit_names,
     },
     parser::{Expression, Item, NameMarker, ParsedFile, Statement, VariableKind},
     source::{SourceMap, Span},
     type_checking::{
-        AggregateProjectionKind, BuiltinType, CompilationUnitTypes, FinalTypeAdmissionError,
-        TypeKind, TypedFile, UnitAggregateProjectionKind, UnitExpressionId, UnitTypeKind,
-        check_compilation_unit_types, check_types, complete_compilation_unit_types,
-        complete_file_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, FinalTypeAdmissionError, UnitAggregateProjectionKind,
+        UnitExpressionId, UnitTypeKind, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -170,9 +169,9 @@ fn nullable_boolean_finite_orders_keep_source_qualified_non_null_reads() {
 fn observe_matrix(cases: &[Case], expected_count: usize) {
     let mut observations = Vec::with_capacity(cases.len() * 2);
     for &case in cases {
-        for unit in [false, true] {
+        for rooted in [false, true] {
             let mut observation = Observation {
-                label: format!("{case:?}/{}", if unit { "unit" } else { "single" }),
+                label: format!("{case:?}/{}", if rooted { "rooted" } else { "memory" }),
                 stage: "parse; names/raw/complete not reached",
                 checks: Vec::new(),
                 details: Vec::new(),
@@ -192,11 +191,7 @@ fn observe_matrix(cases: &[Case], expected_count: usize) {
                 if !file.diagnostics().is_empty() {
                     return Err("parser diagnostics; names/raw/complete not reached".to_owned());
                 }
-                if unit {
-                    observe_unit(case, &sources, &file, &mut observation)
-                } else {
-                    observe_single(case, &sources, &file, &mut observation)
-                }
+                observe_unit(case, &sources, &file, rooted, &mut observation)
             }));
             match result {
                 Ok(Ok(())) => observation.stage = "observed",
@@ -215,8 +210,6 @@ fn observe_matrix(cases: &[Case], expected_count: usize) {
             observations.push(observation);
         }
     }
-    // Print successful controls too, so the first red run retains every observation.
-    eprintln!("nullable when observations:\n{observations:#?}");
     assert_eq!(observations.len(), expected_count);
     assert!(
         observations.iter().all(Observation::passed),
@@ -224,178 +217,19 @@ fn observe_matrix(cases: &[Case], expected_count: usize) {
     );
 }
 
-fn observe_single(
-    case: Case,
-    sources: &SourceMap,
-    file: &ParsedFile,
-    observation: &mut Observation,
-) -> Result<(), String> {
-    let (environment, types) = standard_environments();
-    observation.stage = "names; raw/complete not reached";
-    let names = resolve_names(sources, file, &environment)
-        .map_err(|error| format!("names internal: {error:?}"))?;
-    observation
-        .details
-        .push(format!("names {:?}", names.diagnostics()));
-    if !names.diagnostics().is_empty() {
-        return Err("name diagnostics; raw/complete not reached".to_owned());
-    }
-    observation.stage = "raw; complete not reached";
-    let typed = check_types(sources, file, &names, &types)
-        .map_err(|error| format!("raw internal: {error:?}"))?;
-    observation
-        .details
-        .push(format!("raw {:?}", typed.diagnostics()));
-    let expressions = file
-        .ast()
-        .expressions()
-        .iter()
-        .map(|(id, node)| {
-            let ty = typed.expression_type(id);
-            (
-                id,
-                node.span(),
-                sources.slice(node.span()),
-                ty,
-                ty.and_then(|ty| typed.types().get(ty)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let storage = names
-        .symbols()
-        .iter()
-        .map(|symbol| {
-            let ty = typed.symbol_type(symbol.id());
-            (symbol, ty, ty.and_then(|ty| typed.types().get(ty)))
-        })
-        .collect::<Vec<_>>();
-    observation.details.push(format!(
-        "expressions {expressions:#?}; declarations/storage {storage:#?}; references {:#?}; nonnull {:#?}; nullable whens {:#?}; calls {:#?}; projections {:#?}",
-        names.references(), typed.non_null_uses(), typed.nullable_whens(), typed.calls(), typed.aggregate_projections()
-    ));
-    observation.stage = "complete";
-    record_admission(
-        case,
-        typed.diagnostics(),
-        complete_file_types(sources, file, &names, &types, &typed)
-            .map(|complete| complete.is_same_analysis(&typed)),
-        observation,
-    );
-    observation.stage = "fact inspection; complete recorded";
-    if case == Case::FailedTrials {
-        return inspect_single_trials(sources, file, &names, &typed, observation);
-    }
-    let (when, subject, target) = when_targets(file, case)?;
-    let target_span = expression_span(file, target)?;
-    record_diagnostics(case, typed.diagnostics(), target_span, observation);
-    let facts = typed
-        .non_null_uses()
-        .iter()
-        .filter(|fact| fact.expression() == target)
-        .copied()
-        .collect::<Vec<_>>();
-    let source_symbol = single_reference(file, &names, subject);
-    let target_symbol = single_reference(file, &names, target);
-    let storage = source_symbol.and_then(|symbol| typed.symbol_type(symbol));
-    let inner = typed.types().builtin(case.builtin());
-    observation.details.push(format!(
-        "when {when:?}; subject {subject:?}; target {target:?}/{target_span:?}; source binding {source_symbol:?}; target binding {target_symbol:?}; storage {storage:?}; target read {:?}; when result {:?}; target facts {facts:?}; query {:?}",
-        typed.expression_type(target), typed.expression_type(when), typed.non_null_use(target)
-    ));
-    if case == Case::RepeatedField {
-        inspect_single_field(file, &names, &typed, subject, target, observation);
-    } else {
-        let symbol =
-            source_symbol.and_then(|id| names.symbols().iter().find(|symbol| symbol.id() == id));
-        observation.check(
-            "subject and body have the same real reference",
-            source_symbol.is_some() && source_symbol == target_symbol,
-        );
-        observation.check(
-            "source declaration identity and kind",
-            symbol.is_some_and(|symbol| source_kind(file, symbol, case)),
-        );
-        observation.check("storage remains exact nullable", inner.is_some() && matches!(storage.and_then(|ty| typed.types().get(ty)), Some(TypeKind::Nullable(ty)) if Some(*ty) == inner));
-        observation.check(
-            "subject read retains declared storage",
-            storage.is_some() && typed.expression_type(subject) == storage,
-        );
-    }
-    if case.positive() {
-        observation.check(
-            "body read and when result are exact inner",
-            inner.is_some()
-                && typed.expression_type(target) == inner
-                && typed.expression_type(when) == inner,
-        );
-        observation.check(
-            "one exact nonnull use with real storage and identity",
-            facts.len() == 1
-                && facts.iter().all(|fact| {
-                    Some(fact.symbol()) == source_symbol
-                        && Some(fact.declared_type()) == storage
-                        && Some(fact.narrowed_type()) == inner
-                        && typed.non_null_use(target) == Some(*fact)
-                }),
-        );
-        if matches!(case, Case::BooleanNullFirst | Case::BooleanNullLast) {
-            let expected_uses = if case == Case::BooleanNullFirst { 2 } else { 1 };
-            observation.check(
-                "all finite non-null body reads have exact descriptors",
-                typed.non_null_uses().len() == expected_uses
-                    && typed.non_null_uses().iter().all(|fact| {
-                        single_reference(file, &names, fact.expression()) == source_symbol
-                            && Some(fact.symbol()) == source_symbol
-                            && Some(fact.declared_type()) == storage
-                            && Some(fact.narrowed_type()) == inner
-                            && typed.expression_type(fact.expression()) == inner
-                            && typed.non_null_use(fact.expression()) == Some(*fact)
-                    }),
-            );
-        }
-        observation.check(
-            "one real single nullable-when plan",
-            typed.nullable_whens().len() == 1
-                && typed.nullable_when(when).is_some_and(|plan| {
-                    plan.expression() == when
-                        && plan.subject() == subject
-                        && plan.stable_symbol() == source_symbol
-                        && Some(plan.subject_type()) == storage
-                }),
-        );
-    } else {
-        // Error recovery may replace the expression type; do not freeze it as Nullable.
-        observation.check(
-            "no invalid proof on the precise body read",
-            facts.is_empty() && typed.non_null_use(target).is_none(),
-        );
-    }
-    if matches!(case, Case::UnselectedBodyWrite | Case::ConditionWrite) {
-        let (assignment, target, value) = assignment(file)?;
-        observation.check(
-            "assignment uses source storage and nullable RHS",
-            source_symbol.is_some()
-                && single_reference(file, &names, target) == source_symbol
-                && typed.expression_type(value) == storage
-                && typed.expression_type(assignment) == typed.types().builtin(BuiltinType::Unit),
-        );
-    }
-    Ok(())
-}
-
 fn observe_unit(
     case: Case,
     sources: &SourceMap,
     file: &ParsedFile,
+    rooted: bool,
     observation: &mut Observation,
 ) -> Result<(), String> {
     let (environment, types) = standard_environments();
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "nullable_when.ko",
-        file.source_id(),
-        file,
-    )];
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", "nullable_when.ko", file.source_id(), file)
+    } else {
+        SourceUnitInput::memory_document(file.source_id(), file)
+    }];
     observation.stage = "index/names; raw/complete not reached";
     let index = index_compilation_unit(sources, &inputs)
         .map_err(|error| format!("index internal: {error:?}"))?;
@@ -447,8 +281,6 @@ fn observe_unit(
         "source {source:?}; expressions {expressions:#?}; local declarations {:#?}; body storage {:#?}; signatures {:#?}; references {:#?}; nonnull {:#?}; calls {:#?}; projections {:#?}; assignments {:#?}",
         local.resolution().symbols(), typed.body_symbol_types(), typed.signatures().declarations(), names.names().references(), typed.non_null_uses(), typed.calls(), typed.aggregate_projections(), typed.assignments()
     ));
-    // There is no public unit nullable_when API. Its full plan/lowering contract
-    // remains separate; do not synthesize a substitute plan or UnitSymbolId.
     observation.stage = "complete";
     record_admission(
         case,
@@ -482,6 +314,10 @@ fn observe_unit(
         storage.and_then(|ty| typed.types().get(ty)), typed.expression_type(target), typed.expression_type(when), typed.non_null_use(target)
     ));
     if case == Case::RepeatedField {
+        observation.check(
+            "field reads are not direct named source proofs",
+            source_symbol.is_none() && target_symbol.is_none(),
+        );
         inspect_unit_field(
             local.resolution(),
             &typed,
@@ -514,6 +350,33 @@ fn observe_unit(
         );
     }
     if case.positive() {
+        // The sealed Unit descriptor is for null/else. Finite Boolean matches
+        // use the general flow facts checked below, not an old Single plan shape.
+        if matches!(case, Case::Parameter | Case::UnselectedBodyWrite) {
+            observation.check(
+                "one exact source-qualified nullable-when descriptor",
+                typed.nullable_whens().len() == 1
+                    && typed.nullable_when(when).is_some_and(|descriptor| {
+                        descriptor.expression() == when
+                            && descriptor.subject() == subject
+                            && descriptor.stable_symbol() == source_symbol
+                            && descriptor.subject_reference() == Some(subject)
+                            && Some(descriptor.nullable_type()) == storage
+                            && Some(descriptor.inner_type()) == inner
+                    }),
+            );
+            observation.check(
+                "narrowed use names the exact when subject and declaration",
+                typed.nullable_when_use(target).is_some_and(|witness| {
+                    witness.expression() == target
+                        && witness.control() == when
+                        && witness.subject() == subject
+                        && Some(witness.symbol()) == source_symbol
+                        && Some(witness.nullable_type()) == storage
+                        && Some(witness.inner_type()) == inner
+                }),
+            );
+        }
         observation.check(
             "body read and when result are exact inner",
             inner.is_some()
@@ -553,7 +416,9 @@ fn observe_unit(
     } else {
         observation.check(
             "no invalid proof on the precise body read",
-            facts.is_empty() && typed.non_null_use(target).is_none(),
+            facts.is_empty()
+                && typed.non_null_use(target).is_none()
+                && typed.nullable_when_use(target).is_none(),
         );
     }
     if matches!(case, Case::UnselectedBodyWrite | Case::ConditionWrite) {
@@ -703,24 +568,6 @@ fn when_targets(
     Ok((*when, peel(file, *subject)?, body_read(file, entry.body)?))
 }
 
-fn single_reference(
-    file: &ParsedFile,
-    names: &NameResolution,
-    expression: ExpressionId,
-) -> Option<SymbolId> {
-    let span = expression_span(file, expression).ok()?;
-    names.references().iter().find_map(|reference| {
-        if reference.span() == span && reference.namespace() == Namespace::Value {
-            match reference.target() {
-                ReferenceTarget::Symbol(symbol) => Some(*symbol),
-                _ => None,
-            }
-        } else {
-            None
-        }
-    })
-}
-
 fn unit_reference(
     file: &ParsedFile,
     names: &ValidatedCompilationUnitNames,
@@ -774,28 +621,6 @@ fn assignment(file: &ParsedFile) -> Result<(ExpressionId, ExpressionId, Expressi
             "fixture expected one assignment, got {assignments:?}"
         )),
     }
-}
-
-fn inspect_single_field(
-    file: &ParsedFile,
-    names: &NameResolution,
-    typed: &TypedFile,
-    subject: ExpressionId,
-    target: ExpressionId,
-    observation: &mut Observation,
-) {
-    let subject_fact = typed.aggregate_projection(subject);
-    let target_fact = typed.aggregate_projection(target);
-    observation.check("repeated field uses distinct AST reads and real Field identity", subject != target
-        && subject_fact.zip(target_fact).is_some_and(|(subject_fact, target_fact)| {
-            let field = target_fact.field();
-            subject_fact.field() == field && subject_fact.kind() == AggregateProjectionKind::Field
-                && target_fact.kind() == AggregateProjectionKind::Field
-                && names.symbols().iter().any(|symbol| symbol.id() == field && symbol.kind() == SymbolKind::Field)
-                && typed.symbol_type(field) == Some(target_fact.ty())
-                && matches!(typed.types().get(target_fact.ty()), Some(TypeKind::Nullable(inner)) if Some(*inner) == typed.types().builtin(BuiltinType::Int))
-                && single_reference(file, names, subject).is_none() && single_reference(file, names, target).is_none()
-        }));
 }
 
 fn inspect_unit_field(
@@ -860,52 +685,6 @@ fn within(outer: Span, inner: Span) -> bool {
         && inner.end() <= outer.end()
 }
 
-fn inspect_single_trials(
-    sources: &SourceMap,
-    file: &ParsedFile,
-    names: &NameResolution,
-    typed: &TypedFile,
-    observation: &mut Observation,
-) -> Result<(), String> {
-    let (call, callee, lambda) = trial_targets(sources, file)?;
-    observation.details.push(format!(
-        "failed trial call {call:?}; callee {callee:?}; lambda {lambda:?}"
-    ));
-    observation.check("two actual overload candidates", names.references().iter().any(|reference| {
-        reference.span() == callee && reference.namespace() == Namespace::Value
-            && matches!(reference.target(), ReferenceTarget::OverloadSet(candidates) if candidates.len() == 2)
-    }));
-    observation.check(
-        "failed overload retains only the original exact L0123",
-        typed.diagnostics().len() == 1
-            && typed.diagnostics()[0].code().to_string() == "L0123"
-            && typed.diagnostics()[0].primary_span() == callee,
-    );
-    observation.check(
-        "failed choose has no selected call",
-        typed.call(call).is_none(),
-    );
-    observation.check(
-        "failed lambda has no selected nullable-when plan",
-        typed.nullable_whens().iter().all(|plan| {
-            expression_span(file, plan.expression()).is_ok_and(|span| !within(lambda, span))
-        }),
-    );
-    observation.check(
-        "failed lambda has no nonnull use",
-        typed.non_null_uses().iter().all(|fact| {
-            expression_span(file, fact.expression()).is_ok_and(|span| !within(lambda, span))
-        }),
-    );
-    observation.check(
-        "failed lambda has no selected call facts",
-        typed.calls().iter().all(|fact| {
-            expression_span(file, fact.expression()).is_ok_and(|span| !within(lambda, span))
-        }),
-    );
-    Ok(())
-}
-
 fn inspect_unit_trials(
     sources: &SourceMap,
     file: &ParsedFile,
@@ -916,7 +695,9 @@ fn inspect_unit_trials(
 ) -> Result<(), String> {
     let (call, callee, lambda) = trial_targets(sources, file)?;
     let call = UnitExpressionId::new(source, call);
-    observation.details.push(format!("failed trial call {call:?}; callee {callee:?}; lambda {lambda:?}; unit nullable-when plan API absent"));
+    observation.details.push(format!(
+        "failed trial call {call:?}; callee {callee:?}; lambda {lambda:?}"
+    ));
     observation.check("two actual source-qualified overload candidates", names.names().references().iter().any(|reference| {
         reference.source_unit() == source && reference.span() == callee && reference.namespace() == Some(Namespace::Value)
             && matches!(reference.target(), UnitReferenceTarget::OverloadSet(candidates) if candidates.len() == 2)
@@ -930,6 +711,24 @@ fn inspect_unit_trials(
     observation.check(
         "failed choose has no selected call",
         typed.call(call).is_none(),
+    );
+    observation.check(
+        "failed lambda has no nullable-when descriptors or uses",
+        typed
+            .nullable_whens()
+            .iter()
+            .map(|descriptor| descriptor.expression())
+            .chain(
+                typed
+                    .nullable_when_uses()
+                    .iter()
+                    .map(|witness| witness.expression()),
+            )
+            .all(|expression| {
+                expression.source_unit() != source
+                    || expression_span(file, expression.expression())
+                        .is_ok_and(|span| !within(lambda, span))
+            }),
     );
     observation.check(
         "failed lambda has no nonnull use",
