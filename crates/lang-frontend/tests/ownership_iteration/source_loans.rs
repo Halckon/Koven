@@ -72,45 +72,66 @@ fn element_and_component_bindings_cannot_transfer_move_only_owners() {
 
 #[test]
 fn source_owner_is_not_dropped_until_iteration_exits() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget};
-    use lang_frontend::parser::Statement;
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
+        UnitLoanTarget,
+    };
     for (text, temporary) in [
         ("fun run(own xs: List<Int>) { for (_ in xs) {} }", false),
         ("fun run() { for (_ in listOf(1)) {} }", true),
     ] {
-        let (_, parsed, owned) = checked(text);
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let (statement, source) = parsed
-            .ast()
-            .statements()
-            .iter()
-            .find_map(|(id, n)| match n.payload() {
-                Statement::For { source, .. } => Some((id, *source)),
-                _ => None,
-            })
-            .unwrap();
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|drop| {
-                if temporary {
-                    drop.target() == DropTarget::Temporary(source)
-                } else {
-                    matches!(drop.target(), DropTarget::Named(_))
-                }
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(drops.len(), 1);
-        assert_eq!(drops[0].point(), DropPoint::LoopExit(statement));
-        if temporary {
-            let owner = drops[0]
-                .owner()
-                .expect("direct source has an owner identity");
-            assert!(matches!(
-                owned.cleanup_conditions().owner_value(owner),
-                Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == source
-            ));
-        }
+        loan_units(text, |sources, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let [plan] = owned.iterations() else {
+                panic!("one Unit provider")
+            };
+            let descriptor = plan.descriptor();
+            let [single] = owned.drops() else {
+                panic!("one source drop: {:?}", owned.drops())
+            };
+            let expected = if temporary {
+                assert_eq!(
+                    plan.source(),
+                    Some(&UnitLoanTarget::Temporary(descriptor.source()))
+                );
+                assert_eq!(sources.slice(single.value_origin()), Ok("listOf(1)"));
+                UnitDropTarget::Temporary(descriptor.source())
+            } else {
+                let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+                    panic!("named root")
+                };
+                assert_eq!(
+                    place.root().source_unit(),
+                    descriptor.statement().source_unit()
+                );
+                assert_eq!(sources.slice(single.value_origin()), Ok("xs"));
+                UnitDropTarget::Named(place.root())
+            };
+            assert_eq!(single.target(), expected);
+            assert_eq!(
+                single.point(),
+                UnitDropPoint::LoopExit(descriptor.statement())
+            );
+            let exhausted = plan
+                .exits()
+                .iter()
+                .find(|exit| exit.kind() == UnitIterationExitKind::Exhaustion)
+                .unwrap();
+            let actions = exhausted.actions();
+            let end = actions
+                .iter()
+                .position(|a| matches!(a, Action::EndSource(s) if *s == descriptor.statement()))
+                .unwrap();
+            let drop = actions
+                .iter()
+                .position(|a| matches!(a, Action::Drop(fact) if fact == single))
+                .unwrap();
+            assert!(
+                end < drop,
+                "the exact provider borrow ends before the backing owner drop"
+            );
+            assert!(owned.clone().validate().is_ok());
+        });
     }
 }
 
@@ -559,130 +580,175 @@ fn component_bindings_end_in_reverse_order_without_owning_element_drops() {
 #[test]
 fn indexed_temporary_source_keeps_the_backing_container_owner() {
     use lang_frontend::{
-        ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget},
-        parser::{Expression, Statement},
+        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+        parser::Expression,
+        type_checking::UnitExpressionId,
     };
     for jump in ["", "break", "continue", "return"] {
-        let (_, parsed, owned) = checked(&format!(
-            "fun run() {{ for (_ in listOf(listOf(1))[0]) {{ {jump} }} }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{jump}: {:?}",
-            owned.diagnostics()
-        );
-        let (statement, source) = parsed
-            .ast()
-            .statements()
-            .iter()
-            .find_map(|(id, node)| match node.payload() {
-                Statement::For { source, .. } => Some((id, *source)),
-                _ => None,
-            })
-            .unwrap();
-        let Expression::Index { receiver, .. } =
-            parsed.ast().expressions().get(source).unwrap().payload()
-        else {
-            panic!("index source")
-        };
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| matches!(fact.target(), DropTarget::Temporary(_)))
-            .collect::<Vec<_>>();
-        assert!(
-            drops
+        let text = format!("fun run() {{ for (_ in listOf(listOf(1))[0]) {{ {jump} }} }}");
+        for rooted in [false, true] {
+            let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{jump}: {:?}",
+                owned.diagnostics()
+            );
+            let [plan] = owned.iterations() else {
+                panic!("one provider");
+            };
+            let unit = names.names().index().source_units()[0].id();
+            let descriptor = plan.descriptor();
+            assert_eq!(descriptor.source().source_unit(), unit);
+            let Expression::Index { receiver, .. } = parsed
+                .ast()
+                .expressions()
+                .get(descriptor.source().expression())
+                .unwrap()
+                .payload()
+            else {
+                panic!("indexed iteration source");
+            };
+            let owner = UnitExpressionId::new(unit, *receiver);
+            assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(owner)));
+            let drops = owned
+                .drops()
                 .iter()
-                .all(|fact| fact.target() == DropTarget::Temporary(*receiver)),
-            "{jump}: {drops:?}"
-        );
-        let owner = drops[0]
-            .owner()
-            .expect("the backing container has an owner identity");
-        assert!(drops.iter().all(|fact| fact.owner() == Some(owner)));
-        assert!(matches!(
-            owned.cleanup_conditions().owner_value(owner),
-            Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == *receiver
-        ));
-        assert_eq!(
-            drops
-                .iter()
-                .filter(|fact| fact.point() == DropPoint::LoopExit(statement))
-                .count(),
-            1
-        );
-        assert_eq!(
-            drops.len(),
-            if matches!(jump, "break" | "return") {
-                2
-            } else {
-                1
+                .filter(|fact| matches!(fact.target(), UnitDropTarget::Temporary(_)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                drops.len(),
+                if matches!(jump, "break" | "return") {
+                    2
+                } else {
+                    1
+                },
+                "{jump}"
+            );
+            for drop in &drops {
+                assert_eq!(drop.target(), UnitDropTarget::Temporary(owner));
+                assert_eq!(sources.slice(drop.value_origin()), Ok("listOf(listOf(1))"));
             }
-        );
-        assert_eq!(owned.iterations().len(), 1);
+            assert_eq!(
+                drops
+                    .iter()
+                    .filter(|drop| drop.point() == UnitDropPoint::LoopExit(descriptor.statement()))
+                    .count(),
+                1
+            );
+            if matches!(jump, "break" | "return") {
+                let jumped = drops
+                    .iter()
+                    .find_map(|drop| match drop.point() {
+                        UnitDropPoint::ControlTransfer(id) => Some(id),
+                        _ => None,
+                    })
+                    .expect("backing owner is released once on the transfer edge");
+                assert_eq!(jumped.source_unit(), unit);
+                assert_eq!(
+                    sources.slice(
+                        parsed
+                            .ast()
+                            .expressions()
+                            .get(jumped.expression())
+                            .unwrap()
+                            .span()
+                    ),
+                    Ok(jump)
+                );
+            }
+            assert!(owned.validate().is_ok());
+        }
     }
 }
 
 #[test]
 fn source_index_exit_cleans_only_the_evaluated_backing_owner() {
     use lang_frontend::{
-        ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget},
-        parser::{Expression, Statement},
+        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action},
+        parser::Expression,
+        type_checking::UnitExpressionId,
     };
-    let (_, parsed, owned) = checked(
-        "fun run(flag: Boolean) { for (_ in listOf(listOf(1))[if (flag) return else 0]) {} }",
+    let text =
+        "fun run(flag: Boolean) { for (_ in listOf(listOf(1))[if (flag) return else 0]) {} }";
+    for rooted in [false, true] {
+        let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
+            text,
+            "iteration.ko",
+            rooted,
+            standard_environments(),
+        );
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [plan] = owned.iterations() else {
+            panic!("one normal provider");
+        };
+        let unit = names.names().index().source_units()[0].id();
+        let jump = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                matches!(node.payload(), Expression::Return { .. })
+                    .then_some(UnitExpressionId::new(unit, id))
+            })
+            .unwrap();
+        let origin = parsed
+            .ast()
+            .expressions()
+            .get(plan.descriptor().source().expression())
+            .unwrap();
+        let Expression::Index { receiver, .. } = origin.payload() else {
+            panic!("actual indexed source");
+        };
+        let owner = UnitDropTarget::Temporary(UnitExpressionId::new(unit, *receiver));
+        let transfer = UnitDropPoint::ControlTransfer(jump);
+        let abrupt = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.point() == transfer)
+            .collect::<Vec<_>>();
+        let [abrupt] = abrupt.as_slice() else {
+            panic!("one acquired backing owner: {abrupt:?}");
+        };
+        let normal = owned
+            .drops()
+            .iter()
+            .find(|fact| {
+                fact.point() == UnitDropPoint::LoopExit(plan.descriptor().statement())
+                    && fact.target() == owner
+            })
+            .expect("the same backing owner survives until normal exhaustion");
+        assert_eq!(abrupt.target(), owner);
+        assert_eq!(abrupt.value_origin(), normal.value_origin());
+        assert_eq!(
+            sources.slice(normal.value_origin()),
+            Ok("listOf(listOf(1))")
+        );
+        assert!(
+            owned
+                .iteration_cleanup_at(transfer)
+                .into_iter()
+                .flatten()
+                .all(|action| {
+                    !matches!(action, Action::FinishProvider(_) | Action::EndSource(_))
+                }),
+            "the return happens before creating the provider"
+        );
+        assert!(owned.validate().is_ok());
+    }
+    // Static frontend analysis only: the non-returning source has no executable cleanup fact.
+    loan_units(
+        "fun run() { for (_ in listOf(listOf(1))[error(\"stop\")]) {} }",
+        |_, abort| {
+            assert!(abort.diagnostics().is_empty());
+            assert!(abort.drops().is_empty());
+            assert!(abort.iterations().is_empty());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let jump = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| matches!(node.payload(), Expression::Return { .. }).then_some(id))
-        .unwrap();
-    let owner = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(_, node)| match node.payload() {
-            Expression::Index { receiver, .. } => Some(*receiver),
-            _ => None,
-        })
-        .unwrap();
-    let drops = owned
-        .drops()
-        .iter()
-        .filter(|fact| fact.point() == DropPoint::ControlTransfer(jump))
-        .collect::<Vec<_>>();
-    assert_eq!(drops.len(), 1);
-    assert_eq!(drops[0].target(), DropTarget::Temporary(owner));
-    let value = drops[0].owner().expect("pending backing owner identity");
-    assert!(matches!(
-        owned.cleanup_conditions().owner_value(value),
-        Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == owner
-    ));
-    let statement = parsed
-        .ast()
-        .statements()
-        .iter()
-        .find_map(|(id, node)| matches!(node.payload(), Statement::For { .. }).then_some(id))
-        .unwrap();
-    let normal = owned
-        .drops()
-        .iter()
-        .find(|fact| {
-            fact.point() == DropPoint::LoopExit(statement)
-                && fact.target() == DropTarget::Temporary(owner)
-        })
-        .unwrap();
-    assert_eq!(
-        normal.owner(),
-        Some(value),
-        "both exits own the same backing definition"
-    );
-    let (_, _, abort) = checked("fun run() { for (_ in listOf(listOf(1))[error(\"stop\")]) {} }");
-    assert!(abort.diagnostics().is_empty());
-    assert!(abort.drops().is_empty());
-    assert!(abort.iterations().is_empty());
 }
 
 #[test]
@@ -701,54 +767,77 @@ fn source_borrow_conflicts_with_an_earlier_exclusive_argument() {
 #[test]
 fn multi_index_source_keeps_the_original_temporary_owner() {
     use lang_frontend::{
-        ownership_checking::{CleanupOwnerValue, DropTarget, LoanTarget},
-        parser::{Expression, Statement},
+        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+        parser::Expression,
+        type_checking::UnitExpressionId,
     };
     for index in ["0", "if (flag) return else 0"] {
-        let (sources, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun run(flag: Boolean) {{ for (_ in listOf(listOf(listOf(1)))[0][{index}]) {{}} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let owner = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| {
-                (sources.slice(node.span()).unwrap() == "listOf(listOf(listOf(1)))"
-                    && matches!(node.payload(), Expression::Call { .. }))
-                .then_some(id)
-            })
-            .unwrap();
-        let statement = parsed
-            .ast()
-            .statements()
-            .iter()
-            .find_map(|(id, node)| matches!(node.payload(), Statement::For { .. }).then_some(id))
-            .unwrap();
-        assert_eq!(
-            owned.iteration(statement).unwrap().source(),
-            Some(&LoanTarget::Temporary(owner))
         );
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.target() == DropTarget::Temporary(owner))
-            .collect::<Vec<_>>();
-        assert_eq!(drops.len(), if index == "0" { 1 } else { 2 });
-        let definition = drops[0].owner();
-        for fact in drops {
-            let value = fact
-                .owner()
-                .expect("every backing drop identifies its owner");
-            assert_eq!(
-                Some(value),
-                definition,
-                "all exits share one backing definition"
+        for rooted in [false, true] {
+            let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
             );
-            assert!(matches!(
-                owned.cleanup_conditions().owner_value(value),
-                Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == owner
-            ));
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let [plan] = owned.iterations() else {
+                panic!("one Unit provider");
+            };
+            let unit = names.names().index().source_units()[0].id();
+            let owner = parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(id, node)| {
+                    (sources.slice(node.span()) == Ok("listOf(listOf(listOf(1)))")
+                        && matches!(node.payload(), Expression::Call { .. }))
+                    .then_some((UnitExpressionId::new(unit, id), node.span()))
+                })
+                .expect("authored backing definition");
+            assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(owner.0)));
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| matches!(fact.target(), UnitDropTarget::Temporary(_)))
+                .collect::<Vec<_>>();
+            assert_eq!(drops.len(), if index == "0" { 1 } else { 2 });
+            for fact in &drops {
+                assert_eq!(fact.target(), UnitDropTarget::Temporary(owner.0));
+                assert_eq!(fact.value_origin(), owner.1);
+            }
+            assert_eq!(
+                drops
+                    .iter()
+                    .filter(|fact| fact.point()
+                        == UnitDropPoint::LoopExit(plan.descriptor().statement()))
+                    .count(),
+                1
+            );
+            if index != "0" {
+                let explicit = drops
+                    .iter()
+                    .find_map(|fact| match fact.point() {
+                        UnitDropPoint::ControlTransfer(id) => Some(id),
+                        _ => None,
+                    })
+                    .expect("the source return cleanup");
+                assert_eq!(explicit.source_unit(), unit);
+                assert_eq!(
+                    sources.slice(
+                        parsed
+                            .ast()
+                            .expressions()
+                            .get(explicit.expression())
+                            .unwrap()
+                            .span()
+                    ),
+                    Ok("return")
+                );
+            }
+            assert!(owned.validate().is_ok());
         }
     }
 }
@@ -769,37 +858,59 @@ fn multi_index_named_source_blocks_owner_move_and_keeps_it_alive() {
 #[test]
 fn multi_index_places_preserve_prefix_aliases_and_named_owner_cleanup() {
     use lang_frontend::ownership_checking::{
-        DropPoint, DropTarget, ElementIndexIdentity, LoanTarget,
+        ElementIndexIdentity, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
     };
-    let (_, _, owned) = checked(
-        "fun run(own xs: List<List<List<Int>>>, i: Int) { for (_ in xs[0]) {}\nfor (_ in xs[0][0]) {}\nfor (_ in xs[0][1]) {}\nfor (_ in xs[i][0]) {} }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let plans = owned.iterations();
-    let places = plans
-        .iter()
-        .map(|plan| match plan.source() {
-            Some(LoanTarget::Place(place)) => place,
-            Some(LoanTarget::Temporary(_) | LoanTarget::This(_)) | None => {
-                panic!("named source lost its place")
-            }
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        places[1].elements(),
-        &[
-            ElementIndexIdentity::Known(0),
-            ElementIndexIdentity::Known(0)
-        ]
-    );
-    assert!(places[0].overlaps(places[1]));
-    assert!(!places[1].overlaps(places[2]));
-    assert!(places[1].overlaps(places[3]));
-    let drops = owned
-        .drops()
-        .iter()
-        .filter(|fact| fact.target() == DropTarget::Named(places[0].root()))
-        .collect::<Vec<_>>();
-    assert_eq!(drops.len(), 1);
-    assert!(matches!(drops[0].point(), DropPoint::LoopExit(_)));
+    // This test needs both actual ownership and its diagnostics to remain on the
+    // same Unit; it does not equate an expression identity with a runtime slot.
+    let text = "fun run(own xs: List<List<List<Int>>>, i: Int) { for (_ in xs[0]) {}\nfor (_ in xs[0][0]) {}\nfor (_ in xs[0][1]) {}\nfor (_ in xs[i][0]) {} }";
+    for rooted in [false, true] {
+        let (_, _, owned) =
+            unit_ownership_evidence::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let plans = owned.iterations();
+        assert_eq!(plans.len(), 4);
+        let places = plans
+            .iter()
+            .map(|plan| match plan.source() {
+                Some(UnitLoanTarget::Place(place)) => place,
+                _ => panic!("named source lost its place"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            places[1].elements(),
+            &[
+                ElementIndexIdentity::Known(0),
+                ElementIndexIdentity::Known(0)
+            ]
+        );
+        assert!(places.iter().all(|place| place.root() == places[0].root()));
+        assert_eq!(places[0].elements(), &[ElementIndexIdentity::Known(0)]);
+        assert_eq!(
+            places[2].elements(),
+            &[
+                ElementIndexIdentity::Known(0),
+                ElementIndexIdentity::Known(1)
+            ]
+        );
+        assert!(matches!(
+            places[3].elements(),
+            [
+                ElementIndexIdentity::Unknown,
+                ElementIndexIdentity::Known(0)
+            ]
+        ));
+        let drops = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.target() == UnitDropTarget::Named(places[0].root()))
+            .collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("one final source drop");
+        };
+        assert_eq!(
+            drop.point(),
+            UnitDropPoint::LoopExit(plans[3].descriptor().statement())
+        );
+        assert!(owned.validate().is_ok());
+    }
 }

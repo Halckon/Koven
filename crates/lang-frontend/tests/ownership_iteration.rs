@@ -130,3 +130,6 @@ mod loop_replace_break_unit;
 
 #[path = "support/borrow_rejection_unit.rs"]
 mod borrow_rejection_unit;
+
+#[path = "support/nullable_ownership_unit.rs"]
+mod unit_ownership_evidence;
