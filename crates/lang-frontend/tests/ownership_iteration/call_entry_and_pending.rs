@@ -1,5 +1,29 @@
 use super::*;
 
+fn call_units(
+    text: &str,
+    mut check: impl FnMut(
+        &lang_frontend::source::SourceMap,
+        &lang_frontend::parser::ParsedFile,
+        lang_frontend::name_resolution::SourceUnitId,
+        &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    ),
+) {
+    for rooted in [false, true] {
+        let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
+            text,
+            "iteration.ko",
+            rooted,
+            standard_environments(),
+        );
+        let [source] = names.names().index().source_units() else {
+            panic!("one source");
+        };
+        assert_eq!(source.source_id(), parsed.source_id());
+        check(&sources, &parsed, source.id(), &owned);
+    }
+}
+
 #[test]
 fn call_entry_transports_owned_opaque_function_without_guessing_a_lambda() {
     use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
@@ -53,41 +77,50 @@ fn call_entry_transports_owned_opaque_function_without_guessing_a_lambda() {
 
 #[test]
 fn lambda_unused_owned_parameters_drop_at_callable_entry() {
-    use lang_frontend::ownership_checking::{DropPoint, DropTarget, IterationCleanupAction};
+    use lang_frontend::ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitDropTarget};
     for header in ["xs ->", ""] {
-        let (_, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun run() {{ val f: (own List<Int>) -> Unit = {{ {header} for (_ in listOf(1)) {{}} }} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let entries = owned
-            .drops()
-            .iter()
-            .filter(|fact| matches!(fact.point(), DropPoint::LambdaEntry(_)))
-            .collect::<Vec<_>>();
-        assert_eq!(entries.len(), 1, "{header}");
-        assert!(matches!(entries[0].target(), DropTarget::Named(_)));
-        if let DropPoint::LambdaEntry(lambda) = entries[0].point() {
-            let actions = owned
-                .cleanup_steps()
+        );
+        call_units(&text, |_, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+            let entries = owned
+                .drops()
                 .iter()
-                .filter(|(point, _)| *point == DropPoint::LambdaEntry(lambda))
-                .map(|(_, action)| action)
+                .filter_map(|fact| match fact.point() {
+                    UnitDropPoint::LambdaEntry(lambda) => Some((lambda, fact)),
+                    _ => None,
+                })
                 .collect::<Vec<_>>();
+            let [(lambda, entry)] = entries.as_slice() else {
+                panic!("one lambda entry drop: {header}");
+            };
+            assert_eq!(lambda.source_unit(), unit);
             assert!(matches!(
-                actions.first(),
-                Some(IterationCleanupAction::BindClosureEnvironment { closure, .. })
-                    if *closure == lambda
-            ));
-            assert!(actions.iter().skip(1).any(|action| matches!(
-                action,
-                IterationCleanupAction::Drop(fact) if *fact == *entries[0]
-            )));
-            assert!(matches!(
-                parsed.ast().expressions().get(lambda).unwrap().payload(),
+                parsed
+                    .ast()
+                    .expressions()
+                    .get(lambda.expression())
+                    .unwrap()
+                    .payload(),
                 lang_frontend::parser::Expression::Lambda { .. }
             ));
-        }
-        assert_eq!(owned.iterations().len(), 1);
+            let UnitDropTarget::Named(parameter) = entry.target() else {
+                panic!("real parameter");
+            };
+            assert_eq!(parameter.source_unit(), unit);
+            let binding = owned
+                .bindings()
+                .iter()
+                .find(|binding| binding.symbol() == parameter)
+                .expect("checked parameter");
+            assert_eq!(binding.kind(), OwnershipBindingKind::Owned);
+            // This capture-free lambda uses the callable ABI, not a fabricated environment.
+            assert_eq!(owned.captures_of(*lambda).count(), 0);
+            assert_eq!(owned.iterations().len(), 1);
+            assert!(owned.clone().validate().is_ok());
+        });
     }
 }
 
@@ -223,120 +256,155 @@ fn control_argument_keeps_pending_callee_and_borrowed_argument_capture_loans() {
         "f(if (flag) 0 else 1, take(xs))",
         "invoke(f, if (flag) 0 else 1, take(xs))",
     ] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun take(own xs: List<Int>): Int {{ return 0 }}\nfun invoke(f: (Int, Int) -> Unit, a: Int, b: Int) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ val f: (Int, Int) -> Unit = {{ a, b -> read(xs) }}\nval result = {call} }}"
-        ));
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|d| d.code().to_string() == "L0135"),
-            "{call}: {:?}",
-            owned.diagnostics()
-        );
-        let completed = call.replace("take(xs)", "0");
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun take(own xs: List<Int>): Int {{ return 0 }}\nfun invoke(f: (Int, Int) -> Unit, a: Int, b: Int) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ val f: (Int, Int) -> Unit = {{ a, b -> read(xs) }}\nval result = {completed}\nval consumed = take(xs) }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{completed}: {:?}",
-            owned.diagnostics()
-        );
+        let completed = call.replace("take(xs)", "0") + "\nval consumed = take(xs)";
+        for (body, invalid) in [(call, true), (completed.as_str(), false)] {
+            let text = format!(
+                "fun read(xs: List<Int>) {{}}\nfun take(own xs: List<Int>): Int {{ return 0 }}\nfun invoke(f: (Int, Int) -> Unit, a: Int, b: Int) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ val f: (Int, Int) -> Unit = {{ a, b -> read(xs) }}\nval result = {body} }}"
+            );
+            call_units(&text, |sources, _, _, owned| {
+                if invalid {
+                    let [diagnostic] = owned.diagnostics() else {
+                        panic!("{body}: {:?}", owned.diagnostics());
+                    };
+                    assert_eq!(diagnostic.code().to_string(), "L0135");
+                    assert_eq!(sources.slice(diagnostic.primary_span()), Ok("xs"));
+                    assert_eq!(diagnostic.primary_span().start(), text.rfind("xs").unwrap());
+                    assert!(owned.clone().validate().is_err());
+                } else {
+                    assert!(
+                        owned.diagnostics().is_empty(),
+                        "{body}: {:?}",
+                        owned.diagnostics()
+                    );
+                    assert!(owned.clone().validate().is_ok());
+                }
+            });
+        }
     }
 }
 
 #[test]
 fn captured_owner_and_callee_survive_branch_cleanup_until_call_returns() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
+    use lang_frontend::{
+        ownership_checking::{
+            UnitClosureCaptureSource as ClosureCaptureSource, UnitDropPoint as DropPoint,
+            UnitDropTarget as DropTarget,
+        },
+        type_checking::UnitExpressionId,
+    };
     for call in ["f(0)", "f(if (flag) 0 else 1)"] {
-        let (sources, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ for (_ in listOf(0)) {{ val f: (Int) -> Unit = {{ n -> read(xs) }}\nif (flag) {{}} else {{}}\nval used = {call}\nbreak }} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let source = owned
-            .captures()
-            .iter()
-            .find_map(|capture| match capture.source() {
-                ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-                ClosureCaptureSource::This => None,
-            })
-            .unwrap();
-        let call_id = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == call).then_some(id))
-            .unwrap();
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.target() == DropTarget::Named(source))
-            .collect::<Vec<_>>();
-        // The zero-iteration exhaustion path has its own owner cleanup.
-        assert_eq!(drops.len(), 2, "{call}: {drops:?}");
-        assert_eq!(
-            drops
-                .iter()
-                .filter(|fact| fact.point() == DropPoint::CallReturn(call_id))
-                .count(),
-            1,
-            "{call}: {drops:?}"
         );
-        assert_eq!(
-            drops
+        call_units(&text, |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let source = owned
+                .captures()
                 .iter()
-                .filter(|fact| matches!(fact.point(), DropPoint::LoopExit(_)))
-                .count(),
-            1,
-            "{call}: {drops:?}"
-        );
+                .find_map(|capture| match capture.source() {
+                    ClosureCaptureSource::Symbol(symbol) => Some(symbol),
+                    ClosureCaptureSource::This => None,
+                })
+                .unwrap();
+            let call_id = parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == call).then_some(id))
+                .unwrap();
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == DropTarget::Named(source))
+                .collect::<Vec<_>>();
+            // The zero-iteration exhaustion path has its own owner cleanup.
+            assert_eq!(drops.len(), 2, "{call}: {drops:?}");
+            assert_eq!(
+                drops
+                    .iter()
+                    .filter(|fact| fact.point()
+                        == DropPoint::CallReturn(UnitExpressionId::new(unit, call_id)))
+                    .count(),
+                1,
+                "{call}: {drops:?}"
+            );
+            assert_eq!(
+                drops
+                    .iter()
+                    .filter(|fact| matches!(fact.point(), DropPoint::LoopExit(_)))
+                    .count(),
+                1,
+                "{call}: {drops:?}"
+            );
+            assert!(owned.clone().validate().is_ok());
+        });
     }
 }
 
 #[test]
 fn pending_callee_scope_cleanup_orders_local_capture_before_its_source() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
+    use lang_frontend::{
+        ownership_checking::{
+            UnitClosureCaptureSource as ClosureCaptureSource, UnitDropPoint as DropPoint,
+            UnitDropTarget as DropTarget, UnitIterationCleanupAction as Action,
+        },
+        type_checking::UnitExpressionId,
+    };
     for transfer in ["return", "break", "continue"] {
-        let (sources, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean) {{ for (_ in listOf(0)) {{ val xs = listOf(1)\nval f: (Int) -> Unit = {{ n -> read(xs) }}\nval used = f(if (flag) {transfer} else 0) }} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let source = owned
-            .captures()
-            .iter()
-            .find_map(|capture| match capture.source() {
-                ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-                ClosureCaptureSource::This => None,
-            })
-            .unwrap();
-        let exit = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == transfer).then_some(id))
-            .unwrap();
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.point() == DropPoint::ControlTransfer(exit))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            drops
+        );
+        call_units(&text, |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let [capture] = owned.captures() else {
+                panic!("one shared capture");
+            };
+            let ClosureCaptureSource::Symbol(source) = capture.source() else {
+                panic!("the actual local source");
+            };
+            let exit = parsed
+                .ast()
+                .expressions()
                 .iter()
-                .filter(|fact| fact.target() == DropTarget::Named(source))
-                .count(),
-            1,
-            "{transfer}: {drops:?}"
-        );
-        let source_index = drops
-            .iter()
-            .position(|fact| fact.target() == DropTarget::Named(source))
-            .unwrap();
-        assert!(
-            source_index > 0,
-            "closure owner must drop before its captured local"
-        );
+                .find_map(|(id, node)| {
+                    (sources.slice(node.span()).unwrap() == transfer).then_some(id)
+                })
+                .unwrap();
+            let point = DropPoint::ControlTransfer(UnitExpressionId::new(unit, exit));
+            let actions = owned
+                .iteration_cleanup_at(point)
+                .expect("the actual iteration exit");
+            let positions = |predicate: &dyn Fn(&Action) -> bool| {
+                actions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, action)| predicate(action).then_some(i))
+                    .collect::<Vec<_>>()
+            };
+            let source_drops = positions(
+                &|action| matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(source)),
+            );
+            let closure_drops = positions(&|action| {
+                matches!(action, Action::Drop(fact) if matches!(fact.target(), DropTarget::Named(symbol) if symbol.source_unit() == unit && symbol != source)
+                    && fact.value_origin().start() == text.find("val f").unwrap() + "val ".len()
+                    && sources.slice(fact.value_origin()) == Ok("f"))
+            });
+            let endings = positions(&|action| {
+                matches!(action, Action::EndCaptureLoan { closure, source }
+                    if *closure == capture.lambda() && *source == capture.source())
+            });
+            let ([source], [holder], [end]) = (
+                source_drops.as_slice(),
+                closure_drops.as_slice(),
+                endings.as_slice(),
+            ) else {
+                panic!(
+                    "exactly one capture ending and two matching drops on {transfer}: {actions:?}"
+                );
+            };
+            assert!(holder < source && end < source, "{transfer}: {actions:?}");
+            assert!(owned.clone().validate().is_ok());
+        });
     }
 }
 
