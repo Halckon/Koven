@@ -1,49 +1,56 @@
 use super::*;
 
+fn assert_unit_escape_rejected(text: &str, code: &str) {
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("expected one diagnostic: {text}: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), code, "{text}");
+        assert!(owned.iterations().is_empty(), "{text}");
+        assert!(owned.validate().is_err(), "{text}");
+    }
+}
+
 #[test]
 fn borrowed_element_closure_cannot_escape_the_callable() {
-    let (_, _, owned) = checked(
+    assert_unit_escape_rejected(
         "class Node {}\nfun touch(n: Node) {}\nfun run(xs: List<Node>): () -> Unit { for (n in xs) { return ({ touch(n) }) }; return ({ -> }) }",
+        "L0137",
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0137");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
 fn borrowed_element_closure_cannot_survive_its_iteration() {
     for exit in ["", "break", "continue"] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(n: Int) {{}}\nfun run(xs: List<Int>) {{ var f: () -> Unit = {{}}\nfor (n in xs) {{ f = ({{ read(n) }})\n{exit} }}\nval used = f() }}"
-        ));
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{exit}: {:?}",
-            owned.diagnostics()
+        assert_unit_escape_rejected(
+            &format!(
+                "fun read(n: Int) {{}}\nfun run(xs: List<Int>) {{ var f: () -> Unit = {{}}\nfor (n in xs) {{ f = ({{ read(n) }})\n{exit} }}\nval used = f() }}"
+            ),
+            "L0137",
         );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0137", "{exit}");
-        assert!(owned.iterations().is_empty(), "{exit}");
     }
 }
 
 #[test]
 fn borrowed_element_closure_released_before_iteration_end_is_valid() {
-    let (_, _, owned) = checked(
-        "fun read(n: Int) {}\nfun run(xs: List<Int>) { var f: () -> Unit = {}\nfor (n in xs) { f = ({ read(n) })\nval used = f() } }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.iterations().len(), 1);
+    let text = "fun read(n: Int) {}\nfun run(xs: List<Int>) { var f: () -> Unit = {}\nfor (n in xs) { f = ({ read(n) })\nval used = f() } }";
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert_eq!(owned.iterations().len(), 1);
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
 fn moved_closure_cannot_hide_an_iteration_borrowed_capture() {
-    let (_, _, owned) = checked(
+    assert_unit_escape_rejected(
         "fun read(n: Int) {}\nfun run(xs: List<Int>) { var f: move () -> Unit = move {}\nfor (n in xs) { var g: () -> Unit = { read(n) }\nf = (move { g() })\nif (true) { g = ({}) }\nbreak }\nval used = f() }",
+        "L0137",
     );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0137");
-    assert!(owned.iterations().is_empty());
 }
 
 #[test]
