@@ -755,32 +755,11 @@ fn nullable_copy_preserves_a_live_parent_and_ends_a_last_use_source() {
 
 #[test]
 fn nullable_copy_protects_the_source_from_recursive_call_return_cleanup() {
-    use lang_frontend::ownership_checking::{
-        DropPoint, DropTarget, LoanTarget, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
-    };
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget};
     let text = "class Boxed(val value: Int)\nfun view(source: Boxed, aux: () -> Int): borrow Int from source = source.value\nfun observe(value: Int?): Unit {}\nfun run() { val boxed = Boxed(7); val aux: () -> Int = { boxed.value }; observe(view(boxed, aux)) }";
-    for rooted in [false, true] {
-        let Checked { single, unit, .. } = checked(text, rooted);
-        assert!(
-            single.diagnostics().is_empty(),
-            "{:?}",
-            single.diagnostics()
-        );
+    let checked = unit_checked(text);
+    for unit in [&checked.memory, &checked.rooted] {
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-        let [usage] = single.borrow_results().call_uses() else {
-            panic!("expected one copy")
-        };
-        let LoanTarget::Place(place) = usage.origin() else {
-            panic!("expected a source place")
-        };
-        let points: Vec<_> = single
-            .drops()
-            .iter()
-            .filter(|fact| fact.target() == DropTarget::Named(place.root()))
-            .map(|fact| fact.point())
-            .collect();
-        assert_eq!(points, [DropPoint::AfterExpression(usage.argument())]);
-
         let [usage] = unit.borrow_results().call_uses() else {
             panic!("expected one copy")
         };

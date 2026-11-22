@@ -22145,3 +22145,10 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - **有意改变**：按 [ADR-0034 §3 与方案 A](../../adr/accepted/0034-refine-closures-and-callable-views.md)，Borrow 函数参数通过不拥有的 callable view 传递，不把具体闭包加入被调函数的专门化键。相同递归 `relay` 源码不再重演 Single 的 owner-qualified 实例增长；1024 个互异借用闭包仍有各自的来源和操作数，但只调用一个 `helper<Int>` 实例。两者不是 Single 配额等价。
 - **保持不变**：1025 次使用同一个 callback 来源仍去重，只占一个实际 helper 键。前三条用例已在首轮 [#454 PR CI](https://github.com/Halckon/Koven/actions/runs/44965660554) 的 Linux 和 macOS 物理日志逐条确认，通过不代表标准上限的拒绝分支已验证。
 - **独立的标准上限验证**：Unit 的 `plan_unit_instances` 以 `MAX_UNIT_GENERIC_INSTANCES` 为上限，只对真实专门化键记账（类型实参、静态 self 或 owned callable 实参），普通根不记账。新增 `standard_budget_rejects_one_extra_specialized_key` 用相同的已验证源码分别选根，双布局对照 1024 个真实类型参数组合成功、加一后在原 helper span 报 `InstanceLimitExceeded` 且不改动类型表。只在真实 CI 执行；此记录不预填通过。旧压力断言保留，SPEC-0341 仍 in-progress。
+
+### D10：#454 合入后迁移递归捕获与重复回调的旧对照
+
+- `36f088c7` 已随 [#454](https://github.com/Halckon/Koven/pull/454) 合入。上文的 `InvalidModel` 是修复前记录：当前先借实际 concrete closure，再形成 `CallableViewOf`，不创建 view 类型的 Place，不放宽 verifier。
+- [合入后主干 CI](https://github.com/Halckon/Koven/actions/runs/44988577691) 的两端 Targeted 日志均执行了精确的 `recursive_callable_auxiliary_preserves_exact_shared_lifetimes_and_native_release`。原 240 字节源码在两种 Unit 布局验证 SSA、LLVM、借用终止顺序与原 owner 释放。前端测试保留原源码和 Unit drop 端点，移除已被替代的 Single 对照。
+- 重复同一个回调仍只占一个实际 helper 键。在两端通过的 1025 次 CI 用例之外，普通测试用三次传递保留原来源、键和操作数断言；只退役同结果的旧重复回调压力用例。保留旧两条有意不同的压力对照，直到其历史合同完成独立收口。
+- 下一步继续迁移仍调用单文件前端入口的仓内用例，再直接移除公开入口；保留 Unit 共用的每源名称解析、错误类型和共享实现。此处不改实验 CLI 或 Unit Compatibility，不标记 SPEC-0341 完成。

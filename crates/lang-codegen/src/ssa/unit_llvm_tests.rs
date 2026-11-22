@@ -458,20 +458,4 @@ pub(in crate::ssa) mod callable_plan_tests {
         fixture.assert_count(&plan, "helper", MAX_GENERIC_INSTANCES);
         fixture.assert_count(&plan, "entry", 1);
     }
-
-    #[test]
-    fn single_callable_plan_repeated_origin_deduplicates_before_source_budget() {
-        let calls = (0..=MAX_GENERIC_INSTANCES)
-            .map(|_| "helper<Int>(1, callback)\n")
-            .collect::<String>();
-        let fixture = Fixture::analyze(&format!(
-            "fun <T> helper(own value: T, forwarded: (Int)->Int): Unit {{}}\n\
-             fun entry(): Unit {{ val callback: (Int)->Int = {{ index -> index }}\n{calls}}}"
-        ));
-        assert_eq!(fixture.lambdas().len(), 1);
-        let plan = fixture
-            .plan()
-            .expect("1025 uses of one full key only occupy one source budget slot");
-        fixture.assert_count(&plan, "helper", 1);
-    }
 }
