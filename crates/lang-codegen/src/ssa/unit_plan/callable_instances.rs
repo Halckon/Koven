@@ -57,7 +57,7 @@ pub(crate) struct UnitCallablePlan {
     runtime_callbacks: BTreeMap<(SourceToken, UnitExpressionId), CallableToken>,
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
     /// expression. The callee receives a view, so the callable never specializes the callee.
-    borrowed_arguments: BTreeMap<(SourceToken, UnitExpressionId), CallableToken>,
+    borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
     /// Views formed by completed operands even when a later operand prevents invocation.
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
@@ -443,7 +443,9 @@ impl<'a> CallablePlanner<'a> {
             {
                 self.plan
                     .borrowed_arguments
-                    .insert((caller, expression), token);
+                    .entry(caller)
+                    .or_default()
+                    .insert(expression, token);
             }
         }
         slots.sort_by_key(|(slot, _)| *slot);

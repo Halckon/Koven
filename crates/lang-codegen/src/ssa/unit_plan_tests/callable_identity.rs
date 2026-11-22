@@ -1,5 +1,6 @@
 //! Callback identity belongs to a concrete source instance, never just its Function signature.
 
+mod borrowed_argument_index;
 mod original_routes;
 
 mod factory_return_queries {

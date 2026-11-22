@@ -83,18 +83,22 @@ impl UnitCallablePlan {
         source: SourceToken,
         argument: UnitExpressionId,
     ) -> Option<CallableToken> {
-        self.borrowed_arguments.get(&(source, argument)).copied()
+        self.borrowed_arguments
+            .get(&source)?
+            .get(&argument)
+            .copied()
     }
 
     /// Every concrete callable a source passes to a Borrow function parameter.
     pub(in crate::ssa) fn borrowed_arguments(
         &self,
         source: SourceToken,
-    ) -> impl Iterator<Item = CallableToken> + '_ {
+    ) -> impl ExactSizeIterator<Item = CallableToken> + '_ {
         self.borrowed_arguments
-            .iter()
-            .filter(move |((caller, _), _)| *caller == source)
-            .map(|(_, token)| *token)
+            .get(&source)
+            .map(BTreeMap::values)
+            .unwrap_or_default()
+            .copied()
     }
 
     pub(in crate::ssa) fn prefix_views(&self) -> impl Iterator<Item = (UnitTypeId, Span)> + '_ {
