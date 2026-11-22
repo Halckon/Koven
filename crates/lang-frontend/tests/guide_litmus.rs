@@ -6,14 +6,13 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitInput, SourceUnitKey, index_compilation_unit, resolve_compilation_unit_names,
-        resolve_names,
     },
-    ownership_checking::{check_compilation_unit_constant_ownership, check_ownership},
+    ownership_checking::check_compilation_unit_constant_ownership,
     parser::parse_file,
     source::SourceMap,
     type_checking::{
-        TypeKind, UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_compilation_unit_types,
-        check_types, standard_environments,
+        UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -23,7 +22,6 @@ const GUIDE: &str = include_str!("../../../docs/guide/15-conformance-and-staging
 enum Entry {
     Memory,
     Rooted,
-    Legacy,
 }
 
 const UNIT_ENTRIES: [Entry; 2] = [Entry::Memory, Entry::Rooted];
@@ -127,153 +125,95 @@ fn check(text: &str, entry: Entry, expected_facts: &[(&str, &str)]) -> Option<Fa
         return Some(failure);
     }
     let (names, environment) = standard_environments();
-    let input = match entry {
-        Entry::Memory => Some(SourceUnitInput::memory_document(source, &parsed)),
-        Entry::Rooted => Some(SourceUnitInput::new("root", &path, source, &parsed)),
-        Entry::Legacy => None,
+    let inputs = [match entry {
+        Entry::Memory => SourceUnitInput::memory_document(source, &parsed),
+        Entry::Rooted => SourceUnitInput::new("root", &path, source, &parsed),
+    }];
+    let index = index_compilation_unit(&sources, &inputs).expect("unit index");
+    let [indexed] = index.source_units() else {
+        panic!("one source in the litmus");
     };
-    if let Some(input) = input {
-        let inputs = [input];
-        let index = index_compilation_unit(&sources, &inputs).expect("unit index");
-        let [indexed] = index.source_units() else {
-            panic!("one source in the litmus");
-        };
-        assert_eq!(indexed.source_id(), source);
-        match (entry, indexed.key()) {
-            (Entry::Memory, SourceUnitKey::MemoryDocument) => {}
-            (Entry::Rooted, SourceUnitKey::Rooted { root, logical_path }) => {
-                assert_eq!(root.as_str(), "root");
-                assert_eq!(logical_path.as_str(), path);
-            }
-            _ => panic!("expected {entry:?} source identity"),
+    assert_eq!(indexed.source_id(), source);
+    match (entry, indexed.key()) {
+        (Entry::Memory, SourceUnitKey::MemoryDocument) => {}
+        (Entry::Rooted, SourceUnitKey::Rooted { root, logical_path }) => {
+            assert_eq!(root.as_str(), "root");
+            assert_eq!(logical_path.as_str(), path);
         }
-        let indexed_package = index
-            .packages()
-            .iter()
-            .find(|record| record.id() == indexed.package())
-            .and_then(|record| record.name())
-            .expect("resolved package identity");
-        assert_eq!(
-            indexed_package.segments().join("."),
-            package.unwrap_or_default().trim(),
-            "{entry:?} package"
-        );
-        let names =
-            resolve_compilation_unit_names(&sources, &inputs, &index, &names).expect("unit names");
-        if let Some(failure) = failure(Stage::Names, &sources, names.diagnostics()) {
-            return Some(failure);
-        }
-        let names = names.validate().expect("validated unit names");
-        let typed = check_compilation_unit_types(&sources, &inputs, &names, &environment)
-            .expect("unit types");
-        if let Some(failure) = failure(Stage::Types, &sources, typed.diagnostics()) {
-            return Some(failure);
-        }
-        let source_unit = indexed.id();
-        let expressions = parsed.ast().expressions().iter().map(|(id, node)| {
-            (
-                node.span(),
-                typed.expression_type(UnitExpressionId::new(source_unit, id)),
-            )
-        });
-        let type_refs = parsed.ast().type_refs().iter().map(|(id, node)| {
-            (
-                node.span(),
-                typed.type_ref_type(UnitTypeRefId::new(source_unit, id)),
-            )
-        });
-        let incomplete = expressions
-            .chain(type_refs)
-            .filter_map(|(span, ty)| {
-                let kind = ty.and_then(|ty| typed.types().get(ty));
-                matches!(
-                    kind,
-                    None | Some(UnitTypeKind::Deferred(_) | UnitTypeKind::Error)
-                )
-                .then(|| (sources.slice(span).expect("fact span"), format!("{kind:?}")))
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            incomplete
-                .iter()
-                .map(|(source, kind)| (*source, kind.as_str()))
-                .collect::<Vec<_>>(),
-            expected_facts,
-            "unit typed snapshot changed"
-        );
-        let typed = typed
-            .validate_constants()
-            .expect("complete unit constant facts");
-        let owned = check_compilation_unit_constant_ownership(
-            &sources,
-            &inputs,
-            &names,
-            &environment,
-            &typed,
-        )
-        .expect("unit ownership");
-        assert!(
-            owned.ownership().deferred().is_empty(),
-            "{:?}",
-            owned.ownership().deferred()
-        );
-        let result = failure(Stage::Ownership, &sources, owned.ownership().diagnostics());
-        if result.is_none() {
-            owned
-                .validate()
-                .expect("complete unit ownership constant capability");
-        }
-        result
-    } else {
-        let names = resolve_names(&sources, &parsed, &names).expect("single names");
-        if let Some(failure) = failure(Stage::Names, &sources, names.diagnostics()) {
-            return Some(failure);
-        }
-        let typed = check_types(&sources, &parsed, &names, &environment).expect("single types");
-        if let Some(failure) = failure(Stage::Types, &sources, typed.diagnostics()) {
-            return Some(failure);
-        }
-        let expressions = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .map(|(id, node)| (node.span(), typed.expression_type(id)));
-        let type_refs = parsed
-            .ast()
-            .type_refs()
-            .iter()
-            .map(|(id, node)| (node.span(), typed.type_ref_type(id)));
-        let incomplete = expressions
-            .chain(type_refs)
-            .filter_map(|(span, ty)| {
-                let kind = ty.and_then(|ty| typed.types().get(ty));
-                matches!(kind, None | Some(TypeKind::Deferred(_) | TypeKind::Error))
-                    .then(|| (sources.slice(span).expect("fact span"), format!("{kind:?}")))
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            incomplete
-                .iter()
-                .map(|(source, kind)| (*source, kind.as_str()))
-                .collect::<Vec<_>>(),
-            expected_facts,
-            "single typed snapshot changed"
-        );
-        assert!(
-            typed.constants().is_some(),
-            "complete single-file constant facts"
-        );
-        let owned = check_ownership(&sources, &parsed, &names, &typed).expect("single ownership");
-        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-        let result = failure(Stage::Ownership, &sources, owned.diagnostics());
-        if result.is_none() {
-            assert!(
-                owned.constant_materializations().is_some(),
-                "complete single ownership constant capability"
-            );
-        }
-        result
+        _ => panic!("expected {entry:?} source identity"),
     }
+    let indexed_package = index
+        .packages()
+        .iter()
+        .find(|record| record.id() == indexed.package())
+        .and_then(|record| record.name())
+        .expect("resolved package identity");
+    assert_eq!(
+        indexed_package.segments().join("."),
+        package.unwrap_or_default().trim(),
+        "{entry:?} package"
+    );
+    let names =
+        resolve_compilation_unit_names(&sources, &inputs, &index, &names).expect("unit names");
+    if let Some(failure) = failure(Stage::Names, &sources, names.diagnostics()) {
+        return Some(failure);
+    }
+    let names = names.validate().expect("validated unit names");
+    let typed =
+        check_compilation_unit_types(&sources, &inputs, &names, &environment).expect("unit types");
+    if let Some(failure) = failure(Stage::Types, &sources, typed.diagnostics()) {
+        return Some(failure);
+    }
+    let source_unit = indexed.id();
+    let expressions = parsed.ast().expressions().iter().map(|(id, node)| {
+        (
+            node.span(),
+            typed.expression_type(UnitExpressionId::new(source_unit, id)),
+        )
+    });
+    let type_refs = parsed.ast().type_refs().iter().map(|(id, node)| {
+        (
+            node.span(),
+            typed.type_ref_type(UnitTypeRefId::new(source_unit, id)),
+        )
+    });
+    let incomplete = expressions
+        .chain(type_refs)
+        .filter_map(|(span, ty)| {
+            let kind = ty.and_then(|ty| typed.types().get(ty));
+            matches!(
+                kind,
+                None | Some(UnitTypeKind::Deferred(_) | UnitTypeKind::Error)
+            )
+            .then(|| (sources.slice(span).expect("fact span"), format!("{kind:?}")))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        incomplete
+            .iter()
+            .map(|(source, kind)| (*source, kind.as_str()))
+            .collect::<Vec<_>>(),
+        expected_facts,
+        "unit typed snapshot changed"
+    );
+    let typed = typed
+        .validate_constants()
+        .expect("complete unit constant facts");
+    let owned =
+        check_compilation_unit_constant_ownership(&sources, &inputs, &names, &environment, &typed)
+            .expect("unit ownership");
+    assert!(
+        owned.ownership().deferred().is_empty(),
+        "{:?}",
+        owned.ownership().deferred()
+    );
+    let result = failure(Stage::Ownership, &sources, owned.ownership().diagnostics());
+    if result.is_none() {
+        owned
+            .validate()
+            .expect("complete unit ownership constant capability");
+    }
+    result
 }
 
 // Exact per-entry-point typed snapshots: no blanket allowance for Deferred, Error, or missing facts.
@@ -293,20 +233,6 @@ fn assert_unit_with_facts(
     }
 }
 
-fn assert_with_legacy_facts(
-    text: &str,
-    stage: Stage,
-    diagnostics: &[(&str, &str)],
-    [legacy, unit]: [&[(&str, &str)]; 2],
-) {
-    assert_unit_with_facts(text, stage, diagnostics, unit);
-    assert_eq!(
-        check(text, Entry::Legacy, legacy),
-        expected(text, stage, diagnostics),
-        "legacy typed snapshot"
-    );
-}
-
 fn assert_unit(text: &str, stage: Stage, diagnostics: &[(&str, &str)]) {
     assert_unit_with_facts(text, stage, diagnostics, &[]);
 }
@@ -318,11 +244,11 @@ macro_rules! litmus {
             assert_unit(examples(GUIDE)[$id - 1], Stage::Types, &[$($diagnostic),*]);
         }
     };
-    ($name:ident, $id:literal, [$($diagnostic:expr),*], [$($single:expr),*], [$($unit:expr),*]) => {
+    ($name:ident, $id:literal, [$($diagnostic:expr),*], [$($unit:expr),*]) => {
         #[test]
         fn $name() {
             let source = examples(GUIDE)[$id - 1];
-            assert_with_legacy_facts(source, Stage::Types, &[$($diagnostic),*], [&[$($single),*], &[$($unit),*]]);
+            assert_unit_with_facts(source, Stage::Types, &[$($diagnostic),*], &[$($unit),*]);
         }
     };
 }
@@ -330,38 +256,11 @@ macro_rules! litmus {
 litmus!(litmus_01_basic_frontend, 1, []);
 litmus!(litmus_02_newlines_frontend, 2, []);
 litmus!(litmus_03_control_frontend, 3, []);
-litmus!(
-    litmus_04_return_when_frontend,
-    4,
-    [],
-    [("Shape", "Some(Error)")],
-    [("Shape", "None")]
-);
-litmus!(
-    litmus_05_inout_member_frontend,
-    5,
-    [],
-    [("count = count + 1", "Some(Deferred(Assignment))")],
-    []
-);
+litmus!(litmus_04_return_when_frontend, 4, [], [("Shape", "None")]);
+litmus!(litmus_05_inout_member_frontend, 5, []);
 litmus!(litmus_06_generics_frontend, 6, []);
-litmus!(
-    litmus_07_ownership_frontend,
-    7,
-    [],
-    [("Resource", "Some(Error)")],
-    [("Resource", "None")]
-);
-litmus!(
-    litmus_08_borrowing_frontend,
-    8,
-    [],
-    [
-        ("n.value = n.value + delta", "Some(Deferred(Assignment))"),
-        ("Node", "Some(Error)")
-    ],
-    [("Node", "None")]
-);
+litmus!(litmus_07_ownership_frontend, 7, [], [("Resource", "None")]);
+litmus!(litmus_08_borrowing_frontend, 8, [], [("Node", "None")]);
 litmus!(litmus_09_nullable_frontend, 9, []);
 litmus!(litmus_10_closure_frontend, 10, []);
 // SPEC-0265 closes unit for-body types; the callee target remains a non-value fact.
@@ -378,7 +277,6 @@ litmus!(
     litmus_12_const_bitwise_frontend,
     12,
     [],
-    [("BitMasks", "Some(Error)"), ("BitMasks", "Some(Error)")],
     [("BitMasks", "None"), ("BitMasks", "None")]
 );
 
@@ -403,12 +301,7 @@ fn parenthesized_return_when_preserves_the_same_frontend_facts() {
         "        Shape.Point -> 0\n    }",
         "        Shape.Point -> 0\n    })",
     );
-    assert_with_legacy_facts(
-        &source,
-        Stage::Types,
-        &[],
-        [&[("Shape", "Some(Error)")], &[("Shape", "None")]],
-    );
+    assert_unit_with_facts(&source, Stage::Types, &[], &[("Shape", "None")]);
 }
 
 #[test]
@@ -428,42 +321,30 @@ fn runtime_bitwise_keeps_masked_count_contract() {
         "val mask = BitMasks.READ or BitMasks.WRITE",
         "val shifted = BitMasks.READ shl 32\n    val mask = shifted or BitMasks.WRITE",
     );
-    assert_with_legacy_facts(
+    assert_unit_with_facts(
         &source,
         Stage::Types,
         &[],
-        [
-            &[("BitMasks", "Some(Error)"), ("BitMasks", "Some(Error)")],
-            &[("BitMasks", "None"), ("BitMasks", "None")],
-        ],
+        &[("BitMasks", "None"), ("BitMasks", "None")],
     );
 }
 
 #[test]
 fn counter_requires_inout_receiver() {
     let source = replace_once(examples(GUIDE)[4], "inout fun increment", "fun increment");
-    for (entry, code) in [
-        (Entry::Memory, "L0134"),
-        (Entry::Rooted, "L0134"),
-        (Entry::Legacy, "L0135"),
-    ] {
+    for entry in UNIT_ENTRIES {
         // The primary span is the assignment's field use, not the constructor declaration.
         let start = source.find("count = count").expect("field assignment");
         let expected = Some(Failure {
             stage: Stage::Ownership,
             diagnostics: vec![(
-                code.to_owned(),
+                "L0134".to_owned(),
                 start,
                 start + "count".len(),
                 "count".to_owned(),
             )],
         });
-        let facts = if entry == Entry::Legacy {
-            &[("count = count + 1", "Some(Deferred(Assignment))")][..]
-        } else {
-            &[][..]
-        };
-        assert_eq!(check(&source, entry, facts), expected, "{entry:?}");
+        assert_eq!(check(&source, entry, &[]), expected, "{entry:?}");
     }
 }
 
