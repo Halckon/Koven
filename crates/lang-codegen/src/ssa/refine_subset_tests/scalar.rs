@@ -518,7 +518,7 @@ fn assert_refines_map_route(source: &str) {
 }
 
 #[test]
-fn retired_map_operations_route_directly_to_refine() {
+fn default_map_operations_route_to_refine() {
     for source in [
         "fun f(): Int { val m = mapOf<String, Int>(); return m.size }",
         "fun f(): Boolean { val m = mutableMapOf<Int, Int>(); return m.contains(1) }",
@@ -536,7 +536,7 @@ fn retired_map_operations_route_directly_to_refine() {
 }
 
 #[test]
-fn retired_rc_construction_and_container_size_route_directly_to_refine() {
+fn default_rc_construction_and_container_size_route_to_refine() {
     for source in [
         "fun f(): Int { val r = Rc(7); return r.value }",
         "fun f(xs: List<Int>): Int = xs.size",
@@ -551,4 +551,67 @@ fn retired_rc_construction_and_container_size_route_directly_to_refine() {
             .unwrap_or_else(|e| panic!("verified LLVM failed for {source}: {e:?}"));
         assert!(!llvm.is_empty());
     }
+}
+
+#[test]
+fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
+    use crate::ssa::model::Operation;
+    let source = r#"
+class Node {}
+fun observe(value: Node): Unit { println("node") }
+fun observeSize(own size: Int): Unit { if (size == 0) { println("map-empty") }; if (size == 2) { println("list-two") } }
+fun f(own input: Node?, own replacement: Node?): Unit {
+    val map = mapOf<String, Int>()
+    val list = listOf(1, 2)
+    val retained = Rc(7)
+    val mapSize = map.size
+    val listSize = list.size
+    observeSize(mapSize)
+    observeSize(listSize)
+    var x = input
+    when (x) {
+        null -> {}
+        else -> {
+            x = replacement
+            if (((x) != null)) { observe((x)) }
+        }
+    }
+}
+fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
+"#;
+    let (result, routed) = super::routing::routes_from_entry(source, "main");
+    let program = result.expect("ordinary mixed source lowers");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("the mixed caller is really emitted");
+    assert!(!routed.contains(&function.name), "{routed:?}");
+    let ops = &function.instructions;
+    for (operation, matches) in [
+        (
+            "MapConstruct",
+            (|op| matches!(op, Operation::MapConstruct { .. })) as fn(&Operation) -> bool,
+        ),
+        ("MapSize", |op| matches!(op, Operation::MapSize { .. })),
+        ("ContainerLength", |op| {
+            matches!(op, Operation::ContainerLength { .. })
+        }),
+        ("SharedAllocate", |op| {
+            matches!(op, Operation::SharedAllocate { .. })
+        }),
+    ] {
+        assert_eq!(
+            ops.iter().filter(|i| matches(&i.operation)).count(),
+            1,
+            "the compatible function still emits exactly one {operation}"
+        );
+    }
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let output = crate::native_tests::emit_link_and_run("mixed-families.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+    );
 }
