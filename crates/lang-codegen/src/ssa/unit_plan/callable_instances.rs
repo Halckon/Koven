@@ -1,4 +1,6 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
+mod route_plan;
+
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 use super::*;
@@ -60,66 +62,6 @@ pub(crate) struct UnitCallablePlan {
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
 
-impl UnitCallablePlan {
-    pub(in crate::ssa) fn source(&self, token: SourceToken) -> Option<&UnitFunctionInstanceKey> {
-        self.arena.source(token)
-    }
-
-    pub(in crate::ssa) fn callable(
-        &self,
-        token: CallableToken,
-    ) -> Option<&CallableKey<UnitExpressionId>> {
-        self.arena.callable(token)
-    }
-
-    pub(in crate::ssa) fn call_site(
-        &self,
-        caller: SourceToken,
-        expression: UnitExpressionId,
-    ) -> Option<&PlannedUnitCallSite> {
-        self.routes.get(&(caller, expression))
-    }
-
-    pub(in crate::ssa) fn runtime_callback(
-        &self,
-        source: SourceToken,
-        constructor: UnitExpressionId,
-    ) -> Option<CallableToken> {
-        self.runtime_callbacks.get(&(source, constructor)).copied()
-    }
-
-    #[cfg(test)]
-    pub(in crate::ssa) fn borrowed_argument(
-        &self,
-        source: SourceToken,
-        argument: UnitExpressionId,
-    ) -> Option<CallableToken> {
-        self.borrowed_arguments.get(&(source, argument)).copied()
-    }
-
-    /// Every concrete callable a source passes to a Borrow function parameter.
-    pub(in crate::ssa) fn borrowed_arguments(
-        &self,
-        source: SourceToken,
-    ) -> impl Iterator<Item = CallableToken> + '_ {
-        self.borrowed_arguments
-            .iter()
-            .filter(move |((caller, _), _)| *caller == source)
-            .map(|(_, token)| *token)
-    }
-
-    pub(in crate::ssa) fn prefix_views(&self) -> impl Iterator<Item = (UnitTypeId, Span)> + '_ {
-        self.prefix_views.iter().map(|(&ty, &span)| (ty, span))
-    }
-
-    pub(in crate::ssa) fn callable_return(
-        &self,
-        factory: SourceToken,
-    ) -> Option<UnitPlannedCallableReturn> {
-        self.returns.get(&factory).copied()
-    }
-}
-
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
     parsed: &'a [&'a ParsedFile],
@@ -152,10 +94,7 @@ impl<'a> CallablePlanner<'a> {
         key: &UnitFunctionInstanceKey,
         span: Span,
     ) -> Result<SourceToken, LoweringError> {
-        self.plan
-            .arena
-            .intern_source(key.clone())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))
+        self.plan.reserve_source(key, span)
     }
 
     pub(super) fn freeze_runtime_callbacks(
@@ -509,24 +448,33 @@ impl<'a> CallablePlanner<'a> {
         }
         slots.sort_by_key(|(slot, _)| *slot);
         resolved.key.callable_arguments = slots;
-        if dispatches {
-            self.validate_arguments(resolved.key(), &target_substitutions, span)?;
-            self.reserve_source(resolved.key(), span)?;
-        }
-        let route = PlannedUnitCallSite {
-            key: resolved.key.clone(),
-            delegation: resolved.delegation.clone(),
+        self.reserve_checked_route(
+            caller,
+            call.expression(),
+            resolved,
+            &target_substitutions,
             dispatches,
-        };
-        if let Some(previous) = self
-            .plan
-            .routes
-            .insert((caller, call.expression()), route.clone())
-            && previous != route
-        {
-            return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
-        }
+            span,
+        )?;
         Ok(dispatches)
+    }
+
+    // Only called once typed operand mapping and the original completed-
+    // argument/dispatch queries have been handled by specialization.
+    fn reserve_checked_route(
+        &mut self,
+        caller: SourceToken,
+        expression: UnitExpressionId,
+        resolved: &ResolvedUnitCallInstance,
+        target_substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        dispatches: bool,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        if dispatches {
+            self.validate_arguments(resolved.key(), target_substitutions, span)?;
+        }
+        self.plan
+            .record_checked_route(caller, expression, resolved, dispatches, span)
     }
 
     /// Direct factory calls are already planned by the unit call worklist.
