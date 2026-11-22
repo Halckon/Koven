@@ -1,5 +1,4 @@
 //! Original control-exit oracles through both real Unit inputs.
-//! Named-owner cases supplement their Single witnesses until owner identity can migrate.
 use lang_frontend::{
     name_resolution::{
         SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
@@ -8,12 +7,27 @@ use lang_frontend::{
     parser::ParsedFile,
     source::SourceMap,
     type_checking::{
-        UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
-        standard_environments,
+        UnitExpressionId, UnitStatementId, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
 fn with_units(
+    text: &str,
+    mut check: impl FnMut(&SourceMap, &ParsedFile, SourceUnitId, &CompilationUnitOwnership),
+) {
+    with_unit_outcomes(text, |sources, parsed, unit, owned| {
+        assert!(
+            owned.diagnostics().is_empty(),
+            "{text}: {:?}",
+            owned.diagnostics()
+        );
+        assert!(owned.clone().validate().is_ok());
+        check(sources, parsed, unit, owned);
+    });
+}
+
+fn with_unit_outcomes(
     text: &str,
     mut check: impl FnMut(&SourceMap, &ParsedFile, SourceUnitId, &CompilationUnitOwnership),
 ) {
@@ -60,17 +74,11 @@ fn with_units(
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
         assert!(
-            owned.diagnostics().is_empty(),
-            "{text}: {:?}",
-            owned.diagnostics()
-        );
-        assert!(
             owned.deferred().is_empty(),
             "{text}: {:?}",
             owned.deferred()
         );
         assert!(owned.is_compatible_with(&typed));
-        assert!(owned.clone().validate().is_ok());
         assert_eq!(
             owned,
             check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap()
@@ -370,6 +378,431 @@ fn named_source_break_has_its_own_dead_owner_cleanup() {
             assert!(
                 matches!(exit.actions().last(), Some(Action::Drop(fact)) if matches!(fact.target(), DropTarget::Named(_)))
             );
+        },
+    );
+}
+
+#[test]
+fn conditional_temporary_source_survives_until_each_provider_exit() {
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint as DropPoint, UnitDropTarget as DropTarget, UnitLoanTarget as LoanTarget,
+    };
+    use lang_frontend::parser::{Expression, Statement};
+    for text in [
+        "fun run(flag: Boolean) { for (_ in if (flag) listOf(1) else listOf(2)) { break } }",
+        "fun run(flag: Boolean) { for (_ in when (flag) { true -> listOf(1)\nelse -> listOf(2) }) { break } }",
+    ] {
+        with_units(text, |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let (statement, source) = parsed
+                .ast()
+                .statements()
+                .iter()
+                .find_map(|(id, node)| match node.payload() {
+                    Statement::For { source, .. } => Some((id, *source)),
+                    _ => None,
+                })
+                .unwrap();
+            let statement = UnitStatementId::new(unit, statement);
+            let source = UnitExpressionId::new(unit, source);
+            assert_eq!(
+                owned.iteration(statement).unwrap().source(),
+                Some(&LoanTarget::Temporary(source))
+            );
+            let transfer = parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(id, node)| {
+                    matches!(node.payload(), Expression::Break { .. }).then_some(id)
+                })
+                .unwrap();
+            let transfer = UnitExpressionId::new(unit, transfer);
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == DropTarget::Temporary(source))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                drops.len(),
+                2,
+                "zero-round exhaustion and break each release the source"
+            );
+            let source_span = parsed
+                .ast()
+                .expressions()
+                .get(source.expression())
+                .unwrap()
+                .span();
+            assert!(drops.iter().all(|fact| {
+                fact.value_origin() == source_span && !fact.is_conditional_temporary()
+            }));
+            assert!(
+                drops
+                    .iter()
+                    .any(|fact| fact.point() == DropPoint::LoopExit(statement))
+            );
+            assert!(
+                drops
+                    .iter()
+                    .any(|fact| fact.point() == DropPoint::ControlTransfer(transfer))
+            );
+            assert!(
+                owned.drops().iter().all(|fact| match fact.target() {
+                    DropTarget::Temporary(value) => {
+                        assert_eq!(value.source_unit(), unit);
+                        let text = sources
+                            .slice(
+                                parsed
+                                    .ast()
+                                    .expressions()
+                                    .get(value.expression())
+                                    .unwrap()
+                                    .span(),
+                            )
+                            .unwrap();
+                        !matches!(text, "listOf(1)" | "listOf(2)")
+                    }
+                    _ => true,
+                }),
+                "selected branch temporary transfers into the provider source"
+            );
+        });
+    }
+}
+
+#[test]
+fn conditional_temporary_source_replays_each_executed_exit_once() {
+    use lang_frontend::ownership_checking::{
+        UnitDropTarget as DropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind as IterationExitKind, UnitIterationExitPlan as IterationExitPlan,
+        UnitLoanTarget as LoanTarget,
+    };
+    use lang_frontend::parser::Statement;
+
+    fn replay(
+        exit: &IterationExitPlan,
+        source: UnitExpressionId,
+        element_live: &mut bool,
+        provider_live: &mut bool,
+        source_loan_live: &mut bool,
+        source_owned: &mut bool,
+        drops: &mut usize,
+    ) {
+        for action in exit.actions() {
+            match action {
+                Action::EndElement(_) => {
+                    assert!(*element_live, "element ends only after NextPlace");
+                    *element_live = false;
+                }
+                Action::FinishProvider(_) => {
+                    assert!(!*element_live && *provider_live);
+                    *provider_live = false;
+                }
+                Action::EndSource(_) => {
+                    assert!(!*provider_live && *source_loan_live);
+                    *source_loan_live = false;
+                }
+                Action::Drop(fact) if fact.target() == DropTarget::Temporary(source) => {
+                    assert!(!*source_loan_live && *source_owned);
+                    assert!(!fact.is_conditional_temporary());
+                    *source_owned = false;
+                    *drops += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for source_text in [
+        "if (flag) listOf<Int>() else listOf(1, 2)",
+        "when (flag) { true -> listOf<Int>()\nelse -> listOf(1, 2) }",
+    ] {
+        for (body, rounds, end) in [
+            ("", 0, "exhaustion"),
+            ("", 2, "exhaustion"),
+            ("continue", 2, "exhaustion"),
+            ("break", 1, "break"),
+            ("return", 1, "return"),
+        ] {
+            with_units(
+                &format!("fun run(flag: Boolean) {{ for (_ in {source_text}) {{ {body} }} }}"),
+                |_, parsed, unit, owned| {
+                    assert!(
+                        owned.diagnostics().is_empty(),
+                        "{source_text}, {body}: {:?}",
+                        owned.diagnostics()
+                    );
+                    let (statement, source) = parsed
+                        .ast()
+                        .statements()
+                        .iter()
+                        .find_map(|(id, node)| match node.payload() {
+                            Statement::For { source, .. } => Some((id, *source)),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let statement = UnitStatementId::new(unit, statement);
+                    let source = UnitExpressionId::new(unit, source);
+                    let plan = owned.iteration(statement).unwrap();
+                    assert_eq!(plan.source(), Some(&LoanTarget::Temporary(source)));
+                    let mut element_live = false;
+                    let mut provider_live = true;
+                    let mut source_loan_live = true;
+                    let mut source_owned = true;
+                    let mut drops = 0;
+                    for _ in 0..rounds {
+                        element_live = true;
+                        let kind = match body {
+                            "continue" => "continue",
+                            "break" => "break",
+                            "return" => "return",
+                            _ => "fallthrough",
+                        };
+                        let exit = plan
+                            .exits()
+                            .iter()
+                            .find(|exit| {
+                                matches!(
+                                    (kind, exit.kind()),
+                                    ("fallthrough", IterationExitKind::Fallthrough)
+                                        | ("continue", IterationExitKind::Continue(_))
+                                        | ("break", IterationExitKind::Break(_))
+                                        | ("return", IterationExitKind::Return(_))
+                                )
+                            })
+                            .unwrap();
+                        replay(
+                            exit,
+                            source,
+                            &mut element_live,
+                            &mut provider_live,
+                            &mut source_loan_live,
+                            &mut source_owned,
+                            &mut drops,
+                        );
+                        if matches!(
+                            exit.kind(),
+                            IterationExitKind::Fallthrough | IterationExitKind::Continue(_)
+                        ) {
+                            assert!(provider_live && source_loan_live && source_owned);
+                            assert_eq!(drops, 0);
+                        } else {
+                            break;
+                        }
+                    }
+                    if end == "exhaustion" {
+                        let exit = plan
+                            .exits()
+                            .iter()
+                            .find(|exit| exit.kind() == IterationExitKind::Exhaustion)
+                            .unwrap();
+                        replay(
+                            exit,
+                            source,
+                            &mut element_live,
+                            &mut provider_live,
+                            &mut source_loan_live,
+                            &mut source_owned,
+                            &mut drops,
+                        );
+                    }
+                    assert!(!element_live && !provider_live && !source_loan_live && !source_owned);
+                    assert_eq!(drops, 1, "{source_text}, {body}, {end}");
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn source_evaluation_exit_never_creates_a_provider_owner() {
+    for condition in ["return", "error(\"stop\")"] {
+        with_units(
+            &format!("fun run() {{ for (_ in if ({condition}) listOf(1) else listOf(2)) {{}} }}"),
+            |_, _, _, owned| {
+                assert!(owned.iterations().is_empty());
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                assert!(owned.drops().is_empty(), "{condition}: {:?}", owned.drops());
+            },
+        );
+    }
+}
+
+#[test]
+fn when_source_return_does_not_clean_up_an_uncreated_provider() {
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint as DropPoint, UnitDropTarget as DropTarget,
+    };
+    use lang_frontend::parser::{Expression, Statement};
+    with_units(
+        "fun run(flag: Boolean) { for (_ in when (flag) { true -> return\nelse -> listOf(2) }) {} }",
+        |_, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let (statement, source) = parsed
+                .ast()
+                .statements()
+                .iter()
+                .find_map(|(id, node)| match node.payload() {
+                    Statement::For { source, .. } => Some((id, *source)),
+                    _ => None,
+                })
+                .unwrap();
+            let statement = UnitStatementId::new(unit, statement);
+            let source = UnitExpressionId::new(unit, source);
+            let transfer = parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find_map(|(id, node)| {
+                    matches!(node.payload(), Expression::Return { .. }).then_some(id)
+                })
+                .unwrap();
+            let transfer = UnitExpressionId::new(unit, transfer);
+            assert!(
+                owned.iteration(statement).is_some(),
+                "else builds a provider"
+            );
+            assert!(owned.drops().iter().any(|fact| {
+                fact.target() == DropTarget::Temporary(source)
+                    && fact.point() == DropPoint::LoopExit(statement)
+            }));
+            assert!(
+                owned
+                    .drops()
+                    .iter()
+                    .all(|fact| fact.point() != DropPoint::ControlTransfer(transfer)),
+                "the return edge owns neither the provider nor its selected source"
+            );
+        },
+    );
+}
+
+#[test]
+fn closure_derived_loan_ends_before_iteration_binding() {
+    use lang_frontend::ownership_checking::{
+        UnitIterationCleanupAction as Action, UnitIterationExitKind as IterationExitKind,
+    };
+    with_units(
+        "class Node {}\nfun touch(n: Node) {}\nfun run(xs: List<Node>, flag: Boolean) { for (n in xs) { val f = { touch(n) }\nif (flag) { return }\nf() } }",
+        |_, _, _, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let plan = &owned.iterations()[0];
+            let actions = plan
+                .exits()
+                .iter()
+                .find(|exit| matches!(exit.kind(), IterationExitKind::Return(_)))
+                .unwrap()
+                .actions();
+            let capture = actions
+                .iter()
+                .position(|action| matches!(action, Action::EndCaptureLoan { .. }))
+                .unwrap();
+            let binding = actions
+                .iter()
+                .position(|action| matches!(action, Action::EndBinding { .. }))
+                .unwrap();
+            assert!(capture < binding);
+        },
+    );
+}
+
+#[test]
+fn aborting_while_condition_has_no_iteration_backedge_cleanup() {
+    use lang_frontend::ownership_checking::UnitIterationExitKind as IterationExitKind;
+    with_units(
+        "fun run() { for (_ in listOf(1)) { while (error(\"stop\")) {} } }",
+        |_, _, _, owned| {
+            let exits = owned.iterations()[0].exits();
+            assert_eq!(exits.len(), 1, "{exits:?}");
+            assert_eq!(exits[0].kind(), IterationExitKind::Exhaustion);
+        },
+    );
+}
+
+#[test]
+fn lambda_iteration_plans_use_their_own_callable_boundary() {
+    use lang_frontend::ownership_checking::{
+        UnitIterationCleanupAction as Action, UnitIterationExitKind as IterationExitKind,
+    };
+    with_units(
+        "fun run() { for (_ in listOf(1)) { val f = { for (_ in listOf(2)) { return } }\nf() } }",
+        |_, _, _, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert_eq!(owned.iterations().len(), 2);
+            let returning = owned
+                .iterations()
+                .iter()
+                .find(|plan| {
+                    plan.exits()
+                        .iter()
+                        .any(|exit| matches!(exit.kind(), IterationExitKind::Return(_)))
+                })
+                .unwrap();
+            let exit = returning
+                .exits()
+                .iter()
+                .find(|exit| matches!(exit.kind(), IterationExitKind::Return(_)))
+                .unwrap();
+            assert_eq!(
+                exit.actions()
+                    .iter()
+                    .filter(|action| matches!(action, Action::FinishProvider(_)))
+                    .count(),
+                1
+            );
+            let other = owned
+                .iterations()
+                .iter()
+                .find(|plan| plan.descriptor().statement() != returning.descriptor().statement())
+                .unwrap();
+            assert!(
+                other
+                    .exits()
+                    .iter()
+                    .all(|exit| !matches!(exit.kind(), IterationExitKind::Return(_)))
+            );
+        },
+    );
+}
+
+#[test]
+fn lambda_owned_source_survives_provider_and_returned_owner_is_not_dropped() {
+    use lang_frontend::ownership_checking::{
+        UnitDropTarget as DropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind as IterationExitKind,
+    };
+    with_units(
+        "fun run() { val f: (own List<Int>) -> List<Int> = { xs -> for (_ in xs) {}\nxs } }",
+        |_, _, _, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert_eq!(owned.iterations().len(), 1);
+            let plan = &owned.iterations()[0];
+            let exit = plan
+                .exits()
+                .iter()
+                .find(|exit| exit.kind() == IterationExitKind::Exhaustion)
+                .unwrap();
+            assert!(!exit.actions().iter().any(|action| matches!(action, Action::Drop(fact) if matches!(fact.target(), DropTarget::Named(_)))));
+        },
+    );
+}
+
+#[test]
+fn iteration_plan_publication_is_atomic_on_ownership_error() {
+    with_unit_outcomes(
+        "fun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>) { for (_ in listOf(1)) {}; for (_ in xs) { consume(xs)\nbreak } }",
+        |sources, _, _, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!(
+                    "expected exactly one ownership diagnostic: {:?}",
+                    owned.diagnostics()
+                )
+            };
+            assert_eq!(sources.slice(diagnostic.primary_span()), Ok("xs"));
+            assert!(owned.clone().validate().is_err());
+            assert!(owned.iterations().is_empty());
+            assert!(owned.drops().is_empty());
         },
     );
 }
