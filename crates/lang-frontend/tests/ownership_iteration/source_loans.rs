@@ -330,7 +330,7 @@ fn provider_loan_ends_before_an_inout_source_is_replaced_after_the_loop() {
 
 #[test]
 fn explicit_this_field_source_has_the_same_provider_loan_as_a_bare_field() {
-    use lang_frontend::ownership_checking::LoanTarget;
+    use lang_frontend::ownership_checking::UnitLoanTarget;
 
     for (source, target) in [
         ("xs", "xs"),
@@ -339,101 +339,164 @@ fn explicit_this_field_source_has_the_same_provider_loan_as_a_bare_field() {
         ("xs", "this.xs"),
         ("this.xs", "this.xs"),
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "class Holder(var xs: List<Int>) {{ inout fun scan(): Unit {{ for (_ in {source}) {{ {target} = listOf(2) }} }} }}"
-        ));
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{source} / {target}: {:?}",
-            owned.diagnostics()
         );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+        loan_units(&text, |_, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{source} / {target}: {:?}", owned.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0135");
+            assert!(owned.iterations().is_empty());
+            assert!(owned.clone().validate().is_err());
+        });
     }
 
-    let (_, _, owned) = checked(
+    loan_units(
         "class Holder(var xs: List<Int>) { inout fun scan(): Unit { for (_ in this.xs) {} } }",
+        |_, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(matches!(
+                owned.iterations()[0].source(),
+                Some(UnitLoanTarget::Place(_))
+            ));
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(matches!(
-        owned.iterations()[0].source(),
-        Some(LoanTarget::Place(_))
-    ));
 }
 
 #[test]
 fn explicit_this_field_does_not_upgrade_a_borrowed_receiver_for_inout_calls() {
     for mode in ["borrow", "own"] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "class Cell(var n: Int) {{ inout fun set(): Unit {{ n = 1 }} }}\nclass Holder(val cell: Cell) {{ {mode} fun bad(): Unit {{ this.cell.set() }} }}"
-        ));
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{mode}: {:?}",
-            owned.diagnostics()
         );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0134");
+        loan_units(&text, |_, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{mode}: {:?}", owned.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0134");
+            assert!(owned.clone().validate().is_err());
+        });
     }
 
-    let (_, _, owned) = checked(
+    loan_units(
         "class Cell(var n: Int) { inout fun set(): Unit { n = 1 } }\nclass Holder(val cell: Cell) { inout fun good(): Unit { this.cell.set() } }",
+        |_, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
 }
 
 #[test]
 fn explicit_this_field_respects_receiver_capability_for_writes_and_captures() {
     for (mode, target) in [("borrow", "xs"), ("borrow", "this.xs"), ("own", "this.xs")] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "class Holder(var xs: List<Int>) {{ {mode} fun bad(): Unit {{ {target} = listOf(2) }} }}"
-        ));
-        assert_eq!(
-            owned.diagnostics().len(),
-            1,
-            "{mode} / {target}: {:?}",
-            owned.diagnostics()
         );
-        assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+        loan_units(&text, |_, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{mode} / {target}: {:?}", owned.diagnostics());
+            };
+            // Receiver mode itself does not grant a mutable field place.
+            assert_eq!(diagnostic.code().to_string(), "L0134", "{mode} / {target}");
+            assert!(owned.clone().validate().is_err());
+        });
     }
 
-    let (_, _, owned) = checked(
+    loan_units(
         "class Holder(var xs: List<Int>) { inout fun good(): Unit { this.xs = listOf(2) } }",
+        |_, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
 
-    let (_, _, owned) = checked(
+    for text in [
         "class Cell(var n: Int) { inout fun set(): Unit { n = 1 } }\nclass Holder(val cell: Cell) { inout fun bad(): Unit { val f: () -> Unit = { this.cell.set() } } }",
-    );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0134");
-
-    let (_, _, owned) = checked(
         "class Cell(var n: Int) { inout fun set(): Unit { n = 1 }\ninout fun bad(): Unit { val f: () -> Unit = { set() } } }",
-    );
-    assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
-    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0134");
+    ] {
+        loan_units(text, |_, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{text}: {:?}", owned.diagnostics());
+            };
+            assert_eq!(
+                diagnostic.code().to_string(),
+                "L0135",
+                "{text}: {diagnostic:?}"
+            );
+            assert!(owned.clone().validate().is_err());
+        });
+    }
 }
 
 #[test]
 fn source_reuse_and_moved_entry_follow_the_original_owner() {
     use lang_frontend::ownership_checking::{
-        DropTarget, IterationCleanupAction as Action, LoanTarget,
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action, UnitLoanTarget,
     };
-    let (_, _, good) = checked(
+    loan_units(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) { for (_ in xs) { break }; read(xs) }",
+        |sources, owned| {
+            let [plan] = owned.iterations() else {
+                panic!("one loop plan");
+            };
+            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+                panic!("original source place")
+            };
+            let target = UnitDropTarget::Named(place.root());
+            assert!(
+                !plan
+                    .exits()
+                    .iter()
+                    .flat_map(|exit| exit.actions())
+                    .any(|action| matches!(action, Action::Drop(fact) if fact.target() == target))
+            );
+            let named = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == target)
+                .collect::<Vec<_>>();
+            let [drop] = named.as_slice() else {
+                panic!("exactly one source owner drop: {named:?}");
+            };
+            assert!(matches!(drop.point(), UnitDropPoint::CallReturn(_)));
+            let origin = drop.value_origin();
+            let text = sources.source_text(origin.source_id()).unwrap();
+            assert_eq!(sources.slice(origin), Ok("xs"));
+            assert_eq!(origin.start(), text.find("own xs").unwrap() + "own ".len());
+            assert!(owned.clone().validate().is_ok());
+        },
     );
-    let plan = &good.iterations()[0];
-    let Some(LoanTarget::Place(place)) = plan.source() else {
-        panic!("expected place")
-    };
-    assert!(!plan.exits().iter().flat_map(|exit| exit.actions()).any(|action| matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(place.root()))));
-    let (_, _, bad) = checked(
+    loan_units(
         "fun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>) { consume(xs)\nfor (_ in xs) {} }",
+        |sources, owned| {
+            let [diagnostic] = owned.diagnostics() else {
+                panic!("{:?}", owned.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0131");
+            let primary = diagnostic.primary_span();
+            let label = diagnostic
+                .details()
+                .iter()
+                .find_map(|detail| match detail {
+                    lang_frontend::diagnostic::DiagnosticDetail::Label(label) => Some(label.span()),
+                    _ => None,
+                })
+                .expect("original move site");
+            let text = sources.source_text(primary.source_id()).unwrap();
+            assert_eq!(sources.slice(primary), Ok("xs"));
+            assert_eq!(primary.start(), text.rfind("xs").unwrap());
+            assert_eq!(sources.slice(label), Ok("xs"));
+            assert_eq!(
+                label.start(),
+                text.find("consume(xs)").unwrap() + "consume(".len()
+            );
+            assert!(owned.iterations().is_empty());
+            assert!(owned.clone().validate().is_err());
+        },
     );
-    assert_eq!(bad.diagnostics().len(), 1);
-    assert_eq!(bad.diagnostics()[0].code().to_string(), "L0131");
-    assert!(bad.iterations().is_empty());
 }
 
 #[test]
