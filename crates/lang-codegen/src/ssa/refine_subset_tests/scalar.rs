@@ -479,31 +479,42 @@ fn nested_primitive_range_view_consumption_routes_and_verifies_in_refine() {
 }
 
 #[test]
-fn borrowed_map_alias_and_reassigned_nullable_container_loop_route_to_refine() {
-    for source in [
-        "fun f(m: Map<String, Int>): Int { borrow val m2 = m; return m2.size }",
-        // Nullable Map has an existing Unit ABI; nullable List does not.
-        r#"fun f(own xs: MutableMap<String, Int>?): Int {
+fn borrowed_map_alias_routes_without_local_map_operations() {
+    // Keep the Map family trigger in readSize, not in f. The route helper
+    // specifically checks the real caller f, never a sibling's route.
+    assert_refines_map_route(
+        "fun readSize(m: Map<String, Int>): Int = m.size\nfun f(m: Map<String, Int>): Int { borrow val alias = m; return readSize(alias) }",
+    );
+}
+
+#[test]
+fn reassigned_nullable_map_loop_routes_without_construction_or_size() {
+    // A Boolean loop avoids an integer arithmetic trigger. The outer null
+    // proof is invalidated by assigning null; verify the post-loop comparison
+    // rather than triggering refine through a new Map or its size.
+    assert_refines_map_route(
+        r#"fun f(own xs: MutableMap<String, Int>?, run: Boolean): Boolean {
             var cur: MutableMap<String, Int>? = xs
+            var repeat = run
             if (cur != null) {
-                var i = 0
-                while (i < 1) {
-                    cur = mutableMapOf<String, Int>()
-                    i = i + 1
+                while (repeat) {
+                    cur = null
+                    repeat = false
                 }
             }
-            return if (cur != null) cur.size else 0
+            return cur == null
         }"#,
-    ] {
-        let (res, routed) = route(source);
-        let program = res.unwrap_or_else(|e| panic!("{source}: {e:?}"));
-        assert!(routed, "expected refine routing for:\n{source}");
-        crate::ssa::verify::verify_program(&program)
-            .unwrap_or_else(|e| panic!("SSA verify failed for {source}: {e:?}"));
-        let llvm = crate::llvm::render_verified_program(&program)
-            .unwrap_or_else(|e| panic!("verified LLVM failed for {source}: {e:?}"));
-        assert!(!llvm.is_empty());
-    }
+    );
+}
+
+fn assert_refines_map_route(source: &str) {
+    let (res, routed) = route(source);
+    let program = res.unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    assert!(routed, "expected refine routing for:\n{source}");
+    crate::ssa::verify::verify_program(&program)
+        .unwrap_or_else(|e| panic!("SSA verify failed for {source}: {e:?}"));
+    crate::llvm::render_verified_program(&program)
+        .unwrap_or_else(|e| panic!("verified LLVM failed for {source}: {e:?}"));
 }
 
 #[test]
