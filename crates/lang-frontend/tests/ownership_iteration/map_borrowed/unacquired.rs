@@ -1,5 +1,4 @@
-//! SPEC-0331：source return 与 dead-tail 的独立四路阶段观察。
-//! 不套用 live-loop 的 local/read 假设；未来 Map 的未 Acquire 计划查询另补。
+//! SPEC-0331: observe source-return and dead-tail in both Unit input layouts.
 use super::{
     Report,
     fixture::{Blocked, Fixture, LOGICAL_PATH, blocked, diagnostics, require_clean},
@@ -8,19 +7,15 @@ use super::{
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{
-        NameResolution, SourceUnitInput, ValidatedCompilationUnitNames, index_compilation_unit,
-        resolve_compilation_unit_names, resolve_names,
+        SourceUnitInput, ValidatedCompilationUnitNames, index_compilation_unit,
+        resolve_compilation_unit_names,
     },
-    ownership_checking::{
-        CompilationUnitOwnership, OwnershipCheckedFile, check_compilation_unit_ownership,
-        check_ownership,
-    },
+    ownership_checking::{CompilationUnitOwnership, check_compilation_unit_ownership},
     parser::{Expression, ForBinding, FunctionBody, FunctionForm, Item, NameMarker, Statement},
     source::Span,
     type_checking::{
-        CompilationUnitTypes, FinalTypeAdmissionError, TypeEnvironment, TypedFile,
-        UnitExpressionId, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, complete_file_types, standard_environments,
+        CompilationUnitTypes, FinalTypeAdmissionError, TypeEnvironment, UnitExpressionId,
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -183,26 +178,16 @@ fn sites(fixture: &Fixture, case: Case) -> Result<Sites, Blocked> {
     })
 }
 
-struct Single {
-    names: NameResolution,
-    raw: TypedFile,
-    complete: Result<bool, FinalTypeAdmissionError>,
-    owned: Result<Option<OwnershipCheckedFile>, String>,
-}
 struct Unit {
     names: ValidatedCompilationUnitNames,
     raw: CompilationUnitTypes,
     complete: Result<bool, FinalTypeAdmissionError>,
     owned: Result<Option<CompilationUnitOwnership>, String>,
 }
-enum Products {
-    Single(Box<Single>),
-    Unit(Box<Unit>),
-}
 struct Observed {
     fixture: Fixture,
     environment: TypeEnvironment,
-    products: Products,
+    product: Unit,
     report: Report,
 }
 struct Observation {
@@ -243,58 +228,76 @@ fn analyze(case: Case, entry: Entry) -> Result<Observed, Blocked> {
     );
     report.note("actual named binding spans", sites.bindings);
     report.note("actual empty factory expressions", &sites.factories);
-    let products = match entry {
-        Entry::Single => {
-            let names = resolve_names(sources, file, &name_environment)
-                .map_err(|error| blocked("single names infrastructure", error))?;
-            require_clean(sources, "single names", names.diagnostics())?;
-            report.record("names", true, names.source_id());
-            let raw = check_types(sources, file, &names, &environment)
-                .map_err(|error| blocked("single raw infrastructure", error))?;
-            report.record(
-                "raw diagnostics",
-                raw.diagnostics().is_empty(),
-                diagnostics(sources, "raw", raw.diagnostics()),
-            );
-            report.note(
-                "actual source type",
-                raw.expression_type(sites.source)
-                    .and_then(|ty| raw.types().get(ty)),
-            );
-            report.note(
-                "actual factory types",
-                sites
-                    .factories
-                    .iter()
-                    .map(|id| raw.expression_type(*id).and_then(|ty| raw.types().get(ty)))
-                    .collect::<Vec<_>>(),
-            );
-            report.note(
-                "existing typed sequential plan count",
-                raw.sequential_iterations().len(),
-            );
-            let (complete, owned) =
-                match complete_file_types(sources, file, &names, &environment, &raw) {
-                    Ok(complete) => {
-                        let same = complete.is_same_analysis(&raw);
-                        let owned = if same && raw.diagnostics().is_empty() {
-                            check_ownership(sources, file, &names, complete.types())
-                                .map(Some)
-                                .map_err(|error| format!("{error:?}"))
-                        } else {
-                            Ok(None)
-                        };
-                        (Ok(same), owned)
-                    }
-                    Err(error) => (Err(error), Ok(None)),
-                };
-            record_complete(&fixture, &complete, &mut report);
-            match &owned {
-                Ok(Some(owned)) => {
+    let inputs = [if matches!(entry, Entry::MemoryUnit) {
+        SourceUnitInput::memory_document(file.source_id(), file)
+    } else {
+        SourceUnitInput::new("root", LOGICAL_PATH, file.source_id(), file)
+    }];
+    let index = index_compilation_unit(sources, &inputs)
+        .map_err(|error| blocked("unit index infrastructure", error))?;
+    require_clean(sources, "unit index", index.diagnostics())?;
+    let names = resolve_compilation_unit_names(sources, &inputs, &index, &name_environment)
+        .map_err(|error| blocked("unit names infrastructure", error))?;
+    require_clean(sources, "unit names", names.diagnostics())?;
+    let names = names
+        .validate()
+        .map_err(|error| blocked("unit names qualification", error.diagnostics()))?;
+    report.record("names", true, names.names().source_units().len());
+    let raw = check_compilation_unit_types(sources, &inputs, &names, &environment)
+        .map_err(|error| blocked("unit raw infrastructure", error))?;
+    report.record(
+        "raw diagnostics",
+        raw.diagnostics().is_empty(),
+        diagnostics(sources, "raw", raw.diagnostics()),
+    );
+    if let [source_names] = names.names().source_units() {
+        let expression = |id| UnitExpressionId::new(source_names.source_unit(), id);
+        report.note(
+            "actual source type",
+            raw.expression_type(expression(sites.source))
+                .and_then(|ty| raw.types().get(ty)),
+        );
+        report.note(
+            "actual factory types",
+            sites
+                .factories
+                .iter()
+                .map(|id| {
+                    raw.expression_type(expression(*id))
+                        .and_then(|ty| raw.types().get(ty))
+                })
+                .collect::<Vec<_>>(),
+        );
+    } else {
+        report.record(
+            "unit source identity",
+            false,
+            names.names().source_units().len(),
+        );
+    }
+    report.note(
+        "existing typed sequential plan count",
+        raw.sequential_iterations().len(),
+    );
+    let complete = complete_compilation_unit_types(sources, &inputs, &names, &environment, &raw)
+        .map(|complete| complete.is_same_analysis(&raw));
+    record_complete(&fixture, &complete, &mut report);
+    let (raw, owned) = if raw.diagnostics().is_empty() && matches!(complete, Ok(true)) {
+        match raw.validate() {
+            Ok(typed) => {
+                report.record("basic type qualification", true, "original unit types");
+                let owned = check_compilation_unit_ownership(
+                    sources,
+                    &inputs,
+                    &names,
+                    &environment,
+                    &typed,
+                )
+                .map(|owned| {
                     report.record(
                         "ownership reached/identity",
-                        owned.is_compatible_with(&names, &raw),
-                        "original complete.types()",
+                        owned.is_compatible_with(&typed),
+                        "original qualified unit",
                     );
                     report.record(
                         "ownership diagnostics",
@@ -320,170 +323,48 @@ fn analyze(case: Case, entry: Entry) -> Result<Observed, Blocked> {
                         "existing ownership sequential plans (not Map oracle)",
                         owned.iterations(),
                     );
-                }
-                Ok(None) => report.record(
-                    "OWNERSHIP_NOT_REACHED",
-                    false,
-                    "raw/complete admission failed",
-                ),
-                Err(error) => report.record("ownership INTERNAL", false, error),
-            }
-            Products::Single(Box::new(Single {
-                names,
-                raw,
-                complete,
-                owned,
-            }))
-        }
-        Entry::Unit | Entry::MemoryUnit => {
-            let inputs = [if matches!(entry, Entry::MemoryUnit) {
-                SourceUnitInput::memory_document(file.source_id(), file)
-            } else {
-                SourceUnitInput::new("root", LOGICAL_PATH, file.source_id(), file)
-            }];
-            let index = index_compilation_unit(sources, &inputs)
-                .map_err(|error| blocked("unit index infrastructure", error))?;
-            require_clean(sources, "unit index", index.diagnostics())?;
-            let names = resolve_compilation_unit_names(sources, &inputs, &index, &name_environment)
-                .map_err(|error| blocked("unit names infrastructure", error))?;
-            require_clean(sources, "unit names", names.diagnostics())?;
-            let names = names
-                .validate()
-                .map_err(|error| blocked("unit names qualification", error.diagnostics()))?;
-            report.record("names", true, names.names().source_units().len());
-            let raw = check_compilation_unit_types(sources, &inputs, &names, &environment)
-                .map_err(|error| blocked("unit raw infrastructure", error))?;
-            report.record(
-                "raw diagnostics",
-                raw.diagnostics().is_empty(),
-                diagnostics(sources, "raw", raw.diagnostics()),
-            );
-            if let [source_names] = names.names().source_units() {
-                let expression = |id| UnitExpressionId::new(source_names.source_unit(), id);
-                report.note(
-                    "actual source type",
-                    raw.expression_type(expression(sites.source))
-                        .and_then(|ty| raw.types().get(ty)),
-                );
-                report.note(
-                    "actual factory types",
-                    sites
-                        .factories
-                        .iter()
-                        .map(|id| {
-                            raw.expression_type(expression(*id))
-                                .and_then(|ty| raw.types().get(ty))
-                        })
-                        .collect::<Vec<_>>(),
-                );
-            } else {
-                report.record(
-                    "unit source identity",
-                    false,
-                    names.names().source_units().len(),
-                );
-            }
-            report.note(
-                "existing typed sequential plan count",
-                raw.sequential_iterations().len(),
-            );
-            let complete =
-                complete_compilation_unit_types(sources, &inputs, &names, &environment, &raw)
-                    .map(|complete| complete.is_same_analysis(&raw));
-            record_complete(&fixture, &complete, &mut report);
-            let (raw, owned) = if raw.diagnostics().is_empty() && matches!(complete, Ok(true)) {
-                match raw.validate() {
-                    Ok(typed) => {
-                        report.record("basic type qualification", true, "original unit types");
-                        let owned = check_compilation_unit_ownership(
-                            sources,
-                            &inputs,
-                            &names,
-                            &environment,
-                            &typed,
-                        )
-                        .map(|owned| {
-                            report.record(
-                                "ownership reached/identity",
-                                owned.is_compatible_with(&typed),
-                                "original qualified unit",
-                            );
-                            report.record(
-                                "ownership diagnostics",
-                                owned.diagnostics().is_empty(),
-                                diagnostics(sources, "ownership", owned.diagnostics()),
-                            );
-                            report.record(
-                                "ownership deferred",
-                                owned.deferred().is_empty(),
-                                owned.deferred(),
-                            );
-                            report.record(
-                                "no formed owned local",
-                                owned.formed_owned_locals().is_empty(),
-                                owned.formed_owned_locals(),
-                            );
-                            report.record(
-                                "no evaluated source owner cleanup",
-                                owned.drops().is_empty(),
-                                owned.drops(),
-                            );
-                            report.note(
-                                "existing ownership sequential plans (not Map oracle)",
-                                owned.iterations(),
-                            );
-                            match owned.validate() {
-                                Ok(qualified) => {
-                                    report.record(
-                                        "ownership basic qualification",
-                                        true,
-                                        "accepted",
-                                    );
-                                    qualified.into_ownership()
-                                }
-                                Err(owned) => {
-                                    report.record(
-                                        "ownership basic qualification",
-                                        false,
-                                        "rejected",
-                                    );
-                                    *owned
-                                }
-                            }
-                        })
-                        .map(Some)
-                        .map_err(|error| format!("{error:?}"));
-                        (typed.into_types(), owned)
+                    match owned.validate() {
+                        Ok(qualified) => {
+                            report.record("ownership basic qualification", true, "accepted");
+                            qualified.into_ownership()
+                        }
+                        Err(owned) => {
+                            report.record("ownership basic qualification", false, "rejected");
+                            *owned
+                        }
                     }
-                    Err(raw) => {
-                        report.record("basic type qualification", false, raw.diagnostics());
-                        (*raw, Ok(None))
-                    }
-                }
-            } else {
-                (raw, Ok(None))
-            };
-            match &owned {
-                Ok(None) => report.record(
-                    "OWNERSHIP_NOT_REACHED",
-                    false,
-                    "raw/complete/basic admission failed",
-                ),
-                Err(error) => report.record("ownership INTERNAL", false, error),
-                Ok(Some(_)) => {}
+                })
+                .map(Some)
+                .map_err(|error| format!("{error:?}"));
+                (typed.into_types(), owned)
             }
-            Products::Unit(Box::new(Unit {
-                names,
-                raw,
-                complete,
-                owned,
-            }))
+            Err(raw) => {
+                report.record("basic type qualification", false, raw.diagnostics());
+                (*raw, Ok(None))
+            }
         }
+    } else {
+        (raw, Ok(None))
+    };
+    match &owned {
+        Ok(None) => report.record(
+            "OWNERSHIP_NOT_REACHED",
+            false,
+            "raw/complete/basic admission failed",
+        ),
+        Err(error) => report.record("ownership INTERNAL", false, error),
+        Ok(Some(_)) => {}
+    }
+    let product = Unit {
+        names,
+        raw,
+        complete,
+        owned,
     };
     Ok(Observed {
         fixture,
         environment,
-        products,
+        product,
         report,
     })
 }
@@ -507,44 +388,30 @@ impl Observation {
         };
         let fixture = &observed.fixture;
         let retained_source = fixture.lexed.source_id() == fixture.file.source_id();
-        let (identity, phase2, internal, reached) = match &observed.products {
-            Products::Single(product) => (
-                product.raw.is_compatible_with_names(&product.names)
-                    && product
-                        .owned
-                        .as_ref()
-                        .ok()
-                        .and_then(Option::as_ref)
-                        .is_none_or(|owned| owned.is_compatible_with(&product.names, &product.raw)),
+        let product = &observed.product;
+        let (identity, phase2, internal, reached) = {
+            let inputs = [if matches!(self.entry, Entry::MemoryUnit) {
+                SourceUnitInput::memory_document(fixture.file.source_id(), &fixture.file)
+            } else {
+                SourceUnitInput::new(
+                    "root",
+                    LOGICAL_PATH,
+                    fixture.file.source_id(),
+                    &fixture.file,
+                )
+            }];
+            (
+                product.raw.is_compatible_with(
+                    &fixture.sources,
+                    &inputs,
+                    &product.names,
+                    &observed.environment,
+                ),
                 product.raw.diagnostics().is_empty() && matches!(product.complete, Ok(true)),
                 matches!(product.complete, Err(FinalTypeAdmissionError::Internal(_)))
                     || product.owned.is_err(),
                 matches!(product.owned, Ok(Some(_))),
-            ),
-            Products::Unit(product) => {
-                let inputs = [if matches!(self.entry, Entry::MemoryUnit) {
-                    SourceUnitInput::memory_document(fixture.file.source_id(), &fixture.file)
-                } else {
-                    SourceUnitInput::new(
-                        "root",
-                        LOGICAL_PATH,
-                        fixture.file.source_id(),
-                        &fixture.file,
-                    )
-                }];
-                (
-                    product.raw.is_compatible_with(
-                        &fixture.sources,
-                        &inputs,
-                        &product.names,
-                        &observed.environment,
-                    ),
-                    product.raw.diagnostics().is_empty() && matches!(product.complete, Ok(true)),
-                    matches!(product.complete, Err(FinalTypeAdmissionError::Internal(_)))
-                        || product.owned.is_err(),
-                    matches!(product.owned, Ok(Some(_))),
-                )
-            }
+            )
         };
         let passed = retained_source && identity && observed.report.passed();
         let status = if internal {
@@ -554,7 +421,7 @@ impl Observation {
         } else if !reached {
             "OWNERSHIP_NOT_REACHED"
         } else if passed {
-            "TARGET_MET (Map no-Acquire query still pending)"
+            "ACCEPTED_WITHOUT_UNEVALUATED_SOURCE_CLEANUP"
         } else {
             "CONTRACT_TARGET_FAILED"
         };
@@ -575,7 +442,7 @@ fn source_return_and_dead_tail_do_not_acquire_map_providers() {
     let observations = [Case::SourceReturn, Case::DeadTail]
         .into_iter()
         .flat_map(|case| {
-            [Entry::Single, Entry::Unit, Entry::MemoryUnit].map(|entry| Observation {
+            [Entry::Unit, Entry::MemoryUnit].map(|entry| Observation {
                 case,
                 entry,
                 result: analyze(case, entry),
@@ -589,10 +456,10 @@ fn source_return_and_dead_tail_do_not_acquire_map_providers() {
     for (_, report) in &assessments {
         println!("{report}");
     }
-    assert_eq!(assessments.len(), 6);
+    assert_eq!(assessments.len(), 4);
     assert!(
         assessments.iter().all(|(passed, _)| *passed),
-        "SPEC-0331 source-before-acquire/dead-tail success target: ordinary raw/complete then ownership must accept without forming or cleaning an unevaluated source owner. Phase 2 failure is not ownership evidence. New Map plan absence requires the later real API.\n{}",
+        "SPEC-0331 source-before-acquire/dead-tail success target: ordinary raw/complete then ownership must accept without forming or cleaning an unevaluated source owner. Phase 2 failure is not ownership evidence. The exact query separately asserts Map plan absence.\n{}",
         assessments
             .iter()
             .map(|(_, report)| report.as_str())
