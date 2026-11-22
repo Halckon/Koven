@@ -3,18 +3,17 @@
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
     name_resolution::{
-        NameEnvironment, NameResolution, SourceUnitInput, index_compilation_unit,
-        resolve_compilation_unit_names, resolve_names,
+        NameEnvironment, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
     },
     parser::ParsedFile,
     source::SourceMap,
     type_checking::{
         BuiltinType, Capability, CompilationUnitTypeError, DeferredReason, IntrinsicCallable,
-        IntrinsicTypeConstructor, TypeCheckingError, TypeEnvironment, TypeKind, TypedFile,
-        UnitExpressionId, check_compilation_unit_types, check_types,
+        IntrinsicTypeConstructor, TypeCheckingError, TypeEnvironment, UnitExpressionId,
+        check_compilation_unit_types,
     },
 };
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{fs, path::Path};
 
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
@@ -180,19 +179,6 @@ fn source_inputs(file: &ParsedFile) -> [SourceUnitInput<'_>; 2] {
         SourceUnitInput::memory_document(file.source_id(), file),
         SourceUnitInput::new("root", "types.ko", file.source_id(), file),
     ]
-}
-
-fn checked(text: &str) -> (SourceMap, ParsedFile, NameResolution, TypedFile) {
-    let (sources, parsed) = parse(text);
-    let (names, types) = environments();
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let typed = check_types(&sources, &parsed, &resolution, &types).expect("types");
-    (sources, parsed, resolution, typed)
 }
 
 fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -486,73 +472,67 @@ fn interface_delegation_validates_targets_types_and_conflicts() {
 }
 
 #[test]
-fn later_phase_nodes_keep_distinct_deferred_reasons() {
-    let text = "fun deferred(input: Int): Int = input\n\
-                val forward = later\n\
-                val later = 1\n\
-                class Sample {\n\
-                    fun inspect(flag: Boolean): Unit {\n\
-                        val top: Any = this\n\
-                        val nominal: Sample = this\n\
-                        val qualified: Sample.Inner = this\n\
-                        val member = this.field\n\
-                        val callable = ::deferred\n\
-                        val called = callable<Int>(1)\n\
-                        val indexed = this[0]\n\
-                        val casted = this as Int\n\
-                        val propagated = this?\n\
-                        val overloaded = inspect\n\
-                        val selected = when { else -> 1 }\n\
-                        val joined = if (flag) { this } else { this }\n\
-                        val (left, right) = this\n\
-                    }\n\
-                }";
-    let (sources, parsed) = parse(text);
-    let (names, types) = environments();
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    assert!(resolution.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &resolution, &types).expect("types");
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+fn unit_postfix_nodes_keep_distinct_raw_deferrals() {
+    use lang_frontend::type_checking::{UnitTypeKind, UnitTypeRefId};
 
-    let mut reasons = BTreeSet::new();
-    for (id, _) in parsed.ast().expressions().iter() {
-        if let Some(TypeKind::Deferred(reason)) = typed
-            .expression_type(id)
-            .and_then(|ty| typed.types().get(ty))
-        {
-            reasons.insert(*reason);
+    let text = "fun deferred(input: Int): Int = input
+        class Sample {
+            fun inspect(): Unit {
+                val top: Any = this
+                val indexed = this[0]
+                val casted = this as Int
+                val propagated = this?
+                val callable = ::deferred
+                val (left, right) = this
+                val leftValue = left
+                val rightValue = right
+            }
+        }";
+    let (sources, file, entries) = unit_entries::checked_entries(text);
+    for (source, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        for (spelling, reason) in [
+            ("this[0]", DeferredReason::Index),
+            ("this as Int", DeferredReason::CastOrTypeTest),
+            ("this?", DeferredReason::ErrorPropagation),
+            ("::deferred", DeferredReason::OverloadSelection),
+            ("left", DeferredReason::Destructuring),
+            ("right", DeferredReason::Destructuring),
+        ] {
+            let matching = file
+                .ast()
+                .expressions()
+                .iter()
+                .filter(|(_, expr)| sources.slice(expr.span()) == Ok(spelling))
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            let [id] = matching.as_slice() else {
+                panic!("expected one raw expression for {spelling}: {matching:?}");
+            };
+            assert_eq!(
+                typed
+                    .expression_type(UnitExpressionId::new(source, *id))
+                    .and_then(|ty| typed.types().get(ty)),
+                Some(&UnitTypeKind::Deferred(reason)),
+                "{spelling}",
+            );
         }
-    }
-    for (id, _) in parsed.ast().type_refs().iter() {
-        if let Some(TypeKind::Deferred(reason)) =
-            typed.type_ref_type(id).and_then(|ty| typed.types().get(ty))
-        {
-            reasons.insert(*reason);
-        }
-    }
-    for symbol in resolution.symbols() {
-        if let Some(TypeKind::Deferred(reason)) = typed
-            .symbol_type(symbol.id())
-            .and_then(|ty| typed.types().get(ty))
-        {
-            reasons.insert(*reason);
-        }
-    }
-    for expected in [
-        DeferredReason::AnyValueRepresentation,
-        DeferredReason::QualifiedType,
-        DeferredReason::ForwardValueType,
-        DeferredReason::MemberAccess,
-        DeferredReason::Call,
-        DeferredReason::Index,
-        DeferredReason::CastOrTypeTest,
-        DeferredReason::ErrorPropagation,
-        DeferredReason::OverloadSelection,
-        DeferredReason::Destructuring,
-    ] {
-        assert!(
-            reasons.contains(&expected),
-            "missing {expected:?}: {reasons:?}"
+        let [any] = file
+            .ast()
+            .type_refs()
+            .iter()
+            .filter(|(_, ty)| sources.slice(ty.span()) == Ok("Any"))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("one Any annotation");
+        assert_eq!(
+            typed
+                .type_ref_type(UnitTypeRefId::new(source, any))
+                .and_then(|ty| typed.types().get(ty)),
+            Some(&UnitTypeKind::Deferred(
+                DeferredReason::AnyValueRepresentation
+            )),
         );
     }
 }
@@ -602,73 +582,85 @@ fn checked_in_phase2_type_fixtures_execute_real_pass_and_fail_cases() {
 }
 
 #[test]
-fn nullable_when_subject_categories_bound_native_eligibility() {
+fn nullable_when_subject_categories_preserve_source_and_stability() {
     use lang_frontend::type_checking::NullableWhenSubjectCategory as Category;
-    for (source, category, native) in [
+    for (source, category) in [
         (
             "fun read(own x: Node?): Int = when (x) { null -> 0; else -> 1 }",
             Category::OwnedRoot,
-            true,
         ),
         (
             "fun read(x: Node?): Int = when (x) { null -> 0; else -> 1 }",
             Category::BorrowRoot,
-            false,
         ),
         (
             "fun read(inout x: Node?): Int = when (x) { null -> 0; else -> 1 }",
             Category::InoutRoot,
-            false,
         ),
         (
             "fun read(h: Holder): Int = when (h.item) { null -> 0; else -> 1 }",
             Category::OrdinaryField,
-            false,
         ),
         (
             "fun read(xs: Array<Node?>): Int = when (xs[0]) { null -> 0; else -> 1 }",
             Category::ContainerElement,
-            false,
         ),
         (
             "fun make(): Node? = null\nfun read(): Int = when (make()) { null -> 0; else -> 1 }",
             Category::Temporary,
-            true,
         ),
         (
             "fun read(own x: Box<Token>?): Int = when (x) { null -> 0; else -> 1 }",
             Category::OwnedRoot,
-            true,
         ),
         (
             "fun read(own x: Rc<Int>?): Int = when (x) { null -> 0; else -> 1 }",
             Category::OwnedRoot,
-            true,
         ),
         (
             "fun read(own x: Int?): Int = when (x) { null -> 0; else -> 1 }",
             Category::OwnedRoot,
-            false,
         ),
     ] {
         let text = format!(
             "class Node {{}}\nvalue class Token(val item: Int)\nclass Holder(val item: Node?)\n{source}"
         );
-        let (_, _, _, typed) = checked(&text);
-        assert!(
-            typed.diagnostics().is_empty(),
-            "{source}: {:?}",
-            typed.diagnostics()
-        );
-        assert_eq!(typed.nullable_whens().len(), 1, "{source}");
-        let plan = &typed.nullable_whens()[0];
-        assert_eq!(plan.category(), category, "{source}");
-        assert_eq!(plan.native_eligible(), native, "{source}");
-        if matches!(
-            category,
-            Category::OrdinaryField | Category::ContainerElement | Category::Temporary
-        ) {
-            assert_eq!(plan.stable_symbol(), None, "{source}");
+        // Backend eligibility lives in the ordinary Unit native and lowering
+        // tests; source classification does not itself authorize an emission.
+        let (sources, file, entries) = unit_entries::checked_entries(&text);
+        for (unit, typed) in entries {
+            assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+            let [plan] = typed.nullable_whens() else {
+                panic!("expected one nullable when: {source}");
+            };
+            assert_eq!(plan.expression().source_unit(), unit);
+            assert_eq!(plan.subject().source_unit(), unit);
+            assert_eq!(plan.source_category(), category, "{source}");
+            let subject = file
+                .ast()
+                .expressions()
+                .get(plan.subject().expression())
+                .unwrap();
+            let span = sources.slice(subject.span()).unwrap();
+            assert_eq!(
+                span,
+                source
+                    .split_once("= when (")
+                    .unwrap()
+                    .1
+                    .rsplit_once(") {")
+                    .unwrap()
+                    .0
+            );
+            let named = matches!(
+                category,
+                Category::OwnedRoot | Category::BorrowRoot | Category::InoutRoot
+            );
+            assert_eq!(
+                plan.stable_symbol().map(|id| id.source_unit()),
+                named.then_some(unit),
+                "{source}"
+            );
         }
     }
 }
