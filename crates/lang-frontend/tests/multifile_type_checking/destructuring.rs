@@ -692,14 +692,11 @@ fn borrowed_destructuring_cannot_bind_private_fields_but_can_discard_them() {
 
 #[test]
 fn malformed_for_headers_publish_no_plan_and_keep_source_diagnostics() {
-    use lang_frontend::{
-        analysis::{UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery},
-        name_resolution::resolve_names,
-        type_checking::{FinalTypeAdmissionError, check_types, complete_file_types},
+    use lang_frontend::analysis::{
+        UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery,
     };
 
     for (visibility, expected) in [("", &["L0010"][..]), ("private ", &["L0160", "L0010"][..])] {
-        let mut sources = SourceMap::new();
         let text = format!(
             "value class Vault(val open: Int, {visibility}val hidden: Int)\n\
              fun leak(items: List<Vault>): Int {{\n\
@@ -707,45 +704,55 @@ fn malformed_for_headers_publish_no_plan_and_keep_source_diagnostics() {
                  return 0\n\
              }}"
         );
-        let source = sources.add_source("for-missing-closer.ko", &text).unwrap();
-        let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-        let [missing] = file.diagnostics() else {
-            panic!("one Parser diagnostic: {:?}", file.diagnostics());
-        };
-        assert_eq!(missing.code().to_string(), "L0010");
-        assert_eq!(
-            missing.primary_span().start(),
-            text.find("in items").unwrap()
-        );
-        assert!(missing.primary_span().is_empty());
-        let (names_env, types_env) = standard_environments();
-        let legacy_names = resolve_names(&sources, &file, &names_env).unwrap();
-        let legacy = check_types(&sources, &file, &legacy_names, &types_env).unwrap();
-        assert!(legacy.sequential_iterations().is_empty());
-        let result = complete_file_types(&sources, &file, &legacy_names, &types_env, &legacy);
-        let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = result else {
-            panic!("expected source diagnostics: {result:?}");
-        };
-        let codes = diagnostics
-            .iter()
-            .map(|d| d.code().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(codes, expected, "{diagnostics:?}");
-        if let [private, _] = diagnostics.as_slice() {
-            assert_eq!(sources.slice(private.primary_span()), Ok("("));
+        for rooted in [false, true] {
+            let mut sources = SourceMap::new();
+            let source = sources.add_source("for-missing-closer.ko", &text).unwrap();
+            let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+            let [missing] = file.diagnostics() else {
+                panic!("one Parser diagnostic: {:?}", file.diagnostics());
+            };
+            assert_eq!(missing.code().to_string(), "L0010");
+            assert_eq!(
+                missing.primary_span().start(),
+                text.find("in items").unwrap()
+            );
+            assert!(missing.primary_span().is_empty());
+            let (names_env, types_env) = standard_environments();
+            let descriptor = if rooted {
+                UnitSourceDescriptor::new("root", "for-missing-closer.ko", source)
+            } else {
+                UnitSourceDescriptor::memory_document(source)
+            };
+            let snapshot =
+                analyze_parsed_unit_names(sources, vec![(descriptor, file)], names_env).unwrap();
+            let [missing] = snapshot.parsed_files()[0].diagnostics() else {
+                unreachable!()
+            };
+            assert!(snapshot.validated_names().is_none());
+            let (typed, owned) = analyze_unit_recovery(&snapshot, &types_env)
+                .expect("malformed for headers must recover without executable iteration facts");
+            let mut diagnostics = typed.diagnostics().iter().collect::<Vec<_>>();
+            assert!(
+                diagnostics
+                    .iter()
+                    .all(|diagnostic| diagnostic.code().to_string() != "L0010")
+            );
+            diagnostics.push(missing);
+            diagnostics.sort_by_key(|diagnostic| diagnostic.primary_span().start());
+            let codes = diagnostics
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(codes, expected, "{diagnostics:?}");
+            if let [private, _] = diagnostics.as_slice() {
+                assert_eq!(snapshot.sources().slice(private.primary_span()), Ok("("));
+            }
+            assert!(typed.sequential_iterations().is_empty());
+            assert!(typed.clone().validate().is_err());
+            assert!(owned.iterations().is_empty());
+            assert!(owned.drops().is_empty());
+            assert!(owned.validate().is_err());
         }
-
-        let snapshot = analyze_parsed_unit_names(
-            sources,
-            vec![(UnitSourceDescriptor::memory_document(source), file)],
-            names_env,
-        )
-        .unwrap();
-        assert!(snapshot.validated_names().is_none());
-        let (typed, owned) = analyze_unit_recovery(&snapshot, &types_env)
-            .expect("malformed for headers must recover without executable iteration facts");
-        assert!(typed.sequential_iterations().is_empty());
-        assert!(owned.iterations().is_empty());
     }
 }
 
