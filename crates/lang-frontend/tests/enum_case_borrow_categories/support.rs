@@ -67,15 +67,6 @@ pub(super) struct UnitEvidence {
     pub final_result: Result<(), FinalTypeAdmissionError>,
 }
 
-pub(super) struct Evidence {
-    pub sources: SourceMap,
-    pub file: ParsedFile,
-    pub names: NameResolution,
-    pub raw: TypedFile,
-    pub owned: Result<OwnershipCheckedFile, OwnershipCheckingError>,
-    pub unit: UnitEvidence,
-}
-
 pub(super) fn parsed(sources: &mut SourceMap, path: &str, text: &str) -> (SourceId, ParsedFile) {
     let source = sources.add_source(path, text).expect("unique source");
     let tokens = lex(sources, source).expect("lex ordinary source");
@@ -219,6 +210,14 @@ pub(super) struct UnitFixture {
 }
 
 impl UnitFixture {
+    pub(super) fn clean_raw(&self) {
+        assert!(
+            self.unit.raw.diagnostics().is_empty(),
+            "{:?}",
+            self.unit.raw.diagnostics()
+        );
+    }
+
     pub(super) fn expression(&self, text: &str) -> ExpressionId {
         expression(&self.sources, &self.file, text)
     }
@@ -259,83 +258,6 @@ pub(super) fn collect_unit_fixture(text: &str, rooted: bool) -> UnitFixture {
     }
 }
 
-pub(super) fn collect(text: &str) -> Evidence {
-    let mut sources = SourceMap::new();
-    let (source, file) = parsed(&mut sources, "enum-case-borrow.ko", text);
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let raw = check_types(&sources, &file, &names, &types).expect("original single type checker");
-    let owned = check_ownership(&sources, &file, &names, &raw);
-    if let Ok(product) = &owned {
-        assert!(product.is_compatible_with(&names, &raw));
-    }
-    println!(
-        "[0320 single] source={source:?} path={:?} bytes={} first_line={:?} raw_diagnostics={:?}",
-        sources.source_name(source),
-        text.len(),
-        text.lines().next(),
-        diagnostic_evidence(raw.diagnostics())
-    );
-    for construction in raw.constructions() {
-        println!(
-            "[0320 single] construction={:?} target={:?} root={:?} operands={} category={:?}",
-            construction.expression(),
-            construction.target(),
-            raw.types().get(construction.result_type()),
-            construction.arguments().len(),
-            raw.expression_category(construction.expression())
-        );
-    }
-    for call in raw.calls() {
-        println!(
-            "[0320 single] call={:?} arguments={:?}",
-            call.expression(),
-            call.arguments()
-                .iter()
-                .map(|argument| (
-                    argument.argument_index(),
-                    argument.parameter_index(),
-                    argument.mode(),
-                    argument.category()
-                ))
-                .collect::<Vec<_>>()
-        );
-    }
-    match &owned {
-        Ok(product) => println!(
-            "[0320 single] ownership=Ok diagnostics={:?} deferred={:?} loans={:?}",
-            diagnostic_evidence(product.diagnostics()),
-            product
-                .deferred()
-                .iter()
-                .map(|fact| fact.reason())
-                .collect::<Vec<_>>(),
-            product
-                .loans()
-                .iter()
-                .map(|loan| (loan.call(), loan.argument(), loan.kind(), loan.target()))
-                .collect::<Vec<_>>()
-        ),
-        Err(error) => println!("[0320 single] ownership=Err({error:?})"),
-    }
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "enum-case-borrow.ko",
-        source,
-        &file,
-    )];
-    let unit = collect_unit(&sources, &inputs, false);
-    Evidence {
-        sources,
-        file,
-        names,
-        raw,
-        owned,
-        unit,
-    }
-}
-
 pub(super) fn expression(sources: &SourceMap, file: &ParsedFile, text: &str) -> ExpressionId {
     let matches = file
         .ast()
@@ -364,42 +286,6 @@ pub(super) fn source_unit(names: &ValidatedCompilationUnitNames, source: SourceI
         .find(|unit| unit.source_id() == source)
         .expect("source is selected")
         .id()
-}
-
-impl Evidence {
-    pub(super) fn expression(&self, text: &str) -> ExpressionId {
-        expression(&self.sources, &self.file, text)
-    }
-
-    pub(super) fn unit_expression(&self, text: &str) -> UnitExpressionId {
-        UnitExpressionId::new(
-            source_unit(&self.unit.names, self.file.source_id()),
-            self.expression(text),
-        )
-    }
-
-    pub(super) fn accepted_single(&self) -> &OwnershipCheckedFile {
-        let owned = self
-            .owned
-            .as_ref()
-            .unwrap_or_else(|error| panic!("original single ownership: {error:?}"));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-        owned
-    }
-
-    pub(super) fn clean_raw(&self) {
-        assert!(
-            self.raw.diagnostics().is_empty(),
-            "single raw: {:?}",
-            self.raw.diagnostics()
-        );
-        assert!(
-            self.unit.raw.diagnostics().is_empty(),
-            "unit raw: {:?}",
-            self.unit.raw.diagnostics()
-        );
-    }
 }
 
 pub(super) fn parameter_span(sources: &SourceMap, file: &ParsedFile, name: &str) -> Span {

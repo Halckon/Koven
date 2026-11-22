@@ -5,24 +5,22 @@ use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
     lexer::lex,
     name_resolution::{
-        NameResolution, Namespace, ReferenceTarget, SourceUnitId, SourceUnitInput, SymbolKind,
-        UnitReferenceTarget, ValidatedCompilationUnitNames, index_compilation_unit,
-        resolve_compilation_unit_names, resolve_names,
+        Namespace, SourceUnitId, SourceUnitInput, SymbolKind, UnitReferenceTarget,
+        ValidatedCompilationUnitNames, index_compilation_unit, resolve_compilation_unit_names,
     },
     ownership_checking::{
         CompilationUnitConstantOwnership, CompilationUnitOwnership, ConstructionDeliveryKind,
-        ConstructionRootKind, DropPoint, DropTarget, LoanEndPoint, LoanKind, LoanTarget,
-        OwnershipCheckedFile, OwnershipCheckingError, UnitCallArgumentOwnershipKind, UnitDropPoint,
-        UnitDropTarget, UnitLoanTarget, check_compilation_unit_constant_ownership,
-        check_compilation_unit_ownership, check_ownership,
+        ConstructionRootKind, LoanKind, OwnershipCheckingError, UnitCallArgumentOwnershipKind,
+        UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_constant_ownership,
+        check_compilation_unit_ownership,
     },
     parser::{Expression, Item, NameMarker, ParsedFile, parse_file},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ConstructionTarget, Copyability, ExpressionCategory,
-        FinalTypeAdmissionError, ParameterMode, TypeKind, TypedFile, UnitConstructionTarget,
-        UnitExpressionId, UnitTypeKind, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, Copyability, ExpressionCategory,
+        FinalTypeAdmissionError, ParameterMode, UnitConstructionTarget, UnitExpressionId,
+        UnitTypeKind, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -35,185 +33,176 @@ use support::*;
 
 #[test]
 fn selected_case_values_are_temporary_but_bindings_and_fields_are_places() {
-    let grouped = DIRECT.replace("read(Flag.On)", "read(((Flag.On)))");
-    // Collect every raw/ownership/final result before asserting a category. A final-gate
-    // failure cannot consume the independent category or original ownership evidence.
-    let evidence = [SHORT, DIRECT, &grouped, GENERIC, NAMED, PLACES].map(collect);
-    let original_probes = [P49, Q08].map(collect);
-    let constant = collect(
-        "const val NUMBER: Int = 9\nfun readNumber(value: Int): Int = value\nfun constantUse(): Int = readNumber(NUMBER)\n",
-    );
-    for checked in &evidence {
-        checked.clean_raw();
-    }
-    for (checked, construction, operand, call, parameter, generic) in [
-        (&evidence[0], "On", "On", "read(On)", 0, false),
-        (
-            &evidence[1],
-            "Flag.On",
-            "Flag.On",
-            "read(Flag.On)",
-            0,
-            false,
-        ),
-        (
-            &evidence[2],
-            "Flag.On",
-            "((Flag.On))",
-            "read(((Flag.On)))",
-            0,
-            false,
-        ),
-        (
-            &evidence[3],
-            "Maybe.None",
-            "Maybe.None",
-            "read(Maybe.None)",
-            0,
-            true,
-        ),
-        (
-            &evidence[4],
-            "Flag.On",
-            "Flag.On",
-            "pair(second = Flag.On, first = Flag.Off)",
-            1,
-            false,
-        ),
-        (
-            &evidence[4],
-            "Flag.Off",
-            "Flag.Off",
-            "pair(second = Flag.On, first = Flag.Off)",
-            0,
-            false,
-        ),
-    ] {
-        assert_case_descriptor(checked, construction, 0, generic);
-        assert_argument_category(
-            checked,
-            call,
-            operand,
-            parameter,
-            ParameterMode::Borrow,
-            ExpressionCategory::Temporary,
+    for rooted in [false, true] {
+        let collect = |text: &str| collect_unit_fixture(text, rooted);
+        let grouped = DIRECT.replace("read(Flag.On)", "read(((Flag.On)))");
+        // Collect every raw/ownership/final result before asserting a category. A final-gate
+        // failure cannot consume the independent category or original ownership evidence.
+        let evidence = [SHORT, DIRECT, &grouped, GENERIC, NAMED, PLACES].map(collect);
+        let original_probes = [P49, Q08].map(collect);
+        let constant = collect(
+            "const val NUMBER: Int = 9\nfun readNumber(value: Int): Int = value\nfun constantUse(): Int = readNumber(NUMBER)\n",
         );
-    }
-    assert_case_descriptor(&evidence[3], "Maybe.Some<Int>(1)", 1, true);
-    constant.clean_raw();
-    assert_argument_category(
-        &constant,
-        "readNumber(NUMBER)",
-        "NUMBER",
-        0,
-        ParameterMode::Borrow,
-        ExpressionCategory::Temporary,
-    );
-    assert!(
-        constant
-            .raw
-            .construction(constant.expression("NUMBER"))
-            .is_none()
-    );
-    assert!(
-        constant
-            .unit
-            .raw
-            .construction(constant.unit_expression("NUMBER"))
-            .is_none()
-    );
-    for (checked, call_text, operand_text, start, end) in [
-        (
-            &original_probes[0],
-            "name(Color.Green)",
-            "Color.Green",
-            177,
-            188,
-        ),
-        (&original_probes[1], "show(Msg.Quit)", "Msg.Quit", 187, 195),
-    ] {
-        // The frozen p49 source repeats Color.Green in its when. Select the actual
-        // argument by its outer call AST, never by a name/type-text heuristic.
-        let call = checked.expression(call_text);
-        let Expression::Call { arguments, .. } = checked
-            .file
-            .ast()
-            .expressions()
-            .get(call)
-            .unwrap()
-            .payload()
-        else {
-            panic!("probe call");
-        };
-        assert_eq!(arguments.len(), 1);
-        let operand = arguments[0].value;
-        assert_eq!(
-            checked.sources.slice(span(&checked.file, operand)),
-            Ok(operand_text)
-        );
-        assert_eq!(
+        for checked in &evidence {
+            checked.clean_raw();
+        }
+        for (checked, construction, operand, call, parameter, generic) in [
+            (&evidence[0], "On", "On", "read(On)", 0, false),
             (
-                span(&checked.file, operand).start(),
-                span(&checked.file, operand).end()
+                &evidence[1],
+                "Flag.On",
+                "Flag.On",
+                "read(Flag.On)",
+                0,
+                false,
             ),
-            (start, end)
-        );
-        assert_case_descriptor_at(checked, operand, 0, false);
-        assert_argument_category_at(
-            checked,
-            call,
-            operand,
+            (
+                &evidence[2],
+                "Flag.On",
+                "((Flag.On))",
+                "read(((Flag.On)))",
+                0,
+                false,
+            ),
+            (
+                &evidence[3],
+                "Maybe.None",
+                "Maybe.None",
+                "read(Maybe.None)",
+                0,
+                true,
+            ),
+            (
+                &evidence[4],
+                "Flag.On",
+                "Flag.On",
+                "pair(second = Flag.On, first = Flag.Off)",
+                1,
+                false,
+            ),
+            (
+                &evidence[4],
+                "Flag.Off",
+                "Flag.Off",
+                "pair(second = Flag.On, first = Flag.Off)",
+                0,
+                false,
+            ),
+        ] {
+            assert_case_descriptor(checked, construction, 0, generic);
+            assert_argument_category(
+                checked,
+                call,
+                operand,
+                parameter,
+                ParameterMode::Borrow,
+                ExpressionCategory::Temporary,
+            );
+        }
+        assert_case_descriptor(&evidence[3], "Maybe.Some<Int>(1)", 1, true);
+        constant.clean_raw();
+        assert_argument_category(
+            &constant,
+            "readNumber(NUMBER)",
+            "NUMBER",
             0,
             ParameterMode::Borrow,
             ExpressionCategory::Temporary,
         );
-        // ownership/final were collected unchanged. The original when backend gates
-        // have independent oracles; this test does not assert whole-probe admission.
-    }
-
-    for (call, operand, root, field, element) in [
-        ("read(local)", "local", "local", None, false),
-        ("read((parameter))", "(parameter)", "parameter", None, false),
-        (
-            "read(holder.current)",
-            "holder.current",
-            "holder",
-            Some("current"),
-            false,
-        ),
-        ("read(Flag.On)", "Flag.On", "Flag", Some("On"), false),
-        ("read(values[0])", "values[0]", "values", None, true),
-    ] {
-        assert_argument_category(
-            &evidence[5],
-            call,
-            operand,
-            0,
-            ParameterMode::Borrow,
-            ExpressionCategory::Place,
-        );
-        assert_place_loan(
-            &evidence[5],
-            call,
-            operand,
-            root,
-            field,
-            element,
-            LoanKind::Shared,
-        );
         assert!(
-            evidence[5]
-                .raw
-                .construction(evidence[5].expression(operand))
-                .is_none()
-        );
-        assert!(
-            evidence[5]
+            constant
                 .unit
                 .raw
-                .construction(evidence[5].unit_expression(operand))
+                .construction(constant.unit_expression("NUMBER"))
                 .is_none()
         );
+        for (checked, call_text, operand_text, start, end) in [
+            (
+                &original_probes[0],
+                "name(Color.Green)",
+                "Color.Green",
+                177,
+                188,
+            ),
+            (&original_probes[1], "show(Msg.Quit)", "Msg.Quit", 187, 195),
+        ] {
+            // The frozen p49 source repeats Color.Green in its when. Select the actual
+            // argument by its outer call AST, never by a name/type-text heuristic.
+            let call = checked.expression(call_text);
+            let Expression::Call { arguments, .. } = checked
+                .file
+                .ast()
+                .expressions()
+                .get(call)
+                .unwrap()
+                .payload()
+            else {
+                panic!("probe call");
+            };
+            assert_eq!(arguments.len(), 1);
+            let operand = arguments[0].value;
+            assert_eq!(
+                checked.sources.slice(span(&checked.file, operand)),
+                Ok(operand_text)
+            );
+            assert_eq!(
+                (
+                    span(&checked.file, operand).start(),
+                    span(&checked.file, operand).end()
+                ),
+                (start, end)
+            );
+            assert_case_descriptor_at(checked, operand, 0, false);
+            assert_argument_category_at(
+                checked,
+                call,
+                operand,
+                0,
+                ParameterMode::Borrow,
+                ExpressionCategory::Temporary,
+            );
+            // ownership/final were collected unchanged. The original when backend gates
+            // have independent oracles; this test does not assert whole-probe admission.
+        }
+
+        for (call, operand, root, field, element) in [
+            ("read(local)", "local", "local", None, false),
+            ("read((parameter))", "(parameter)", "parameter", None, false),
+            (
+                "read(holder.current)",
+                "holder.current",
+                "holder",
+                Some("current"),
+                false,
+            ),
+            ("read(Flag.On)", "Flag.On", "Flag", Some("On"), false),
+            ("read(values[0])", "values[0]", "values", None, true),
+        ] {
+            assert_argument_category(
+                &evidence[5],
+                call,
+                operand,
+                0,
+                ParameterMode::Borrow,
+                ExpressionCategory::Place,
+            );
+            assert_place_loan(
+                &evidence[5],
+                call,
+                operand,
+                root,
+                field,
+                element,
+                LoanKind::Shared,
+            );
+            assert!(
+                evidence[5]
+                    .unit
+                    .raw
+                    .construction(evidence[5].unit_expression(operand))
+                    .is_none()
+            );
+        }
     }
 }
 
@@ -355,117 +344,120 @@ fn selected_case_qualifiers_keep_final_admission_precise() {
 
 #[test]
 fn borrowed_case_values_publish_call_scoped_temporary_loans() {
-    let grouped = DIRECT.replace("read(Flag.On)", "read(((Flag.On)))");
-    let move_short = "enum class Msg { Text(text: String), Quit; fun fromShort(): Int = read(Quit) }\nfun read(value: Msg): Int = 7\n";
-    let evidence = [
-        SHORT, move_short, DIRECT, &grouped, MOVE_ONLY, GENERIC, PAYLOADS, MOVE_GROUP,
-    ]
-    .map(collect);
-    // The short-name case has its own source analysis. In particular, a correct raw
-    // Temporary category must not hide ownership choosing an EnumVariant as a Place.
-    for (checked, construction, operand, call, move_only, payload, generic) in [
-        (&evidence[0], "On", "On", "read(On)", false, None, false),
-        (
-            &evidence[7],
-            "Msg.Quit",
-            "((Msg.Quit))",
-            "read(((Msg.Quit)))",
-            true,
-            None,
-            false,
-        ),
-        (
-            &evidence[1],
-            "Quit",
-            "Quit",
-            "read(Quit)",
-            true,
-            None,
-            false,
-        ),
-        (
-            &evidence[2],
-            "Flag.On",
-            "Flag.On",
-            "read(Flag.On)",
-            false,
-            None,
-            false,
-        ),
-        (
-            &evidence[3],
-            "Flag.On",
-            "((Flag.On))",
-            "read(((Flag.On)))",
-            false,
-            None,
-            false,
-        ),
-        (
-            &evidence[4],
-            "Msg.Quit",
-            "Msg.Quit",
-            "read(Msg.Quit)",
-            true,
-            None,
-            false,
-        ),
-        (
-            &evidence[4],
-            "Msg.Text(\"payload\")",
-            "Msg.Text(\"payload\")",
-            "read(Msg.Text(\"payload\"))",
-            true,
-            Some(ConstructionDeliveryKind::DeliverTemporary),
-            false,
-        ),
-        (
-            &evidence[5],
-            "Maybe.None",
-            "Maybe.None",
-            "read(Maybe.None)",
-            false,
-            None,
-            true,
-        ),
-        (
-            &evidence[5],
-            "Maybe.Some<Int>(1)",
-            "Maybe.Some<Int>(1)",
-            "read(Maybe.Some<Int>(1))",
-            false,
-            Some(ConstructionDeliveryKind::DeliverTemporary),
-            true,
-        ),
-        (
-            &evidence[6],
-            "Msg.Text(text)",
-            "Msg.Text(text)",
-            "readMsg(Msg.Text(text))",
-            true,
-            Some(ConstructionDeliveryKind::Move),
-            false,
-        ),
-        (
-            &evidence[6],
-            "Count.Value(number)",
-            "Count.Value(number)",
-            "readCount(Count.Value(number))",
-            false,
-            Some(ConstructionDeliveryKind::Copy),
-            false,
-        ),
-    ] {
-        checked.clean_raw();
-        assert_temporary_loan(
-            checked,
-            call,
-            operand,
-            construction,
-            move_only,
-            payload,
-            generic,
-        );
+    for rooted in [false, true] {
+        let collect = |text: &str| collect_unit_fixture(text, rooted);
+        let grouped = DIRECT.replace("read(Flag.On)", "read(((Flag.On)))");
+        let move_short = "enum class Msg { Text(text: String), Quit; fun fromShort(): Int = read(Quit) }\nfun read(value: Msg): Int = 7\n";
+        let evidence = [
+            SHORT, move_short, DIRECT, &grouped, MOVE_ONLY, GENERIC, PAYLOADS, MOVE_GROUP,
+        ]
+        .map(collect);
+        // The short-name case has its own source analysis. In particular, a correct raw
+        // Temporary category must not hide ownership choosing an EnumVariant as a Place.
+        for (checked, construction, operand, call, move_only, payload, generic) in [
+            (&evidence[0], "On", "On", "read(On)", false, None, false),
+            (
+                &evidence[7],
+                "Msg.Quit",
+                "((Msg.Quit))",
+                "read(((Msg.Quit)))",
+                true,
+                None,
+                false,
+            ),
+            (
+                &evidence[1],
+                "Quit",
+                "Quit",
+                "read(Quit)",
+                true,
+                None,
+                false,
+            ),
+            (
+                &evidence[2],
+                "Flag.On",
+                "Flag.On",
+                "read(Flag.On)",
+                false,
+                None,
+                false,
+            ),
+            (
+                &evidence[3],
+                "Flag.On",
+                "((Flag.On))",
+                "read(((Flag.On)))",
+                false,
+                None,
+                false,
+            ),
+            (
+                &evidence[4],
+                "Msg.Quit",
+                "Msg.Quit",
+                "read(Msg.Quit)",
+                true,
+                None,
+                false,
+            ),
+            (
+                &evidence[4],
+                "Msg.Text(\"payload\")",
+                "Msg.Text(\"payload\")",
+                "read(Msg.Text(\"payload\"))",
+                true,
+                Some(ConstructionDeliveryKind::DeliverTemporary),
+                false,
+            ),
+            (
+                &evidence[5],
+                "Maybe.None",
+                "Maybe.None",
+                "read(Maybe.None)",
+                false,
+                None,
+                true,
+            ),
+            (
+                &evidence[5],
+                "Maybe.Some<Int>(1)",
+                "Maybe.Some<Int>(1)",
+                "read(Maybe.Some<Int>(1))",
+                false,
+                Some(ConstructionDeliveryKind::DeliverTemporary),
+                true,
+            ),
+            (
+                &evidence[6],
+                "Msg.Text(text)",
+                "Msg.Text(text)",
+                "readMsg(Msg.Text(text))",
+                true,
+                Some(ConstructionDeliveryKind::Move),
+                false,
+            ),
+            (
+                &evidence[6],
+                "Count.Value(number)",
+                "Count.Value(number)",
+                "readCount(Count.Value(number))",
+                false,
+                Some(ConstructionDeliveryKind::Copy),
+                false,
+            ),
+        ] {
+            checked.clean_raw();
+            assert_temporary_loan(
+                checked,
+                call,
+                operand,
+                construction,
+                move_only,
+                payload,
+                generic,
+            );
+        }
     }
 }
 
