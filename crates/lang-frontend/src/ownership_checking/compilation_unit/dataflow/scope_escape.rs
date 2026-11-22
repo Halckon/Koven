@@ -54,10 +54,12 @@ impl Checker<'_> {
         }
         let tail = tail.map(|expression| self.unit_expression(expression));
         let mut escaping = Vec::<(Span, Span)>::new();
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-            .into_iter()
-            .flatten()
-        {
+        for (state, completes) in [
+            (&mut flows.next, true),
+            (&mut flows.breaks, false),
+            (&mut flows.continues, false),
+        ] {
+            let Some(state) = state else { continue };
             state
                 .escape_witnesses
                 .bindings
@@ -68,7 +70,8 @@ impl Checker<'_> {
                 .filter(|(holder, _)| !locals.contains_key(holder))
                 .flat_map(|(_, closures)| closures.iter().copied())
                 .chain(
-                    tail.and_then(|tail| state.closure_results.get(&tail))
+                    tail.filter(|_| completes)
+                        .and_then(|tail| state.closure_results.get(&tail))
                         .into_iter()
                         .flatten()
                         .copied(),
@@ -105,6 +108,14 @@ impl Checker<'_> {
                 index += 1;
                 keep
             });
+            if !completes {
+                // A jump abandons the scope, including the old environment of a
+                // replacement declared here. An outer replacement is still live.
+                let retained = BTreeSet::new();
+                for &symbol in locals.keys().rev() {
+                    self.release_closure_except(symbol, &retained, state);
+                }
+            }
         }
         for (origin, declaration) in escaping {
             let mut diagnostic = Diagnostic::new(

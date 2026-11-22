@@ -290,13 +290,11 @@ fn replacement_loop_exit_releases_the_environment_that_leaves_the_loop() {
         ("while (flag)", "continue"),
         ("for (_ in listOf(0))", "continue"),
     ] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ {header} {{ var f: () -> Unit = {{ read(xs) }}\nf = if (flag) {{ val old = f()\n{jump} }} else ({{}})\nval used = f()\nbreak }}\nval released = consume(xs) }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{header}/{jump}: exited local environment cannot keep borrowing xs: {:?}",
-            owned.diagnostics()
+        assert_unit_replacement(
+            &format!(
+                "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ {header} {{ var f: () -> Unit = {{ read(xs) }}\nf = if (flag) {{ val old = f()\n{jump} }} else ({{}})\nval used = f()\nbreak }}\nval released = consume(xs) }}"
+            ),
+            &[],
         );
     }
 }
@@ -323,13 +321,9 @@ fn loop_exit_preserves_a_closure_held_by_another_live_environment() {
 
 #[test]
 fn loop_exit_releases_a_dead_capture_chain_from_the_outer_environment_inward() {
-    let (_, _, owned) = checked(
+    assert_unit_replacement(
         "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, flag: Boolean) { loop { val f: () -> Unit = { read(xs) }\nvar g: () -> Unit = { val used = f() }\ng = if (flag) { val observed = g()\nbreak } else ({})\nval used = g()\nbreak }\nval released = consume(xs) }",
-    );
-    assert!(
-        owned.diagnostics().is_empty(),
-        "both g and its captured f leave scope, so xs must become available: {:?}",
-        owned.diagnostics()
+        &[],
     );
 }
 
