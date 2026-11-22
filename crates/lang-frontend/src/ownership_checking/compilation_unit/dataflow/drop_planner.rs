@@ -202,6 +202,7 @@ struct DropPlanner<'a, 'checker> {
     planned_iterations: std::collections::BTreeSet<UnitStatementId>,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
     call_return_copy_source: Option<UnitSymbolId>,
+    reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
     checker: &'a Checker<'checker>,
     receiver_activation_index: BTreeMap<
@@ -257,6 +258,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             planned_iterations: std::collections::BTreeSet::new(),
             resource_deferred: Vec::new(),
             call_return_copy_source: None,
+            reselected_assignment: None,
             rc_projection_scope: None,
             checker,
             receiver_activation_index: receiver_loan_end::activation_index(

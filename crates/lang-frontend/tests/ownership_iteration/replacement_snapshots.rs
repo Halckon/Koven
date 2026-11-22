@@ -214,46 +214,64 @@ fn replacement_cleanup_waits_for_rhs_completion_or_leaving_scope() {
 
 #[test]
 fn replacement_self_transfer_never_drops_the_transferred_old_value_twice() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
+    use lang_frontend::{
+        ownership_checking::{UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget},
+        type_checking::UnitExpressionId,
+    };
     for rhs in ["f", "if (flag) f else f"] {
-        let (sources, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{ var f: () -> Unit = {{ read(xs) }}\nf = {rhs}\nval used = f() }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{rhs}: {:?}",
-            owned.diagnostics()
         );
-        let source = owned
-            .captures()
-            .iter()
-            .find_map(|capture| match capture.source() {
-                ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-                _ => None,
-            })
-            .unwrap();
-        let call = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-            .unwrap();
-        let named = owned
-            .drops()
-            .iter()
-            .filter(|fact| matches!(fact.target(), DropTarget::Named(_)))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            named.len(),
-            2,
-            "one transferred environment and one source: {named:?}"
-        );
-        assert!(
-            named
+        with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{rhs}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(
+                owned.clone().validate().is_ok(),
+                "{rhs}: {:?}",
+                owned.deferred()
+            );
+            let [capture] = owned.captures() else {
+                panic!("one formed environment")
+            };
+            let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+                panic!("the actual captured parameter");
+            };
+            let call = parsed
+                .ast()
+                .expressions()
                 .iter()
-                .all(|fact| fact.point() == DropPoint::CallReturn(call))
-        );
-        assert_eq!(named[1].target(), DropTarget::Named(source));
+                .find_map(|(id, node)| {
+                    (sources.slice(node.span()) == Ok("f()"))
+                        .then_some(UnitExpressionId::new(unit, id))
+                })
+                .unwrap();
+            assert_eq!(owned.call_may_dispatch(call), Some(true));
+            let named = owned.drops().iter().filter(|fact| {
+                matches!(fact.target(), UnitDropTarget::Named(symbol) if symbol.source_unit()==unit)
+            }).collect::<Vec<_>>();
+            let [holder, backing] = named.as_slice() else {
+                panic!("one transferred holder and one backing owner: {named:?}");
+            };
+            assert!(matches!(holder.target(), UnitDropTarget::Named(symbol) if symbol != source));
+            let origin = sources.slice(holder.value_origin()).unwrap();
+            if rhs == "f" {
+                assert_eq!(origin, "f = f");
+            } else {
+                assert_eq!(
+                    origin, "f",
+                    "reuse the original environment rather than replacing it"
+                );
+            }
+            assert_eq!(backing.target(), UnitDropTarget::Named(source));
+            assert!(
+                named
+                    .iter()
+                    .all(|fact| fact.point() == UnitDropPoint::CallReturn(call))
+            );
+        });
     }
 }
 

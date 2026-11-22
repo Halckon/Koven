@@ -11,7 +11,12 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         self.scalar_entry_boundary(id, 0, true, state);
-        let branch_usage = self.control_result_usage(id);
+        let branch_usage = if self.reselected_assignment == Some(id) {
+            // Keep the selected name live until the enclosing assignment commits it.
+            DropExpressionUse::Place
+        } else {
+            self.control_result_usage(id)
+        };
         self.observe_branch_condition(id, condition, state, false);
         self.observe_nested_condition(id, condition, state, false);
         self.observe_bounded_condition(id, condition, state, false);
