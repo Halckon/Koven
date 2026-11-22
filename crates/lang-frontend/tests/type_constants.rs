@@ -578,161 +578,127 @@ fn forward_constants_are_typed_before_runtime_consumers() {
 fn constant_facts_publish_exact_values_dependencies_and_runtime_reads() {
     use lang_frontend::type_checking::ConstValue;
     let source = "fun answer(): Int = Config.answer\nobject Config { const val answer = seed + 1\nconst val seed = 41 }\nconst val flag = true\nconst val byte: Byte = -128\nconst val short: Short = -32768\nconst val long: Long = -9223372036854775808L\nconst val ubyte: UByte = 255u\nconst val ushort: UShort = 65535u\nconst val uint = 4294967295u\nconst val ulong = 18446744073709551615uL\nconst val character = '中'\nconst val text = \"中\\n\" + \"文\"";
-    let (sources, _, typed) = legacy_analyzed(source);
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let facts = typed.constants().expect("complete constant capability");
-    assert!(facts.matches(&typed));
-    assert!(facts.matches(&typed.clone()));
-    let (_, other) = legacy_checked(source);
-    assert!(!facts.matches(&other));
-    // The same value/dependency corpus also reaches the Unit consumer. Owner matching
-    // and the indexed legacy use table above/below remain independent legacy oracles.
-    let (_, unit) = checked(source);
-    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-    // SourceMaps have distinct owners: compare source-local byte ranges, never Span identities.
-    let unit_facts = unit
-        .constants()
-        .expect("complete memory constant capability");
-    assert_eq!(unit_facts.declarations().len(), facts.declarations().len());
-    for declaration in facts.declarations() {
-        let unit_declaration = unit_facts
-            .declarations()
+    for rooted in [false, true] {
+        let (sources, parsed, unit, typed) = analyzed_entry(source, rooted);
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        let qualified = typed
+            .clone()
+            .validate_constants()
+            .expect("constant capability");
+        assert!(qualified.types().is_same_analysis(&typed));
+        assert!(std::ptr::eq(
+            qualified.constants(),
+            qualified.types().constants().expect("same product facts")
+        ));
+        let (_, _, _, fresh) = analyzed_entry(source, rooted);
+        assert!(
+            !qualified.types().is_same_analysis(&fresh),
+            "new source analysis may not share identity"
+        );
+        let facts = qualified.constants();
+        assert_eq!(facts.declarations().len(), 12);
+        for declaration in facts.declarations() {
+            let name = sources.slice(declaration.declaration_span()).unwrap();
+            let expected = match name {
+                "answer" => ConstValue::Integer {
+                    ty: BuiltinType::Int,
+                    value: 42,
+                },
+                "seed" => ConstValue::Integer {
+                    ty: BuiltinType::Int,
+                    value: 41,
+                },
+                "flag" => ConstValue::Boolean(true),
+                "byte" => ConstValue::Integer {
+                    ty: BuiltinType::Byte,
+                    value: -128,
+                },
+                "short" => ConstValue::Integer {
+                    ty: BuiltinType::Short,
+                    value: -32768,
+                },
+                "long" => ConstValue::Integer {
+                    ty: BuiltinType::Long,
+                    value: -9223372036854775808,
+                },
+                "ubyte" => ConstValue::Integer {
+                    ty: BuiltinType::UByte,
+                    value: 255,
+                },
+                "ushort" => ConstValue::Integer {
+                    ty: BuiltinType::UShort,
+                    value: 65535,
+                },
+                "uint" => ConstValue::Integer {
+                    ty: BuiltinType::UInt,
+                    value: 4294967295,
+                },
+                "ulong" => ConstValue::Integer {
+                    ty: BuiltinType::ULong,
+                    value: 18446744073709551615,
+                },
+                "character" => ConstValue::Char('中'),
+                "text" => ConstValue::String(std::sync::Arc::from("中\n文".as_bytes())),
+                _ => panic!("unexpected constant {name}"),
+            };
+            assert_eq!(declaration.value(), &expected, "{name}");
+            assert_eq!(
+                typed.symbol_type(declaration.symbol()),
+                Some(declaration.ty())
+            );
+            assert_eq!(declaration.symbol().source_unit(), unit);
+            let expected_dependencies = if name == "answer" {
+                &["seed"][..]
+            } else {
+                &[][..]
+            };
+            assert_eq!(
+                declaration
+                    .dependencies()
+                    .iter()
+                    .map(|symbol| {
+                        let dependency = facts
+                            .declarations()
+                            .iter()
+                            .find(|candidate| candidate.symbol() == *symbol)
+                            .expect("exact dependency in same Unit");
+                        sources
+                            .slice(dependency.declaration_span())
+                            .expect("original declaration")
+                    })
+                    .collect::<Vec<_>>(),
+                expected_dependencies
+            );
+        }
+        let mut reads = facts
+            .uses()
             .iter()
-            .find(|candidate| {
+            .map(|usage| {
+                let declaration = facts
+                    .declarations()
+                    .iter()
+                    .find(|declaration| declaration.symbol() == usage.target())
+                    .expect("original targeted declaration");
+                assert_eq!(usage.expression().source_unit(), unit);
+                assert_eq!(usage.value(), declaration.value());
+                assert_eq!(typed.expression_type(usage.expression()), Some(usage.ty()));
+                assert_eq!(
+                    typed.expression_category(usage.expression()),
+                    Some(ExpressionCategory::Temporary)
+                );
+                let node = parsed
+                    .ast()
+                    .expressions()
+                    .get(usage.expression().expression())
+                    .expect("original operand");
                 (
-                    candidate.declaration_span().start(),
-                    candidate.declaration_span().end(),
-                ) == (
-                    declaration.declaration_span().start(),
-                    declaration.declaration_span().end(),
+                    sources.slice(node.span()).unwrap(),
+                    sources.slice(declaration.declaration_span()).unwrap(),
                 )
             })
-            .expect("same constant declaration");
-        assert_eq!(unit_declaration.value(), declaration.value());
-        assert_eq!(
-            unit.symbol_type(unit_declaration.symbol()),
-            Some(unit_declaration.ty())
-        );
-        let legacy_dependencies = declaration
-            .dependencies()
-            .iter()
-            .map(|symbol| {
-                facts
-                    .declarations()
-                    .iter()
-                    .find(|candidate| candidate.symbol() == *symbol)
-                    .map(|candidate| {
-                        (
-                            candidate.declaration_span().start(),
-                            candidate.declaration_span().end(),
-                        )
-                    })
-                    .expect("closed legacy dependency")
-            })
             .collect::<Vec<_>>();
-        let unit_dependencies = unit_declaration
-            .dependencies()
-            .iter()
-            .map(|symbol| {
-                unit_facts
-                    .declarations()
-                    .iter()
-                    .find(|candidate| candidate.symbol() == *symbol)
-                    .map(|candidate| {
-                        (
-                            candidate.declaration_span().start(),
-                            candidate.declaration_span().end(),
-                        )
-                    })
-                    .expect("closed unit dependency")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(unit_dependencies, legacy_dependencies);
-    }
-    assert_eq!(unit_facts.uses().len(), facts.uses().len());
-    for usage in unit_facts.uses() {
-        let declaration = unit_facts
-            .declarations()
-            .iter()
-            .find(|declaration| declaration.symbol() == usage.target())
-            .expect("closed unit use");
-        assert_eq!(usage.value(), declaration.value());
-        assert_eq!(unit.expression_type(usage.expression()), Some(usage.ty()));
-        assert_eq!(
-            unit.expression_category(usage.expression()),
-            Some(ExpressionCategory::Temporary)
-        );
-    }
-    assert_eq!(facts.declarations().len(), 12);
-    for declaration in facts.declarations() {
-        let name = sources.slice(declaration.declaration_span()).unwrap();
-        let expected = match name {
-            "answer" => ConstValue::Integer {
-                ty: BuiltinType::Int,
-                value: 42,
-            },
-            "seed" => ConstValue::Integer {
-                ty: BuiltinType::Int,
-                value: 41,
-            },
-            "flag" => ConstValue::Boolean(true),
-            "byte" => ConstValue::Integer {
-                ty: BuiltinType::Byte,
-                value: -128,
-            },
-            "short" => ConstValue::Integer {
-                ty: BuiltinType::Short,
-                value: -32768,
-            },
-            "long" => ConstValue::Integer {
-                ty: BuiltinType::Long,
-                value: -9223372036854775808,
-            },
-            "ubyte" => ConstValue::Integer {
-                ty: BuiltinType::UByte,
-                value: 255,
-            },
-            "ushort" => ConstValue::Integer {
-                ty: BuiltinType::UShort,
-                value: 65535,
-            },
-            "uint" => ConstValue::Integer {
-                ty: BuiltinType::UInt,
-                value: 4294967295,
-            },
-            "ulong" => ConstValue::Integer {
-                ty: BuiltinType::ULong,
-                value: 18446744073709551615,
-            },
-            "character" => ConstValue::Char('中'),
-            "text" => ConstValue::String(std::sync::Arc::from("中\n文".as_bytes())),
-            _ => panic!("unexpected constant {name}"),
-        };
-        assert_eq!(declaration.value(), &expected, "{name}");
-        assert_eq!(
-            typed.symbol_type(declaration.symbol()),
-            Some(declaration.ty())
-        );
-        if name == "answer" {
-            assert_eq!(declaration.dependencies().len(), 1);
-        } else {
-            assert!(declaration.dependencies().is_empty());
-        }
-    }
-    assert_eq!(facts.uses().len(), 2);
-    for usage in facts.uses() {
-        let declaration = facts
-            .declarations()
-            .iter()
-            .find(|declaration| declaration.symbol() == usage.target())
-            .unwrap();
-        assert_eq!(usage.value(), declaration.value());
-        assert_eq!(typed.expression_type(usage.expression()), Some(usage.ty()));
-        assert_eq!(usage.category(), ExpressionCategory::Temporary);
-        assert_eq!(
-            facts.use_at(usage.expression()).unwrap().target(),
-            usage.target()
-        );
+        reads.sort_unstable();
+        assert_eq!(reads, [("Config.answer", "answer"), ("seed", "seed")]);
     }
 }
 
