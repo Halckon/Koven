@@ -5,19 +5,18 @@ use lang_frontend::{
     diagnostic::Diagnostic,
     name_resolution::{
         NameResolution, SourceUnitId, SourceUnitInput, SourceUnitKey, SymbolId, SymbolKind,
-        UnitSymbolId, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        UnitSymbolId, index_compilation_unit, resolve_compilation_unit_names,
     },
     ownership_checking::{
-        CompilationUnitOwnership, DropTarget, NullableWhenExtractionKind, OwnershipCheckedFile,
-        UnitDropTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
-        UnitValueDeliveryKind, check_compilation_unit_ownership, check_ownership,
+        CompilationUnitOwnership, UnitDropTarget, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget, UnitValueDeliveryKind, check_compilation_unit_ownership,
     },
     parser::{Expression, ParsedFile},
     source::SourceMap,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, TypeId, TypeKind, TypedFile,
-        UnitExpressionId, UnitTypeId, UnitTypeKind, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, complete_file_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeId,
+        UnitTypeKind, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -91,16 +90,7 @@ fn assert_matrix(cases: &[Case], expected_observations: usize) {
             .add_source("consume.ko", case.text)
             .expect("fixed source");
         let file = parser_test_assertions::parse_file_twice(&sources, source, case.label);
-        // The original basic owned roots have the same observable move and
-        // result-cleanup contract. Keep richer or differing Legacy lanes distinct.
-        if matches!(
-            case.label,
-            "grouped-val-bound" | "populated-var-bound" | "discarded-result"
-        ) {
-            observations.push(observe_unit(case, &sources, &file, false, None));
-        } else {
-            observations.push(observe_single(case, &sources, &file));
-        }
+        observations.push(observe_unit(case, &sources, &file, false, None));
         observations.push(observe_unit(case, &sources, &file, true, None));
     }
     assert_eq!(observations.len(), expected_observations);
@@ -199,18 +189,6 @@ fn check_source_kind(case: &Case, names: &NameResolution, observation: &mut Obse
     }
 }
 
-fn single_map(
-    typed: &TypedFile,
-    ty: Option<TypeId>,
-    constructor: IntrinsicTypeConstructor,
-    case: &Case,
-) -> bool {
-    matches!(ty.and_then(|ty| typed.types().get(ty)), Some(TypeKind::Intrinsic { constructor: actual, arguments })
-        if *actual == constructor && arguments.len() == 2
-            && Some(arguments[0]) == typed.types().builtin(case.key)
-            && Some(arguments[1]) == typed.types().builtin(case.value))
-}
-
 fn unit_map(
     typed: &CompilationUnitTypes,
     ty: Option<UnitTypeId>,
@@ -221,113 +199,6 @@ fn unit_map(
         if *actual == constructor && arguments.len() == 2
             && Some(arguments[0]) == typed.types().builtin(case.key)
             && Some(arguments[1]) == typed.types().builtin(case.value))
-}
-
-fn observe_single(case: &Case, sources: &SourceMap, file: &ParsedFile) -> Observation {
-    let mut observation = Observation::new(case, "single");
-    observation.record("parse", file.diagnostics().is_empty(), file.diagnostics());
-    if !file.diagnostics().is_empty() {
-        observation.blocked("names/raw/complete/ownership: parser diagnostics");
-        return observation;
-    }
-    let (environment, types) = standard_environments();
-    let names = match resolve_names(sources, file, &environment) {
-        Ok(names) => names,
-        Err(error) => {
-            observation.record("names internal", false, error);
-            observation.blocked("raw/complete/ownership");
-            return observation;
-        }
-    };
-    observation.record("names", names.diagnostics().is_empty(), names.diagnostics());
-    if !names.diagnostics().is_empty() {
-        observation.blocked("raw/complete/ownership: name diagnostics");
-        return observation;
-    }
-    check_source_kind(case, &names, &mut observation);
-    let typed = match check_types(sources, file, &names, &types) {
-        Ok(typed) => typed,
-        Err(error) => {
-            observation.record("raw internal", false, error);
-            observation.blocked("complete/ownership");
-            return observation;
-        }
-    };
-    observation.record(
-        "raw diagnostics",
-        typed.diagnostics().is_empty(),
-        typed.diagnostics(),
-    );
-    let calls = selected_calls(case, sources, file);
-    observation.record("call identities", calls.len() == case.calls, &calls);
-    for &(call, operand) in &calls {
-        let actual = typed.expression_type(call);
-        let valid = if case.ordinary() {
-            actual == typed.types().builtin(BuiltinType::Unit)
-        } else {
-            single_map(&typed, actual, IntrinsicTypeConstructor::Map, case)
-        };
-        observation.record(
-            "raw call type",
-            valid,
-            (call, actual.and_then(|ty| typed.types().get(ty))),
-        );
-        if !matches!(case.expected, Expected::Rejected(_)) {
-            let root = symbol_named(&names, "source");
-            let storage = root.and_then(|symbol| typed.symbol_type(symbol));
-            let nullable = matches!(case.expected, Expected::Nullable { .. });
-            let inner = match storage.and_then(|ty| typed.types().get(ty)) {
-                Some(TypeKind::Nullable(inner)) if nullable => Some(*inner),
-                _ if !nullable => storage,
-                _ => None,
-            };
-            let read = typed.expression_type(operand);
-            observation.record(
-                "source storage/read identity",
-                root.is_some()
-                    && (!nullable || storage != read)
-                    && single_map(&typed, inner, IntrinsicTypeConstructor::MutableMap, case)
-                    && single_map(&typed, read, IntrinsicTypeConstructor::MutableMap, case),
-                (
-                    root,
-                    operand,
-                    storage,
-                    storage.and_then(|ty| typed.types().get(ty)),
-                    read,
-                    read.and_then(|ty| typed.types().get(ty)),
-                ),
-            );
-        }
-        if case.ordinary() {
-            let target = typed
-                .calls()
-                .iter()
-                .find(|descriptor| descriptor.expression() == call)
-                .map(|descriptor| descriptor.target());
-            let take = symbol_named(&names, "take");
-            observation.record("ordinary take target", matches!(target, Some(lang_frontend::type_checking::CallableTarget::Source(symbol)) if Some(symbol) == take), target);
-        }
-    }
-    let complete = match complete_file_types(sources, file, &names, &types, &typed) {
-        Ok(complete) => {
-            observation.record(
-                "complete same analysis",
-                complete.is_same_analysis(&typed),
-                "qualified original typed product",
-            );
-            complete
-        }
-        Err(error) => {
-            observation.record("complete", false, error);
-            observation.blocked("ownership: final admission failed");
-            return observation;
-        }
-    };
-    match check_ownership(sources, file, &names, complete.types()) {
-        Ok(owned) => observe_single_ownership(case, &names, &calls, &owned, &mut observation),
-        Err(error) => observation.record("ownership internal", false, error),
-    }
-    observation
 }
 
 fn observe_unit(
@@ -446,6 +317,36 @@ fn observe_unit(
                     read.and_then(|ty| typed.types().get(ty)),
                 ),
             );
+        }
+        if let Expected::Nullable { when, .. } = case.expected {
+            let operand = UnitExpressionId::new(source, operand);
+            let proof = typed.nullable_when_use(operand);
+            if when {
+                let expected_root = unit_symbol_named(&typed, local_names, source, "source");
+                observation.record(
+                    "nullable When consumption has the exact original source edge",
+                    proof.is_some_and(|proof| {
+                        typed
+                            .nullable_when(proof.control())
+                            .is_some_and(|descriptor| {
+                                Some(proof.symbol()) == expected_root
+                                    && descriptor.stable_symbol() == expected_root
+                                    && proof.subject() == descriptor.subject()
+                                    && proof.reference() == operand
+                                    && proof.entry_index() == 1
+                                    && descriptor.entries()[1].alternatives().is_empty()
+                                    && proof.body() == descriptor.entries()[1].body()
+                            })
+                    }),
+                    proof,
+                );
+            } else {
+                observation.record(
+                    "If refinement carries no When proof",
+                    typed.nullable_whens().is_empty() && proof.is_none(),
+                    proof,
+                );
+            }
         }
         if case.ordinary() {
             let target = typed
@@ -575,8 +476,13 @@ fn observe_unit(
                     no_executable_ownership,
                     (),
                 );
-                observation.record("rejected Unit capability", owned.validate().is_err(), ());
             }
+            let valid = owned.validate().is_ok();
+            observation.record(
+                "Unit ownership qualification matches admission",
+                valid != matches!(case.expected, Expected::Rejected(_)),
+                valid,
+            );
         }
         Err(error) => observation.record("ownership internal", false, error),
     }
@@ -589,104 +495,6 @@ fn diagnostics_match(expected: Expected, diagnostics: &[Diagnostic]) -> bool {
             diagnostics.len() == 1 && diagnostics[0].code().to_string() == code
         }
         _ => diagnostics.is_empty(),
-    }
-}
-
-fn observe_single_ownership(
-    case: &Case,
-    names: &NameResolution,
-    calls: &[(ExpressionId, ExpressionId)],
-    owned: &OwnershipCheckedFile,
-    observation: &mut Observation,
-) {
-    observation.record(
-        "ownership diagnostics",
-        diagnostics_match(case.expected, owned.diagnostics()),
-        owned.diagnostics(),
-    );
-    observation.record(
-        "ownership completeness",
-        owned.deferred().is_empty(),
-        owned.deferred(),
-    );
-    if matches!(case.expected, Expected::Rejected(_)) {
-        observation.record(
-            "error cleanup is fail-closed",
-            owned.drops().is_empty(),
-            owned.drops(),
-        );
-        return;
-    }
-    let root = symbol_named(names, "source");
-    if matches!(case.expected, Expected::Bound | Expected::Discarded) {
-        let source_drops = owned
-            .drops()
-            .iter()
-            .filter(
-                |drop| matches!(drop.target(), DropTarget::Named(symbol) if Some(symbol) == root),
-            )
-            .count();
-        observation.record(
-            "moved source has no cleanup",
-            root.is_some() && source_drops == 0,
-            (root, source_drops),
-        );
-        let cleanup = match case.expected {
-            Expected::Bound => {
-                let result = symbol_named(names, "result");
-                result.is_some() && owned.drops().iter().filter(|drop| matches!(drop.target(), DropTarget::Named(symbol) if Some(symbol) == result)).count() == 1
-            }
-            Expected::Discarded => calls.first().is_some_and(|(call, _)| {
-                owned
-                    .drops()
-                    .iter()
-                    .filter(|drop| drop.target() == DropTarget::Temporary(*call))
-                    .count()
-                    == 1
-            }),
-            _ => false,
-        };
-        observation.record("result has one cleanup", cleanup, owned.drops());
-    }
-    if let Expected::Nullable { when, .. } = case.expected {
-        let extractions = owned
-            .nullable_whens()
-            .iter()
-            .flat_map(|plan| plan.extractions())
-            .collect::<Vec<_>>();
-        let consuming = extractions
-            .iter()
-            .filter(|fact| {
-                fact.kind() == NullableWhenExtractionKind::Consume
-                    && calls
-                        .iter()
-                        .any(|(_, operand)| fact.expression() == *operand)
-            })
-            .count();
-        let source_edges = owned.nullable_whens().iter().all(|plan| {
-            plan.extractions().iter().all(|fact| {
-                fact.alternative().is_none()
-                    && plan.branches().iter().any(|branch| {
-                        branch.index() == fact.entry()
-                            && branch.view().is_some_and(|view| {
-                                view.subject() == plan.subject()
-                                    && view.stable_symbol() == root
-                                    && view.place().is_some_and(|place| {
-                                        Some(place.root()) == root && place.is_root()
-                                    })
-                            })
-                    })
-            })
-        });
-        observation.record(
-            "original nullable extraction facts",
-            if when {
-                owned.nullable_whens().len() == 1 && consuming == 1 && source_edges
-            } else {
-                owned.nullable_whens().is_empty()
-            },
-            (root, owned.nullable_whens(), owned.drops()),
-        );
     }
 }
 
