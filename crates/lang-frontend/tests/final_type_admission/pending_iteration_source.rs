@@ -3,10 +3,7 @@ use lang_frontend::{
     analysis::{UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery},
     ownership_checking::{UnitDropPoint, UnitIterationCleanupAction as Action},
     parser::{Expression, Statement},
-    type_checking::{
-        FinalTypeAdmissionError, UnitStatementId, complete_compilation_unit_types,
-        complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, UnitStatementId, complete_compilation_unit_types},
 };
 
 #[test]
@@ -265,9 +262,6 @@ fn mutable_iteration_source_uses_reaching_writes() {
         ),
     ];
     for &(case, body, expected) in cases {
-        // Preserve the strict legacy observer only while these Unit recovery
-        // gaps are being closed. All other rows use both Unit layouts now.
-        let needs_legacy_comparison = case == "transitive backedge retains independent provider";
         let mut sources = SourceMap::new();
         let text = format!(
             "fun identity(own input: List<Int>): List<Int> = input
@@ -296,31 +290,6 @@ fn mutable_iteration_source_uses_reaching_writes() {
                 .filter_map(|(ordinal, &(id, _))| has_plan(id).then_some(ordinal))
                 .collect::<Vec<_>>()
         };
-        if needs_legacy_comparison {
-            let names = resolve_names(&sources, &file, &names_env).unwrap();
-            assert!(
-                names.diagnostics().is_empty(),
-                "{case}: {:?}",
-                names.diagnostics()
-            );
-            let typed = check_types(&sources, &file, &names, &types_env).unwrap();
-            assert!(
-                typed.diagnostics().is_empty(),
-                "{case}: {:?}",
-                typed.diagnostics()
-            );
-            let plans = check_plans(&mut |id| typed.sequential_iteration(id).is_some());
-            if plans != expected {
-                differences.push((case, plans, expected));
-            }
-            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
-                complete_file_types(&sources, &file, &names, &types_env, &typed)
-            else {
-                panic!("{case}: expected source diagnostic");
-            };
-            assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
-            continue;
-        }
         for input in [
             SourceUnitInput::new("root", "mutable-provider.ko", source, &file),
             SourceUnitInput::memory_document(source, &file),

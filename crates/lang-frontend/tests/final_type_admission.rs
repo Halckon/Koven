@@ -6,13 +6,12 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        resolve_names,
     },
     parser::{ParsedFile, parse_file},
     source::{SourceId, SourceMap},
     type_checking::{
         BuiltinType, CompilationUnitTypes, DeferredReason, UnitExpressionId, UnitTypeKind,
-        check_compilation_unit_types, check_types, standard_environments,
+        check_compilation_unit_types, standard_environments,
     },
 };
 

@@ -637,7 +637,12 @@ impl<F: Facts> Checker<'_, F> {
     ) -> Result<bool> {
         let Some(write) = self.facts.map_write_target(target) else {
             let target_complete = self.expression(target, false)?;
-            return Ok(self.expression(value, false)? && target_complete);
+            let value_complete = if operator == AssignmentOperator::Assign {
+                self.assignment_value(target, value)?
+            } else {
+                self.expression(value, false)?
+            };
+            return Ok(value_complete && target_complete);
         };
         let parsed = self.parsed;
         let target_node = parsed
