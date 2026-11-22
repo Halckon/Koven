@@ -628,7 +628,7 @@ fn pending_inner_loop_jumps_do_not_end_the_outer_provider() {
 }
 
 #[test]
-fn single_pending_iteration_bindings_do_not_authorize_nested_providers() {
+fn unit_pending_iteration_bindings_do_not_authorize_nested_providers() {
     for (provider, setup, nested) in [
         (
             "List<List<Int>>",
@@ -665,27 +665,40 @@ fn single_pending_iteration_bindings_do_not_authorize_nested_providers() {
                  for (item in stable) {{}}
              }}"
         );
-        let (_, file) = parsed(&mut sources, "pending-binding.ko", &text);
+        let (source, file) = parsed(&mut sources, "pending-binding.ko", &text);
         let (mut names_env, types_env) = standard_environments();
         names_env.declare_function("outside").unwrap();
-        let names = resolve_names(&sources, &file, &names_env).unwrap();
-        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-        let typed = check_types(&sources, &file, &names, &types_env).unwrap();
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        let stable = expression(&sources, &file, "stable");
-        let row = file
-            .ast()
-            .expressions()
-            .iter()
-            .filter(|(_, node)| sources.slice(node.span()) == Ok("row"))
-            .last()
-            .unwrap()
-            .0;
-        assert_eq!(typed.expression_type(row), typed.expression_type(stable));
-        assert!(typed.map_iterations().is_empty());
-        let [plan] = typed.sequential_iterations() else {
-            panic!("{provider}: {:?}", typed.sequential_iterations());
-        };
-        assert_eq!(plan.source(), stable);
+        for input in [
+            SourceUnitInput::new("root", "pending-binding.ko", source, &file),
+            SourceUnitInput::memory_document(source, &file),
+        ] {
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let unit = names.names().index().source_units()[0].id();
+            let id = |expression| UnitExpressionId::new(unit, expression);
+            let typed =
+                check_compilation_unit_types(&sources, &inputs, &names, &types_env).unwrap();
+            assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+            let stable = id(expression(&sources, &file, "stable"));
+            let row = file
+                .ast()
+                .expressions()
+                .iter()
+                .filter(|(_, node)| sources.slice(node.span()) == Ok("row"))
+                .last()
+                .unwrap()
+                .0;
+            let stable_type = typed.expression_type(stable).expect("stable provider type");
+            assert_eq!(typed.expression_type(id(row)), Some(stable_type));
+            assert!(typed.map_iterations().is_empty());
+            let [plan] = typed.sequential_iterations() else {
+                panic!("{provider}: {:?}", typed.sequential_iterations());
+            };
+            assert_eq!(plan.source(), stable);
+        }
     }
 }
