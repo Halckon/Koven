@@ -326,10 +326,65 @@ fn control_result_capture_loans_protect_each_possible_source_until_alias_last_us
 
 #[test]
 fn control_join_releases_closures_dead_on_every_successor() {
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, flag: Boolean) { val f = { read(xs) }\nif (flag) { val ignored = f() }\nval consumed = consume(xs) }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+    let text = "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, flag: Boolean) { val f = { read(xs) }\nif (flag) { val ignored = f() }\nval consumed = consume(xs) }";
+    let still_live = text.replace("consume(xs) }", "consume(xs)\nval last = f() }");
+    assert_ne!(still_live, text);
+    for rooted in [false, true] {
+        let (sources, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        let binder = text.find("val f").unwrap() + "val ".len();
+        let releases = owned
+            .drops()
+            .iter()
+            .filter(|fact| {
+                matches!(fact.target(), UnitDropTarget::Named(_))
+                    && fact.value_origin().start() == binder
+                    && sources.slice(fact.value_origin()) == Ok("f")
+            })
+            .map(|fact| (fact.point(), fact.target()))
+            .collect::<Vec<_>>();
+        assert_eq!(releases.len(), 2, "{releases:?}");
+        assert_eq!(
+            releases[0].1, releases[1].1,
+            "both edges release the same holder"
+        );
+        assert!(
+            releases
+                .iter()
+                .any(|(point, _)| matches!(point, UnitDropPoint::BranchEntry { branch: 1, .. }))
+        );
+        assert!(
+            releases
+                .iter()
+                .any(|(point, _)| matches!(point, UnitDropPoint::CallReturn(_)))
+        );
+        assert!(owned.validate().is_ok());
+
+        let alias_live = still_live
+            .replace("if (flag)", "val alias = f\nif (flag)")
+            .replace("= f()", "= alias()");
+        for rejected_source in [still_live.as_str(), alias_live.as_str()] {
+            let (sources, rejected) = borrow_rejection_unit::checked(
+                rejected_source,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            let [diagnostic] = rejected.diagnostics() else {
+                panic!("{:?}", rejected.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0135");
+            assert_eq!(sources.slice(diagnostic.primary_span()), Ok("xs"));
+            assert_eq!(
+                diagnostic.primary_span().start(),
+                rejected_source.rfind("xs").unwrap()
+            );
+            assert!(rejected.validate().is_err());
+        }
+    }
 }
 
 #[test]

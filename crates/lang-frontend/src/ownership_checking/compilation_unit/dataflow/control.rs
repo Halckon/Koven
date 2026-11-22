@@ -34,7 +34,7 @@ impl Checker<'_> {
         unchanged &= reaches_then && reaches_else;
         if reaches_then {
             let mut then_state = base.clone();
-            self.release_exclusive_branch(control, 0, &mut then_state);
+            self.release_branch_captures(control, 0, &mut then_state);
             let flows = self.check_control_body(then_branch, then_state, branch_usage, escaping)?;
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
@@ -42,7 +42,7 @@ impl Checker<'_> {
             prefix.merge(flows);
         }
         if reaches_else {
-            self.release_exclusive_branch(control, 1, &mut base);
+            self.release_branch_captures(control, 1, &mut base);
             let flows = if let Some(else_branch) = else_branch {
                 self.check_control_body(else_branch, base, branch_usage, escaping)?
             } else {
@@ -149,7 +149,7 @@ impl Checker<'_> {
             unmatched = next;
         }
         if closed_after.is_none() {
-            self.release_exclusive_branch(control, entries.len(), &mut unmatched);
+            self.release_branch_captures(control, entries.len(), &mut unmatched);
             branches.merge(Flows::next(unmatched));
         }
         prefix.merge(branches);
