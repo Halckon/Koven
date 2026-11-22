@@ -4,8 +4,10 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{Expression, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitTypeKind},
+    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeKind},
 };
+
+use std::collections::BTreeMap;
 
 use super::{Builder, Lowered};
 use crate::ssa::{
@@ -17,6 +19,41 @@ use crate::ssa::{
 mod logical;
 
 use logical::{BorrowedProofEdges, ConditionInput, ConditionViews};
+
+pub(super) fn index_if_entry_drops(
+    inputs: &super::RefineInputs<'_>,
+) -> BTreeMap<(UnitExpressionId, usize), Vec<usize>> {
+    if !inputs.callables.values().any(|callable| {
+        callable.captures.iter().any(|capture| {
+            capture.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+        })
+    }) {
+        return BTreeMap::new();
+    }
+    let drops = inputs.owned.drops();
+    let candidates = inputs.subset_drop_index.and_then(|index| {
+        index.candidates(
+            inputs.names,
+            inputs.source_unit,
+            inputs.scope_span()?,
+            drops,
+        )
+    });
+    let mut points = BTreeMap::<_, Vec<_>>::new();
+    let mut index = |ordinal: usize| {
+        if let UnitDropPoint::BranchEntry { control, branch } = drops[ordinal].point()
+            && control.source_unit() == inputs.source_unit
+        {
+            points.entry((control, branch)).or_default().push(ordinal);
+        }
+    };
+    if let Some(candidates) = candidates {
+        candidates.into_iter().for_each(&mut index);
+    } else {
+        (0..drops.len()).for_each(index);
+    }
+    points
+}
 
 impl Builder<'_, '_> {
     /// Ends the current block with a branch to `when_true` / `when_false`.
@@ -546,7 +583,14 @@ impl Builder<'_, '_> {
                 control,
                 branch: index,
             };
+            let entry_point = UnitDropPoint::BranchEntry {
+                control,
+                branch: index,
+            };
             if !self.body.blocks[block.0].has_predecessor {
+                if self.if_entry_drops.contains_key(&(control, index)) {
+                    self.unreachable_drop_points.push(entry_point);
+                }
                 self.unreachable_drop_points.push(exit_point);
                 if let Some(branch) = branch {
                     let span = self.statement_span(branch)?;
@@ -576,6 +620,19 @@ impl Builder<'_, '_> {
             self.mixed_header_arm(control, index, block, span)?;
             self.cb_arm(control, index, block, span)?;
             self.cr_arm(control, index, block, span)?;
+            if let Some(ordinals) = self.if_entry_drops.get(&(control, index)) {
+                let facts = ordinals
+                    .iter()
+                    .copied()
+                    .filter(|ordinal| !self.consumed_drops.contains(ordinal))
+                    .map(|ordinal| {
+                        let fact = &self.inputs.owned.drops()[ordinal];
+                        (ordinal, fact.target(), fact.value_origin())
+                    })
+                    .collect::<Vec<_>>();
+                self.emit_drops(&facts)?;
+                self.finish_drops(&facts);
+            }
             let value = match branch {
                 Some(branch) => self.branch_value(branch)?,
                 None => Some(None),

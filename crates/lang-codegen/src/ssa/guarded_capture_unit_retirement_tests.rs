@@ -225,3 +225,82 @@ fn guarded_owner_choice_remains_a_source_qualified_unit_lowering_boundary() {
     );
     // This checks the ordinary compiler boundary, not the Single-only SaveOwnerSnapshot encoding.
 }
+
+#[test]
+fn shared_callback_releases_on_both_if_edges_before_owner_consume() {
+    use crate::ssa::{model::TerminatorKind, render::render_program};
+    let text = "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, flag: Boolean) { val f = { read(xs) }\nif (flag) { val ignored = f() }\nval consumed = consume(xs) }";
+    let unit = UnitSource::analyze("shared-branch.ko", text).expect("valid ordinary source");
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("original ordinary Unit source lowers");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    let formations = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [formation] = formations.as_slice() else {
+        panic!("one shared closure");
+    };
+    let [EntityId::Value(callback)] = formation.results.as_slice() else {
+        panic!("actual callback owner");
+    };
+    let branch = function.block(formation.block).unwrap();
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &branch.terminator.as_ref().unwrap().kind
+    else {
+        panic!(
+            "both source edges start after formation: {}",
+            render_program(&program)
+        );
+    };
+    let mut successors = Vec::new();
+    for (edge, invoke) in [(when_true, true), (when_false, false)] {
+        let body = function.block(edge.target).unwrap();
+        let value = edge
+            .arguments
+            .iter()
+            .position(|id| *id == EntityId::Value(*callback))
+            .map_or(EntityId::Value(*callback), |i| body.parameters[i]);
+        let EntityId::Value(value) = value else {
+            panic!("same closure owner");
+        };
+        let mut invoked = None;
+        let mut released = None;
+        for (position, id) in body.instructions.iter().enumerate() {
+            match function.instructions[id.index()].operation {
+                Operation::CallableInvoke { .. } | Operation::CallableInvokeView { .. } => {
+                    assert!(invoked.replace(position).is_none());
+                }
+                Operation::Drop { owner } if owner == value => {
+                    assert!(released.replace(position).is_none());
+                }
+                _ => {}
+            }
+        }
+        let released =
+            released.unwrap_or_else(|| panic!("one drop per edge: {}", render_program(&program)));
+        assert_eq!(invoked.is_some(), invoke);
+        assert!(invoked.is_none_or(|position| position < released));
+        let TerminatorKind::Branch(next) = &body.terminator.as_ref().unwrap().kind else {
+            panic!("both source edges must rejoin");
+        };
+        successors.push(next.target);
+    }
+    assert_eq!(successors[0], successors[1]);
+    let join = function.block(successors[0]).unwrap();
+    let consume = unit.declaration_span(unit.declaration("consume", SymbolKind::Function));
+    assert!(join.instructions.iter().any(|id| {
+        matches!(&function.instructions[id.index()].operation, Operation::DirectCall { callee, arguments, .. }
+            if module.function(*callee).is_some_and(|f| f.origin == crate::ssa::model::Origin::Source(consume))
+                && matches!(arguments.as_slice(), [EntityId::Value(_)]))
+    }), "the source owner transfers only after both closure drops: {}", render_program(&program));
+    crate::llvm::render_verified_program(&program).unwrap();
+}

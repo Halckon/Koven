@@ -8,7 +8,7 @@ use lang_frontend::{
         LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget, UnitLoanFact,
         UnitLoanTarget,
     },
-    parser::{AssignmentOperator, Expression, Item, NameMarker},
+    parser::{AssignmentOperator, Expression, Item, NameMarker, VariableKind},
     source::Span,
     type_checking::{
         CallableResultSource, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionKind,
@@ -65,6 +65,7 @@ impl Checker<'_, '_> {
             return false;
         };
         let Item::Variable {
+            kind,
             name: NameMarker::Present(name_span),
             initializer,
             ..
@@ -125,7 +126,7 @@ impl Checker<'_, '_> {
         };
         self.note_nullable(declared);
         if self.view_or_function(declared) {
-            return self.callable_local(symbol, initializer);
+            return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
         let supported = (self.unit(declared)
@@ -138,7 +139,6 @@ impl Checker<'_, '_> {
         self.known.insert(symbol);
         supported
     }
-
     pub(super) fn assignment(
         &mut self,
         assignment: ExpressionId,
@@ -320,14 +320,14 @@ impl Checker<'_, '_> {
         true
     }
 
-    /// Drop facts must name plain bindings or temporaries at points the builder emits.
     pub(super) fn drops_supported(&self) -> bool {
         let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
             super::super::receiver_receipt::work_count::visit(|c| c.subset_drop_rows += 1);
             let point_ok = match fact.point() {
-                // This cleanup must run before the selected arm starts.
-                UnitDropPoint::BranchEntry { .. } => false,
+                UnitDropPoint::BranchEntry { control, branch } => {
+                    self.shared_if_entry_drop(control, branch, fact.target())
+                }
                 UnitDropPoint::AfterExpression(expression)
                 | UnitDropPoint::AfterBinaryOperands(expression) => {
                     !self.branch_form.contains(&expression)

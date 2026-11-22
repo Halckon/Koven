@@ -103,6 +103,7 @@ pub(super) struct Builder<'i, 'a> {
     taken_arguments: BTreeSet<UnitExpressionId>,
     conditional_temporary_ids: BTreeSet<UnitExpressionId>,
     consumed_drops: BTreeSet<usize>,
+    if_entry_drops: BTreeMap<(UnitExpressionId, usize), Vec<usize>>,
     /// Source scopes and exact edge points proven unreachable by the constructed CFG.
     unreachable_drop_scopes: Vec<Span>,
     unreachable_drop_points: Vec<UnitDropPoint>,
@@ -197,6 +198,7 @@ pub(super) fn build(
         taken_arguments: BTreeSet::new(),
         conditional_temporary_ids: inputs.conditional_temporary_ids(),
         consumed_drops: BTreeSet::new(),
+        if_entry_drops: condition::index_if_entry_drops(inputs),
         unreachable_drop_scopes: Vec::new(),
         unreachable_drop_points: Vec::new(),
         pending_views: Vec::new(),

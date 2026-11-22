@@ -49,6 +49,7 @@ struct Checker<'i, 'a> {
     known: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
+    shared_capture_bindings: BTreeSet<UnitSymbolId>,
     /// Concrete SSA type of each local callable binding.
     callable_ssa_types: BTreeMap<UnitSymbolId, crate::ssa::model::SsaTypeId>,
     /// Expressions lowered in branch form, whose own drop points are never emitted.
@@ -96,6 +97,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         inputs,
         known,
         callables: BTreeSet::new(),
+        shared_capture_bindings: BTreeSet::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
         temporary_field_parents: BTreeSet::new(),
@@ -288,6 +290,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         inputs,
         known: BTreeSet::new(),
         callables: BTreeSet::new(),
+        shared_capture_bindings: BTreeSet::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
         temporary_field_parents: BTreeSet::new(),
