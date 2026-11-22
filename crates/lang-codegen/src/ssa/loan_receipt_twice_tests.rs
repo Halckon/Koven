@@ -709,7 +709,8 @@ fn two_receiver_route_work_scales_by_indexed_facts_and_callers() {
                 drops: callers,
                 probes: 4 * callers,
                 receiver_rows: 2 * callers,
-                receiver_probes: 2 * callers,
+                // One exact lookup per call in route admission and one in the builder.
+                receiver_probes: 4 * callers,
             }
         );
     }
