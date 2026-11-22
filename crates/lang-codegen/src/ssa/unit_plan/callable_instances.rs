@@ -1,5 +1,8 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
 mod route_plan;
+mod runtime_callback_scope;
+
+use runtime_callback_scope::RuntimeCallbackScope;
 
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
@@ -62,53 +65,12 @@ pub(crate) struct UnitCallablePlan {
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
 
-/// Only matching checked loans admit synchronous runtime callback operands.
-#[derive(Default)]
-struct RuntimeCallbackLoans {
-    constructors: BTreeSet<UnitExpressionId>,
-    map_actions: BTreeSet<(UnitExpressionId, UnitExpressionId)>,
-}
-
-impl RuntimeCallbackLoans {
-    fn collect(typed: &CompilationUnitTypes, owned: &dyn UnitLoweringFacts) -> Self {
-        let mut index = Self::default();
-        let constructors = typed
-            .container_constructions()
-            .iter()
-            .filter(|descriptor| {
-                descriptor.kind()
-                    == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
-            })
-            .map(|descriptor| descriptor.expression())
-            .collect::<BTreeSet<_>>();
-        let map_actions = typed
-            .map_with_values()
-            .iter()
-            .map(|descriptor| (descriptor.expression(), descriptor.action()))
-            .collect::<BTreeSet<_>>();
-        if constructors.is_empty() && map_actions.is_empty() {
-            return index;
-        }
-        for loan in owned.loans() {
-            let call = loan.call();
-            if constructors.contains(&call) {
-                index.constructors.insert(call);
-            }
-            let action = (call, loan.argument());
-            if map_actions.contains(&action) {
-                index.map_actions.insert(action);
-            }
-        }
-        index
-    }
-}
-
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
     parsed: &'a [&'a ParsedFile],
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
-    runtime_callback_loans: RuntimeCallbackLoans,
+    runtime_callback_scope: RuntimeCallbackScope,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
 }
@@ -126,7 +88,7 @@ impl<'a> CallablePlanner<'a> {
             parsed,
             typed,
             owned,
-            runtime_callback_loans: RuntimeCallbackLoans::collect(typed, owned),
+            runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
             templates,
             by_target,
         }
@@ -166,13 +128,11 @@ impl<'a> CallablePlanner<'a> {
             .get(source_unit.index())
             .copied()
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        for descriptor in self.typed.container_constructions() {
-            if descriptor.expression().source_unit() != source_unit
-                // A source constructor that never establishes its first Borrow does not run.
-                || !self.runtime_callback_loans.constructors.contains(&descriptor.expression())
-            {
-                continue;
-            }
+        for index in self
+            .runtime_callback_scope
+            .constructors(source_unit, source_span)
+        {
+            let descriptor = &self.typed.container_constructions()[index];
             let node = parsed
                 .ast()
                 .expressions()
@@ -221,16 +181,12 @@ impl<'a> CallablePlanner<'a> {
                     .insert(descriptor.expression(), token);
             }
         }
-        for descriptor in self.typed.map_with_values() {
+        for index in self
+            .runtime_callback_scope
+            .map_actions(source_unit, source_span)
+        {
+            let descriptor = &self.typed.map_with_values()[index];
             let call = descriptor.expression();
-            if call.source_unit() != source_unit
-                || !self
-                    .runtime_callback_loans
-                    .map_actions
-                    .contains(&(call, descriptor.action()))
-            {
-                continue;
-            }
             let node = parsed
                 .ast()
                 .expressions()
