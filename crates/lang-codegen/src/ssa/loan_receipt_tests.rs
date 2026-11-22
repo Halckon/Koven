@@ -277,6 +277,9 @@ mod receiver_borrowed;
 #[path = "loan_receipt_twice_tests.rs"]
 mod receiver_twice;
 
+#[path = "loan_receipt_paired_unit_tests.rs"]
+mod receiver_paired_unit;
+
 #[path = "loan_receipt_argument_tests.rs"]
 mod receiver_argument;
 
