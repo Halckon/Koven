@@ -2,12 +2,16 @@
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameEnvironment, NameResolution, resolve_names},
+    name_resolution::{
+        NameEnvironment, NameResolution, SourceUnitInput, index_compilation_unit,
+        resolve_compilation_unit_names, resolve_names,
+    },
     parser::ParsedFile,
     source::SourceMap,
     type_checking::{
-        BuiltinType, Capability, DeferredReason, IntrinsicCallable, IntrinsicTypeConstructor,
-        TypeCheckingError, TypeEnvironment, TypeKind, TypedFile, check_types,
+        BuiltinType, Capability, CompilationUnitTypeError, DeferredReason, IntrinsicCallable,
+        IntrinsicTypeConstructor, TypeCheckingError, TypeEnvironment, TypeKind, TypedFile,
+        UnitExpressionId, check_compilation_unit_types, check_types,
     },
 };
 use std::{collections::BTreeSet, fs, path::Path};
@@ -171,6 +175,13 @@ fn environments() -> (NameEnvironment, TypeEnvironment) {
     (names, types)
 }
 
+fn source_inputs(file: &ParsedFile) -> [SourceUnitInput<'_>; 2] {
+    [
+        SourceUnitInput::memory_document(file.source_id(), file),
+        SourceUnitInput::new("root", "types.ko", file.source_id(), file),
+    ]
+}
+
 fn checked(text: &str) -> (SourceMap, ParsedFile, NameResolution, TypedFile) {
     let (sources, parsed) = parse(text);
     let (names, types) = environments();
@@ -299,21 +310,32 @@ fn repeated_checks_are_deterministic_and_foreign_source_maps_fail() {
              is Choice.Second -> 2
          }",
     );
-    let (names, types) = environments();
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    let first = check_types(&sources, &parsed, &resolution, &types).expect("first");
-    let second = check_types(&sources, &parsed, &resolution, &types).expect("second");
-    assert_eq!(first.types(), second.types());
-    assert_eq!(first.diagnostics(), second.diagnostics());
-    for (id, _) in parsed.ast().expressions().iter() {
-        assert_eq!(first.expression_type(id), second.expression_type(id));
+    let (environment, types) = environments();
+    for input in source_inputs(&parsed) {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("names")
+            .validate()
+            .expect("validated names");
+        let unit = index.source_units()[0].id();
+        let first = check_compilation_unit_types(&sources, &inputs, &names, &types).expect("first");
+        let second =
+            check_compilation_unit_types(&sources, &inputs, &names, &types).expect("second");
+        assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
+        assert_eq!(first.types(), second.types());
+        assert_eq!(first.diagnostics(), second.diagnostics());
+        assert_ne!(first.expression_types().len(), 0);
+        for (id, _) in parsed.ast().expressions().iter() {
+            let id = UnitExpressionId::new(unit, id);
+            assert_eq!(first.expression_type(id), second.expression_type(id));
+        }
+        assert!(!first.is_same_analysis(&second));
+        assert!(matches!(
+            check_compilation_unit_types(&SourceMap::new(), &inputs, &names, &types),
+            Err(CompilationUnitTypeError::MismatchedInputs)
+        ));
     }
-
-    let foreign = SourceMap::new();
-    assert!(matches!(
-        check_types(&foreign, &parsed, &resolution, &types),
-        Err(TypeCheckingError::Source(_))
-    ));
 }
 
 #[test]
@@ -337,23 +359,50 @@ fn long_enum_domains_and_deep_smart_cast_conditions_stay_deterministic() {
     }
     text.push('\n');
 
-    let (_, _, _, first) = checked(&text);
-    let (_, _, _, second) = checked(&text);
-    assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
-    assert_eq!(first.diagnostics(), second.diagnostics());
-    assert_eq!(first.enum_cases(), second.enum_cases());
+    let (sources, _, [(_, memory), (_, rooted)]) = unit_entries::checked_entries(&text);
+    let cases = |typed: &lang_frontend::type_checking::CompilationUnitTypes| {
+        typed
+            .signatures()
+            .declarations()
+            .iter()
+            .filter_map(|declaration| declaration.nominal())
+            .flat_map(|nominal| nominal.enum_cases())
+            .map(|case| {
+                (
+                    sources.slice(case.name_span()).unwrap(),
+                    case.payloads().len(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        memory.diagnostics().is_empty(),
+        "{:?}",
+        memory.diagnostics()
+    );
+    assert_eq!(memory.diagnostics(), rooted.diagnostics());
+    assert_eq!(cases(&memory), cases(&rooted));
+    assert_eq!(cases(&memory).len(), 130);
 }
 
 #[test]
 fn environment_identity_is_explicit_and_duplicate_or_wrong_bindings_fail_loud() {
-    let (sources, parsed) = parse("val datum: Int = 1");
+    let (sources, parsed) = parse("fun datum(): Int = 1");
     let (names, types) = environments();
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
     let (_, foreign_types) = environments();
-    assert!(matches!(
-        check_types(&sources, &parsed, &resolution, &foreign_types),
-        Err(TypeCheckingError::MismatchedNameEnvironment)
-    ));
+    for input in source_inputs(&parsed) {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let resolution = resolve_compilation_unit_names(&sources, &inputs, &index, &names)
+            .expect("names")
+            .validate()
+            .expect("validated names");
+        assert!(check_compilation_unit_types(&sources, &inputs, &resolution, &types).is_ok());
+        assert!(matches!(
+            check_compilation_unit_types(&sources, &inputs, &resolution, &foreign_types),
+            Err(CompilationUnitTypeError::MismatchedNameEnvironment)
+        ));
+    }
 
     let mut duplicate = types.clone();
     let int = names
@@ -380,8 +429,16 @@ fn environment_identity_is_explicit_and_duplicate_or_wrong_bindings_fail_loud() 
 
 #[test]
 fn numeric_overflow_is_a_source_diagnostic_not_an_internal_failure() {
-    let (_, _, _, typed) = checked("val huge = 340282366920938463463374607431768211456");
-    assert_eq!(codes(typed.diagnostics()), ["L0090"]);
+    let operand = "340282366920938463463374607431768211456";
+    let (sources, _, entries) =
+        unit_entries::checked_entries(&format!("fun check(): Unit {{ val huge = {operand} }}"));
+    for (_, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0090"]);
+        assert_eq!(
+            sources.slice(typed.diagnostics()[0].primary_span()),
+            Ok(operand)
+        );
+    }
 }
 
 #[test]
@@ -702,8 +759,21 @@ fn calling_deinit_as_unqualified_name_is_rejected_as_unresolved() {
                 }";
     let (sources, parsed) = parse(text);
     let (names, _) = environments();
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    assert_eq!(codes(resolution.diagnostics()), ["L0080"]);
+    for input in source_inputs(&parsed) {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let resolution =
+            resolve_compilation_unit_names(&sources, &inputs, &index, &names).expect("names");
+        assert_eq!(codes(resolution.diagnostics()), ["L0080"]);
+        assert_eq!(
+            sources.slice(resolution.diagnostics()[0].primary_span()),
+            Ok("deinit")
+        );
+        assert!(
+            resolution.validate().is_err(),
+            "unknown callable cannot qualify Unit names"
+        );
+    }
 }
 
 #[test]
