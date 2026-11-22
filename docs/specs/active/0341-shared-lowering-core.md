@@ -22157,3 +22157,8 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 
 - 旧递归 owner 特化增长与旧「每个闭包都产生一个 helper 实例」按 ADR-0034 不再是生产合同；对照已在双平台主干以原源码验证，分别改为递归借用 view 有限闭合、不同借用操作数共享一个 helper 键。实际 1024 / 1025 个不同专门化键上限另有 Unit 双平台验证，不以这两个用例替代。
 - 删除只服务于两项历史断言的私有 Single planner 测试引擎及内部数值 guard；保留 Unit 模式、借用来源、精确标准配额和普通重复来源用例。不改 Unit 生产实例规划，也不删除共享 callable arena。
+
+### D10：绑定借用结果的原样端点对照迁入 Unit
+
+- 前端和 Codegen 共用原 `view(source)`、`borrow val item`、`println(item)` 源码；两 Unit 布局仍在结果端点而非 handoff 清理具名 owner。
+- 同一原源码的已验证 SSA 使用实际 `BorrowCall` 返回的 loan 执行 `PrintString`，再唯一结束结果 loan 和真实源 loan，之后才清理同一根 owner。以完整已验证指令序列替代旧 Single 的「调用时没有结束 source」对照，不把 Unit 有界观察表当成完整结束事件流。

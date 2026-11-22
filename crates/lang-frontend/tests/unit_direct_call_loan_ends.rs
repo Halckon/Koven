@@ -1,19 +1,18 @@
-//! 真实源码的直接 Borrow 调用事件切片；固定 oracle 走 Unit，其他族保留 legacy witness。
+//! 真实源码的 Unit 直接 Borrow 调用事件切片。
 use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitInput, SourceUnitKey, ValidatedCompilationUnitNames, index_compilation_unit,
-        resolve_compilation_unit_names, resolve_names,
+        resolve_compilation_unit_names,
     },
     ownership_checking::{
-        CompilationUnitOwnership, LoanKind, OwnershipCheckedFile, OwnershipDeferredReason,
-        UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
-        check_ownership,
+        CompilationUnitOwnership, LoanKind, OwnershipDeferredReason, UnitDropPoint, UnitDropTarget,
+        UnitLoanTarget, check_compilation_unit_ownership,
     },
     parser::{Expression, ParsedFile, parse_file},
     source::{SourceMap, Span},
     type_checking::{
-        UnitCallTarget, UnitExpressionId, check_compilation_unit_types, check_types,
+        UnitCallTarget, UnitExpressionId, check_compilation_unit_types,
         complete_compilation_unit_types, standard_environments,
     },
 };
@@ -68,19 +67,6 @@ fn observe(text: &str) -> Observed {
         unit_names,
         unit_types,
     }
-}
-
-// 只为尚未由当前端点证据替代的完整 loan-end 对照保留 Single。
-// 与 Unit 共用同一份 SourceMap / ParsedFile，不重新解析或改写原源码。
-fn observe_with_legacy(text: &str) -> (Observed, OwnershipCheckedFile) {
-    let observed = observe(text);
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&observed.sources, &observed.parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&observed.sources, &observed.parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let legacy = check_ownership(&observed.sources, &observed.parsed, &names, &typed).unwrap();
-    (observed, legacy)
 }
 
 fn assert_units_admitted(observed: &Observed) {

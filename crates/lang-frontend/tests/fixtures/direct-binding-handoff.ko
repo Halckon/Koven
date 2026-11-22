@@ -1,0 +1,2 @@
+fun view(source: String): borrow String from source = source
+fun run(): Unit { val source = "kept"; borrow val item = view(source); println(item) }
