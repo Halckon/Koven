@@ -5,9 +5,9 @@ use lang_frontend::{
         SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
     },
     ownership_checking::{
-        CompilationUnitOwnership, DropPoint, DropTarget, LoanEndPoint, OwnershipCheckedFile,
-        OwnershipPrimitiveValueTransfer, UnitDropPoint, UnitDropTarget,
-        check_compilation_unit_ownership, check_ownership,
+        CompilationUnitOwnership, LoanKind, OwnershipCheckedFile, OwnershipPrimitiveValueTransfer,
+        UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
+        check_ownership,
     },
     parser::parse_file,
     source::SourceMap,
@@ -125,6 +125,10 @@ fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, Compilati
     assert_eq!(unit.field_replacements(), memory.field_replacements());
     assert_eq!(unit.loans(), memory.loans());
     assert_eq!(unit.drops(), memory.drops());
+    assert_eq!(
+        unit.exclusive_call_prefix_ends(),
+        memory.exclusive_call_prefix_ends()
+    );
     assert_eq!(unit.deferred(), memory.deferred());
     assert_eq!(
         unit.call_argument_contracts(),
@@ -268,42 +272,38 @@ fn root_copyable_temporary_has_no_unique_drop_obligation() {
 }
 
 #[test]
-fn root_return_cleans_loan_before_original_owner_and_abort_does_not_unwind() {
-    let (single, unit) = checked_legacy(
+fn root_return_cleans_loan_before_original_owner() {
+    let unit = checked(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, return)\n}",
     );
-    assert!(single.diagnostics().is_empty());
     assert!(unit.diagnostics().is_empty());
-    assert!(single.ownership_primitives().is_empty());
+    assert!(unit.deferred().is_empty());
     assert!(unit.ownership_primitives().is_empty());
-    assert_eq!(single.drops().len(), 1);
-    assert_eq!(unit.drops().len(), 1);
-    assert!(matches!(
-        single.drops()[0].point(),
-        DropPoint::ControlTransfer(_)
-    ));
-    assert!(matches!(
-        unit.drops()[0].point(),
-        UnitDropPoint::ControlTransfer(_)
-    ));
-    // Legacy-only: Unit has no public loan_ends table; keep this witness.
-    assert!(
-        single
-            .loan_ends()
-            .iter()
-            .any(|fact| matches!(fact.point(), LoanEndPoint::ControlTransfer(_)))
-    );
-    let (single, unit) = checked_legacy(
+    let [drop] = unit.drops() else {
+        panic!("the original owner is dropped exactly once")
+    };
+    let [end] = unit.exclusive_call_prefix_ends() else {
+        panic!("one actual aborted prefix loan end")
+    };
+    assert!(matches!(end.point(), UnitDropPoint::ControlTransfer(_)));
+    assert_eq!(drop.point(), end.point());
+    assert_eq!(end.preceding_drops(), 0);
+    assert_eq!(end.loan().kind(), LoanKind::Exclusive);
+    let UnitLoanTarget::Place(place) = end.loan().target() else {
+        panic!("the primitive reserved the local root")
+    };
+    assert!(place.fields().is_empty() && place.elements().is_empty());
+    assert_eq!(drop.target(), UnitDropTarget::Named(place.root()));
+    assert!(unit.validate().is_ok());
+}
+
+#[test]
+fn root_abort_does_not_unwind_or_commit() {
+    let unit = checked(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, error(\"stop\"))\n}",
     );
-    assert!(single.ownership_primitives().is_empty());
     assert!(unit.ownership_primitives().is_empty());
-    assert!(
-        single
-            .drops()
-            .iter()
-            .all(|drop| !matches!(drop.target(), DropTarget::Named(_)))
-    );
+    assert!(unit.exclusive_call_prefix_ends().is_empty());
     assert!(
         unit.drops()
             .iter()
@@ -387,23 +387,30 @@ fn root_commit_coalesces_complete_nonclosure_branch_values_before_drop() {
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"old\" else \"other\"\nval old = replace(&a, \"new\")\n}",
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"first\" else \"second\"\nvar b = \"other\"\nswap(&a, &b)\n}",
     ] {
-        let (single, unit) = checked_legacy(text);
-        assert!(
-            single.diagnostics().is_empty(),
-            "{:?}",
-            single.diagnostics()
-        );
+        let unit = checked(text);
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-        assert_eq!(single.ownership_primitives().len(), 1);
-        assert_eq!(unit.ownership_primitives().len(), 1);
-        // Legacy-only: UnitDropFact does not expose conditional cleanup-owner identities.
+        assert!(unit.deferred().is_empty());
+        let [plan] = unit.ownership_primitives() else {
+            panic!("one original commit")
+        };
+        let [first, second] = unit.drops() else {
+            panic!("two joined owners: {:?}", unit.drops())
+        };
+        for drop in [first, second] {
+            assert!(matches!(drop.target(), UnitDropTarget::Named(_)));
+            assert!(!drop.is_conditional_temporary());
+            assert!(!matches!(
+                drop.point(),
+                UnitDropPoint::BranchEntry { .. } | UnitDropPoint::BranchExit { .. }
+            ));
+        }
+        assert_ne!(first.target(), second.target());
         assert!(
-            single.drops().iter().all(|drop| drop.condition().is_none()),
-            "complete roots must have one unconditional drop: {:?}",
-            single.drops()
+            unit.drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(plan.places()[0].root()))
         );
-        assert_eq!(single.drops().len(), 2);
-        assert_eq!(unit.drops().len(), 2);
+        assert!(unit.validate().is_ok());
     }
 }
 
