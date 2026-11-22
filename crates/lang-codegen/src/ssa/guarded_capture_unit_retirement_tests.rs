@@ -378,10 +378,21 @@ fn recursive_loop_capture_is_not_emitted_as_a_finite_environment() {
 
 #[test]
 fn pending_callback_keeps_capture_until_early_or_normal_environment_drop() {
+    let source = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }";
+
+    assert_pending_callback_paths(source, "loop-capture-return.ko");
+}
+
+#[test]
+fn direct_pending_callback_keeps_capture_without_a_provider() {
+    let source = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) }";
+    assert_pending_callback_paths(source, "direct-capture-return.ko");
+}
+
+fn assert_pending_callback_paths(text: &str, path: &str) {
     use crate::ssa::model::TerminatorKind;
     const READ: &str = "fun read(xs: List<Int>) {}";
-    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }";
-    let unit = UnitSource::analyze("capture-return.ko", SOURCE).expect("strict Unit");
+    let unit = UnitSource::analyze(path, text).expect("strict Unit");
     let entry = unit.declaration("run", SymbolKind::Function);
     let (output, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
     let (program, entry) =
@@ -505,12 +516,11 @@ fn pending_callback_keeps_capture_until_early_or_normal_environment_drop() {
             "the environment Drop ends its capture, never a separate BorrowEnd");
     }
     crate::ssa::verify::verify_program(&program).unwrap();
-    let native = SOURCE.replace(
+    let native = text.replace(
         READ,
         "fun read(xs: List<Int>) { if (xs.size == 1) { println(\"callback\") } }",
     ) + "\nfun main(): Unit { run(true); println(\"after early\"); run(false); println(\"after normal\") }";
-    let output =
-        crate::native_tests::emit_link_and_run("capture-return-native.ko", &native, "main");
+    let output = crate::native_tests::emit_link_and_run(path, &native, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
         &output,
         b"after early\ncallback\nafter normal\n",

@@ -41,7 +41,40 @@ impl Checker<'_, '_> {
         }
         let point = UnitDropPoint::ControlTransfer(transfer);
         let Some(actions) = self.inputs.owned.iteration_cleanup_at(point) else {
-            return false;
+            // Outside providers the direct-call witness carries the same
+            // evaluated argument token and its position relative to real drops.
+            let mut ends = self
+                .inputs
+                .owned
+                .direct_call_loan_ends()
+                .iter()
+                .filter(|end| end.point() == point && end.loan() == loan);
+            let Some(end) = ends.next() else {
+                return false;
+            };
+            if ends.next().is_some() {
+                return false;
+            }
+            let targets = self
+                .inputs
+                .owned
+                .drops()
+                .iter()
+                .filter(|drop| drop.point() == point)
+                .skip(end.preceding_drops())
+                .map(|drop| drop.target())
+                .collect::<Vec<_>>();
+            return targets
+                .windows(2)
+                .filter(|targets| {
+                    matches!(
+                        targets, [environment, backing]
+                            if *environment == UnitDropTarget::Temporary(expression)
+                            && *backing == UnitDropTarget::Named(capture.symbol)
+                    )
+                })
+                .count()
+                == 1;
         };
         // The first loan is to the temporary callback passed to the callee.
         // The capture itself is ended by dropping that environment in SSA.

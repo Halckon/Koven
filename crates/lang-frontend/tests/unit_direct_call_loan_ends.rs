@@ -907,3 +907,62 @@ mod scalar_literals;
 
 #[path = "unit_direct_call_loan_ends/exclusive_receiver_actions.rs"]
 mod exclusive_receiver_actions;
+
+#[test]
+fn direct_borrowed_callback_ends_same_argument_on_return_and_dispatch_edges() {
+    let observed = observe(
+        "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) }",
+    );
+    assert_units_admitted(&observed);
+    for unit in &observed.units {
+        assert!(unit.iterations().is_empty());
+        let [capture] = unit.captures() else {
+            panic!("one actual closure capture")
+        };
+        let lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(source) =
+            capture.source()
+        else {
+            panic!("the shared capture is the named List");
+        };
+        let text_at = |id: UnitExpressionId| {
+            let node = observed
+                .parsed
+                .ast()
+                .expressions()
+                .get(id.expression())
+                .unwrap();
+            observed.sources.slice(node.span())
+        };
+        let mut ends = unit
+            .direct_call_loan_ends()
+            .iter()
+            .filter(|end| text_at(end.loan().argument()) == Ok("({ read(xs) })"));
+        let early = ends.next().expect("actual abandoned call argument");
+        let normal = ends.next().expect("actual normal call return");
+        assert!(ends.next().is_none());
+        let loan = early.loan();
+        assert_eq!(loan, normal.loan());
+        let UnitDropPoint::ControlTransfer(transfer) = early.point() else {
+            panic!("an actual early return");
+        };
+        assert_eq!(text_at(transfer), Ok("return"));
+        assert_eq!(normal.point(), UnitDropPoint::CallReturn(loan.call()));
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(loan.argument()));
+        for end in [early, normal] {
+            let drops = unit
+                .drops()
+                .iter()
+                .filter(|drop| drop.point() == end.point())
+                .collect::<Vec<_>>();
+            assert_eq!(end.preceding_drops(), 0);
+            assert_eq!(
+                drops.iter().map(|drop| drop.target()).collect::<Vec<_>>(),
+                [
+                    UnitDropTarget::Temporary(loan.argument()),
+                    UnitDropTarget::Named(source)
+                ]
+            );
+        }
+    }
+}

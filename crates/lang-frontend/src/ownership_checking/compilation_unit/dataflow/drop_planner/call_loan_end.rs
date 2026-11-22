@@ -3,7 +3,8 @@ use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::{
     ast::ExpressionId,
     ownership_checking::{
-        LoanKind, UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource,
+        UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
         UnitLoanTarget,
     },
     parser::{Expression, LiteralKind},
@@ -87,6 +88,20 @@ impl DropPlanner<'_, '_> {
                             .contains_key(&self.checker.unit_expression(operand))
                         && self.is_move_only_temporary(loan.argument().expression())
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument());
+                }
+                Expression::Lambda { .. } => {
+                    // A formed direct callback has its own temporary and a
+                    // distinct capture loan (released by the environment drop).
+                    let mut captures = self.checker.captures_of(operand);
+                    return kind == LoanKind::Shared
+                        && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument())
+                        && self.is_move_only_temporary(loan.argument().expression())
+                        && captures.next().is_some_and(|capture| {
+                            capture.mode() == ClosureCaptureMode::Shared
+                                && capture.effect() == ClosureCaptureEffect::Borrow
+                                && matches!(capture.source(), UnitClosureCaptureSource::Symbol(_))
+                        })
+                        && captures.next().is_none();
                 }
                 Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_)) => {
                     // Observe only the original bare Copyable scalar operand. A grouped
