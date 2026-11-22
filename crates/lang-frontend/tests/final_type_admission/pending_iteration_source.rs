@@ -265,6 +265,12 @@ fn mutable_iteration_source_uses_reaching_writes() {
         ),
     ];
     for &(case, body, expected) in cases {
+        let migrated = matches!(
+            case,
+            "listOf inferred first element propagates exit"
+                | "listOf explicit element skips later write and continue"
+                | "runtime length is evaluated before initializer creation"
+        );
         let mut sources = SourceMap::new();
         let text = format!(
             "fun identity(own input: List<Int>): List<Int> = input
@@ -276,21 +282,9 @@ fn mutable_iteration_source_uses_reaching_writes() {
              fun choose(first: List<Int>, action: (String) -> Unit, last: List<Int>): Unit {{}}
              fun test(p: List<Int>, flag: Boolean, init: (Int) -> Int): Unit {{ {body} }}"
         );
-        let (_, file) = parsed(&mut sources, "mutable-provider.ko", &text);
+        let (source, file) = parsed(&mut sources, "mutable-provider.ko", &text);
         let (mut names_env, types_env) = standard_environments();
         names_env.declare_function("outside").unwrap();
-        let names = resolve_names(&sources, &file, &names_env).unwrap();
-        assert!(
-            names.diagnostics().is_empty(),
-            "{case}: {:?}",
-            names.diagnostics()
-        );
-        let typed = check_types(&sources, &file, &names, &types_env).unwrap();
-        assert!(
-            typed.diagnostics().is_empty(),
-            "{case}: {:?}",
-            typed.diagnostics()
-        );
         let mut loop_statements = file
             .ast()
             .statements()
@@ -298,33 +292,93 @@ fn mutable_iteration_source_uses_reaching_writes() {
             .filter(|(_, node)| matches!(node.payload(), Statement::For { .. }))
             .collect::<Vec<_>>();
         loop_statements.sort_unstable_by_key(|(_, node)| node.span().start());
-        let plans = loop_statements
-            .iter()
-            .enumerate()
-            .filter_map(|(ordinal, &(id, _))| typed.sequential_iteration(id).map(|_| ordinal))
-            .collect::<Vec<_>>();
-        if plans != expected {
-            differences.push((case, plans, expected));
-        }
-        let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
-            complete_file_types(&sources, &file, &names, &types_env, &typed)
-        else {
-            panic!("{case}: expected source diagnostic");
+        let check_plans = |has_plan: &mut dyn FnMut(lang_frontend::ast::StatementId) -> bool| {
+            loop_statements
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, &(id, _))| has_plan(id).then_some(ordinal))
+                .collect::<Vec<_>>()
         };
-        assert_eq!(
-            diagnostics.len(),
-            text.matches("outside()").count(),
-            "{case}: {diagnostics:?}"
-        );
-        for diagnostic in &diagnostics {
-            assert_eq!(diagnostic.code().to_string(), "L0165", "{case}");
-            assert!(matches!(
-                sources.slice(diagnostic.primary_span()),
-                Ok("outside" | "outside()")
-            ));
+        if !migrated {
+            let names = resolve_names(&sources, &file, &names_env).unwrap();
+            assert!(
+                names.diagnostics().is_empty(),
+                "{case}: {:?}",
+                names.diagnostics()
+            );
+            let typed = check_types(&sources, &file, &names, &types_env).unwrap();
+            assert!(
+                typed.diagnostics().is_empty(),
+                "{case}: {:?}",
+                typed.diagnostics()
+            );
+            let plans = check_plans(&mut |id| typed.sequential_iteration(id).is_some());
+            if plans != expected {
+                differences.push((case, plans, expected));
+            }
+            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+                complete_file_types(&sources, &file, &names, &types_env, &typed)
+            else {
+                panic!("{case}: expected source diagnostic");
+            };
+            assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
+            continue;
+        }
+        for input in [
+            SourceUnitInput::new("root", "mutable-provider.ko", source, &file),
+            SourceUnitInput::memory_document(source, &file),
+        ] {
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let unit = names.names().index().source_units()[0].id();
+            let typed =
+                check_compilation_unit_types(&sources, &inputs, &names, &types_env).unwrap();
+            assert!(
+                typed.diagnostics().is_empty(),
+                "{case}: {:?}",
+                typed.diagnostics()
+            );
+            let plans = check_plans(&mut |id| {
+                typed
+                    .sequential_iteration(UnitStatementId::new(unit, id))
+                    .is_some()
+            });
+            if plans != expected {
+                differences.push((case, plans, expected));
+            }
+            let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
+                complete_compilation_unit_types(&sources, &inputs, &names, &types_env, &typed)
+            else {
+                panic!("{case}: expected source diagnostic");
+            };
+            assert_unresolved_external_roots(case, &text, &sources, &diagnostics);
         }
     }
     assert!(differences.is_empty(), "{differences:?}");
+}
+
+fn assert_unresolved_external_roots(
+    case: &str,
+    text: &str,
+    sources: &SourceMap,
+    diagnostics: &[lang_frontend::diagnostic::Diagnostic],
+) {
+    assert_eq!(
+        diagnostics.len(),
+        text.matches("outside()").count(),
+        "{case}: {diagnostics:?}"
+    );
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic.code().to_string(), "L0165", "{case}");
+        assert!(matches!(
+            sources.slice(diagnostic.primary_span()),
+            Ok("outside" | "outside()")
+        ));
+    }
 }
 
 #[test]
