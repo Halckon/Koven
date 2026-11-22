@@ -259,16 +259,9 @@ fn replacement_self_transfer_never_drops_the_transferred_old_value_twice() {
 
 #[test]
 fn inner_loop_exit_does_not_end_an_outer_replacement_capture() {
-    let (_, _, owned) = checked(
+    assert_unit_replacement(
         "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { loop { val observed = f()\nbreak }\nval invalid = consume(xs)\nval replacement: () -> Unit = { read(ys) }\nreplacement } else ({ read(ys) })\nval used = f() }",
-    );
-    assert!(
-        owned
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0135"),
-        "inner break does not finish the outer RHS: {:?}",
-        owned.diagnostics()
+        &["L0135"],
     );
 }
 
@@ -292,29 +285,20 @@ fn replacement_loop_exit_releases_the_environment_that_leaves_the_loop() {
 
 #[test]
 fn nested_replacement_can_dispose_the_old_value_before_outer_rhs_finishes() {
-    let (_, _, owned) = checked(
+    assert_unit_replacement(
         "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { f = ({ read(ys) })\nval released = consume(xs)\nval observed = f()\nval replacement: () -> Unit = { read(ys) }\nreplacement } else f\nval used = f() }",
-    );
-    assert!(
-        owned.diagnostics().is_empty(),
-        "an explicit nested replacement ended the old xs capture: {:?}",
-        owned.diagnostics()
+        &[],
     );
 }
 
 #[test]
 fn loop_exit_preserves_a_closure_held_by_another_live_environment() {
     for boundary in ["", "loop { break }\n"] {
-        let (_, _, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>) {{ val f: () -> Unit = {{ read(xs) }}\nval g: () -> Unit = {{ val used = f() }}\n{boundary}val invalid = consume(xs)\nval used = g() }}"
-        ));
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|diagnostic| diagnostic.code().to_string() == "L0135"),
-            "{boundary:?}: g still borrows f and f still borrows xs: {:?}",
-            owned.diagnostics()
+        assert_unit_replacement(
+            &format!(
+                "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>) {{ val f: () -> Unit = {{ read(xs) }}\nval g: () -> Unit = {{ val used = f() }}\n{boundary}val invalid = consume(xs)\nval used = g() }}"
+            ),
+            &["L0135"],
         );
     }
 }
