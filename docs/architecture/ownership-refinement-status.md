@@ -3,32 +3,35 @@
 > **性质**：当前交付账本 · **状态**：current · **读取时机**：核对 E3 交付与兼容路径 · **唯一真源**：下列 Git 快照及指向的测试 · [历史发现与证据](ownership-refinement-gaps.md)
 
 
-核对 GitHub `main` 与本地 `main`、`origin/main`，均为
-`8207b21266dc1228e0ee6d912ae27f4f010ac6af`。本地 E3 代码快照为 `fbca0700`；
-其共同基点是同一 main。以下按**主干已交付／本地已实现／仍需迁移**分别记账。
-本次只核对代码、Git 祖先关系、补丁等价性和已有测试证据，不执行 Cargo、native 或 CI。
+[PR #454](https://github.com/Halckon/Koven/pull/454) 已合入 `main`（`c27bfd57`）。
+下表记录已经交付的固定形态；后文的本地候选与基点是合入前的历史证据，不是当前待合清单。
 
-| 项目 | 主干事实 | 本地候选与下一步 |
-|---|---|---|
-| A2 · Shared 接收者返回 Boolean | 固定的 owned 非 Resource、一次无实参调用仍走 Compatibility。 | `0620936c` 已迁入 Refine；在限定形态保留真实的 Protocol 2 收据。 |
-| A2 · 一个显式整数字面量 | 固定的单调用仍走 Compatibility。 | `8d639f4b` 已迁入 Refine：无名称、模式标记、括号或后缀的 Int 字面量传给 `own Int` 形参；核对真实实参 SSA Value。 |
-| A2 · 单次 Shared 接收者的 Borrow 转发 | 固定的零实参、Int 结果调用仍走 Compatibility。 | `63973d9d` 已迁入 Refine，转发传入的原借用；不新建本地借用终止或所有者释放，不产生后端 Protocol 2 收据。 |
-| A2 · 同一 owner 两次 Shared 调用 | 固定的同方法、两次零实参调用仍走 Compatibility。 | `38828620` 已迁入 Refine，两次借用有独立身份，最后才释放一次 owner；没有后端 Protocol 2 收据，末次 Complete2 不追认首条借用。 |
-| A3 · owned nullable `when` | [SPEC-0455](../archive/specs/0455-refine-owned-nullable-when.md) 已交付；原 Node 12、Box 6、Rc 6 个函数实际走 Refine，有 SSA/LLVM 及两种 Unit 布局证据。 | 从迁移待办移出；后续 nullable place 需单独的 Borrow/Inout/字段/元素合同。 |
-| A4 · 原 inline `Int?` + `replace` | 原固定源码的普通入口走 Refine，LLVM 通过，native 输出 `ok`。`UnsupportedNode` 是强制旧路径的测试结果。 | 该固定源码从待办移出；不能据此推出所有可空值与 `replace` 组合均已支持。 |
-| 构造器内混合 return/break | 不据本地测试推断主干已接收该切片。 | 本地 `a65ff070` 的无触发条件版本仍走 Compatibility；`fbca0700` 使用既有独立触发条件实际走 Refine。两版的 native 都确认只在继续分支构造并释放一次；不扩大生产路由。 |
+| 项目 | 主干已交付的固定形态与边界 |
+|---|---|
+| A2 · Shared 接收者返回 Boolean | owned 非 Resource、一次无实参调用走 Refine；限定形态有 Protocol 2 收据。 |
+| A2 · 一个显式整数字面量 | owned 非 Resource、一个无名称、模式标记、括号或后缀的 Int 字面量传给 `own Int`；验收核对真实实参 SSA Value。 |
+| A2 · 单次 Shared 接收者的 Borrow 转发 | 零实参、Int 结果；转发原借用，不新建本地借用终止或所有者释放，也无后端 Protocol 2 收据。 |
+| A2 · 同一 owner 两次 Shared 调用 | 同方法、两次零实参调用；借用身份各自独立，最后只释放一次 owner，无后端 Protocol 2 收据。末次 Complete2 不追认首条借用。 |
+| A3 · owned nullable `when` | [SPEC-0455](../archive/specs/0455-refine-owned-nullable-when.md) 已交付；原 Node 12、Box 6、Rc 6 个函数实际走 Refine。后续 nullable place 需单独的 Borrow/Inout/字段/元素合同。 |
+| A4 · 原 inline `Int?` + `replace` | 原固定源码的普通入口走 Refine，LLVM 通过，native 输出 `ok`。`UnsupportedNode` 是强制旧路径的测试结果，不能据此推出所有可空值与 `replace` 组合均已支持。 |
+| 构造器内混合 return/break | 有既有独立触发条件的用例走 Refine；无该条件的用例仍是 Compatibility 对照。只在继续分支构造并释放，不扩大生产路由。 |
 
-四笔 A2 实现和 `11886bf3` 的观察开关对照已是同一 E3 代码线的祖先；在上述 main
-上均没有祖先或补丁等价命中，不必在本地再逐笔合并，也不能标为已上线。
+[#454 PR-event CI](https://github.com/Halckon/Koven/actions/runs/44981089506)
+为 `8207b212` / `03699c3a` 的组合提供证据；在
+[macOS](https://github.com/Halckon/Koven/actions/runs/44981089506/job/137081749471) 和
+[Linux](https://github.com/Halckon/Koven/actions/runs/44981089506/job/137081749515)
+的 Targeted 日志均核对到四个 A2 正例、近邻路由负控、构造器正控和 receiver 索引规模回归实际通过。
+这不等于合并后主干 push CI，也不等于所有形态都完成迁移。
+
 尚有**实际兼容路径**，包括三次 Shared 调用、不同被调方法、分组接收者、带额外参数或重复调用的 Borrow 转发、
 命名／分组／计算实参以及借用形参等固定近邻；Box 和 Resource 接收者有单独有界负控。
 这些是后续迁移和取舍的输入，不是任意合法形态的穷尽清单，也不是扩大准入的授权。
 
-### 合并候选验收与退役条件
+### 已合候选的验收项与后续退役条件
 
-- 先以最终候选对齐 D10/E2 与 E3。重点检查共用的借用结果测试和 Range/Refine 挂载；
-  不能把独立本地候选的通过归到组合后的新树，也不能把 E2 试验规划算作 E3 已交付能力。
-- 最终候选在 Mac/Linux 上以默认配置和 `loan-observation-test-support` 验四个原始正例和兼容负控。
+- 已合候选同时包含 D10 迁移及 E2 的普通 Unit ABI 注册；未引入 E2 DirectRange 试验，
+  不将 E2 试验规划算作 E3 已交付能力。
+- 四个原始正例和兼容负控的精确测试名如下。
   公共前缀为 `ssa::loan_region_ssa_tests::receipts::`，下列测试已包含自身的源身份、SSA、LLVM
   和相应 native 行为，不另加重复的 native 过滤器：
 
