@@ -668,8 +668,14 @@ impl BodyChecker<'_> {
             return Ok(None);
         };
 
-        let index_result =
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
+        let index_result = self.check_subscript_operand(
+            expression,
+            receiver,
+            receiver_result,
+            index,
+            Some(key_type),
+            return_type,
+        )?;
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)

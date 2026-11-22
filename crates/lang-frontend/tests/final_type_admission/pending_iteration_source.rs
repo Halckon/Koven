@@ -270,6 +270,9 @@ fn mutable_iteration_source_uses_reaching_writes() {
             "listOf inferred first element propagates exit"
                 | "listOf explicit element skips later write and continue"
                 | "runtime length is evaluated before initializer creation"
+                | "unary operand propagates abrupt exit"
+                | "index expression preserves receiver exit"
+                | "map index preserves receiver exit"
         );
         let mut sources = SourceMap::new();
         let text = format!(

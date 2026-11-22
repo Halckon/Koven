@@ -11,7 +11,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
 
 impl BodyChecker<'_> {
     pub(super) fn check_index(
@@ -32,6 +32,29 @@ impl BodyChecker<'_> {
         self.check_sequential_index(expression, receiver, index, return_type, checked, deferred)
     }
 
+    pub(super) fn check_subscript_operand(
+        &mut self,
+        expression: UnitExpressionId,
+        receiver: ExpressionId,
+        receiver_result: ExpressionCheck,
+        index: ExpressionId,
+        expected: Option<UnitTypeId>,
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let source = expression.source_unit();
+        let receiver_completes =
+            self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        let result = self.check_loop_paths(
+            receiver_result.falls_through,
+            receiver_completes,
+            |checker| checker.check_expression(source, index, expected, None, return_type),
+        )?;
+        let completes =
+            receiver_completes && self.has_pending_expression_exit(source, index, result)?;
+        self.note_pending_exit(PendingControlSite::Expression(expression), completes);
+        Ok(result)
+    }
+
     fn check_sequential_index(
         &mut self,
         expression: UnitExpressionId,
@@ -43,14 +66,28 @@ impl BodyChecker<'_> {
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
         let Some((container, element)) = self.container_parts(receiver_result.ty) else {
-            self.check_expression(source, index, None, None, return_type)?;
+            let index_result = self.check_subscript_operand(
+                expression,
+                receiver,
+                receiver_result,
+                index,
+                None,
+                return_type,
+            )?;
             return Ok(ExpressionCheck {
                 ty: self.deferred_type(DeferredReason::Index),
-                falls_through: receiver_result.falls_through,
+                falls_through: receiver_result.falls_through && index_result.falls_through,
             });
         };
         let int = self.builtin(BuiltinType::Int);
-        let index_result = self.check_expression(source, index, None, None, return_type)?;
+        let index_result = self.check_subscript_operand(
+            expression,
+            receiver,
+            receiver_result,
+            index,
+            None,
+            return_type,
+        )?;
         let falls_through = receiver_result.falls_through && index_result.falls_through;
         if !self.assignable(index_result.ty, int)
             && !self.is_error(index_result.ty)
