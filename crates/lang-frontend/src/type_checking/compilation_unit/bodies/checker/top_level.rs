@@ -7,7 +7,7 @@ use crate::{
     parser::{Item, VariableKind},
     source::Span,
     type_checking::{
-        DeferredReason, TypeCheckingError, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        BuiltinType, DeferredReason, TypeCheckingError, UnitExpressionId, UnitTypeId, UnitTypeKind,
         constant_value::accepts_constant_type,
     },
 };
@@ -63,13 +63,13 @@ impl BodyChecker<'_> {
         if self.constant_prechecked.contains(&symbol) {
             return Ok(());
         }
-        let ordinary_ok =
-            self.check_value_initializer_type(source, symbol, type_ref, initializer)?;
         let constant = self.names.source_units()[source.index()]
             .resolution()
             .symbols()[symbol.symbol().index()]
         .kind()
             == SymbolKind::Constant;
+        let ordinary_ok =
+            self.check_value_initializer_type(source, symbol, type_ref, initializer, constant)?;
         if ordinary_ok && constant {
             self.qualify_constant_initializer(
                 symbol,
@@ -86,6 +86,7 @@ impl BodyChecker<'_> {
         symbol: UnitSymbolId,
         type_ref: Option<TypeRefId>,
         initializer: crate::ast::ExpressionId,
+        constant: bool,
     ) -> Result<bool, CompilationUnitTypeError> {
         let expected = type_ref
             .map(|_| {
@@ -103,10 +104,34 @@ impl BodyChecker<'_> {
         self.current_return_span = None;
         let return_type = self.error_type();
         let before = self.diagnostics.len();
-        let result =
-            self.check_expression(source, initializer, expected, expected_span, return_type)?;
+        // Any and Any? are not constant types. Do not let an expected runtime
+        // Any representation hide their annotation diagnostic with a spurious
+        // initializer mismatch. Still check the initializer for independent errors.
+        let contextual = expected.filter(|ty| !constant || !self.is_universal_annotation(*ty));
+        let result = self.check_expression(
+            source,
+            initializer,
+            contextual,
+            expected_span.filter(|_| contextual.is_some()),
+            return_type,
+        )?;
         self.record_symbol_type(symbol, expected.unwrap_or(result.ty));
         Ok(self.diagnostics.len() == before)
+    }
+
+    fn is_universal_annotation(&self, ty: UnitTypeId) -> bool {
+        let types = self.signatures.types();
+        let inner = match types.get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        };
+        matches!(
+            types.get(inner),
+            Some(
+                UnitTypeKind::Builtin(BuiltinType::Any)
+                    | UnitTypeKind::Deferred(DeferredReason::AnyValueRepresentation)
+            )
+        )
     }
 
     pub(super) fn qualify_constant_initializer(

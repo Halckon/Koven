@@ -4,20 +4,20 @@ use lang_frontend::{
     diagnostic::Diagnostic,
     name_resolution::{
         SourceUnitId, SourceUnitInput, SourceUnitKey, index_compilation_unit,
-        resolve_compilation_unit_names, resolve_names,
+        resolve_compilation_unit_names,
     },
     parser::ParsedFile,
     source::SourceMap,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ExpressionCategory, TypedFile, UnitExpressionId,
-        UnitTypeKind, check_compilation_unit_types, check_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, ExpressionCategory, UnitExpressionId, UnitTypeKind,
+        check_compilation_unit_types, standard_environments,
     },
 };
 
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 
-// MemoryDocument is the default consumer; non-equivalent legacy witnesses remain below.
+// MemoryDocument is the default consumer; contract tests also exercise rooted inputs.
 fn checked(text: &str) -> (SourceMap, CompilationUnitTypes) {
     let (sources, _, _, typed) = analyzed(text);
     (sources, typed)
@@ -73,30 +73,32 @@ fn checked_entries(text: &str) -> [(SourceMap, CompilationUnitTypes); 2] {
     })
 }
 
-// Unit facts do not expose legacy owner matches/use_at/use-category, and the Unit
-// type entry requires validated names. Keep those original witnesses without weakening them.
-// Several tests also retain this entry: Unit adds L0167 for top-level runtime values,
-// differs on Any/Any? admission, and does not share legacy invalid-dependency suppression.
-// Their original sources and exact diagnostics are not rewritten to fit the Unit boundary.
-fn legacy_checked(text: &str) -> (SourceMap, TypedFile) {
-    let (sources, _, typed) = legacy_analyzed(text);
-    (sources, typed)
-}
-
-fn legacy_analyzed(text: &str) -> (SourceMap, ParsedFile, TypedFile) {
+fn assert_name_rejection(text: &str, code: &str, token: Option<&str>) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("constants.ko", text).expect("source");
-    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "constants");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (names, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &names).expect("names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    (sources, parsed, typed)
+    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "constant names");
+    assert!(parsed.diagnostics().is_empty());
+    let (names, _) = standard_environments();
+    for input in [
+        SourceUnitInput::memory_document(source, &parsed),
+        SourceUnitInput::new("root", "constants.ko", source, &parsed),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let actual =
+            resolve_compilation_unit_names(&sources, &inputs, &index, &names).expect("names");
+        assert_eq!(codes(actual.diagnostics()), [code], "{text}");
+        if let Some(token) = token {
+            assert_eq!(
+                sources.slice(actual.diagnostics()[0].primary_span()),
+                Ok(token)
+            );
+        }
+        assert!(
+            actual.validate().is_err(),
+            "a name failure must not qualify any Unit constants"
+        );
+    }
 }
 
 fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -118,21 +120,27 @@ fn constant_types_are_closed_without_restricting_ordinary_variables() {
         ("enum class Color { Red }\n", "Color", "Color.Red"),
         ("", "() -> Int", "{ 1 }"),
     ] {
-        let (_, variable) = legacy_checked(&format!("{prefix}val sample: {ty} = {value}"));
-        assert!(
-            variable.diagnostics().is_empty(),
-            "{ty}: {:?}",
-            variable.diagnostics()
-        );
-        let (sources, constant) =
-            legacy_checked(&format!("{prefix}const val sample: {ty} = {value}"));
-        assert_eq!(codes(constant.diagnostics()), ["L0155"], "{ty}");
-        assert_eq!(
-            sources
-                .slice(constant.diagnostics()[0].primary_span())
-                .unwrap(),
-            ty
-        );
+        // Ordinary variables remain legal in a local scope, independent of the
+        // separate Unit restriction on top-level runtime values.
+        for (_, value) in checked_entries(&format!(
+            "{prefix}fun use(): Unit {{ val sample: {ty} = {value} }}"
+        )) {
+            assert!(
+                value.diagnostics().is_empty(),
+                "{ty}: {:?}",
+                value.diagnostics()
+            );
+        }
+        for (sources, constant) in
+            checked_entries(&format!("{prefix}const val sample: {ty} = {value}"))
+        {
+            assert_eq!(codes(constant.diagnostics()), ["L0155"], "{ty}");
+            assert_eq!(
+                sources.slice(constant.diagnostics()[0].primary_span()),
+                Ok(ty)
+            );
+            assert!(constant.constants().is_none());
+        }
     }
 }
 
@@ -180,12 +188,36 @@ fn invalid_inferred_constant_type_points_to_initializer_without_type_error_casca
 
 #[test]
 fn constant_type_gate_applies_inside_object_and_companion_namespaces() {
-    for source in [
-        "object Config { const val sample: Any = 1 }",
-        "class Config { companion { const val sample: Any? = 1 } }",
+    for (source, code, token) in [
+        (
+            "object Config { const val sample: Any = 1 }",
+            "L0155",
+            "Any",
+        ),
+        (
+            "class Config { companion { const val sample: Any? = 1 } }",
+            "L0155",
+            "Any?",
+        ),
+        (
+            "object Config { const val sample: Double = 1.5 }",
+            "L0155",
+            "Double",
+        ),
+        (
+            "class Config { companion { const val sample: Int? = 1 } }",
+            "L0155",
+            "Int?",
+        ),
     ] {
-        let (_, typed) = legacy_checked(source);
-        assert_eq!(codes(typed.diagnostics()), ["L0155"], "{source}");
+        for (sources, typed) in checked_entries(source) {
+            assert_eq!(codes(typed.diagnostics()), [code], "{source}");
+            assert_eq!(
+                sources.slice(typed.diagnostics()[0].primary_span()),
+                Ok(token)
+            );
+            assert!(typed.constants().is_none());
+        }
     }
 }
 
@@ -278,7 +310,7 @@ fn associated_constant_visibility_is_precise_in_both_unit_entries() {
 }
 
 #[test]
-fn missing_associated_constants_are_precise_in_legacy_type_recovery() {
+fn missing_associated_constants_are_precise_at_unit_name_admission() {
     for (declaration, member) in [
         ("class Config {}", "MISSING"),
         (
@@ -286,12 +318,10 @@ fn missing_associated_constants_are_precise_in_legacy_type_recovery() {
             "LIMIT",
         ),
     ] {
-        let (sources, typed) =
-            legacy_checked(&format!("{declaration}\nval selected = Config.{member}"));
-        assert_eq!(codes(typed.diagnostics()), ["L0080"], "{member}");
-        assert_eq!(
-            sources.slice(typed.diagnostics()[0].primary_span()),
-            Ok(member)
+        assert_name_rejection(
+            &format!("{declaration}\nfun use(): Unit {{ val selected = Config.{member} }}"),
+            "L0080",
+            Some(member),
         );
     }
 }
@@ -406,28 +436,49 @@ fn constant_dependency_cycles_include_short_circuit_edges() {
 #[test]
 fn constant_expression_type_errors_and_invalid_dependencies_do_not_cascade() {
     for (source, expected) in [
-        ("const val sample: Int = true", vec!["L0084"]),
+        ("const val sample: Int = true", &[("L0084", "true")][..]),
         (
             "fun compute(): Int = 1\nconst val first = bad == 1.0\nconst val bad = compute()",
-            vec!["L0156"],
+            &[("L0156", "bad == 1.0"), ("L0156", "compute()")],
         ),
         (
             "fun compute(): Int = 1\nconst val first: Int = second + compute()\nconst val second: Int = first",
-            vec!["L0156"],
+            &[("L0156", "compute()")],
         ),
         (
             "const val first: Int = first\nconst val second: Int = second",
-            vec!["L0157", "L0157"],
+            &[("L0157", "first"), ("L0157", "second")],
         ),
     ] {
-        let (_, typed) = legacy_checked(source);
-        assert_eq!(codes(typed.diagnostics()), expected, "{source}");
+        for (sources, typed) in checked_entries(source) {
+            let actual = typed
+                .diagnostics()
+                .iter()
+                .map(|d| {
+                    (
+                        d.code().to_string(),
+                        sources.slice(d.primary_span()).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                actual
+                    .iter()
+                    .map(|(code, token)| (code.as_str(), *token))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{source}"
+            );
+            assert!(typed.constants().is_none());
+        }
     }
     // Eligibility checks both operands but must not eagerly evaluate a short-circuited division.
-    let (_, typed) = legacy_checked(
+    for (_, typed) in checked_entries(
         "const val first: Boolean = false && (1 / 0 == 0)\nconst val second: Int = 1 + 2 * 3",
-    );
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    ) {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate_constants().is_ok());
+    }
 }
 
 #[test]
@@ -464,27 +515,13 @@ fn constant_qualification_rejects_companion_this_before_type_cascades() {
         "const val sample = this.member()",
         "const val sample = member()",
     ] {
-        let mut sources = SourceMap::new();
-        let source = sources
-            .add_source(
-                "context.ko",
-                format!(
-                    "class Config<T>(val field: Int) {{ fun member(): Int = field\ncompanion {{ {declaration} }} }}"
-                ),
-            )
-            .unwrap();
-        let parsed = parser_test_assertions::parse_file_twice(&sources, source, "constant context");
-        assert!(parsed.diagnostics().is_empty());
-        let (names, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &names).unwrap();
-        assert_eq!(codes(names.diagnostics()), ["L0153"], "{declaration}");
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(
-            typed.diagnostics().is_empty(),
-            "{declaration}: {:?}",
-            typed.diagnostics()
+        assert_name_rejection(
+            &format!(
+                "class Config<T>(val field: Int) {{ fun member(): Int = field\ncompanion {{ {declaration} }} }}"
+            ),
+            "L0153",
+            None,
         );
-        assert!(typed.constants().is_none());
     }
 }
 
@@ -713,16 +750,11 @@ fn invalid_constant_analysis_does_not_publish_partial_facts() {
         let (_, typed) = checked(source);
         assert!(typed.constants().is_none(), "{source}");
     }
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("unknown.ko", "const val good = 1\nval runtime = unknown")
-        .unwrap();
-    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "upstream error");
-    let (names, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &names).unwrap();
-    assert!(!names.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.constants().is_none());
+    assert_name_rejection(
+        "const val good = 1\nval runtime = unknown",
+        "L0080",
+        Some("unknown"),
+    );
 }
 
 #[test]
