@@ -17,7 +17,7 @@ use super::{
 };
 
 impl DropPlanner<'_, '_> {
-    pub(super) fn named_elvis(
+    pub(super) fn plan_elvis(
         &mut self,
         id: ExpressionId,
         left: ExpressionId,
@@ -37,7 +37,11 @@ impl DropPlanner<'_, '_> {
             self.defer_resource(id);
         }
         let moves = matches!(selection, ElvisSelection::Move { .. });
-        let left_use = if moves {
+        let backing_owner = match selection {
+            ElvisSelection::CopyFromTemporary { owner } => Some(owner),
+            _ => None,
+        };
+        let left_use = if moves || backing_owner.is_some() {
             DropExpressionUse::Place
         } else {
             DropExpressionUse::Read
@@ -45,11 +49,25 @@ impl DropPlanner<'_, '_> {
         if !self.expression(left, left_use, state)? {
             return Ok(false);
         }
+        if let Some(owner) = backing_owner {
+            let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+            self.register_pending_temporary(id, owner, origin, false, state)?;
+        }
         let mut continuing = Vec::new();
         if selection.may_skip_rhs() {
             let mut non_null = state.clone();
             if let ElvisSelection::Move { expression, symbol } = selection {
                 self.take_named(expression, symbol, &mut non_null);
+            }
+            if backing_owner.is_some() {
+                self.finish_pending_temporaries(
+                    id,
+                    PlannerDropPoint::BranchExit {
+                        control: id,
+                        branch: 0,
+                    },
+                    &mut non_null,
+                );
             }
             self.drop_branch_exit(id, 0, &mut non_null);
             continuing.push(non_null);
@@ -60,6 +78,16 @@ impl DropPlanner<'_, '_> {
             DropExpressionUse::Read
         };
         if self.expression(right, right_use, state)? {
+            if backing_owner.is_some() {
+                self.finish_pending_temporaries(
+                    id,
+                    PlannerDropPoint::BranchExit {
+                        control: id,
+                        branch: 1,
+                    },
+                    state,
+                );
+            }
             self.drop_branch_exit(id, 1, state);
             continuing.push(std::mem::take(state));
         }

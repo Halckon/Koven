@@ -281,7 +281,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 right,
                 ..
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
-                self.named_elvis(id, left, right, selection, state)
+                self.plan_elvis(id, left, right, selection, state)
             }
             Expression::Binary {
                 left,

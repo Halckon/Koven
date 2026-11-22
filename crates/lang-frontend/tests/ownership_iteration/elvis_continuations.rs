@@ -311,52 +311,61 @@ fn elvis_temporary_source_is_transferred_or_cleaned_on_return() {
 
 #[test]
 fn elvis_copyable_element_keeps_its_temporary_container_cleanup() {
-    use lang_frontend::ownership_checking::{DropPoint, DropTarget};
+    use lang_frontend::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget},
+        type_checking::UnitExpressionId,
+    };
     for (ty, left) in [
         ("List<Int?>", "pass(xs)[0]"),
         ("List<List<Int?>>", "(pass(xs)[0])[0]"),
     ] {
-        let (sources, parsed, owned) = checked(&format!(
-            "fun pass(own xs: {ty}): {ty} = xs\nfun run(own xs: {ty}) {{
-            val selected = {left} ?: return
-        }}",
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let source = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| {
-                (sources.slice(node.span()).unwrap() == "pass(xs)").then_some(id)
-            })
-            .unwrap();
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.target() == DropTarget::Temporary(source))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            drops.len(),
-            2,
-            "both paths must clean the container, not the Copyable element: {drops:?}"
-        );
-        assert!(
-            drops
-                .iter()
-                .any(|fact| matches!(fact.point(), DropPoint::ControlTransfer(_)))
-        );
-        assert!(
-            drops
-                .iter()
-                .any(|fact| matches!(fact.point(), DropPoint::BranchExit { branch: 0, .. }))
-        );
-        assert!(
-            owned
-                .drops()
-                .iter()
-                .filter(|fact| matches!(fact.target(), DropTarget::Temporary(_)))
-                .all(|fact| fact.target() == DropTarget::Temporary(source)),
-            "an indexed element is not a second owner"
-        );
+        for fallback in ["return", "42"] {
+            let text = format!(
+                "fun pass(own xs: {ty}): {ty} = xs\nfun run(own xs: {ty}) {{
+                    val selected = {left} ?: {fallback}
+                }}"
+            );
+            with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                assert!(owned.clone().validate().is_ok(), "{:?}", owned.deferred());
+                let expression = |syntax: &str| {
+                    parsed
+                        .ast()
+                        .expressions()
+                        .iter()
+                        .find_map(|(id, node)| {
+                            (sources.slice(node.span()) == Ok(syntax))
+                                .then_some(UnitExpressionId::new(unit, id))
+                        })
+                        .unwrap()
+                };
+                let source = expression("pass(xs)");
+                let control = expression(&format!("{left} ?: {fallback}"));
+                let drops = owned
+                    .drops()
+                    .iter()
+                    .filter(|fact| matches!(fact.target(), UnitDropTarget::Temporary(_)))
+                    .collect::<Vec<_>>();
+                assert_eq!(drops.len(), 2, "one backing owner on both edges: {drops:?}");
+                assert!(
+                    drops
+                        .iter()
+                        .all(|fact| fact.target() == UnitDropTarget::Temporary(source)
+                            && sources.slice(fact.value_origin()) == Ok("pass(xs)"))
+                );
+                assert!(
+                    drops.iter().any(
+                        |fact| fact.point() == UnitDropPoint::BranchExit { control, branch: 0 }
+                    )
+                );
+                let null_point = if fallback == "return" {
+                    UnitDropPoint::ControlTransfer(expression("return"))
+                } else {
+                    UnitDropPoint::BranchExit { control, branch: 1 }
+                };
+                assert!(drops.iter().any(|fact| fact.point() == null_point));
+                assert_eq!(owned.call_may_dispatch(source), Some(true));
+            });
+        }
     }
 }

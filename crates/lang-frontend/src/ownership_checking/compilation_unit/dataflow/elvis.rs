@@ -12,6 +12,9 @@ pub(super) enum ElvisSelection {
     OnlyNull,
     OnlyNullClosure,
     Copy,
+    CopyFromTemporary {
+        owner: ExpressionId,
+    },
     BorrowedProjection,
     Move {
         expression: ExpressionId,
@@ -79,8 +82,7 @@ impl Checker<'_> {
         ))
     }
 
-    /// For now only nullable name roots and Copyable null literals have no
-    /// projected or temporary backing owner to route between the two edges.
+    /// Classify only operands whose selection and owner cleanup are known.
     pub(super) fn elvis_selection(
         &self,
         expression: ExpressionId,
@@ -135,6 +137,20 @@ impl Checker<'_> {
                                 ElvisSelection::BorrowedProjection
                             },
                         ));
+                    }
+                    return Ok(None);
+                }
+                Expression::Index { .. } if result_copy == Copyability::Copyable => {
+                    let copyable_nullable_element = self
+                        .typed
+                        .expression_type(self.unit_expression(left))
+                        .and_then(|ty| self.typed.types().get(ty))
+                        .is_some_and(|ty| matches!(ty, UnitTypeKind::Nullable(inner)
+                            if self.typed.copyability(*inner) == Copyability::Copyable));
+                    if copyable_nullable_element && let Some(owner) = self.temporary_element_owner(left)? {
+                        return Ok(Some(ElvisSelection::CopyFromTemporary {
+                            owner: owner.expression(),
+                        }));
                     }
                     return Ok(None);
                 }
