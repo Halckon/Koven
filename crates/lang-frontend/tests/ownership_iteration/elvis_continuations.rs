@@ -2,40 +2,61 @@ use super::*;
 
 #[test]
 fn elvis_closure_result_keeps_capture_until_the_selected_call() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
-            val none: Nothing? = null
-            val f: () -> Unit = none ?: ({ read(xs) })
-            val used = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let source = owned
-        .captures()
-        .iter()
-        .find_map(|capture| match capture.source() {
-            ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-            _ => None,
-        })
-        .unwrap();
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-        .unwrap();
-    let drops = owned
-        .drops()
-        .iter()
-        .filter(|fact| fact.target() == DropTarget::Named(source))
-        .collect::<Vec<_>>();
-    assert_eq!(drops.len(), 1, "{drops:?}");
-    assert_eq!(
-        drops[0].point(),
-        DropPoint::CallReturn(call),
-        "the Elvis result owns the capture loan"
-    );
+    use lang_frontend::{
+        ownership_checking::{UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget},
+        type_checking::UnitExpressionId,
+    };
+    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+        val none: Nothing? = null
+        val f: () -> Unit = none ?: ({ read(xs) })
+        val used = f()
+    }";
+    with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [capture] = owned.captures() else {
+            panic!("one selected closure");
+        };
+        let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+            panic!("actual source");
+        };
+        let call = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                (sources.slice(node.span()) == Ok("f()")).then_some(UnitExpressionId::new(unit, id))
+            })
+            .unwrap();
+        assert_eq!(owned.call_may_dispatch(call), Some(true));
+        let cleanup = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.target() == UnitDropTarget::Named(source))
+            .collect::<Vec<_>>();
+        let [drop] = cleanup.as_slice() else {
+            panic!("one source release: {cleanup:?}");
+        };
+        assert_eq!(drop.point(), UnitDropPoint::CallReturn(call));
+        let f_origin = text.find("val f").unwrap() + "val ".len();
+        let releases = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.point() == drop.point())
+            .collect::<Vec<_>>();
+        let environment = releases
+            .iter()
+            .position(|fact| {
+                fact.value_origin().start() == f_origin
+                    && sources.slice(fact.value_origin()) == Ok("f")
+            })
+            .expect("environment is released at the same call");
+        let source = releases.iter().position(|fact| fact == drop).unwrap();
+        assert!(
+            environment < source,
+            "release the capture before its source"
+        );
+        assert!(owned.clone().validate().is_ok());
+    });
 }
 
 #[test]

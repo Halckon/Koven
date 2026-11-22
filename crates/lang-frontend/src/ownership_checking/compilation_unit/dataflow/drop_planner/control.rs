@@ -26,6 +26,12 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         use super::super::elvis::ElvisSelection;
+        if matches!(selection, ElvisSelection::OnlyNullClosure) {
+            // No alternate owner exists; do not insert an artificial branch
+            // cleanup before the fallback environment reaches its binding.
+            return Ok(self.expression(left, DropExpressionUse::Read, state)?
+                && self.expression(right, DropExpressionUse::Consume, state)?);
+        }
         if matches!(selection, ElvisSelection::BorrowedProjection) {
             // Recovery must never publish an owned projected Elvis transfer.
             self.defer_resource(id);

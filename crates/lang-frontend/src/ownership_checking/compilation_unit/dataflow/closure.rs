@@ -455,13 +455,15 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
     pub(super) fn closure_origins(
         &self,
         expression: ExpressionId,
         state: &State,
     ) -> Result<BTreeSet<UnitExpressionId>, OwnershipCheckingError> {
         let node = self.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self.known_null_closure_rhs(expression, node.payload())? {
+            return self.closure_origins(rhs, state);
+        }
         Ok(match node.payload() {
             Expression::Lambda { .. } => BTreeSet::from([self.unit_expression(expression)]),
             Expression::Group { expression } => self.closure_origins(*expression, state)?,
@@ -476,7 +478,6 @@ impl Checker<'_> {
                 .unwrap_or_default(),
         })
     }
-
     pub(super) fn closure_result_origins(
         &self,
         expression: ExpressionId,
@@ -504,7 +505,6 @@ impl Checker<'_> {
             _ => self.closure_origins(expression, state),
         }
     }
-
     fn closure_body_origins(
         &self,
         body: StatementId,

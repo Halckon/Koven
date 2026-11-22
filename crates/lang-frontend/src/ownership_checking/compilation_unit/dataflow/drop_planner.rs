@@ -444,6 +444,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         state: &ValueState,
     ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self
+            .checker
+            .known_null_closure_rhs(expression, node.payload())?
+        {
+            return self.closure_origin(rhs, state);
+        }
         match node.payload() {
             Expression::Lambda { .. } => Ok(Some(expression)),
             Expression::Group { expression } => self.closure_origin(*expression, state),
