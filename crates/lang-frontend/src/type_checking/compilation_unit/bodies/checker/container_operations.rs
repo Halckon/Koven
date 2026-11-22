@@ -4,7 +4,7 @@ use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
     name_resolution::SourceUnitId,
-    parser::{AssignmentOperator, CallArgument, Expression},
+    parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
         BuiltinType, CompilationUnitTypeError, ExpressionCategory, IntrinsicTypeConstructor,
@@ -17,80 +17,9 @@ use crate::{
     },
 };
 
-use super::{
-    BodyChecker, ExpressionCheck, assignment::AssignmentExpression,
-    call_operand_flow::CallOperandFlow,
-};
+use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
 impl BodyChecker<'_> {
-    pub(super) fn check_container_assignment(
-        &mut self,
-        source: SourceUnitId,
-        assignment: &AssignmentExpression,
-        return_type: UnitTypeId,
-    ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
-        let &AssignmentExpression {
-            target,
-            operator,
-            operator_span,
-            ..
-        } = assignment;
-        let target_result = self.check_expression(source, target, None, None, return_type)?;
-        if let Some((container, element)) = self.sequential_element_contract(source, target) {
-            let mut valid = container.elements_are_mutable();
-            if !valid {
-                self.emit(
-                    codes::IMMUTABLE_CONTAINER_PLACE,
-                    "List element place is read-only",
-                    operator_span,
-                )?;
-            }
-            let value_result = self.check_container_assignment_value(
-                source,
-                assignment,
-                target_result,
-                Some(element),
-                return_type,
-            )?;
-            valid &= !self.is_error(value_result.ty) && !self.is_deferred(value_result.ty);
-            if operator != AssignmentOperator::Assign && !self.is_numeric(element) {
-                self.emit(
-                    codes::INVALID_OPERAND_TYPES,
-                    "compound element assignment requires a numeric element type",
-                    operator_span,
-                )?;
-                valid = false;
-            }
-            return Ok(Some(ExpressionCheck {
-                ty: if valid {
-                    self.builtin(BuiltinType::Unit)
-                } else {
-                    self.error_type()
-                },
-                falls_through: value_result.falls_through,
-            }));
-        }
-        if self.is_read_only_container_size(source, target)? {
-            let value_result = self.check_container_assignment_value(
-                source,
-                assignment,
-                target_result,
-                None,
-                return_type,
-            )?;
-            self.emit(
-                codes::IMMUTABLE_CONTAINER_PLACE,
-                "sequential container size is read-only",
-                operator_span,
-            )?;
-            return Ok(Some(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: value_result.falls_through,
-            }));
-        }
-        Ok(None)
-    }
-
     pub(super) fn container_member_type(
         &mut self,
         expression: UnitExpressionId,

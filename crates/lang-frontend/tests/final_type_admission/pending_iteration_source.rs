@@ -267,13 +267,7 @@ fn mutable_iteration_source_uses_reaching_writes() {
     for &(case, body, expected) in cases {
         // Preserve the strict legacy observer only while these Unit recovery
         // gaps are being closed. All other rows use both Unit layouts now.
-        let needs_legacy_comparison = matches!(
-            case,
-            "continue backedge"
-                | "fallthrough backedge"
-                | "nested loop break"
-                | "transitive backedge retains independent provider"
-        );
+        let needs_legacy_comparison = case == "transitive backedge retains independent provider";
         let mut sources = SourceMap::new();
         let text = format!(
             "fun identity(own input: List<Int>): List<Int> = input
