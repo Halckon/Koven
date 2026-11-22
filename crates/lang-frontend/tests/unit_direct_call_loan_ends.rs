@@ -70,7 +70,7 @@ fn observe(text: &str) -> Observed {
     }
 }
 
-// 只有尚未由固定完整 oracle 承接的测试族继续运行 Single 对照。
+// 只为尚未由当前端点证据替代的完整 loan-end 对照保留 Single。
 // 与 Unit 共用同一份 SourceMap / ParsedFile，不重新解析或改写原源码。
 fn observe_with_legacy(text: &str) -> (Observed, OwnershipCheckedFile) {
     let observed = observe(text);
@@ -519,15 +519,14 @@ fn source_continuations_are_outside_the_direct_call_slice() {
 
 #[test]
 fn ownership_error_clears_previously_observed_call_ends() {
-    let (observed, legacy) = observe_with_legacy(
+    let observed = observe(
         "fun read(text: String): Unit {}\nfun consume(own text: String): Unit {}\nfun run(): Unit { val text = \"held\"; read(text); consume(text); read(text) }",
     );
-    assert!(!legacy.diagnostics().is_empty());
-    assert!(legacy.loan_ends().is_empty());
     for unit in &observed.units {
         assert!(!unit.diagnostics().is_empty());
         assert!(unit.direct_call_loan_ends().is_empty());
         assert!(unit.drops().is_empty());
+        assert!(unit.clone().validate().is_err());
     }
 }
 
@@ -545,25 +544,20 @@ fn nonreturning_suffix_and_unreachable_calls_publish_no_cleanup() {
 }
 
 #[test]
-fn adjacent_projection_exclusions_preserve_the_temporary_field_legacy_witness() {
+fn adjacent_projection_exclusions_preserve_the_temporary_field_cleanup() {
     let cases = [
-        ("own holder: Holder", "", "(holder.text)", None),
-        (
-            "",
-            "",
-            "Holder(\"field\").text",
-            Some(OwnershipDeferredReason::MemberReceiver),
-        ),
-        ("own values: List<String>", "", "values[0]", None),
-        ("", "", "listOf(\"element\")[0]", None),
+        ("own holder: Holder", "", "(holder.text)", false),
+        ("", "", "Holder(\"field\").text", true),
+        ("own values: List<String>", "", "values[0]", false),
+        ("", "", "listOf(\"element\")[0]", false),
         (
             "own source: String",
             "borrow val alias = source;",
             "((alias))",
-            None,
+            false,
         ),
     ];
-    for (parameter, prefix, operand, legacy_deferred) in cases {
+    for (parameter, prefix, operand, temporary_field) in cases {
         for suffix in ["0", "if (flag) { return } else { 0 }"] {
             let parameters = if parameter.is_empty() {
                 "flag: Boolean".to_owned()
@@ -573,49 +567,9 @@ fn adjacent_projection_exclusions_preserve_the_temporary_field_legacy_witness() 
             let text = format!(
                 "class Holder(val text: String)\nfun read(text: String, own n: Int): Unit {{}}\nfun run({parameters}): Unit {{ {prefix} read({operand}, {suffix}) }}"
             );
-            let (observed, legacy) = if legacy_deferred.is_some() {
-                let (observed, legacy) = observe_with_legacy(&text);
-                (observed, Some(legacy))
-            } else {
-                (observe(&text), None)
-            };
-            if let Some(reason) = legacy_deferred {
-                let legacy = legacy.expect("this source retains its independent legacy witness");
-                // 旧 checker 对 temporary field 没有稳定 place，明确保留其准入差异。
-                // 不把 legacy deferred 当作成功，也不借此放宽 Unit 的完整准入。
-                assert!(
-                    legacy.diagnostics().is_empty(),
-                    "{:?}",
-                    legacy.diagnostics()
-                );
-                let members = observed
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .iter()
-                    .filter_map(|(id, node)| {
-                        (matches!(node.payload(), Expression::Member { .. })
-                            && observed.sources.slice(node.span()) == Ok(operand))
-                        .then_some(id)
-                    })
-                    .collect::<Vec<_>>();
-                let [member] = members.as_slice() else {
-                    panic!("one actual temporary field operand")
-                };
-                assert_eq!(
-                    legacy
-                        .deferred()
-                        .iter()
-                        .map(|fact| (fact.expression(), fact.reason()))
-                        .collect::<Vec<_>>(),
-                    [(*member, reason)],
-                    "operand {operand}, suffix {suffix}"
-                );
-            } else {
-                assert!(legacy.is_none());
-            }
+            let observed = observe(&text);
             assert_units_admitted(&observed);
-            if legacy_deferred.is_some() {
+            if temporary_field {
                 use temporary_field_pending::{Cleanup, assert_field_cleanup};
                 let call = format!("read({operand}, {suffix})");
                 let mut drops = Vec::new();
@@ -656,7 +610,7 @@ fn adjacent_projection_exclusions_preserve_the_temporary_field_legacy_witness() 
                     );
                 }
                 assert!(
-                    legacy_deferred.is_some() || unit.direct_call_loan_ends().is_empty(),
+                    temporary_field || unit.direct_call_loan_ends().is_empty(),
                     "excluded operand {operand}, suffix {suffix}"
                 );
             }
@@ -733,15 +687,14 @@ fn receiver_inout_and_provider_producers_remain_outside_the_slice() {
 
 #[test]
 fn later_real_deferred_work_blocks_the_event_capability() {
-    let (observed, legacy) = observe_with_legacy(
+    let observed = observe(
         "fun read(text: String): Unit {}\nfun run(): Unit { read(\"before\"); var callback: () -> Int = { 1 }; val old = replace(&callback, { 2 }) }",
     );
-    assert!(legacy.diagnostics().is_empty());
-    assert!(!legacy.deferred().is_empty());
     for unit in &observed.units {
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
         assert!(!unit.deferred().is_empty());
         assert!(unit.direct_call_loan_ends().is_empty());
+        assert!(unit.clone().validate().is_err());
     }
 }
 
