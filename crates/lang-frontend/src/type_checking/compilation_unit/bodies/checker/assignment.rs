@@ -80,7 +80,7 @@ impl BodyChecker<'_> {
             )?;
             self.emit(
                 codes::IMMUTABLE_CONTAINER_PLACE,
-                "sequential container size is read-only",
+                "container size is read-only",
                 operator_span,
             )?;
             return Ok(Some(ExpressionCheck {

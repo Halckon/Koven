@@ -175,7 +175,9 @@ impl BodyChecker<'_> {
             || matches!(
                 self.signatures.types().get(receiver_type),
                 Some(UnitTypeKind::Intrinsic {
-                    constructor: IntrinsicTypeConstructor::View,
+                    constructor: IntrinsicTypeConstructor::View
+                        | IntrinsicTypeConstructor::Map
+                        | IntrinsicTypeConstructor::MutableMap,
                     ..
                 })
             ))
