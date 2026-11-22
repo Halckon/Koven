@@ -544,3 +544,92 @@ pub(in crate::ssa) mod conditional_actions {
         }
     }
 }
+
+#[test]
+fn root_replacement_capture_provenance() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::model::{ClosureCaptureOperand, EntityId, Operation},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let text = include_str!(
+        "../../../lang-frontend/tests/ownership_primitives/fixtures/replace-capture.ko"
+    );
+    let unit = UnitSource::analyze("replace-capture.ko", text).expect("original Unit source");
+    unit.assert_frontend_clean();
+    assert_eq!(
+        unit.sources().source_text(unit.parsed().source_id()),
+        Ok(text)
+    );
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let [replace] = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::RootReplace { .. }))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one root replacement");
+    let Operation::RootReplace {
+        owner, replacement, ..
+    } = replace.operation
+    else {
+        unreachable!()
+    };
+    for (value, expected) in [(owner, b"old"), (replacement, b"new")] {
+        assert!(
+            function.instructions.iter().any(|i| {
+                i.results == [EntityId::Value(value)]
+                    && matches!(&i.operation,
+                Operation::StringLiteral { bytes, .. } if bytes.as_slice() == expected)
+            }),
+            "literal must feed its exact root-replace operand: {}",
+            render_program(&program)
+        );
+    }
+    let [EntityId::Value(current), EntityId::Value(detached)] = replace.results.as_slice() else {
+        panic!("actual current root and returned old value");
+    };
+    assert_ne!(current, detached);
+    let [formation] = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one closure formation");
+    let Operation::ClosureConstruct { captures, .. } = &formation.operation else {
+        unreachable!()
+    };
+    assert_eq!(
+        captures,
+        &[
+            ClosureCaptureOperand::Owned(*current),
+            ClosureCaptureOperand::Owned(*detached)
+        ]
+    );
+    let [EntityId::Value(callback)] = formation.results.as_slice() else {
+        panic!("formed closure")
+    };
+    assert!(function.instructions.iter().any(|i| matches!(
+        i.operation, Operation::CallableInvoke { callable, .. } if callable == *callback
+    )));
+    assert_eq!(
+        function
+            .instructions
+            .iter()
+            .filter(|i| matches!(
+                i.operation, Operation::Drop { owner } if owner == *callback
+            ))
+            .count(),
+        1
+    );
+    render_verified_program(&program).unwrap();
+}

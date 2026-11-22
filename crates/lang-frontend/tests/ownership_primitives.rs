@@ -1,45 +1,25 @@
 //! Owned mutable root exchange/swap facts and executable commit boundaries.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        CompilationUnitOwnership, LoanKind, OwnershipCheckedFile, OwnershipPrimitiveValueTransfer,
-        UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
-        check_ownership,
+        CompilationUnitOwnership, LoanKind, OwnershipPrimitiveValueTransfer, UnitDropPoint,
+        UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
     },
     parser::parse_file,
     source::SourceMap,
     type_checking::{
-        FinalTypeAdmissionError, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, standard_environments,
+        FinalTypeAdmissionError, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
 fn checked(text: &str) -> CompilationUnitOwnership {
-    observe(text, false).1
-}
-
-// Only the loan-end, conditional cleanup and owner-lineage witnesses need Single.
-fn checked_legacy(text: &str) -> (OwnershipCheckedFile, CompilationUnitOwnership) {
-    let (single, unit) = observe(text, true);
-    (single.expect("requested legacy witness"), unit)
-}
-
-fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, CompilationUnitOwnership) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("primitive.ko", text).unwrap();
     let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
     assert!(file.diagnostics().is_empty(), "{:?}", file.diagnostics());
     let (environment, types) = standard_environments();
-    let single = legacy.then(|| {
-        let names = resolve_names(&sources, &file, &environment).unwrap();
-        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-        let typed = check_types(&sources, &file, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        check_ownership(&sources, &file, &names, &typed).unwrap()
-    });
     // Rooted and MemoryDocument retain the exact source and AST identity.
     let mut observations = Vec::new();
     for input in [
@@ -139,8 +119,7 @@ fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, Compilati
         unit.clone().validate().is_ok(),
         memory.clone().validate().is_ok()
     );
-    let unit = unit.clone();
-    (single, unit)
+    unit.clone()
 }
 
 #[test]
@@ -442,36 +421,33 @@ fn root_concrete_generic_nominal_is_not_confused_with_its_field_template() {
 #[test]
 fn root_commit_transports_plain_owner_identity_before_later_capture() {
     use lang_frontend::ownership_checking::{
-        CleanupCaptureValue, CleanupOwnerValue, ClosureCaptureSource, IterationCleanupAction,
+        ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
     };
-    let (single, unit) = checked_legacy(
-        "fun run(): Unit {\nvar a = \"old\"\nval old = replace(&a, \"new\")\nval callback = move { a + old }\ncallback()\n}",
-    );
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
-    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-    // Legacy-only lineage: Unit exposes no cleanup_steps/cleanup_conditions owner graph.
-    let plan = &single.ownership_primitives()[0];
+
+    let unit = checked(include_str!(
+        "ownership_primitives/fixtures/replace-capture.ko"
+    ));
+    assert!(unit.diagnostics().is_empty());
+    assert!(unit.deferred().is_empty());
+    let [plan] = unit.ownership_primitives() else {
+        panic!("one committed replacement")
+    };
+    let [current, detached] = unit.captures() else {
+        panic!("two moved bindings")
+    };
     let root = plan.places()[0].root();
-    let input = single
-        .cleanup_steps()
-        .iter()
-        .find_map(|(_, action)| match action {
-            IterationCleanupAction::SaveClosureCapture { input, .. }
-                if input.source() == ClosureCaptureSource::Symbol(root) =>
-            {
-                Some(*input)
-            }
-            _ => None,
-        })
-        .expect("the later closure captures the current root owner");
-    let CleanupCaptureValue::Owner(owner) = input.value() else {
-        panic!("owned source identity");
-    };
-    assert!(
-        matches!(single.cleanup_conditions().owner_value(owner), Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == plan.descriptor().operands()[1])
+    assert_eq!(current.source(), UnitClosureCaptureSource::Symbol(root));
+    assert_ne!(current.source(), detached.source());
+    assert_eq!(current.lambda(), detached.lambda());
+    assert_eq!(
+        current.lambda().source_unit(),
+        plan.descriptor().expression().source_unit()
     );
+    for capture in [current, detached] {
+        assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+    }
+    assert!(unit.validate().is_ok());
+    // The same fixture's Codegen test follows both actual RootReplace outputs
+    // into the two environment slots, rather than reconstructing owner lineage.
 }
