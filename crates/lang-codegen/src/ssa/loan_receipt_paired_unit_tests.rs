@@ -23,6 +23,15 @@ fun launch(): Unit { run(Node()) }";
     check_receiver_sequence::<3>(BODY);
 }
 
+#[test]
+fn grouped_shared_receivers_preserve_the_exact_source_qualified_owner() {
+    const BODY: &str = "
+class Node { fun touch(): Int = 1; fun other(): Int = 2 }
+fun run(own node: Node): Unit { (node).touch(); ((node)).other(); node.touch() }
+fun launch(): Unit { run(Node()) }";
+    check_receiver_sequence::<3>(BODY);
+}
+
 fn check_receiver_sequence<const N: usize>(body: &str) {
     let mut sources = SourceMap::new();
     let (left, left_file) =
@@ -183,6 +192,11 @@ fn assert_lifecycle<const N: usize>(
                 assert_eq!(root, Some(place));
                 assert_eq!(next, closed);
                 assert_eq!(loans.len(), next);
+                assert_eq!(
+                    instruction.origin.span(),
+                    owned.receiver_fact(calls[next]).unwrap().begin_span(),
+                    "the loan begins at the actual receiver occurrence, including any groups"
+                );
                 let [EntityId::Loan(loan)] = instruction.results.as_slice() else {
                     panic!("one receiver loan");
                 };
@@ -205,8 +219,9 @@ fn assert_lifecycle<const N: usize>(
                 let member = sources
                     .slice(fact.end_span())
                     .unwrap()
-                    .strip_prefix("node.")
+                    .rsplit_once('.')
                     .unwrap()
+                    .1
                     .strip_suffix("()")
                     .unwrap();
                 assert!(

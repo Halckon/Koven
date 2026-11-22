@@ -86,7 +86,15 @@ impl Checker<'_, '_> {
             else {
                 return None;
             };
-            let root_node = ast.expressions().get(*root).ok()?;
+            // Strip only transparent groups to resolve the place. The outer
+            // occurrence still owns the typed receiver and loan-begin span.
+            let receiver_node = ast.expressions().get(*root).ok()?;
+            let mut binding = *root;
+            while let Expression::Group { expression } =
+                ast.expressions().get(binding).ok()?.payload()
+            {
+                binding = *expression;
+            }
             let id = self.id(*expression);
             let root_id = self.id(*root);
             let call = inputs.typed.call(id)?;
@@ -95,8 +103,11 @@ impl Checker<'_, '_> {
                 return None;
             };
             if !arguments.is_empty()
-                || !matches!(root_node.payload(), Expression::Name)
-                || self.reference(*root) != Some(*symbol)
+                || !matches!(
+                    ast.expressions().get(binding).ok()?.payload(),
+                    Expression::Name
+                )
+                || self.reference(binding) != Some(*symbol)
                 || call.aborts()
                 || !call.arguments().is_empty()
                 || !call.instance().type_arguments().is_empty()
@@ -138,7 +149,7 @@ impl Checker<'_, '_> {
                 || fact.activation_point().is_some()
                 || !place.is_root()
                 || place.root() != *symbol
-                || fact.begin_span() != root_node.span()
+                || fact.begin_span() != receiver_node.span()
                 || fact.end_span() != node.span()
             {
                 return None;
