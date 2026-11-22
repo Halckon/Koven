@@ -9,7 +9,7 @@ use lang_frontend::{
     source::SourceMap,
     type_checking::{UnitExpressionId, UnitStatementId},
 };
-use support::{Case, Facts, observe, observe_with};
+use support::{Case, Facts, observe, observe_legacy_instance_identity, observe_with};
 
 fn rejected(body: String, code: &'static str, needle: &'static str, primary: &'static str) -> Case {
     Case {
@@ -18,7 +18,7 @@ fn rejected(body: String, code: &'static str, needle: &'static str, primary: &'s
     }
 }
 fn both(case: Case) {
-    let results = [false, true].map(|unit| observe(&case, unit));
+    let results = [false, true].map(|rooted| observe(&case, rooted));
     assert!(
         results.iter().all(|r| matches!(r, Ok(true))),
         "source={}\n{results:#?}",
@@ -374,8 +374,8 @@ fn replacement_capture_ends_before_components_on_break_continue_and_return() {
                 ),
                 rejected: None,
             };
-            let results = [false, true].map(|unit| {
-                observe_with(&case, unit, |sources, facts| {
+            let results = [false, true].map(|rooted| {
+                observe_with(&case, rooted, |sources, facts| {
                     inspect(sources, facts, component, transfer)
                 })
             });
@@ -383,8 +383,12 @@ fn replacement_capture_ends_before_components_on_break_continue_and_return() {
                 results.iter().all(|r| matches!(r, Ok(true))),
                 "component={component} transfer={transfer}: {results:#?}"
             );
-            println!(
-                "MAP OBLIGATION exact-capture-and-exit component={component} transfer={transfer} single+unit"
+            let legacy = observe_legacy_instance_identity(&case, |sources, facts| {
+                inspect(sources, facts, component, transfer)
+            });
+            assert!(
+                matches!(legacy, Ok(true)),
+                "legacy instance slot/address {component} {transfer}: {legacy:#?}"
             );
         }
     }
@@ -419,8 +423,8 @@ fn move_outer_cannot_hide_key_or_value_borrow_on_return_or_value_delivery() {
                 },
                 "outer",
             );
-            for unit in [false, true] {
-                results.push((component, returning, unit, observe(&case, unit)));
+            for rooted in [false, true] {
+                results.push((component, returning, rooted, observe(&case, rooted)));
             }
             println!(
                 "MAP OBLIGATION hidden-borrow component={component} return={returning} single+unit"
@@ -466,8 +470,8 @@ fn branch_selected_nested_map_borrow_cannot_escape() {
             "deliver(outer)",
             "outer",
         );
-        for unit in [false, true] {
-            results.push((component, unit, observe(&case, unit)));
+        for rooted in [false, true] {
+            results.push((component, rooted, observe(&case, rooted)));
         }
     }
     assert!(
