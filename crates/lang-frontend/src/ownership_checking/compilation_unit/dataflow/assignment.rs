@@ -3,6 +3,7 @@
 use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
+    ownership_checking::OwnershipBindingKind,
     parser::AssignmentOperator,
 };
 
@@ -46,9 +47,15 @@ impl Checker<'_> {
         let usage = ExpressionUse::Consume {
             parameter_span: None,
         };
-        // A stored environment belongs to the container, not the local capture scope.
-        // Check escaping control tails before their branch locals disappear.
+        // A stored environment in an element or caller-owned Inout root
+        // outlives this capture scope. Inspect escaping control tails while
+        // their branch-local bindings are still available.
         let element_assignment = self.element_place_descriptor(target)?.is_some();
+        let caller_storage = root.is_some_and(|root| {
+            self.bindings
+                .get(&root)
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Exclusive)
+        });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
             let mut flows = self.check_element_expression(
@@ -62,6 +69,8 @@ impl Checker<'_> {
                 flows.merge(self.check_escaping_expression(value, next, usage)?);
             }
             flows
+        } else if caller_storage {
+            self.check_escaping_expression(value, state, usage)?
         } else {
             self.check_expression(value, state, usage)?
         };

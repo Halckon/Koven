@@ -134,10 +134,13 @@ fn returned_moved_closure_cannot_hide_an_iteration_borrowed_capture() {
 
 #[test]
 fn moved_closure_keeps_the_captured_value_before_source_reassignment() {
-    let (_, _, owned) = checked(
-        "fun read(n: Int) {}\nfun empty(): () -> Unit = ({})\nfun deliver(own f: move () -> Unit) {}\nfun run(n: Int, flag: Boolean) { var g: () -> Unit = empty()\nval f: move () -> Unit = move { g() }\nif (flag) { g = ({ read(n) }) } else { g = ({ read(n) }) }\nval sent = deliver(f)\nval used = g() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let text = "fun read(n: Int) {}\nfun empty(): () -> Unit = ({})\nfun deliver(own f: move () -> Unit) {}\nfun run(n: Int, flag: Boolean) { var g: () -> Unit = empty()\nval f: move () -> Unit = move { g() }\nif (flag) { g = ({ read(n) }) } else { g = ({ read(n) }) }\nval sent = deliver(f)\nval used = g() }";
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
@@ -298,17 +301,26 @@ fn control_result_aliases_preserve_each_borrowed_closure_origin() {
 #[test]
 fn control_result_capture_loans_protect_each_possible_source_until_alias_last_use() {
     for consumed in ["xs", "ys"] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun consume(own xs: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {{ val alias: () -> Unit = if (flag) ({{ read(xs) }}) else ({{ read(ys) }})\nval consumed = consume({consumed})\nval result = alias() }}"
-        ));
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|d| d.code().to_string() == "L0135"),
-            "{consumed}: {:?}",
-            owned.diagnostics()
         );
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == "L0135"),
+                "{consumed}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(owned.validate().is_err());
+        }
     }
 }
 
@@ -328,25 +340,34 @@ fn inout_assignment_cannot_export_an_iteration_borrowed_closure() {
         "if (flag) { val captured: () -> Unit = { read(n) }\ncaptured } else ({})",
         "when (flag) { true -> { val captured: () -> Unit = { read(n) }\ncaptured }\nelse -> ({}) }",
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(n: Int) {{}}\nfun run(inout slot: () -> Unit, xs: List<Int>, flag: Boolean) {{ for (n in xs) {{ slot = {value}\nbreak }} }}"
-        ));
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
-            "{value}: the caller's slot outlives this iteration capture: {:?}",
-            owned.diagnostics()
         );
-        assert!(
-            owned.drops().is_empty(),
-            "invalid cleanup must not be published"
-        );
-        assert!(
-            owned.captures().is_empty(),
-            "invalid captures must not be published"
-        );
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
+                "{value}: the caller's slot outlives this iteration capture: {:?}",
+                owned.diagnostics()
+            );
+            assert!(
+                owned.drops().is_empty(),
+                "invalid cleanup must not be published"
+            );
+            assert!(
+                owned.captures().is_empty(),
+                "invalid captures must not be published"
+            );
+            assert!(owned.validate().is_err());
+        }
     }
 }
 
@@ -358,53 +379,71 @@ fn inout_assignment_accepts_owned_and_capture_free_environments() {
         ("move () -> Unit", "move { read(n) }"),
         ("move () -> Unit", "if (flag) move { read(n) } else move {}"),
     ] {
-        let (_, _, owned) = checked(&format!(
+        let text = format!(
             "fun read(n: Int) {{}}\nfun run(inout slot: {ty}, xs: List<Int>, flag: Boolean) {{ for (n in xs) {{ slot = {value}\nbreak }} }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{value}: owned snapshots and capture-free values can outlive this call: {:?}",
-            owned.diagnostics()
         );
+        for rooted in [false, true] {
+            let (_, owned) = borrow_rejection_unit::checked(
+                &text,
+                "iteration.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{value}: owned snapshots and capture-free values can outlive this call: {:?}",
+                owned.diagnostics()
+            );
+            assert!(owned.validate().is_ok());
+        }
     }
 }
 
 #[test]
 fn value_argument_cannot_hide_an_iteration_capture_in_a_branch_local() {
-    let (_, _, owned) = checked(
-        "fun read(n: Int) {}\nfun deliver(own callback: () -> Unit) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val sent = deliver(if (flag) { val captured: () -> Unit = { read(n) }\ncaptured } else ({}) )\nbreak } }",
-    );
-    assert!(
-        owned
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
-        "Value delivery must check the branch's actual environment: {:?}",
-        owned.diagnostics()
-    );
+    let text = "fun read(n: Int) {}\nfun deliver(own callback: () -> Unit) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val sent = deliver(if (flag) { val captured: () -> Unit = { read(n) }\ncaptured } else ({}) )\nbreak } }";
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(
+            owned
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
+            "Value delivery must check the branch's actual environment: {:?}",
+            owned.diagnostics()
+        );
+        assert!(owned.validate().is_err());
+    }
 }
 
 #[test]
 fn construction_cannot_hide_an_iteration_capture_in_a_branch_local() {
-    let (_, _, owned) = checked(
-        "class Stored(val callback: () -> Unit)\nfun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val stored = Stored(if (flag) { val captured: () -> Unit = { read(n) }\ncaptured } else ({}) )\nbreak } }",
-    );
-    assert!(
-        owned
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
-        "field initialization must check the branch's actual environment: {:?}",
-        owned.diagnostics()
-    );
+    let text = "class Stored(val callback: () -> Unit)\nfun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val stored = Stored(if (flag) { val captured: () -> Unit = { read(n) }\ncaptured } else ({}) )\nbreak } }";
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(
+            owned
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code().to_string() == "L0137"),
+            "field initialization must check the branch's actual environment: {:?}",
+            owned.diagnostics()
+        );
+        assert!(owned.validate().is_err());
+    }
 }
 
 #[test]
 fn branch_local_owned_snapshots_can_be_delivered_or_stored() {
-    let (_, _, owned) = checked(
-        "class Stored(val callback: move () -> Unit)\nfun read(n: Int) {}\nfun deliver(own callback: move () -> Unit) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val sent = deliver(if (flag) { val captured: move () -> Unit = move { read(n) }\ncaptured } else move {})\nval stored = Stored(when (flag) { true -> { val captured: move () -> Unit = move { read(n) }\ncaptured }\nelse -> move {} })\nbreak } }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let text = "class Stored(val callback: move () -> Unit)\nfun read(n: Int) {}\nfun deliver(own callback: move () -> Unit) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) { val sent = deliver(if (flag) { val captured: move () -> Unit = move { read(n) }\ncaptured } else move {})\nval stored = Stored(when (flag) { true -> { val captured: move () -> Unit = move { read(n) }\ncaptured }\nelse -> move {} })\nbreak } }";
+    for rooted in [false, true] {
+        let (_, owned) =
+            borrow_rejection_unit::checked(text, "iteration.ko", rooted, standard_environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
