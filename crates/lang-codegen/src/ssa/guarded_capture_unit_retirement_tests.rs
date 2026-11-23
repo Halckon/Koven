@@ -861,3 +861,87 @@ fn unit_shared_capture_uses_the_owner_from_each_replacement_arm() {
     );
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
 }
+
+#[test]
+fn unit_transferred_closure_keeps_the_owner_selected_at_formation() {
+    const TEXT: &str = "fun read(xs: List<Int>) {}\nfun run(flag: Boolean) {
+            var xs = listOf(0)
+            if (flag) { xs = listOf(1) } else { xs = listOf(2) }
+            val f: move () -> Unit = move { read(xs) }
+            val g = f
+            val used = g()
+        }";
+    let unit = UnitSource::analyze("transport-capture.ko", TEXT).unwrap();
+    unit.assert_frontend_clean();
+    let [capture] = unit.ownership().captures() else {
+        panic!("both source paths form the same single capture");
+    };
+    assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+    assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+    assert_eq!(unit.sources().slice(capture.reference_span()), Ok("xs"));
+    let target = UnitDropTarget::Captured {
+        closure: capture.lambda(),
+        source: capture.source(),
+    };
+    let drops = unit
+        .ownership()
+        .drops()
+        .iter()
+        .filter(|fact| fact.target() == target)
+        .collect::<Vec<_>>();
+    let [drop] = drops.as_slice() else {
+        panic!("one cleanup after the moved environment is used: {drops:?}");
+    };
+    let UnitDropPoint::CallReturn(call) = drop.point() else {
+        panic!("captured owner must survive formation and transfer");
+    };
+    let called = unit
+        .parsed()
+        .ast()
+        .expressions()
+        .get(call.expression())
+        .unwrap();
+    assert_eq!(unit.sources().slice(called.span()), Ok("g()"));
+
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("lower the original owned-environment transfer in Unit");
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let formations = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match &inst.operation {
+            Operation::ClosureConstruct { captures, .. } => Some(captures),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [captures] = formations.as_slice() else {
+        panic!("g must transfer the original environment, not construct another");
+    };
+    assert!(matches!(
+        captures.as_slice(),
+        [ClosureCaptureOperand::Owned(_)]
+    ));
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    let visible = TEXT
+        .replace("listOf(1)", "listOf(1, 1)")
+        .replace("listOf(2)", "listOf(2, 2, 2)")
+        .replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"left\") } else { if (xs.size == 3) { println(\"right\") } else { println(\"initial\") } } }",
+        );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run(true); run(false) }}");
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("transport-capture.ko", &executable);
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+        &llvm,
+        &[0, 1, 2, 3],
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
+}
