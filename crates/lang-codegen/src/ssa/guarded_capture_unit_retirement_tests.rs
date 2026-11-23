@@ -1,4 +1,7 @@
 //! Same original sources, now through strict Unit's intentionally different behavior.
+#[path = "guarded_capture_unit_retirement_tests/nested.rs"]
+mod nested;
+
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,
     ssa::model::{ClosureCaptureOperand, EntityId, Operation},

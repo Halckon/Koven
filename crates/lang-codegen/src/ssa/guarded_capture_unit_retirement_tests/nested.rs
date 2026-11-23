@@ -1,0 +1,150 @@
+//! Strict Unit witness for the immediate lexical environment of a nested capture.
+use super::{ClosureCaptureOperand, EntityId, Operation, SymbolKind, UnitSource};
+
+#[test]
+fn unit_nested_capture_borrows_the_immediate_thunk_environment_slot() {
+    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+            val outer: move () -> Unit = move {
+                val inner: () -> Unit = { read(xs) }
+                val used = inner()
+            }
+            val used = outer()
+        }";
+    let unit = UnitSource::analyze("nested-capture.ko", text).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("original shared nested capture must lower");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let [EntityId::Value(xs)] = run.blocks[0].parameters.as_slice() else {
+        panic!("single original owned list");
+    };
+    let constructor = |function: &crate::ssa::model::Function| {
+        let [(thunk, capture)] = function
+            .instructions
+            .iter()
+            .filter_map(|instruction| match &instruction.operation {
+                Operation::ClosureConstruct {
+                    thunk, captures, ..
+                } => {
+                    let [capture] = captures.as_slice() else {
+                        panic!("one actual environment slot per closure");
+                    };
+                    Some((*thunk, *capture))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real nested formation per function");
+        };
+        (thunk, capture)
+    };
+    let (outer, capture) = constructor(run);
+    assert_eq!(capture, ClosureCaptureOperand::Owned(*xs));
+    let outer = module.function(outer).unwrap();
+    let [EntityId::Loan(environment)] = outer.blocks[0].parameters.as_slice() else {
+        panic!("outer thunk borrows its own environment");
+    };
+    let (inner, ClosureCaptureOperand::Shared(captured)) = constructor(outer) else {
+        panic!("inner must borrow, not take the outer captured owner");
+    };
+    assert_ne!(outer.id, inner);
+    let [field] = outer
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::SharedFieldLoan { base, field: 0 } if base == *environment => {
+                let [EntityId::Loan(field)] = inst.results.as_slice() else {
+                    panic!("a loan of the outer environment's captured slot");
+                };
+                Some(*field)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("only one projection of the original outer environment slot");
+    };
+    assert!(outer.instructions.iter().any(|inst| {
+        inst.results == [EntityId::Loan(captured)]
+            && inst.operation == Operation::SharedReborrow { source: field }
+    }));
+    let inner_formation = outer
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { thunk, .. } if thunk == inner))
+        .unwrap();
+    let [EntityId::Value(inner_owner)] = inner_formation.results.as_slice() else {
+        panic!("inner formation produces its own owner");
+    };
+    // Dropping that exact closure ends its held capture loans in SSA.
+    let release = outer
+        .instructions
+        .iter()
+        .find(|inst| {
+            inst.operation
+                == Operation::Drop {
+                    owner: *inner_owner,
+                }
+        })
+        .unwrap_or_else(|| panic!("{}", crate::ssa::render::render_program(&program)));
+    let field_end = outer
+        .instructions
+        .iter()
+        .find(|inst| inst.operation == Operation::BorrowEnd { loan: field })
+        .unwrap();
+    assert_eq!(release.block, field_end.block);
+    assert!(release.id.index() < field_end.id.index());
+
+    let inner = module.function(inner).unwrap();
+    let [EntityId::Loan(inner_environment)] = inner.blocks[0].parameters.as_slice() else {
+        panic!("inner thunk receives its own environment");
+    };
+    let slot = inner
+        .instructions
+        .iter()
+        .find_map(
+            |inst| match (inst.operation.clone(), inst.results.as_slice()) {
+                (Operation::SharedFieldLoan { base, field: 0 }, [EntityId::Loan(slot)])
+                    if base == *inner_environment =>
+                {
+                    Some(*slot)
+                }
+                _ => None,
+            },
+        )
+        .expect("inner environment has its distinct field zero");
+    let followed = inner
+        .instructions
+        .iter()
+        .find_map(
+            |inst| match (inst.operation.clone(), inst.results.as_slice()) {
+                (Operation::SharedReferenceFollow { source }, [EntityId::Loan(loan)])
+                    if source == slot =>
+                {
+                    Some(*loan)
+                }
+                _ => None,
+            },
+        )
+        .expect("inner thunk reads through the original shared capture");
+    assert!(inner.instructions.iter().any(|inst| {
+        matches!(&inst.operation, Operation::DirectCall { arguments, .. }
+            if arguments == &[EntityId::Loan(followed)])
+    }));
+
+    let visible = text.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"captured\") } }",
+    );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run(listOf(1, 2)) }}");
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("nested-capture.ko", &executable);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"captured\n");
+}

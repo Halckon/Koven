@@ -324,6 +324,9 @@ impl Checker<'_, '_> {
         let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
             super::super::receiver_receipt::work_count::visit(|c| c.subset_drop_rows += 1);
+            if self.inputs.is_enclosing_capture_drop(fact.target()) {
+                return true;
+            }
             let point_ok = match fact.point() {
                 UnitDropPoint::BranchEntry { control, branch } => {
                     self.shared_if_entry_drop(control, branch, fact.target())

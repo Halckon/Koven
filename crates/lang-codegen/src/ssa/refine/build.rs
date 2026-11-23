@@ -714,6 +714,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.inputs.span))?;
         for (index, fact) in self.inputs.owned.drops().iter().enumerate() {
             if self.consumed_drops.contains(&index)
+                || self.inputs.is_enclosing_capture_drop(fact.target())
                 || matches!(
                     (&self.inputs.body, fact.target()),
                     (RefineBody::Lambda(thunk), UnitDropTarget::Captured { closure, .. })

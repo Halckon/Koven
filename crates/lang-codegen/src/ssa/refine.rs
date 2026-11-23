@@ -91,6 +91,7 @@ pub(in crate::ssa) struct RefineThunkCapture {
 /// A lambda thunk instance lowered by the refinement layer (ADR-0034 §1).
 #[derive(Clone, Debug)]
 pub(in crate::ssa) struct RefineThunk {
+    pub(in crate::ssa) enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) expression: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) body: StatementId,
     pub(in crate::ssa) result: Option<ExpressionId>,
@@ -185,6 +186,16 @@ pub(in crate::ssa) struct RefineInputs<'a> {
 }
 
 impl RefineInputs<'_> {
+    /// A capture's origin span may be the nested reference that caused it
+    /// to be captured. The owning closure, not the nested thunk, drops it.
+    fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {
+        matches!(
+            (&self.body, target),
+            (RefineBody::Lambda(thunk), UnitDropTarget::Captured { closure, .. })
+                if thunk.enclosing == Some(closure)
+        )
+    }
+
     fn is_field_projection(&self, expression: ExpressionId) -> bool {
         let Ok(root) = super::borrow_result_support::ungroup(self.parsed, expression, self.span)
         else {
