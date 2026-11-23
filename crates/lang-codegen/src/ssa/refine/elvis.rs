@@ -10,12 +10,12 @@ use lang_frontend::{
     },
 };
 
-pub(super) fn returning_call_payload(
+pub(super) fn returning_call_operand(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     left: ExpressionId,
     right: ExpressionId,
-) -> Option<UnitTypeId> {
+) -> Option<(ExpressionId, UnitTypeId)> {
     let RefineBody::Block(body) = &inputs.body else {
         return None;
     };
@@ -45,30 +45,40 @@ pub(super) fn returning_call_payload(
     {
         return None;
     }
-    let operand = ast.expressions().get(left).ok()?;
+    // Parentheses do not own the temporary. Frontend cleanup names the call
+    // occurrence even when the condition's left operand has grouping nodes.
+    let mut source = left;
+    let operand = loop {
+        let node = ast.expressions().get(source).ok()?;
+        match node.payload() {
+            Expression::Group { expression } => source = *expression,
+            _ => break node,
+        }
+    };
     let fallback = ast.expressions().get(right).ok()?;
     if !matches!(operand.payload(), Expression::Call { .. })
         || !matches!(fallback.payload(), Expression::Return { value: None, .. })
         || types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-        || inputs.typed.expression_category(at(left)) != Some(ExpressionCategory::Temporary)
+        || inputs.typed.expression_category(at(source)) != Some(ExpressionCategory::Temporary)
         || inputs.typed.expression_falls_through(at(right)) != Some(false)
     {
         return None;
     }
-    let call = inputs.typed.call(at(left))?;
+    let call = inputs.typed.call(at(source))?;
     if !matches!(call.target(), UnitCallTarget::Declaration(_))
         || call.receiver().is_some()
         || !call.arguments().is_empty()
         || !call.instance().type_arguments().is_empty()
         || call.aborts()
         || call.result_source() != CallableResultSource::Owned
-        || inputs.owned.call_may_dispatch(at(left)) != Some(true)
+        || inputs.owned.call_may_dispatch(at(source)) != Some(true)
     {
         return None;
     }
     let payload = inputs.typed.expression_type(at(expression))?;
-    let nullable = inputs.typed.expression_type(at(left))?;
+    let nullable = inputs.typed.expression_type(at(source))?;
     if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
+        || inputs.typed.expression_type(at(left)) != Some(nullable)
         || call.return_type() != nullable
         || inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload) != Some(false)
@@ -101,7 +111,7 @@ pub(super) fn returning_call_payload(
         .filter(|drop| drop.point() == point);
     let drop = drops.next()?;
     (drops.next().is_none()
-        && drop.target() == UnitDropTarget::Temporary(at(left))
+        && drop.target() == UnitDropTarget::Temporary(at(source))
         && drop.value_origin() == operand.span()
         && !drop.is_conditional_temporary()
         && inputs.owned.iteration_cleanup_at(point).is_none()
@@ -116,5 +126,5 @@ pub(super) fn returning_call_payload(
             .conditional_receiver_drops()
             .iter()
             .any(|drop| drop.point() == point))
-    .then_some(payload)
+    .then_some((source, payload))
 }

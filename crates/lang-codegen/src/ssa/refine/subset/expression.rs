@@ -361,7 +361,7 @@ impl Checker<'_, '_> {
         right: ExpressionId,
     ) -> bool {
         if operator == BinaryOperator::Elvis {
-            if super::super::elvis::returning_call_payload(self.inputs, expression, left, right)
+            if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .is_none()
                 || !self.expression(left)
             {

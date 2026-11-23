@@ -10,11 +10,11 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let reject = || error(LoweringErrorKind::MissingFact, span);
-        let payload =
-            crate::ssa::refine::elvis::returning_call_payload(self.inputs, expression, left, right)
+        let (source, payload) =
+            crate::ssa::refine::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .ok_or_else(reject)?;
         let owner = self.required(left)?.ok_or_else(reject)?;
-        let id = self.unit(left);
+        let id = self.unit(source);
         if self.temporaries.get(&id) != Some(&owner)
             || !self.pending_call_loans.is_empty()
             || !self.active_views.is_empty()
@@ -56,7 +56,7 @@ impl Builder<'_, '_> {
             EntityType::Value(inner),
             span,
         )?;
-        self.deliver(left);
+        self.deliver(source);
         self.drops(UnitDropPoint::BranchExit {
             control: self.unit(expression),
             branch: 0,

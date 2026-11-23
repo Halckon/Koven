@@ -142,6 +142,19 @@ fn original_owned_elvis_moves_the_same_wrapper_along_its_actual_edges() {
             val selected = make() ?: return
             val used = read(selected)
         }";
+    assert_owned_elvis(text, "make()");
+}
+
+#[test]
+fn grouped_owned_elvis_reuses_the_original_call_cleanup() {
+    let text = "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
+            val selected = ((make())) ?: return
+            val used = read(selected)
+        }";
+    assert_owned_elvis(text, "((make()))");
+}
+
+fn assert_owned_elvis(text: &str, operand: &str) {
     let unit = UnitSource::analyze("owned-elvis.ko", text).expect("strict Unit admission");
     unit.assert_frontend_clean();
     let entry = unit.declaration("run", SymbolKind::Function);
@@ -174,7 +187,8 @@ fn original_owned_elvis_moves_the_same_wrapper_along_its_actual_edges() {
     let [(span, owner, when_null, when_non_null, proof)] = branches.as_slice() else {
         panic!("one source-qualified nullable branch");
     };
-    assert_eq!(unit.sources().slice(*span), Ok("make() ?: return"));
+    let expected = format!("{operand} ?: return");
+    assert_eq!(unit.sources().slice(*span), Ok(expected.as_str()));
     let calls = function
         .instructions
         .iter()
