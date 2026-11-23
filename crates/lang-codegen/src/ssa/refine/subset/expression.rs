@@ -360,6 +360,16 @@ impl Checker<'_, '_> {
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> bool {
+        if operator == BinaryOperator::Elvis {
+            if super::super::elvis::returning_call_payload(self.inputs, expression, left, right)
+                .is_none()
+                || !self.expression(left)
+            {
+                return false;
+            }
+            self.migrated = true;
+            return true;
+        }
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr

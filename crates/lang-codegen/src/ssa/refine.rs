@@ -23,6 +23,7 @@ pub(crate) mod bounded_receipt;
 pub(crate) mod branch_receipt;
 pub(crate) mod child_receipt;
 mod element_swap;
+mod elvis;
 mod emit;
 pub(crate) mod forward_receipt;
 pub(crate) mod fresh_loop_receipt;

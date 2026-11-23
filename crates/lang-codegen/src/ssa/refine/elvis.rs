@@ -1,0 +1,120 @@
+//! Bounded ownership evidence for a direct nullable owner call with an empty return fallback.
+use super::{RefineBody, RefineInputs};
+use lang_frontend::{
+    ast::ExpressionId,
+    ownership_checking::{UnitDropPoint, UnitDropTarget},
+    parser::{Expression, Item, Statement, VariableKind},
+    type_checking::{
+        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+    },
+};
+
+pub(super) fn returning_call_payload(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<UnitTypeId> {
+    let RefineBody::Block(body) = &inputs.body else {
+        return None;
+    };
+    if inputs.receiver.is_some()
+        || inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || !inputs.parameters.is_empty()
+        || !inputs.substitutions.is_empty()
+    {
+        return None;
+    }
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let types = inputs.typed.types();
+    let ast = inputs.parsed.ast();
+    // This first slice has no ambient branch/loop owner state: the Elvis
+    // expression is the first immutable binding's direct initializer.
+    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    let Statement::LocalVariable { declaration } =
+        ast.statements().get(*elements.first()?).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(ast.items().get(*declaration).ok()?.payload(),
+        Item::Variable { kind: VariableKind::Val, initializer, .. } if *initializer == expression)
+    {
+        return None;
+    }
+    let operand = ast.expressions().get(left).ok()?;
+    let fallback = ast.expressions().get(right).ok()?;
+    if !matches!(operand.payload(), Expression::Call { .. })
+        || !matches!(fallback.payload(), Expression::Return { value: None, .. })
+        || types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        || inputs.typed.expression_category(at(left)) != Some(ExpressionCategory::Temporary)
+        || inputs.typed.expression_falls_through(at(right)) != Some(false)
+    {
+        return None;
+    }
+    let call = inputs.typed.call(at(left))?;
+    if !matches!(call.target(), UnitCallTarget::Declaration(_))
+        || call.receiver().is_some()
+        || !call.arguments().is_empty()
+        || !call.instance().type_arguments().is_empty()
+        || call.aborts()
+        || call.result_source() != CallableResultSource::Owned
+        || inputs.owned.call_may_dispatch(at(left)) != Some(true)
+    {
+        return None;
+    }
+    let payload = inputs.typed.expression_type(at(expression))?;
+    let nullable = inputs.typed.expression_type(at(left))?;
+    if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
+        || call.return_type() != nullable
+        || inputs.typed.copyability(payload) != Copyability::MoveOnly
+        || inputs.typed.is_resource_type(payload) != Some(false)
+    {
+        return None;
+    }
+    let UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    } = types.get(payload)?
+    else {
+        return None;
+    };
+    if !arguments.is_empty()
+        || inputs
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .kind()
+            != NominalKind::Class
+    {
+        return None;
+    }
+    let point = UnitDropPoint::ControlTransfer(at(right));
+    let mut drops = inputs
+        .owned
+        .drops()
+        .iter()
+        .filter(|drop| drop.point() == point);
+    let drop = drops.next()?;
+    (drops.next().is_none()
+        && drop.target() == UnitDropTarget::Temporary(at(left))
+        && drop.value_origin() == operand.span()
+        && !drop.is_conditional_temporary()
+        && inputs.owned.iteration_cleanup_at(point).is_none()
+        && !inputs
+            .owned
+            .borrow_results()
+            .ends()
+            .iter()
+            .any(|end| end.point() == point)
+        && !inputs
+            .owned
+            .conditional_receiver_drops()
+            .iter()
+            .any(|drop| drop.point() == point))
+    .then_some(payload)
+}

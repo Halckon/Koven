@@ -135,7 +135,7 @@ fn original_elvis_stops_at_the_exact_ordinary_unit_expression() {
 }
 
 #[test]
-fn original_owned_elvis_requires_nullable_branch_lowering() {
+fn original_owned_elvis_moves_the_same_wrapper_along_its_actual_edges() {
     // Keep the source of elvis_temporary_source_is_transferred_or_cleaned_on_return.
     // Frontend acceptance and cleanup endpoints do not prove SSA ownership transport.
     let text = "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
@@ -145,16 +145,110 @@ fn original_owned_elvis_requires_nullable_branch_lowering() {
     let unit = UnitSource::analyze("owned-elvis.ko", text).expect("strict Unit admission");
     unit.assert_frontend_clean();
     let entry = unit.declaration("run", SymbolKind::Function);
-    let error = unit
+    let (program, entry) = unit
         .lower_entry(entry)
-        .err()
-        .expect("ordinary lowering does not yet emit the exact ownership branch");
-    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    let span = error
-        .span
-        .expect("missing lowering must identify the source");
-    assert_eq!(span.source_id(), unit.parsed().source_id());
-    assert_eq!(unit.sources().slice(span), Ok("make() ?: return"));
+        .expect("owned Elvis must lower through Unit");
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let branches = function
+        .blocks
+        .iter()
+        .filter_map(|block| {
+            let term = block.terminator.as_ref()?;
+            match &term.kind {
+                TerminatorKind::NullableBranch {
+                    owner,
+                    when_null,
+                    when_non_null,
+                    view,
+                } => Some((term.origin.span(), *owner, when_null, when_non_null, *view)),
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let [(span, owner, when_null, when_non_null, proof)] = branches.as_slice() else {
+        panic!("one source-qualified nullable branch");
+    };
+    assert_eq!(unit.sources().slice(*span), Ok("make() ?: return"));
+    let calls = function
+        .instructions
+        .iter()
+        .filter(|item| {
+            matches!(item.operation, Operation::DirectCall { .. })
+                && unit.sources().slice(item.origin.span()) == Ok("make()")
+        })
+        .collect::<Vec<_>>();
+    let [call] = calls.as_slice() else {
+        panic!("evaluate make() once");
+    };
+    assert_eq!(call.results, [EntityId::Value(*owner)]);
+    let incoming = |edge: &Edge| {
+        let column = edge
+            .arguments
+            .iter()
+            .position(|argument| *argument == EntityId::Value(*owner))
+            .unwrap();
+        let EntityId::Value(owner) = function.block(edge.target).unwrap().parameters[column] else {
+            panic!("the original wrapper is carried along the edge");
+        };
+        owner
+    };
+    let null_owner = incoming(when_null);
+    let present_owner = incoming(when_non_null);
+    let null_block = function.block(when_null.target).unwrap();
+    assert_eq!(
+        null_block.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Return { values: vec![] }
+    );
+    assert!(
+        null_block
+            .instructions
+            .iter()
+            .any(|id| function.instruction(*id).unwrap().operation
+                == Operation::Drop { owner: null_owner })
+    );
+    let takes = function
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::NullableTake { .. }))
+        .collect::<Vec<_>>();
+    let [take] = takes.as_slice() else {
+        panic!("one real consuming extraction");
+    };
+    assert_eq!(take.block, when_non_null.target);
+    assert_eq!(
+        take.operation,
+        Operation::NullableTake {
+            owner: present_owner,
+            proof: *proof
+        }
+    );
+    let [EntityId::Value(payload)] = take.results.as_slice() else {
+        panic!("one original payload");
+    };
+    assert_eq!(
+        function
+            .instructions
+            .iter()
+            .filter(|inst| inst.operation == Operation::Drop { owner: *payload })
+            .count(),
+        1
+    );
+    for (producer, expected) in [("Node()", b"read\n" as &[u8]), ("null", b"")] {
+        let native = text
+            .replace("Node? = Node()", &format!("Node? = {producer}"))
+            .replace(
+                "fun read(x: Node) {}",
+                "fun read(x: Node) { println(\"read\") }",
+            );
+        let output = crate::native_tests::emit_link_and_run("owned-elvis.ko", &native, "run");
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected);
+    }
 }
 
 // Single rejected both calls. Unit lowers the two exact source members;
