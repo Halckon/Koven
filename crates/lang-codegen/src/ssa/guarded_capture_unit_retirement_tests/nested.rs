@@ -735,3 +735,21 @@ fn nested_shared_capture_survives_an_intervening_loop_in_its_enclosing_thunk() {
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[1, 0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"outer\n");
 }
+
+#[test]
+fn nested_iteration_element_capture_is_not_yet_lowered_through_inner_loop() {
+    const SOURCE: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flags: List<Int>) { for (n in xs) {\nval g: () -> Unit = { read(n) }\nval f: move () -> Unit = move { g() }\nfor (_ in flags) {}\nval used = f()\nbreak } }";
+    let unit = UnitSource::analyze("nested-iteration-element.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    assert_eq!(unit.ownership().iterations().len(), 2);
+    // Keep the Single phi/call-return test until Unit can lower this exact source
+    // and prove that f() ends the nested capture before iteration cleanup.
+    let error = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .err()
+        .expect("Unit lowering must not infer an unproved nested element capture");
+    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    let span = error.span.unwrap();
+    assert_eq!(unit.sources().slice(span), Ok("g"));
+    assert_eq!(span.start() as usize, SOURCE.find("g()").unwrap());
+}
