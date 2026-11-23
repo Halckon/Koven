@@ -15,6 +15,56 @@ fn nested_alternative_captures_cannot_outlive_either_iteration_local_source() {
 }
 
 #[test]
+fn loop_carried_environments_distinguish_scope_escape_from_unsupported_transport() {
+    let text = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            var g: () -> Unit = {}
+            for (_ in flags) {
+                val prior = f
+                val xs = listOf(1)
+                block { g = prior }
+                block { f = ({ read(xs) }) }
+            }
+            val first = g()
+            val second = f()
+        }";
+    assert_iteration_local_capture_scope(text, &["xs"]);
+    let no_escape = text
+        .replace("                val xs = listOf(1)\n", "")
+        .replace(
+            "            for (_ in flags)",
+            "            val xs = listOf(1)\n            for (_ in flags)",
+        );
+    for rooted in [false, true] {
+        let (sources, _, owned) = unit_ownership_evidence::checked(
+            &no_escape,
+            "iteration.ko",
+            rooted,
+            standard_environments(),
+        );
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("one loop transport boundary: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert_eq!(
+            diagnostic.message(),
+            "shared closure capture across a loop requires conditional owner transport"
+        );
+        let span = diagnostic.primary_span();
+        assert_eq!(sources.slice(span), Ok("xs"));
+        assert_eq!(
+            span.start(),
+            no_escape.find("read(xs)").unwrap() + "read(".len()
+        );
+        assert!(owned.deferred().is_empty());
+        assert!(owned.iterations().is_empty());
+        assert!(owned.drops().is_empty());
+        assert!(owned.loans().is_empty());
+        assert!(owned.validate().is_err());
+    }
+}
+
+#[test]
 fn nested_optional_capture_cannot_outlive_its_iteration_local_source() {
     let original = nested_conditional_capture_source("{}");
     assert_iteration_local_capture_scope(&original, &["ys"]);
