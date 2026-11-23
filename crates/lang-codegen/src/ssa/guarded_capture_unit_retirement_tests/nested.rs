@@ -276,3 +276,103 @@ fn concrete_capture_needs_an_immutable_proven_initializer() {
         Some("base")
     );
 }
+
+#[test]
+fn branch_local_capture_may_be_called_before_but_not_after_scope_exit() {
+    // Unit rejects the old cross-scope shape, but preserves cleanup order when
+    // the shared closure stays inside the branch that owns its source.
+    use crate::native_tests::boxed_enum_tests::unit_source::SourceRejectionKind;
+    use lang_frontend::diagnostic::{DiagnosticDetail, Severity};
+    let text = "fun read(xs: List<Int>) {}\nfun run(flag: Boolean) {\nval f: move () -> Unit = if (flag) {\nval xs = listOf(1)\nval g: () -> Unit = { read(xs) }\nmove { g() }\n} else move {}\nval used = f() }";
+    let Err(rejected) = UnitSource::analyze("branch-local-capture.ko", text) else {
+        panic!("a closure holding the branch-local loan must not leave its branch");
+    };
+    assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+    assert_eq!(
+        rejected.report.stages,
+        [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)]
+    );
+    let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+        panic!("only the actual ownership error")
+    };
+    assert_eq!(*stage, "ownership");
+    assert_eq!(diagnostic.severity(), Severity::Error);
+    assert_eq!(diagnostic.code().to_string(), "L0135");
+    let [DiagnosticDetail::Label(binding)] = diagnostic.details() else {
+        panic!("actual branch-local binding")
+    };
+    let reference = diagnostic.primary_span();
+    assert_eq!((reference.start(), reference.end()), (135, 137));
+    assert_eq!((binding.span().start(), binding.span().end()), (93, 95));
+    assert_eq!(rejected.sources.slice(reference), Ok("xs"));
+    assert_eq!(rejected.sources.slice(binding.span()), Ok("xs"));
+
+    let accepted = "fun read(xs: List<Int>) { if (xs.size == 1) { println(\"inside\") } }
+fun run(flag: Boolean) { if (flag) { val xs = listOf(1)
+val g: () -> Unit = { read(xs) }
+val used = g() } }";
+    let unit = UnitSource::analyze("branch-local-capture.ko", accepted).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let formation = function
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+        .unwrap();
+    let Operation::ClosureConstruct { captures, .. } = &formation.operation else {
+        unreachable!()
+    };
+    let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+        panic!("the actual shared capture")
+    };
+    let [EntityId::Value(closure)] = formation.results.as_slice() else {
+        panic!("one concrete owner")
+    };
+    let begin = function
+        .instructions
+        .iter()
+        .find(|inst| inst.results == [EntityId::Loan(*loan)])
+        .unwrap();
+    let Operation::BorrowBegin { place, .. } = begin.operation else {
+        panic!("shared loan of the branch owner")
+    };
+    let root = function
+        .instructions
+        .iter()
+        .find(|inst| inst.results == [EntityId::Place(place)])
+        .unwrap();
+    let Operation::RootPlace { owner } = root.operation else {
+        panic!("original owned List")
+    };
+    let dropped_at = |value| {
+        let drop = function
+            .instructions
+            .iter()
+            .find(|inst| inst.operation == Operation::Drop { owner: value })
+            .unwrap_or_else(|| panic!("{}", crate::ssa::render::render_program(&program)));
+        (drop.block, drop.id.index())
+    };
+    let (closure_block, closure_drop) = dropped_at(*closure);
+    let (owner_block, owner_drop) = dropped_at(owner);
+    let invoke = function.instructions.iter().find(|inst| matches!(inst.operation, Operation::CallableInvoke { callable, .. } if callable == *closure)).unwrap();
+    assert_eq!(invoke.block, closure_block);
+    assert_eq!(closure_block, owner_block);
+    assert!(invoke.id.index() < closure_drop && closure_drop < owner_drop);
+
+    let executable = format!("{accepted}\nfun entry(): Unit {{ run(false); run(true) }}");
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "branch-local-capture.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"inside\n");
+}

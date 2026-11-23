@@ -275,55 +275,6 @@ fn assert_loop_carried_sibling_release(call_order: [&str; 2]) {
 }
 
 #[test]
-fn nested_capture_keeps_branch_local_source_until_outer_call_returns() {
-    use lang_frontend::ownership_checking::{
-        ClosureCaptureMode, ClosureCaptureSource, DropPoint, DropTarget,
-        IterationCleanupAction as Action,
-    };
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(flag: Boolean) {\nval f: move () -> Unit = if (flag) {\nval xs = listOf(1)\nval g: () -> Unit = { read(xs) }\nmove { g() }\n} else move {}\nval used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let source = owned
-        .captures()
-        .iter()
-        .find(|capture| capture.mode() == ClosureCaptureMode::Shared)
-        .and_then(|capture| match capture.source() {
-            ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-            ClosureCaptureSource::This => None,
-        })
-        .unwrap();
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-        .unwrap();
-    let actions = owned
-        .cleanup_steps()
-        .iter()
-        .filter_map(|(point, action)| (*point == DropPoint::CallReturn(call)).then_some(action))
-        .collect::<Vec<_>>();
-    let loan_end = actions
-        .iter()
-        .position(|action| matches!(action, Action::EndCaptureLoan { source: actual, .. } if *actual == ClosureCaptureSource::Symbol(source)))
-        .unwrap();
-    let source_drop = actions
-        .iter()
-        .position(|action| matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(source)))
-        .unwrap();
-    assert!(loan_end < source_drop, "{actions:?}");
-    assert!(
-        owned.drops().iter().all(|fact| {
-            fact.target() != DropTarget::Named(source)
-                || fact.point() == DropPoint::CallReturn(call)
-        }),
-        "the branch-local source must remain owned until f returns: {:?}",
-        owned.drops()
-    );
-}
-
-#[test]
 fn sibling_nested_captures_release_shared_source_after_both_loans() {
     use lang_frontend::ownership_checking::{
         ClosureCaptureMode, ClosureCaptureSource, DropPoint, DropTarget,
