@@ -549,3 +549,100 @@ fn sibling_captures_release_both_loans_before_the_original_owner() {
         );
     }
 }
+
+#[test]
+fn selected_owned_callable_environment_survives_only_its_live_continuation() {
+    use lang_frontend::ownership_checking::{
+        ClosureCaptureEffect, ClosureCaptureMode, UnitDropPoint, UnitDropTarget,
+    };
+    for body in [
+        "val f: move () -> Unit = move { read(xs) }\nif (flag) { return }\nval used = f()",
+        "if (flag) { val f: move () -> Unit = move { read(xs) }\nval used = f() }",
+    ] {
+        let text = format!(
+            "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean, own xs: List<Int>) {{ {body} }}"
+        );
+        let unit = UnitSource::analyze("continuation-capture.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        let [capture] = unit.ownership().captures() else {
+            panic!("one actual environment: {body}");
+        };
+        assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+        let target = UnitDropTarget::Captured {
+            closure: capture.lambda(),
+            source: capture.source(),
+        };
+        assert_eq!(unit.sources().slice(capture.reference_span()), Ok("xs"));
+        let drops = unit
+            .ownership()
+            .drops()
+            .iter()
+            .filter(|drop| drop.target() == target)
+            .collect::<Vec<_>>();
+        assert!(
+            drops.iter().any(|drop| {
+                let UnitDropPoint::CallReturn(call) = drop.point() else {
+                    return false;
+                };
+                let node = unit
+                    .parsed()
+                    .ast()
+                    .expressions()
+                    .get(call.expression())
+                    .unwrap();
+                unit.sources().slice(node.span()) == Ok("f()")
+            }),
+            "the exact captured owner stays alive through the live call: {drops:?}"
+        );
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap_or_else(|e| panic!("{body}: {e:?}"));
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|inst| {
+                    matches!(&inst.operation, Operation::ClosureConstruct { captures, .. }
+                if matches!(captures.as_slice(), [ClosureCaptureOperand::Owned(_)]))
+                })
+                .count(),
+            1
+        );
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|inst| {
+                    matches!(
+                        &inst.operation,
+                        Operation::CallableInvoke { .. } | Operation::CallableInvokeView { .. }
+                    )
+                })
+                .count(),
+            1
+        );
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+
+        let visible = text.replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { if (xs.size == 1) { println(\"live\") } }",
+        );
+        let executable = format!(
+            "{visible}\nfun entry(): Unit {{ run(true, listOf(1)); run(false, listOf(1)) }}"
+        );
+        let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+            "continuation-capture.ko",
+            &executable,
+        );
+        let output =
+            crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
+        crate::native_tests::boxed_enum_tests::assert_success(&output, b"live\n");
+    }
+}
