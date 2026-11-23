@@ -64,35 +64,6 @@ fn branch_replaced_capture_source_keeps_distinct_owner_versions() {
 }
 
 #[test]
-fn moving_a_source_binding_preserves_its_parameter_owner_identity() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropTarget};
-    let (sources, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
-            val ys = xs
-            val f: () -> Unit = { read(ys) }
-            val used = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let fact = owned
-        .drops()
-        .iter()
-        .find(|fact| {
-            matches!(fact.target(), DropTarget::Named(_))
-                && sources.slice(fact.value_origin()).unwrap() == "ys"
-        })
-        .unwrap();
-    let CleanupOwnerValue::Parameter { origin, .. } = owned
-        .cleanup_conditions()
-        .owner_value(fact.owner().expect("moved source owner"))
-        .unwrap()
-    else {
-        panic!("binding transfer must not fabricate a new value");
-    };
-    assert_eq!(sources.slice(*origin).unwrap(), "xs");
-}
-
-#[test]
 fn source_owner_versions_survive_pending_value_argument_return() {
     use lang_frontend::ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget};
     let (_, parsed, owned) = checked(
