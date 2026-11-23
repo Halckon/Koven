@@ -82,3 +82,94 @@ fn ordinary_lowering_proves_the_closed_leaf_reference_bodies() {
         );
     }
 }
+
+#[test]
+fn ordinary_list_borrow_handoff_releases_before_moving_the_same_owner() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::{EntityId, Operation},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\n        fun observe(xs: List<Int>): Unit { if (xs.size == 2) { println(\"borrowed\") } }\n        fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }\n        fun entry(): Unit { val xs = listOf(7, 9); observe(id(xs)); consume(xs) }";
+    let unit = UnitSource::analyze("list-borrow-handoff.ko", source).unwrap();
+    unit.assert_frontend_clean();
+    let [handoff] = unit.ownership().borrow_results().call_uses() else {
+        panic!("one synchronous handoff in the original Unit");
+    };
+    assert!(unit.ownership().borrow_results().range_uses().is_empty());
+    assert_eq!(
+        handoff.end_point(),
+        lang_frontend::ownership_checking::UnitDropPoint::CallReturn(handoff.call())
+    );
+
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let entry_body = module.function(entry).unwrap();
+    let [owner] = entry_body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            matches!(inst.operation, Operation::ContainerConstruct { .. })
+                .then_some(inst.results.as_slice())
+        })
+        .unwrap()
+    else {
+        panic!("one concrete backing owner");
+    };
+    let (source, returned, producer) = entry_body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let (Operation::BorrowCall { source, .. }, [EntityId::Loan(returned)]) =
+                (&inst.operation, inst.results.as_slice())
+            {
+                Some((*source, *returned, inst.id.index()))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_ne!(source, returned);
+    let call = |name: &str, operand: EntityId| {
+        entry_body
+            .instructions
+            .iter()
+            .find_map(|inst| match &inst.operation {
+                Operation::DirectCall {
+                    callee, arguments, ..
+                } if module.function(*callee).unwrap().name.contains(name)
+                    && arguments == &[operand] =>
+                {
+                    Some(inst.id.index())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} must receive {operand:?}"))
+    };
+    let end = |loan| {
+        entry_body
+            .instructions
+            .iter()
+            .find_map(|inst| {
+                (inst.operation == Operation::BorrowEnd { loan }).then_some(inst.id.index())
+            })
+            .unwrap()
+    };
+    let observe = call("observe", EntityId::Loan(returned));
+    let consume = call("consume", *owner);
+    assert!(
+        producer < observe
+            && observe < end(returned)
+            && end(returned) < end(source)
+            && end(source) < consume
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0]);
+    assert_success(&output, b"borrowed\nmoved\n");
+}
