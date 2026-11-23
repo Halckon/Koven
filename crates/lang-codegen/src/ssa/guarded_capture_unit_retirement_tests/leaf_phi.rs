@@ -402,3 +402,93 @@ listOf(2) } else listOf(3) }
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"old\n");
 }
+
+#[test]
+fn prior_callable_backedge_uses_header_value() {
+    const SOURCE: &str = "fun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            var g: () -> Unit = {}
+            for (_ in flags) {
+                val prior = f
+                block { g = prior }
+                block { f = ({ val marker = 1 }) }
+            }
+            val first = g()
+            val second = f()
+        }";
+    let unit = UnitSource::analyze("prior-callable-backedge.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let address = |block, start| {
+        run.instructions
+            .iter()
+            .find_map(|inst| {
+                (inst.block == block
+                    && inst.origin.span().start() == start
+                    && matches!(inst.operation, Operation::FunctionAddress { .. }))
+                .then(|| inst.results[0])
+            })
+            .unwrap()
+    };
+    let preheader = run.blocks[0].id;
+    let init_f = address(preheader, SOURCE.find("{}").unwrap());
+    let init_g = address(preheader, SOURCE.rfind("{}").unwrap());
+    let enters = branch_from(run, preheader);
+    let f = delivered(run, enters, init_f);
+    let g = delivered(run, enters, init_g);
+    let header = run.block(enters.target).unwrap();
+    let TerminatorKind::Conditional {
+        when_true: body,
+        when_false: exhausted,
+        ..
+    } = &header.terminator.as_ref().unwrap().kind
+    else {
+        panic!("loop header")
+    };
+    let repeats = branch_from(run, body.target);
+    let next_f = address(body.target, SOURCE.find("{ val marker").unwrap());
+    assert_eq!(repeats.target, header.id);
+    assert_eq!(delivered(run, repeats, next_f), f);
+    assert_eq!(delivered(run, repeats, delivered(run, body, f)), g);
+    let invokes = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::CallableInvoke { callable, .. } if inst.block == exhausted.target => {
+                Some(EntityId::Value(callable))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        invokes,
+        [delivered(run, exhausted, g), delivered(run, exhausted, f)]
+    );
+
+    let visible = SOURCE
+        .replacen("{}", "{ println(\"first-f\") }", 1)
+        .replacen("{}", "{ println(\"first-g\") }", 1)
+        .replace("val marker = 1", "println(\"new-f\")");
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf<Boolean>()); run(listOf(true)); run(listOf(true, false)) }}"
+    );
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "prior-callable-backedge.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"first-g\nfirst-f\nfirst-f\nnew-f\nnew-f\nnew-f\n",
+    );
+}
