@@ -2,6 +2,10 @@
 
 use lang_frontend::type_checking::standard_environments;
 
+#[path = "support/borrow_rejection_unit.rs"]
+mod borrow_rejection_unit;
+#[path = "unit_iteration_nested_capture_scope/escape.rs"]
+mod escape;
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 #[path = "support/nullable_ownership_unit.rs"]
