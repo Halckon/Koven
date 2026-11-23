@@ -1,5 +1,6 @@
 //! compilation-unit lambda 的 function pointer/concrete closure、thunk 与调用 lowering。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+mod nested;
 
 use std::collections::BTreeMap;
 
@@ -52,6 +53,7 @@ pub(in crate::ssa) struct CapturePlan {
 }
 
 pub(in crate::ssa) struct CallableLayout {
+    enclosing: Option<UnitExpressionId>,
     identity: String,
     parameters: Vec<EntityType>,
     returns: Vec<SsaTypeId>,
@@ -72,6 +74,7 @@ pub(in crate::ssa) struct CallableLayout {
 #[derive(Clone)]
 pub(in crate::ssa) struct CallablePlan {
     pub(in crate::ssa) scope: FunctionId,
+    enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) source_token: crate::ssa::lowering_support::callable_instances::SourceToken,
     pub(in crate::ssa) source_unit: SourceUnitId,
     pub(in crate::ssa) expression: UnitExpressionId,
@@ -124,6 +127,7 @@ pub(super) fn refine_callables(
 pub(super) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
     crate::ssa::refine::RefineThunk {
         expression: plan.expression,
+        enclosing: plan.enclosing,
         body: plan.body,
         result: plan.result_expression,
         environment: plan.environment,
@@ -151,7 +155,7 @@ pub(in crate::ssa) fn declare(
         .iter()
         .map(|plan| (plan.instance.source_token(), plan.id))
         .collect::<BTreeMap<_, _>>();
-    let mut closures = BTreeMap::new();
+    let mut staged = BTreeMap::new();
     for ((source, expression), layout) in layouts {
         let scope = *owners
             .get(&source)
@@ -174,29 +178,33 @@ pub(in crate::ssa) fn declare(
         function
             .add_block(layout.parameters, Origin::Source(layout.span))
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        closures.insert(
-            (scope, expression),
-            CallablePlan {
-                scope,
-                source_token: source,
-                source_unit: layout.source_unit,
-                expression,
-                callable: layout.callable,
-                environment: layout.environment,
-                thunk,
-                body: layout.body,
-                span: layout.span,
-                parameter_symbols: layout.parameter_symbols,
-                parameter_modes: layout.parameter_modes,
-                return_type: layout.return_type,
-                result_expression: layout.result_expression,
-                captures: layout.captures,
-                substitutions: layout.substitutions,
-                static_self: layout.static_self,
-            },
+        staged.insert(
+            (source, expression),
+            (
+                layout.enclosing,
+                CallablePlan {
+                    scope,
+                    enclosing: layout.enclosing,
+                    source_token: source,
+                    source_unit: layout.source_unit,
+                    expression,
+                    callable: layout.callable,
+                    environment: layout.environment,
+                    thunk,
+                    body: layout.body,
+                    span: layout.span,
+                    parameter_symbols: layout.parameter_symbols,
+                    parameter_modes: layout.parameter_modes,
+                    return_type: layout.return_type,
+                    result_expression: layout.result_expression,
+                    captures: layout.captures,
+                    substitutions: layout.substitutions,
+                    static_self: layout.static_self,
+                },
+            ),
         );
     }
-    Ok(closures)
+    nested::bind_enclosing_thunks(staged)
 }
 
 impl UnitExpressionLowerer<'_> {
@@ -473,16 +481,20 @@ pub(in crate::ssa) mod layout {
                 })
                 .filter(|(_, span)| span_contains(instance.span(), *span))
                 .collect::<Vec<_>>();
-            for (expression, span) in &lambdas {
-                if lambdas
-                    .iter()
-                    .any(|(other, owner)| other != expression && strictly_contains(*owner, *span))
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, *span));
-                }
-            }
-            for (expression, span) in lambdas {
+            for &(expression, span) in &lambdas {
                 let id = UnitExpressionId::new(instance.source_unit(), expression);
+                let mut parents = lambdas
+                    .iter()
+                    .filter(|(_, owner)| strictly_contains(*owner, span));
+                let enclosing = if let Some(&(lambda, _)) = parents.next() {
+                    let parent = UnitExpressionId::new(instance.source_unit(), lambda);
+                    if parents.next().is_some() || !nested::admit(owned, typed, id, parent) {
+                        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+                    }
+                    Some(parent)
+                } else {
+                    None
+                };
                 let node = parsed
                     .ast()
                     .expressions()
@@ -835,6 +847,7 @@ pub(in crate::ssa) mod layout {
                     .insert(
                         (instance.source_token(), id),
                         CallableLayout {
+                            enclosing,
                             identity,
                             returns: callable_returns,
                             parameters: thunk_parameters,

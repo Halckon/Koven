@@ -49,7 +49,6 @@ impl Checker<'_, '_> {
                 .flatten()
             })
     }
-
     pub(super) fn local_variable(&mut self, mut declaration: ItemId) -> bool {
         while let Ok(node) = self.inputs.parsed.ast().items().get(declaration) {
             if let Item::Modified {
@@ -319,11 +318,13 @@ impl Checker<'_, '_> {
         self.replacements.insert(assignment_id);
         true
     }
-
     pub(super) fn drops_supported(&self) -> bool {
         let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
             super::super::receiver_receipt::work_count::visit(|c| c.subset_drop_rows += 1);
+            if self.inputs.is_enclosing_capture_drop(fact.target()) {
+                return true;
+            }
             let point_ok = match fact.point() {
                 UnitDropPoint::BranchEntry { control, branch } => {
                     self.shared_if_entry_drop(control, branch, fact.target())
@@ -531,7 +532,6 @@ impl Checker<'_, '_> {
                         )
                 })
     }
-
     fn pending_forwarded_string_argument(
         &self,
         expression: UnitExpressionId,
