@@ -307,3 +307,63 @@ fn single_receiver_receipt_decl_lookup_preserves_cross_source_item_identity() {
     assert_eq!(receipts[0].call.expression(), receipts[1].call.expression());
     assert_ne!(receipts[0].call, receipts[1].call);
 }
+
+#[test]
+fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
+    for n in [8, 16] {
+        let mut text = String::from("class Node { fun touch(): Int = 1 }\n");
+        for i in 0..n {
+            writeln!(text, "fun forward{i}(node: Node): Unit {{ node.touch() }}").unwrap();
+        }
+        text.push_str("fun entry(): Unit { val node = Node()\n");
+        for i in 0..n {
+            writeln!(text, "forward{i}(node)").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "imported_receiver_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        let (((result, routes), receipts), counts) = observe(|| {
+            super::observe(|| {
+                crate::ssa::refine::observe_routing(|| {
+                    crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                        &sources, &inputs, &names, &types, &typed, &owned, decl,
+                    )
+                })
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.starts_with("koven.forward"))
+                .count(),
+            n,
+            "{routes:?}"
+        );
+        assert!(
+            receipts.is_empty(),
+            "borrowed entry is not an owned receiver proof"
+        );
+        assert_eq!(counts.route_bindings, owned.ownership().bindings().len());
+        assert_eq!(counts.receiver_rows, n, "{counts:?}");
+        // One admission probe and one emission probe per reachable caller.
+        // Counting only setup would also pass with a linear admission scan.
+        assert_eq!(counts.receiver_probes, 2 * n, "{counts:?}");
+        assert_eq!(counts.route_ends, 0, "{counts:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
