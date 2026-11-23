@@ -692,3 +692,96 @@ fn owned_pointer_capture_does_not_guess_storage_from_the_function_type() {
         );
     }
 }
+
+#[test]
+fn unit_owned_captures_keep_both_versions_of_a_replaced_source() {
+    use crate::ssa::model::Origin;
+    use lang_frontend::ownership_checking::UnitClosureCaptureSource;
+
+    // This is the original Single owner-identity acceptance source.
+    let text = "fun read(xs: List<Int>) {}\nfun run() {
+            var xs = listOf(1)
+            val f: move () -> Unit = move { read(xs) }
+            xs = listOf(2)
+            val g: move () -> Unit = move { read(xs) }
+            val first = f()
+            val second = g()
+        }";
+    let unit = UnitSource::analyze("lowering.ko", text).unwrap();
+    unit.assert_frontend_clean();
+    let [first, second] = unit.ownership().captures() else {
+        panic!("exactly two real capture formations");
+    };
+    assert_eq!(first.source(), second.source());
+    assert!(matches!(
+        first.source(),
+        UnitClosureCaptureSource::Symbol(_)
+    ));
+    assert_ne!(first.lambda(), second.lambda());
+    for (capture, expected_call) in [(first, "f()"), (second, "g()")] {
+        assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+        assert_eq!(unit.sources().slice(capture.reference_span()), Ok("xs"));
+        let target = UnitDropTarget::Captured {
+            closure: capture.lambda(),
+            source: capture.source(),
+        };
+        let drops = unit
+            .ownership()
+            .drops()
+            .iter()
+            .filter(|fact| fact.target() == target)
+            .collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("exactly one cleanup per captured owner");
+        };
+        let UnitDropPoint::CallReturn(call) = drop.point() else {
+            panic!("the capture is released after its call");
+        };
+        let node = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .unwrap();
+        assert_eq!(unit.sources().slice(node.span()), Ok(expected_call));
+    }
+
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("ordinary Unit must lower both source versions");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let captured_lists = run
+        .instructions
+        .iter()
+        .filter_map(|instruction| match &instruction.operation {
+            Operation::ClosureConstruct { captures, .. } => match captures.as_slice() {
+                [ClosureCaptureOperand::Owned(value)] => Some(*value),
+                _ => panic!("each closure owns exactly its evaluated list"),
+            },
+            _ => None,
+        })
+        .map(|value| {
+            let definition = run
+                .instructions
+                .iter()
+                .find(|instruction| instruction.results == [EntityId::Value(value)])
+                .unwrap();
+            assert!(matches!(
+                definition.operation,
+                Operation::ContainerConstruct { .. }
+            ));
+            let Origin::Source(span) = definition.origin else {
+                panic!("stored value must come from the authenticated source");
+            };
+            unit.sources().slice(span).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(captured_lists, ["listOf(1)", "listOf(2)"]);
+}

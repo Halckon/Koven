@@ -95,47 +95,6 @@ fn source_owner_versions_survive_pending_value_argument_return() {
 }
 
 #[test]
-fn moved_capture_keeps_the_source_value_after_its_binding_is_replaced() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropTarget};
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run() {
-            var xs = listOf(1)
-            val f: move () -> Unit = move { read(xs) }
-            xs = listOf(2)
-            val g: move () -> Unit = move { read(xs) }
-            val first = f()
-            val second = g()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let captures = owned
-        .drops()
-        .iter()
-        .filter(|fact| matches!(fact.target(), DropTarget::Captured { .. }))
-        .collect::<Vec<_>>();
-    assert_eq!(captures.len(), 2);
-    let mut definitions = Vec::new();
-    for fact in captures {
-        let CleanupOwnerValue::Expression { expression, .. } = owned
-            .cleanup_conditions()
-            .owner_value(
-                fact.owner()
-                    .expect("owned capture must retain its source value identity"),
-            )
-            .unwrap()
-        else {
-            panic!("capture must consume the evaluated source, not its later binding");
-        };
-        definitions.push(
-            sources
-                .slice(parsed.ast().expressions().get(*expression).unwrap().span())
-                .unwrap(),
-        );
-    }
-    assert_eq!(definitions, ["listOf(1)", "listOf(2)"]);
-}
-
-#[test]
 fn nested_capture_refers_to_the_immediate_environment_slot() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupOwnerValue, IterationCleanupAction,
