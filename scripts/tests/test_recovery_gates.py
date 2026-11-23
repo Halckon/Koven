@@ -103,13 +103,14 @@ class CompositionContracts(unittest.TestCase):
         self.assertEqual(len(other_targets), len(set(other_targets)))
         # Retain the existing review targets and the bounded additions.
         added_targets = ("multifile_type_signatures", "parser_interface_delegation",
-                         "parser_index_recovery")
+                         "parser_index_recovery", "unit_iteration_nested_capture_scope",
+                         "unit_iteration_sources", "unit_map_iteration_sources")
         for target in added_targets:
             self.assertEqual(1, other_targets.count(target))
         retained_targets = [target for target in other_targets
                             if target not in added_targets]
         self.assertEqual(136, len(retained_targets))
-        self.assertEqual(139, len(other_targets))
+        self.assertEqual(142, len(other_targets))
         self.assertEqual(1, retained_targets.count("formatting"))
         self.assertEqual(1, targets.count("ownership_value_api"))
         self.assertEqual(1, other_targets.count("type_text_extension"))
@@ -138,7 +139,7 @@ class CompositionContracts(unittest.TestCase):
                        "unit_recovery_missing_names", "unit_recovery_rejected_headers",
                        "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error"):
             self.assertEqual(1, targets.count(target))
-        self.assertEqual(23, len(cargo))
+        self.assertEqual(26, len(cargo))
         self.assertEqual(["python3 scripts/check_tutorial.py",
                           "python3 scripts/check_kovenlings.py",
                           "python3 scripts/check_api_examples.py"],

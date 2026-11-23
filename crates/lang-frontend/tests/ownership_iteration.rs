@@ -53,8 +53,6 @@ mod enclosing_owned_captures;
 mod formed_capture_instances;
 #[path = "ownership_iteration/loop_carried_choices.rs"]
 mod loop_carried_choices;
-#[path = "ownership_iteration/map_borrowed.rs"]
-mod map_borrowed;
 #[path = "ownership_iteration/nested_instance_replay.rs"]
 mod nested_instance_replay;
 #[path = "ownership_iteration/origin_fixed_point.rs"]
