@@ -1,6 +1,6 @@
 //! Concrete Unit witnesses for leaf values carried across sequential loop edges.
 use super::{ClosureCaptureOperand, EntityId, Operation, SymbolKind, UnitSource};
-use crate::ssa::model::TerminatorKind;
+use crate::ssa::model::{BlockId, Edge, Function, TerminatorKind};
 
 #[test]
 fn scalar_capture_remains_inside_the_carried_environment() {
@@ -198,4 +198,207 @@ fun run(own xs: List<Int>, flags: List<Boolean>) {
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"retained\nretained\n");
+}
+
+fn branch_from(run: &Function, block: BlockId) -> &Edge {
+    let TerminatorKind::Branch(edge) = &run.block(block).unwrap().terminator.as_ref().unwrap().kind
+    else {
+        panic!("expected an unconditional branch")
+    };
+    edge
+}
+
+fn delivered(run: &Function, edge: &Edge, argument: EntityId) -> EntityId {
+    let slot = edge
+        .arguments
+        .iter()
+        .position(|arg| *arg == argument)
+        .unwrap();
+    run.block(edge.target).unwrap().parameters[slot]
+}
+
+fn carried_to_exhaustion(
+    run: &Function,
+    entry: BlockId,
+    args: &[EntityId],
+) -> (BlockId, Vec<EntityId>) {
+    let entry_edge = branch_from(run, entry);
+    let header = run.block(entry_edge.target).unwrap();
+    let TerminatorKind::Conditional {
+        when_true: body,
+        when_false: exhausted,
+        ..
+    } = &header.terminator.as_ref().unwrap().kind
+    else {
+        panic!("loop header")
+    };
+    let backedge = branch_from(run, body.target);
+    assert_eq!(backedge.target, header.id);
+    let result = args
+        .iter()
+        .map(|&arg| {
+            let param = delivered(run, entry_edge, arg);
+            assert_eq!(delivered(run, backedge, delivered(run, body, param)), param);
+            delivered(run, exhausted, param)
+        })
+        .collect();
+    (exhausted.target, result)
+}
+
+fn then_edge(run: &Function) -> &Edge {
+    let TerminatorKind::Conditional { when_true, .. } =
+        &run.blocks[0].terminator.as_ref().unwrap().kind
+    else {
+        panic!("the original if must retain its explicit edges")
+    };
+    when_true
+}
+
+#[test]
+fn pending_call_loan_survives_through_loop_exhaustion() {
+    const SOURCE: &str = "fun use(xs: List<Int>, n: Int) {}
+fun run(own xs: List<Int>, flags: List<Boolean>) {
+            use(xs, if (true) { for (_ in flags) {}
+0 } else 0)
+        }";
+    let unit = UnitSource::analyze("pending-owner.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let EntityId::Value(owner) = run.blocks[0].parameters[0] else {
+        panic!("initial owner")
+    };
+    let place = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            matches!(inst.operation, Operation::RootPlace { owner: value } if value == owner)
+                .then(|| inst.results[0])
+        })
+        .unwrap();
+    let loan = run.instructions.iter().find_map(|inst| {
+        matches!(inst.operation, Operation::BorrowBegin { place: borrowed, .. } if EntityId::Place(borrowed) == place)
+            .then(|| inst.results[0])
+    }).unwrap();
+    let edge = then_edge(run);
+    let (exhausted, args) = carried_to_exhaustion(
+        run,
+        edge.target,
+        &[
+            delivered(run, edge, EntityId::Value(owner)),
+            delivered(run, edge, loan),
+        ],
+    );
+    let join = branch_from(run, exhausted);
+    let EntityId::Value(owner) = delivered(run, join, args[0]) else {
+        panic!("same carried owner")
+    };
+    let EntityId::Loan(loan) = delivered(run, join, args[1]) else {
+        panic!("same carried loan")
+    };
+    let actions = run
+        .instructions
+        .iter()
+        .filter(|inst| inst.block == join.target)
+        .map(|inst| &inst.operation)
+        .collect::<Vec<_>>();
+    let call = actions
+        .iter()
+        .position(|op| {
+            matches!(op, Operation::DirectCall { arguments, .. }
+        if arguments.first() == Some(&EntityId::Loan(loan)))
+        })
+        .unwrap();
+    let end = actions
+        .iter()
+        .position(|op| **op == Operation::BorrowEnd { loan })
+        .unwrap();
+    let drop = actions
+        .iter()
+        .position(|op| **op == Operation::Drop { owner })
+        .unwrap();
+    assert!(call < end && end < drop);
+
+    let visible = SOURCE.replace(
+        "fun use(xs: List<Int>, n: Int) {}",
+        "fun use(xs: List<Int>, n: Int) { if (xs.size == 2) { if (n == 0) { println(\"observed\") } } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7, 9), listOf<Boolean>()); run(listOf(3, 4), listOf(true, false)) }}"
+    );
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("pending-owner.ko", &executable);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"observed\nobserved\n");
+}
+
+#[test]
+fn old_replacement_owner_survives_until_new_rhs_finishes() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(flags: List<Boolean>) {
+            var target = listOf(1)
+            block { target = if (true) { val observed = read(target)
+for (_ in flags) {}
+listOf(2) } else listOf(3) }
+        }";
+    let unit = UnitSource::analyze("replacement-owner.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let constructed = |block| {
+        run.instructions
+            .iter()
+            .find_map(|inst| {
+                (inst.block == block
+                    && matches!(inst.operation, Operation::ContainerConstruct { .. }))
+                .then(|| inst.results[0])
+            })
+            .unwrap()
+    };
+    let edge = then_edge(run);
+    let (exhausted, args) = carried_to_exhaustion(
+        run,
+        edge.target,
+        &[delivered(run, edge, constructed(run.blocks[0].id))],
+    );
+    let replacement = constructed(exhausted);
+    let join = branch_from(run, exhausted);
+    let old = delivered(run, join, args[0]);
+    let new = delivered(run, join, replacement);
+    assert_ne!(old, new);
+    let drops = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::Drop { owner } => {
+                assert_eq!(inst.block, join.target, "no early drop on the loop edges");
+                Some(EntityId::Value(owner))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(drops, [old, new]);
+
+    let visible = SOURCE.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 1) { println(\"old\") } }",
+    );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run(listOf(true, false)) }}");
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("replacement-owner.ko", &executable);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"old\n");
 }
