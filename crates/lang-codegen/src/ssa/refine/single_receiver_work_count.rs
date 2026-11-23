@@ -367,3 +367,67 @@ fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
 }
+
+#[test]
+fn map_consume_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
+    use crate::ssa::model::Operation;
+
+    for n in [8, 16] {
+        let mut text = String::new();
+        for i in 0..n {
+            writeln!(
+                text,
+                "fun freeze{i}(): Unit {{ val original = mutableMapOf<Int, Int>(); original.consume() }}"
+            ).unwrap();
+        }
+        text.push_str("fun entry(): Unit {\n");
+        for i in 0..n {
+            writeln!(text, "freeze{i}()").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "map_receiver_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        let ((result, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, decl,
+                )
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.starts_with("koven.freeze"))
+                .count(),
+            n
+        );
+        assert_eq!(
+            program
+                .modules
+                .iter()
+                .flat_map(|m| &m.functions)
+                .flat_map(|f| &f.instructions)
+                .filter(|inst| matches!(inst.operation, Operation::MapConsume { .. }))
+                .count(),
+            n,
+        );
+        assert_eq!(counts.receiver_rows, n, "{counts:?}");
+        assert_eq!(counts.receiver_probes, n, "{counts:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
