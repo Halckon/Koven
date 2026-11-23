@@ -18,8 +18,25 @@ impl Builder<'_, '_> {
         if let (Expression::Name, callee_span) = self.node(root)?
             && let Ok(symbol) = self.reference(callee_span)
         {
-            if let Some(&view) = self.borrowed.get(&symbol) {
-                return Ok(Some(PreparedCallee::View(view)));
+            if let Some(&loan) = self.borrowed.get(&symbol) {
+                if let RefineBody::Lambda(thunk) = &self.inputs.body
+                    && let Some(target) = thunk
+                        .captures
+                        .iter()
+                        .find(|capture| capture.symbol == symbol)
+                        .and_then(|capture| capture.callable_view)
+                {
+                    let view = self.value(
+                        ROp::CallableViewOf { source: loan },
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target,
+                        },
+                        callee_span,
+                    )?;
+                    return Ok(Some(PreparedCallee::OpenedCapture(view)));
+                }
+                return Ok(Some(PreparedCallee::View(loan)));
             }
             if let Some(&binding) = self.bindings.get(&symbol) {
                 return Ok(Some(PreparedCallee::Value {
@@ -49,6 +66,18 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(Lowered, Option<ExpressionId>), LoweringError> {
         let (op, consumed_callee) = match prepared {
+            PreparedCallee::OpenedCapture(view) => {
+                if !arguments.is_empty() || !self.is_unit(return_type) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                self.push(
+                    ROp::CallableInvokeView { view, arguments },
+                    Vec::new(),
+                    span,
+                )?;
+                self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+                return Ok((Lowered::Unit, None));
+            }
             PreparedCallee::View(view) => (ROp::CallableInvokeView { view, arguments }, None),
             PreparedCallee::Value {
                 callable,

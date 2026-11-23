@@ -581,3 +581,114 @@ fn assert_pending_callback_paths(text: &str, path: &str) {
         b"after early\ncallback\nafter normal\n",
     );
 }
+
+const OWNED_POINTER_CAPTURE: &str = "fun entry(): Unit {
+    val child: move () -> Unit = move { println(\"child\") }
+    val parent: move () -> Unit = move { child() }
+    val used = parent()
+}";
+
+#[test]
+fn owned_pointer_capture_invokes_the_environment_slot() {
+    use crate::ssa::model::EntityType;
+    let text = OWNED_POINTER_CAPTURE;
+    let unit = UnitSource::analyze("owned-pointer-capture.ko", text).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("one immutable capture-free callable is stored and invoked by its parent");
+    let module = program.module(entry.module()).unwrap();
+    let entry_function = module.function(entry).unwrap();
+    let formations = entry_function
+        .instructions
+        .iter()
+        .filter_map(|item| match &item.operation {
+            Operation::ClosureConstruct {
+                thunk, captures, ..
+            } => Some((*thunk, captures)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(thunk, captures)] = formations.as_slice() else {
+        panic!("only the parent has an environment");
+    };
+    let [ClosureCaptureOperand::Owned(pointer)] = captures.as_slice() else {
+        panic!("the actual child pointer moves into one environment field");
+    };
+    assert!(entry_function.instructions.iter().any(|item| {
+        matches!(item.operation, Operation::FunctionAddress { .. })
+            && item.results == [EntityId::Value(*pointer)]
+    }));
+    let EntityType::Value(pointer_type) =
+        entry_function.entity(EntityId::Value(*pointer)).unwrap().ty
+    else {
+        panic!("an owned function pointer");
+    };
+    let thunk = module.function(*thunk).unwrap();
+    let project = thunk
+        .instructions
+        .iter()
+        .find(|item| matches!(item.operation, Operation::SharedFieldLoan { field: 0, .. }))
+        .unwrap();
+    let [EntityId::Loan(storage)] = project.results.as_slice() else {
+        panic!("borrow of the actual environment slot");
+    };
+    assert!(matches!(
+        thunk.entity(EntityId::Loan(*storage)).unwrap().ty,
+        EntityType::Loan { target, .. } if target == pointer_type
+    ));
+    let opened = thunk.instructions.iter().find(|item| {
+        matches!(item.operation, Operation::CallableViewOf { source } if source == *storage)
+    }).unwrap();
+    let [EntityId::Loan(view)] = opened.results.as_slice() else {
+        panic!("separate view of the stored pointer");
+    };
+    assert!(thunk.instructions.iter().any(|item| {
+        matches!(&item.operation, Operation::CallableInvokeView { view: used, arguments } if used == view && arguments.is_empty())
+    }));
+    crate::ssa::verify::verify_program(&program).unwrap();
+    assert!(
+        module
+            .functions
+            .iter()
+            .flat_map(|function| &function.instructions)
+            .all(|item| { !matches!(item.operation, Operation::HeapAllocate { .. }) }),
+        "a concrete environment needs no heap allocation"
+    );
+    let output = crate::native_tests::emit_link_and_run("owned-pointer-capture.ko", text, "entry");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"child\n");
+}
+
+#[test]
+fn owned_pointer_capture_does_not_guess_storage_from_the_function_type() {
+    for (case, text) in [
+        (
+            "mutable pointer slot",
+            OWNED_POINTER_CAPTURE.replace("val child:", "var child:"),
+        ),
+        (
+            "child has an environment",
+            OWNED_POINTER_CAPTURE.replace(
+                "    val child: move () -> Unit = move { println(\"child\") }",
+                "    val text = \"child\"\n    val child: move () -> Unit = move { println(text) }",
+            ),
+        ),
+    ] {
+        let unit = UnitSource::analyze("owned-pointer-boundary.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        let error = unit
+            .lower_entry(unit.declaration("entry", SymbolKind::Function))
+            .err()
+            .expect(case);
+        assert_eq!(
+            error.kind,
+            crate::ssa::LoweringErrorKind::UnsupportedNode,
+            "{case}"
+        );
+        assert_eq!(
+            error.span.and_then(|span| unit.sources().slice(span).ok()),
+            Some("child"),
+            "{case}: the parent must not treat a mutable or non-pointer capture as thin"
+        );
+    }
+}

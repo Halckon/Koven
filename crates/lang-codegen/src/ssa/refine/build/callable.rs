@@ -34,6 +34,7 @@ pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 
 pub(super) enum PreparedCallee {
     View(Slot),
+    OpenedCapture(Slot),
     Value {
         callable: Slot,
         consumed_callee: Option<ExpressionId>,

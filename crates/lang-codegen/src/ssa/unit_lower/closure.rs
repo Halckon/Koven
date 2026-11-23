@@ -45,6 +45,7 @@ pub(in crate::ssa) struct CapturePlan {
     unit_ty: UnitTypeId,
     ty: SsaTypeId,
     storage: SsaTypeId,
+    callable_view: Option<SsaTypeId>,
     mode: ClosureCaptureMode,
     effect: ClosureCaptureEffect,
     span: Span,
@@ -108,6 +109,7 @@ pub(super) fn refine_callables(
                         .map(|capture| crate::ssa::refine::RefineCapture {
                             symbol: capture.symbol,
                             ty: capture.ty,
+                            checked_pointer: capture.callable_view.is_some(),
                             mode: capture.mode,
                             effect: capture.effect,
                         })
@@ -132,6 +134,7 @@ pub(super) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThu
                 symbol: capture.symbol,
                 ty: capture.unit_ty,
                 storage: capture.storage,
+                callable_view: capture.callable_view,
                 mode: capture.mode,
                 span: capture.span,
             })
@@ -258,7 +261,65 @@ pub(in crate::ssa) mod layout {
     //! Callable layouts precede source signatures; thunk declarations follow them.
 
     use super::*;
-    use lang_frontend::parser::Statement;
+    use lang_frontend::{
+        ownership_checking::UnitCallableOrigin,
+        parser::{Item, NameMarker, Statement, VariableKind},
+    };
+
+    // A function signature does not determine whether the value needs an
+    // environment. Require this exact local binding's checked pointer producer.
+    fn owned_pointer_initializer(
+        parsed: &lang_frontend::parser::ParsedFile,
+        facts: (
+            &ValidatedCompilationUnitNames,
+            &lang_frontend::type_checking::CompilationUnitTypes,
+            &dyn UnitLoweringFacts,
+        ),
+        source: &BTreeMap<usize, (Span, Span, ExpressionId)>,
+        symbol: UnitSymbolId,
+        concrete: UnitTypeId,
+        scope: Span,
+        capture: Span,
+    ) -> Option<()> {
+        let (names, typed, owned) = facts;
+        let unit = names
+            .names()
+            .source_units()
+            .get(symbol.source_unit().index())?;
+        let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
+        if declaration.kind() != SymbolKind::Variable {
+            return None;
+        }
+        let UnitTypeKind::Function {
+            parameters,
+            return_type,
+            ..
+        } = typed.types().get(concrete)?
+        else {
+            return None;
+        };
+        if !parameters.is_empty() || builtin_type(typed, *return_type) != Some(BuiltinType::Unit) {
+            return None;
+        }
+        let &(name, binding, initializer) = source.get(&declaration.span().start())?;
+        if name != declaration.span()
+            || !span_contains(scope, binding)
+            || binding.end() > capture.start()
+        {
+            return None;
+        }
+        let id = UnitExpressionId::new(symbol.source_unit(), initializer);
+        let node = parsed.ast().expressions().get(initializer).ok()?;
+        if !matches!(node.payload(), Expression::Lambda { .. })
+            || typed.expression_type(id) != Some(concrete)
+            || owned.callable_origin(id)?.origin() != UnitCallableOrigin::Lambda(id)
+            || !owned.closure(id)?.move_owned()
+            || owned.captures_of(id).next().is_some()
+        {
+            return None;
+        }
+        Some(())
+    }
 
     fn shared_capture_storage(
         module: &mut Module,
@@ -280,6 +341,7 @@ pub(in crate::ssa) mod layout {
         types: &mut UnitTypeLowering,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
+        let mut immutable_locals = BTreeMap::new();
         for (ordinal, instance) in instances.iter().enumerate() {
             let references =
                 super::super::symbol_references(names, instance.source_unit(), Namespace::Value);
@@ -527,7 +589,59 @@ pub(in crate::ssa) mod layout {
                             capture.reference_span(),
                         ));
                     }
-                    let ty = types.intern(module, typed, concrete, capture.reference_span())?;
+                    let capture_span = capture.reference_span();
+                    let (ty, callable_view) = if matches!(
+                        typed.types().get(concrete),
+                        Some(UnitTypeKind::Function { .. })
+                    ) && capture.mode() == ClosureCaptureMode::Owned
+                        && capture.effect() == ClosureCaptureEffect::Move
+                        && owned_pointer_initializer(
+                            parsed,
+                            (names, typed, owned),
+                            immutable_locals
+                                .entry(instance.source_unit())
+                                .or_insert_with(|| {
+                                    parsed
+                                        .ast()
+                                        .items()
+                                        .iter()
+                                        .filter_map(|(_, item)| match item.payload() {
+                                            Item::Variable {
+                                                kind: VariableKind::Val,
+                                                name: NameMarker::Present(name),
+                                                initializer,
+                                                ..
+                                            } => Some((
+                                                name.start(),
+                                                (*name, item.span(), *initializer),
+                                            )),
+                                            _ => None,
+                                        })
+                                        .collect()
+                                }),
+                            symbol,
+                            concrete,
+                            instance.span(),
+                            capture_span,
+                        )
+                        .is_some()
+                    {
+                        let signature = crate::ssa::model::CallableSignature {
+                            parameters: Vec::new(),
+                            returns: Vec::new(),
+                            never_returns: false,
+                        };
+                        let invalid =
+                            |_| lowering_error(LoweringErrorKind::InvalidModel, capture_span);
+                        (
+                            module
+                                .add_function_pointer_signature(signature.clone())
+                                .map_err(invalid)?,
+                            Some(module.add_callable_view_type(signature).map_err(invalid)?),
+                        )
+                    } else {
+                        (types.intern(module, typed, concrete, capture_span)?, None)
+                    };
                     let (mode, storage) = match capture.mode() {
                         ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
                         ClosureCaptureMode::Shared => (
@@ -542,6 +656,7 @@ pub(in crate::ssa) mod layout {
                         unit_ty: concrete,
                         ty,
                         storage,
+                        callable_view,
                         mode: capture.mode(),
                         effect: capture.effect(),
                         span: capture.reference_span(),
