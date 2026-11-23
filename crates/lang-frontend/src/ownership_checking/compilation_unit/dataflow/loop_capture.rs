@@ -1,8 +1,8 @@
 //! Bounded safety gates for capture environments crossing loop edges.
 use super::{Checker, Flows, OwnershipCheckingError, State};
 use crate::{
-    ast::StatementId,
-    name_resolution::SymbolKind,
+    ast::{ExpressionId, StatementId},
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, OwnershipDeferredReason,
         UnitClosureCaptureSource, UnitOwnershipDeferredFact,
@@ -51,7 +51,7 @@ impl Checker<'_> {
         if self.capture_index.is_empty() {
             return Ok(());
         }
-        if let Some(lambda) = self.repeated_self_capture(statement, body, entry, flows)? {
+        if let Some(lambda) = self.repeated_capture(statement, body, entry, flows)? {
             self.checker_deferred.push(UnitOwnershipDeferredFact::new(
                 self.unit_expression(lambda),
                 OwnershipDeferredReason::RecursiveClosureCapture,
@@ -117,16 +117,15 @@ impl Checker<'_> {
         }
         Ok(())
     }
-    /// A single assignment on an actual backedge wraps the previous instance.
-    /// A preceding local shared lambda may add a child, but cannot replace the
-    /// carried binding. A named List parameter has no fixed iteration count.
-    fn repeated_self_capture(
+    /// A named List parameter has no fixed count. Recognize only repeated
+    /// replacements proved by the resolved captures and actual normal edge.
+    fn repeated_capture(
         &self,
         statement: StatementId,
         body: StatementId,
         entry: &State,
         flows: &Flows,
-    ) -> Result<Option<crate::ast::ExpressionId>, OwnershipCheckingError> {
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let ast = self.parsed.ast();
         let Statement::For { source, .. } = ast.statements().get(statement)?.payload() else {
             return Ok(None);
@@ -158,47 +157,51 @@ impl Checker<'_> {
             [prefix, assignment] => (Some(*prefix), *assignment),
             _ => return Ok(None),
         };
-        let Statement::Expression { expression } = ast.statements().get(assignment)?.payload()
+        let Some((root, replacement)) = self.move_closure_assignment(assignment)? else {
+            return Ok(None);
+        };
+        let lambda = self.unit_expression(replacement);
+        let Some(backedge) = flows.next.as_ref() else {
+            return Ok(None);
+        };
+        let Some(initial) = entry
+            .closures
+            .get(&root)
+            .filter(|origins| !origins.is_empty())
         else {
             return Ok(None);
         };
-        let Expression::Assignment {
-            target,
-            value,
-            operator: AssignmentOperator::Assign,
-            ..
-        } = ast.expressions().get(*expression)?.payload()
-        else {
-            return Ok(None);
-        };
-        if !matches!(ast.expressions().get(*target)?.payload(), Expression::Name)
-            || !matches!(
-                ast.expressions().get(*value)?.payload(),
-                Expression::Lambda {
-                    move_span: Some(_),
-                    ..
-                }
-            )
+        if !backedge
+            .closures
+            .get(&root)
+            .is_some_and(|origins| origins.contains(&lambda))
         {
             return Ok(None);
         }
-        let Some(holder) = self.place(*target)? else {
-            return Ok(None);
-        };
-        let lambda = self.unit_expression(*value);
-        let root = holder.root();
-        if !holder.is_root()
-            || !entry
-                .closures
-                .get(&root)
-                .is_some_and(|origins| !origins.is_empty())
-            || !flows
-                .next
-                .as_ref()
-                .and_then(|backedge| backedge.closures.get(&root))
-                .is_some_and(|origins| origins.contains(&lambda))
+        if let Some(prefix) = prefix
+            && let Statement::Block { elements } = ast.statements().get(prefix)?.payload()
         {
-            return Ok(None);
+            let [first] = elements.as_slice() else {
+                return Ok(None);
+            };
+            let Some((intermediate, first)) = self.move_closure_assignment(*first)? else {
+                return Ok(None);
+            };
+            let first = self.unit_expression(first);
+            // The nested assignment wraps the incoming root; the next one
+            // wraps that result and installs it on the same backedge root.
+            return Ok((intermediate != root
+                && self.only_moved_capture(first) == Some(root)
+                && self.only_moved_capture(lambda) == Some(intermediate)
+                && backedge
+                    .closure_captures
+                    .get(&first)
+                    .is_some_and(|inputs| !inputs.is_disjoint(initial))
+                && backedge
+                    .closure_captures
+                    .get(&lambda)
+                    .is_some_and(|inputs| inputs.len() == 1 && inputs.contains(&first)))
+            .then_some(replacement));
         }
         let child = if let Some(prefix) = prefix {
             let Statement::LocalVariable { declaration } = ast.statements().get(prefix)?.payload()
@@ -234,7 +237,7 @@ impl Checker<'_> {
             };
             if child == root
                 || captures.next().is_some()
-                || capture.mode() != ClosureCaptureMode::Shared
+                || capture.borrow_kind() != Some(crate::ownership_checking::LoanKind::Shared)
                 || capture.effect() != ClosureCaptureEffect::Borrow
                 || !matches!(capture.source(), UnitClosureCaptureSource::Symbol(source) if source != root)
             {
@@ -262,6 +265,56 @@ impl Checker<'_> {
                 _ => return Ok(None),
             }
         }
-        Ok((carried && nested == child.is_some()).then_some(*value))
+        Ok((carried && nested == child.is_some()).then_some(replacement))
+    }
+
+    fn only_moved_capture(
+        &self,
+        lambda: crate::type_checking::UnitExpressionId,
+    ) -> Option<UnitSymbolId> {
+        let mut captures = self.capture_index.for_lambda(lambda);
+        let (_, capture) = captures.next()?;
+        let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
+            return None;
+        };
+        (captures.next().is_none()
+            && capture.mode() == ClosureCaptureMode::Owned
+            && capture.effect() == ClosureCaptureEffect::Move)
+            .then_some(symbol)
+    }
+
+    fn move_closure_assignment(
+        &self,
+        statement: StatementId,
+    ) -> Result<Option<(UnitSymbolId, ExpressionId)>, OwnershipCheckingError> {
+        let ast = self.parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(statement)?.payload()
+        else {
+            return Ok(None);
+        };
+        let Expression::Assignment {
+            target,
+            value,
+            operator: AssignmentOperator::Assign,
+            ..
+        } = ast.expressions().get(*expression)?.payload()
+        else {
+            return Ok(None);
+        };
+        if !matches!(ast.expressions().get(*target)?.payload(), Expression::Name)
+            || !matches!(
+                ast.expressions().get(*value)?.payload(),
+                Expression::Lambda {
+                    move_span: Some(_),
+                    ..
+                }
+            )
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .place(*target)?
+            .filter(|place| place.is_root())
+            .map(|place| (place.root(), *value)))
     }
 }

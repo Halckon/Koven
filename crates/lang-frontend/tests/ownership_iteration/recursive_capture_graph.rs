@@ -36,7 +36,7 @@ fn assert_atomic_unit_deferral(
 #[test]
 fn recursive_owned_chain_with_shared_child_stays_atomically_deferred() {
     use lang_frontend::ownership_checking::{
-        ClosureCaptureEffect, ClosureCaptureMode, OwnershipDeferredReason,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, OwnershipDeferredReason,
     };
 
     let text = "fun read(xs: List<Int>) {}\nfun run(xs: List<Int>, flags: List<Int>) {\nvar f: move () -> Unit = move {}\nfor (_ in flags) {\n    val g: () -> Unit = { read(xs) }\n    f = move { val old = f()\nval borrowed = g() }\n}\nval used = f() }";
@@ -57,6 +57,11 @@ fn recursive_owned_chain_with_shared_child_stays_atomically_deferred() {
         assert_eq!(
             sources.slice(expression.span()),
             Ok("move { val old = f()\nval borrowed = g() }")
+        );
+        assert_eq!(
+            owned.captures()[0].borrow_kind(),
+            Some(LoanKind::Shared),
+            "a mutable captured place must not be mistaken for a shared child"
         );
         let captures = owned
             .captures()
@@ -94,10 +99,10 @@ fn recursive_owned_chain_with_shared_child_stays_atomically_deferred() {
 
 #[test]
 fn recursive_chain_keeps_scoped_shared_source_atomically_deferred() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(first: List<Int>, flags: List<Int>) {
+    use lang_frontend::{
+        diagnostic::DiagnosticDetail, ownership_checking::OwnershipDeferredReason,
+    };
+    let original = "fun read(xs: List<Int>) {}\nfun run(first: List<Int>, flags: List<Int>) {
 var f: move () -> Unit = move {}
 block {
     val xs = listOf(1)
@@ -106,19 +111,65 @@ block {
     f = move { val old = f()\nval used = borrowed() }
 }
 for (_ in flags) { f = move { f() } }
-val used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(
-        owned
-            .deferred()
-            .iter()
-            .any(|deferred| deferred.reason() == OwnershipDeferredReason::RecursiveClosureCapture)
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
+val used = f() }";
+    let no_cycle = original.replace("f = move { f() }", "f = move {}");
+    let no_scope_capture = original.replace("val used = borrowed()", "val used = 0");
+    for (text, recursive, escapes) in [
+        (original, true, true),
+        (no_cycle.as_str(), false, true),
+        (no_scope_capture.as_str(), true, false),
+    ] {
+        with_iteration_unit_evidence(text, |sources, parsed, _, owned| {
+            // Unit proves the source escapes its block independently of the
+            // recursive transport deferral, which alone was the legacy result.
+            if escapes {
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!("one scope-escape diagnostic: {:?}", owned.diagnostics());
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0135");
+                let primary = diagnostic.primary_span();
+                assert_eq!(sources.slice(primary), Ok("xs"));
+                assert_eq!(
+                    primary.start(),
+                    text.find("read(xs) }").unwrap() + "read(".len()
+                );
+                let [DiagnosticDetail::Label(declaration)] = diagnostic.details() else {
+                    panic!("label must point to the original local binding");
+                };
+                assert_eq!(sources.slice(declaration.span()), Ok("xs"));
+                assert_eq!(
+                    declaration.span().start(),
+                    text.find("val xs").unwrap() + "val ".len()
+                );
+            } else {
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            }
+            let recursions = owned
+                .deferred()
+                .iter()
+                .map(|fact| {
+                    assert_eq!(
+                        fact.reason(),
+                        OwnershipDeferredReason::RecursiveClosureCapture
+                    );
+                    let node = parsed
+                        .ast()
+                        .expressions()
+                        .get(fact.expression().expression())
+                        .unwrap();
+                    assert_eq!(sources.slice(node.span()), Ok("move { f() }"));
+                    node.span().start()
+                })
+                .collect::<Vec<_>>();
+            let expected = text
+                .match_indices("move { f() }")
+                .map(|(start, _)| start)
+                .collect::<Vec<_>>();
+            assert_eq!(recursions, expected);
+            assert_eq!(recursions.len(), if recursive { 2 } else { 0 });
+            assert_atomic_unit_deferral(owned);
+        });
+    }
 }
 
 #[test]
@@ -178,21 +229,49 @@ fn closure_holding_two_recursive_loop_roots_stays_atomically_deferred() {
 
 #[test]
 fn mutually_recursive_loop_captures_do_not_publish_a_truncated_phi() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+    use lang_frontend::ownership_checking::{
+        ClosureCaptureEffect, ClosureCaptureMode, OwnershipDeferredReason,
+    };
 
-    let (_, _, owned) = checked(
-        "fun run(flags: List<Int>) { var f: move () -> Unit = move {}\nvar g: move () -> Unit = move {}\nfor (_ in flags) { block { f = move { g() } }\ng = move { f() } }\nval used = g() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.deferred().len(), 1);
-    assert_eq!(
-        owned.deferred()[0].reason(),
-        OwnershipDeferredReason::RecursiveClosureCapture
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
+    let text = "fun run(flags: List<Int>) { var f: move () -> Unit = move {}\nvar g: move () -> Unit = move {}\nfor (_ in flags) { block { f = move { g() } }\ng = move { f() } }\nval used = g() }";
+    with_iteration_unit_evidence(text, |sources, parsed, _, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [deferred] = owned.deferred() else {
+            panic!("one carried cycle, got {:?}", owned.deferred());
+        };
+        assert_eq!(
+            deferred.reason(),
+            OwnershipDeferredReason::RecursiveClosureCapture
+        );
+        let lambda = parsed
+            .ast()
+            .expressions()
+            .get(deferred.expression().expression())
+            .unwrap();
+        assert_eq!(sources.slice(lambda.span()), Ok("move { f() }"));
+        assert_eq!(
+            owned
+                .captures()
+                .iter()
+                .map(|capture| {
+                    assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+                    assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+                    sources.slice(capture.reference_span()).unwrap()
+                })
+                .collect::<Vec<_>>(),
+            ["g", "f"]
+        );
+        assert_atomic_unit_deferral(owned);
+    });
+    let finite = text
+        .replace("g = move { f() }", "g = move {}")
+        .replace("val used = g()", "val used = f()");
+    with_iteration_unit_evidence(&finite, |_, _, _, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert_eq!(owned.iterations().len(), 1);
+        assert!(owned.clone().validate().is_ok());
+    });
 }
 
 #[test]
