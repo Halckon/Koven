@@ -376,3 +376,176 @@ val used = g() } }";
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"inside\n");
 }
+
+const SIBLING_SHARED: &str = "fun read(xs: List<Int>) {}\nfun run() { val xs = listOf(1)\nval g: () -> Unit = { read(xs) }\nval h: () -> Unit = { read(xs) }\nval f: move () -> Unit = move { val first = g()\nval second = h() }\nval used = f() }";
+
+#[test]
+fn sibling_captures_release_both_loans_before_the_original_owner() {
+    use crate::ssa::model::{EntityType, TerminatorKind};
+    use crate::ssa::verify::{VerifyErrorKind, VerifyLocation};
+    let unit = UnitSource::analyze("sibling-shared-capture.ko", SIBLING_SHARED).unwrap();
+    unit.assert_frontend_clean();
+    let (mut program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("two scope-local shared closures held by one concrete owner");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let formations = run
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [g, h, outer] = formations.as_slice() else {
+        panic!("two separately formed borrowed closures and the owning outer");
+    };
+    let shared = |inst: &crate::ssa::model::Instruction| {
+        let Operation::ClosureConstruct { captures, .. } = &inst.operation else {
+            unreachable!()
+        };
+        let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+            panic!("shared operand")
+        };
+        let [EntityId::Value(closure)] = inst.results.as_slice() else {
+            panic!("closure owner")
+        };
+        let begin = run
+            .instructions
+            .iter()
+            .find(|i| i.results == [EntityId::Loan(*loan)])
+            .unwrap();
+        let Operation::BorrowBegin { place, .. } = begin.operation else {
+            panic!("actual loan")
+        };
+        let root = run
+            .instructions
+            .iter()
+            .find(|i| i.results == [EntityId::Place(place)])
+            .unwrap();
+        let Operation::RootPlace { owner } = root.operation else {
+            panic!("actual List owner")
+        };
+        (*loan, *closure, owner)
+    };
+    let (g_loan, g, backing) = shared(g);
+    let (h_loan, h, same_backing) = shared(h);
+    assert_ne!(g_loan, h_loan);
+    assert_eq!(backing, same_backing);
+    let Operation::ClosureConstruct {
+        thunk, captures, ..
+    } = &outer.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        captures,
+        &[
+            ClosureCaptureOperand::Owned(g),
+            ClosureCaptureOperand::Owned(h)
+        ]
+    );
+    let [EntityId::Value(wrapped)] = outer.results.as_slice() else {
+        panic!("outer owner")
+    };
+    let drop_position = |owner| {
+        let hits = run
+            .instructions
+            .iter()
+            .filter(|i| i.operation == Operation::Drop { owner })
+            .collect::<Vec<_>>();
+        let [drop] = hits.as_slice() else {
+            panic!("one exact drop for {owner:?}")
+        };
+        (drop.block, drop.id.index())
+    };
+    let owned_drop = drop_position(*wrapped);
+    let source_drop = drop_position(backing);
+    assert_eq!(owned_drop.0, source_drop.0);
+    assert!(owned_drop.1 < source_drop.1);
+    // The verified Drop of the outer transfers/releases both child loan sets.
+    assert!(!run.instructions.iter().any(|i| matches!(i.operation,
+        Operation::Drop { owner } if owner == g || owner == h)));
+
+    let thunk_id = *thunk;
+    let thunk = module.function(thunk_id).unwrap();
+    let views = thunk
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::CallableInvokeView { view, .. } => Some((inst.id, view)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(first, a), (second, b)] = views.as_slice() else {
+        panic!("two actual view calls")
+    };
+    assert_ne!(a, b);
+    assert!(first.index() < second.index());
+    let entry_types = thunk.blocks[0]
+        .parameters
+        .iter()
+        .map(|entity| thunk.entity(*entity).unwrap().ty)
+        .collect();
+
+    let visible = SIBLING_SHARED.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs.size == 1) { println(\"read\") } }",
+    );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run() }}");
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "sibling-shared-capture.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"read\nread\n");
+
+    // On the same concrete field types, a second reachable way to call the
+    // thunk loses the authenticated closure formation proof.
+    let module = &mut program.modules[entry.module().index()];
+    let origin = crate::ssa::model::Origin::Source(
+        unit.parsed()
+            .ast()
+            .expressions()
+            .iter()
+            .next()
+            .unwrap()
+            .1
+            .span(),
+    );
+    let alternate = module
+        .add_function("alternate_sibling_entry", vec![], origin.clone())
+        .unwrap();
+    let function = module.function_mut(alternate).unwrap();
+    let block = function.add_block(entry_types, origin.clone()).unwrap();
+    let arguments = function.block(block).unwrap().parameters.clone();
+    function
+        .append_instruction(
+            block,
+            Operation::DirectCall {
+                callee: thunk_id,
+                receiver: None,
+                arguments,
+            },
+            Vec::<EntityType>::new(),
+            origin.clone(),
+        )
+        .unwrap();
+    function
+        .set_terminator(block, TerminatorKind::Return { values: vec![] }, origin)
+        .unwrap();
+    let errors = crate::ssa::verify::verify_program(&program)
+        .expect_err("bare direct call cannot use the closure caller's proof");
+    for use_at in [*first, *second] {
+        assert!(
+            errors.errors.iter().any(
+                |error| error.location == VerifyLocation::Instruction(use_at)
+                    && error.kind
+                        == VerifyErrorKind::OperationContract {
+                            reason: "callable view requires proved current capture contents"
+                        }
+            ),
+            "{errors:?}"
+        );
+    }
+}
