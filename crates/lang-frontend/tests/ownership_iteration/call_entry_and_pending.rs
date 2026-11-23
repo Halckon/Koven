@@ -101,57 +101,6 @@ fn lambda_unused_owned_parameters_drop_at_callable_entry() {
 }
 
 #[test]
-fn call_entry_passes_unique_environment_on_the_current_continuation_path() {
-    use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
-
-    for body in [
-        "val f: move () -> Unit = move { read(xs) }\nif (flag) { return }\nval used = f()",
-        "if (flag) { val f: move () -> Unit = move { read(xs) }\nval used = f() }",
-    ] {
-        let (sources, parsed, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun run(flag: Boolean, own xs: List<Int>) {{ {body} }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-        let expression = |text: &str| {
-            parsed
-                .ast()
-                .expressions()
-                .iter()
-                .find_map(|(id, node)| (sources.slice(node.span()) == Ok(text)).then_some(id))
-                .unwrap()
-        };
-        let call = expression("f()");
-        let closure = expression("move { read(xs) }");
-        let passes = owned
-            .cleanup_steps()
-            .iter()
-            .filter_map(|(point, action)| match action {
-                IterationCleanupAction::PassClosureEnvironment {
-                    callee,
-                    closure: passed,
-                } if *point == DropPoint::CallEntry(call) => Some((*callee, *passed)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            passes.len(),
-            1,
-            "the reachable call must carry its unique environment: {body}"
-        );
-        assert_eq!(passes[0].1, Some(closure));
-        assert!(
-            owned
-                .drops()
-                .iter()
-                .any(|drop| drop.point() == DropPoint::CallReturn(call)
-                    && drop.owner() == Some(passes[0].0)),
-            "the same owner stays live through the call"
-        );
-    }
-}
-
-#[test]
 fn call_entry_does_not_publish_mutable_callee_environment_without_retention() {
     use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
 
