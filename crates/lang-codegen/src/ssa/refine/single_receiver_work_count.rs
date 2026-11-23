@@ -18,6 +18,7 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) conditional_receiver_hits: usize,
     pub(in crate::ssa::refine) subset_drop_index_rows: usize,
     pub(in crate::ssa::refine) subset_drop_rows: usize,
+    pub(in crate::ssa::refine) subset_conditional_drop_index_rows: usize,
     pub(in crate::ssa::refine) subset_conditional_drop_rows: usize,
     pub(in crate::ssa::refine) declaration_rows: usize,
     pub(in crate::ssa::refine) region_rows: usize,
@@ -31,6 +32,7 @@ impl Counts {
         Self {
             subset_drop_index_rows: 0,
             subset_drop_rows: 0,
+            subset_conditional_drop_index_rows: 0,
             subset_conditional_drop_rows: 0,
             ..self
         }
@@ -219,6 +221,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 conditional_receiver_hits: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
+                subset_conditional_drop_index_rows: 0,
                 subset_conditional_drop_rows: 0,
             }
         );
@@ -509,6 +512,20 @@ fn static_self_receiver_delivery_indexes_unit_rows_once_at_8_and_16_calls() {
                     .any(|inst| matches!(inst.operation, Operation::Drop { .. }))
             );
         }
+        let conditional_drop_facts = owned.ownership().conditional_receiver_drops().len();
+        assert!(conditional_drop_facts > 0);
+        assert_eq!(
+            counts.subset_conditional_drop_index_rows, conditional_drop_facts,
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.subset_conditional_drop_rows, conditional_drop_facts,
+            "{counts:?}"
+        );
+        eprintln!(
+            "N={n}: conditional drops {{rows: {}, in-scope candidates: {}}}",
+            counts.subset_conditional_drop_index_rows, counts.subset_conditional_drop_rows
+        );
         assert_eq!(counts.conditional_receiver_rows, n, "{counts:?}");
         // Each relay's delegation has one body check and one emission hit.
         // The concrete receiver call in entry is a miss at those same two sites.

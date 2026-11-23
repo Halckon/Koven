@@ -1,7 +1,7 @@
-//! Ordinary subset preselection by checked physical source and callable scope.
+//! Subset drop preselection by checked physical source and callable scope.
 use lang_frontend::{
     name_resolution::{SourceUnitId, ValidatedCompilationUnitNames},
-    ownership_checking::{UnitDropFact, UnitDropPoint},
+    ownership_checking::{UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint},
     source::{SourceId, Span},
 };
 use std::cell::OnceCell;
@@ -9,7 +9,10 @@ use std::cell::OnceCell;
 type ScopeRows = Vec<(usize, usize)>;
 
 #[derive(Default)]
-pub(in crate::ssa) struct SubsetDropIndex(OnceCell<Option<Vec<ScopeRows>>>);
+pub(in crate::ssa) struct SubsetDropIndex {
+    ordinary: OnceCell<Option<Vec<ScopeRows>>>,
+    conditional: OnceCell<Option<Vec<ScopeRows>>>,
+}
 
 impl SubsetDropIndex {
     pub(super) fn candidates(
@@ -19,28 +22,57 @@ impl SubsetDropIndex {
         scope: Span,
         facts: &[UnitDropFact],
     ) -> Option<Vec<usize>> {
-        let roster = names.names().index().source_units();
-        let source = roster.get(unit.index())?;
-        if source.id() != unit || source.source_id() != scope.source_id() {
-            return None;
-        }
-        let sorted = self
-            .0
-            .get_or_init(|| {
-                let physical = roster
-                    .iter()
-                    .map(|source| source.source_id())
-                    .collect::<Vec<_>>();
-                build(
-                    &physical,
-                    facts
-                        .iter()
-                        .map(|fact| (point_source(fact.point()).index(), fact.value_origin())),
-                )
-            })
-            .as_ref()?;
-        Some(select(sorted.get(unit.index())?, scope))
+        let origins = facts.iter().map(|fact| {
+            #[cfg(test)]
+            super::receiver_receipt::work_count::visit(|c| c.subset_drop_index_rows += 1);
+            (point_source(fact.point()).index(), fact.value_origin())
+        });
+        scoped_candidates(&self.ordinary, names, unit, scope, origins)
     }
+
+    pub(super) fn conditional_candidates(
+        &self,
+        names: &ValidatedCompilationUnitNames,
+        unit: SourceUnitId,
+        scope: Span,
+        facts: &[UnitConditionalReceiverDropFact],
+    ) -> Option<Vec<usize>> {
+        if facts.is_empty() {
+            return Some(Vec::new());
+        }
+        let origins = facts.iter().map(|fact| {
+            #[cfg(test)]
+            super::receiver_receipt::work_count::visit(|c| {
+                c.subset_conditional_drop_index_rows += 1
+            });
+            (point_source(fact.point()).index(), fact.value_origin())
+        });
+        scoped_candidates(&self.conditional, names, unit, scope, origins)
+    }
+}
+
+fn scoped_candidates(
+    index: &OnceCell<Option<Vec<ScopeRows>>>,
+    names: &ValidatedCompilationUnitNames,
+    unit: SourceUnitId,
+    scope: Span,
+    origins: impl Iterator<Item = (usize, Span)>,
+) -> Option<Vec<usize>> {
+    let roster = names.names().index().source_units();
+    let source = roster.get(unit.index())?;
+    if source.id() != unit || source.source_id() != scope.source_id() {
+        return None;
+    }
+    let sorted = index
+        .get_or_init(|| {
+            let physical = roster
+                .iter()
+                .map(|source| source.source_id())
+                .collect::<Vec<_>>();
+            build(&physical, origins)
+        })
+        .as_ref()?;
+    Some(select(sorted.get(unit.index())?, scope))
 }
 
 fn point_source(point: UnitDropPoint) -> SourceUnitId {
@@ -68,8 +100,6 @@ fn build(
 ) -> Option<Vec<ScopeRows>> {
     let mut bins = vec![Vec::new(); sources.len()];
     for (ordinal, (unit, origin)) in origins.enumerate() {
-        #[cfg(test)]
-        super::receiver_receipt::work_count::visit(|c| c.subset_drop_index_rows += 1);
         // Validate the complete physical id (including its SourceMap owner).
         // Unexpected origins require the old whole-product predicate.
         if sources.get(unit) != Some(&origin.source_id()) {

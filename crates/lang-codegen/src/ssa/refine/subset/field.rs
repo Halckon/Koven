@@ -1,4 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
+mod conditional_drop;
+
 use std::collections::BTreeSet;
 
 use lang_frontend::{
@@ -397,31 +399,7 @@ impl Checker<'_, '_> {
         } else {
             drops.iter().all(supported)
         };
-        ordinary
-            && self
-                .inputs
-                .owned
-                .conditional_receiver_drops()
-                .iter()
-                .all(|fact| {
-                    #[cfg(test)]
-                    super::super::receiver_receipt::work_count::visit(|c| {
-                        c.subset_conditional_drop_rows += 1
-                    });
-                    !self.fact_in_function(fact.value_origin())
-                        || self.inside_lambda(fact.value_origin())
-                        || (!match fact.point() {
-                            UnitDropPoint::AfterExpression(expression)
-                            | UnitDropPoint::AfterBinaryOperands(expression) => {
-                                self.branch_form.contains(&expression)
-                            }
-                            _ => false,
-                        } && self.inputs.receiver.is_some_and(|receiver| {
-                            receiver.owner == fact.owner()
-                                && receiver.mode == ParameterMode::Value
-                                && receiver.ty == self.c(fact.receiver_type())
-                        }))
-                })
+        ordinary && self.conditional_drop_facts_supported()
     }
 
     /// A pending argument a jump may abandon: a MoveOnly named owner or non-borrowed
