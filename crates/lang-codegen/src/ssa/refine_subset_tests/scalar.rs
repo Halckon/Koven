@@ -553,10 +553,7 @@ fn default_rc_construction_and_container_size_route_to_refine() {
     }
 }
 
-#[test]
-fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
-    use crate::ssa::model::Operation;
-    let source = r#"
+const MIXED_NULLABLE_REPLACEMENT_SOURCE: &str = r#"
 class Node {}
 fun observe(value: Node): Unit { println("node") }
 fun observeSize(own size: Int): Unit { if (size == 0) { println("map-empty") }; if (size == 2) { println("list-two") } }
@@ -579,6 +576,11 @@ fun f(own input: Node?, own replacement: Node?): Unit {
 }
 fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
 "#;
+
+#[test]
+fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
+    use crate::ssa::model::Operation;
+    let source = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let (result, routed) = super::routing::routes_from_entry(source, "main");
     let program = result.expect("ordinary mixed source lowers");
     let function = program.modules[0]
@@ -614,4 +616,43 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
         &output,
         b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
     );
+}
+
+#[test]
+fn nullable_rebinding_not_container_families_requires_compatibility_in_this_body() {
+    let input = MIXED_NULLABLE_REPLACEMENT_SOURCE;
+    let start = input.find("    val map = ").unwrap();
+    let replacement = input.find("    var x = input").unwrap();
+    let closing = input.find("\n}\nfun main").unwrap();
+    let variant = |prefix: &str, body: &str| {
+        format!("{}{}{}{}", &input[..start], prefix, body, &input[closing..])
+    };
+    let branches = &input[replacement..closing];
+    for (name, source, expected_route, expected_stdout) in [
+        (
+            "replacement without families",
+            variant("", branches),
+            false,
+            b"node\n".as_slice(),
+        ),
+        (
+            "families without nullable control",
+            variant(&input[start..replacement], ""),
+            true,
+            b"map-empty\nlist-two\nmap-empty\nlist-two\nmap-empty\nlist-two\n".as_slice(),
+        ),
+    ] {
+        let (result, routes) = super::routing::routes_from_entry(&source, "main");
+        let program = result.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        assert_eq!(routes.contains(&function.name), expected_route, "{name}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let output =
+            crate::native_tests::emit_link_and_run("mixed-route-control.ko", &source, "main");
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected_stdout);
+    }
 }
