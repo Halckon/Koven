@@ -338,10 +338,17 @@ fn inspect(
                     })
                     .expect("qualified symbol from actual reference")
             };
+            let old = expression(sources, file, old_text);
+            let new = expression(sources, file, new_text);
+            let old_point = UnitDropPoint::AfterStatement(UnitStatementId::new(
+                unit.source_unit(),
+                old_declaration(sources, file),
+            ));
+            let saved = symbol("saved");
             inspect_exit!(
                 owned,
-                UnitExpressionId::new(unit.source_unit(), expression(sources, file, new_text)),
-                UnitExpressionId::new(unit.source_unit(), expression(sources, file, old_text)),
+                UnitExpressionId::new(unit.source_unit(), new),
+                UnitExpressionId::new(unit.source_unit(), old),
                 symbol("key"),
                 symbol("value"),
                 UnitClosureCaptureSource::Symbol,
@@ -350,13 +357,53 @@ fn inspect(
                 UnitDropPoint,
                 component,
                 transfer,
-                symbol("saved"),
-                UnitDropPoint::AfterStatement(UnitStatementId::new(
-                    unit.source_unit(),
-                    old_declaration(sources, file)
-                )),
+                saved,
+                old_point,
                 UnitExpressionId::new(unit.source_unit(), expression(sources, file, "saved()")),
                 UnitDropTarget
+            );
+            // Unit records the capture end as metadata before the environment
+            // drop; neither may move past the component cleanup. This is not
+            // the dynamic instance/slot proof retained in the legacy branch.
+            let exit = owned.map_iterations()[0]
+                .exits()
+                .iter()
+                .find(|exit| {
+                    matches!(
+                        exit.kind(),
+                        UnitIterationExitKind::Break(_)
+                            | UnitIterationExitKind::Continue(_)
+                            | UnitIterationExitKind::Return(_)
+                    )
+                })
+                .expect("jump exit");
+            let new = UnitExpressionId::new(unit.source_unit(), new);
+            let value = symbol("value");
+            let relevant = exit
+                .actions()
+                .iter()
+                .filter_map(|action| match action {
+                    UnitIterationCleanupAction::EndCaptureLoan { closure, .. }
+                        if *closure == new =>
+                    {
+                        Some("capture end")
+                    }
+                    UnitIterationCleanupAction::Drop(drop)
+                        if drop.target() == UnitDropTarget::Named(saved)
+                            && drop.point() == exit.point() =>
+                    {
+                        Some("environment drop")
+                    }
+                    UnitIterationCleanupAction::EndBinding { symbol, .. } if *symbol == value => {
+                        Some("value end")
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                relevant,
+                ["capture end", "environment drop", "value end"],
+                "{exit:?}"
             );
         }
     }
