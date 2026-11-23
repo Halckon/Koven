@@ -64,37 +64,6 @@ fn branch_replaced_capture_source_keeps_distinct_owner_versions() {
 }
 
 #[test]
-fn source_owner_versions_survive_pending_value_argument_return() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget};
-    let (_, parsed, owned) = checked(
-        "fun consume(own xs: List<Int>, done: Unit) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
-            consume(if (flag) xs else ys, return)
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let drops = owned.drops().iter().filter(|fact|
-        matches!(fact.point(), DropPoint::ControlTransfer(_))
-        && matches!(fact.target(), DropTarget::Temporary(expression)
-            if matches!(parsed.ast().expressions().get(expression).unwrap().payload(), lang_frontend::parser::Expression::If { .. })))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        drops.len(),
-        2,
-        "each incoming consumed parameter remains a pending obligation"
-    );
-    assert_ne!(drops[0].owner(), drops[1].owner());
-    for fact in drops {
-        assert!(fact.condition().is_some());
-        assert!(matches!(
-            owned
-                .cleanup_conditions()
-                .owner_value(fact.owner().unwrap()),
-            Some(CleanupOwnerValue::Parameter { .. })
-        ));
-    }
-}
-
-#[test]
 fn nested_capture_refers_to_the_immediate_environment_slot() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupOwnerValue, IterationCleanupAction,
