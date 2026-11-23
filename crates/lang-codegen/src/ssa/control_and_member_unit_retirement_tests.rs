@@ -505,3 +505,37 @@ fn owner_drops_on_straight_path<'a>(
     }
     panic!("pending-owner path cycles");
 }
+
+#[test]
+fn loop_exit_does_not_conflate_pointer_and_capturing_callable_layouts() {
+    const SOURCE: &str = r#"
+fun run(flags: List<Int>) {
+    var g: move () -> Unit = move { println("prior") }
+    var f: move () -> Unit = move { println("empty") }
+    for (_ in flags) {
+        block { f = move { g() } }
+        g = move { println("next") }
+    }
+    val used = f()
+}
+fun main(): Unit {
+    run(listOf<Int>())
+    run(listOf(1))
+    run(listOf(1, 2))
+}
+"#;
+    let unit = UnitSource::analyze("outside-loop-owner.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let entry = unit.declaration("main", SymbolKind::Function);
+    let Err(error) = unit.lower_entry(entry) else {
+        panic!("the loop must not join the initial pointer and captured thunk as one layout");
+    };
+    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+    assert_eq!(
+        unit.sources().slice(error.span.unwrap()),
+        Ok("move { g() }")
+    );
+    // A zero-iteration exit has the original pointer; a real iteration
+    // installs an environment. The local callback test above does not need
+    // such a join because it calls f before leaving the current loop body.
+}
