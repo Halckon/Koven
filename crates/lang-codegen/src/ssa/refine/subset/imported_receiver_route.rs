@@ -81,9 +81,19 @@ impl Checker<'_, '_> {
             || !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
             || self.copyability_of(ty) != Copyability::MoveOnly
             || inputs.typed.is_resource_type(ty) != Some(false)
-            || !inputs.owned.bindings().iter().any(|binding| {
-                binding.symbol() == *symbol && binding.kind() == OwnershipBindingKind::Shared
-            })
+            || !inputs.single_receiver_facts.map_or_else(
+                || {
+                    inputs.owned.bindings().iter().any(|binding| {
+                        binding.symbol() == *symbol
+                            && binding.kind() == OwnershipBindingKind::Shared
+                    })
+                },
+                |index| {
+                    index
+                        .binding(inputs.owned, *symbol)
+                        .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+                },
+            )
         {
             return None;
         }
@@ -110,7 +120,10 @@ impl Checker<'_, '_> {
         if site.dispatch_key().is_none() || !site.delegation().is_empty() {
             return None;
         }
-        let fact = inputs.owned.receiver_fact(id)?;
+        let fact = inputs.single_receiver_facts.map_or_else(
+            || inputs.owned.receiver_fact(id),
+            |index| index.receiver(inputs.owned, id),
+        )?;
         let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
             return None;
         };
