@@ -737,19 +737,126 @@ fn nested_shared_capture_survives_an_intervening_loop_in_its_enclosing_thunk() {
 }
 
 #[test]
-fn nested_iteration_element_capture_is_not_yet_lowered_through_inner_loop() {
+fn nested_iteration_element_capture_survives_inner_loop() {
+    use crate::ssa::model::LoanKind;
+
     const SOURCE: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flags: List<Int>) { for (n in xs) {\nval g: () -> Unit = { read(n) }\nval f: move () -> Unit = move { g() }\nfor (_ in flags) {}\nval used = f()\nbreak } }";
     let unit = UnitSource::analyze("nested-iteration-element.ko", SOURCE).unwrap();
     unit.assert_frontend_clean();
     assert_eq!(unit.ownership().iterations().len(), 2);
-    // Keep the Single phi/call-return test until Unit can lower this exact source
-    // and prove that f() ends the nested capture before iteration cleanup.
-    let error = unit
+    let (program, entry) = unit
         .lower_entry(unit.declaration("run", SymbolKind::Function))
-        .err()
-        .expect("Unit lowering must not infer an unproved nested element capture");
-    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-    let span = error.span.unwrap();
-    assert_eq!(unit.sources().slice(span), Ok("g"));
-    assert_eq!(span.start() as usize, SOURCE.find("g()").unwrap());
+        .expect("the exact source must carry the nested element borrow through the inner loop");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let constructions = run
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [inner, outer] = constructions.as_slice() else {
+        panic!("expected the two source closures");
+    };
+    let Operation::ClosureConstruct { captures, .. } = &inner.operation else {
+        unreachable!();
+    };
+    let [ClosureCaptureOperand::Shared(capture)] = captures.as_slice() else {
+        panic!("inner closure must borrow the actual iteration element");
+    };
+    let element_loan = run
+        .instructions
+        .iter()
+        .find_map(
+            |inst| match (inst.operation.clone(), inst.results.as_slice()) {
+                (Operation::SharedReborrow { source }, [EntityId::Loan(loan)])
+                    if loan == capture =>
+                {
+                    Some(source)
+                }
+                _ => None,
+            },
+        )
+        .unwrap();
+    let place = run
+        .instructions
+        .iter()
+        .find_map(
+            |inst| match (inst.operation.clone(), inst.results.as_slice()) {
+                (
+                    Operation::BorrowBegin {
+                        place,
+                        kind: LoanKind::Shared,
+                    },
+                    [EntityId::Loan(loan)],
+                ) if *loan == element_loan => Some(place),
+                _ => None,
+            },
+        )
+        .unwrap();
+    assert!(run.instructions.iter().any(|inst| {
+        inst.block == inner.block
+            && inst.results == [EntityId::Place(place)]
+            && matches!(inst.operation, Operation::ContainerElementPlace { .. })
+    }));
+    let Operation::ClosureConstruct {
+        captures, thunk, ..
+    } = &outer.operation
+    else {
+        unreachable!();
+    };
+    let [EntityId::Value(inner_owner)] = inner.results.as_slice() else {
+        panic!("expected a concrete inner owner");
+    };
+    assert_eq!(captures, &[ClosureCaptureOperand::Owned(*inner_owner)]);
+    let thunk = module.function(*thunk).unwrap();
+    assert!(
+        thunk
+            .instructions
+            .iter()
+            .any(|inst| { matches!(inst.operation, Operation::CallableInvokeView { .. }) })
+    );
+    let (invoke, carried_owner) = run
+        .instructions
+        .iter()
+        .find_map(|inst| match inst.operation {
+            Operation::CallableInvoke { callable, .. } => Some((inst, callable)),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(invoke.block, outer.block);
+    let params = &run.blocks[invoke.block.index()].parameters;
+    assert!(params.contains(&EntityId::Value(carried_owner)));
+    let [_, EntityId::Loan(carried_element), _, _] = params.as_slice() else {
+        panic!("expected the outer source and element, outer environment, and inner source");
+    };
+    let after_call = run
+        .instructions
+        .iter()
+        .filter(|inst| inst.block == invoke.block && inst.id.index() > invoke.id.index())
+        .map(|inst| &inst.operation)
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            after_call.as_slice(),
+            [Operation::Drop { owner }, Operation::BorrowEnd { loan }, Operation::BorrowEnd { .. }]
+                if *owner == carried_owner && loan == carried_element
+        ),
+        "the exact captured environment must drop before the current element"
+    );
+
+    let visible = SOURCE.replace(
+        "fun read(n: Int) {}",
+        "fun read(n: Int) { if (n == 7) { println(\"seven\") } else { println(\"other\") } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7, 9), listOf(1, 2)); run(listOf(9, 7), listOf<Int>()) }}"
+    );
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "nested-iteration-element.ko",
+        &executable,
+    );
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 3);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"seven\nother\n");
 }

@@ -36,8 +36,25 @@ pub(super) enum CapturedLayout {
     Closure(SsaTypeId),
 }
 
+/// Index exactly named, shared provider elements; do not classify a scalar
+/// local or a destructured projection as the current element place.
+pub(super) fn named_iteration_elements(
+    typed: &CompilationUnitTypes,
+) -> BTreeMap<UnitSymbolId, UnitTypeId> {
+    use lang_frontend::type_checking::UnitSequentialIterationBinding;
+    typed
+        .sequential_iterations()
+        .iter()
+        .filter_map(|plan| match plan.binding() {
+            UnitSequentialIterationBinding::Name(symbol) => Some((*symbol, plan.element_type())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Require a same-instance, already planned immutable closure with one
-/// checked List capture. The caller owns the closure, not its borrowed List.
+/// checked List capture or a shared borrow of a named Int element.
+/// The caller owns the closure, not the underlying borrowed place.
 /// No layout is inferred from the signature.
 pub(super) fn owned_literal(
     (layouts, token): (&CallableLayouts, SourceToken),
@@ -46,7 +63,7 @@ pub(super) fn owned_literal(
         &CompilationUnitTypes,
         &dyn UnitLoweringFacts,
     ),
-    locals: &Initializers,
+    (locals, iteration_elements): (&Initializers, &BTreeMap<UnitSymbolId, UnitTypeId>),
     symbol: UnitSymbolId,
     concrete: UnitTypeId,
     scope: Span,
@@ -84,18 +101,23 @@ pub(super) fn owned_literal(
                 ClosureCaptureEffect::Borrow
             )
     );
+    let named_scalar_element = field.mode == ClosureCaptureMode::Shared
+        && field.effect == ClosureCaptureEffect::Borrow
+        && builtin_type(typed, field.unit_ty) == Some(BuiltinType::Int)
+        && iteration_elements.get(&field.symbol) == Some(&field.unit_ty);
     (plan.enclosing.is_none()
         && plan.environment.is_some()
         && typed.expression_type(id) == Some(concrete)
         && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
         && checked_capture
-        && matches!(
-            typed.types().get(field.unit_ty),
-            Some(UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::List,
-                ..
-            })
-        ))
+        && (named_scalar_element
+            || matches!(
+                typed.types().get(field.unit_ty),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::List,
+                    ..
+                })
+            )))
     .then_some(CapturedLayout::Closure(plan.callable))
 }
 
