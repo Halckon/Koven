@@ -455,6 +455,7 @@ pub(in crate::ssa) mod layout {
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
+        let mut iteration_elements = None;
         let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
             let references =
@@ -718,7 +719,12 @@ pub(in crate::ssa) mod layout {
                         capture_layout::owned_literal(
                             (&closures, instance.source_token()),
                             (names, typed, owned),
-                            locals,
+                            (
+                                locals,
+                                iteration_elements.get_or_insert_with(|| {
+                                    capture_layout::named_iteration_elements(typed)
+                                }),
+                            ),
                             symbol,
                             concrete,
                             instance.span(),
