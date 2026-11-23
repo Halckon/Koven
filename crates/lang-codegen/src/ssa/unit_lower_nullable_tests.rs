@@ -88,7 +88,7 @@ fn verify_original_assertion_roots(case: &str, text: &str, roots: &[&str], calle
                 );
             }
         }
-        if root == "inspect" {
+        if root == "inspect" || case == "drop-extracted" {
             assert_original_assertion_semantics(case, text, function);
         }
         super::verify::verify_program(&program).unwrap_or_else(|error| {
@@ -99,6 +99,12 @@ fn verify_original_assertion_roots(case: &str, text: &str, roots: &[&str], calle
             panic!("original assertion root {root} complete LLVM: {error:?}\n{text}")
         });
     }
+}
+
+#[test]
+fn non_null_assertion_drops_the_extracted_parameter_owner() {
+    let original = "class Resource {}\nfun run(own source: Resource?) { val extracted = source!! }";
+    verify_original_assertion_roots("drop-extracted", original, &["run"], &[]);
 }
 
 #[test]
@@ -247,7 +253,7 @@ fn assert_original_assertion_semantics(case: &str, text: &str, function: &super:
         };
         assert!(transported_entities(function, make.results[0]).contains(&EntityId::Value(*owner)));
     }
-    if matches!(case, "grouped" | "boolean" | "nullable") {
+    if matches!(case, "grouped" | "boolean" | "nullable" | "drop-extracted") {
         let column = usize::from(case == "nullable");
         assert!(
             transported_entities(function, function.blocks[0].parameters[column])
@@ -496,6 +502,28 @@ fn assert_original_assertion_semantics(case: &str, text: &str, function: &super:
             panic!("borrow extracted owner");
         };
         assert!(operations.iter().any(|item| item.results == [EntityId::Place(place)] && matches!(item.operation, Operation::RootPlace { owner } if EntityId::Value(owner) == *result)));
+    } else if case == "drop-extracted" {
+        let EntityId::Value(result) = result else {
+            unreachable!()
+        };
+        let drops = function
+            .instructions
+            .iter()
+            .filter(|item| matches!(item.operation, Operation::Drop { .. }))
+            .collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("the source owner must be released exactly once");
+        };
+        assert_eq!(drop.operation, Operation::Drop { owner: *result });
+        assert!(
+            operations[take_at + 1..]
+                .iter()
+                .any(|item| item.id == drop.id)
+        );
+        assert!(matches!(
+            success_block.terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { ref values } if values.is_empty()
+        ));
     } else {
         assert!(matches!(
             case,
