@@ -49,7 +49,6 @@ impl Checker<'_, '_> {
                 .flatten()
             })
     }
-
     pub(super) fn local_variable(&mut self, mut declaration: ItemId) -> bool {
         while let Ok(node) = self.inputs.parsed.ast().items().get(declaration) {
             if let Item::Modified {
@@ -319,7 +318,6 @@ impl Checker<'_, '_> {
         self.replacements.insert(assignment_id);
         true
     }
-
     pub(super) fn drops_supported(&self) -> bool {
         let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
@@ -534,7 +532,6 @@ impl Checker<'_, '_> {
                         )
                 })
     }
-
     fn pending_forwarded_string_argument(
         &self,
         expression: UnitExpressionId,
