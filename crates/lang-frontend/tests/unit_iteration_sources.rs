@@ -1,4 +1,12 @@
-use super::*;
+//! Source-provider ownership and loan semantics through the Unit pipeline.
+use lang_frontend::type_checking::standard_environments;
+
+#[path = "support/borrow_rejection_unit.rs"]
+mod borrow_rejection_unit;
+#[path = "support/parser_test_assertions.rs"]
+mod parser_test_assertions;
+#[path = "support/nullable_ownership_unit.rs"]
+mod unit_ownership_evidence;
 
 fn loan_units(
     text: &str,

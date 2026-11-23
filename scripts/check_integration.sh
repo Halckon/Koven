@@ -12,6 +12,7 @@ fi
 bash scripts/check_core.sh
 cargo test --locked -p lang-frontend --test ownership_iteration
 cargo test --locked -p lang-frontend --test unit_iteration_nested_capture_scope
+cargo test --locked -p lang-frontend --test unit_iteration_sources
 bash scripts/check_stage_integration.sh
 # Core already executes all codegen tests; stage owns the other Guide targets.
 cargo test --locked -p lang-frontend --test guide_litmus
