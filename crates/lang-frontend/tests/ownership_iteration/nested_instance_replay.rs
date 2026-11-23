@@ -21,14 +21,48 @@ fn nested_conditional_capture_defers_until_instance_presence_is_saved() {
 }
 
 #[test]
-fn nested_optional_capture_defers_until_instance_presence_is_saved() {
-    assert_nested_conditional_capture_defers("{}");
+fn nested_optional_capture_cannot_outlive_its_iteration_local_source() {
+    use lang_frontend::diagnostic::DiagnosticDetail;
+    let original = nested_conditional_capture_source("{}");
+    let capture_free = original.replace("{ read(ys) }", "{}");
+    for (text, borrows_local) in [(original.as_str(), true), (capture_free.as_str(), false)] {
+        with_iteration_unit_evidence(text, |sources, _, _, owned| {
+            assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+            if borrows_local {
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!("one lifetime conflict: {:?}", owned.diagnostics());
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0135");
+                let primary = diagnostic.primary_span();
+                assert_eq!(sources.slice(primary), Ok("ys"));
+                assert_eq!(
+                    primary.start(),
+                    text.find("read(ys)").unwrap() + "read(".len()
+                );
+                let [DiagnosticDetail::Label(declaration)] = diagnostic.details() else {
+                    panic!("the conflict identifies its iteration-local source");
+                };
+                assert_eq!(sources.slice(declaration.span()), Ok("ys"));
+                assert_eq!(
+                    declaration.span().start(),
+                    text.find("val ys").unwrap() + "val ".len()
+                );
+                assert!(owned.iterations().is_empty());
+                assert!(owned.drops().is_empty());
+                assert!(owned.loans().is_empty());
+                assert!(owned.direct_call_loan_ends().is_empty());
+                assert!(owned.clone().validate().is_err());
+            } else {
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                assert_eq!(owned.iterations().len(), 1);
+                assert!(owned.clone().validate().is_ok());
+            }
+        });
+    }
 }
 
-fn assert_nested_conditional_capture_defers(initial: &str) {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let source = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {
+fn nested_conditional_capture_source(initial: &str) -> String {
+    "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {
             var f: move () -> Unit = move {}
             for (flag in flags) {
                 val xs = listOf(1)
@@ -39,7 +73,12 @@ fn assert_nested_conditional_capture_defers(initial: &str) {
             }
             val used = f()
         }"
-    .replace("__INITIAL__", initial);
+    .replace("__INITIAL__", initial)
+}
+
+fn assert_nested_conditional_capture_defers(initial: &str) {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+    let source = nested_conditional_capture_source(initial);
     let (_, _, owned) = checked(&source);
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     assert_eq!(owned.deferred().len(), 1, "{:?}", owned.deferred());
