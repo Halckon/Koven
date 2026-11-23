@@ -739,6 +739,7 @@ fn nested_shared_capture_survives_an_intervening_loop_in_its_enclosing_thunk() {
 #[test]
 fn nested_iteration_element_capture_survives_inner_loop() {
     use crate::ssa::model::LoanKind;
+    use crate::ssa::model::TerminatorKind;
 
     const SOURCE: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flags: List<Int>) { for (n in xs) {\nval g: () -> Unit = { read(n) }\nval f: move () -> Unit = move { g() }\nfor (_ in flags) {}\nval used = f()\nbreak } }";
     let unit = UnitSource::analyze("nested-iteration-element.ko", SOURCE).unwrap();
@@ -826,11 +827,51 @@ fn nested_iteration_element_capture_survives_inner_loop() {
         })
         .unwrap();
     assert_ne!(invoke.block, outer.block);
-    let params = &run.blocks[invoke.block.index()].parameters;
-    assert!(params.contains(&EntityId::Value(carried_owner)));
-    let [_, EntityId::Loan(carried_element), _, _] = params.as_slice() else {
-        panic!("expected the outer source and element, outer environment, and inner source");
+    let [EntityId::Value(outer_owner)] = outer.results.as_slice() else {
+        panic!("expected a concrete outer owner");
     };
+    let terminator = |id| &run.block(id).unwrap().terminator.as_ref().unwrap().kind;
+    let TerminatorKind::Branch(entry_edge) = terminator(outer.block) else {
+        panic!("formation must lead into the inner loop header");
+    };
+    let position = |entity| {
+        entry_edge
+            .arguments
+            .iter()
+            .position(|arg| *arg == entity)
+            .unwrap()
+    };
+    let element_slot = position(EntityId::Loan(element_loan));
+    let owner_slot = position(EntityId::Value(*outer_owner));
+    let header = run.block(entry_edge.target).unwrap();
+    let TerminatorKind::Conditional {
+        when_true: body_edge,
+        when_false: exhaustion,
+        ..
+    } = terminator(header.id)
+    else {
+        panic!("the header must choose another iteration or exhaustion");
+    };
+    // Each edge must carry the original element loan and the enclosing owner
+    // together, not just two unrelated same-typed values.
+    let pair = |values: &[EntityId]| [values[element_slot], values[owner_slot]];
+    assert_eq!(pair(&body_edge.arguments), pair(&header.parameters));
+    assert_eq!(pair(&exhaustion.arguments), pair(&header.parameters));
+    assert_eq!(exhaustion.target, invoke.block);
+    let body = run.block(body_edge.target).unwrap();
+    let TerminatorKind::Branch(back_edge) = terminator(body.id) else {
+        panic!("the inner loop body must lead back to the header");
+    };
+    assert_eq!(back_edge.target, header.id);
+    assert_eq!(pair(&back_edge.arguments), pair(&body.parameters));
+    let [
+        EntityId::Loan(carried_element),
+        EntityId::Value(exhausted_owner),
+    ] = pair(&run.block(exhaustion.target).unwrap().parameters)
+    else {
+        panic!("exhaustion must deliver the element and its enclosing owner");
+    };
+    assert_eq!(exhausted_owner, carried_owner);
     let after_call = run
         .instructions
         .iter()
@@ -841,7 +882,7 @@ fn nested_iteration_element_capture_survives_inner_loop() {
         matches!(
             after_call.as_slice(),
             [Operation::Drop { owner }, Operation::BorrowEnd { loan }, Operation::BorrowEnd { .. }]
-                if *owner == carried_owner && loan == carried_element
+                if *owner == carried_owner && *loan == carried_element
         ),
         "the exact captured environment must drop before the current element"
     );
