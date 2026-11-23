@@ -7,6 +7,8 @@ use std::{cell::Cell, collections::HashSet, fmt::Write};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ssa::refine) struct Counts {
+    pub(in crate::ssa::refine) shared_operand_rows: usize,
+    pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
     pub(in crate::ssa::refine) route_ends: usize,
     pub(in crate::ssa::refine) route_drops: usize,
@@ -209,6 +211,8 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 drop_rows: callers,
                 region_candidates: callers,
                 drop_candidates: callers,
+                shared_operand_rows: 0,
+                shared_operand_queries: 0,
                 route_bindings: callers,
                 route_ends: callers,
                 route_drops: callers,
@@ -538,6 +542,67 @@ fn static_self_receiver_delivery_indexes_unit_rows_once_at_8_and_16_calls() {
             counts.conditional_receiver_hits
         );
 
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[test]
+fn borrowed_field_checks_index_shared_operands_once_at_8_and_16_calls() {
+    for n in [8, 16] {
+        let mut text = String::from("value class Packet(val label: String)\n");
+        for i in 0..n {
+            if i % 2 == 0 {
+                writeln!(
+                    text,
+                    "fun show{i}(p: Packet): Unit {{ println((p.label)) }}"
+                )
+                .unwrap();
+            } else {
+                writeln!(text, "fun show{i}(p: Packet): Unit {{ println(p.label) }}").unwrap();
+            }
+        }
+        text.push_str("fun entry(): Unit {\n");
+        for i in 0..n {
+            writeln!(text, "show{i}(Packet(\"msg\".clone()))").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "shared_field_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        let ((result, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, decl,
+                )
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.starts_with("koven.show"))
+                .count(),
+            n,
+            "{routes:?}"
+        );
+        let facts = owned.ownership().loans().len() + owned.ownership().receiver_facts().len();
+        assert!(facts >= n);
+        assert_eq!(counts.shared_operand_rows, facts, "{counts:?}");
+        assert_eq!(counts.shared_operand_queries, n, "{counts:?}");
+        eprintln!("N={n}: shared operand index rows={facts}, queries={n}");
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }

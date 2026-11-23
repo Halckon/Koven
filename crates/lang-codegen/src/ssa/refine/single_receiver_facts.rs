@@ -2,15 +2,18 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget, UnitLoweringFacts,
-        UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact, UnitReceiverOwnershipFact,
+        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget,
+        UnitLoweringFacts, UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact,
+        UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
     },
-    type_checking::UnitExpressionId,
+    type_checking::{UnitCallReceiverOrigin, UnitExpressionId},
 };
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
 };
+
+type SharedCallOperands = HashSet<(UnitExpressionId, UnitExpressionId)>;
 
 #[derive(Default)]
 pub(in crate::ssa) struct SingleReceiverFacts {
@@ -18,6 +21,7 @@ pub(in crate::ssa) struct SingleReceiverFacts {
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
     conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
     ends: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
+    shared_call_operands: OnceCell<SharedCallOperands>,
     named_drops: OnceCell<HashSet<(UnitExpressionId, UnitSymbolId)>>,
 }
 
@@ -85,6 +89,40 @@ impl SingleReceiverFacts {
         #[cfg(test)]
         super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_hits += 1);
         Some(fact)
+    }
+
+    /// Existence, not the first receiver row: preserve every shared operand witness.
+    pub(super) fn has_shared_call_operand(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        ungrouped: UnitExpressionId,
+    ) -> bool {
+        let index = self.shared_call_operands.get_or_init(|| {
+            let mut keys = HashSet::new();
+            for loan in owned.loans() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.shared_operand_rows += 1);
+                if loan.kind() == LoanKind::Shared {
+                    keys.insert((loan.call(), loan.argument()));
+                }
+            }
+            for fact in owned.receiver_facts() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.shared_operand_rows += 1);
+                if fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+                    && let UnitCallReceiverOrigin::Expression(argument) = fact.source()
+                {
+                    keys.insert((fact.call(), argument));
+                }
+            }
+            keys
+        });
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.shared_operand_queries += 1);
+        index.contains(&(call, argument))
+            || (ungrouped != argument && index.contains(&(call, ungrouped)))
     }
 
     pub(super) fn has_end(

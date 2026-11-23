@@ -355,21 +355,28 @@ impl Checker<'_, '_> {
                 value_param,
             )
         };
-        let loans_match = self.inputs.owned.loans().iter().any(|loan| {
-            loan.call() == self.id(call)
-                && (loan.argument() == self.id(value) || loan.argument() == id)
-                && loan.kind() == LoanKind::Shared
-        }) || self.inputs.owned.receiver_facts().iter().any(|fact| {
-            fact.call() == self.id(call)
-                && matches!(
-                    fact.source(),
-                    lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
-                        if expr == self.id(value) || expr == id
-                )
-                && fact.kind()
-                    == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
-        });
-        let ok = field_ok && loans_match;
+        let owned = self.inputs.owned;
+        let call = self.id(call);
+        let argument = self.id(value);
+        let ok = field_ok && self.inputs.single_receiver_facts.map_or_else(
+            || {
+                owned.loans().iter().any(|loan| {
+                    loan.call() == call
+                        && (loan.argument() == argument || loan.argument() == id)
+                        && loan.kind() == LoanKind::Shared
+                }) || owned.receiver_facts().iter().any(|fact| {
+                    fact.call() == call
+                        && matches!(
+                            fact.source(),
+                            lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
+                                if expr == argument || expr == id
+                        )
+                        && fact.kind()
+                            == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
+                })
+            },
+            |index| index.has_shared_call_operand(owned, call, argument, id),
+        );
         if ok && is_migrated_field {
             self.migrated = true;
         }
