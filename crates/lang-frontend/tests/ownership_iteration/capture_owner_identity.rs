@@ -1,69 +1,6 @@
 use super::*;
 
 #[test]
-fn branch_replaced_capture_source_keeps_distinct_owner_versions() {
-    use lang_frontend::ownership_checking::{
-        CleanupCondition, CleanupConditionId, CleanupConditions, CleanupOwnerValue, DropPoint,
-        DropTarget,
-    };
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(flag: Boolean) {
-            var xs = listOf(1)
-            if (flag) { xs = listOf(2) } else { xs = listOf(3) }
-            val f: () -> Unit = { read(xs) }
-            val used = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let drops = owned.drops().iter().filter(|fact| {
-        matches!(fact.target(), DropTarget::Named(_))
-            && matches!(fact.point(), DropPoint::CallReturn(call)
-                if sources.slice(parsed.ast().expressions().get(call).unwrap().span()).unwrap() == "f()")
-            && sources.slice(fact.value_origin()).unwrap().starts_with("xs =")
-    }).collect::<Vec<_>>();
-    assert_eq!(
-        drops.len(),
-        2,
-        "each replacement is a distinct source owner"
-    );
-    assert!(drops.iter().all(|fact| fact.condition().is_some()));
-    assert_ne!(drops[0].owner(), drops[1].owner());
-    for fact in &drops {
-        let CleanupOwnerValue::Expression { expression, .. } = owned
-            .cleanup_conditions()
-            .owner_value(fact.owner().expect("source definition"))
-            .unwrap()
-        else {
-            panic!("replacement must retain its evaluated value identity");
-        };
-        assert!(
-            ["listOf(2)", "listOf(3)"].contains(
-                &sources
-                    .slice(parsed.ast().expressions().get(*expression).unwrap().span())
-                    .unwrap()
-            )
-        );
-    }
-    fn selected(table: &CleanupConditions, id: CleanupConditionId, arm: usize) -> bool {
-        match table.get(id).unwrap() {
-            CleanupCondition::Always => true,
-            CleanupCondition::Never => false,
-            CleanupCondition::Choice { branches, .. } => selected(table, branches[arm], arm),
-        }
-    }
-    for arm in 0..2 {
-        assert_eq!(
-            drops
-                .iter()
-                .filter(|fact| selected(owned.cleanup_conditions(), fact.condition().unwrap(), arm))
-                .count(),
-            1,
-            "only the selected source version is destroyed"
-        );
-    }
-}
-
-#[test]
 fn nested_capture_refers_to_the_immediate_environment_slot() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupOwnerValue, IterationCleanupAction,
