@@ -36,8 +36,9 @@ pub(super) enum CapturedLayout {
     Closure(SsaTypeId),
 }
 
-/// Only a same-instance, already planned immutable move closure with a
-/// single owned List capture. No layout inference from the signature.
+/// Require a same-instance, already planned immutable closure with one
+/// checked List capture. The caller owns the closure, not its borrowed List.
+/// No layout is inferred from the signature.
 pub(super) fn owned_literal(
     (layouts, token): (&CallableLayouts, SourceToken),
     (names, typed, owned): (
@@ -73,13 +74,21 @@ pub(super) fn owned_literal(
     let [field] = plan.captures.as_slice() else {
         return None;
     };
+    let producer = owned.closure(id)?;
+    let checked_capture = matches!(
+        (producer.move_owned(), field.mode, field.effect),
+        (true, ClosureCaptureMode::Owned, ClosureCaptureEffect::Move)
+            | (
+                false,
+                ClosureCaptureMode::Shared,
+                ClosureCaptureEffect::Borrow
+            )
+    );
     (plan.enclosing.is_none()
         && plan.environment.is_some()
         && typed.expression_type(id) == Some(concrete)
         && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
-        && owned.closure(id)?.move_owned()
-        && field.mode == ClosureCaptureMode::Owned
-        && field.effect == ClosureCaptureEffect::Move
+        && checked_capture
         && matches!(
             typed.types().get(field.unit_ty),
             Some(UnitTypeKind::Intrinsic {

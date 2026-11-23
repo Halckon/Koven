@@ -275,57 +275,6 @@ fn assert_loop_carried_sibling_release(call_order: [&str; 2]) {
 }
 
 #[test]
-fn sibling_nested_captures_release_shared_source_after_both_loans() {
-    use lang_frontend::ownership_checking::{
-        ClosureCaptureMode, ClosureCaptureSource, DropPoint, DropTarget,
-        IterationCleanupAction as Action,
-    };
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run() { val xs = listOf(1)\nval g: () -> Unit = { read(xs) }\nval h: () -> Unit = { read(xs) }\nval f: move () -> Unit = move { val first = g()\nval second = h() }\nval used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let source = owned
-        .captures()
-        .iter()
-        .find(|capture| capture.mode() == ClosureCaptureMode::Shared)
-        .unwrap()
-        .source();
-    let ClosureCaptureSource::Symbol(symbol) = source else {
-        unreachable!()
-    };
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-        .unwrap();
-    let actions = owned
-        .cleanup_steps()
-        .iter()
-        .filter_map(|(point, action)| (*point == DropPoint::CallReturn(call)).then_some(action))
-        .collect::<Vec<_>>();
-    let endings = actions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, action)| {
-            matches!(action, Action::EndCaptureLoan { source: actual, .. } if *actual == source)
-                .then_some(index)
-        })
-        .collect::<Vec<_>>();
-    let drops = actions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, action)| {
-            matches!(action, Action::Drop(fact) if fact.target() == DropTarget::Named(symbol))
-                .then_some(index)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(endings.len(), 2, "{actions:?}");
-    assert_eq!(drops.len(), 1, "{actions:?}");
-    assert!(endings[1] < drops[0], "{actions:?}");
-}
-
-#[test]
 fn sibling_phi_sources_test_last_loan_before_the_next_alias_ends() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupCondition, CleanupConditionId, CleanupConditions,

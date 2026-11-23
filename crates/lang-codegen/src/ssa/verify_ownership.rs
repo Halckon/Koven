@@ -58,7 +58,7 @@ pub(super) fn verify_ownership(
     module: &Module,
     function: &Function,
     capture_types: &super::verify::TypeCaptures,
-    trusted_view_fields: Option<&BTreeSet<usize>>,
+    trusted_entry_fields: Option<&crate::ssa::verify::closure_content::EntryFields>,
     errors: &mut Vec<VerifyError>,
 ) {
     provider_lifetime::verify(function, errors);
@@ -69,7 +69,7 @@ pub(super) fn verify_ownership(
         function,
         capture_types,
         &aliases,
-        trusted_view_fields,
+        trusted_entry_fields,
     );
     let reborrows = ReborrowDependencies::compute(module, function);
     for block in &function.blocks {

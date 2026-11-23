@@ -497,6 +497,9 @@ impl Module {
     }
 }
 
+#[path = "closure/entry_capture.rs"]
+mod entry_capture;
+
 pub(in crate::ssa) mod closure_content {
     //! Current callable contents at synchronous Borrow reads and source call boundaries.
 
@@ -504,9 +507,8 @@ pub(in crate::ssa) mod closure_content {
 
     use crate::ssa::{
         model::{
-            ClosureCaptureMode, ClosureCaptureOperand, Definition, EntityId, EntityType, Function,
-            FunctionId, Instruction, InstructionId, LoanId, Module, Operation, PlaceAccess,
-            TerminatorKind,
+            ClosureCaptureOperand, Definition, EntityId, EntityType, Function, Instruction,
+            InstructionId, LoanId, Module, Operation, PlaceAccess, TerminatorKind,
         },
         verify::{
             closure_escape::{TypeCaptures, proof::content_index},
@@ -536,6 +538,9 @@ pub(in crate::ssa) mod closure_content {
         }
     }
 
+    use super::entry_capture::FieldProof;
+    pub(in crate::ssa) use super::entry_capture::{EntryFields, trusted_entry_fields};
+
     type State = Vec<CallableContent>;
 
     struct Proof<'a> {
@@ -544,55 +549,7 @@ pub(in crate::ssa) mod closure_content {
         borrowed: Vec<bool>,
         affected: BTreeMap<EntityId, Vec<usize>>,
         view_loans: Vec<bool>,
-        trusted_view_fields: Option<&'a BTreeSet<usize>>,
-    }
-
-    /// The erased environment is trusted only where every closure formation binds a checked
-    /// shared view and no other instruction can call or expose the thunk directly.
-    pub(in crate::ssa) fn trusted_view_fields(
-        module: &Module,
-    ) -> BTreeMap<FunctionId, BTreeSet<usize>> {
-        let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
-        let mut other_entries = BTreeSet::new();
-        for instruction in module.functions.iter().flat_map(|body| &body.instructions) {
-            match instruction.operation {
-                Operation::ClosureConstruct { thunk, closure, .. } => {
-                    let shared = module
-                        .concrete_closure(closure)
-                        .map(|(_, captures)| {
-                            captures
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(index, capture)| {
-                                    (capture.mode == ClosureCaptureMode::Shared
-                                        && module.callable_view_signature(capture.ty).is_some())
-                                    .then_some(index)
-                                })
-                                .collect::<BTreeSet<_>>()
-                        })
-                        .unwrap_or_default();
-                    fields
-                        .entry(thunk)
-                        .and_modify(|previous| {
-                            previous.retain(|index| shared.contains(index));
-                        })
-                        .or_insert(shared);
-                }
-                Operation::DirectCall { callee, .. }
-                | Operation::BorrowCall { callee, .. }
-                | Operation::RangeCall { callee, .. }
-                | Operation::FunctionAddress { target: callee }
-                | Operation::ContainerGenerate {
-                    initializer: callee,
-                    ..
-                } => {
-                    other_entries.insert(callee);
-                }
-                _ => {}
-            }
-        }
-        fields.retain(|thunk, fields| !fields.is_empty() && !other_entries.contains(thunk));
-        fields
+        trusted_entry_fields: Option<&'a EntryFields>,
     }
 
     /// A helper's entry Borrow relies on the caller proving the same current capture contents.
@@ -601,7 +558,7 @@ pub(in crate::ssa) mod closure_content {
         function: &Function,
         capture_types: &TypeCaptures,
         aliases: &AliasRoots,
-        trusted_view_fields: Option<&BTreeSet<usize>>,
+        trusted_entry_fields: Option<&EntryFields>,
     ) -> BTreeMap<(InstructionId, EntityId), CallableContent> {
         if !function
             .instructions
@@ -615,7 +572,7 @@ pub(in crate::ssa) mod closure_content {
             function,
             capture_types,
             aliases,
-            trusted_view_fields,
+            trusted_entry_fields,
         );
         let entries = content_flow::block_entries(
             function,
@@ -679,10 +636,14 @@ pub(in crate::ssa) mod closure_content {
             for id in &block.instructions {
                 let instruction = function.instruction(*id).expect("verified instruction");
                 for initializer in callable_reads(module, function, instruction) {
-                    reads.insert(
-                        (instruction.id, initializer),
-                        state[content_index(function, initializer)].clone(),
-                    );
+                    let contents = if proof.reads_owned_entry_capture(instruction, initializer) {
+                        // The enclosing invocation proves the live capture contents.
+                        // IDs from the caller are not representable in this thunk.
+                        CallableContent::empty()
+                    } else {
+                        state[content_index(function, initializer)].clone()
+                    };
+                    reads.insert((instruction.id, initializer), contents);
                 }
                 proof.apply(instruction, &mut state);
             }
@@ -774,7 +735,7 @@ pub(in crate::ssa) mod closure_content {
             function: &'a Function,
             types: &TypeCaptures,
             aliases: &AliasRoots,
-            trusted_view_fields: Option<&'a BTreeSet<usize>>,
+            trusted_entry_fields: Option<&'a EntryFields>,
         ) -> Self {
             let entities = all_entities(function);
             let view_loans = entities
@@ -845,11 +806,11 @@ pub(in crate::ssa) mod closure_content {
                 borrowed,
                 affected,
                 view_loans,
-                trusted_view_fields,
+                trusted_entry_fields,
             }
         }
 
-        fn follows_entry_capture(&self, source: LoanId) -> bool {
+        fn entry_capture(&self, source: LoanId, expected: FieldProof) -> bool {
             let Some(Definition::InstructionResult { instruction, .. }) = self
                 .function
                 .entity(EntityId::Loan(source))
@@ -865,9 +826,28 @@ pub(in crate::ssa) mod closure_content {
             else {
                 return false;
             };
-            self.trusted_view_fields
-                .is_some_and(|fields| fields.contains(&field))
+            self.trusted_entry_fields
+                .is_some_and(|fields| fields.contains(&(field, expected)))
                 && self.function.blocks[0].parameters.first() == Some(&EntityId::Loan(base))
+        }
+
+        fn reads_owned_entry_capture(&self, call: &Instruction, operand: EntityId) -> bool {
+            let Operation::CallableInvokeView { view, .. } = call.operation else {
+                return false;
+            };
+            if operand != EntityId::Loan(view) {
+                return false;
+            }
+            let Some(Definition::InstructionResult { instruction, .. }) = self
+                .function
+                .entity(operand)
+                .map(|entity| entity.definition)
+            else {
+                return false;
+            };
+            matches!(self.function.instruction(instruction).expect("verified instruction").operation,
+                Operation::CallableViewOf { source }
+                    if self.entry_capture(source, FieldProof::OwnedClosure))
         }
 
         fn apply(&self, instruction: &Instruction, state: &mut State) {
@@ -918,7 +898,7 @@ pub(in crate::ssa) mod closure_content {
                 // Capturing targets keep the unknown default; capture-free targets keep exact emptiness.
                 Operation::SharedReferenceFollow { source }
                     if self.view_loans[content_index(self.function, instruction.results[0])]
-                        && self.follows_entry_capture(*source) =>
+                        && self.entry_capture(*source, FieldProof::SharedView) =>
                 {
                     Some(CallableContent::empty())
                 }

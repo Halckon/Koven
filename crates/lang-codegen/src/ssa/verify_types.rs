@@ -590,7 +590,7 @@ pub(in crate::ssa) mod module {
         let capture_types =
             (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));
 
-        let trusted_view_fields = closure_content::trusted_view_fields(module);
+        let trusted_entry_fields = closure_content::trusted_entry_fields(module);
 
         for (function_index, function) in module.functions.iter().enumerate() {
             if function.id.module() != module.id || function.id.index() != function_index {
@@ -614,7 +614,7 @@ pub(in crate::ssa) mod module {
                         module,
                         function,
                         types,
-                        trusted_view_fields.get(&function.id),
+                        trusted_entry_fields.get(&function.id),
                         errors,
                     );
                     if errors.len() == before {
