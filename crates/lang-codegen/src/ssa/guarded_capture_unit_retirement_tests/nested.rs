@@ -962,3 +962,37 @@ fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
         }
     }
 }
+
+#[test]
+fn mutable_callable_slot_distinguishes_pointer_from_environment() {
+    let source = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) { var f: move () -> Unit = move {}\nf = (move { read(xs) })\nval used = f() }";
+    let pointer = source.replace("read(xs) })", "read(listOf(7)) })");
+    for (label, text) in [("concrete", source), ("pointer", &pointer)] {
+        let unit = UnitSource::analyze("mutable-callable-slot.ko", text).unwrap();
+        unit.assert_frontend_clean();
+        let (result, routes) = crate::ssa::refine::observe_routing(|| {
+            unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+        });
+        if label == "concrete" {
+            let error = result
+                .err()
+                .expect("different callable physical types are not interchangeable");
+            assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+            assert_eq!(
+                error.span.and_then(|span| unit.sources().slice(span).ok()),
+                Some("move { read(xs) }")
+            );
+        } else {
+            let (program, entry) =
+                result.expect("two thin pointers should use the same physical type");
+            let run = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert!(routes.contains(&run.name), "{routes:?}");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+        }
+    }
+}
