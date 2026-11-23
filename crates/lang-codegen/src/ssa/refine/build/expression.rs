@@ -1,6 +1,8 @@
 //! Expressions in the refined CFG.
 #[path = "expression/call.rs"]
 mod call;
+#[path = "expression/elvis.rs"]
+mod elvis;
 #[path = "expression/nullable_argument.rs"]
 mod nullable_argument;
 use lang_frontend::{
@@ -514,6 +516,9 @@ impl Builder<'_, '_> {
         right: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if operator == BinaryOperator::Elvis {
+            return self.returning_owned_elvis(expression, left, right, span);
+        }
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr

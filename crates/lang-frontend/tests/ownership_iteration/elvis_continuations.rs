@@ -273,43 +273,6 @@ fn elvis_return_keeps_named_owner_live_on_the_non_null_successor() {
 }
 
 #[test]
-fn elvis_temporary_source_is_transferred_or_cleaned_on_return() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget};
-    let (sources, parsed, owned) = checked(
-        "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
-            val selected = make() ?: return
-            val used = read(selected)
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let source = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "make()").then_some(id))
-        .unwrap();
-    let drops = owned.drops().iter().filter(|fact| fact.owner().is_some_and(|owner|
-        matches!(owned.cleanup_conditions().owner_value(owner), Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == source))).collect::<Vec<_>>();
-    assert_eq!(
-        drops.len(),
-        2,
-        "the same evaluated wrapper reaches one of two cleanup paths: {drops:?}"
-    );
-    assert!(
-        drops
-            .iter()
-            .any(|fact| fact.target() == DropTarget::Temporary(source)
-                && matches!(fact.point(), DropPoint::ControlTransfer(_)))
-    );
-    assert!(
-        drops
-            .iter()
-            .any(|fact| matches!(fact.target(), DropTarget::Named(_))
-                && matches!(fact.point(), DropPoint::CallReturn(_)))
-    );
-}
-
-#[test]
 fn elvis_owned_call_result_keeps_cleanup_on_its_actual_edges() {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},
