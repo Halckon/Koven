@@ -534,8 +534,12 @@ pub(in crate::ssa::refine::subset) mod receiver {
             let Ok(call_node) = self.inputs.parsed.ast().expressions().get(call) else {
                 return false;
             };
+            let receiver_fact = self.inputs.single_receiver_facts.map_or_else(
+                || self.inputs.owned.receiver_fact(id),
+                |index| index.receiver(self.inputs.owned, id),
+            );
             if let Some(cond) = self.inputs.owned.conditional_receiver_delivery(id) {
-                if self.inputs.owned.receiver_fact(id).is_some()
+                if receiver_fact.is_some()
                     || self.span_has_control_transfer(call_node.span())
                     || typed.call(id).map(|d| d.target()) != Some(cond.target())
                     || receiver.origin() != cond.source()
@@ -564,7 +568,7 @@ pub(in crate::ssa::refine::subset) mod receiver {
                 self.migrated = true;
                 return true;
             }
-            let Some(fact) = self.inputs.owned.receiver_fact(id) else {
+            let Some(fact) = receiver_fact else {
                 return false;
             };
             if fact.source() != receiver.origin()
