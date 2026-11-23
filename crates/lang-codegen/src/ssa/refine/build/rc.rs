@@ -46,8 +46,11 @@ pub(in crate::ssa::refine::build) mod receiver {
             };
             if self
                 .inputs
-                .owned
-                .conditional_receiver_delivery(call)
+                .single_receiver_facts
+                .map_or_else(
+                    || self.inputs.owned.conditional_receiver_delivery(call),
+                    |index| index.conditional_delivery(self.inputs.owned, call),
+                )
                 .is_some()
             {
                 let receiver_ty = self.c(receiver.ty());

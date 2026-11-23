@@ -538,7 +538,10 @@ pub(in crate::ssa::refine::subset) mod receiver {
                 || self.inputs.owned.receiver_fact(id),
                 |index| index.receiver(self.inputs.owned, id),
             );
-            if let Some(cond) = self.inputs.owned.conditional_receiver_delivery(id) {
+            if let Some(cond) = self.inputs.single_receiver_facts.map_or_else(
+                || self.inputs.owned.conditional_receiver_delivery(id),
+                |index| index.conditional_delivery(self.inputs.owned, id),
+            ) {
                 if receiver_fact.is_some()
                     || self.span_has_control_transfer(call_node.span())
                     || typed.call(id).map(|d| d.target()) != Some(cond.target())
