@@ -1,9 +1,7 @@
-//! Original Single/Unit contracts whose distinct downstream limits remain explicit.
-use super::{checked, nullable_unit};
+//! Unit nullable ownership witnesses for named reads and whole-root transfers.
+use super::nullable_unit;
 use lang_frontend::{
-    ownership_checking::{
-        LoanKind, NullableWhenExtractionKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
-    },
+    ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
     type_checking::{UnitExpressionId, UnitNullableWhenDomain, standard_environments},
 };
 
@@ -12,12 +10,6 @@ pub(super) fn named_nullable_read_borrows_without_extracting() {
     use lang_frontend::type_checking::NullableWhenSubjectCategory;
 
     let text = include_str!("fixtures/named-borrow-read.ko");
-    let old = checked(text);
-    assert!(old.diagnostics().is_empty(), "{:?}", old.diagnostics());
-    let [plan] = old.nullable_whens() else {
-        panic!("one original nullable when")
-    };
-    assert!(plan.extractions().is_empty());
     for rooted in [false, true] {
         let (sources, parsed, owned, _, typed) = nullable_unit::checked_with_evidence(
             text,
@@ -97,18 +89,10 @@ pub(super) fn named_nullable_read_borrows_without_extracting() {
 }
 
 pub(super) fn owned_nullable_node_moves_the_original_root() {
-    let text = include_str!("fixtures/move-node-root.ko");
-    let legacy = checked(text);
-    assert!(legacy.diagnostics().is_empty());
-    assert!(legacy.rc_effects().is_empty());
-    let [legacy_plan] = legacy.nullable_whens() else {
-        panic!("the original nullable when");
-    };
-    let [extraction] = legacy_plan.extractions() else {
-        panic!("only one original payload consume");
-    };
-    assert_eq!(extraction.kind(), NullableWhenExtractionKind::Consume);
-    assert_eq!((extraction.entry(), extraction.alternative()), (1, None));
+    assert_owned_nullable_payload_moves_root(include_str!("fixtures/move-node-root.ko"));
+}
+
+pub(super) fn assert_owned_nullable_payload_moves_root(text: &str) {
     for rooted in [false, true] {
         use lang_frontend::parser::Expression;
         use lang_frontend::type_checking::{Copyability, UnitNullableWhenDomain};
@@ -154,11 +138,16 @@ pub(super) fn owned_nullable_node_moves_the_original_root() {
             Some(proof.inner_type())
         );
         assert_eq!(typed.copyability(proof.inner_type()), Copyability::MoveOnly);
-        let [drop] = owned.drops() else {
+        let root_drops = owned
+            .drops()
+            .iter()
+            .filter(|drop| drop.target() == UnitDropTarget::Named(proof.symbol()))
+            .collect::<Vec<_>>();
+        let [drop] = root_drops.as_slice() else {
             panic!(
                 "only the null edge retires the empty root: {:?}",
                 owned.drops()
-            )
+            );
         };
         assert_eq!(
             drop.point(),

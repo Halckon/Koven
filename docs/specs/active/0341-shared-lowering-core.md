@@ -22145,3 +22145,27 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - **有意改变**：按 [ADR-0034 §3 与方案 A](../../adr/accepted/0034-refine-closures-and-callable-views.md)，Borrow 函数参数通过不拥有的 callable view 传递，不把具体闭包加入被调函数的专门化键。相同递归 `relay` 源码不再重演 Single 的 owner-qualified 实例增长；1024 个互异借用闭包仍有各自的来源和操作数，但只调用一个 `helper<Int>` 实例。两者不是 Single 配额等价。
 - **保持不变**：1025 次使用同一个 callback 来源仍去重，只占一个实际 helper 键。前三条用例已在首轮 [#454 PR CI](https://github.com/Halckon/Koven/actions/runs/44965660554) 的 Linux 和 macOS 物理日志逐条确认，通过不代表标准上限的拒绝分支已验证。
 - **独立的标准上限验证**：Unit 的 `plan_unit_instances` 以 `MAX_UNIT_GENERIC_INSTANCES` 为上限，只对真实专门化键记账（类型实参、静态 self 或 owned callable 实参），普通根不记账。新增 `standard_budget_rejects_one_extra_specialized_key` 用相同的已验证源码分别选根，双布局对照 1024 个真实类型参数组合成功、加一后在原 helper span 报 `InstanceLimitExceeded` 且不改动类型表。只在真实 CI 执行；此记录不预填通过。旧压力断言保留，SPEC-0341 仍 in-progress。
+
+### D10：#454 合入后迁移递归捕获与重复回调的旧对照
+
+- `36f088c7` 已随 [#454](https://github.com/Halckon/Koven/pull/454) 合入。上文的 `InvalidModel` 是修复前记录：当前先借实际 concrete closure，再形成 `CallableViewOf`，不创建 view 类型的 Place，不放宽 verifier。
+- [合入后主干 CI](https://github.com/Halckon/Koven/actions/runs/44988577691) 的两端 Targeted 日志均执行了精确的 `recursive_callable_auxiliary_preserves_exact_shared_lifetimes_and_native_release`。原 240 字节源码在两种 Unit 布局验证 SSA、LLVM、借用终止顺序与原 owner 释放。前端测试保留原源码和 Unit drop 端点，移除已被替代的 Single 对照。
+- 重复同一个回调仍只占一个实际 helper 键。在两端通过的 1025 次 CI 用例之外，普通测试用三次传递保留原来源、键和操作数断言；只退役同结果的旧重复回调压力用例。保留旧两条有意不同的压力对照，直到其历史合同完成独立收口。
+- 下一步继续迁移仍调用单文件前端入口的仓内用例，再直接移除公开入口；保留 Unit 共用的每源名称解析、错误类型和共享实现。此处不改实验 CLI 或 Unit Compatibility，不标记 SPEC-0341 完成。
+
+### D10：按 Unit 新合同退役旧 callable planner 夹具
+
+- 旧递归 owner 特化增长与旧「每个闭包都产生一个 helper 实例」按 ADR-0034 不再是生产合同；对照已在双平台主干以原源码验证，分别改为递归借用 view 有限闭合、不同借用操作数共享一个 helper 键。实际 1024 / 1025 个不同专门化键上限另有 Unit 双平台验证，不以这两个用例替代。
+- 删除只服务于两项历史断言的私有 Single planner 测试引擎及内部数值 guard；保留 Unit 模式、借用来源、精确标准配额和普通重复来源用例。不改 Unit 生产实例规划，也不删除共享 callable arena。
+
+### D10：绑定借用结果的原样端点对照迁入 Unit
+
+- 前端和 Codegen 共用原 `view(source)`、`borrow val item`、`println(item)` 源码；两 Unit 布局仍在结果端点而非 handoff 清理具名 owner。
+- 同一原源码的已验证 SSA 使用实际 `BorrowCall` 返回的 loan 执行 `PrintString`，再唯一结束结果 loan 和真实源 loan，之后才清理同一根 owner。以完整已验证指令序列替代旧 Single 的「调用时没有结束 source」对照，不把 Unit 有界观察表当成完整结束事件流。
+
+### D10：最终类型及相邻旧测试对照收口
+
+- 原循环写入矩阵 50 项在同一源码的 Rooted 和 MemoryDocument 布局保留正确的 provider 序号与原始根因诊断。修复操作数提前退出、布尔条件/分支、延迟 lambda 参数位置与重复 L0165；只有已诊断的真实来源才解释下游别名，间接写入及无已知根的循环不会据此获得执行资格。最终类型测试目标不再调用旧前端入口。
+- Range 的旧 API 拒绝断言改用两布局，保留固定诊断和零事实。运行时 `Any` 保留两布局实际 L0084 原始诊断，不冻结旧路径多出的 L0165。原可空借用与 `inout` 冲突测试保留原源码、完整 L0135 两个有序标签及无可执行事实；独立 last-use 和递归捕获清理用例不动。
+- 全局字段替换的原 `val` / `var` 源码仍在两布局测试。Unit 在类型阶段报告 L0122，不产生 primitive 事实，最终类型和基础验证均拒绝；不以旧路径进入 ownership 但未生成事实作为要求。
+- 以上为局部 Mac 定向验证，不代表旧公开入口已退役。其他仓内消费者继续按实际源码、诊断和生命周期合同迁移；不改实验 CLI 或 Unit Compatibility。

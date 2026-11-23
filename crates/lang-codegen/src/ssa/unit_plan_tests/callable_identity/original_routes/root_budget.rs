@@ -115,8 +115,16 @@ fn original_generic_dedup_uses_only_explicitly_selected_roots() {
 fn original_repeated_callback_origin_deduplicates_before_standard_budget() {
     assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
     // Exact historical generator expanded 0..=1024; keep the source stable if the Unit limit changes.
-    const ORIGINAL_REPEAT_COUNT: usize = 1025;
-    let calls = "helper<Int>(1, callback)\n".repeat(ORIGINAL_REPEAT_COUNT);
+    assert_repeated_callback_origin_uses_one_unit_key::<1025>();
+}
+
+#[test]
+fn repeated_callback_origin_uses_one_unit_key_in_ordinary_suite() {
+    assert_repeated_callback_origin_uses_one_unit_key::<3>();
+}
+
+fn assert_repeated_callback_origin_uses_one_unit_key<const REPEAT_COUNT: usize>() {
+    let calls = "helper<Int>(1, callback)\n".repeat(REPEAT_COUNT);
     let text = format!(
         "fun <T> helper(own value: T, forwarded: (Int)->Int): Unit {{}}\n\
              fun entry(): Unit {{ val callback: (Int)->Int = {{ index -> index }}\n{calls}}}"
@@ -171,8 +179,8 @@ fn original_repeated_callback_origin_deduplicates_before_standard_budget() {
             origins.insert(origin);
             tokens.insert(token);
         }
-        assert_eq!(observed_calls.len(), ORIGINAL_REPEAT_COUNT);
-        assert_eq!(observed_operands.len(), ORIGINAL_REPEAT_COUNT);
+        assert_eq!(observed_calls.len(), REPEAT_COUNT);
+        assert_eq!(observed_operands.len(), REPEAT_COUNT);
         assert_eq!(origins.len(), 1);
         assert_eq!(tokens.len(), 1);
     });

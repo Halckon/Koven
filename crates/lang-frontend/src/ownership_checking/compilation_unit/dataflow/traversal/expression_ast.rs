@@ -114,6 +114,43 @@ impl Checker<'_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
+            } if let Some(selection) = self.elvis_selection(id, left)? => {
+                let errors = self.diagnostics.len();
+                let left_use = if matches!(
+                    selection,
+                    super::super::elvis::ElvisSelection::BorrowedProjection
+                ) {
+                    selection.rhs_use()
+                } else {
+                    ExpressionUse::Read
+                };
+                let mut flows = self.check_expression(left, state, left_use)?;
+                if let Some(next) = flows.next.take() {
+                    if selection.may_skip_rhs() {
+                        let mut selected = next.clone();
+                        if self.diagnostics.len() == errors
+                            && let super::super::elvis::ElvisSelection::Move { expression, .. } =
+                                selection
+                        {
+                            let span = self.parsed.ast().expressions().get(expression)?.span();
+                            self.use_name(expression, span, selection.rhs_use(), &mut selected)?;
+                        }
+                        flows.merge(Flows::next(selected));
+                    }
+                    let right = if escaping {
+                        self.check_escaping_expression(right, next, selection.rhs_use())?
+                    } else {
+                        self.check_expression(right, next, selection.rhs_use())?
+                    };
+                    flows.merge(right);
+                }
+                Ok(flows)
+            }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
             } if escaping => {
                 let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
                 if let Some(next) = flows.next.take() {

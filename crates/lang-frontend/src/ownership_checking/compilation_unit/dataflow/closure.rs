@@ -325,7 +325,16 @@ impl Checker<'_> {
                 != Some(&crate::type_checking::UnitTypeKind::Builtin(
                     crate::type_checking::BuiltinType::Unit,
                 )) {
-            self.check_control_body(body, body_state, ExpressionUse::Read, true)
+            // A MoveOnly tail transfers its result just like an explicit return.
+            // Reading it would let a borrowed place leave the lambda as an owner.
+            let usage = if self.typed.copyability(ty) == Copyability::MoveOnly {
+                ExpressionUse::Consume {
+                    parameter_span: None,
+                }
+            } else {
+                ExpressionUse::Read
+            };
+            self.check_control_body(body, body_state, usage, true)
         } else {
             self.check_statement(body, body_state)
         };
@@ -446,13 +455,15 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
     pub(super) fn closure_origins(
         &self,
         expression: ExpressionId,
         state: &State,
     ) -> Result<BTreeSet<UnitExpressionId>, OwnershipCheckingError> {
         let node = self.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self.known_null_closure_rhs(expression, node.payload())? {
+            return self.closure_origins(rhs, state);
+        }
         Ok(match node.payload() {
             Expression::Lambda { .. } => BTreeSet::from([self.unit_expression(expression)]),
             Expression::Group { expression } => self.closure_origins(*expression, state)?,
@@ -467,7 +478,6 @@ impl Checker<'_> {
                 .unwrap_or_default(),
         })
     }
-
     pub(super) fn closure_result_origins(
         &self,
         expression: ExpressionId,
@@ -495,7 +505,6 @@ impl Checker<'_> {
             _ => self.closure_origins(expression, state),
         }
     }
-
     fn closure_body_origins(
         &self,
         body: StatementId,
@@ -682,7 +691,7 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn release_exclusive_branch(
+    pub(super) fn release_branch_captures(
         &mut self,
         control: ExpressionId,
         branch: usize,
@@ -694,7 +703,16 @@ impl Checker<'_> {
             .and_then(|arms| arms.get(branch))
             .or_else(|| self.when_entry_live_in.get(&(control.index(), branch)))
             .unwrap_or(&self.expression_live_after[control.index()]);
-        for (holder, origins) in self.release_dead_exclusive_captures(live, state) {
+        // Keep iteration capture releases on the enclosing exit protocol.
+        let include_shared = !state.loans.iter().any(|loan| {
+            matches!(
+                loan.owner,
+                ActiveLoanOwner::IterationSource(_)
+                    | ActiveLoanOwner::IterationElement(_)
+                    | ActiveLoanOwner::MapIterationBinding { .. }
+            )
+        });
+        for (holder, origins) in self.release_dead_captures(live, state, include_shared) {
             self.branch_capture_releases
                 .entry((self.unit_expression(control), branch))
                 .or_default()
@@ -709,17 +727,31 @@ impl Checker<'_> {
         live: &BTreeSet<UnitSymbolId>,
         state: &mut State,
     ) -> Vec<(UnitSymbolId, BTreeSet<UnitExpressionId>)> {
-        let exclusive = state
-            .loans
-            .iter()
-            .filter_map(|loan| match loan.owner {
-                ActiveLoanOwner::Closure(origin) if loan.kind == LoanKind::Exclusive => {
-                    Some(origin)
+        self.release_dead_captures(live, state, false)
+    }
+
+    fn release_dead_captures(
+        &self,
+        live: &BTreeSet<UnitSymbolId>,
+        state: &mut State,
+        include_shared: bool,
+    ) -> Vec<(UnitSymbolId, BTreeSet<UnitExpressionId>)> {
+        let mut exclusive = BTreeSet::new();
+        let mut shared = BTreeSet::new();
+        for loan in &state.loans {
+            if let ActiveLoanOwner::Closure(origin) = loan.owner {
+                match loan.kind {
+                    LoanKind::Exclusive => {
+                        exclusive.insert(origin);
+                    }
+                    LoanKind::Shared if include_shared => {
+                        shared.insert(origin);
+                    }
+                    LoanKind::Shared => {}
                 }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-        if exclusive.is_empty() {
+            }
+        }
+        if exclusive.is_empty() && shared.is_empty() {
             return Vec::new();
         }
         let externally_borrowed = state
@@ -753,10 +785,12 @@ impl Checker<'_> {
             .closures
             .iter()
             .filter(|(holder, origins)| {
-                !retain_holder(holder)
-                    && !state
-                        .closure_tree(origins.iter().copied())
-                        .is_disjoint(&exclusive)
+                if retain_holder(holder) {
+                    return false;
+                }
+                let tree = state.closure_tree(origins.iter().copied());
+                // The branch destruction planner needs a single shared holder origin.
+                !tree.is_disjoint(&exclusive) || (origins.len() == 1 && !tree.is_disjoint(&shared))
             })
             .map(|(&symbol, origins)| (symbol, origins.clone()))
             .collect::<Vec<_>>();

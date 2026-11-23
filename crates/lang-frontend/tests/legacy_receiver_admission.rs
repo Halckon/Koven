@@ -1,17 +1,24 @@
-//! A retired checker must not publish success for an owning receiver it cannot model.
+//! Current Unit receiver admission on the original standalone regression sources.
 
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
-    ownership_checking::{UnitDropTarget, check_compilation_unit_ownership, check_ownership},
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
+    ownership_checking::{UnitDropTarget, check_compilation_unit_ownership},
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
+    },
 };
 
-fn inspect(text: &str, expected_codes: &[&str], unit_should_succeed: bool) {
+#[derive(Clone, Copy)]
+enum ReceiverOutcome {
+    DropThis,
+    DropMoved,
+    Reject(&'static str, &'static str, &'static str),
+}
+
+fn inspect(text: &str, expected: ReceiverOutcome) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("main.ko", text).unwrap();
     let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
@@ -21,109 +28,134 @@ fn inspect(text: &str, expected_codes: &[&str], unit_should_succeed: bool) {
         parsed.diagnostics()
     );
     let (name_env, type_env) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &name_env).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &type_env).unwrap();
-    assert!(
-        typed.diagnostics().is_empty(),
-        "{text}: {:?}",
-        typed.diagnostics()
-    );
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    let codes: Vec<_> = owned
-        .diagnostics()
-        .iter()
-        .map(|d| d.code().to_string())
-        .collect();
-    assert_eq!(codes, expected_codes, "{text}");
-    if expected_codes.contains(&"L0170") {
-        assert!(owned.drops().is_empty());
-        assert!(owned.constant_materializations().is_none());
-        assert!(owned.construction_plans().is_empty());
-        assert!(owned.loans().is_empty());
-        assert!(owned.captures().is_empty());
-        assert!(owned.formed_owned_locals().is_empty());
-        for d in owned.diagnostics() {
-            assert_eq!(sources.slice(d.primary_span()).unwrap(), "own");
-            assert!(d.message().contains("compilation-unit"));
-        }
-    }
-    if unit_should_succeed {
-        let inputs = [SourceUnitInput::new("root", "main.ko", source, &parsed)];
+    for input in [
+        SourceUnitInput::new("root", "main.ko", source, &parsed),
+        SourceUnitInput::memory_document(source, &parsed),
+    ] {
+        let inputs = [input];
         let index = index_compilation_unit(&sources, &inputs).unwrap();
         let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
             .unwrap()
             .validate()
             .unwrap();
-        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_env)
-            .unwrap()
-            .validate()
-            .unwrap();
+        let raw = check_compilation_unit_types(&sources, &inputs, &names, &type_env).unwrap();
+        complete_compilation_unit_types(&sources, &inputs, &names, &type_env, &raw).unwrap();
+        let typed = raw.validate().unwrap();
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &type_env, &typed).unwrap();
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{text}: {:?}",
-            owned.diagnostics()
-        );
         assert!(
             owned.deferred().is_empty(),
             "{text}: {:?}",
             owned.deferred()
         );
-        if !expected_codes.is_empty() {
-            assert!(
-                owned
-                    .drops()
-                    .iter()
-                    .any(|d| matches!(d.target(), UnitDropTarget::This(_))),
-                "Unit retains the actual receiver cleanup: {text}"
-            );
+        match expected {
+            ReceiverOutcome::DropThis | ReceiverOutcome::DropMoved => {
+                assert!(
+                    owned.diagnostics().is_empty(),
+                    "{text}: {:?}",
+                    owned.diagnostics()
+                );
+                let [drop] = owned.drops() else {
+                    panic!("one actual receiver or moved binding drop: {text}");
+                };
+                match (expected, drop.target()) {
+                    (ReceiverOutcome::DropThis, UnitDropTarget::This(receiver)) => {
+                        let declaration = index
+                            .declarations()
+                            .iter()
+                            .find(|d| d.id() == receiver)
+                            .expect("real receiver");
+                        assert_eq!(declaration.name(), "R");
+                    }
+                    (ReceiverOutcome::DropMoved, UnitDropTarget::Named(binding)) => {
+                        let resolution = names.names().source_units()
+                            [binding.source_unit().index()]
+                        .resolution();
+                        let symbol = &resolution.symbols()[binding.symbol().index()];
+                        assert_eq!(symbol.name(), "moved");
+                        assert_eq!(sources.slice(symbol.span()), Ok("moved"));
+                    }
+                    _ => panic!("unexpected cleanup target for {text}: {:?}", drop.target()),
+                }
+                assert!(owned.validate().is_ok(), "{text}");
+            }
+            ReceiverOutcome::Reject(code, message, primary) => {
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!(
+                        "one ownership diagnostic for {text}: {:?}",
+                        owned.diagnostics()
+                    );
+                };
+                assert_eq!(diagnostic.code().to_string(), code);
+                assert_eq!(diagnostic.message(), message);
+                assert_eq!(diagnostic.primary_span().source_id(), source);
+                assert_eq!(sources.slice(diagnostic.primary_span()), Ok(primary));
+                assert!(owned.drops().is_empty());
+                assert!(owned.loans().is_empty());
+                assert!(owned.captures().is_empty());
+                assert!(owned.validate().is_err());
+            }
         }
     }
 }
 
 #[test]
-fn legacy_owning_move_only_receivers_are_explicitly_unsupported() {
-    for body in [
-        "",
-        "val moved = this",
-        "val moved = this; val again = this",
-        "while (flag) { val moved = this }",
-        "val moved = this; val n = count",
-        "val moved = this; val f: () -> Int = { count }",
+fn owning_move_only_receivers_preserve_unit_moves_and_rejections() {
+    use ReceiverOutcome::{DropMoved, DropThis, Reject};
+
+    for (body, expected) in [
+        ("", DropThis),
+        ("val moved = this", DropMoved),
+        (
+            "val moved = this; val again = this",
+            Reject("L0131", "use of moved this receiver", "this"),
+        ),
+        (
+            "while (flag) { val moved = this }",
+            Reject(
+                "L0131",
+                "moved value may be used again on the next loop iteration",
+                "this",
+            ),
+        ),
+        (
+            "val moved = this; val n = count",
+            Reject("L0131", "use of moved this receiver", "count"),
+        ),
+        (
+            "val moved = this; val f: () -> Int = { count }",
+            Reject("L0131", "use of moved this receiver", "count"),
+        ),
     ] {
         inspect(
             &format!("class R(val count: Int) {{ own fun run(flag: Boolean): Unit {{ {body} }} }}"),
-            &["L0170"],
-            body.is_empty(),
+            expected,
         );
     }
-    inspect("class R { own fun noop(): Unit {} }", &["L0170"], true);
-    inspect(
+    for source in [
+        "class R { own fun noop(): Unit {} }",
         "class R<T>(val item: T) { own fun noop(): Unit {} }",
-        &["L0170"],
-        false,
-    );
-    inspect(
         "value class R<T>(val item: T) { own fun noop(): Unit {} }",
-        &["L0170"],
-        false,
-    );
+    ] {
+        inspect(source, DropThis);
+    }
 }
 
 #[test]
-fn borrowed_move_diagnostic_is_not_replaced_by_the_legacy_capability_gate() {
+fn borrowed_receiver_cannot_be_moved_in_unit() {
     inspect(
         "class R {\n own fun noop(): Unit {}\n fun bad(): Unit { val moved = this }\n }",
-        &["L0133"],
-        false,
+        ReceiverOutcome::Reject(
+            "L0133",
+            "cannot move a non-Copyable this receiver from a non-owning method",
+            "this",
+        ),
     );
 }
 
 #[test]
 fn copyable_own_and_borrow_receivers_keep_their_existing_contracts() {
-    use lang_frontend::type_checking::{ParameterMode, complete_compilation_unit_types};
+    use lang_frontend::type_checking::ParameterMode;
 
     for (text, mode) in [
         (
@@ -195,11 +227,8 @@ fn copyable_own_and_borrow_receivers_keep_their_existing_contracts() {
 }
 
 #[test]
-fn original_own_receiver_reports_legacy_gate_and_unit_keeps_receiver_cleanup() {
-    use lang_frontend::{
-        diagnostic::{Diagnostic, DiagnosticCodeCatalog, Severity},
-        type_checking::{ParameterMode, complete_compilation_unit_types, complete_file_types},
-    };
+fn original_own_receiver_keeps_unit_receiver_cleanup() {
+    use lang_frontend::type_checking::ParameterMode;
 
     let text = include_str!("fixtures/legacy-receiver-entry.ko");
     let mut sources = SourceMap::new();
@@ -210,29 +239,8 @@ fn original_own_receiver_reports_legacy_gate_and_unit_keeps_receiver_cleanup() {
     assert!(file.diagnostics().is_empty());
     assert_eq!(sources.source_text(source), Ok(text));
     let (ne, te) = standard_environments();
-    let names = resolve_names(&sources, &file, &ne).unwrap();
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &file, &names, &te).unwrap();
-    assert!(typed.diagnostics().is_empty());
-    complete_file_types(&sources, &file, &names, &te, &typed).unwrap();
-    let old = check_ownership(&sources, &file, &names, &typed).unwrap();
     let start = text.find("own fun noop").unwrap();
     let marker = sources.span(source, start, start + "own".len()).unwrap();
-    let catalog = DiagnosticCodeCatalog::try_new(&["L0170"]).unwrap();
-    let diagnostic = Diagnostic::new(
-        &sources,
-        Severity::Error,
-        catalog.resolve("L0170").unwrap(),
-        "legacy single-file ownership cannot validate this own receiver; use compilation-unit analysis",
-        marker,
-    ).unwrap();
-    assert_eq!(old.diagnostics(), std::slice::from_ref(&diagnostic));
-    assert!(old.drops().is_empty());
-    assert!(old.loans().is_empty());
-    assert!(old.captures().is_empty());
-    assert!(old.formed_owned_locals().is_empty());
-    assert!(old.construction_plans().is_empty());
-    assert!(old.constant_materializations().is_none());
 
     for input in [
         SourceUnitInput::new("root", "pair/entry.ko", source, &file),

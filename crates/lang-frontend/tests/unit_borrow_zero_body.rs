@@ -2,16 +2,14 @@
 #![cfg(feature = "loan-observation-test-support")]
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
         capture_borrow_frames, capture_borrow_zero_loops, check_compilation_unit_ownership,
-        check_ownership, with_loan_observation,
+        with_loan_observation,
     },
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 
 fn check_case(
@@ -28,43 +26,6 @@ fn check_case(
     let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
     assert!(parsed.diagnostics().is_empty());
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty());
-    if case == "preceding-complete" {
-        let (_, prior) =
-            capture_borrow_frames(|| check_ownership(&sources, &parsed, &names, &typed).unwrap());
-        assert_eq!(
-            prior
-                .iter()
-                .filter(|f| f.validate() && f.complete_closure())
-                .count(),
-            1,
-            "independent real preceding closure"
-        );
-    }
-    let (single, frames) =
-        capture_borrow_zero_loops(|| check_ownership(&sources, &parsed, &names, &typed).unwrap());
-    assert!(
-        single.diagnostics().is_empty() || rejected,
-        "{case}: {:?}",
-        single.diagnostics()
-    );
-    assert_eq!(
-        single
-            .diagnostics()
-            .iter()
-            .any(|d| d.code().to_string() == "L0164"),
-        rejected
-    );
-    let baseline = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    assert_eq!(single.diagnostics(), baseline.diagnostics());
-    assert_eq!(single.borrow_results(), baseline.borrow_results());
-    assert_eq!(single.loans(), baseline.loans());
-    assert_eq!(single.loan_ends(), baseline.loan_ends());
-    check(&frames);
-
     for rooted in [false, true] {
         let inputs = [if rooted {
             SourceUnitInput::new("root", "frame.ko", source, &parsed)

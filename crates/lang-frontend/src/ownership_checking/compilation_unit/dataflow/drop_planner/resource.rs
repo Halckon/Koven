@@ -46,6 +46,12 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) -> Result<Option<bool>, super::OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self
+            .checker
+            .known_null_closure_rhs(expression, node.payload())?
+        {
+            return self.closure_value_asap(rhs, state);
+        }
         match node.payload() {
             crate::parser::Expression::Group { expression } => {
                 self.closure_value_asap(*expression, state)

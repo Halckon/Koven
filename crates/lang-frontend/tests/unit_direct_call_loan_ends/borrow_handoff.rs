@@ -77,17 +77,8 @@ const VIEW: &str = "fun view(source: String): borrow String from source = source
 
 #[test]
 fn direct_binding_keeps_its_owner_until_the_result_endpoint() {
-    let (observed, single) = observe_with_legacy(&format!(
-        "{VIEW}fun run(): Unit {{ val source = \"kept\"; borrow val item = view(source); println(item) }}"
-    ));
-    // Bounded Unit observations cannot replace the complete-stream absence witness.
-    let old_source = single.borrow_results().bindings()[0].source_loan().unwrap();
-    assert!(
-        !single
-            .loan_ends()
-            .iter()
-            .any(|end| end.call() == old_source.call() && end.argument() == old_source.argument())
-    );
+    let observed =
+        observe(include_str!("../fixtures/direct-binding-handoff.ko").trim_end_matches('\n'));
     assert_units_admitted(&observed);
     assert_handoff_identity(&observed);
     super::normal_oracle::assert_normal_handoff(

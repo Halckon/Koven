@@ -643,6 +643,18 @@ impl Builder<'_, '_> {
             | Expression::Propagate { value: operand, .. } => {
                 self.expression(operand, ExpressionUse::Read, live_after)
             }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
+                let mut live = self.expression(right, selection.rhs_use(), live_after.clone())?;
+                if selection.may_skip_rhs() {
+                    live.extend(live_after);
+                }
+                self.expression(left, ExpressionUse::Read, live)
+            }
             Expression::Binary { left, right, .. } => {
                 let live = self.expression(right, ExpressionUse::Read, live_after)?;
                 self.expression(left, ExpressionUse::Read, live)

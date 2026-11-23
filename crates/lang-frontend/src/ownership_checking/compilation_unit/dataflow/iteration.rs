@@ -134,7 +134,11 @@ impl Checker<'_> {
                 } else {
                     place
                 };
-                if self.access_place(&place, AccessKind::SharedLoan, span, None, base)? {
+                // Source evaluation already diagnosed invalid access; there is no
+                // provider loan to acquire from that rejected value.
+                if self.diagnostics.len() == errors
+                    && self.access_place(&place, AccessKind::SharedLoan, span, None, base)?
+                {
                     base.loans.push(ActiveLoan {
                         owner: ActiveLoanOwner::IterationSource(statement),
                         target: ActiveLoanTarget::Place(place.clone()),

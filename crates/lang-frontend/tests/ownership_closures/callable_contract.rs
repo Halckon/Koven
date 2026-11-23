@@ -1,10 +1,8 @@
 //! Provenance is evidence from completed analysis, never an ABI guess.
 use super::*;
 #[path = "unit_cfg_origin.rs"]
-mod unit_cfg_origin;
-use lang_frontend::ownership_checking::{
-    CallableOrigin, PointerCallableReturnOrigin, UnitCallableOrigin,
-};
+pub(super) mod unit_cfg_origin;
+use lang_frontend::ownership_checking::{UnitCallableOrigin, UnitPointerCallableReturnOrigin};
 
 // Bridges only the original successful-analysis observations, not return summaries.
 pub(super) fn factory_preflight_unit(text: &str) {
@@ -19,18 +17,6 @@ pub(super) fn owned_return_capture_preflight_unit(text: &str) {
     }
 }
 
-fn expression(sources: &SourceMap, parsed: &ParsedFile, text: &str) -> ExpressionId {
-    let ids = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .filter_map(|(id, node)| (sources.slice(node.span()).unwrap() == text).then_some(id))
-        .collect::<Vec<_>>();
-    assert_eq!(ids.len(), 1, "unique expression {text}: {ids:?}");
-    ids[0]
-}
-
-/// Analyze both real callers before querying summaries, so a fact failure hides no fixture error.
 fn owned_argument_factory_fixtures() -> [[unit_cfg_origin::Analysis; 2]; 2] {
     let int_case = format!(
         "{FUNCTIONS}\n\
@@ -151,31 +137,24 @@ fn callable_contract_lambda_alias_group_and_recursive_parameter_forwarding() {
 }
 
 #[test]
-fn callable_contract_annotated_symbol_does_not_select_deferred_function_operand() {
+fn callable_contract_annotated_symbol_keeps_selected_function_identity() {
     let text = format!(
         "{FUNCTIONS}\nfun use(): Unit {{\n\
         val annotated: (Int) -> Int = identity\nval alias = (annotated)\ntake(alias) }}"
     );
-    let (sources, parsed, names, typed, owned) = preflight(&text);
-    assert!(matches!(
-        typed
-            .symbol_type(symbol(&names, "annotated"))
-            .and_then(|ty| typed.types().get(ty)),
-        Some(TypeKind::Function { .. })
-    ));
-    assert!(matches!(
-        typed
-            .expression_type(expression(&sources, &parsed, "identity"))
-            .and_then(|ty| typed.types().get(ty)),
-        Some(TypeKind::Deferred(_))
-    ));
-    for value in ["identity", "annotated", "(annotated)", "alias"] {
-        assert!(
-            owned
-                .callable_origin(expression(&sources, &parsed, value))
-                .is_none(),
-            "{value} cannot invent missing selection"
-        );
+    for analysis in unit_cfg_origin::preflight(&text) {
+        assert!(matches!(
+            analysis.local_type("annotated"),
+            Some(UnitTypeKind::Function { .. })
+        ));
+        assert!(matches!(
+            analysis.expression_type("identity"),
+            Some(UnitTypeKind::Function { .. })
+        ));
+        let selected = UnitCallableOrigin::KnownFunction(analysis.target("identity"));
+        for value in ["identity", "annotated", "(annotated)", "alias"] {
+            assert_eq!(analysis.origin(value), Some(selected), "{value}");
+        }
     }
 }
 
@@ -187,49 +166,27 @@ fn callable_contract_caller_first_factory_freezes_source_identity_and_aliases() 
         fun factory(): (Int) -> Int {{ println(\"factory\")\nreturn ({{ index -> index }}) }}\n\
         fun namedFactory(): (Int) -> Int = (identity)"
     );
-    let (sources, parsed, names, typed, owned) = preflight(&text);
-    let target = symbol(&names, "factory");
-    let summary = owned
-        .pointer_callable_return(target)
-        .expect("one normal empty-environment return");
-    assert_eq!(owned.pointer_callable_returns().len(), 1);
-    assert_eq!(summary.target(), target);
-    assert_eq!(
-        summary.origin(),
-        PointerCallableReturnOrigin::Lambda(lambdas(&parsed)[0])
-    );
-    assert_eq!(
-        summary.return_value(),
-        expression(&sources, &parsed, "({ index -> index })")
-    );
-    assert_eq!(
-        summary.span(),
-        parsed
-            .ast()
-            .expressions()
-            .get(summary.return_value())
-            .unwrap()
-            .span()
-    );
-    assert!(matches!(
-        typed.types().get(summary.function_type()),
-        Some(TypeKind::Function { .. })
-    ));
-    assert!(
-        owned
-            .pointer_callable_return(symbol(&names, "namedFactory"))
-            .is_none(),
-        "Deferred operand cannot define pointer ABI"
-    );
-    let call = expression(&sources, &parsed, "factory()");
-    for value in ["factory()", "result", "(result)", "alias"] {
+    for analysis in unit_cfg_origin::preflight(&text) {
+        analysis.assert_pointer_table_entry("factory", "({ index -> index })", 0);
+        assert_eq!(analysis.owned.pointer_callable_returns().len(), 2);
+        let target = analysis.target("namedFactory");
+        let named = analysis
+            .owned
+            .pointer_callable_return(target)
+            .expect("selected function summary");
+        assert_eq!(named.target(), target);
         assert_eq!(
-            owned
-                .callable_origin(expression(&sources, &parsed, value))
-                .unwrap()
-                .origin(),
-            CallableOrigin::FactoryResult(call)
+            named.origin(),
+            UnitPointerCallableReturnOrigin::KnownFunction(analysis.target("identity"))
         );
+        assert_eq!(named.return_value(), analysis.expression("(identity)"));
+        let call = analysis.expression("factory()");
+        for value in ["factory()", "result", "(result)", "alias"] {
+            assert_eq!(
+                analysis.origin(value),
+                Some(UnitCallableOrigin::FactoryResult(call))
+            );
+        }
     }
 }
 
@@ -306,24 +263,11 @@ fn callable_contract_p2_and_p3_errors_clear_both_public_tables() {
         assert!(unit.callable_origins().is_empty());
         assert!(unit.pointer_callable_returns().is_empty());
     }
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source(
-            "typed-error.ko",
-            "fun good(): (Int)->Int = { index -> index }\nfun invalid(): (Int)->Int = 1",
-        )
-        .unwrap();
-    let parsed = parse_file_twice(&sources, source, "typed error with valid candidate");
-    let (environment, type_environment) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    let typed = check_types(&sources, &parsed, &names, &type_environment).unwrap();
-    assert!(!typed.diagnostics().is_empty());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    assert!(
-        owned.callable_origins().is_empty(),
-        "P2 recovery cannot publish another function's valid provenance"
-    );
-    assert!(owned.pointer_callable_returns().is_empty());
+    let text = "fun good(): (Int)->Int = { index -> index }\nfun invalid(): (Int)->Int = 1";
+    for rooted in [false, true] {
+        // The public pipeline refuses the complete Unit before it can mint any ownership table.
+        assert_return_type_admission(rooted, text, false);
+    }
 }
 
 #[test]

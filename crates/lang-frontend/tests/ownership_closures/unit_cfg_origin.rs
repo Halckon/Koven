@@ -14,17 +14,90 @@ use lang_frontend::{
     },
 };
 
-pub(super) struct Analysis {
+pub(in super::super) struct Analysis {
     sources: SourceMap,
     parsed: ParsedFile,
     unit: SourceUnitId,
-    pub(super) owned: CompilationUnitOwnership,
+    pub(in super::super) owned: CompilationUnitOwnership,
     signatures: Vec<UnitCallableSignature>,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
     symbols: Vec<(String, SymbolId)>,
 }
 
 impl Analysis {
+    pub(in super::super) fn lambda_count(&self) -> usize {
+        lambdas(&self.parsed).len()
+    }
+
+    pub(in super::super) fn local_type(
+        &self,
+        name: &str,
+    ) -> Option<&lang_frontend::type_checking::UnitTypeKind> {
+        let mut locals = self.symbols.iter().filter(|(actual, _)| actual == name);
+        let (_, local) = locals.next().expect("original local symbol");
+        assert!(locals.next().is_none(), "local name {name} must be unique");
+        let symbol = self
+            .typed
+            .body_symbol_types()
+            .keys()
+            .find(|id| id.source_unit() == self.unit && id.symbol() == *local)?;
+        self.typed
+            .symbol_type(*symbol)
+            .and_then(|ty| self.typed.types().get(ty))
+    }
+
+    pub(in super::super) fn expression_type(
+        &self,
+        text: &str,
+    ) -> Option<&lang_frontend::type_checking::UnitTypeKind> {
+        self.typed
+            .expression_type(self.expression(text))
+            .and_then(|ty| self.typed.types().get(ty))
+    }
+
+    pub(in super::super) fn assert_borrowed_parameter(&self, callable: &str, parameter: &str) {
+        let signature = self
+            .signatures
+            .iter()
+            .find(|s| s.target() == self.target(callable))
+            .expect("actual callable signature");
+        let [declared] = signature.parameters() else {
+            panic!("one original parameter")
+        };
+        assert_eq!(declared.name(), Some(parameter));
+        let id = declared.symbol().expect("source-qualified parameter");
+        assert_eq!(id.source_unit(), self.unit);
+        assert!(
+            self.symbols
+                .iter()
+                .any(|(name, local)| name == parameter && *local == id.symbol())
+        );
+        assert_eq!(declared.mode(), ParameterMode::Borrow);
+    }
+
+    pub(super) fn assert_pointer_table_entry(&self, name: &str, operand: &str, index: usize) {
+        self.assert_pointer_lambda(name, Some(operand), index);
+        let target = self.target(name);
+        let original = self
+            .owned
+            .pointer_callable_return(target)
+            .expect("actual return witness");
+        assert_eq!(original.target(), target);
+        assert_eq!(
+            original.span(),
+            self.parsed
+                .ast()
+                .expressions()
+                .get(original.return_value().expression())
+                .unwrap()
+                .span()
+        );
+        assert!(matches!(
+            self.typed.types().get(original.function_type()),
+            Some(lang_frontend::type_checking::UnitTypeKind::Function { .. })
+        ));
+    }
+
     pub(super) fn assert_factory_preflight(&self) {
         assert_eq!(lambdas(&self.parsed).len(), 1);
         assert!(self.owned.captures().is_empty());
@@ -182,7 +255,21 @@ impl Analysis {
     }
 }
 
-pub(super) fn preflight(text: &str) -> [Analysis; 2] {
+pub(in super::super) fn known_function_origin(
+    analysis: &Analysis,
+    name: &str,
+) -> UnitCallableOrigin {
+    UnitCallableOrigin::KnownFunction(analysis.target(name))
+}
+
+pub(in super::super) fn expression_origin(
+    analysis: &Analysis,
+    text: &str,
+) -> Option<UnitCallableOrigin> {
+    analysis.origin(text)
+}
+
+pub(in super::super) fn preflight(text: &str) -> [Analysis; 2] {
     [false, true].map(|rooted| {
         let mut sources = SourceMap::new();
         let source = sources.add_source("closures.ko", text).expect("source");

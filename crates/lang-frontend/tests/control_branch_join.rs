@@ -4,15 +4,13 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitInput, SourceUnitKey, index_compilation_unit, resolve_compilation_unit_names,
-        resolve_names,
     },
     parser::parse_file,
     source::{SourceMap, Span},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, DeferredReason, FinalTypeAdmissionError, TypeId,
-        TypeKind, TypedFile, UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
-        check_compilation_unit_types, check_types, complete_compilation_unit_types,
-        complete_file_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, DeferredReason, FinalTypeAdmissionError,
+        UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -37,15 +35,6 @@ struct Observation {
     complete: Result<(), FinalTypeAdmissionError>,
 }
 
-fn single_shape(typed: &TypedFile, id: TypeId) -> Shape {
-    match typed.types().get(id).expect("single type") {
-        TypeKind::Builtin(kind) => Shape::Builtin(*kind),
-        TypeKind::Deferred(reason) => Shape::Deferred(*reason),
-        TypeKind::Nullable(inner) => Shape::Nullable(Box::new(single_shape(typed, *inner))),
-        other => Shape::Other(format!("{other:?}")),
-    }
-}
-
 fn unit_shape(typed: &CompilationUnitTypes, id: UnitTypeId) -> Shape {
     match typed.types().get(id).expect("unit type") {
         UnitTypeKind::Builtin(kind) => Shape::Builtin(*kind),
@@ -60,153 +49,6 @@ fn observe(root: &str) -> Vec<Observation> {
         "fun test(flag: Boolean, optional: Int?, wide: Long): Unit {{ val result = {root} }}"
     );
     observe_text(&text, root)
-}
-
-// Keep runtime Any rejection on its real Single chain: final and raw diagnostics differ.
-fn observe_legacy_text(text: &str, root: &str) -> Vec<Observation> {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("main.ko", text).expect("source");
-    let lexed = lex(&sources, source).expect("lex");
-    assert!(lexed.diagnostics().is_empty(), "{:?}", lexed.diagnostics());
-    let file = parse_file(&sources, &lexed).expect("parse");
-    assert!(file.diagnostics().is_empty(), "{:?}", file.diagnostics());
-    let ids: Vec<_> = file
-        .ast()
-        .expressions()
-        .iter()
-        .filter_map(|(id, node)| (sources.slice(node.span()) == Ok(root)).then_some(id))
-        .collect();
-    assert_eq!(ids.len(), 1, "unique root {root}");
-    let id = ids[0];
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &file, &names, &types).expect("single types");
-    let raw = typed.diagnostics().to_vec();
-    eprintln!(
-        "SPEC-0326 single type refs: {:?}",
-        file.ast()
-            .type_refs()
-            .iter()
-            .map(|(id, node)| (
-                sources.slice(node.span()).unwrap(),
-                typed.type_ref_type(id).map(|ty| single_shape(&typed, ty))
-            ))
-            .collect::<Vec<_>>()
-    );
-    let single = Observation {
-        mode: "single",
-        root: root.to_owned(),
-        shape: single_shape(&typed, typed.expression_type(id).expect("single root type")),
-        primary_text: raw
-            .iter()
-            .map(|d| sources.slice(d.primary_span()).unwrap().to_owned())
-            .collect(),
-        complete: complete_file_types(&sources, &file, &names, &types, &typed).map(|_| ()),
-        nodes: file
-            .ast()
-            .expressions()
-            .iter()
-            .filter_map(|(id, node)| {
-                typed.expression_type(id).map(|ty| {
-                    (
-                        sources.slice(node.span()).unwrap().to_owned(),
-                        single_shape(&typed, ty),
-                    )
-                })
-            })
-            .collect(),
-        matches_type_refs: file
-            .ast()
-            .type_refs()
-            .iter()
-            .filter(|&(type_ref, _)| typed.type_ref_type(type_ref) == typed.expression_type(id))
-            .map(|(_, node)| sources.slice(node.span()).unwrap().to_owned())
-            .collect(),
-        node_spans: file
-            .ast()
-            .expressions()
-            .iter()
-            .map(|(_, node)| (sources.slice(node.span()).unwrap().to_owned(), node.span()))
-            .collect(),
-        raw: raw.clone(),
-    };
-    assert_eq!(typed.diagnostics(), raw);
-    eprintln!("SPEC-0326 {single:?}");
-    let inputs = [SourceUnitInput::new("root", "main.ko", source, &file)];
-    let index = index_compilation_unit(&sources, &inputs).expect("unit index");
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .expect("unit names")
-        .validate()
-        .expect("valid unit names");
-    let unit = names.names().index().source_units()[0].id();
-    let typed =
-        check_compilation_unit_types(&sources, &inputs, &names, &types).expect("unit types");
-    let raw = typed.diagnostics().to_vec();
-    eprintln!(
-        "SPEC-0326 unit type refs: {:?}",
-        file.ast()
-            .type_refs()
-            .iter()
-            .map(|(id, node)| (
-                sources.slice(node.span()).unwrap(),
-                typed
-                    .type_ref_type(UnitTypeRefId::new(unit, id))
-                    .map(|ty| unit_shape(&typed, ty))
-            ))
-            .collect::<Vec<_>>()
-    );
-    let unit = Observation {
-        mode: "unit",
-        root: root.to_owned(),
-        shape: unit_shape(
-            &typed,
-            typed
-                .expression_type(UnitExpressionId::new(unit, id))
-                .expect("unit root type"),
-        ),
-        primary_text: raw
-            .iter()
-            .map(|d| sources.slice(d.primary_span()).unwrap().to_owned())
-            .collect(),
-        complete: complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed)
-            .map(|_| ()),
-        nodes: file
-            .ast()
-            .expressions()
-            .iter()
-            .filter_map(|(id, node)| {
-                typed
-                    .expression_type(UnitExpressionId::new(unit, id))
-                    .map(|ty| {
-                        (
-                            sources.slice(node.span()).unwrap().to_owned(),
-                            unit_shape(&typed, ty),
-                        )
-                    })
-            })
-            .collect(),
-        matches_type_refs: file
-            .ast()
-            .type_refs()
-            .iter()
-            .filter(|&(type_ref, _)| {
-                typed.type_ref_type(UnitTypeRefId::new(unit, type_ref))
-                    == typed.expression_type(UnitExpressionId::new(unit, id))
-            })
-            .map(|(_, node)| sources.slice(node.span()).unwrap().to_owned())
-            .collect(),
-        node_spans: file
-            .ast()
-            .expressions()
-            .iter()
-            .map(|(_, node)| (sources.slice(node.span()).unwrap().to_owned(), node.span()))
-            .collect(),
-        raw: raw.clone(),
-    };
-    assert_eq!(typed.diagnostics(), raw);
-    eprintln!("SPEC-0326 {unit:?}");
-    vec![single, unit]
 }
 
 // Ordinary branch contracts compare the same source under memory and rooted Unit inputs.
@@ -883,39 +725,25 @@ fn nullable_case_joins_deliver_the_same_enum_instance() {
     }
 }
 
-// Recorded entry-specific Any rejection; this does not enable an Any value representation.
+// Neither Unit layout permits a runtime Any result.
 fn assert_runtime_any_annotations_remain_rejected() {
     let observations: Vec<_> = roots("1", "\"text\"")
         .into_iter()
         .chain(roots("1", "2"))
-        .flat_map(|root| {
-            observe_legacy_text(&format!("fun mixed(flag: Boolean): Any = {root}"), &root)
-        })
+        .flat_map(|root| observe_text(&format!("fun mixed(flag: Boolean): Any = {root}"), &root))
         .collect();
     for o in observations {
         let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = &o.complete else {
             panic!("runtime Any must remain rejected: {o:?}");
         };
-        if o.mode == "single" {
-            assert_eq!(diagnostics[0].code().to_string(), "L0165", "{o:?}");
-            assert_eq!(
-                (
-                    diagnostics[0].primary_span().start(),
-                    diagnostics[0].primary_span().end()
-                ),
-                (26, 29)
-            );
-            assert_eq!(&diagnostics[1..], o.raw);
-        } else {
-            assert_eq!(
-                o.raw
-                    .iter()
-                    .map(|d| d.code().to_string())
-                    .collect::<Vec<_>>(),
-                ["L0084", "L0084"],
-                "{o:?}"
-            );
-            assert_eq!(diagnostics, &o.raw);
-        }
+        assert_eq!(
+            o.raw
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect::<Vec<_>>(),
+            ["L0084", "L0084"],
+            "{o:?}"
+        );
+        assert_eq!(diagnostics, &o.raw);
     }
 }

@@ -851,3 +851,78 @@ fn ordinary_result_local_preserves_argument_boundary() {
 
 #[path = "recursive_callable_view_probe.rs"]
 mod recursive_callable_view_probe;
+
+#[test]
+fn original_direct_binding_prints_before_both_loan_ends_and_owner_drop() {
+    use super::unit_lower_test_support::{analyze, parsed};
+
+    const NAME: &str = "direct-binding-handoff.ko";
+    let text = include_str!("../../../lang-frontend/tests/fixtures/direct-binding-handoff.ko")
+        .trim_end_matches('\n');
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, NAME, text);
+    let (environment, types) = standard_environments();
+    for input in [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", NAME, source, &file),
+    ] {
+        let inputs = [input];
+        let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+        let selected = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "run")
+            .unwrap();
+        assert_eq!(selected.name_span().source_id(), source);
+        let (program, entry) = super::unit_lower::lower_scalar_unit_with_entry(
+            &sources,
+            &inputs,
+            &names,
+            &types,
+            &typed,
+            &owned,
+            selected.id(),
+        )
+        .unwrap();
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let function = module.function(entry).unwrap();
+        assert_eq!(function.blocks.len(), 1);
+        let one = |predicate: &dyn Fn(&Operation) -> bool| {
+            let mut matches = function
+                .instructions
+                .iter()
+                .enumerate()
+                .filter(|(_, instruction)| predicate(&instruction.operation));
+            let selected = matches.next().expect("one actual instruction");
+            assert!(matches.next().is_none(), "instruction must be unique");
+            selected
+        };
+        let (call_index, call) = one(&|op| matches!(op, Operation::BorrowCall { .. }));
+        let Operation::BorrowCall { source, callee, .. } = call.operation else {
+            unreachable!()
+        };
+        assert_original_identity_borrow_return(module.function(callee).unwrap());
+        let [EntityId::Loan(result)] = call.results.as_slice() else {
+            panic!("one returned loan")
+        };
+        let (_, begin) = one(&|op| matches!(op, Operation::BorrowBegin { .. }));
+        assert_eq!(begin.results, [EntityId::Loan(source)]);
+        let Operation::BorrowBegin { place, .. } = begin.operation else {
+            unreachable!()
+        };
+        let (_, root) = one(&|op| matches!(op, Operation::RootPlace { .. }));
+        assert_eq!(root.results, [EntityId::Place(place)]);
+        let Operation::RootPlace { owner } = root.operation else {
+            unreachable!()
+        };
+        let (print, _) = one(&|op| *op == Operation::PrintString { value: *result });
+        let (end_result, _) = one(&|op| *op == Operation::BorrowEnd { loan: *result });
+        let (end_source, _) = one(&|op| *op == Operation::BorrowEnd { loan: source });
+        let (drop_owner, _) = one(&|op| *op == Operation::Drop { owner });
+        assert!(call_index < print && print < end_result && end_result < end_source);
+        assert!(end_source < drop_owner);
+    }
+}

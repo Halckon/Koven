@@ -6,13 +6,12 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        resolve_names,
     },
     parser::{ParsedFile, parse_file},
     source::{SourceId, SourceMap},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, DeferredReason, TypeKind, TypedFile, UnitExpressionId,
-        UnitTypeKind, check_compilation_unit_types, check_types, standard_environments,
+        BuiltinType, CompilationUnitTypes, DeferredReason, UnitExpressionId, UnitTypeKind,
+        check_compilation_unit_types, standard_environments,
     },
 };
 
@@ -62,26 +61,28 @@ fn expression(sources: &SourceMap, file: &ParsedFile, text: &str) -> ExpressionI
     matches[0]
 }
 
-fn with_types(
+fn with_unit_types(
     text: &str,
-    check: impl FnOnce(&SourceMap, &ParsedFile, &TypedFile, &CompilationUnitTypes, SourceUnitId),
+    mut check: impl FnMut(&SourceMap, &ParsedFile, &CompilationUnitTypes, SourceUnitId),
 ) {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "main.ko", text);
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let single = check_types(&sources, &file, &names, &types).expect("single raw types");
-    let inputs = [SourceUnitInput::new("root", "main.ko", source, &file)];
-    let index = index_compilation_unit(&sources, &inputs).expect("index");
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .expect("unit names")
-        .validate()
-        .expect("valid unit names");
-    let unit_id = names.names().index().source_units()[0].id();
-    let unit =
-        check_compilation_unit_types(&sources, &inputs, &names, &types).expect("unit raw types");
-    check(&sources, &file, &single, &unit, unit_id);
+    for input in [
+        SourceUnitInput::new("root", "main.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("unit names")
+            .validate()
+            .expect("valid unit names");
+        let unit_id = names.names().index().source_units()[0].id();
+        let unit = check_compilation_unit_types(&sources, &inputs, &names, &types)
+            .expect("unit raw types");
+        check(&sources, &file, &unit, unit_id);
+    }
 }
 
 #[test]
@@ -93,24 +94,13 @@ fn frozen_probe_roots_preserve_raw_deferred_recovery() {
             } else {
                 text.to_owned()
             };
-            with_types(&input, |sources, file, single, unit, unit_id| {
+            with_unit_types(&input, |sources, file, unit, unit_id| {
                 let Some(reason) = reason else {
                     let id = expression(sources, file, root);
-                    assert_eq!(
-                        single
-                            .expression_type(id)
-                            .and_then(|ty| single.types().get(ty)),
-                        Some(&TypeKind::Builtin(BuiltinType::IntRange))
-                    );
                     assert_eq!(
                         unit.expression_type(UnitExpressionId::new(unit_id, id))
                             .and_then(|ty| unit.types().get(ty)),
                         Some(&UnitTypeKind::Builtin(BuiltinType::IntRange))
-                    );
-                    assert!(
-                        single.diagnostics().is_empty(),
-                        "{:?}",
-                        single.diagnostics()
                     );
                     assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
                     if constants {
@@ -124,19 +114,8 @@ fn frozen_probe_roots_preserve_raw_deferred_recovery() {
                     }
                     return;
                 };
-                assert!(
-                    single.diagnostics().is_empty(),
-                    "{:?}",
-                    single.diagnostics()
-                );
                 assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
                 let root = expression(sources, file, root);
-                assert_eq!(
-                    single
-                        .expression_type(root)
-                        .and_then(|ty| single.types().get(ty)),
-                    Some(&TypeKind::Deferred(reason)),
-                );
                 assert_eq!(
                     unit.expression_type(UnitExpressionId::new(unit_id, root))
                         .and_then(|ty| unit.types().get(ty)),
@@ -175,12 +154,7 @@ const VALID_ROLES: &str = "value class Item(val n: Int)\n\
 #[test]
 fn resolved_roles_and_symbolic_types_keep_raw_value_facts() {
     let text = VALID_ROLES;
-    with_types(text, |sources, file, single, unit, unit_id| {
-        assert!(
-            single.diagnostics().is_empty(),
-            "{:?}",
-            single.diagnostics()
-        );
+    with_unit_types(text, |sources, file, unit, unit_id| {
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
         for (text, builtin) in [
             ("identity(1)", BuiltinType::Int),
@@ -193,13 +167,6 @@ fn resolved_roles_and_symbolic_types_keep_raw_value_facts() {
         ] {
             let id = expression(sources, file, text);
             assert_eq!(
-                single
-                    .expression_type(id)
-                    .and_then(|ty| single.types().get(ty)),
-                Some(&TypeKind::Builtin(builtin)),
-                "single {text}"
-            );
-            assert_eq!(
                 unit.expression_type(UnitExpressionId::new(unit_id, id))
                     .and_then(|ty| unit.types().get(ty)),
                 Some(&UnitTypeKind::Builtin(builtin)),
@@ -208,44 +175,26 @@ fn resolved_roles_and_symbolic_types_keep_raw_value_facts() {
         }
         let local = |text| expression(sources, file, text);
         let qualified = |text| UnitExpressionId::new(unit_id, local(text));
-        assert!(single.call(local("identity(1)")).is_some());
         assert!(unit.call(qualified("identity(1)")).is_some());
-        assert!(single.construction(local("Item(n)")).is_some());
         assert!(unit.construction(qualified("Item(n)")).is_some());
-        assert!(single.string_operation(local("\"ok\".clone()")).is_some());
         assert!(unit.string_operation(qualified("\"ok\".clone()")).is_some());
-        assert!(single.integer_operation(local("n.inv()")).is_some());
         assert!(unit.integer_operation(qualified("n.inv()")).is_some());
-        assert!(single.container_size(local("list.size")).is_some());
         assert!(unit.container_size(qualified("list.size")).is_some());
         for constructor in [
             "Array<Int>(2, { index -> index })",
             "List<Int>(2, { index -> index })",
             "MutableList<Int>()",
         ] {
-            assert!(single.container_construction(local(constructor)).is_some());
             assert!(
                 unit.container_construction(qualified(constructor))
                     .is_some()
             );
         }
         assert!(matches!(
-            single
-                .expression_type(local("value"))
-                .and_then(|ty| single.types().get(ty)),
-            Some(TypeKind::TypeParameter(_))
-        ));
-        assert!(matches!(
             unit.expression_type(qualified("value"))
                 .and_then(|ty| unit.types().get(ty)),
             Some(UnitTypeKind::TypeParameter(_))
         ));
-        assert_eq!(
-            single
-                .expression_type(local("n = identity(1)"))
-                .and_then(|ty| single.types().get(ty)),
-            Some(&TypeKind::Builtin(BuiltinType::Unit))
-        );
         assert_eq!(
             unit.expression_type(qualified("n = identity(1)"))
                 .and_then(|ty| unit.types().get(ty)),
@@ -263,36 +212,28 @@ fn existing_root_errors_do_not_cascade_through_calls_or_iteration() {
         fun bad(): Int = take((true + false)!!)\n\
         fun iterate(): Unit { for (_ in true + false) {} }\n\
         fun good(): Long = 2L";
-    with_types(text, |sources, file, single, unit, unit_id| {
+    with_unit_types(text, |sources, file, unit, unit_id| {
         let expected = text
             .match_indices('+')
             .map(|(start, _)| (start, start + 1))
             .collect::<Vec<_>>();
         assert_eq!(expected.len(), 2);
-        for diagnostics in [single.diagnostics(), unit.diagnostics()] {
-            assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-            for (diagnostic, &(start, end)) in diagnostics.iter().zip(&expected) {
-                assert_eq!(diagnostic.code().to_string(), "L0085");
-                assert_eq!(
-                    (
-                        diagnostic.primary_span().start(),
-                        diagnostic.primary_span().end()
-                    ),
-                    (start, end)
-                );
-                assert_eq!(sources.slice(diagnostic.primary_span()), Ok("+"));
-                assert!(start > text[..start].chars().count());
-            }
+        let diagnostics = unit.diagnostics();
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+        for (diagnostic, &(start, end)) in diagnostics.iter().zip(&expected) {
+            assert_eq!(diagnostic.code().to_string(), "L0085");
+            assert_eq!(
+                (
+                    diagnostic.primary_span().start(),
+                    diagnostic.primary_span().end()
+                ),
+                (start, end)
+            );
+            assert_eq!(sources.slice(diagnostic.primary_span()), Ok("+"));
+            assert!(start > text[..start].chars().count());
         }
-        assert!(single.sequential_iterations().is_empty());
         assert!(unit.sequential_iterations().is_empty());
         let good = expression(sources, file, "2L");
-        assert_eq!(
-            single
-                .expression_type(good)
-                .and_then(|ty| single.types().get(ty)),
-            Some(&TypeKind::Builtin(BuiltinType::Long))
-        );
         assert_eq!(
             unit.expression_type(UnitExpressionId::new(unit_id, good))
                 .and_then(|ty| unit.types().get(ty)),

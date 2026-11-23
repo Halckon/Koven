@@ -3,12 +3,10 @@
 use super::*;
 use lang_frontend::{
     diagnostic::Diagnostic,
-    ownership_checking::{check_compilation_unit_ownership, check_ownership},
+    ownership_checking::check_compilation_unit_ownership,
     parser::Expression,
     source::Span,
-    type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types},
 };
 
 #[path = "simple_assignment/nullable_refinement.rs"]
@@ -34,17 +32,6 @@ struct Observation {
     ownership: Option<Vec<Diagnostic>>,
 }
 
-fn single_shape(kind: Option<&TypeKind>) -> Shape {
-    match kind {
-        Some(TypeKind::Builtin(BuiltinType::Unit)) => Shape::Unit,
-        Some(TypeKind::Builtin(BuiltinType::Int)) => Shape::Int,
-        Some(TypeKind::Nullable(_)) => Shape::Nullable,
-        Some(TypeKind::Deferred(DeferredReason::Assignment)) => Shape::AssignmentDeferred,
-        Some(TypeKind::Error) => Shape::Error,
-        _ => Shape::Other,
-    }
-}
-
 fn unit_shape(kind: Option<&UnitTypeKind>) -> Shape {
     match kind {
         Some(UnitTypeKind::Builtin(BuiltinType::Unit)) => Shape::Unit,
@@ -56,122 +43,73 @@ fn unit_shape(kind: Option<&UnitTypeKind>) -> Shape {
     }
 }
 
-fn observe(text: &str) -> Vec<Observation> {
+fn observe(text: &str) -> [Observation; 2] {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "main.ko", text);
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &file, &names, &types).expect("single types");
-    let raw = typed.diagnostics().to_vec();
-    let mut assignments = Vec::new();
-    let mut current_uses = Vec::new();
-    for (id, node) in file.ast().expressions().iter() {
-        let shape = single_shape(
-            typed
-                .expression_type(id)
-                .and_then(|ty| typed.types().get(ty)),
-        );
-        if matches!(node.payload(), Expression::Assignment { .. }) {
-            assignments.push((
-                node.span(),
-                sources.slice(node.span()).unwrap().to_owned(),
-                shape,
-            ));
-        } else if matches!(node.payload(), Expression::Name)
-            && sources.slice(node.span()) == Ok("current")
-        {
-            current_uses.push((node.span(), shape));
-        }
-    }
-    let complete = complete_file_types(&sources, &file, &names, &types, &typed).map(|_| ());
-    assert_eq!(typed.diagnostics(), raw);
-    eprintln!(
-        "SPEC-0325 before ownership: raw={raw:?} assignments={assignments:?} current_uses={current_uses:?} complete={complete:?}"
-    );
-    let ownership = if complete.is_ok() {
-        Some(
-            check_ownership(&sources, &file, &names, &typed)
-                .expect("single ownership")
-                .diagnostics()
-                .to_vec(),
-        )
-    } else {
-        None
-    };
-    let single = Observation {
-        mode: "single",
-        raw,
-        assignments,
-        current_uses,
-        complete,
-        ownership,
-    };
-
-    let inputs = [SourceUnitInput::new("root", "main.ko", source, &file)];
-    let index = index_compilation_unit(&sources, &inputs).expect("unit index");
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .expect("unit names")
-        .validate()
-        .expect("valid unit names");
-    let unit = names.names().index().source_units()[0].id();
-    let typed =
-        check_compilation_unit_types(&sources, &inputs, &names, &types).expect("unit types");
-    let raw = typed.diagnostics().to_vec();
-    let mut assignments = Vec::new();
-    let mut current_uses = Vec::new();
-    for (id, node) in file.ast().expressions().iter() {
-        let shape = unit_shape(
-            typed
-                .expression_type(UnitExpressionId::new(unit, id))
-                .and_then(|ty| typed.types().get(ty)),
-        );
-        if matches!(node.payload(), Expression::Assignment { .. }) {
-            assignments.push((
-                node.span(),
-                sources.slice(node.span()).unwrap().to_owned(),
-                shape,
-            ));
-        } else if matches!(node.payload(), Expression::Name)
-            && sources.slice(node.span()) == Ok("current")
-        {
-            current_uses.push((node.span(), shape));
-        }
-    }
-    let complete =
-        complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed).map(|_| ());
-    assert_eq!(typed.diagnostics(), raw);
-    eprintln!(
-        "SPEC-0325 before ownership: raw={raw:?} assignments={assignments:?} current_uses={current_uses:?} complete={complete:?}"
-    );
-    let ownership = if complete.is_ok() {
-        let typed = typed
+    [
+        ("memory", SourceUnitInput::memory_document(source, &file)),
+        (
+            "rooted",
+            SourceUnitInput::new("root", "main.ko", source, &file),
+        ),
+    ]
+    .map(|(mode, input)| {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("unit index");
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("unit names")
             .validate()
-            .expect("complete ordinary unit has basic capability");
-        Some(
-            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
-                .expect("unit ownership")
-                .diagnostics()
-                .to_vec(),
-        )
-    } else {
-        None
-    };
-    let observations = vec![
-        single,
+            .expect("valid unit names");
+        let unit = names.names().index().source_units()[0].id();
+        let typed =
+            check_compilation_unit_types(&sources, &inputs, &names, &types).expect("unit types");
+        let raw = typed.diagnostics().to_vec();
+        let mut assignments = Vec::new();
+        let mut current_uses = Vec::new();
+        for (id, node) in file.ast().expressions().iter() {
+            let shape = unit_shape(
+                typed
+                    .expression_type(UnitExpressionId::new(unit, id))
+                    .and_then(|ty| typed.types().get(ty)),
+            );
+            if matches!(node.payload(), Expression::Assignment { .. }) {
+                assignments.push((
+                    node.span(),
+                    sources.slice(node.span()).unwrap().to_owned(),
+                    shape,
+                ));
+            } else if matches!(node.payload(), Expression::Name)
+                && sources.slice(node.span()) == Ok("current")
+            {
+                current_uses.push((node.span(), shape));
+            }
+        }
+        let complete =
+            complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed).map(|_| ());
+        assert_eq!(typed.diagnostics(), raw);
+        let ownership = if complete.is_ok() {
+            let typed = typed
+                .validate()
+                .expect("complete ordinary unit has basic capability");
+            Some(
+                check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+                    .expect("unit ownership")
+                    .diagnostics()
+                    .to_vec(),
+            )
+        } else {
+            None
+        };
         Observation {
-            mode: "unit-basic",
+            mode,
             raw,
             assignments,
             current_uses,
             complete,
             ownership,
-        },
-    ];
-    for entry in &observations {
-        eprintln!("SPEC-0325 {entry:?}");
-    }
-    observations
+        }
+    })
 }
 
 fn assert_unit_assignment(entry: &Observation, expected: &str) {
@@ -204,49 +142,19 @@ fn original_p42_capture_reaches_ownership() {
     let text = include_str!("../fixtures/simple-assignment-0325/p42_lambda_mutate.ko");
     for entry in observe(text) {
         assert_unit_assignment(&entry, "sum = sum + it");
-        let ownership = entry.ownership.as_ref().unwrap();
-        let codes: Vec<_> = ownership
-            .iter()
-            .map(|diagnostic| diagnostic.code().to_string())
-            .collect();
-        assert_eq!(
-            codes,
-            if entry.mode == "unit-basic" {
-                vec![]
-            } else {
-                vec!["L0135"]
-            }
-        );
+        assert!(entry.ownership.as_ref().unwrap().is_empty(), "{entry:?}");
     }
 }
 
 #[test]
 fn captured_and_local_tail_assignments_keep_ownership_boundary() {
-    for (text, captured) in [
-        (
-            "fun test(): Unit { var number = 1; val f: () -> Unit = { number = 2 } }",
-            true,
-        ),
-        (
-            "fun test(): Unit { val f: () -> Unit = { var number = 1; number = 2 } }",
-            false,
-        ),
+    for text in [
+        "fun test(): Unit { var number = 1; val f: () -> Unit = { number = 2 } }",
+        "fun test(): Unit { val f: () -> Unit = { var number = 1; number = 2 } }",
     ] {
         for entry in observe(text) {
             assert_unit_assignment(&entry, "number = 2");
-            let codes = entry
-                .ownership
-                .as_ref()
-                .unwrap()
-                .iter()
-                .map(|d| d.code().to_string())
-                .collect::<Vec<_>>();
-            let expected = match (captured, entry.mode) {
-                (true, "unit-basic") => vec![],
-                (true, _) => vec!["L0135"],
-                (false, _) => vec![],
-            };
-            assert_eq!(codes, expected, "{}", entry.mode);
+            assert!(entry.ownership.as_ref().unwrap().is_empty(), "{entry:?}");
         }
     }
 }
@@ -275,10 +183,7 @@ fn exclusive_capture_boundary_distinguishes_write_demands_from_immutable_capture
             None,
         ),
     ] {
-        for entry in observe(text)
-            .into_iter()
-            .filter(|entry| entry.mode == "unit-basic")
-        {
+        for entry in observe(text) {
             let diagnostics = entry.ownership.as_ref().expect("ownership ran");
             let codes: Vec<_> = diagnostics
                 .iter()
@@ -717,31 +622,16 @@ fn nullable_storage_rhs_clears_target_refinement() {
 }
 
 #[test]
-fn field_assignment_retains_existing_entry_difference() {
+fn field_assignment_reaches_ownership_on_the_borrow_receiver() {
     let text = "class Item(var number: Int) { fun set(): Unit { number = 2 } }";
     for entry in observe(text) {
         assert_eq!(entry.assignments.len(), 1);
-        assert_eq!(
-            entry.assignments[0].2,
-            if entry.mode == "single" {
-                Shape::AssignmentDeferred
-            } else {
-                Shape::Unit
-            },
-            "{entry:?}"
-        );
+        assert_eq!(entry.assignments[0].2, Shape::Unit, "{entry:?}");
         assert!(entry.raw.is_empty(), "{entry:?}");
         assert!(entry.complete.is_ok(), "{entry:?}");
         let diagnostics = entry.ownership.as_ref().unwrap();
         assert_eq!(diagnostics.len(), 1, "{entry:?}");
-        assert_eq!(
-            diagnostics[0].code().to_string(),
-            if entry.mode == "single" {
-                "L0135"
-            } else {
-                "L0134"
-            }
-        );
+        assert_eq!(diagnostics[0].code().to_string(), "L0134");
         let span = diagnostics[0].primary_span();
         assert_eq!((span.start(), span.end()), (48, 54));
     }
@@ -767,13 +657,7 @@ fn readonly_variable_assignments_remain_ownership_errors() {
         assert_unit_assignment(&entry, "number = 2");
         let diagnostics = entry.ownership.as_ref().unwrap();
         assert_eq!(diagnostics.len(), 1, "{entry:?}");
-        // Preserve the pre-existing single shared-parameter loan priority.
-        let code = if entry.mode == "single" {
-            "L0135"
-        } else {
-            "L0134"
-        };
-        assert_eq!(diagnostics[0].code().to_string(), code);
+        assert_eq!(diagnostics[0].code().to_string(), "L0134");
         let start = text.rfind("number").unwrap();
         let span = diagnostics[0].primary_span();
         assert_eq!((span.start(), span.end()), (start, start + "number".len()));

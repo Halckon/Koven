@@ -144,8 +144,18 @@ impl DropPlanner<'_, '_> {
                 .expressions()
                 .get(temporary)?
                 .span();
-            self.hold_pending_capture_borrows(call, argument, None, state);
             self.register_pending_temporary(call, temporary, origin, false, state)?;
+            if kind == UnitCallArgumentOwnershipKind::SharedLoan
+                && temporary == argument
+                && let Some(lambda) = state.pending_temporaries.last().and_then(|p| p.closure)
+            {
+                // The formed environment is already borrowed before later operands
+                // branch. Division into an early-exit edge and a normal edge cannot
+                // release a capture source on the normal path before call return.
+                self.hold_literal_capture_borrows(call, argument, lambda, state);
+            } else {
+                self.hold_pending_capture_borrows(call, argument, None, state);
+            }
         }
         Ok(())
     }

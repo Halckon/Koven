@@ -165,10 +165,10 @@ fn case(id: usize) -> Case {
 
 fn check(id: usize) {
     let case = case(id);
-    let observations = [false, true].map(|unit| observe(&case, unit));
+    let observations = [false, true].map(|rooted| observe(&case, rooted));
     assert!(
         observations.iter().all(|result| matches!(result, Ok(true))),
-        "rebuilt case {id} must match both original real-entry pipelines: {observations:#?}"
+        "rebuilt case {id} must match both Unit input layouts: {observations:#?}"
     );
 }
 

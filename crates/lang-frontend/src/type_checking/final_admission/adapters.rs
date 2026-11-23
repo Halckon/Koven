@@ -46,6 +46,9 @@ pub(super) trait Facts {
     fn is_pending_storage_value(&self, _expression: ExpressionId) -> bool {
         false
     }
+    fn pending_mutable_origins(&self, _symbol: Self::Symbol) -> Vec<ExpressionId> {
+        Vec::new()
+    }
     fn type_ref_type(&self, type_ref: TypeRefId) -> Option<usize>;
     fn shape(&self, ty: usize) -> Option<Shape>;
     fn selection(&self, expression: ExpressionId) -> Option<Selection>;
@@ -58,7 +61,6 @@ pub(super) trait Facts {
     ) -> bool {
         true
     }
-
     fn static_qualifier(&self, span: Span) -> bool;
     fn static_candidate(&self, span: Span) -> bool;
     fn ownership_primitive_candidate(&self, span: Span) -> bool;
@@ -620,6 +622,16 @@ impl Facts for Unit<'_> {
     fn is_pending_storage_value(&self, expression: ExpressionId) -> bool {
         self.typed
             .is_pending_storage_value(UnitExpressionId::new(self.source, expression))
+    }
+    fn pending_mutable_origins(&self, symbol: Self::Symbol) -> Vec<ExpressionId> {
+        let mut roots = Vec::new();
+        for origin in self.typed.pending_mutable_origins(symbol) {
+            if origin.source_unit() != self.source {
+                return Vec::new();
+            }
+            roots.push(origin.expression());
+        }
+        roots
     }
     fn type_ref_type(&self, type_ref: TypeRefId) -> Option<usize> {
         self.typed

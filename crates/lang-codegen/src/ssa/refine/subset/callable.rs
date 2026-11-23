@@ -214,15 +214,52 @@ impl Checker<'_, '_> {
         &mut self,
         symbol: UnitSymbolId,
         initializer: ExpressionId,
+        immutable: bool,
     ) -> bool {
         let supported = self.callable_value_expr(initializer);
         self.migrated |= supported;
         if let Some(ssa_ty) = self.callable_ssa_type(initializer) {
             self.callable_ssa_types.insert(symbol, ssa_ty);
         }
+        if immutable
+            && supported
+            && self
+                .inputs
+                .callables
+                .get(&self.id(self.ungrouped(initializer)))
+                .is_some_and(|lambda| {
+                    !lambda.captures.is_empty()
+                        && lambda.captures.iter().all(|capture| {
+                            capture.mode == ClosureCaptureMode::Shared
+                                && capture.effect == ClosureCaptureEffect::Borrow
+                        })
+                })
+        {
+            self.shared_capture_bindings.insert(symbol);
+        }
         self.callables.insert(symbol);
         self.known.insert(symbol);
         supported
+    }
+
+    pub(super) fn shared_if_entry_drop(
+        &self,
+        control: UnitExpressionId,
+        branch: usize,
+        target: lang_frontend::ownership_checking::UnitDropTarget,
+    ) -> bool {
+        use lang_frontend::ownership_checking::UnitDropTarget;
+        control.source_unit() == self.inputs.source_unit
+            && branch < 2
+            && self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(control.expression())
+                .is_ok_and(|node| matches!(node.payload(), Expression::If { .. }))
+            && matches!(target, UnitDropTarget::Named(symbol)
+                if self.shared_capture_bindings.contains(&symbol))
     }
 
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.

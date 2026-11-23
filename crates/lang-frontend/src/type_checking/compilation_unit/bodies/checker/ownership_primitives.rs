@@ -300,6 +300,9 @@ impl BodyChecker<'_> {
             ) || self.contains_unresolved_call_type(arg0_result.ty);
             if let Some(key) = self.pending_flow_key(source, arg0.value) {
                 self.flow_versions.replace_pending(key, new_pending);
+                if new_pending {
+                    self.note_pending_mutable_origin(key, None);
+                }
             }
             // The old value is the result. Evaluating the new value can still
             // block publication of the call even when the old value is known.
@@ -606,10 +609,16 @@ impl BodyChecker<'_> {
             if let Some(first) = self.pending_flow_key(source, arg0.value) {
                 let pending = arg1_pending || self.contains_unresolved_call_type(arg0_result.ty);
                 self.flow_versions.replace_pending(first, pending);
+                if pending {
+                    self.note_pending_mutable_origin(first, None);
+                }
             }
             if let Some(second) = self.pending_flow_key(source, arg1.value) {
                 let pending = arg0_pending || self.contains_unresolved_call_type(arg1_result.ty);
                 self.flow_versions.replace_pending(second, pending);
+                if pending {
+                    self.note_pending_mutable_origin(second, None);
+                }
             }
         }
         if deferred_operand && !valid {

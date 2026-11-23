@@ -225,3 +225,304 @@ fn guarded_owner_choice_remains_a_source_qualified_unit_lowering_boundary() {
     );
     // This checks the ordinary compiler boundary, not the Single-only SaveOwnerSnapshot encoding.
 }
+
+#[test]
+fn shared_callback_releases_on_both_if_edges_before_owner_consume() {
+    use crate::ssa::{model::TerminatorKind, render::render_program};
+    let text = "fun read(xs: List<Int>) {}\nfun consume(own xs: List<Int>) {}\nfun run(own xs: List<Int>, flag: Boolean) { val f = { read(xs) }\nif (flag) { val ignored = f() }\nval consumed = consume(xs) }";
+    let unit = UnitSource::analyze("shared-branch.ko", text).expect("valid ordinary source");
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("original ordinary Unit source lowers");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    let formations = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [formation] = formations.as_slice() else {
+        panic!("one shared closure");
+    };
+    let [EntityId::Value(callback)] = formation.results.as_slice() else {
+        panic!("actual callback owner");
+    };
+    let branch = function.block(formation.block).unwrap();
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &branch.terminator.as_ref().unwrap().kind
+    else {
+        panic!(
+            "both source edges start after formation: {}",
+            render_program(&program)
+        );
+    };
+    let mut successors = Vec::new();
+    for (edge, invoke) in [(when_true, true), (when_false, false)] {
+        let body = function.block(edge.target).unwrap();
+        let value = edge
+            .arguments
+            .iter()
+            .position(|id| *id == EntityId::Value(*callback))
+            .map_or(EntityId::Value(*callback), |i| body.parameters[i]);
+        let EntityId::Value(value) = value else {
+            panic!("same closure owner");
+        };
+        let mut invoked = None;
+        let mut released = None;
+        for (position, id) in body.instructions.iter().enumerate() {
+            match function.instructions[id.index()].operation {
+                Operation::CallableInvoke { .. } | Operation::CallableInvokeView { .. } => {
+                    assert!(invoked.replace(position).is_none());
+                }
+                Operation::Drop { owner } if owner == value => {
+                    assert!(released.replace(position).is_none());
+                }
+                _ => {}
+            }
+        }
+        let released =
+            released.unwrap_or_else(|| panic!("one drop per edge: {}", render_program(&program)));
+        assert_eq!(invoked.is_some(), invoke);
+        assert!(invoked.is_none_or(|position| position < released));
+        let TerminatorKind::Branch(next) = &body.terminator.as_ref().unwrap().kind else {
+            panic!("both source edges must rejoin");
+        };
+        successors.push(next.target);
+    }
+    assert_eq!(successors[0], successors[1]);
+    let join = function.block(successors[0]).unwrap();
+    let consume = unit.declaration_span(unit.declaration("consume", SymbolKind::Function));
+    assert!(join.instructions.iter().any(|id| {
+        matches!(&function.instructions[id.index()].operation, Operation::DirectCall { callee, arguments, .. }
+            if module.function(*callee).is_some_and(|f| f.origin == crate::ssa::model::Origin::Source(consume))
+                && matches!(arguments.as_slice(), [EntityId::Value(_)]))
+    }), "the source owner transfers only after both closure drops: {}", render_program(&program));
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
+fn recursive_loop_capture_is_not_emitted_as_a_finite_environment() {
+    use crate::ssa::{
+        LoweringErrorKind,
+        unit_lower::lower_scalar_unit_with_entry,
+        unit_lower_test_support::{analyze, parsed},
+    };
+    use lang_frontend::{
+        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
+    };
+
+    // Preserve the legacy self-chain source. The neighboring capture-free reset
+    // still carries a valid callable through the same loop and exit invocation.
+    for (replacement, recursive) in [("move { f() }", true), ("move {}", false)] {
+        let text = format!(
+            "fun run(flags: List<Int>) {{ var f: move () -> Unit = move {{}}\nfor (_ in flags) {{ f = {replacement} }}\nval used = f() }}"
+        );
+        let mut sources = SourceMap::new();
+        let (source, parsed) = parsed(&mut sources, "iteration.ko", &text);
+        let (environment, types) = standard_environments();
+        for input in [
+            SourceUnitInput::new("root", "iteration.ko", source, &parsed),
+            SourceUnitInput::memory_document(source, &parsed),
+        ] {
+            let inputs = [input];
+            let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+            let entry = names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .find(|decl| decl.name() == "run")
+                .expect("entry")
+                .id();
+            let output = lower_scalar_unit_with_entry(
+                &sources, &inputs, &names, &types, &typed, &owned, entry,
+            );
+            if recursive {
+                let error = output
+                    .err()
+                    .expect("no executable recursive environment yet");
+                assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+                let origin = error.span.expect("source-qualified capture refusal");
+                let start = text.find("f() }").unwrap();
+                assert_eq!(origin.source_id(), source);
+                assert_eq!((origin.start(), origin.end()), (start, start + 1));
+            } else {
+                let (program, entry) = output.expect("capture-free replacement must still lower");
+                crate::ssa::verify::verify_program(&program).unwrap();
+                let caller = program
+                    .module(entry.module())
+                    .unwrap()
+                    .function(entry)
+                    .unwrap();
+                let calls = caller
+                    .instructions
+                    .iter()
+                    .filter(|instruction| {
+                        matches!(instruction.operation, Operation::CallableInvoke { .. })
+                    })
+                    .collect::<Vec<_>>();
+                let [call] = calls.as_slice() else {
+                    panic!("the source calls the loop result once");
+                };
+                assert_eq!(sources.slice(call.origin.span()), Ok("f()"));
+                crate::llvm::render_verified_program(&program).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_callback_keeps_capture_until_early_or_normal_environment_drop() {
+    let source = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }";
+
+    assert_pending_callback_paths(source, "loop-capture-return.ko");
+}
+
+#[test]
+fn direct_pending_callback_keeps_capture_without_a_provider() {
+    let source = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) }";
+    assert_pending_callback_paths(source, "direct-capture-return.ko");
+}
+
+fn assert_pending_callback_paths(text: &str, path: &str) {
+    use crate::ssa::model::TerminatorKind;
+    const READ: &str = "fun read(xs: List<Int>) {}";
+    let unit = UnitSource::analyze(path, text).expect("strict Unit");
+    let entry = unit.declaration("run", SymbolKind::Function);
+    let (output, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
+    let (program, entry) =
+        output.expect("ordinary source lowers, including both continuation edges");
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    assert!(routes.contains(&function.name));
+    let find = |entity| {
+        function
+            .instructions
+            .iter()
+            .find(|instruction| instruction.results.contains(&entity))
+            .unwrap()
+    };
+    let formation = function
+        .instructions
+        .iter()
+        .find(|instruction| matches!(instruction.operation, Operation::ClosureConstruct { .. }))
+        .unwrap();
+    let Operation::ClosureConstruct { captures, .. } = &formation.operation else {
+        unreachable!()
+    };
+    let [ClosureCaptureOperand::Shared(capture)] = captures.as_slice() else {
+        panic!("the literal borrows its actual backing object");
+    };
+    let [environment] = formation.results.as_slice() else {
+        panic!("one owner")
+    };
+    let Operation::BorrowBegin { place, .. } = find(EntityId::Loan(*capture)).operation else {
+        panic!("a real backing-object loan");
+    };
+    let Operation::RootPlace { owner: source } = find(EntityId::Place(place)).operation else {
+        panic!("capture refers to the original List owner");
+    };
+    let view = function
+        .instructions
+        .iter()
+        .find(|instruction| matches!(instruction.operation, Operation::CallableViewOf { .. }))
+        .unwrap();
+    let Operation::CallableViewOf {
+        source: argument_loan,
+    } = view.operation
+    else {
+        unreachable!()
+    };
+    let [argument_view] = view.results.as_slice() else {
+        panic!("one lent view")
+    };
+    let TerminatorKind::Conditional {
+        when_true: early,
+        when_false: normal,
+        ..
+    } = &function
+        .block(formation.block)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap()
+        .kind
+    else {
+        panic!("the two argument continuations start after the callback is formed");
+    };
+    for (edge, calls) in [(early, false), (normal, true)] {
+        let block = function.block(edge.target).unwrap();
+        let at = |entity| {
+            edge.arguments
+                .iter()
+                .position(|input| *input == entity)
+                .map(|index| block.parameters[index])
+        };
+        let env = at(*environment).expect("same actual environment");
+        let backing = at(EntityId::Value(source)).expect("same actual backing object");
+        let view = at(*argument_view).expect("same lent view");
+        let argument_loan = at(EntityId::Loan(argument_loan)).expect("same parent argument loan");
+        let actions = block
+            .instructions
+            .iter()
+            .map(|id| &function.instruction(*id).unwrap().operation)
+            .collect::<Vec<_>>();
+        let pos = |matches: &dyn Fn(&Operation) -> bool| {
+            let positions = actions
+                .iter()
+                .enumerate()
+                .filter(|(_, op)| matches(op))
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let [position] = positions.as_slice() else {
+                panic!("one action: {actions:?}")
+            };
+            *position
+        };
+        let view_end =
+            pos(&|op| matches!(op, Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == view));
+        let argument_end = pos(
+            &|op| matches!(op, Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == argument_loan),
+        );
+        let env_drop =
+            pos(&|op| matches!(op, Operation::Drop { owner } if EntityId::Value(*owner) == env));
+        let source_drop = pos(
+            &|op| matches!(op, Operation::Drop { owner } if EntityId::Value(*owner) == backing),
+        );
+        assert!(view_end < argument_end && argument_end < env_drop && env_drop < source_drop);
+        let dispatches = actions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, op)| {
+                matches!(op, Operation::DirectCall { arguments, .. } if arguments.contains(&view))
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        if calls {
+            let [dispatch] = dispatches.as_slice() else {
+                panic!("normal path calls exactly once")
+            };
+            assert!(*dispatch < view_end);
+        } else {
+            assert!(dispatches.is_empty(), "the abandoned call must not run");
+        }
+        let capture = at(EntityId::Loan(*capture)).unwrap_or(EntityId::Loan(*capture));
+        assert!(actions.iter().all(|op| !matches!(op, Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == capture)),
+            "the environment Drop ends its capture, never a separate BorrowEnd");
+    }
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let native = text.replace(
+        READ,
+        "fun read(xs: List<Int>) { if (xs.size == 1) { println(\"callback\") } }",
+    ) + "\nfun main(): Unit { run(true); println(\"after early\"); run(false); println(\"after normal\") }";
+    let output = crate::native_tests::emit_link_and_run(path, &native, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"after early\ncallback\nafter normal\n",
+    );
+}

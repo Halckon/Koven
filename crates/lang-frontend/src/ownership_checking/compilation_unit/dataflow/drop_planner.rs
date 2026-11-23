@@ -202,6 +202,7 @@ struct DropPlanner<'a, 'checker> {
     planned_iterations: std::collections::BTreeSet<UnitStatementId>,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
     call_return_copy_source: Option<UnitSymbolId>,
+    reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
     checker: &'a Checker<'checker>,
     receiver_activation_index: BTreeMap<
@@ -257,6 +258,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             planned_iterations: std::collections::BTreeSet::new(),
             resource_deferred: Vec::new(),
             call_return_copy_source: None,
+            reselected_assignment: None,
             rc_projection_scope: None,
             checker,
             receiver_activation_index: receiver_loan_end::activation_index(
@@ -444,6 +446,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         state: &ValueState,
     ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self
+            .checker
+            .known_null_closure_rhs(expression, node.payload())?
+        {
+            return self.closure_origin(rhs, state);
+        }
         match node.payload() {
             Expression::Lambda { .. } => Ok(Some(expression)),
             Expression::Group { expression } => self.closure_origin(*expression, state),
@@ -517,13 +525,24 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
 
     fn drop_scope(&mut self, depth: usize, point: PlannerDropPoint, state: &mut ValueState) {
         self.end_borrow_bindings(point, state, |binding_depth| binding_depth == depth);
-        let mut index = state.values.len();
-        while index > 0 {
-            index -= 1;
-            if state.values[index].scope_depth != depth {
-                continue;
-            }
-            let symbol = state.values[index].symbol;
+        self.drop_scope_values(point, state, |value_depth| value_depth == depth);
+    }
+
+    fn drop_scope_values(
+        &mut self,
+        point: PlannerDropPoint,
+        state: &mut ValueState,
+        leaves: impl Fn(usize) -> bool,
+    ) {
+        // Dropping a closure can also remove its captured source. Snapshot
+        // symbols, not vector positions, and keep the original reverse order.
+        let candidates = state
+            .values
+            .iter()
+            .rev()
+            .filter_map(|value| leaves(value.scope_depth).then_some(value.symbol))
+            .collect::<Vec<_>>();
+        for symbol in candidates {
             self.drop_named(point, symbol, state);
         }
     }
@@ -540,15 +559,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .pending_capture_borrows
             .retain(|borrow| borrow.loop_depth < loop_depth);
         self.drop_pending_temporaries(point, state, |pending| pending.loop_depth >= loop_depth);
-        let mut index = state.values.len();
-        while index > 0 {
-            index -= 1;
-            if state.values[index].scope_depth <= depth {
-                continue;
-            }
-            let symbol = state.values[index].symbol;
-            self.drop_named(point, symbol, state);
-        }
+        self.drop_scope_values(point, state, |value_depth| value_depth > depth);
     }
 
     fn drop_branch_exit(&mut self, control: ExpressionId, branch: usize, state: &mut ValueState) {

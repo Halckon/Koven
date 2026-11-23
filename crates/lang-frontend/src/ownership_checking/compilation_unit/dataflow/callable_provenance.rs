@@ -433,6 +433,11 @@ impl Checker<'_> {
                         self.callable_sources
                             .leaf(UnitCallableOrigin::FactoryResult(self.unit_expression(id)))
                     }
+                    Expression::Binary { .. }
+                        if self.known_null_closure_rhs(id, &expression)?.is_some() =>
+                    {
+                        next.origins.result
+                    }
                     _ => Default::default(),
                 }
             } else {

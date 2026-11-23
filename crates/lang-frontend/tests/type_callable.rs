@@ -2,13 +2,13 @@
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameEnvironment, SymbolKind, resolve_names},
+    name_resolution::{NameEnvironment, SymbolKind},
     parser::{Expression, ParsedFile, TypeRef},
     source::SourceMap,
     type_checking::{
         BuiltinType, Capability, DeferredReason, EnvironmentFunction, EnvironmentParameter,
-        ExpressionCategory, ParameterMode, TypeEnvironment, TypeKind, UnitCallTarget,
-        UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_types, standard_environments,
+        ExpressionCategory, ParameterMode, TypeEnvironment, UnitCallTarget, UnitExpressionId,
+        UnitTypeKind, UnitTypeRefId, standard_environments,
     },
 };
 
@@ -719,44 +719,6 @@ fn ambiguous_and_failed_overload_lambda_trials_leak_no_candidate_facts() {
     let (sources, parsed) = parsed(text);
     let (names, types) = environments();
     overload_lambda_unit::failed_trials(&sources, &parsed, &names, &types);
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    let typed = check_types(&sources, &parsed, &resolution, &types).expect("types");
-    let repeated = check_types(&sources, &parsed, &resolution, &types).expect("repeated types");
-    assert_eq!(codes(typed.diagnostics()), ["L0124", "L0123"]);
-    assert_eq!(typed.diagnostics(), repeated.diagnostics());
-    assert_eq!(typed.calls(), repeated.calls());
-    assert!(typed.calls().is_empty());
-    for parameter in resolution
-        .symbols()
-        .iter()
-        .filter(|symbol| symbol.kind() == SymbolKind::LambdaParameter)
-    {
-        assert_eq!(typed.parameter_mode(parameter.id()), None);
-        // TypedFile seals missing symbol types as Error; a trial must not retain its candidate type.
-        assert_eq!(
-            typed
-                .symbol_type(parameter.id())
-                .and_then(|ty| typed.types().get(ty)),
-            Some(&TypeKind::Error)
-        );
-    }
-    for (id, node) in parsed.ast().expressions().iter().filter(|(_, node)| {
-        matches!(
-            node.payload(),
-            Expression::Lambda { .. } | Expression::Call { .. }
-        )
-    }) {
-        assert!(
-            matches!(
-                typed
-                    .expression_type(id)
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Error)
-            ),
-            "trial fact leaked for {:?}",
-            node.span()
-        );
-    }
 }
 
 #[test]

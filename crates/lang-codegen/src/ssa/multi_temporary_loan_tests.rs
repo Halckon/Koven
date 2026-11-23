@@ -69,6 +69,3 @@ pub(in crate::ssa) fn check(receipt: bool) {
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(in crate::ssa) use crate::ssa::loan_region_ssa_tests::parent_child_drop_dependency::products;
-
-#[path = "multi_temporary_loan_tests/instances.rs"]
-pub(in crate::ssa) mod instances;

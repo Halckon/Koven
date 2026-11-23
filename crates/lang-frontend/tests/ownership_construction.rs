@@ -4,15 +4,12 @@ use std::{fs, path::Path};
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameEnvironment, resolve_names},
+    name_resolution::NameEnvironment,
     ownership_checking::{
-        ConstructionDeliveryKind, ConstructionRootKind, DropPoint, DropTarget,
-        OwnershipCheckedFile, UnitDropPoint, UnitDropTarget, check_ownership,
+        ConstructionDeliveryKind, ConstructionRootKind, UnitDropPoint, UnitDropTarget,
     },
-    parser::ParsedFile,
-    source::SourceMap,
     type_checking::{
-        BuiltinType, IntrinsicTypeConstructor, TypeEnvironment, UnitConstructionTarget, check_types,
+        BuiltinType, IntrinsicTypeConstructor, TypeEnvironment, UnitConstructionTarget,
     },
 };
 
@@ -48,26 +45,6 @@ fn environments() -> (NameEnvironment, TypeEnvironment) {
         .bind_intrinsic(rc_symbol, IntrinsicTypeConstructor::Rc)
         .expect("Rc binding");
     (names, types)
-}
-
-fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("construction-ownership.ko", text)
-        .expect("source");
-    let parsed = parse_file_twice(&sources, source, "construction ownership source");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (environment, types) = environments();
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).expect("ownership");
-    (sources, parsed, owned)
 }
 
 fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -448,25 +425,10 @@ fn construction_value_inputs_remain_cleanup_obligations_until_delivery() {
 }
 
 #[test]
-fn conditional_construction_input_keeps_distinct_guarded_exit_owners() {
+fn conditional_construction_cleans_the_joined_argument_on_early_return() {
     let text = include_str!("ownership_construction/fixtures/conditional-argument-return.ko");
-    let (sources, parsed, owned) = checked(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let guarded = owned
-        .drops()
-        .iter()
-        .filter(|fact| {
-            matches!(fact.point(), DropPoint::ControlTransfer(_))
-                && matches!(fact.target(), DropTarget::Temporary(expression)
-                    if sources.slice(parsed.ast().expressions().get(expression).unwrap().span())
-                        .is_ok_and(|source| source.contains("if (select)")))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(guarded.len(), 2);
-    assert!(guarded.iter().all(|fact| fact.condition().is_some()));
-    assert_ne!(guarded[0].owner(), guarded[1].owner());
-    // Unit coalesces the completed branch result; keep the earlier Single oracle
-    // for the two guarded definitions rather than inferring them from the flat fact.
+    // The Codegen tests sharing this fixture verify both SSA branch arguments
+    // and exactly-once release of the selected heap String in a separate control.
     check_each(text, |sources, parsed, owned| {
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());

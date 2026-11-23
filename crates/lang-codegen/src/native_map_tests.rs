@@ -384,6 +384,25 @@ fn native_map_empty_construction_and_size() {
 }
 
 #[test]
+fn native_map_size_delivers_a_borrowed_integer_to_a_normal_function() {
+    let text = r#"
+fun observe(size: Int): Unit {
+    if (size == 0) { println("empty") }
+    if (size == 1) { println("one") }
+}
+fun main(): Unit {
+    val immutable = mapOf<Int, Int>()
+    observe(immutable.size)
+    var mutable = mutableMapOf<Int, Int>()
+    mutable.put(1, 7)
+    observe((mutable.size))
+}
+"#;
+    let run = emit_link_and_run("map-size-borrow-temporary.ko", text, "main");
+    super::boxed_enum_tests::assert_success(&run, b"empty\none\n");
+}
+
+#[test]
 fn native_mutable_map_put_and_lookup() {
     let text = r#"
         fun main(): Unit {

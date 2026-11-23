@@ -14,9 +14,12 @@ use crate::{
     },
 };
 
-use super::super::BodyChecker;
 use super::super::pending_constraints::PendingConstraints;
 use super::super::type_graph::substitute;
+use super::super::{
+    BodyChecker,
+    flow::{FlowKey, FlowVersions},
+};
 use super::{super::copyability::UnitTransferability, CallCandidate};
 
 #[derive(Clone, Copy)]
@@ -57,6 +60,17 @@ pub(super) enum UnitBoundFailureKind {
     Hashable,
 }
 
+#[derive(Default)]
+pub(super) struct PrecheckedArguments {
+    pub(super) types: Vec<Option<UnitTypeId>>,
+    pub(super) postponed: BTreeMap<usize, ArgumentFlow>,
+}
+
+pub(super) struct ArgumentFlow {
+    pub(super) facts: BTreeMap<FlowKey, UnitTypeId>,
+    pub(super) versions: FlowVersions,
+}
+
 impl BodyChecker<'_> {
     pub(super) fn check_generic_inference_arguments(
         &mut self,
@@ -64,34 +78,32 @@ impl BodyChecker<'_> {
         arguments: &[CallArgument],
         expected: Option<UnitTypeId>,
         return_type: UnitTypeId,
-    ) -> Result<Vec<Option<UnitTypeId>>, CompilationUnitTypeError> {
+    ) -> Result<PrecheckedArguments, CompilationUnitTypeError> {
         let track_arguments = self.tracks_pending_call_flow();
-        let mut ordinary = true;
-        let mut arguments_exit = true;
-        arguments
-            .iter()
-            .map(|argument| {
-                if self.is_lambda_syntax(source, argument.value) {
-                    Ok(None)
-                } else {
-                    let result = self.check_loop_paths(ordinary, arguments_exit, |checker| {
-                        checker.check_expression(
-                            source,
-                            argument.value,
-                            expected,
-                            None,
-                            return_type,
-                        )
-                    })?;
-                    ordinary &= result.falls_through;
-                    if track_arguments && arguments_exit {
-                        arguments_exit =
-                            self.has_pending_expression_exit(source, argument.value, result)?;
-                    }
-                    Ok(Some(result.ty))
-                }
-            })
-            .collect()
+        let mut flow = super::super::call_operand_flow::CallOperandFlow::new(track_arguments);
+        let mut result = PrecheckedArguments {
+            types: Vec::with_capacity(arguments.len()),
+            postponed: BTreeMap::new(),
+        };
+        for (index, argument) in arguments.iter().enumerate() {
+            if self.is_lambda_syntax(source, argument.value) {
+                // Later operands are only needed to discover the callable type.
+                // They must not change a contextually checked lambda's input flow.
+                result.postponed.insert(
+                    index,
+                    ArgumentFlow {
+                        facts: self.flow_facts.clone(),
+                        versions: self.flow_versions.clone(),
+                    },
+                );
+                result.types.push(None);
+            } else {
+                let checked =
+                    flow.check(self, source, argument.value, expected, None, return_type)?;
+                result.types.push(Some(checked.ty));
+            }
+        }
+        Ok(result)
     }
 
     #[allow(clippy::too_many_arguments)]

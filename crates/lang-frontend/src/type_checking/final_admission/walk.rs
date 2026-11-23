@@ -1,6 +1,7 @@
 //! AST 消费角色和选中事实共同决定 roots；仅在这些 roots 上闭合类型图。
 mod bindings;
 mod call;
+mod pending_headers;
 
 use super::{
     FinalTypeAdmissionInternalError as Internal,
@@ -60,6 +61,7 @@ fn check_roots<F: Facts>(
             visited_for: BTreeMap::new(),
         })
         .collect::<Vec<_>>();
+    let mut pending_headers = BTreeMap::new();
     let mut poisoned = BTreeSet::new();
     let mut first_incomplete = None;
     let mut check_items = |file: usize, items: &[ItemId]| -> Result<()> {
@@ -80,6 +82,7 @@ fn check_roots<F: Facts>(
             items: &mut state.items,
             visited_for: &mut state.visited_for,
             contextual_type_reported: false,
+            pending_headers: &mut pending_headers,
         };
         for &item in items {
             if !checker.item(item)? && first_incomplete.is_none() {
@@ -101,6 +104,7 @@ fn check_roots<F: Facts>(
     for (file, (parsed, _)) in files.iter().enumerate() {
         check_items(file, parsed.roots())?;
     }
+    pending_headers::report_unexplained(sources, diagnostics, pending_headers)?;
     if let Some(span) = first_incomplete
         && !diagnostics
             .iter()
@@ -133,6 +137,7 @@ struct Checker<'a, F: Facts> {
     items: &'a mut [Option<bool>],
     visited_for: &'a mut BTreeMap<usize, StatementId>,
     contextual_type_reported: bool,
+    pending_headers: &'a mut BTreeMap<F::Symbol, pending_headers::PendingHeader>,
 }
 impl<F: Facts> Checker<'_, F> {
     fn missing(&self, span: Span, kind: &'static str) -> Internal {
@@ -392,7 +397,7 @@ impl<F: Facts> Checker<'_, F> {
                 ..
             } => {
                 self.visited_for.insert(id.index(), id);
-                complete &= self.expression(*source, false)?;
+                complete &= self.iteration_source(*source)?;
                 match binding {
                     ForBinding::Name(name) => complete &= self.binding(*name, complete, true)?,
                     ForBinding::Destructuring {
@@ -632,7 +637,12 @@ impl<F: Facts> Checker<'_, F> {
     ) -> Result<bool> {
         let Some(write) = self.facts.map_write_target(target) else {
             let target_complete = self.expression(target, false)?;
-            return Ok(self.expression(value, false)? && target_complete);
+            let value_complete = if operator == AssignmentOperator::Assign {
+                self.assignment_value(target, value)?
+            } else {
+                self.expression(value, false)?
+            };
+            return Ok(value_complete && target_complete);
         };
         let parsed = self.parsed;
         let target_node = parsed

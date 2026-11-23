@@ -1,28 +1,16 @@
-//! 先用现有阶段 API 验证 provenance fixtures；尚不调用未实施的新接口。
+//! Callable provenance from ordinary Unit analysis and phase admission.
 use super::*;
-use lang_frontend::type_checking::{TypeKind, standard_environments};
+use lang_frontend::{
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
+    ownership_checking::{OwnershipCheckingError, check_compilation_unit_ownership},
+    type_checking::{
+        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, UnitTypeKind,
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
+    },
+};
 
 #[path = "callable_contract.rs"]
 mod contract;
-
-fn preflight(
-    text: &str,
-) -> (
-    SourceMap,
-    ParsedFile,
-    NameResolution,
-    TypedFile,
-    OwnershipCheckedFile,
-) {
-    let result = analyzed_with(text, standard_environments());
-    assert!(
-        result.4.diagnostics().is_empty(),
-        "{:?}",
-        result.4.diagnostics()
-    );
-    assert!(result.4.deferred().is_empty(), "{:?}", result.4.deferred());
-    result
-}
 
 // Only the original clean-analysis preflight; this does not assert CFG origins.
 fn unit_preflight(text: &str) {
@@ -60,45 +48,42 @@ fn callable_provenance_preflight_bare_function_alias_group_and_parameter() {
             val lambdaAlias = (lambda)\ntake(lambdaAlias)\n\
         }}"
     );
-    let (_, parsed, names, typed, owned) = preflight(&text);
-    let callback = symbol(&names, "forwarded");
-    assert_eq!(typed.parameter_mode(callback), Some(ParameterMode::Borrow));
-    for name in ["lambda", "lambdaAlias"] {
+    for analysis in contract::unit_cfg_origin::preflight(&text) {
+        analysis.assert_borrowed_parameter("relay", "forwarded");
+        for name in ["lambda", "lambdaAlias"] {
+            assert!(
+                matches!(
+                    analysis.local_type(name),
+                    Some(UnitTypeKind::Function {
+                        move_only: false,
+                        ..
+                    })
+                ),
+                "{name}: {:?}",
+                analysis.local_type(name)
+            );
+        }
+        // SPEC-0389: a uniquely selected ordinary function retains its declaration identity.
+        let selected = contract::unit_cfg_origin::known_function_origin(&analysis, "identity");
+        for name in ["named", "alias"] {
+            assert!(matches!(
+                analysis.local_type(name),
+                Some(UnitTypeKind::Function { .. })
+            ));
+            assert_eq!(
+                contract::unit_cfg_origin::expression_origin(&analysis, name),
+                Some(selected)
+            );
+        }
+        assert_eq!(analysis.lambda_count(), 1);
         assert!(
-            matches!(
-                typed
-                    .symbol_type(symbol(&names, name))
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Function {
-                    move_only: false,
-                    ..
-                })
-            ),
-            "{name}: {:?}",
-            typed
-                .symbol_type(symbol(&names, name))
-                .and_then(|ty| typed.types().get(ty))
+            analysis
+                .owned
+                .loans()
+                .iter()
+                .any(|loan| loan.kind() == LoanKind::Shared)
         );
     }
-    for name in ["named", "alias"] {
-        assert!(
-            matches!(
-                typed
-                    .symbol_type(symbol(&names, name))
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Deferred(_))
-            ),
-            "unselected function names cannot define a concrete ABI"
-        );
-    }
-    assert_eq!(lambdas(&parsed).len(), 1);
-    assert!(
-        owned
-            .loans()
-            .iter()
-            .any(|loan| loan.kind() == LoanKind::Shared)
-    );
-    // Future origins retain Lambda and Parameter; unresolved bare function names stay unsupported.
 }
 
 #[test]
@@ -180,30 +165,69 @@ fn callable_provenance_preflight_ownership_error_suppresses_executable_facts() {
 
 #[test]
 fn callable_provenance_preflight_type_error_and_analysis_witness() {
+    for rooted in [false, true] {
+        assert_return_type_admission(rooted, "fun invalid(): (Int) -> Int = 1", false);
+        assert_return_type_admission(
+            rooted,
+            "fun valid(): (Int) -> Int = { index -> index }",
+            true,
+        );
+    }
+}
+
+fn assert_return_type_admission(rooted: bool, text: &str, valid: bool) {
     let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("bad-return.ko", "fun invalid(): (Int) -> Int = 1")
-        .expect("source");
-    let parsed = parse_file_twice(&sources, source, "invalid return fixture");
+    let source = sources.add_source("returns.ko", text).expect("source");
+    let parsed = parse_file_twice(&sources, source, "return type fixture");
     assert!(parsed.diagnostics().is_empty());
-    let (environment, type_environment) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &names, &type_environment).expect("typed recovery");
-    assert_eq!(
-        typed
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| diagnostic.code().to_string())
-            .collect::<Vec<_>>(),
-        ["L0084"]
-    );
-    let owned = check_ownership(&sources, &parsed, &names, &typed).expect("ownership recovery");
-    assert!(owned.is_compatible_with(&names, &typed));
-    let fresh_names = resolve_names(&sources, &parsed, &environment).expect("fresh names");
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", "returns.ko", source, &parsed)
+    } else {
+        SourceUnitInput::memory_document(source, &parsed)
+    }];
+    let (environment, types) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let resolve = || {
+        resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("names")
+            .validate()
+            .expect("valid names")
+    };
+    let names = resolve();
+    let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).expect("types");
+    let fresh_names = resolve();
     assert!(matches!(
-        check_ownership(&sources, &parsed, &fresh_names, &typed),
-        Err(lang_frontend::ownership_checking::OwnershipCheckingError::MismatchedAnalysisIdentity)
+        complete_compilation_unit_types(&sources, &inputs, &fresh_names, &types, &raw),
+        Err(FinalTypeAdmissionError::Internal(
+            FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity
+        ))
     ));
-    // Single P3 accepts typed recovery; new facts must explicitly suppress this P2 error.
+    let complete = complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw);
+    if !valid {
+        let Err(FinalTypeAdmissionError::Diagnostics(items)) = complete else {
+            panic!("invalid return must be rejected by its own final type gate")
+        };
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.code().to_string())
+                .collect::<Vec<_>>(),
+            ["L0084"]
+        );
+        assert_eq!(sources.slice(items[0].primary_span()), Ok("1"));
+        assert!(
+            raw.validate().is_err(),
+            "invalid types cannot feed Unit ownership"
+        );
+        return;
+    }
+    assert!(complete.expect("final admission").is_same_analysis(&raw));
+    let typed = raw.validate().expect("valid original product");
+    let owned = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+        .expect("ownership for original types");
+    assert!(owned.is_compatible_with(&typed));
+    assert!(matches!(
+        check_compilation_unit_ownership(&sources, &inputs, &fresh_names, &types, &typed),
+        Err(OwnershipCheckingError::MismatchedCompilationUnitTypes)
+    ));
 }

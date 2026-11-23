@@ -1,45 +1,25 @@
 //! Owned mutable root exchange/swap facts and executable commit boundaries.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        CompilationUnitOwnership, DropPoint, DropTarget, LoanEndPoint, OwnershipCheckedFile,
-        OwnershipPrimitiveValueTransfer, UnitDropPoint, UnitDropTarget,
-        check_compilation_unit_ownership, check_ownership,
+        CompilationUnitOwnership, LoanKind, OwnershipPrimitiveValueTransfer, UnitDropPoint,
+        UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
     },
     parser::parse_file,
     source::SourceMap,
     type_checking::{
-        FinalTypeAdmissionError, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, standard_environments,
+        FinalTypeAdmissionError, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
 fn checked(text: &str) -> CompilationUnitOwnership {
-    observe(text, false).1
-}
-
-// Only the loan-end, conditional cleanup and owner-lineage witnesses need Single.
-fn checked_legacy(text: &str) -> (OwnershipCheckedFile, CompilationUnitOwnership) {
-    let (single, unit) = observe(text, true);
-    (single.expect("requested legacy witness"), unit)
-}
-
-fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, CompilationUnitOwnership) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("primitive.ko", text).unwrap();
     let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
     assert!(file.diagnostics().is_empty(), "{:?}", file.diagnostics());
     let (environment, types) = standard_environments();
-    let single = legacy.then(|| {
-        let names = resolve_names(&sources, &file, &environment).unwrap();
-        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-        let typed = check_types(&sources, &file, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        check_ownership(&sources, &file, &names, &typed).unwrap()
-    });
     // Rooted and MemoryDocument retain the exact source and AST identity.
     let mut observations = Vec::new();
     for input in [
@@ -125,6 +105,10 @@ fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, Compilati
     assert_eq!(unit.field_replacements(), memory.field_replacements());
     assert_eq!(unit.loans(), memory.loans());
     assert_eq!(unit.drops(), memory.drops());
+    assert_eq!(
+        unit.exclusive_call_prefix_ends(),
+        memory.exclusive_call_prefix_ends()
+    );
     assert_eq!(unit.deferred(), memory.deferred());
     assert_eq!(
         unit.call_argument_contracts(),
@@ -135,8 +119,7 @@ fn observe(text: &str, legacy: bool) -> (Option<OwnershipCheckedFile>, Compilati
         unit.clone().validate().is_ok(),
         memory.clone().validate().is_ok()
     );
-    let unit = unit.clone();
-    (single, unit)
+    unit.clone()
 }
 
 #[test]
@@ -268,42 +251,38 @@ fn root_copyable_temporary_has_no_unique_drop_obligation() {
 }
 
 #[test]
-fn root_return_cleans_loan_before_original_owner_and_abort_does_not_unwind() {
-    let (single, unit) = checked_legacy(
+fn root_return_cleans_loan_before_original_owner() {
+    let unit = checked(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, return)\n}",
     );
-    assert!(single.diagnostics().is_empty());
     assert!(unit.diagnostics().is_empty());
-    assert!(single.ownership_primitives().is_empty());
+    assert!(unit.deferred().is_empty());
     assert!(unit.ownership_primitives().is_empty());
-    assert_eq!(single.drops().len(), 1);
-    assert_eq!(unit.drops().len(), 1);
-    assert!(matches!(
-        single.drops()[0].point(),
-        DropPoint::ControlTransfer(_)
-    ));
-    assert!(matches!(
-        unit.drops()[0].point(),
-        UnitDropPoint::ControlTransfer(_)
-    ));
-    // Legacy-only: Unit has no public loan_ends table; keep this witness.
-    assert!(
-        single
-            .loan_ends()
-            .iter()
-            .any(|fact| matches!(fact.point(), LoanEndPoint::ControlTransfer(_)))
-    );
-    let (single, unit) = checked_legacy(
+    let [drop] = unit.drops() else {
+        panic!("the original owner is dropped exactly once")
+    };
+    let [end] = unit.exclusive_call_prefix_ends() else {
+        panic!("one actual aborted prefix loan end")
+    };
+    assert!(matches!(end.point(), UnitDropPoint::ControlTransfer(_)));
+    assert_eq!(drop.point(), end.point());
+    assert_eq!(end.preceding_drops(), 0);
+    assert_eq!(end.loan().kind(), LoanKind::Exclusive);
+    let UnitLoanTarget::Place(place) = end.loan().target() else {
+        panic!("the primitive reserved the local root")
+    };
+    assert!(place.fields().is_empty() && place.elements().is_empty());
+    assert_eq!(drop.target(), UnitDropTarget::Named(place.root()));
+    assert!(unit.validate().is_ok());
+}
+
+#[test]
+fn root_abort_does_not_unwind_or_commit() {
+    let unit = checked(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, error(\"stop\"))\n}",
     );
-    assert!(single.ownership_primitives().is_empty());
     assert!(unit.ownership_primitives().is_empty());
-    assert!(
-        single
-            .drops()
-            .iter()
-            .all(|drop| !matches!(drop.target(), DropTarget::Named(_)))
-    );
+    assert!(unit.exclusive_call_prefix_ends().is_empty());
     assert!(
         unit.drops()
             .iter()
@@ -387,23 +366,30 @@ fn root_commit_coalesces_complete_nonclosure_branch_values_before_drop() {
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"old\" else \"other\"\nval old = replace(&a, \"new\")\n}",
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"first\" else \"second\"\nvar b = \"other\"\nswap(&a, &b)\n}",
     ] {
-        let (single, unit) = checked_legacy(text);
-        assert!(
-            single.diagnostics().is_empty(),
-            "{:?}",
-            single.diagnostics()
-        );
+        let unit = checked(text);
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-        assert_eq!(single.ownership_primitives().len(), 1);
-        assert_eq!(unit.ownership_primitives().len(), 1);
-        // Legacy-only: UnitDropFact does not expose conditional cleanup-owner identities.
+        assert!(unit.deferred().is_empty());
+        let [plan] = unit.ownership_primitives() else {
+            panic!("one original commit")
+        };
+        let [first, second] = unit.drops() else {
+            panic!("two joined owners: {:?}", unit.drops())
+        };
+        for drop in [first, second] {
+            assert!(matches!(drop.target(), UnitDropTarget::Named(_)));
+            assert!(!drop.is_conditional_temporary());
+            assert!(!matches!(
+                drop.point(),
+                UnitDropPoint::BranchEntry { .. } | UnitDropPoint::BranchExit { .. }
+            ));
+        }
+        assert_ne!(first.target(), second.target());
         assert!(
-            single.drops().iter().all(|drop| drop.condition().is_none()),
-            "complete roots must have one unconditional drop: {:?}",
-            single.drops()
+            unit.drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(plan.places()[0].root()))
         );
-        assert_eq!(single.drops().len(), 2);
-        assert_eq!(unit.drops().len(), 2);
+        assert!(unit.validate().is_ok());
     }
 }
 
@@ -435,36 +421,33 @@ fn root_concrete_generic_nominal_is_not_confused_with_its_field_template() {
 #[test]
 fn root_commit_transports_plain_owner_identity_before_later_capture() {
     use lang_frontend::ownership_checking::{
-        CleanupCaptureValue, CleanupOwnerValue, ClosureCaptureSource, IterationCleanupAction,
+        ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
     };
-    let (single, unit) = checked_legacy(
-        "fun run(): Unit {\nvar a = \"old\"\nval old = replace(&a, \"new\")\nval callback = move { a + old }\ncallback()\n}",
-    );
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
-    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-    // Legacy-only lineage: Unit exposes no cleanup_steps/cleanup_conditions owner graph.
-    let plan = &single.ownership_primitives()[0];
+
+    let unit = checked(include_str!(
+        "ownership_primitives/fixtures/replace-capture.ko"
+    ));
+    assert!(unit.diagnostics().is_empty());
+    assert!(unit.deferred().is_empty());
+    let [plan] = unit.ownership_primitives() else {
+        panic!("one committed replacement")
+    };
+    let [current, detached] = unit.captures() else {
+        panic!("two moved bindings")
+    };
     let root = plan.places()[0].root();
-    let input = single
-        .cleanup_steps()
-        .iter()
-        .find_map(|(_, action)| match action {
-            IterationCleanupAction::SaveClosureCapture { input, .. }
-                if input.source() == ClosureCaptureSource::Symbol(root) =>
-            {
-                Some(*input)
-            }
-            _ => None,
-        })
-        .expect("the later closure captures the current root owner");
-    let CleanupCaptureValue::Owner(owner) = input.value() else {
-        panic!("owned source identity");
-    };
-    assert!(
-        matches!(single.cleanup_conditions().owner_value(owner), Some(CleanupOwnerValue::Expression { expression, .. }) if *expression == plan.descriptor().operands()[1])
+    assert_eq!(current.source(), UnitClosureCaptureSource::Symbol(root));
+    assert_ne!(current.source(), detached.source());
+    assert_eq!(current.lambda(), detached.lambda());
+    assert_eq!(
+        current.lambda().source_unit(),
+        plan.descriptor().expression().source_unit()
     );
+    for capture in [current, detached] {
+        assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+    }
+    assert!(unit.validate().is_ok());
+    // The same fixture's Codegen test follows both actual RootReplace outputs
+    // into the two environment slots, rather than reconstructing owner lineage.
 }
