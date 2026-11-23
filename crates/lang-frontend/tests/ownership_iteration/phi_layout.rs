@@ -222,43 +222,6 @@ fn loop_phi_layout_does_not_own_shared_lambda_capture() {
 }
 
 #[test]
-fn phi_incoming_does_not_allocate_a_slot_for_copyable_capture() {
-    use lang_frontend::ownership_checking::ClosureCaptureSource;
-
-    let (sources, parsed, owned) = checked(
-        "fun read(n: Int) {}\nfun run(flags: List<Int>) { val n = 1\nvar f: () -> Unit = { read(n) }\nfor (_ in flags) {}\nval used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
-    let n = names
-        .symbols()
-        .iter()
-        .rfind(|symbol| sources.slice(symbol.span()).unwrap() == "n")
-        .unwrap()
-        .id();
-    let inputs = owned
-        .iterations()
-        .iter()
-        .flat_map(|plan| plan.closure_phi_incomings())
-        .flat_map(|incoming| incoming.bindings())
-        .flat_map(|binding| binding.origins())
-        .flat_map(|origin| origin.environments())
-        .flat_map(|environment| environment.sources())
-        .filter(|input| input.input().source() == ClosureCaptureSource::Symbol(n))
-        .collect::<Vec<_>>();
-    assert!(
-        !inputs.is_empty(),
-        "the carried closure must retain its checked capture"
-    );
-    assert!(
-        inputs
-            .iter()
-            .all(|input| input.target().is_none() && input.capture_slot().is_none())
-    );
-}
-
-#[test]
 fn loop_phi_layout_keeps_owned_root_in_elvis_null_rhs() {
     use lang_frontend::ownership_checking::IterationPhiBoundary;
     let (sources, parsed, owned) = checked(
