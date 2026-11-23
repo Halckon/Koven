@@ -434,16 +434,6 @@ pub(in crate::ssa) mod layout {
         }
     }
 
-    fn shared_capture_storage(
-        module: &mut Module,
-        target: SsaTypeId,
-        span: Span,
-    ) -> Result<SsaTypeId, LoweringError> {
-        module
-            .add_shared_reference_type(target)
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
-    }
-
     pub(in crate::ssa) fn declare(
         module: &mut Module,
         parsed_by_source: &[&lang_frontend::parser::ParsedFile],
@@ -727,8 +717,20 @@ pub(in crate::ssa) mod layout {
                             ),
                             symbol,
                             concrete,
-                            instance.span(),
-                            capture_span,
+                            (instance.span(), capture_span),
+                            || {
+                                mutable_layout
+                                    .get_or_insert_with(|| {
+                                        MutablePointerLayoutFacts::index(
+                                            names,
+                                            typed,
+                                            parsed_by_source,
+                                        )
+                                    })
+                                    .references
+                                    .get(&symbol)
+                                    .is_some_and(|uses| uses.as_slice() == [capture_span])
+                            },
                         )
                         .or_else(|| {
                             owned_pointer_capture_layout(
@@ -792,7 +794,7 @@ pub(in crate::ssa) mod layout {
                         ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
                         ClosureCaptureMode::Shared => (
                             SsaCaptureMode::Shared,
-                            shared_capture_storage(module, ty, span)?,
+                            capture_layout::shared_capture_storage(module, ty, span)?,
                         ),
                     };
                     environment_fields.push(storage);
@@ -920,7 +922,7 @@ pub(in crate::ssa) mod layout {
     #[cfg(test)]
     mod tests {
         //! Synthetic invalid SSA identities only run in official CI; old witnesses remain.
-        use super::shared_capture_storage;
+        use super::capture_layout::shared_capture_storage;
         use crate::ssa::{
             LoweringError, LoweringErrorKind,
             model::{Program, SsaTypeId, SsaTypeKind},

@@ -915,9 +915,9 @@ fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
     let local = immutable_f.replace("var g:", "val g:");
     let branch = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
     for (name, text, rejected_at) in [
-        ("original", original, Some("g")),
+        ("original", original, Some("n")),
         ("immutable-g", &immutable_g, Some("n")),
-        ("immutable-f", &immutable_f, Some("g")),
+        ("immutable-f", &immutable_f, None),
         ("both-local-immutable", &local, None),
         ("conditional-layout", branch, Some("g")),
     ] {
@@ -943,6 +943,22 @@ fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
                 result.expect("immutable local nested capture is the positive control");
             crate::ssa::verify::verify_program(&program).unwrap();
             crate::llvm::render_verified_program(&program).unwrap();
+        }
+        if name == "immutable-f" {
+            let visible = text.replace(
+                "fun read(n: Int) {}",
+                "fun read(n: Int) { if (n == 7) { println(\"seven\") } }",
+            );
+            let executable = format!("{visible}\nfun entry(): Unit {{ run(listOf(7, 9)) }}");
+            let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+                "mutable-iteration-capture.ko",
+                &executable,
+            );
+            let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+                &llvm,
+                &[0],
+            );
+            crate::native_tests::boxed_enum_tests::assert_success(&output, b"seven\n");
         }
     }
 }
