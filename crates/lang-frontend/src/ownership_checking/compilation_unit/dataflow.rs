@@ -55,8 +55,6 @@ mod source_collection;
 mod string;
 mod traversal;
 
-use std::collections::BTreeMap;
-
 use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, DiagnosticCode, Severity, codes},
@@ -71,6 +69,7 @@ use crate::{
         UnitConstructionDescriptor, UnitExpressionId, UnitTypeId,
     },
 };
+use std::collections::BTreeMap;
 
 use super::{
     LoanKind, OwnershipBindingKind, OwnershipCheckingError, Transferability,
