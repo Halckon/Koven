@@ -6,7 +6,7 @@ pub(super) const SOURCE: &str =
 
 #[test]
 fn borrowed_receiver_refines_and_forwards_entry_loan_without_owning_release() {
-    verify_borrowed_receiver(SOURCE);
+    verify_borrowed_receiver(SOURCE, 1, true);
 }
 
 #[test]
@@ -16,10 +16,23 @@ fn borrowed_receiver_refine_anchor_forwards_entry_loan_without_owning_release() 
         "{ val anchor: Int? = null; node.touch() }",
     );
     assert_ne!(anchored, SOURCE);
-    verify_borrowed_receiver(&anchored);
+    verify_borrowed_receiver(&anchored, 1, true);
 }
 
-fn verify_borrowed_receiver(source_text: &str) {
+#[test]
+fn repeated_borrowed_receiver_preserves_the_same_imported_loan_on_both_routes() {
+    let original = SOURCE.replace("{ node.touch() }", "{ node.touch(); node.touch() }");
+    let anchored = original.replace(
+        "{ node.touch();",
+        "{ val anchor: Int? = null; node.touch();",
+    );
+    assert_ne!(original, SOURCE);
+    assert_ne!(anchored, original);
+    verify_borrowed_receiver(&original, 2, false);
+    verify_borrowed_receiver(&anchored, 2, true);
+}
+
+fn verify_borrowed_receiver(source_text: &str, calls: usize, refine: bool) {
     let text = format!("{source_text}\nfun entry(): Unit {{ val node = Node(); run(node) }}");
     let mut sources = SourceMap::new();
     let (source, parsed) =
@@ -105,8 +118,9 @@ fn verify_borrowed_receiver(source_text: &str) {
         assert!(call_at < end_at && end_at < drop_at);
 
         let run = module.function(*callee).unwrap();
-        assert!(
+        assert_eq!(
             routed.contains(&run.name),
+            refine,
             "borrowed caller route with source {source_text}: {routed:?}"
         );
         assert!(receipts.iter().all(|receipt| receipt.caller != *callee));
@@ -132,35 +146,40 @@ fn verify_borrowed_receiver(source_text: &str) {
             instruction.operation,
             Operation::BorrowBegin { .. } | Operation::BorrowEnd { .. } | Operation::Drop { .. }
         )));
-        let forwards = run
+        let forwards = run_block
             .instructions
             .iter()
+            .map(|id| run.instruction(*id).unwrap())
             .filter(|instruction| matches!(instruction.operation, Operation::DirectCall { .. }))
             .collect::<Vec<_>>();
-        let [forward] = forwards.as_slice() else {
-            panic!("exactly one forwarding call");
-        };
-        let Operation::DirectCall {
-            callee: method,
-            receiver,
-            arguments,
-        } = &forward.operation
-        else {
-            panic!("forwarding member call");
-        };
-        assert_eq!(*receiver, Some(EntityId::Loan(*imported)));
-        assert!(arguments.is_empty());
-        assert_eq!(
-            sources.slice(forward.origin.span()).unwrap(),
-            "node.touch()"
-        );
-        let method = module.function(*method).unwrap();
-        assert!(
-            method
-                .instructions
-                .iter()
-                .all(|instruction| !matches!(instruction.operation, Operation::Drop { .. }))
-        );
+        assert_eq!(forwards.len(), calls, "exact forwarding call count");
+        let mut previous = None;
+        for forward in forwards {
+            let Operation::DirectCall {
+                callee: method,
+                receiver,
+                arguments,
+            } = &forward.operation
+            else {
+                panic!("forwarding member call");
+            };
+            assert_eq!(*receiver, Some(EntityId::Loan(*imported)));
+            assert!(arguments.is_empty());
+            let span = forward.origin.span();
+            assert_eq!(sources.slice(span).unwrap(), "node.touch()");
+            if let Some((prior_method, prior_end)) = previous {
+                assert_eq!(*method, prior_method);
+                assert!(prior_end <= span.start(), "successive real call sites");
+            }
+            previous = Some((*method, span.end()));
+            let method = module.function(*method).unwrap();
+            assert!(
+                method
+                    .instructions
+                    .iter()
+                    .all(|instruction| !matches!(instruction.operation, Operation::Drop { .. }))
+            );
+        }
 
         verify_program(&program).unwrap();
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
