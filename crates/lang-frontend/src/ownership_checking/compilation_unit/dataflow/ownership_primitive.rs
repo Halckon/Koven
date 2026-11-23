@@ -41,7 +41,7 @@ impl Checker<'_> {
             });
         }
         if self.type_has_closure_storage(descriptor.value_type()) {
-            self.primitive_deferred.push(UnitOwnershipDeferredFact::new(
+            self.checker_deferred.push(UnitOwnershipDeferredFact::new(
                 call,
                 OwnershipDeferredReason::OwnershipPrimitiveClosureTransport,
             ));
@@ -64,7 +64,7 @@ impl Checker<'_> {
                 self.direct_field_replace_target(arguments[0].value, descriptor.value_type())?
         {
             if state.immutable_captures.contains_key(&target.place.root()) {
-                self.primitive_deferred.push(UnitOwnershipDeferredFact::new(
+                self.checker_deferred.push(UnitOwnershipDeferredFact::new(
                     call,
                     OwnershipDeferredReason::OwnershipPrimitiveClosureTransport,
                 ));

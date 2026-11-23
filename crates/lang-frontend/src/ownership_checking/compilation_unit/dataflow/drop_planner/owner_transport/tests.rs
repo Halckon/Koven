@@ -130,7 +130,7 @@ fn compare_and_inspect_control_mode(
     checker.constant_control = constant_control;
     let drop_analysis = checker.run().unwrap();
     assert!(drop_analysis.deferred.is_empty());
-    assert!(checker.primitive_deferred.is_empty());
+    assert!(checker.checker_deferred.is_empty());
     inspect(&checker);
     let mut observed = plan_with_owner_observation(&checker, true).unwrap();
     let mut disabled = plan_with_owner_observation(&checker, false).unwrap();

@@ -77,7 +77,7 @@ impl Checker<'_> {
             type_checking::UnitAggregateProjectionKind,
         };
         let errors = self.diagnostics.len();
-        let deferred = self.primitive_deferred.len();
+        let deferred = self.checker_deferred.len();
         let place = self.place(receiver)?;
         let borrowed_root = place.as_ref().is_some_and(|place| {
             place.is_root()
@@ -140,7 +140,7 @@ impl Checker<'_> {
             )?;
             let admitted = local_root
                 && self.diagnostics.len() == errors
-                && self.primitive_deferred.len() == deferred
+                && self.checker_deferred.len() == deferred
                 && flows.next.is_some();
             return Ok((flows, admitted));
         }
@@ -151,7 +151,7 @@ impl Checker<'_> {
                 parameter_span: None,
             },
         )?;
-        if self.diagnostics.len() != errors || self.primitive_deferred.len() != deferred {
+        if self.diagnostics.len() != errors || self.checker_deferred.len() != deferred {
             return Ok((flows, false));
         }
         let Some(next) = flows.next.as_mut() else {

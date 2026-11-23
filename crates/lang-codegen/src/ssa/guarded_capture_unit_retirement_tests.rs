@@ -306,9 +306,8 @@ fn shared_callback_releases_on_both_if_edges_before_owner_consume() {
 }
 
 #[test]
-fn recursive_loop_capture_is_not_emitted_as_a_finite_environment() {
+fn capture_free_loop_reset_invokes_the_actual_selected_callable() {
     use crate::ssa::{
-        LoweringErrorKind,
         unit_lower::lower_scalar_unit_with_entry,
         unit_lower_test_support::{analyze, parsed},
     };
@@ -316,63 +315,45 @@ fn recursive_loop_capture_is_not_emitted_as_a_finite_environment() {
         name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
     };
 
-    // Preserve the legacy self-chain source. The neighboring capture-free reset
-    // still carries a valid callable through the same loop and exit invocation.
-    for (replacement, recursive) in [("move { f() }", true), ("move {}", false)] {
-        let text = format!(
-            "fun run(flags: List<Int>) {{ var f: move () -> Unit = move {{}}\nfor (_ in flags) {{ f = {replacement} }}\nval used = f() }}"
-        );
-        let mut sources = SourceMap::new();
-        let (source, parsed) = parsed(&mut sources, "iteration.ko", &text);
-        let (environment, types) = standard_environments();
-        for input in [
-            SourceUnitInput::new("root", "iteration.ko", source, &parsed),
-            SourceUnitInput::memory_document(source, &parsed),
-        ] {
-            let inputs = [input];
-            let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
-            let entry = names
-                .names()
-                .index()
-                .declarations()
-                .iter()
-                .find(|decl| decl.name() == "run")
-                .expect("entry")
-                .id();
-            let output = lower_scalar_unit_with_entry(
-                &sources, &inputs, &names, &types, &typed, &owned, entry,
-            );
-            if recursive {
-                let error = output
-                    .err()
-                    .expect("no executable recursive environment yet");
-                assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-                let origin = error.span.expect("source-qualified capture refusal");
-                let start = text.find("f() }").unwrap();
-                assert_eq!(origin.source_id(), source);
-                assert_eq!((origin.start(), origin.end()), (start, start + 1));
-            } else {
-                let (program, entry) = output.expect("capture-free replacement must still lower");
-                crate::ssa::verify::verify_program(&program).unwrap();
-                let caller = program
-                    .module(entry.module())
-                    .unwrap()
-                    .function(entry)
-                    .unwrap();
-                let calls = caller
-                    .instructions
-                    .iter()
-                    .filter(|instruction| {
-                        matches!(instruction.operation, Operation::CallableInvoke { .. })
-                    })
-                    .collect::<Vec<_>>();
-                let [call] = calls.as_slice() else {
-                    panic!("the source calls the loop result once");
-                };
-                assert_eq!(sources.slice(call.origin.span()), Ok("f()"));
-                crate::llvm::render_verified_program(&program).unwrap();
-            }
-        }
+    // The recursive counterpart now stops at the Unit ownership gate. This
+    // neighbor still carries a valid callable through the ordinary backend.
+    let text = "fun run(flags: List<Int>) { var f: move () -> Unit = move {}\nfor (_ in flags) { f = move {} }\nval used = f() }";
+    let mut sources = SourceMap::new();
+    let (source, parsed) = parsed(&mut sources, "iteration.ko", text);
+    let (environment, types) = standard_environments();
+    for input in [
+        SourceUnitInput::new("root", "iteration.ko", source, &parsed),
+        SourceUnitInput::memory_document(source, &parsed),
+    ] {
+        let inputs = [input];
+        let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+        let entry = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "run")
+            .expect("entry")
+            .id();
+        let (program, entry) =
+            lower_scalar_unit_with_entry(&sources, &inputs, &names, &types, &typed, &owned, entry)
+                .expect("capture-free replacement must still lower");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let caller = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let calls = caller
+            .instructions
+            .iter()
+            .filter(|instruction| matches!(instruction.operation, Operation::CallableInvoke { .. }))
+            .collect::<Vec<_>>();
+        let [call] = calls.as_slice() else {
+            panic!("the source calls the loop result once")
+        };
+        assert_eq!(sources.slice(call.origin.span()), Ok("f()"));
+        crate::llvm::render_verified_program(&program).unwrap();
     }
 }
 

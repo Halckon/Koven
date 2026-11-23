@@ -1,8 +1,14 @@
-//! Bounded safety gate for shared capture environments crossing loop edges.
+//! Bounded safety gates for capture environments crossing loop edges.
 use super::{Checker, Flows, OwnershipCheckingError, State};
 use crate::{
     ast::StatementId,
-    parser::{Expression, Statement},
+    name_resolution::SymbolKind,
+    ownership_checking::{
+        ClosureCaptureEffect, ClosureCaptureMode, OwnershipDeferredReason,
+        UnitClosureCaptureSource, UnitOwnershipDeferredFact,
+    },
+    parser::{AssignmentOperator, Expression, Item, Statement, VariableKind},
+    type_checking::{IterationProvider, SequentialContainerKind, UnitStatementId},
 };
 
 impl Checker<'_> {
@@ -44,6 +50,12 @@ impl Checker<'_> {
         let body_span = self.parsed.ast().statements().get(body)?.span();
         if self.capture_index.is_empty() {
             return Ok(());
+        }
+        if let Some(lambda) = self.repeated_self_capture(statement, body, entry, flows)? {
+            self.checker_deferred.push(UnitOwnershipDeferredFact::new(
+                self.unit_expression(lambda),
+                OwnershipDeferredReason::RecursiveClosureCapture,
+            ));
         }
         let mut unsupported = None;
         for (state, repeating) in [
@@ -104,5 +116,152 @@ impl Checker<'_> {
             )?;
         }
         Ok(())
+    }
+    /// A single assignment on an actual backedge wraps the previous instance.
+    /// A preceding local shared lambda may add a child, but cannot replace the
+    /// carried binding. A named List parameter has no fixed iteration count.
+    fn repeated_self_capture(
+        &self,
+        statement: StatementId,
+        body: StatementId,
+        entry: &State,
+        flows: &Flows,
+    ) -> Result<Option<crate::ast::ExpressionId>, OwnershipCheckingError> {
+        let ast = self.parsed.ast();
+        let Statement::For { source, .. } = ast.statements().get(statement)?.payload() else {
+            return Ok(None);
+        };
+        let provider = self
+            .typed
+            .diagnostic_sequential_iteration(UnitStatementId::new(self.source_unit, statement));
+        if !provider.is_some_and(|provider| {
+            matches!(
+                provider.provider(),
+                IterationProvider::Sequential(SequentialContainerKind::List)
+            )
+        }) || !matches!(ast.expressions().get(*source)?.payload(), Expression::Name)
+        {
+            return Ok(None);
+        }
+        let Some(source) = self.place(*source)? else {
+            return Ok(None);
+        };
+        if !source.is_root() || self.symbol_kind(source.root()) != Some(SymbolKind::ValueParameter)
+        {
+            return Ok(None);
+        }
+        let Statement::Block { elements } = ast.statements().get(body)?.payload() else {
+            return Ok(None);
+        };
+        let (prefix, assignment) = match elements.as_slice() {
+            [assignment] => (None, *assignment),
+            [prefix, assignment] => (Some(*prefix), *assignment),
+            _ => return Ok(None),
+        };
+        let Statement::Expression { expression } = ast.statements().get(assignment)?.payload()
+        else {
+            return Ok(None);
+        };
+        let Expression::Assignment {
+            target,
+            value,
+            operator: AssignmentOperator::Assign,
+            ..
+        } = ast.expressions().get(*expression)?.payload()
+        else {
+            return Ok(None);
+        };
+        if !matches!(ast.expressions().get(*target)?.payload(), Expression::Name)
+            || !matches!(
+                ast.expressions().get(*value)?.payload(),
+                Expression::Lambda {
+                    move_span: Some(_),
+                    ..
+                }
+            )
+        {
+            return Ok(None);
+        }
+        let Some(holder) = self.place(*target)? else {
+            return Ok(None);
+        };
+        let lambda = self.unit_expression(*value);
+        let root = holder.root();
+        if !holder.is_root()
+            || !entry
+                .closures
+                .get(&root)
+                .is_some_and(|origins| !origins.is_empty())
+            || !flows
+                .next
+                .as_ref()
+                .and_then(|backedge| backedge.closures.get(&root))
+                .is_some_and(|origins| origins.contains(&lambda))
+        {
+            return Ok(None);
+        }
+        let child = if let Some(prefix) = prefix {
+            let Statement::LocalVariable { declaration } = ast.statements().get(prefix)?.payload()
+            else {
+                return Ok(None);
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration)?.payload()
+            else {
+                return Ok(None);
+            };
+            if !matches!(
+                ast.expressions().get(*initializer)?.payload(),
+                Expression::Lambda {
+                    move_span: None,
+                    ..
+                }
+            ) {
+                return Ok(None);
+            }
+            let Some(child) = self.marker_symbol(*name).copied() else {
+                return Ok(None);
+            };
+            let mut captures = self
+                .capture_index
+                .for_lambda(self.unit_expression(*initializer));
+            let Some((_, capture)) = captures.next() else {
+                return Ok(None);
+            };
+            if child == root
+                || captures.next().is_some()
+                || capture.mode() != ClosureCaptureMode::Shared
+                || capture.effect() != ClosureCaptureEffect::Borrow
+                || !matches!(capture.source(), UnitClosureCaptureSource::Symbol(source) if source != root)
+            {
+                return Ok(None);
+            }
+            Some(child)
+        } else {
+            None
+        };
+
+        let (mut carried, mut nested) = (false, false);
+        for (_, capture) in self.capture_index.for_lambda(lambda) {
+            if capture.mode() != ClosureCaptureMode::Owned
+                || capture.effect() != ClosureCaptureEffect::Move
+            {
+                return Ok(None);
+            }
+            match capture.source() {
+                UnitClosureCaptureSource::Symbol(symbol) if symbol == root && !carried => {
+                    carried = true;
+                }
+                UnitClosureCaptureSource::Symbol(symbol) if child == Some(symbol) && !nested => {
+                    nested = true;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok((carried && nested == child.is_some()).then_some(*value))
     }
 }
