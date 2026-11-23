@@ -237,7 +237,7 @@ impl Checker<'_> {
             };
             if child == root
                 || captures.next().is_some()
-                || capture.mode() != ClosureCaptureMode::Shared
+                || capture.borrow_kind() != Some(crate::ownership_checking::LoanKind::Shared)
                 || capture.effect() != ClosureCaptureEffect::Borrow
                 || !matches!(capture.source(), UnitClosureCaptureSource::Symbol(source) if source != root)
             {

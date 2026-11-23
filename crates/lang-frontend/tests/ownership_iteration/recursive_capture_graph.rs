@@ -36,7 +36,7 @@ fn assert_atomic_unit_deferral(
 #[test]
 fn recursive_owned_chain_with_shared_child_stays_atomically_deferred() {
     use lang_frontend::ownership_checking::{
-        ClosureCaptureEffect, ClosureCaptureMode, OwnershipDeferredReason,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, OwnershipDeferredReason,
     };
 
     let text = "fun read(xs: List<Int>) {}\nfun run(xs: List<Int>, flags: List<Int>) {\nvar f: move () -> Unit = move {}\nfor (_ in flags) {\n    val g: () -> Unit = { read(xs) }\n    f = move { val old = f()\nval borrowed = g() }\n}\nval used = f() }";
@@ -57,6 +57,11 @@ fn recursive_owned_chain_with_shared_child_stays_atomically_deferred() {
         assert_eq!(
             sources.slice(expression.span()),
             Ok("move { val old = f()\nval borrowed = g() }")
+        );
+        assert_eq!(
+            owned.captures()[0].borrow_kind(),
+            Some(LoanKind::Shared),
+            "a mutable captured place must not be mistaken for a shared child"
         );
         let captures = owned
             .captures()
