@@ -16,19 +16,61 @@ fn nested_loop_phi_break_preserves_the_new_source_instance() {
 }
 
 #[test]
-fn nested_conditional_capture_defers_until_instance_presence_is_saved() {
-    assert_nested_conditional_capture_defers("{ read(xs) }");
+fn nested_alternative_captures_cannot_outlive_either_iteration_local_source() {
+    let original = nested_conditional_capture_source("{ read(xs) }");
+    assert_iteration_local_capture_scope(&original, &["xs", "ys"]);
+    assert_iteration_local_capture_scope(&original.replace("{ read(ys) }", "{}"), &["xs"]);
 }
 
 #[test]
-fn nested_optional_capture_defers_until_instance_presence_is_saved() {
-    assert_nested_conditional_capture_defers("{}");
+fn nested_optional_capture_cannot_outlive_its_iteration_local_source() {
+    let original = nested_conditional_capture_source("{}");
+    assert_iteration_local_capture_scope(&original, &["ys"]);
+    assert_iteration_local_capture_scope(&original.replace("{ read(ys) }", "{}"), &[]);
 }
 
-fn assert_nested_conditional_capture_defers(initial: &str) {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+fn assert_iteration_local_capture_scope(text: &str, escaping: &[&str]) {
+    use lang_frontend::diagnostic::DiagnosticDetail;
+    with_iteration_unit_evidence(text, |sources, _, _, owned| {
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert_eq!(
+            owned.diagnostics().len(),
+            escaping.len(),
+            "{:?}",
+            owned.diagnostics()
+        );
+        for (diagnostic, name) in owned.diagnostics().iter().zip(escaping) {
+            assert_eq!(diagnostic.code().to_string(), "L0135");
+            let primary = diagnostic.primary_span();
+            assert_eq!(sources.slice(primary), Ok(*name));
+            assert_eq!(
+                primary.start(),
+                text.find(&format!("read({name})")).unwrap() + "read(".len()
+            );
+            let [DiagnosticDetail::Label(declaration)] = diagnostic.details() else {
+                panic!("the conflict identifies its iteration-local source");
+            };
+            assert_eq!(sources.slice(declaration.span()), Ok(*name));
+            assert_eq!(
+                declaration.span().start(),
+                text.find(&format!("val {name}")).unwrap() + "val ".len()
+            );
+        }
+        if escaping.is_empty() {
+            assert_eq!(owned.iterations().len(), 1);
+            assert!(owned.clone().validate().is_ok());
+        } else {
+            assert!(owned.iterations().is_empty());
+            assert!(owned.drops().is_empty());
+            assert!(owned.loans().is_empty());
+            assert!(owned.direct_call_loan_ends().is_empty());
+            assert!(owned.clone().validate().is_err());
+        }
+    });
+}
 
-    let source = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {
+fn nested_conditional_capture_source(initial: &str) -> String {
+    "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {
             var f: move () -> Unit = move {}
             for (flag in flags) {
                 val xs = listOf(1)
@@ -39,18 +81,7 @@ fn assert_nested_conditional_capture_defers(initial: &str) {
             }
             val used = f()
         }"
-    .replace("__INITIAL__", initial);
-    let (_, _, owned) = checked(&source);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.deferred().len(), 1, "{:?}", owned.deferred());
-    assert_eq!(
-        owned.deferred()[0].reason(),
-        OwnershipDeferredReason::AmbiguousClosureInstanceTransport
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
+    .replace("__INITIAL__", initial)
 }
 
 #[test]

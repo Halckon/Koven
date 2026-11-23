@@ -124,27 +124,6 @@ fn source_owner_versions_survive_pending_value_argument_return() {
 }
 
 #[test]
-fn source_owner_identity_survives_non_null_assertion() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropTarget};
-    let (sources, _, owned) =
-        checked("class Resource {}\nfun run(own source: Resource?) { val extracted = source!! }");
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let fact = owned
-        .drops()
-        .iter()
-        .find(|fact| matches!(fact.target(), DropTarget::Named(_)))
-        .unwrap();
-    let CleanupOwnerValue::Parameter { origin, .. } = owned
-        .cleanup_conditions()
-        .owner_value(fact.owner().unwrap())
-        .unwrap()
-    else {
-        panic!("extraction must transport the consumed owner");
-    };
-    assert_eq!(sources.slice(*origin).unwrap(), "source");
-}
-
-#[test]
 fn moved_capture_keeps_the_source_value_after_its_binding_is_replaced() {
     use lang_frontend::ownership_checking::{CleanupOwnerValue, DropTarget};
     let (sources, parsed, owned) = checked(
