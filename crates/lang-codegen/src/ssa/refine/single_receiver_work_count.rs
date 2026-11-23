@@ -140,7 +140,7 @@ fn count(n: usize) -> Counts {
                 drop_candidates: 0,
                 precheck_ends: 0,
                 declaration_rows: 0,
-                receiver_probes: 3 * n,
+                receiver_probes: 4 * n,
                 ..counts.without_subset_drops()
             }
         );
@@ -189,7 +189,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
         count(0).without_subset_drops(),
         Counts {
             receiver_rows: 2,
-            receiver_probes: 4,
+            receiver_probes: 6,
             ..Default::default()
         }
     );
@@ -210,7 +210,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 precheck_ends: callers,
                 declaration_rows: callers,
                 receiver_rows: callers,
-                receiver_probes: 4 * callers,
+                receiver_probes: 5 * callers,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_rows: 0,
@@ -359,9 +359,9 @@ fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
         );
         assert_eq!(counts.route_bindings, owned.ownership().bindings().len());
         assert_eq!(counts.receiver_rows, n, "{counts:?}");
-        // One admission probe and one emission probe per reachable caller.
-        // Counting only setup would also pass with a linear admission scan.
-        assert_eq!(counts.receiver_probes, 2 * n, "{counts:?}");
+        // Body checking, imported-route admission and emission each probe once.
+        // Counting only setup would also pass with an unindexed body check.
+        assert_eq!(counts.receiver_probes, 3 * n, "{counts:?}");
         assert_eq!(counts.route_ends, 0, "{counts:?}");
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
