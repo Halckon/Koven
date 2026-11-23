@@ -266,20 +266,108 @@ pub(in crate::ssa) mod layout {
         parser::{Item, NameMarker, Statement, VariableKind},
     };
 
+    #[derive(Default)]
+    struct MutablePointerLayoutFacts {
+        references: BTreeMap<UnitSymbolId, Vec<Span>>,
+        writes: BTreeMap<(SourceUnitId, (usize, usize)), Option<UnitExpressionId>>,
+        active_for: BTreeMap<SourceUnitId, BTreeMap<usize, Option<Span>>>,
+    }
+
+    impl MutablePointerLayoutFacts {
+        fn index(
+            names: &ValidatedCompilationUnitNames,
+            typed: &lang_frontend::type_checking::CompilationUnitTypes,
+            parsed: &[&lang_frontend::parser::ParsedFile],
+        ) -> Self {
+            let mut result = Self::default();
+            for reference in names.names().references() {
+                if let lang_frontend::name_resolution::UnitReferenceTarget::Symbol(symbol) =
+                    reference.target()
+                    && reference.source_unit() == symbol.source_unit()
+                {
+                    // Three records already disqualify a slot. Do not allow a
+                    // frequently referenced slot to make each query linear.
+                    let spans = result.references.entry(*symbol).or_default();
+                    if spans.len() < 3 {
+                        spans.push(reference.span());
+                    }
+                }
+            }
+            for write in typed.assignments() {
+                let target = write.target();
+                let Some(node) = parsed
+                    .get(target.source_unit().index())
+                    .and_then(|file| file.ast().expressions().get(target.expression()).ok())
+                else {
+                    continue;
+                };
+                if !matches!(node.payload(), Expression::Name) {
+                    continue;
+                }
+                result
+                    .writes
+                    .entry((target.source_unit(), span_key(node.span())))
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(write.expression()));
+            }
+            result
+        }
+
+        fn containing_for(
+            &mut self,
+            source: SourceUnitId,
+            parsed: &lang_frontend::parser::ParsedFile,
+            capture: Span,
+        ) -> Option<Span> {
+            let boundaries = self.active_for.entry(source).or_insert_with(|| {
+                let mut loops = parsed
+                    .ast()
+                    .statements()
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        matches!(node.payload(), Statement::For { .. }).then(|| node.span())
+                    })
+                    .collect::<Vec<_>>();
+                loops.sort_unstable_by_key(|span| (span.start(), std::cmp::Reverse(span.end())));
+                let mut stack: Vec<Span> = Vec::new();
+                let mut events = BTreeMap::new();
+                for span in loops {
+                    while stack.last().is_some_and(|top| top.end() <= span.start()) {
+                        let end = stack.pop().unwrap().end();
+                        events.insert(end, stack.last().copied());
+                    }
+                    stack.push(span);
+                    events.insert(span.start(), Some(span));
+                }
+                while let Some(span) = stack.pop() {
+                    events.insert(span.end(), stack.last().copied());
+                }
+                events
+            });
+            boundaries
+                .range(..=capture.start())
+                .next_back()?
+                .1
+                .as_ref()
+                .copied()
+        }
+    }
+
     // A function signature does not determine whether the value needs an
     // environment. Require this exact local binding's checked pointer producer.
-    fn owned_pointer_initializer(
+    fn owned_pointer_capture_layout(
         parsed: &lang_frontend::parser::ParsedFile,
         facts: (
             &ValidatedCompilationUnitNames,
             &lang_frontend::type_checking::CompilationUnitTypes,
             &dyn UnitLoweringFacts,
         ),
-        source: &BTreeMap<usize, (Span, Span, ExpressionId)>,
+        source: &BTreeMap<usize, (Span, Span, VariableKind, ExpressionId)>,
         symbol: UnitSymbolId,
         concrete: UnitTypeId,
         scope: Span,
         capture: Span,
+        mutable: impl FnOnce(Span) -> Option<UnitExpressionId>,
     ) -> Option<()> {
         let (names, typed, owned) = facts;
         let unit = names
@@ -301,24 +389,40 @@ pub(in crate::ssa) mod layout {
         if !parameters.is_empty() || builtin_type(typed, *return_type) != Some(BuiltinType::Unit) {
             return None;
         }
-        let &(name, binding, initializer) = source.get(&declaration.span().start())?;
+        let &(name, binding, kind, initializer) = source.get(&declaration.span().start())?;
         if name != declaration.span()
             || !span_contains(scope, binding)
             || binding.end() > capture.start()
         {
             return None;
         }
-        let id = UnitExpressionId::new(symbol.source_unit(), initializer);
-        let node = parsed.ast().expressions().get(initializer).ok()?;
-        if !matches!(node.payload(), Expression::Lambda { .. })
-            || typed.expression_type(id) != Some(concrete)
-            || owned.callable_origin(id)?.origin() != UnitCallableOrigin::Lambda(id)
-            || !owned.closure(id)?.move_owned()
-            || owned.captures_of(id).next().is_some()
-        {
-            return None;
+        let checked_pointer = |expression| {
+            let id = UnitExpressionId::new(symbol.source_unit(), expression);
+            let node = parsed.ast().expressions().get(expression).ok()?;
+            (matches!(node.payload(), Expression::Lambda { .. })
+                && typed.expression_type(id) == Some(concrete)
+                && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
+                && owned.closure(id)?.move_owned()
+                && owned.captures_of(id).next().is_none())
+            .then_some(())
+        };
+        checked_pointer(initializer)?;
+        match kind {
+            VariableKind::Val => Some(()),
+            VariableKind::Var => {
+                let write = typed.assignment(mutable(binding)?)?;
+                if write.operator() != lang_frontend::parser::AssignmentOperator::Assign
+                    || !write.falls_through()
+                    || write.target_type() != concrete
+                    || write.value().source_unit() != symbol.source_unit()
+                {
+                    return None;
+                }
+                // This proves layout, not a substitution of the initializer.
+                checked_pointer(write.value().expression())
+            }
+            _ => None,
         }
-        Some(())
     }
 
     fn shared_capture_storage(
@@ -341,7 +445,8 @@ pub(in crate::ssa) mod layout {
         types: &mut UnitTypeLowering,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
-        let mut immutable_locals = BTreeMap::new();
+        let mut local_initializers = BTreeMap::new();
+        let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
             let references =
                 super::super::symbol_references(names, instance.source_unit(), Namespace::Value);
@@ -595,10 +700,10 @@ pub(in crate::ssa) mod layout {
                         Some(UnitTypeKind::Function { .. })
                     ) && capture.mode() == ClosureCaptureMode::Owned
                         && capture.effect() == ClosureCaptureEffect::Move
-                        && owned_pointer_initializer(
+                        && owned_pointer_capture_layout(
                             parsed,
                             (names, typed, owned),
-                            immutable_locals
+                            local_initializers
                                 .entry(instance.source_unit())
                                 .or_insert_with(|| {
                                     parsed
@@ -607,13 +712,13 @@ pub(in crate::ssa) mod layout {
                                         .iter()
                                         .filter_map(|(_, item)| match item.payload() {
                                             Item::Variable {
-                                                kind: VariableKind::Val,
+                                                kind: kind @ (VariableKind::Val | VariableKind::Var),
                                                 name: NameMarker::Present(name),
                                                 initializer,
                                                 ..
                                             } => Some((
                                                 name.start(),
-                                                (*name, item.span(), *initializer),
+                                                (*name, item.span(), *kind, *initializer),
                                             )),
                                             _ => None,
                                         })
@@ -623,6 +728,35 @@ pub(in crate::ssa) mod layout {
                             concrete,
                             instance.span(),
                             capture_span,
+                            |binding| {
+                                let index = mutable_layout.get_or_insert_with(|| {
+                                    MutablePointerLayoutFacts::index(names, typed, parsed_by_source)
+                                });
+                                let uses = index.references.get(&symbol)?;
+                                // The actual capture and its one later reset are
+                                // the only allowed direct uses of this slot.
+                                let [first, second] = uses.as_slice() else {
+                                    return None;
+                                };
+                                let reset = match (*first, *second) {
+                                    (capture, reset) if capture == capture_span => reset,
+                                    (reset, capture) if capture == capture_span => reset,
+                                    _ => return None,
+                                };
+                                if reset.start() <= capture_span.start() {
+                                    return None;
+                                }
+                                let for_span = index.containing_for(
+                                    symbol.source_unit(), parsed, capture_span
+                                )?;
+                                if binding.end() > for_span.start()
+                                    || !span_contains(instance.span(), for_span)
+                                    || !span_contains(for_span, reset)
+                                {
+                                    return None;
+                                }
+                                *index.writes.get(&(symbol.source_unit(), span_key(reset)))?
+                            },
                         )
                         .is_some()
                     {

@@ -328,3 +328,50 @@ fn original_ordinary_and_inv_are_source_members_not_integer_intrinsics() {
         );
     }
 }
+
+const LOOP_POINTER_CAPTURE: &str = r#"
+fun run(flags: List<Int>) {
+    var g: move () -> Unit = move { println("prior") }
+    for (_ in flags) {
+        val f = move { g() }
+        g = move { println("next") }
+        val used = f()
+    }
+}
+fun main(): Unit { run(listOf(1, 2)) }
+"#;
+
+#[test]
+fn owned_pointer_capture_uses_the_incoming_loop_value_before_reset() {
+    let unit = UnitSource::analyze("loop-owner.ko", LOOP_POINTER_CAPTURE).unwrap();
+    unit.assert_frontend_clean();
+    let entry = unit.declaration("main", SymbolKind::Function);
+    let (program, _) = unit
+        .lower_entry(entry)
+        .expect("checked loop pointer layout");
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let output =
+        crate::native_tests::emit_link_and_run("loop-owner.ko", LOOP_POINTER_CAPTURE, "main");
+    // f is invoked after g changes: the old pointer must have moved into f.
+    // On the second round it must not be substituted with g's initializer.
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"prior\nnext\n");
+}
+
+#[test]
+fn incoming_loop_pointer_layout_rejects_a_same_type_environment_reset() {
+    let source = LOOP_POINTER_CAPTURE
+        .replace("    var g:", "    val marker = true\n    var g:")
+        .replace(
+            r#"g = move { println("next") }"#,
+            r#"g = move { if (marker) { println("next") } else { println("other") } }"#,
+        );
+    let unit = UnitSource::analyze("loop-owner.ko", &source).unwrap();
+    unit.assert_frontend_clean();
+    let entry = unit.declaration("run", SymbolKind::Function);
+    let Err(error) = unit.lower_entry(entry) else {
+        panic!("an environment-carrying backedge cannot use pointer storage");
+    };
+    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+    assert_eq!(unit.sources().slice(error.span.unwrap()), Ok("g"));
+}
