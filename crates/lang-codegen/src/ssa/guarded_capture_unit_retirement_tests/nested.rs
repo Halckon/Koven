@@ -901,3 +901,48 @@ fn nested_iteration_element_capture_survives_inner_loop() {
     let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 3);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"seven\nother\n");
 }
+
+#[test]
+fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
+    let original = "fun read(n: Int) {}\nfun run(xs: List<Int>) { var f: move () -> Unit = move {}\nfor (n in xs) { var g: () -> Unit = { read(n) }\nf = (move { g() })\nval used = f()\nbreak } }";
+    let immutable_g = original.replace("var g:", "val g:");
+    let immutable_f = original
+        .replace("var f: move () -> Unit = move {}\n", "")
+        .replace(
+            "f = (move { g() })",
+            "val f: move () -> Unit = (move { g() })",
+        );
+    let local = immutable_f.replace("var g:", "val g:");
+    let branch = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
+    for (name, text, rejected_at) in [
+        ("original", original, Some("g")),
+        ("immutable-g", &immutable_g, Some("n")),
+        ("immutable-f", &immutable_f, Some("g")),
+        ("both-local-immutable", &local, None),
+        ("conditional-layout", branch, Some("g")),
+    ] {
+        let unit = UnitSource::analyze("mutable-iteration-capture.ko", text).unwrap();
+        unit.assert_frontend_clean();
+        let result = unit.lower_entry(unit.declaration("run", SymbolKind::Function));
+        if let Some(rejected_at) = rejected_at {
+            let error = result
+                .err()
+                .unwrap_or_else(|| panic!("{name} unexpectedly admitted"));
+            assert_eq!(
+                error.kind,
+                crate::ssa::LoweringErrorKind::UnsupportedNode,
+                "{name}"
+            );
+            assert_eq!(
+                error.span.and_then(|span| unit.sources().slice(span).ok()),
+                Some(rejected_at),
+                "{name}"
+            );
+        } else {
+            let (program, _) =
+                result.expect("immutable local nested capture is the positive control");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+        }
+    }
+}
