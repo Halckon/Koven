@@ -79,6 +79,41 @@ fn carrier_source_does_not_inherit_ordinary_nested_borrow_call_authority() {
 }
 
 #[test]
+fn ordinary_borrow_handoff_for_the_same_range_backing_value_stays_synchronous() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitLoanTarget};
+
+    let text = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\nfun observe(xs: List<Int>): Unit {}\nfun run(): Unit { val xs = listOf(1, 2); observe(id(xs)) }";
+    let (sources, memory, rooted) = checked(text);
+    for owned in [memory, rooted] {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [handoff] = owned.borrow_results().call_uses() else {
+            panic!("one synchronous use of the borrowed List value");
+        };
+        assert_ne!(handoff.expression(), handoff.call());
+        assert_eq!(handoff.argument(), handoff.expression());
+        assert_eq!(
+            handoff.end_point(),
+            UnitDropPoint::CallReturn(handoff.call())
+        );
+        assert!(handoff.parent().is_none());
+        assert!(matches!(handoff.origin(), UnitLoanTarget::Place(place) if place.is_root()));
+        let source = handoff.source_loan();
+        let matches = owned
+            .loans()
+            .iter()
+            .filter(|loan| loan.call() == source.call() && loan.argument() == source.argument())
+            .collect::<Vec<_>>();
+        let [loan] = matches.as_slice() else {
+            panic!("the exact source loan is published once");
+        };
+        assert_eq!(loan.target(), handoff.origin());
+        assert_eq!(sources.slice(loan.begin_span()), Ok("xs"));
+        assert!(owned.borrow_results().range_uses().is_empty());
+        assert!(owned.validate().is_ok());
+    }
+}
+
+#[test]
 fn direct_generic_producer_continues_root_and_releases_before_owner_move() {
     for (element, value) in [("String", "\"kept\""), ("Item", "Item(7)")] {
         let (_, single, unit) = checked(&format!(
