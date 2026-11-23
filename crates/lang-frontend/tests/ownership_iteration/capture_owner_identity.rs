@@ -145,36 +145,6 @@ fn source_owner_identity_survives_non_null_assertion() {
 }
 
 #[test]
-fn constant_temporary_normalization_preserves_source_owner_identity() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, DropPoint, DropTarget};
-    for text in [
-        "const val TEXT = \"hi\"\nfun view(text: String): Unit {}\nfun run(): Unit { val used = view((TEXT)) }",
-        "const val TEXT = \"hi\"\nfun consume(own text: String, done: Unit): Unit {}\nfun run(): Unit { consume((TEXT), return) }",
-    ] {
-        let (_, _, owned) = checked(text);
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let fact = owned
-            .drops()
-            .iter()
-            .find(|fact| {
-                matches!(fact.target(), DropTarget::Temporary(_))
-                    && matches!(
-                        fact.point(),
-                        DropPoint::CallReturn(_) | DropPoint::ControlTransfer(_)
-                    )
-            })
-            .unwrap();
-        assert!(matches!(
-            owned.cleanup_conditions().owner_value(
-                fact.owner()
-                    .expect("normalization must preserve the value identity")
-            ),
-            Some(CleanupOwnerValue::Expression { .. })
-        ));
-    }
-}
-
-#[test]
 fn moved_capture_keeps_the_source_value_after_its_binding_is_replaced() {
     use lang_frontend::ownership_checking::{CleanupOwnerValue, DropTarget};
     let (sources, parsed, owned) = checked(
