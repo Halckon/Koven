@@ -52,8 +52,10 @@ pub(super) fn named_iteration_elements(
         .collect()
 }
 
-/// Require a same-instance, already planned immutable closure with one
+/// Require a same-instance, already planned closure with one
 /// checked List capture or a shared borrow of a named Int element.
+/// For the named element case only, a variable with the capture as its sole
+/// reference also has exactly the literal initializer as its reaching value.
 /// The caller owns the closure, not the underlying borrowed place.
 /// No layout is inferred from the signature.
 pub(super) fn owned_literal(
@@ -66,19 +68,15 @@ pub(super) fn owned_literal(
     (locals, iteration_elements): (&Initializers, &BTreeMap<UnitSymbolId, UnitTypeId>),
     symbol: UnitSymbolId,
     concrete: UnitTypeId,
-    scope: Span,
-    capture: Span,
+    (scope, capture): (Span, Span),
+    is_only_use: impl FnOnce() -> bool,
 ) -> Option<CapturedLayout> {
     let unit = names
         .names()
         .source_units()
         .get(symbol.source_unit().index())?;
     let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
-    let &(name, binding, VariableKind::Val, initializer) =
-        locals.get(&declaration.span().start())?
-    else {
-        return None;
-    };
+    let &(name, binding, kind, initializer) = locals.get(&declaration.span().start())?;
     if declaration.kind() != SymbolKind::Variable
         || name != declaration.span()
         || !span_contains(scope, binding)
@@ -110,6 +108,8 @@ pub(super) fn owned_literal(
         && typed.expression_type(id) == Some(concrete)
         && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
         && checked_capture
+        && (kind == VariableKind::Val
+            || (kind == VariableKind::Var && named_scalar_element && is_only_use()))
         && (named_scalar_element
             || matches!(
                 typed.types().get(field.unit_ty),
@@ -148,4 +148,14 @@ pub(super) fn lower(
         ty,
         Some(module.add_callable_view_type(signature).map_err(invalid)?),
     ))
+}
+
+pub(super) fn shared_capture_storage(
+    module: &mut Module,
+    target: SsaTypeId,
+    span: Span,
+) -> Result<SsaTypeId, LoweringError> {
+    module
+        .add_shared_reference_type(target)
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
 }
