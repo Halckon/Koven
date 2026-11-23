@@ -656,3 +656,47 @@ fn nullable_rebinding_not_container_families_requires_compatibility_in_this_body
         crate::native_tests::boxed_enum_tests::assert_success(&output, expected_stdout);
     }
 }
+
+#[test]
+fn nullable_subject_scope_not_the_fresh_guard_controls_rebinding_route() {
+    let source = r#"
+class Node {}
+fun observe(value: Node): Unit { println("node") }
+fun f(own input: Node?, own replacement: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> {}
+        else -> {
+            x = replacement
+            if (x != null) { observe(x) }
+        }
+    }
+}
+fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
+"#;
+    let guard = "            if (x != null) { observe(x) }";
+    let inside_write =
+        "    when (x) {\n        null -> {}\n        else -> {\n            x = replacement";
+    let outside_write =
+        "    x = replacement\n    when (x) {\n        null -> {}\n        else -> {";
+    for (candidate, expected_refine) in [
+        (source.replace(guard, ""), false),
+        (source.to_owned(), false),
+        (
+            source
+                .replace(inside_write, outside_write)
+                .replace(guard, "            observe(x)"),
+            true,
+        ),
+    ] {
+        let (result, routes) = super::routing::routes_from_entry(&candidate, "main");
+        let program = result.unwrap();
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        assert_eq!(routes.contains(&function.name), expected_refine);
+        crate::ssa::verify::verify_program(&program).unwrap();
+    }
+}
