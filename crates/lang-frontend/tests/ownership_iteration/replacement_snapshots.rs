@@ -116,99 +116,92 @@ fn closure_reassignment_keeps_old_capture_until_the_entire_rhs_finishes() {
 
 #[test]
 fn replacement_cleanup_waits_for_rhs_completion_or_leaving_scope() {
-    use lang_frontend::ownership_checking::{ClosureCaptureSource, DropPoint, DropTarget};
+    use lang_frontend::{
+        ownership_checking::{UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget},
+        parser::Expression,
+        type_checking::UnitExpressionId,
+    };
     for tail in [
         "val replacement: () -> Unit = { read(ys) }\nreplacement",
         "return",
     ] {
-        let (sources, parsed, owned) = checked(&format!(
+        let text = format!(
             "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {{ var f: () -> Unit = {{ read(xs) }}\nf = if (flag) {{ val observed = f()\n{tail} }} else ({{ read(ys) }})\nval used = f() }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{tail}: {:?}",
-            owned.diagnostics()
         );
-        let source = owned
-            .captures()
-            .iter()
-            .find_map(|capture| match capture.source() {
-                ClosureCaptureSource::Symbol(symbol)
-                    if sources.slice(capture.reference_span()).unwrap() == "xs" =>
-                {
-                    Some(symbol)
-                }
-                _ => None,
-            })
-            .unwrap();
-        let rhs = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find_map(|(id, node)| {
-                matches!(node.payload(), lang_frontend::parser::Expression::If { .. }).then_some(id)
-            })
-            .unwrap();
-        let old_call = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .filter(|(_, node)| sources.slice(node.span()).unwrap() == "f()")
-            .min_by_key(|(_, node)| node.span().start())
-            .unwrap()
-            .0;
-        let old = owned
-            .drops()
-            .iter()
-            .filter(|fact| {
-                sources.slice(fact.value_origin()).unwrap() == "f"
-                    && matches!(fact.target(), DropTarget::Named(_))
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            old.iter()
-                .all(|fact| fact.point() != DropPoint::CallReturn(old_call)),
-            "old environment is still a replacement obligation: {old:?}"
-        );
-        assert!(
-            old.iter()
-                .any(|fact| fact.point() == DropPoint::AfterExpression(rhs)),
-            "normal RHS completion must dispose the replaced environment: {old:?}"
-        );
-        assert!(
-            owned
-                .drops()
+        with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{tail}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(owned.clone().validate().is_ok(), "{:?}", owned.deferred());
+            let [capture] = owned
+                .captures()
                 .iter()
-                .any(|fact| fact.target() == DropTarget::Named(source)
-                    && fact.point() == DropPoint::AfterExpression(rhs))
-        );
-        if tail == "return" {
-            let exit = parsed
+                .filter(|capture| sources.slice(capture.reference_span()) == Ok("xs"))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual original capture");
+            };
+            let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+                panic!("the source is the original parameter");
+            };
+            let site = |predicate: fn(&Expression) -> bool| {
+                let mut hits = parsed
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter(|(_, node)| predicate(node.payload()));
+                let (id, _) = hits.next().expect("the exact source node");
+                assert!(hits.next().is_none());
+                UnitExpressionId::new(unit, id)
+            };
+            let rhs = site(|node| matches!(node, Expression::If { .. }));
+            let calls = parsed
                 .ast()
                 .expressions()
                 .iter()
-                .find_map(|(id, node)| {
-                    matches!(
-                        node.payload(),
-                        lang_frontend::parser::Expression::Return { .. }
-                    )
-                    .then_some(id)
-                })
-                .unwrap();
-            let drops = owned
+                .filter(|(_, node)| sources.slice(node.span()) == Ok("f()"))
+                .map(|(id, node)| (node.span().start(), UnitExpressionId::new(unit, id)))
+                .collect::<Vec<_>>();
+            let [(first, rhs_call), (last, final_call)] = calls.as_slice() else {
+                panic!("two source f() call sites");
+            };
+            assert!(first < last);
+            assert_eq!(owned.call_may_dispatch(*rhs_call), Some(true));
+            assert_eq!(owned.call_may_dispatch(*final_call), Some(true));
+
+            let f_offset = text.find("var f:").unwrap() + "var ".len();
+            let relevant = owned
                 .drops()
                 .iter()
-                .filter(|fact| fact.point() == DropPoint::ControlTransfer(exit))
+                .filter_map(|drop| {
+                    if drop.target() == UnitDropTarget::Named(source) {
+                        Some((drop.point(), "source"))
+                    } else if matches!(drop.target(), UnitDropTarget::Named(_))
+                        && drop.value_origin().start() == f_offset
+                        && sources.slice(drop.value_origin()) == Ok("f")
+                    {
+                        Some((drop.point(), "old environment"))
+                    } else {
+                        None
+                    }
+                })
                 .collect::<Vec<_>>();
-            let source_drop = drops
-                .iter()
-                .position(|fact| fact.target() == DropTarget::Named(source))
-                .unwrap();
-            assert!(
-                drops[..source_drop].iter().any(|fact| old.contains(fact)),
-                "old environment must release before source on return: {drops:?}"
+            let normal = UnitDropPoint::AfterExpression(rhs);
+            let mut expected = Vec::new();
+            if tail == "return" {
+                let exit = UnitDropPoint::ControlTransfer(site(|node| {
+                    matches!(node, Expression::Return { .. })
+                }));
+                expected.extend([(exit, "old environment"), (exit, "source")]);
+            }
+            expected.extend([(normal, "old environment"), (normal, "source")]);
+            assert_eq!(
+                relevant, expected,
+                "never retire the old environment at the RHS call"
             );
-        }
+        });
     }
 }
 
