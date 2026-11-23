@@ -2,8 +2,8 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        UnitDropPoint, UnitDropTarget, UnitLoweringFacts, UnitOwnershipBindingDescriptor,
-        UnitReceiverCallReturnEndFact, UnitReceiverOwnershipFact,
+        UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget, UnitLoweringFacts,
+        UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact, UnitReceiverOwnershipFact,
     },
     type_checking::UnitExpressionId,
 };
@@ -16,6 +16,7 @@ use std::{
 pub(in crate::ssa) struct SingleReceiverFacts {
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
+    conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
     ends: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     named_drops: OnceCell<HashSet<(UnitExpressionId, UnitSymbolId)>>,
 }
@@ -57,6 +58,33 @@ impl SingleReceiverFacts {
             .get(&call)
             .and_then(|&slot| owned.receiver_facts().get(slot))?;
         (fact.call() == call).then_some(fact)
+    }
+
+    pub(super) fn conditional_delivery(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> Option<UnitConditionalReceiverDeliveryFact> {
+        let facts = owned.conditional_receiver_deliveries();
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.conditional_deliveries.get_or_init(|| {
+            first_slots(facts.iter().map(|fact| {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_rows += 1);
+                fact.call()
+            }))
+        });
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_probes += 1);
+        let fact = *index.get(&call).and_then(|&slot| facts.get(slot))?;
+        if fact.call() != call {
+            return None;
+        }
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_hits += 1);
+        Some(fact)
     }
 
     pub(super) fn has_end(

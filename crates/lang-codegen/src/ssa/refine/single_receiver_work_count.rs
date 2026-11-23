@@ -13,6 +13,9 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) precheck_ends: usize,
     pub(in crate::ssa::refine) receiver_rows: usize,
     pub(in crate::ssa::refine) receiver_probes: usize,
+    pub(in crate::ssa::refine) conditional_receiver_rows: usize,
+    pub(in crate::ssa::refine) conditional_receiver_probes: usize,
+    pub(in crate::ssa::refine) conditional_receiver_hits: usize,
     pub(in crate::ssa::refine) subset_drop_index_rows: usize,
     pub(in crate::ssa::refine) subset_drop_rows: usize,
     pub(in crate::ssa::refine) subset_conditional_drop_rows: usize,
@@ -211,6 +214,9 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 declaration_rows: callers,
                 receiver_rows: callers,
                 receiver_probes: 5 * callers,
+                conditional_receiver_rows: 0,
+                conditional_receiver_probes: 0,
+                conditional_receiver_hits: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_rows: 0,
@@ -427,6 +433,94 @@ fn map_consume_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
         );
         assert_eq!(counts.receiver_rows, n, "{counts:?}");
         assert_eq!(counts.receiver_probes, n, "{counts:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[test]
+fn static_self_receiver_delivery_indexes_unit_rows_once_at_8_and_16_calls() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for n in [8, 16] {
+        let mut text = String::from("interface Finishable { own fun terminal(): Int = 40\n");
+        for i in 0..n {
+            if i % 2 == 0 {
+                writeln!(text, "own fun relay{i}(): Int = terminal()").unwrap();
+            } else {
+                writeln!(text, "own fun relay{i}(): Int = this.terminal()").unwrap();
+            }
+        }
+        text.push_str("}\nclass Resource: Finishable {}\nfun entry(): Unit {\n");
+        for i in 0..n {
+            writeln!(text, "Resource().relay{i}()").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "conditional_receiver_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        assert_eq!(owned.ownership().conditional_receiver_deliveries().len(), n);
+        let ((result, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, decl,
+                )
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.contains(".Finishable.relay"))
+                .count(),
+            n,
+            "{routes:?}"
+        );
+        let relays = program
+            .modules
+            .iter()
+            .flat_map(|m| &m.functions)
+            .filter(|f| f.name.contains(".Finishable.relay"))
+            .collect::<Vec<_>>();
+        assert_eq!(relays.len(), n);
+        for relay in relays {
+            let [EntityId::Value(owner)] = relay.blocks[0].parameters.as_slice() else {
+                panic!("each relay must receive the by-value receiver");
+            };
+            assert!(relay.instructions.iter().any(|inst| matches!(inst.operation,
+                Operation::DirectCall { receiver: Some(EntityId::Value(value)), .. } if value == *owner
+            )));
+            assert!(
+                !relay
+                    .instructions
+                    .iter()
+                    .any(|inst| matches!(inst.operation, Operation::Drop { .. }))
+            );
+        }
+        assert_eq!(counts.conditional_receiver_rows, n, "{counts:?}");
+        // Each relay's delegation has one body check and one emission hit.
+        // The concrete receiver call in entry is a miss at those same two sites.
+        assert_eq!(counts.conditional_receiver_probes, 4 * n, "{counts:?}");
+        assert_eq!(counts.conditional_receiver_hits, 2 * n, "{counts:?}");
+        eprintln!(
+            "N={n}: conditional deliveries {{rows: {}, probes: {}, hits: {}}}",
+            counts.conditional_receiver_rows,
+            counts.conditional_receiver_probes,
+            counts.conditional_receiver_hits
+        );
+
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
