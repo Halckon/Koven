@@ -646,3 +646,92 @@ fn selected_owned_callable_environment_survives_only_its_live_continuation() {
         crate::native_tests::boxed_enum_tests::assert_success(&output, b"live\n");
     }
 }
+
+#[test]
+fn nested_shared_capture_survives_an_intervening_loop_in_its_enclosing_thunk() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun run() { val xs = listOf(1)\nval outer: move () -> Unit = move { val f: () -> Unit = { read(xs) }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }";
+    let unit = UnitSource::analyze("capture-through-loop.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    assert_eq!(unit.ownership().iterations().len(), 1);
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("original nested capture survives the loop");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let outer = run
+        .instructions
+        .iter()
+        .find_map(|inst| match &inst.operation {
+            Operation::ClosureConstruct {
+                thunk, captures, ..
+            } if matches!(captures.as_slice(), [ClosureCaptureOperand::Owned(_)]) => {
+                module.function(*thunk)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let [EntityId::Loan(environment)] = outer.blocks[0].parameters.as_slice() else {
+        panic!("enclosing thunk borrows its environment");
+    };
+    let field = outer
+        .instructions
+        .iter()
+        .find_map(
+            |inst| match (inst.operation.clone(), inst.results.as_slice()) {
+                (Operation::SharedFieldLoan { base, field: 0 }, [EntityId::Loan(field)])
+                    if base == *environment =>
+                {
+                    Some(*field)
+                }
+                _ => None,
+            },
+        )
+        .unwrap();
+    let formation = outer
+        .instructions
+        .iter()
+        .find(|inst| {
+            let Operation::ClosureConstruct { captures, .. } = &inst.operation else {
+                return false;
+            };
+            let [ClosureCaptureOperand::Shared(captured)] = captures.as_slice() else {
+                return false;
+            };
+            outer.instructions.iter().any(|loan| {
+                loan.results == [EntityId::Loan(*captured)]
+                    && loan.operation == Operation::SharedReborrow { source: field }
+            })
+        })
+        .expect("inner closure uses the actual outer owner's loan");
+    let invoke = outer
+        .instructions
+        .iter()
+        .find(|inst| {
+            matches!(
+                inst.operation,
+                Operation::CallableInvoke { .. } | Operation::CallableInvokeView { .. }
+            )
+        })
+        .unwrap();
+    assert_ne!(
+        invoke.block, formation.block,
+        "the original loop separates formation and invocation"
+    );
+
+    let text = SOURCE
+        .replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"outer\") } }",
+        )
+        .replacen("listOf(1)", "listOf(1, 2)", 1);
+    let executable = format!("{text}\nfun entry(): Unit {{ run() }}");
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "capture-through-loop.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[1, 0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"outer\n");
+}

@@ -271,43 +271,6 @@ fn non_loop_enclosing_capture_keeps_known_and_opaque_drops() {
 }
 
 #[test]
-fn loop_phi_keeps_non_closure_enclosing_capture_without_deferred() {
-    use lang_frontend::ownership_checking::CleanupCaptureValue;
-
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run() { val xs = listOf(1)\nval outer: move () -> Unit = move { val f: () -> Unit = { read(xs) }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    assert_eq!(owned.iterations().len(), 1);
-    let enclosing_sources = owned
-        .iterations()
-        .iter()
-        .flat_map(|iteration| iteration.closure_phi_incomings())
-        .flat_map(|incoming| incoming.bindings())
-        .flat_map(|binding| binding.origins())
-        .flat_map(|origin| origin.environments())
-        .flat_map(|environment| environment.sources())
-        .filter_map(|source| match source.value() {
-            CleanupCaptureValue::Environment { slot, .. } => Some((source, slot)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert!(!enclosing_sources.is_empty());
-    for (source, outer_slot) in enclosing_sources {
-        let inner_slot = source
-            .source_capture_slot()
-            .expect("phi must read the formed inner environment");
-        assert_ne!(inner_slot, outer_slot);
-        let slots = owned.cleanup_conditions();
-        assert_eq!(
-            slots.capture_slot_value(inner_slot).unwrap().source(),
-            slots.capture_slot_value(outer_slot).unwrap().source()
-        );
-    }
-}
-
-#[test]
 fn loop_phi_reads_formed_owned_capture_after_enclosing_move() {
     use std::collections::BTreeMap;
 
