@@ -53,6 +53,8 @@ mod enclosing_owned_captures;
 mod formed_capture_instances;
 #[path = "ownership_iteration/loop_carried_choices.rs"]
 mod loop_carried_choices;
+#[path = "ownership_iteration/map_borrowed.rs"]
+mod map_borrowed;
 #[path = "ownership_iteration/nested_instance_replay.rs"]
 mod nested_instance_replay;
 #[path = "ownership_iteration/origin_fixed_point.rs"]
@@ -71,8 +73,6 @@ mod recursive_capture_graph;
 mod replacement_snapshots;
 #[path = "ownership_iteration/sibling_source_loans.rs"]
 mod sibling_source_loans;
-#[path = "ownership_iteration/map_borrowed.rs"]
-mod map_borrowed;
 
 #[path = "ownership_iteration/conditional_source_unit.rs"]
 mod conditional_source_unit;
@@ -130,26 +130,6 @@ mod loop_replace_break_unit;
 #[path = "support/nullable_ownership_unit.rs"]
 mod unit_ownership_evidence;
 
-fn with_iteration_unit_evidence(
-    text: &str,
-    mut check: impl FnMut(
-        &lang_frontend::source::SourceMap,
-        &lang_frontend::parser::ParsedFile,
-        lang_frontend::name_resolution::SourceUnitId,
-        &lang_frontend::ownership_checking::CompilationUnitOwnership,
-    ),
-) {
-    for rooted in [false, true] {
-        let (sources, parsed, owned, names, _) = unit_ownership_evidence::checked_with_evidence(
-            text,
-            "iteration.ko",
-            rooted,
-            standard_environments(),
-        );
-        let [source] = names.names().index().source_units() else {
-            panic!("one source");
-        };
-        assert_eq!(source.source_id(), parsed.source_id());
-        check(&sources, &parsed, source.id(), &owned);
-    }
-}
+#[path = "support/iteration_unit_evidence.rs"]
+mod iteration_unit_evidence;
+use iteration_unit_evidence::with_iteration_unit_evidence;

@@ -6,8 +6,13 @@ use lang_frontend::type_checking::standard_environments;
 mod borrow_rejection_unit;
 #[path = "unit_iteration_nested_capture_scope/escape.rs"]
 mod escape;
+#[path = "support/iteration_unit_evidence.rs"]
+mod iteration_unit_evidence;
+use iteration_unit_evidence::with_iteration_unit_evidence;
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
+#[path = "unit_iteration_nested_capture_scope/pending_call.rs"]
+mod pending_call;
 #[path = "support/nullable_ownership_unit.rs"]
 mod unit_ownership_evidence;
 
