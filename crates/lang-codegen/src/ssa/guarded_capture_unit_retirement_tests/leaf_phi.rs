@@ -492,3 +492,97 @@ fn prior_callable_backedge_uses_header_value() {
         b"first-g\nfirst-f\nfirst-f\nnew-f\nnew-f\nnew-f\n",
     );
 }
+
+#[test]
+fn owned_lambda_parameter_is_carried_from_entry_to_exhaustion() {
+    for body in [
+        "{ for (_ in flags) {}\nread(it) }",
+        "{ arg -> for (_ in flags) {}\nread(arg) }",
+    ] {
+        let source = format!(
+            "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flags: List<Boolean>) {{
+                val action: (own List<Int>) -> Unit = {body}
+                val invoked = action(xs)
+            }}"
+        );
+        let unit = UnitSource::analyze("owned-lambda-loop.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap_or_else(|err| panic!("{body}: {err:?}"));
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let thunk = run
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::ClosureConstruct { thunk, .. } => Some(thunk),
+                _ => None,
+            })
+            .unwrap();
+        let thunk = module.function(thunk).unwrap();
+        let preheader = &thunk.blocks[0];
+        let [owner] = preheader
+            .parameters
+            .iter()
+            .filter(|arg| matches!(arg, EntityId::Value(_)))
+            .copied()
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!(
+                "only the owned List is a value parameter: {:?}",
+                preheader.parameters
+            );
+        };
+        let (exhausted, actual) = carried_to_exhaustion(thunk, preheader.id, &[owner]);
+        let EntityId::Value(owner) = actual[0] else {
+            panic!("call parameter is still an owner");
+        };
+        let place = thunk
+            .instructions
+            .iter()
+            .find_map(|inst| {
+                (inst.block == exhausted && inst.operation == Operation::RootPlace { owner })
+                    .then(|| inst.results[0])
+            })
+            .unwrap();
+        let loan = thunk.instructions.iter().find_map(|inst| {
+            (inst.block == exhausted && matches!(inst.operation, Operation::BorrowBegin { place: actual, .. } if EntityId::Place(actual) == place))
+                .then(|| inst.results[0])
+        }).unwrap();
+        let actions = thunk
+            .instructions
+            .iter()
+            .filter(|inst| inst.block == exhausted)
+            .map(|inst| &inst.operation)
+            .collect::<Vec<_>>();
+        let call = actions.iter().position(|op| matches!(op, Operation::DirectCall { arguments, .. } if arguments.as_slice() == [loan])).unwrap();
+        let end = actions.iter().position(|op| matches!(op, Operation::BorrowEnd { loan: actual } if EntityId::Loan(*actual) == loan)).unwrap();
+        let drop = actions
+            .iter()
+            .position(|op| **op == Operation::Drop { owner })
+            .unwrap();
+        assert!(call < end && end < drop);
+
+        let visible = source.replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"actual-owner\") } }",
+        );
+        let executable = format!(
+            "{visible}\nfun entry(): Unit {{ run(listOf(7), listOf<Boolean>()); run(listOf(7, 9), listOf(true, false)) }}"
+        );
+        let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+            "owned-lambda-loop.ko",
+            &executable,
+        );
+        let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+            &llvm,
+            &[0, 1, 2],
+        );
+        crate::native_tests::boxed_enum_tests::assert_success(
+            &output,
+            b"actual-owner\nactual-owner\n",
+        );
+    }
+}

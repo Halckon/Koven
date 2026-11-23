@@ -160,44 +160,6 @@ fn loop_phi_layout_keeps_uncaptured_owned_parameter_in_header() {
 }
 
 #[test]
-fn loop_phi_layout_keeps_implicit_owned_lambda_parameter() {
-    use lang_frontend::name_resolution::SymbolKind;
-    use lang_frontend::ownership_checking::IterationPhiBoundary;
-    for (parameter, body) in [
-        ("it", "{ for (_ in flags) {}\nread(it) }"),
-        ("arg", "{ arg -> for (_ in flags) {}\nread(arg) }"),
-    ] {
-        let (sources, parsed, owned) = checked(&format!(
-            "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, flags: List<Boolean>) {{
-                val action: (own List<Int>) -> Unit = {body}
-                val invoked = action(xs)
-            }}"
-        ));
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{parameter}: {:?}",
-            owned.diagnostics()
-        );
-        let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
-        let symbol = names
-            .symbols()
-            .iter()
-            .find(|symbol| symbol.kind() == SymbolKind::LambdaParameter)
-            .unwrap()
-            .id();
-        let plan = &owned.iterations()[0];
-        for boundary in [IterationPhiBoundary::Header, IterationPhiBoundary::Exit] {
-            assert!(
-                plan.closure_phis().iter().any(|phi| {
-                    phi.boundary() == boundary && phi.symbol() == symbol && phi.origins().is_empty()
-                }),
-                "{parameter} lacks {boundary:?} owner slot"
-            );
-        }
-    }
-}
-
-#[test]
 fn loop_phi_layout_does_not_own_shared_lambda_capture() {
     let (sources, parsed, owned) = checked(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, flags: List<Boolean>) {
