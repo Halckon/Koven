@@ -28,7 +28,7 @@ impl Checker<'_, '_> {
         thunk
             .captures
             .iter()
-            .all(|capture| self.storage_type(capture.ty))
+            .all(|capture| capture.callable_view.is_some() || self.storage_type(capture.ty))
             && self.statement(thunk.body)
     }
 
@@ -69,7 +69,12 @@ impl Checker<'_, '_> {
         {
             Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
                 self.known.contains(&symbol)
-                    && (self.view_parameter(symbol) || self.callables.contains(&symbol))
+                    && (self.view_parameter(symbol)
+                        || self.callables.contains(&symbol)
+                        || values.is_empty()
+                            && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+                            if thunk.captures.iter().any(|capture| capture.symbol == symbol
+                                && capture.callable_view.is_some())))
             }),
             Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
             // Other temporary callees lack the frontend cleanup facts a call needs.
@@ -606,7 +611,15 @@ impl Checker<'_, '_> {
         let Some(ty) = self.symbol_type(symbol) else {
             return false;
         };
-        if !self.known.contains(&symbol) || !self.storage_type(ty) {
+        if !self.known.contains(&symbol) {
+            return false;
+        }
+        if capture.checked_pointer {
+            return capture.mode == ClosureCaptureMode::Owned
+                && capture.effect == ClosureCaptureEffect::Move
+                && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
+        }
+        if !self.storage_type(ty) {
             return false;
         }
         let mode = self.parameter_mode(symbol);

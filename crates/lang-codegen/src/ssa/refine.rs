@@ -81,6 +81,8 @@ pub(in crate::ssa) struct RefineThunkCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
     pub(in crate::ssa) ty: UnitTypeId,
     pub(in crate::ssa) storage: SsaTypeId,
+    /// A separately formed view of a checked concrete pointer slot.
+    pub(in crate::ssa) callable_view: Option<SsaTypeId>,
     pub(in crate::ssa) mode: lang_frontend::ownership_checking::ClosureCaptureMode,
     pub(in crate::ssa) span: Span,
 }
@@ -112,6 +114,7 @@ pub(in crate::ssa) struct RefineCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
     /// The captured binding's SSA type.
     pub(in crate::ssa) ty: SsaTypeId,
+    pub(in crate::ssa) checked_pointer: bool,
     pub(in crate::ssa) mode: lang_frontend::ownership_checking::ClosureCaptureMode,
     pub(in crate::ssa) effect: lang_frontend::ownership_checking::ClosureCaptureEffect,
 }
