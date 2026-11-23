@@ -121,3 +121,81 @@ fn scalar_capture_remains_inside_the_carried_environment() {
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"captured\ncaptured\n");
 }
+
+#[test]
+fn loop_exhaustion_drops_the_carried_owner_without_forwarding_it() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, flags: List<Boolean>) {
+            for (_ in flags) { val used = read(xs) }
+        }";
+    let unit = UnitSource::analyze("loop-owner-exhaustion.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let entry = &run.blocks[0];
+    let [owner @ EntityId::Value(_), EntityId::Loan(_)] = entry.parameters.as_slice() else {
+        panic!("the actual owned xs and borrowed flags");
+    };
+    let term = |id| &run.block(id).unwrap().terminator.as_ref().unwrap().kind;
+    let TerminatorKind::Branch(entry_edge) = term(entry.id) else {
+        panic!("loop entry")
+    };
+    let slot = entry_edge
+        .arguments
+        .iter()
+        .position(|arg| arg == owner)
+        .unwrap();
+    let header = run.block(entry_edge.target).unwrap();
+    let TerminatorKind::Conditional {
+        when_true: body_edge,
+        when_false: exhausted,
+        ..
+    } = term(header.id)
+    else {
+        panic!("loop header")
+    };
+    assert_eq!(body_edge.arguments[slot], header.parameters[slot]);
+    assert_eq!(exhausted.arguments[slot], header.parameters[slot]);
+    let body = run.block(body_edge.target).unwrap();
+    let TerminatorKind::Branch(backedge) = term(body.id) else {
+        panic!("loop backedge")
+    };
+    assert_eq!(backedge.target, header.id);
+    assert_eq!(backedge.arguments[slot], body.parameters[slot]);
+
+    let exit = run.block(exhausted.target).unwrap();
+    let [drop] = run
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::Drop { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual owner cleanup")
+    };
+    assert_eq!(drop.block, exit.id);
+    assert!(
+        matches!(drop.operation, Operation::Drop { owner } if EntityId::Value(owner) == exit.parameters[slot])
+    );
+    assert!(matches!(term(exit.id), TerminatorKind::Return { values } if values.is_empty()));
+
+    let visible = SOURCE.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"retained\") } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(1), listOf<Boolean>()); run(listOf(7, 9), listOf(true, false)) }}"
+    );
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "loop-owner-exhaustion.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"retained\nretained\n");
+}

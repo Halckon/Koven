@@ -277,55 +277,6 @@ fn loop_phi_entry_keeps_conditional_capture_sources_separate() {
 }
 
 #[test]
-fn loop_phi_exhaustion_does_not_transport_an_owner_dropped_at_loop_exit() {
-    use lang_frontend::ownership_checking::{
-        CleanupCondition, DropPoint, DropTarget, IterationPhiIncomingKind,
-    };
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, flags: List<Boolean>) {
-            for (_ in flags) { val used = read(xs) }
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
-    let xs = names
-        .symbols()
-        .iter()
-        .rev()
-        .find(|symbol| sources.slice(symbol.span()).unwrap() == "xs")
-        .unwrap()
-        .id();
-    let plan = &owned.iterations()[0];
-    let loop_id = plan.descriptor().statement();
-    assert!(owned.drops().iter().any(|fact| {
-        fact.point() == DropPoint::LoopExit(loop_id) && fact.target() == DropTarget::Named(xs)
-    }));
-    let exit = plan
-        .closure_phis()
-        .iter()
-        .find(|phi| {
-            phi.symbol() == xs
-                && phi.boundary() == lang_frontend::ownership_checking::IterationPhiBoundary::Exit
-        })
-        .unwrap();
-    let exhaustion = plan
-        .closure_phi_incomings()
-        .iter()
-        .find(|incoming| incoming.kind() == IterationPhiIncomingKind::Exhaustion)
-        .unwrap();
-    let input = exhaustion
-        .bindings()
-        .iter()
-        .find(|input| input.target() == exit.owner())
-        .unwrap();
-    assert_eq!(
-        owned.cleanup_conditions().get(input.available_when()),
-        Some(&CleanupCondition::Never)
-    );
-    assert!(input.values().is_empty());
-}
-
-#[test]
 fn loop_phi_exit_transports_a_held_source_only_through_its_closure() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupCondition, IterationPhiBoundary, IterationPhiIncomingKind,
