@@ -152,7 +152,13 @@ pub(super) fn analyze_inner(
             &capture.transferabilities,
         ),
     )?;
-    if !dataflow.diagnostics.is_empty() || !typed.has_valid_type_facts() {
+    if !dataflow.diagnostics.is_empty()
+        || !typed.has_valid_type_facts()
+        || dataflow.deferred.iter().any(|fact| {
+            fact.reason()
+                == crate::ownership_checking::OwnershipDeferredReason::RecursiveClosureCapture
+        })
+    {
         #[cfg(feature = "d10-catalog-experiment")]
         dataflow.catalogs.clear();
         #[cfg(feature = "d10-catalog-experiment")]

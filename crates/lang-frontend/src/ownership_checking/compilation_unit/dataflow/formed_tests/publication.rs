@@ -110,7 +110,7 @@ fn with_source_checker<T>(
     .unwrap();
     let drop_analysis = checker.run().unwrap();
     assert!(drop_analysis.deferred.is_empty());
-    assert!(checker.primitive_deferred.is_empty());
+    assert!(checker.checker_deferred.is_empty());
     inspect(&mut checker)
 }
 
@@ -233,7 +233,7 @@ fn original_source_history_final_gate_preserves_each_rejection_combination() {
             before,
             "all nine fact classes remain intact"
         );
-        assert!(checker.primitive_deferred.is_empty());
+        assert!(checker.checker_deferred.is_empty());
         checker.diagnostics[0].clone()
     });
     let expression =
@@ -372,7 +372,7 @@ fn immutable_counter_source_rejects_full_unit_run_and_clears_published_history()
             checker.formed_owned_locals, expected_history,
             "the full rejecting run has nonempty history before the aggregate gate"
         );
-        assert!(checker.primitive_deferred.is_empty());
+        assert!(checker.checker_deferred.is_empty());
     });
     let raw = fixture.dataflow(&parts);
     assert_eq!(raw.diagnostics, [expected.clone()]);

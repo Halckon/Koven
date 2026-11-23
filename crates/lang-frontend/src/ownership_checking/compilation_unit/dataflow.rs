@@ -434,7 +434,7 @@ pub(super) fn analyze(
         drops.extend(drop_analysis.drops);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
-        deferred.extend(checker.primitive_deferred);
+        deferred.extend(checker.checker_deferred);
         ownership_primitives.extend(checker.ownership_primitives);
         field_replacements.extend(checker.field_replacements);
         borrow_return_origins.extend(checker.borrow_return_origins);
@@ -689,7 +689,7 @@ struct Checker<'a> {
     non_null_assertions: &'a mut Vec<UnitNonNullAssertionOwnershipPlan>,
     ownership_primitives: Vec<crate::ownership_checking::UnitOwnershipPrimitiveOwnershipPlan>,
     field_replacements: Vec<crate::ownership_checking::UnitFieldReplaceOwnershipPlan>,
-    primitive_deferred: Vec<UnitOwnershipDeferredFact>,
+    checker_deferred: Vec<UnitOwnershipDeferredFact>,
     nullable_whens: nullable_when::Collection,
 }
 
@@ -861,7 +861,7 @@ impl<'a> Checker<'a> {
             non_null_assertions,
             ownership_primitives: Vec::new(),
             field_replacements: Vec::new(),
-            primitive_deferred: Vec::new(),
+            checker_deferred: Vec::new(),
             nullable_whens: Default::default(),
         })
     }
