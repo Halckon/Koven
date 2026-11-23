@@ -311,17 +311,25 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            && self.inputs.owned.receiver_fact(id).is_some_and(|fact| {
-                fact.call() == id
-                    && fact.source() == UnitCallReceiverOrigin::Expression(descriptor.receiver())
-                    && fact.receiver_type() == descriptor.receiver_type()
-                    && fact.kind() == UnitReceiverOwnershipKind::Move
-                    && matches!(
-                        fact.target(),
-                        UnitReceiverOwnershipTarget::Place(place)
-                            if place.is_root() && place.root() == root
-                    )
-            });
+            && self
+                .inputs
+                .single_receiver_facts
+                .map_or_else(
+                    || self.inputs.owned.receiver_fact(id),
+                    |index| index.receiver(self.inputs.owned, id),
+                )
+                .is_some_and(|fact| {
+                    fact.call() == id
+                        && fact.source()
+                            == UnitCallReceiverOrigin::Expression(descriptor.receiver())
+                        && fact.receiver_type() == descriptor.receiver_type()
+                        && fact.kind() == UnitReceiverOwnershipKind::Move
+                        && matches!(
+                            fact.target(),
+                            UnitReceiverOwnershipTarget::Place(place)
+                                if place.is_root() && place.root() == root
+                        )
+                });
         if ok && is_nullable_storage {
             self.view_symbols.remove(&root);
         }
