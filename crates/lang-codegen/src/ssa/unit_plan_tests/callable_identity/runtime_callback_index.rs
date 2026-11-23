@@ -68,3 +68,64 @@ fn checked_runtime_callbacks_keep_their_source_and_operand_identity() {
     }
     assert_eq!(tokens.len(), 4);
 }
+
+#[test]
+fn checked_runtime_callback_in_an_unreached_body_does_not_register_its_target() {
+    let fixture = Fixture::new(
+        "package q
+fun used(n: Int): Int = n + 1
+fun unused(n: Int): Int = n + 2
+fun active(): Unit { val items = List<Int>(2, used) }
+fun dormant(): Unit { val items = List<Int>(2, unused) }",
+        "package p
+import q.active
+fun entry(): Unit { active() }",
+    );
+    let typed = fixture.typed.types();
+    let callbacks = typed
+        .container_constructions()
+        .iter()
+        .filter(|descriptor| descriptor.kind() == ContainerConstructionKind::RuntimeLength)
+        .map(|descriptor| descriptor.expression())
+        .collect::<Vec<_>>();
+    assert_eq!(callbacks.len(), 2);
+    let owned = fixture.owned.ownership();
+    assert!(callbacks.iter().all(|&constructor| {
+        owned.call_site_was_entered(constructor)
+            && owned.loans().iter().any(|loan| loan.call() == constructor)
+    }));
+
+    let plan = fixture.plan();
+    assert_eq!(plan, fixture.reversed_plan());
+    assert_eq!(
+        fixture.counts(&plan, &["active", "used", "dormant", "unused"]),
+        [1, 1, 0, 0]
+    );
+
+    let source = |name| {
+        plan.iter()
+            .find(|instance| instance.key().target() == fixture.target(name))
+            .unwrap()
+            .source_token()
+    };
+    let active = source("active");
+    let plans = plan.callable_plan();
+    let [token] = callbacks
+        .iter()
+        .filter_map(|&constructor| plans.runtime_callback(active, constructor))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("only the reached constructor publishes a callback from this source");
+    };
+    assert_eq!(
+        plans.callable(token),
+        Some(&CallableKey::KnownFunction {
+            function: source("used"),
+        }),
+    );
+    assert!(callbacks.iter().all(|&constructor| {
+        plans
+            .runtime_callback(source("entry"), constructor)
+            .is_none()
+    }));
+}
