@@ -926,3 +926,5 @@ fn original_direct_binding_prints_before_both_loan_ends_and_owner_drop() {
         assert!(end_source < drop_owner);
     }
 }
+
+mod range_custody_leaf_reference;
