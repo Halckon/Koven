@@ -358,6 +358,80 @@ fn capture_free_loop_reset_invokes_the_actual_selected_callable() {
 }
 
 #[test]
+fn moved_parameter_remains_the_backing_owner_of_the_shared_capture() {
+    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+            val ys = xs
+            val f: () -> Unit = { read(ys) }
+            val used = f()
+        }";
+    let unit = UnitSource::analyze("iteration.ko", text).expect("original Unit source");
+    unit.assert_frontend_clean();
+    let declaration = unit.declaration("run", SymbolKind::Function);
+    let (program, entry) = unit
+        .lower_entry(declaration)
+        .expect("ordinary Unit lowering");
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let [EntityId::Value(parameter)] = function.blocks[0].parameters.as_slice() else {
+        panic!("run takes one owned List parameter");
+    };
+    let operation_defining = |entity| {
+        &function
+            .instructions
+            .iter()
+            .find(|item| item.results == [entity])
+            .expect("real SSA definition")
+            .operation
+    };
+    let formations = function
+        .instructions
+        .iter()
+        .filter(|item| matches!(item.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [formation] = formations.as_slice() else {
+        panic!("one shared environment");
+    };
+    let Operation::ClosureConstruct { captures, .. } = &formation.operation else {
+        unreachable!()
+    };
+    let [ClosureCaptureOperand::Shared(capture)] = captures.as_slice() else {
+        panic!("the environment borrows the binding");
+    };
+    let Operation::BorrowBegin { place, .. } = operation_defining(EntityId::Loan(*capture)) else {
+        panic!("the capture must use a real loan");
+    };
+    assert!(matches!(
+        operation_defining(EntityId::Place(*place)),
+        Operation::RootPlace { owner } if owner == parameter
+    ));
+    let [EntityId::Value(environment)] = formation.results.as_slice() else {
+        panic!("one environment owner");
+    };
+    let drop_at = |owner| {
+        let drops = function.instructions.iter().filter(|item| {
+            matches!(item.operation, Operation::Drop { owner: dropped } if dropped == owner)
+        }).collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("each actual owner must be dropped once");
+        };
+        assert_eq!(drop.block, formation.block);
+        function
+            .block(drop.block)
+            .unwrap()
+            .instructions
+            .iter()
+            .position(|id| *id == drop.id)
+            .unwrap()
+    };
+    assert!(drop_at(*environment) < drop_at(*parameter));
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
 fn pending_callback_keeps_capture_until_early_or_normal_environment_drop() {
     let source = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { for (_ in listOf(0)) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) } }";
 
