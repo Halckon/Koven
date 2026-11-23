@@ -6,7 +6,7 @@ pub(super) const SOURCE: &str =
 
 #[test]
 fn borrowed_receiver_refines_and_forwards_entry_loan_without_owning_release() {
-    verify_borrowed_receiver(SOURCE, 1, true);
+    verify_borrowed_receiver(SOURCE, &[""], true);
 }
 
 #[test]
@@ -16,7 +16,7 @@ fn borrowed_receiver_refine_anchor_forwards_entry_loan_without_owning_release() 
         "{ val anchor: Int? = null; node.touch() }",
     );
     assert_ne!(anchored, SOURCE);
-    verify_borrowed_receiver(&anchored, 1, true);
+    verify_borrowed_receiver(&anchored, &[""], true);
 }
 
 #[test]
@@ -28,11 +28,17 @@ fn repeated_borrowed_receiver_preserves_the_same_imported_loan_on_both_routes() 
     );
     assert_ne!(original, SOURCE);
     assert_ne!(anchored, original);
-    verify_borrowed_receiver(&original, 2, false);
-    verify_borrowed_receiver(&anchored, 2, true);
+    verify_borrowed_receiver(&original, &["", ""], false);
+    verify_borrowed_receiver(&anchored, &["", ""], true);
 }
 
-fn verify_borrowed_receiver(source_text: &str, calls: usize, refine: bool) {
+#[test]
+fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
+    let text = "class Node { fun touch(own x: Int): Int = x }\nfun run(node: Node): Unit { node.touch(7); node.touch(9) }";
+    verify_borrowed_receiver(text, &["7", "9"], false);
+}
+
+fn verify_borrowed_receiver(source_text: &str, expected_arguments: &[&str], refine: bool) {
     let text = format!("{source_text}\nfun entry(): Unit {{ val node = Node(); run(node) }}");
     let mut sources = SourceMap::new();
     let (source, parsed) =
@@ -152,9 +158,13 @@ fn verify_borrowed_receiver(source_text: &str, calls: usize, refine: bool) {
             .map(|id| run.instruction(*id).unwrap())
             .filter(|instruction| matches!(instruction.operation, Operation::DirectCall { .. }))
             .collect::<Vec<_>>();
-        assert_eq!(forwards.len(), calls, "exact forwarding call count");
+        assert_eq!(
+            forwards.len(),
+            expected_arguments.len(),
+            "exact forwarding call count"
+        );
         let mut previous = None;
-        for forward in forwards {
+        for (forward, expected) in forwards.into_iter().zip(expected_arguments.iter().copied()) {
             let Operation::DirectCall {
                 callee: method,
                 receiver,
@@ -164,9 +174,27 @@ fn verify_borrowed_receiver(source_text: &str, calls: usize, refine: bool) {
                 panic!("forwarding member call");
             };
             assert_eq!(*receiver, Some(EntityId::Loan(*imported)));
-            assert!(arguments.is_empty());
+            if expected.is_empty() {
+                assert!(arguments.is_empty());
+            } else {
+                let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+                    panic!("one actual scalar argument entity");
+                };
+                let definition = run
+                    .instructions
+                    .iter()
+                    .find(|instruction| instruction.results.as_slice() == [*argument])
+                    .expect("actual call operand definition");
+                assert_eq!(
+                    definition.operation,
+                    Operation::Constant(ScalarConstant::Integer(expected.parse().unwrap()))
+                );
+            }
             let span = forward.origin.span();
-            assert_eq!(sources.slice(span).unwrap(), "node.touch()");
+            assert_eq!(
+                sources.slice(span).unwrap(),
+                format!("node.touch({expected})")
+            );
             if let Some((prior_method, prior_end)) = previous {
                 assert_eq!(*method, prior_method);
                 assert!(prior_end <= span.start(), "successive real call sites");
