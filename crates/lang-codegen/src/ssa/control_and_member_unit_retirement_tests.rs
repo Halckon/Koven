@@ -134,6 +134,29 @@ fn original_elvis_stops_at_the_exact_ordinary_unit_expression() {
     assert_eq!(unit.sources().slice(origin), Ok("input ?: 0"));
 }
 
+#[test]
+fn original_owned_elvis_requires_nullable_branch_lowering() {
+    // Keep the source of elvis_temporary_source_is_transferred_or_cleaned_on_return.
+    // Frontend acceptance and cleanup endpoints do not prove SSA ownership transport.
+    let text = "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
+            val selected = make() ?: return
+            val used = read(selected)
+        }";
+    let unit = UnitSource::analyze("owned-elvis.ko", text).expect("strict Unit admission");
+    unit.assert_frontend_clean();
+    let entry = unit.declaration("run", SymbolKind::Function);
+    let error = unit
+        .lower_entry(entry)
+        .err()
+        .expect("ordinary lowering does not yet emit the exact ownership branch");
+    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+    let span = error
+        .span
+        .expect("missing lowering must identify the source");
+    assert_eq!(span.source_id(), unit.parsed().source_id());
+    assert_eq!(unit.sources().slice(span), Ok("make() ?: return"));
+}
+
 // Single rejected both calls. Unit lowers the two exact source members;
 // the spelling `inv` must not change target selection or produce an intrinsic.
 #[test]
