@@ -532,6 +532,9 @@ class CheckCiResultsTests(unittest.TestCase):
             "cargo test --locked -p lang-frontend --test unit_iteration_nested_capture_scope\n"))
         self.assertEqual(1, composition.count(
             "cargo test --locked -p lang-frontend --test unit_iteration_sources\n"))
+        self.assertEqual(1, composition.count(
+            "cargo test --locked -p lang-frontend --test unit_map_iteration_sources\n"))
+        self.assertTrue((root / "crates/lang-frontend/tests/unit_map_iteration_sources.rs").is_file())
 
     def test_ownership_iteration_does_not_expand_frontend_to_all_integrations(self):
         root = Path(__file__).resolve().parents[2]
