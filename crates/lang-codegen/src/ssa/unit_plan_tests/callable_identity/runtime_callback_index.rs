@@ -129,3 +129,90 @@ fun entry(): Unit { active() }",
             .is_none()
     }));
 }
+
+#[test]
+fn runtime_callback_from_one_generic_body_keeps_distinct_concrete_callers() {
+    let fixture = Fixture::new(
+        "package q
+fun <T> relay(value: T): Unit { val items = List<Int>(2, { n -> n + 1 }) }",
+        "package p
+import q.relay
+fun entry(): Unit { relay<Int>(1); relay<Boolean>(true) }",
+    );
+    let constructions = fixture
+        .typed
+        .types()
+        .container_constructions()
+        .iter()
+        .filter(|descriptor| descriptor.kind() == ContainerConstructionKind::RuntimeLength)
+        .collect::<Vec<_>>();
+    let [constructor] = constructions.as_slice() else {
+        panic!("one checked constructor expression in the generic body");
+    };
+    let call = constructor.expression();
+    let owned = fixture.owned.ownership();
+    let node = fixture
+        .provider
+        .ast()
+        .expressions()
+        .get(call.expression())
+        .unwrap();
+    let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() else {
+        panic!("the checked construction originates at a real call");
+    };
+    let [_, initializer] = arguments.as_slice() else {
+        panic!("the constructor has length and initializer operands");
+    };
+    let initializer = UnitExpressionId::new(call.source_unit(), initializer.value);
+    let loans = owned
+        .loans()
+        .iter()
+        .filter(|loan| loan.call() == call && loan.argument() == initializer)
+        .collect::<Vec<_>>();
+    let [_] = loans.as_slice() else {
+        panic!(
+            "one real loan of this initializer; all call loans: {:?}",
+            owned.loans()
+        );
+    };
+    let UnitCallableOrigin::Lambda(expression) =
+        owned.callable_origin(initializer).unwrap().origin()
+    else {
+        panic!("the actual loan is of the source lambda");
+    };
+
+    let plan = fixture.plan();
+    assert_eq!(plan, fixture.reversed_plan());
+    let target = fixture.target("relay");
+    let routes = plan
+        .iter()
+        .filter(|instance| instance.key().target() == target)
+        .map(|instance| instance.source_token())
+        .collect::<Vec<_>>();
+    let [first, second] = routes.as_slice() else {
+        panic!("two concrete instantiations of one declaration");
+    };
+    assert_ne!(first, second);
+    let callables = plan.callable_plan();
+    let tokens = [*first, *second].map(|owner| {
+        let token = callables.runtime_callback(owner, call).unwrap();
+        assert_eq!(
+            callables.callable(token),
+            Some(&CallableKey::Lambda { owner, expression }),
+        );
+        token
+    });
+    assert_ne!(
+        tokens[0], tokens[1],
+        "one syntax ID must not merge two callback owners"
+    );
+    let entry = plan
+        .iter()
+        .find(|instance| instance.key().target() == fixture.target("entry"))
+        .unwrap();
+    assert!(
+        callables
+            .runtime_callback(entry.source_token(), call)
+            .is_none()
+    );
+}
