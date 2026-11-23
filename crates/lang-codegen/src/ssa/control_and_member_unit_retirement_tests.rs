@@ -375,3 +375,133 @@ fn incoming_loop_pointer_layout_rejects_a_same_type_environment_reset() {
     assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
     assert_eq!(unit.sources().slice(error.span.unwrap()), Ok("g"));
 }
+
+#[test]
+fn original_pending_owned_argument_keeps_both_sources_until_later_return() {
+    use lang_frontend::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget},
+        type_checking::UnitExpressionId,
+    };
+
+    let text = "fun consume(own xs: List<Int>, done: Unit) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
+            consume(if (flag) xs else ys, return)
+        }";
+    let unit = UnitSource::analyze("pending-owned.ko", text).unwrap();
+    unit.assert_frontend_clean();
+    let declaration = unit.declaration("run", SymbolKind::Function);
+    let source = unit.names().names().index().declarations()[declaration.index()].source_unit();
+    let expression = |spelling| {
+        let (expression, _) = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| unit.sources().slice(node.span()) == Ok(spelling))
+            .unwrap();
+        UnitExpressionId::new(source, expression)
+    };
+    let actual = expression("if (flag) xs else ys");
+    let later_return = expression("return");
+    let call = expression("consume(if (flag) xs else ys, return)");
+    let owned = unit.ownership();
+    assert!(owned.call_site_was_entered(call));
+    assert!(owned.call_argument_completed(actual));
+    assert_eq!(owned.call_may_dispatch(call), Some(false));
+    let pending = owned
+        .drops()
+        .iter()
+        .filter(|drop| drop.target() == UnitDropTarget::Temporary(actual))
+        .collect::<Vec<_>>();
+    assert!(
+        !pending.is_empty(),
+        "selected owner reaches actual return: {:?}",
+        owned.drops()
+    );
+    assert!(
+        pending
+            .iter()
+            .all(|drop| drop.point() == UnitDropPoint::ControlTransfer(later_return))
+    );
+
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    verify_program(&program).unwrap();
+    render_verified_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert!(
+        function
+            .instructions
+            .iter()
+            .all(|inst| !matches!(inst.operation, Operation::DirectCall { .. })),
+        "later argument returns before consume can take custody"
+    );
+    let [EntityId::Value(xs), EntityId::Value(ys), EntityId::Loan(_)] =
+        function.blocks[0].parameters.as_slice()
+    else {
+        panic!("two owned inputs and one borrowed flag");
+    };
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &function.blocks[0].terminator.as_ref().unwrap().kind
+    else {
+        panic!("the original flag selects the pending owner");
+    };
+    let true_drops = owner_drops_on_straight_path(function, when_true);
+    let false_drops = owner_drops_on_straight_path(function, when_false);
+    for (drops, selected, other) in [(&true_drops, *xs, *ys), (&false_drops, *ys, *xs)] {
+        let roots = drops.iter().map(|(_, root)| *root).collect::<Vec<_>>();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains(&selected) && roots.contains(&other));
+    }
+    assert!(
+        true_drops
+            .iter()
+            .any(|(slot, root)| *root == *xs && false_drops.contains(&(*slot, *ys))),
+        "one pending cleanup slot must follow the selected owner on both arms: {true_drops:?}, {false_drops:?}",
+    );
+    let executable = format!(
+        "{text}\nfun main(): Unit {{ run(listOf(1), listOf(2), true); run(listOf(3), listOf(4), false) }}"
+    );
+    let output = crate::native_tests::emit_link_and_run("pending-owned.ko", &executable, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"");
+}
+
+fn owner_drops_on_straight_path<'a>(
+    function: &'a Function,
+    mut edge: &'a Edge,
+) -> Vec<(ValueId, ValueId)> {
+    let mut roots = std::collections::BTreeMap::new();
+    let mut drops = Vec::new();
+    for _ in 0..function.blocks.len() {
+        let block = function.block(edge.target).unwrap();
+        let incoming = block
+            .parameters
+            .iter()
+            .zip(&edge.arguments)
+            .filter_map(|(p, arg)| match (p, arg) {
+                (EntityId::Value(parameter), EntityId::Value(value)) => {
+                    Some((*parameter, roots.get(value).copied().unwrap_or(*value)))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        roots.extend(incoming);
+        for instruction in &block.instructions {
+            if let Operation::Drop { owner } = function.instruction(*instruction).unwrap().operation
+            {
+                drops.push((owner, roots.get(&owner).copied().unwrap_or(owner)));
+            }
+        }
+        match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(next) => edge = next,
+            TerminatorKind::Return { .. } => return drops,
+            other => panic!("unexpected pending-owner path: {other:?}"),
+        }
+    }
+    panic!("pending-owner path cycles");
+}
