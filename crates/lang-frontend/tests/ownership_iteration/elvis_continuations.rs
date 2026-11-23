@@ -315,68 +315,73 @@ fn elvis_owned_call_result_keeps_cleanup_on_its_actual_edges() {
         ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},
         type_checking::UnitExpressionId,
     };
-    let text = "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
-        val selected = (make()) ?: return
+    let plain = "class Node {}\nfun make(): Node? = Node()\nfun read(x: Node) {}\nfun run() {
+        val selected = make() ?: return
         val used = read(selected)
     }";
-    with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert!(owned.clone().validate().is_ok(), "{:?}", owned.deferred());
-        let expression = |syntax: &str| {
-            parsed
-                .ast()
-                .expressions()
+    let grouped = plain.replace("make() ?:", "(make()) ?:");
+    assert_ne!(grouped, plain);
+    // Match the original legacy spelling as well as its grouped neighbor.
+    for text in [plain, grouped.as_str()] {
+        with_iteration_unit_evidence(text, |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(owned.clone().validate().is_ok(), "{:?}", owned.deferred());
+            let expression = |syntax: &str| {
+                parsed
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .find_map(|(id, node)| {
+                        (sources.slice(node.span()) == Ok(syntax))
+                            .then_some(UnitExpressionId::new(unit, id))
+                    })
+                    .unwrap()
+            };
+            let call = expression("make()");
+            let read = expression("read(selected)");
+            assert_eq!(owned.call_may_dispatch(call), Some(true));
+            assert_eq!(owned.call_may_dispatch(read), Some(true));
+            let argument = owned
+                .loans()
                 .iter()
-                .find_map(|(id, node)| {
-                    (sources.slice(node.span()) == Ok(syntax))
-                        .then_some(UnitExpressionId::new(unit, id))
-                })
-                .unwrap()
-        };
-        let call = expression("make()");
-        let read = expression("read(selected)");
-        assert_eq!(owned.call_may_dispatch(call), Some(true));
-        assert_eq!(owned.call_may_dispatch(read), Some(true));
-        let argument = owned
-            .loans()
-            .iter()
-            .filter(|loan| loan.call() == read)
-            .collect::<Vec<_>>();
-        let [loan] = argument.as_slice() else {
-            panic!("one actual borrow of the selected owner: {argument:?}");
-        };
-        let UnitLoanTarget::Place(place) = loan.target() else {
-            panic!("the binding must hold the selected owner");
-        };
-        assert!(place.is_root());
-        let selected = place.root();
-        assert_eq!(selected.source_unit(), unit);
-        assert_eq!(sources.slice(loan.begin_span()), Ok("selected"));
+                .filter(|loan| loan.call() == read)
+                .collect::<Vec<_>>();
+            let [loan] = argument.as_slice() else {
+                panic!("one actual borrow of the selected owner: {argument:?}");
+            };
+            let UnitLoanTarget::Place(place) = loan.target() else {
+                panic!("the binding must hold the selected owner");
+            };
+            assert!(place.is_root());
+            let selected = place.root();
+            assert_eq!(selected.source_unit(), unit);
+            assert_eq!(sources.slice(loan.begin_span()), Ok("selected"));
 
-        let drops = owned
-            .drops()
-            .iter()
-            .filter(|fact| {
-                matches!(fact.target(), UnitDropTarget::Temporary(_))
-                    || fact.target() == UnitDropTarget::Named(selected)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(drops.len(), 2, "one cleanup per successor: {drops:?}");
-        assert!(
-            drops
+            let drops = owned
+                .drops()
                 .iter()
-                .any(|fact| fact.target() == UnitDropTarget::Temporary(call)
-                    && fact.point() == UnitDropPoint::ControlTransfer(expression("return"))
-                    && sources.slice(fact.value_origin()) == Ok("make()"))
-        );
-        assert!(
-            drops
-                .iter()
-                .any(|fact| fact.target() == UnitDropTarget::Named(selected)
-                    && fact.point() == UnitDropPoint::CallReturn(read)
-                    && sources.slice(fact.value_origin()) == Ok("selected"))
-        );
-    });
+                .filter(|fact| {
+                    matches!(fact.target(), UnitDropTarget::Temporary(_))
+                        || fact.target() == UnitDropTarget::Named(selected)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(drops.len(), 2, "one cleanup per successor: {drops:?}");
+            assert!(
+                drops
+                    .iter()
+                    .any(|fact| fact.target() == UnitDropTarget::Temporary(call)
+                        && fact.point() == UnitDropPoint::ControlTransfer(expression("return"))
+                        && sources.slice(fact.value_origin()) == Ok("make()"))
+            );
+            assert!(
+                drops
+                    .iter()
+                    .any(|fact| fact.target() == UnitDropTarget::Named(selected)
+                        && fact.point() == UnitDropPoint::CallReturn(read)
+                        && sources.slice(fact.value_origin()) == Ok("selected"))
+            );
+        });
+    }
 }
 
 #[test]
