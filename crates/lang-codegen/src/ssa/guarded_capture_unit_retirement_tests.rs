@@ -785,3 +785,76 @@ fn unit_owned_captures_keep_both_versions_of_a_replaced_source() {
         .collect::<Vec<_>>();
     assert_eq!(captured_lists, ["listOf(1)", "listOf(2)"]);
 }
+
+#[test]
+fn unit_shared_capture_uses_the_owner_from_each_replacement_arm() {
+    use lang_frontend::ownership_checking::UnitClosureCaptureSource;
+
+    let text = "fun read(xs: List<Int>) {}\nfun run(flag: Boolean) {
+            var xs = listOf(1)
+            if (flag) { xs = listOf(2) } else { xs = listOf(3) }
+            val f: () -> Unit = { read(xs) }
+            val used = f()
+        }";
+    let unit = UnitSource::analyze("branch-capture.ko", text).unwrap();
+    unit.assert_frontend_clean();
+    let [capture] = unit.ownership().captures() else {
+        panic!("the two owner paths join at a single shared capture");
+    };
+    let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+        panic!("capture must borrow the actual replaced local");
+    };
+    assert_eq!(capture.mode(), ClosureCaptureMode::Shared);
+    assert_eq!(unit.sources().slice(capture.reference_span()), Ok("xs"));
+    let drops = unit
+        .ownership()
+        .drops()
+        .iter()
+        .filter(|fact| {
+            fact.target() == UnitDropTarget::Named(source)
+                && matches!(fact.point(), UnitDropPoint::CallReturn(_))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !drops.is_empty(),
+        "selected owner must remain alive until f() finishes"
+    );
+    for fact in drops {
+        let UnitDropPoint::CallReturn(call) = fact.point() else {
+            unreachable!();
+        };
+        let call = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .unwrap();
+        assert_eq!(unit.sources().slice(call.span()), Ok("f()"));
+    }
+
+    let (program, _) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("lower the original branch replacement source");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    // Preserve the two original branch shapes, changing only their lengths
+    // and observing which backing owner the closure actually reads.
+    let visible = text
+        .replace("listOf(2)", "listOf(2, 2)")
+        .replace("listOf(3)", "listOf(3, 3, 3)")
+        .replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"left\") } else { if (xs.size == 3) { println(\"right\") } else { println(\"initial\") } } }",
+        );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run(true); run(false) }}");
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("branch-capture.ko", &executable);
+    // In each run the initial allocation is released by the replacement;
+    // the selected allocation survives the closure call and is released once.
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+        &llvm,
+        &[0, 1, 2, 3],
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
+}
