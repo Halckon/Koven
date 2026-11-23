@@ -1,5 +1,6 @@
 //! compilation-unit lambda 的 function pointer/concrete closure、thunk 与调用 lowering。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+mod capture_layout;
 mod nested;
 
 use std::collections::BTreeMap;
@@ -112,7 +113,7 @@ pub(super) fn refine_callables(
                         .map(|capture| crate::ssa::refine::RefineCapture {
                             symbol: capture.symbol,
                             ty: capture.ty,
-                            checked_pointer: capture.callable_view.is_some(),
+                            checked_callable_layout: capture.callable_view.is_some(),
                             mode: capture.mode,
                             effect: capture.effect,
                         })
@@ -271,7 +272,7 @@ pub(in crate::ssa) mod layout {
     use super::*;
     use lang_frontend::{
         ownership_checking::UnitCallableOrigin,
-        parser::{Item, NameMarker, Statement, VariableKind},
+        parser::{Statement, VariableKind},
     };
 
     #[derive(Default)]
@@ -707,87 +708,80 @@ pub(in crate::ssa) mod layout {
                         ));
                     }
                     let capture_span = capture.reference_span();
-                    let (ty, callable_view) = if matches!(
-                        typed.types().get(concrete),
-                        Some(UnitTypeKind::Function { .. })
-                    ) && capture.mode() == ClosureCaptureMode::Owned
+                    let checked = if capture.mode() == ClosureCaptureMode::Owned
                         && capture.effect() == ClosureCaptureEffect::Move
-                        && owned_pointer_capture_layout(
-                            parsed,
+                        && capture_layout::unit_callable(typed, concrete)
+                    {
+                        let locals = local_initializers
+                            .entry(instance.source_unit())
+                            .or_insert_with(|| capture_layout::local_initializers(parsed));
+                        capture_layout::owned_literal(
+                            (&closures, instance.source_token()),
                             (names, typed, owned),
-                            local_initializers
-                                .entry(instance.source_unit())
-                                .or_insert_with(|| {
-                                    parsed
-                                        .ast()
-                                        .items()
-                                        .iter()
-                                        .filter_map(|(_, item)| match item.payload() {
-                                            Item::Variable {
-                                                kind: kind @ (VariableKind::Val | VariableKind::Var),
-                                                name: NameMarker::Present(name),
-                                                initializer,
-                                                ..
-                                            } => Some((
-                                                name.start(),
-                                                (*name, item.span(), *kind, *initializer),
-                                            )),
-                                            _ => None,
-                                        })
-                                        .collect()
-                                }),
+                            locals,
                             symbol,
                             concrete,
                             instance.span(),
                             capture_span,
-                            |binding| {
-                                let index = mutable_layout.get_or_insert_with(|| {
-                                    MutablePointerLayoutFacts::index(names, typed, parsed_by_source)
-                                });
-                                let uses = index.references.get(&symbol)?;
-                                // The actual capture and its one later reset are
-                                // the only allowed direct uses of this slot.
-                                let [first, second] = uses.as_slice() else {
-                                    return None;
-                                };
-                                let reset = match (*first, *second) {
-                                    (capture, reset) if capture == capture_span => reset,
-                                    (reset, capture) if capture == capture_span => reset,
-                                    _ => return None,
-                                };
-                                if reset.start() <= capture_span.start() {
-                                    return None;
-                                }
-                                let for_span = index.containing_for(
-                                    symbol.source_unit(), parsed, capture_span
-                                )?;
-                                if binding.end() > for_span.start()
-                                    || !span_contains(instance.span(), for_span)
-                                    || !span_contains(for_span, reset)
-                                {
-                                    return None;
-                                }
-                                *index.writes.get(&(symbol.source_unit(), span_key(reset)))?
-                            },
                         )
-                        .is_some()
-                    {
-                        let signature = crate::ssa::model::CallableSignature {
-                            parameters: Vec::new(),
-                            returns: Vec::new(),
-                            never_returns: false,
-                        };
-                        let invalid =
-                            |_| lowering_error(LoweringErrorKind::InvalidModel, capture_span);
-                        (
-                            module
-                                .add_function_pointer_signature(signature.clone())
-                                .map_err(invalid)?,
-                            Some(module.add_callable_view_type(signature).map_err(invalid)?),
-                        )
+                        .or_else(|| {
+                            owned_pointer_capture_layout(
+                                parsed,
+                                (names, typed, owned),
+                                locals,
+                                symbol,
+                                concrete,
+                                instance.span(),
+                                capture_span,
+                                |binding| {
+                                    let index = mutable_layout.get_or_insert_with(|| {
+                                        MutablePointerLayoutFacts::index(
+                                            names,
+                                            typed,
+                                            parsed_by_source,
+                                        )
+                                    });
+                                    let uses = index.references.get(&symbol)?;
+                                    // The actual capture and its one later reset are
+                                    // the only allowed direct uses of this slot.
+                                    let [first, second] = uses.as_slice() else {
+                                        return None;
+                                    };
+                                    let reset = match (*first, *second) {
+                                        (capture, reset) if capture == capture_span => reset,
+                                        (reset, capture) if capture == capture_span => reset,
+                                        _ => return None,
+                                    };
+                                    if reset.start() <= capture_span.start() {
+                                        return None;
+                                    }
+                                    let for_span = index.containing_for(
+                                        symbol.source_unit(),
+                                        parsed,
+                                        capture_span,
+                                    )?;
+                                    if binding.end() > for_span.start()
+                                        || !span_contains(instance.span(), for_span)
+                                        || !span_contains(for_span, reset)
+                                    {
+                                        return None;
+                                    }
+                                    *index.writes.get(&(symbol.source_unit(), span_key(reset)))?
+                                },
+                            )
+                            .map(|()| capture_layout::CapturedLayout::Pointer)
+                        })
                     } else {
-                        (types.intern(module, typed, concrete, capture_span)?, None)
+                        None
                     };
+                    let (ty, callable_view) = capture_layout::lower(
+                        module,
+                        types,
+                        typed,
+                        concrete,
+                        capture_span,
+                        checked,
+                    )?;
                     let (mode, storage) = match capture.mode() {
                         ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
                         ClosureCaptureMode::Shared => (

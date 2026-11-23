@@ -148,3 +148,131 @@ fn unit_nested_capture_borrows_the_immediate_thunk_environment_slot() {
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"captured\n");
 }
+
+const RECURSIVE_OWNED_CAPTURE: &str = r#"fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>) {
+    val base: move () -> Unit = move { read(xs) }
+    val outer: move () -> Unit = move { base() }
+    val used = outer()
+}"#;
+
+#[test]
+fn unit_recursively_drops_the_actual_owned_closure_capture() {
+    let unit =
+        UnitSource::analyze("recursive-capture-cleanup.ko", RECURSIVE_OWNED_CAPTURE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .expect("ordinary Unit recursive cleanup of a captured closure");
+    crate::ssa::verify::verify_program(&program).unwrap();
+
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let [EntityId::Value(xs)] = run.blocks[0].parameters.as_slice() else {
+        panic!("the original List owner");
+    };
+    let formations = run
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+        .collect::<Vec<_>>();
+    let [inner, outer] = formations.as_slice() else {
+        panic!("two actual concrete environments");
+    };
+    let Operation::ClosureConstruct {
+        closure: inner_type,
+        captures,
+        ..
+    } = &inner.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(captures, &[ClosureCaptureOperand::Owned(*xs)]);
+    let [EntityId::Value(inner_owner)] = inner.results.as_slice() else {
+        panic!("inner owner")
+    };
+    let Operation::ClosureConstruct {
+        thunk, captures, ..
+    } = &outer.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(captures, &[ClosureCaptureOperand::Owned(*inner_owner)]);
+    let [EntityId::Value(outer_owner)] = outer.results.as_slice() else {
+        panic!("outer owner")
+    };
+    assert_eq!(
+        run.instructions
+            .iter()
+            .filter(
+                |inst| matches!(inst.operation, Operation::Drop { owner } if owner == *outer_owner)
+            )
+            .count(),
+        1
+    );
+    assert!(!run.instructions.iter().any(|inst|
+        matches!(inst.operation, Operation::Drop { owner } if owner == *inner_owner || owner == *xs)));
+
+    let thunk = module.function(*thunk).unwrap();
+    let [EntityId::Loan(environment)] = thunk.blocks[0].parameters.as_slice() else {
+        panic!("outer environment")
+    };
+    let field = thunk.instructions.iter().find(|inst|
+        matches!(inst.operation, Operation::SharedFieldLoan { base, field: 0 } if base == *environment)).unwrap();
+    let [EntityId::Loan(field)] = field.results.as_slice() else {
+        panic!("actual child slot")
+    };
+    assert!(matches!(
+        thunk.entity(EntityId::Loan(*field)).unwrap().ty,
+        crate::ssa::model::EntityType::Loan { target, .. } if target == *inner_type
+    ));
+    let opened = thunk.instructions.iter().find(|inst|
+        matches!(inst.operation, Operation::CallableViewOf { source } if source == *field)).unwrap();
+    let [EntityId::Loan(view)] = opened.results.as_slice() else {
+        panic!("borrowed view")
+    };
+    let invoke = thunk
+        .instructions
+        .iter()
+        .find(|inst| {
+            matches!(&inst.operation, Operation::CallableInvokeView { view: used, arguments }
+            if used == view && arguments.is_empty())
+        })
+        .unwrap();
+    let end = thunk
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.operation, Operation::BorrowEnd { loan } if loan == *view))
+        .unwrap();
+    assert_eq!(invoke.block, end.block);
+    assert!(opened.id.index() < invoke.id.index() && invoke.id.index() < end.id.index());
+
+    let visible = RECURSIVE_OWNED_CAPTURE.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"child\") } }",
+    );
+    let executable = format!("{visible}\nfun entry(): Unit {{ run(listOf(1, 2)) }}");
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "recursive-capture-cleanup.ko",
+        &executable,
+    );
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"child\n");
+}
+
+#[test]
+fn concrete_capture_needs_an_immutable_proven_initializer() {
+    let text = RECURSIVE_OWNED_CAPTURE.replace("val base:", "var base:");
+    let unit = UnitSource::analyze("recursive-capture-boundary.ko", &text).unwrap();
+    unit.assert_frontend_clean();
+    let error = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .err()
+        .expect("this route must not infer an environment from a mutable callable");
+    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    assert_eq!(
+        error.span.and_then(|span| unit.sources().slice(span).ok()),
+        Some("base")
+    );
+}

@@ -237,45 +237,6 @@ fn owned_nested_capture_facts_keep_the_moved_slot_identity() {
 }
 
 #[test]
-fn recursively_released_closure_keeps_its_capture_slot() {
-    use lang_frontend::ownership_checking::DropTarget;
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
-            val base: move () -> Unit = move { read(xs) }
-            val outer: move () -> Unit = move { base() }
-            val used = outer()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let captured = owned
-        .drops()
-        .iter()
-        .filter(|fact| matches!(fact.target(), DropTarget::Captured { .. }))
-        .collect::<Vec<_>>();
-    assert_eq!(captured.len(), 2, "outer owns base, base owns xs");
-    for fact in captured {
-        let DropTarget::Captured {
-            closure, source, ..
-        } = fact.target()
-        else {
-            unreachable!();
-        };
-        let slot = fact
-            .capture_slot()
-            .expect("recursive release keeps the slot identity");
-        let layout = owned.cleanup_conditions().capture_slot_value(slot).unwrap();
-        assert_eq!(layout.source(), source);
-        assert!(matches!(
-            owned.cleanup_conditions().owner_value(layout.environment()),
-            Some(lang_frontend::ownership_checking::CleanupOwnerValue::Closure {
-                expression,
-                ..
-            }) if *expression == closure
-        ));
-    }
-}
-
-#[test]
 fn capture_inputs_keep_creation_conditions_separate_from_transport_conditions() {
     use lang_frontend::ownership_checking::{
         CleanupCaptureValue, CleanupCondition, CleanupConditionId, CleanupConditions,

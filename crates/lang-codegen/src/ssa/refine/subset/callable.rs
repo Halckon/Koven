@@ -614,7 +614,7 @@ impl Checker<'_, '_> {
         if !self.known.contains(&symbol) {
             return false;
         }
-        if capture.checked_pointer {
+        if capture.checked_callable_layout {
             return capture.mode == ClosureCaptureMode::Owned
                 && capture.effect == ClosureCaptureEffect::Move
                 && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
