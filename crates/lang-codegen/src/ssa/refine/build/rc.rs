@@ -245,19 +245,8 @@ impl Builder<'_, '_> {
             let Some((view, protecting, continued)) = self.lower_range_call(actual, span)? else {
                 return Ok(None);
             };
-            self.short_ranges.insert(id, (view, protecting, continued));
-            let place = self.value(ROp::RootPlace { owner: view }, EntityType::Place(ty), span)?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: ty,
-                },
-                span,
-            )?;
+            let loan =
+                self.attach_short_range_metadata(id, (view, protecting, continued), ty, span)?;
             return Ok(Some(loan));
         }
         let symbol = self.named_container_symbol(source, span)?;
