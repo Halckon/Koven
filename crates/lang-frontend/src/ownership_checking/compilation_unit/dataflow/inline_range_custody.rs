@@ -111,8 +111,7 @@ impl Checker<'_> {
                 .iter()
                 .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
                 || !(is_literal(count.value)
-                    || matches!(destination, Destination::Call(_))
-                        && self.inline_range_count_is_immutable_local(count.value))
+                    || self.inline_range_count_is_immutable_local(count.value))
                 || carrier_call.arguments().len() != 2
             {
                 return None;
