@@ -44,18 +44,64 @@ impl Checker<'_> {
         {
             return None;
         }
-        let range = call(carrier)?.range_construction()?;
-        if ![range.begin(), range.end()].into_iter().all(|id| {
+        let carrier_call = call(carrier)?;
+        let is_literal = |expression| {
             matches!(
-                ast.expressions()
-                    .get(id.expression())
-                    .map(|node| node.payload()),
+                ast.expressions().get(expression).map(|node| node.payload()),
                 Ok(Expression::Literal(LiteralKind::Integer(_)))
             )
-        }) {
-            return None;
-        }
-        let producer = range.source().expression();
+        };
+        let producer = if let Some(range) = carrier_call.range_construction() {
+            if !is_literal(range.begin().expression()) || !is_literal(range.end().expression()) {
+                return None;
+            }
+            range.source().expression()
+        } else {
+            let CallableResultSource::Carrier(result) = carrier_call.result_source() else {
+                return None;
+            };
+            if result.origin() != BorrowReturnOrigin::Parameter(0)
+                || carrier_call.aborts()
+                || carrier_call.receiver().is_some()
+                || !matches!(carrier_call.target(), UnitCallTarget::Declaration(_))
+                || !self.range_call_is_proven(carrier_call)
+            {
+                return None;
+            }
+            let Expression::Call { arguments, .. } = ast.expressions().get(carrier).ok()?.payload()
+            else {
+                return None;
+            };
+            let [source, count] = arguments.as_slice() else {
+                return None;
+            };
+            if arguments
+                .iter()
+                .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
+                || !is_literal(count.value)
+                || carrier_call.arguments().len() != 2
+            {
+                return None;
+            }
+            for (index, arg) in arguments.iter().enumerate() {
+                let mapping = carrier_call
+                    .arguments()
+                    .iter()
+                    .find(|mapping| mapping.parameter_index() == index)?;
+                if mapping.argument_index() != index
+                    || mapping.mode() != ParameterMode::Borrow
+                    || mapping.crosses_thread()
+                    || self.typed.expression_type(self.unit_expression(arg.value))
+                        != Some(mapping.parameter_type())
+                    || (index == 1
+                        && self.typed.types().get(mapping.parameter_type())
+                            != Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                {
+                    return None;
+                }
+            }
+            source.value
+        };
         let inner = call(producer)?;
         if inner.aborts()
             || inner.receiver().is_some()

@@ -575,15 +575,26 @@ fn assert_borrow_source_survives_range(named_range: bool, inline: bool) {
 
 #[test]
 fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
-    assert_standard_take_from_named_borrow(true);
+    assert_standard_take(StandardRangeMode::Bound);
 }
 
 #[test]
 fn immediate_standard_take_ends_source_only_after_the_view_consumer_returns() {
-    assert_standard_take_from_named_borrow(false);
+    assert_standard_take(StandardRangeMode::NamedImmediate);
 }
 
-fn assert_standard_take_from_named_borrow(bind_part: bool) {
+#[test]
+fn inline_standard_take_transports_the_source_loan_until_the_view_consumer_returns() {
+    assert_standard_take(StandardRangeMode::InlineImmediate);
+}
+
+enum StandardRangeMode {
+    Bound,
+    NamedImmediate,
+    InlineImmediate,
+}
+
+fn assert_standard_take(mode: StandardRangeMode) {
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -597,13 +608,16 @@ fn assert_standard_take_from_named_borrow(bind_part: bool) {
         fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"range\") } else { println(\"wrong item\") } } }
         fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
         fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part); consume(xs) }";
-    let source = if bind_part {
-        source.to_owned()
-    } else {
-        source.replace(
+    let source = match mode {
+        StandardRangeMode::Bound => source.to_owned(),
+        StandardRangeMode::NamedImmediate => source.replace(
             "borrow val part = take(backing, 1); observe(part)",
             "observe(take(backing, 1))",
-        )
+        ),
+        StandardRangeMode::InlineImmediate => source.replace(
+            "borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part)",
+            "observe(take(id(xs), 1))",
+        ),
     };
     for reverse in [false, true] {
         let (program, entry) = unit_with_provider_order(&source, "", reverse);
@@ -668,7 +682,7 @@ fn assert_standard_take_from_named_borrow(bind_part: bool) {
             .skip(1)
             .map(|id| &body.instruction(*id).unwrap().operation)
             .collect::<Vec<_>>();
-        if !bind_part {
+        if !matches!(mode, StandardRangeMode::Bound) {
             let [
                 Operation::BorrowEnd {
                     loan: retired_count,

@@ -912,6 +912,9 @@ impl Checker<'_, '_> {
                 self.migrated |= ok;
                 return ok;
             }
+            if let Some(admitted) = self.inline_range_operand(call, value, mode, parameter) {
+                return admitted;
+            }
             if mode == ParameterMode::Borrow
                 && (self.nested_borrow_argument(call, value, parameter)
                     || self.short_range_argument(value, parameter)

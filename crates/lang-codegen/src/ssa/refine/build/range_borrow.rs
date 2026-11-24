@@ -609,7 +609,7 @@ impl Builder<'_, '_> {
                     continue;
                 }
                 let borrowed = if param_slot == source_index
-                    && descriptor.range_construction().is_some()
+                    && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))
                     && let Some(source) = self.inputs.inline_range_source(call, arg_id)
                 {
                     self.lower_result_call(value_expr, source, call_arg_span, None, None, None)?

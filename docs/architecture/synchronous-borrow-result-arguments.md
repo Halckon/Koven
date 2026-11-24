@@ -149,8 +149,10 @@ artifact均无features；这不是release运行证明。显式启用feature或al
 
 原始红测 `observe(rangeView(id(xs), 0, 1))` 在普通借用结果处报 L0164。
 隔离候选只处理已获授权的 Range 原语、整数字面量边界、具名普通借用结果来自已形成的
-具名 List owner，以及一个无线程转移的直接同步 Unit 消费者。不放开普通应用的原语权限、
-绑定或返回 Range、循环或任意退出边，也未支持标准库 `take(id(xs), 1)`。
+具名 List owner，以及一个无线程转移的直接同步 Unit 消费者。普通应用可用已证明的具名
+Range 生产者，例如 `observe(take(id(xs), 1))`：来源是第一个 Borrow 实参，第二个是
+Int 字面量，两个实参都无命名或模式改写；真实标准库函数体继续由原有证明与信任边界验证。
+不放开普通应用的原语权限、`borrow val part = take(id(xs), 1)`、返回 Range、循环或任意退出边。
 
 源限定 `RangeUseFact` 在正常结果到达实际消费者时发布两条不同的来源：普通 `id` 真实
 来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。既有 `BorrowCallUseFact` 不因此出现；
@@ -158,5 +160,8 @@ artifact均无features；这不是release运行证明。显式启用feature或al
 owner 到消费者返回，即使调用后无再次使用。Refine 由同一证明发出实际返回 loan 和 Range
 操作，结束顺序为 metadata、Range、返回 loan、根 loan，再移交同一列表。未更改 ABI。
 
-Mac 两种 Unit 布局已按原式验证前端、SSA、LLVM 和 native，实际切片值正确、列表只释放
-一次。该证据仅属于隔离候选，不是整合分支或远端 CI 已验收。
+Mac 两种 Unit 布局验证了原语完整路径；实际 `koven.algorithms.take` 使用独立 app/std 源，
+验证两种 Rooted 输入顺序。`take` 返回先结束 count 借用，实际切片使用结束后才释放列表；
+SSA、LLVM 与 native 验证均确认切片值正确、列表只释放一次。Refine 按 Carrier 表达式建
+一次索引，同一表达式证据重复时不采信，并复核真正消费者的实参。该证据仅属于隔离候选，
+不是整合分支或远端 CI 已验收。

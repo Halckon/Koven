@@ -193,21 +193,46 @@ impl RefineInputs<'_> {
         argument: UnitExpressionId,
     ) -> Option<lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>> {
         use lang_frontend::ownership_checking::RangeUseSite;
-        let mut uses = self
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .filter(|fact| fact.expression() == carrier && fact.upstream_source_loan().is_some());
-        let fact = uses.next()?;
+        if !matches!(
+            self.typed.call(carrier)?.result_source(),
+            lang_frontend::type_checking::CallableResultSource::Carrier(_)
+        ) {
+            return None;
+        }
+        let facts = self.owned.borrow_results().range_uses();
+        let fact = if let Some(index) = self.drop_index {
+            index.inline_range(facts, carrier)?
+        } else {
+            let mut uses = facts.iter().filter(|fact| {
+                fact.expression() == carrier && fact.upstream_source_loan().is_some()
+            });
+            let first = uses.next()?;
+            if uses.next().is_some() {
+                return None;
+            }
+            first
+        };
         let origin = fact.source_loan();
         let upstream = fact.upstream_source_loan()?;
         let RangeUseSite::Call(consumer) = fact.site() else {
             return None;
         };
-        (uses.next().is_none()
-            && consumer.source_unit() == carrier.source_unit()
-            && consumer != carrier
+        if consumer.source_unit() != carrier.source_unit()
+            || consumer == carrier
+            || carrier.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let node = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(consumer.expression())
+            .ok()?;
+        let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() else {
+            return None;
+        };
+        (matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
             && origin.call() == carrier
             && origin.argument() == argument
             && upstream.call() == argument

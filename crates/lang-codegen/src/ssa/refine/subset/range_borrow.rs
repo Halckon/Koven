@@ -709,6 +709,26 @@ impl Checker<'_, '_> {
         ok
     }
 
+    pub(super) fn inline_range_operand(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        mode: ParameterMode,
+        parameter: UnitTypeId,
+    ) -> Option<bool> {
+        if mode != ParameterMode::Borrow {
+            return None;
+        }
+        let source = self
+            .inputs
+            .inline_range_source(self.id(call), self.id(argument))?;
+        Some(
+            self.expression_type(argument)
+                .is_some_and(|ty| self.c(ty) == parameter)
+                && self.result_call(argument, source),
+        )
+    }
+
     pub(super) fn short_range_argument(
         &mut self,
         argument: ExpressionId,

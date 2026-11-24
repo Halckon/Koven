@@ -2,7 +2,7 @@
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact,
+        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact,
         UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
@@ -18,6 +18,7 @@ pub(super) type BindingFact = BorrowBindingFact<UnitExpressionId, UnitSymbolId, 
 pub(super) type SynchronousBorrowUse =
     BorrowCallUseFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget, UnitDropPoint>;
 type BorrowUseKey = (UnitExpressionId, UnitExpressionId);
+pub(super) type RangeContinuation = RangeUseFact<UnitExpressionId, UnitLoanTarget>;
 
 #[derive(Default)]
 struct BindingInitializers {
@@ -36,12 +37,36 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
+    inline_ranges: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
 impl RefineDropIndex {
+    pub(super) fn inline_range<'a>(
+        &self,
+        facts: &'a [RangeContinuation],
+        expression: UnitExpressionId,
+    ) -> Option<&'a RangeContinuation> {
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.inline_ranges.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (row, fact) in facts.iter().enumerate() {
+                if fact.upstream_source_loan().is_some() {
+                    index
+                        .entry(fact.expression())
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(row));
+                }
+            }
+            index
+        });
+        facts.get((*index.get(&expression)?)?)
+    }
+
     /// Share the synchronous Borrow proof between subset and emission while
     /// retaining the frontend's existing first-row match and original evidence.
     pub(super) fn synchronous_borrow_use<'a>(
