@@ -7,6 +7,11 @@ use std::{cell::Cell, collections::HashSet, fmt::Write};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ssa::refine) struct Counts {
+    pub(in crate::ssa::refine) emission_drop_index_rows: usize,
+    pub(in crate::ssa::refine) emission_drop_rows: usize,
+    pub(in crate::ssa::refine) emission_drop_queries: usize,
+    pub(in crate::ssa::refine) emission_drop_full_scan_rows: usize,
+    pub(in crate::ssa::refine) emission_conditional_index_rows: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -30,8 +35,13 @@ pub(in crate::ssa::refine) struct Counts {
 }
 
 impl Counts {
-    fn without_subset_drops(self) -> Self {
+    fn without_drop_prefilters(self) -> Self {
         Self {
+            emission_drop_index_rows: 0,
+            emission_drop_rows: 0,
+            emission_drop_queries: 0,
+            emission_drop_full_scan_rows: 0,
+            emission_conditional_index_rows: 0,
             subset_drop_index_rows: 0,
             subset_drop_rows: 0,
             subset_conditional_drop_index_rows: 0,
@@ -139,7 +149,7 @@ fn count(n: usize) -> Counts {
         });
         eprintln!("OFF N={n}: {off_counts:?}");
         assert_eq!(
-            off_counts.without_subset_drops(),
+            off_counts.without_drop_prefilters(),
             Counts {
                 region_rows: 0,
                 drop_rows: 0,
@@ -148,7 +158,7 @@ fn count(n: usize) -> Counts {
                 precheck_ends: 0,
                 declaration_rows: 0,
                 receiver_probes: 4 * n,
-                ..counts.without_subset_drops()
+                ..counts.without_drop_prefilters()
             }
         );
         assert!(off_receipts.is_empty());
@@ -193,7 +203,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
     let n = 8;
     // The two-call neighbor shares receiver lookups but cannot publish a single-call receipt.
     assert_eq!(
-        count(0).without_subset_drops(),
+        count(0).without_drop_prefilters(),
         Counts {
             receiver_rows: 2,
             receiver_probes: 6,
@@ -205,7 +215,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
     eprintln!("N={n}: {small:?}; 2N: {large:?}");
     for (callers, counts) in [(n, small), (2 * n, large)] {
         assert_eq!(
-            counts.without_subset_drops(),
+            counts.without_drop_prefilters(),
             Counts {
                 region_rows: 2 * callers,
                 drop_rows: callers,
@@ -223,6 +233,11 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 conditional_receiver_rows: 0,
                 conditional_receiver_probes: 0,
                 conditional_receiver_hits: 0,
+                emission_drop_index_rows: 0,
+                emission_drop_rows: 0,
+                emission_drop_queries: 0,
+                emission_drop_full_scan_rows: 0,
+                emission_conditional_index_rows: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_index_rows: 0,
@@ -606,4 +621,28 @@ fn borrowed_field_checks_index_shared_operands_once_at_8_and_16_calls() {
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
+}
+
+#[test]
+fn drop_emission_preselects_exact_points_instead_of_rescanning_unit() {
+    let small = count(8);
+    let large = count(16);
+    for (n, c) in [(8, small), (16, large)] {
+        assert_eq!(c.emission_drop_index_rows, n, "{c:?}");
+        assert!(c.emission_drop_rows >= n, "{c:?}");
+        assert!(c.emission_drop_queries >= n, "{c:?}");
+        assert_eq!(c.emission_drop_full_scan_rows, n * c.emission_drop_queries);
+        assert!(
+            c.emission_drop_index_rows + c.emission_drop_rows < c.emission_drop_full_scan_rows,
+            "{c:?}"
+        );
+        eprintln!(
+            "N={n}: emission setup={}, candidates={}, probes={}, former full-scan visits={}",
+            c.emission_drop_index_rows,
+            c.emission_drop_rows,
+            c.emission_drop_queries,
+            c.emission_drop_full_scan_rows
+        );
+    }
+    assert_eq!(large.emission_drop_rows, 2 * small.emission_drop_rows);
 }

@@ -1,20 +1,61 @@
-//! Subset drop preselection by checked physical source and callable scope.
+//! Shared Refine drop indices: subset scope and exact emission point.
 use lang_frontend::{
     name_resolution::{SourceUnitId, ValidatedCompilationUnitNames},
     ownership_checking::{UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint},
     source::{SourceId, Span},
 };
-use std::cell::OnceCell;
+use std::{cell::OnceCell, collections::HashMap};
 
 type ScopeRows = Vec<(usize, usize)>;
 
 #[derive(Default)]
-pub(in crate::ssa) struct SubsetDropIndex {
+pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
+    emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
-impl SubsetDropIndex {
+impl RefineDropIndex {
+    /// Keep original ordinals in publication order. Consumption remains per builder.
+    pub(super) fn emission_rows(&self, point: UnitDropPoint, facts: &[UnitDropFact]) -> &[usize] {
+        let index = self.emission.get_or_init(|| {
+            let mut index = HashMap::<_, Vec<_>>::new();
+            for (ordinal, fact) in facts.iter().enumerate() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.emission_drop_index_rows += 1);
+                index.entry(fact.point()).or_default().push(ordinal);
+            }
+            index
+        });
+        index.get(&point).map_or(&[], Vec::as_slice)
+    }
+
+    /// Match the old `.find`: if a point has several rows, the first wins
+    /// even when the current receiver does not match that row.
+    pub(super) fn first_conditional_emission<'a>(
+        &self,
+        point: UnitDropPoint,
+        facts: &'a [UnitConditionalReceiverDropFact],
+    ) -> Option<&'a UnitConditionalReceiverDropFact> {
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.conditional_emission.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (ordinal, fact) in facts.iter().enumerate() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| {
+                    c.emission_conditional_index_rows += 1
+                });
+                index.entry(fact.point()).or_insert(ordinal);
+            }
+            index
+        });
+        let fact = facts.get(*index.get(&point)?)?;
+        (fact.point() == point).then_some(fact)
+    }
+
     pub(super) fn candidates(
         &self,
         names: &ValidatedCompilationUnitNames,

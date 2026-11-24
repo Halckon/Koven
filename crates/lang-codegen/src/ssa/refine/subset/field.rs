@@ -384,7 +384,7 @@ impl Checker<'_, '_> {
                 || (point_ok && target_ok)
         };
         let drops = self.inputs.owned.drops();
-        let selected = self.inputs.subset_drop_index.and_then(|index| {
+        let selected = self.inputs.drop_index.and_then(|index| {
             index.candidates(
                 self.inputs.names,
                 self.inputs.source_unit,

@@ -557,21 +557,36 @@ impl Builder<'_, '_> {
 
     /// The not-yet-consumed facts at `point`.
     pub(super) fn collect_drops(&self, point: UnitDropPoint) -> Vec<(usize, UnitDropTarget, Span)> {
-        let mut facts: Vec<_> = self
-            .inputs
-            .owned
-            .drops()
-            .iter()
-            .enumerate()
-            .filter(|(index, fact)| fact.point() == point && !self.consumed_drops.contains(index))
-            .map(|(index, fact)| (index, fact.target(), fact.value_origin()))
-            .collect();
-        if let Some(cond) = self
-            .inputs
-            .owned
-            .conditional_receiver_drops()
-            .iter()
-            .find(|fact| fact.point() == point)
+        let drops = self.inputs.owned.drops();
+        let conditional = self.inputs.owned.conditional_receiver_drops();
+        let mut facts = Vec::new();
+        let mut add = |index: usize| {
+            #[cfg(test)]
+            super::receiver_receipt::work_count::visit(|c| c.emission_drop_rows += 1);
+            if let Some(fact) = drops.get(index)
+                && fact.point() == point
+                && !self.consumed_drops.contains(&index)
+            {
+                facts.push((index, fact.target(), fact.value_origin()));
+            }
+        };
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| {
+            c.emission_drop_queries += 1;
+            c.emission_drop_full_scan_rows += drops.len();
+        });
+        let selected = if let Some(index) = self.inputs.drop_index {
+            index
+                .emission_rows(point, drops)
+                .iter()
+                .copied()
+                .for_each(&mut add);
+            index.first_conditional_emission(point, conditional)
+        } else {
+            (0..drops.len()).for_each(&mut add);
+            conditional.iter().find(|fact| fact.point() == point)
+        };
+        if let Some(cond) = selected
             && self
                 .inputs
                 .receiver
