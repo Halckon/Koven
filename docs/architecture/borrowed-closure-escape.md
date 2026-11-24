@@ -57,6 +57,15 @@ break/exhaustion 边。初值和替换值使用不同类型的 SSA slot；零轮
 先析构新闭包、再释放这个原参数。两种 callable 用不同 SSA slot，不复制借用对象，
 也不放宽替换前的观察、后续重绑定或多路径的准入。
 
+## 条件两臂选择同一个当前绑定
+
+原 `f = if (flag) f else f` 的两个表达式均读取同一可变局部绑定；与异构替换不同，
+无须构造新闭包或引入新准入。普通 Refine 已把唯一形成的 Shared 捕获环境及其原自有 List
+沿 true/false 两条边转发到共同调用点：在该调用返回后，先析构环境，再释放 backing List，
+每条路径各一次。[原源码回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/conditional_reselect.rs)
+核对实际 SSA 参数/边与调用、析构使用的实体，验证 LLVM，并以两路 macOS native 验证实际捕获
+读取和独立分配释放。此证据不覆盖不同闭包身份、臂内副作用或后续重绑定，不替代下节的旧见证。
+
 ## 同一来源不等于同一个闭包实例
 
 [旧原例 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs)
