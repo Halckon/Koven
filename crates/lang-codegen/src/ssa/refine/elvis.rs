@@ -7,7 +7,7 @@ use lang_frontend::{
     parser::{Expression, Item, Statement, VariableKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -106,6 +106,49 @@ pub(super) fn null_local_closure(
             _ => return None,
         }
     }
+}
+
+/// Ordinary value and shared-borrow Int? parameters can provide a Copyable inline value.
+pub(super) fn returning_scalar_parameter(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<UnitTypeId> {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    let node = ast.expressions().get(left).ok()?;
+    if !matches!(node.payload(), Expression::Name)
+        || !matches!(
+            ast.expressions().get(right).ok()?.payload(),
+            Expression::Return { value: None, .. }
+        )
+        || types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        || inputs.typed.expression_falls_through(at(right)) != Some(false)
+        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
+        || inputs.typed.non_null_use(at(left)).is_some()
+    {
+        return None;
+    }
+    let span = node.span();
+    let symbol = inputs.references.get(&(span.start(), span.end()))?;
+    if !inputs
+        .parameters
+        .iter()
+        .zip(&inputs.modes)
+        .any(|(parameter, mode)| {
+            parameter == symbol && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+        })
+    {
+        return None;
+    }
+    let payload = inputs.typed.expression_type(at(expression))?;
+    let wrapper = inputs.typed.expression_type(at(left))?;
+    (types.get(payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        && types.get(wrapper) == Some(&UnitTypeKind::Nullable(payload))
+        && inputs.typed.copyability(wrapper) == Copyability::Copyable)
+        .then_some(payload)
 }
 
 pub(super) fn returning_call_operand(

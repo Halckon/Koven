@@ -547,6 +547,14 @@ impl Builder<'_, '_> {
                 self.deliver(right);
                 return Ok(Lowered::Value(value));
             }
+            if let Some(payload) = crate::ssa::refine::elvis::returning_scalar_parameter(
+                self.inputs,
+                expression,
+                left,
+                right,
+            ) {
+                return self.returning_scalar_elvis(expression, left, right, payload, span);
+            }
             return self.returning_owned_elvis(expression, left, right, span);
         }
         if matches!(

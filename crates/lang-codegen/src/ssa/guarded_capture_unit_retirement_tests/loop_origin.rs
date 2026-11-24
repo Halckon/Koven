@@ -301,3 +301,28 @@ fn bottom_nullable_elvis_delivers_the_selected_loop_callable() {
         b"initial\nselected\n",
     );
 }
+
+#[test]
+fn nullable_parameter_elvis_continues_only_on_its_non_null_edge() {
+    let source = "fun run(flags: List<Boolean>, maybe: Int?) {
+        var f: () -> Unit = {}
+        val none: Nothing? = null
+        for (_ in flags) {
+            val observed = maybe ?: return
+            block { f = ({ val selected = 1 }) }
+        }
+        val used = f()
+    }";
+    exact_original(source, None);
+    let visible = source
+        .replace("var f: () -> Unit = {}", "var f: () -> Unit = { println(\"initial\") }")
+        .replace("val observed = maybe ?: return",
+            "println(\"before\")\nval observed = maybe ?: return\nif (observed != 7) { error(\"wrong payload\") }\nprintln(\"present\")")
+        .replace("val selected = 1", "println(\"selected\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>(), null); run(listOf(true, false), null); run(listOf(true), 7); run(listOf(true, false), 7)",
+        3,
+        b"initial\nbefore\nbefore\npresent\nselected\nbefore\npresent\nbefore\npresent\nselected\n",
+    );
+}

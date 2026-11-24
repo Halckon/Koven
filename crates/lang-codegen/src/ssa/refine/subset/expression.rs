@@ -378,6 +378,12 @@ impl Checker<'_, '_> {
         right: ExpressionId,
     ) -> bool {
         if operator == BinaryOperator::Elvis {
+            if super::super::elvis::returning_scalar_parameter(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
             if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .is_none()
                 || !self.expression(left)
