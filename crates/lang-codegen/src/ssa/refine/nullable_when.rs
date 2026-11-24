@@ -7,11 +7,12 @@ use lang_frontend::{
         BorrowBindingStorage, OwnershipBindingKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
         UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
-    parser::{Expression, LiteralKind, WhenCondition},
+    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ExpressionCategory, IntrinsicTypeConstructor,
-        NullableWhenSubjectCategory, ParameterMode, UnitExpressionId, UnitNullableWhenDomain,
-        UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId, UnitTypeKind,
+        NominalKind, NullableWhenSubjectCategory, ParameterMode, UnitExpressionId,
+        UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -47,6 +48,94 @@ pub(in crate::ssa) fn owned_string_presence_only(
             .nullable_when_uses()
             .iter()
             .any(|use_| use_.control() == descriptor.expression())
+}
+
+/// The initial narrowed target is a write, not an actual payload read. In
+/// this slice the selected non-null arm directly starts by replacing it.
+pub(super) fn owned_class_replacement_target(
+    inputs: &RefineInputs<'_>,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> Option<UnitExpressionId> {
+    let descriptor = plan.descriptor();
+    let root = descriptor.stable_symbol()?;
+    if descriptor.source_category() != NullableWhenSubjectCategory::OwnedRoot
+        || !plan.uses().is_empty()
+        || !matches!(
+            inputs.typed.types().get(inputs.concrete(descriptor.inner_type())?),
+            Some(UnitTypeKind::Nominal { declaration, .. })
+                if inputs.typed.signatures().declaration(*declaration)
+                    .and_then(|entry| entry.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+        )
+    {
+        return None;
+    }
+    let [_, arm] = descriptor.entries() else {
+        return None;
+    };
+    let ast = inputs.parsed.ast();
+    let Statement::ControlBody { elements } =
+        ast.statements().get(arm.body().statement()).ok()?.payload()
+    else {
+        return None;
+    };
+    let Statement::Expression { expression } =
+        ast.statements().get(*elements.first()?).ok()?.payload()
+    else {
+        return None;
+    };
+    let Expression::Assignment {
+        operator: AssignmentOperator::Assign,
+        target,
+        value,
+        ..
+    } = ast.expressions().get(*expression).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(
+        ast.expressions().get(*target).ok()?.payload(),
+        Expression::Name
+    ) || !matches!(
+        ast.expressions().get(*value).ok()?.payload(),
+        Expression::Name
+    ) {
+        return None;
+    }
+    let assignment = inputs
+        .typed
+        .assignment(UnitExpressionId::new(inputs.source_unit, *expression))?;
+    if assignment.target() != UnitExpressionId::new(inputs.source_unit, *target)
+        || assignment.value() != UnitExpressionId::new(inputs.source_unit, *value)
+    {
+        return None;
+    }
+    let target = assignment.target();
+    let mut uses = inputs
+        .typed
+        .nullable_when_uses()
+        .iter()
+        .filter(|use_| use_.control() == descriptor.expression());
+    let use_ = uses.next()?;
+    if uses.next().is_some()
+        || use_.reference() != target
+        || use_.expression() != target
+        || use_.symbol() != root
+        || use_.entry_index() != 1
+        || use_.body() != arm.body()
+        || use_.subject() != descriptor.subject()
+        || Some(use_.source_generation()) != descriptor.source_generation()
+        || assignment.operator() != AssignmentOperator::Assign
+        || assignment.target_type() != descriptor.nullable_type()
+        || !assignment.falls_through()
+        || !inputs.owned.drops().iter().any(|fact| {
+            fact.point() == UnitDropPoint::AfterExpression(descriptor.subject())
+                && fact.target() == UnitDropTarget::Named(root)
+        })
+    {
+        return None;
+    }
+    Some(target)
 }
 
 pub(super) struct Source<'a> {
