@@ -160,3 +160,54 @@ fn loop_carried_environment_keeps_the_full_checked_capture_order() {
         b"label\nys\nxs\nlabel\nys\nxs\nlabel\nys\nxs\nlabel\nys\nxs\n",
     );
 }
+
+#[test]
+fn original_borrowed_opaque_callable_invokes_the_incoming_view_without_owning_it() {
+    const SOURCE: &str = "fun run(cb: move () -> Unit) { val used = cb() }";
+    let unit = UnitSource::analyze("opaque-callee.ko", SOURCE).unwrap();
+    let (program, entry) = verified(&unit);
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let [EntityId::Loan(parameter)] = run.blocks[0].parameters.as_slice() else {
+        panic!("one incoming callable-view loan");
+    };
+    let [call] = run.instructions.as_slice() else {
+        panic!("invocation without synthetic closure, ownership transfer or retirement");
+    };
+    assert!(
+        matches!(&call.operation, Operation::CallableInvokeView { view, arguments }
+        if view == parameter && arguments.is_empty())
+    );
+    assert_eq!(unit.sources().slice(call.origin.span()), Ok("cb()"));
+    assert!(unit.ownership().captures().is_empty());
+    assert!(unit.ownership().drops().is_empty());
+    let executable = format!(
+        "{SOURCE}\nfun entry(): Unit {{ val text = \"still alive\"; val cb: move () -> Unit = move {{ println(text) }}; run(cb); val after = cb() }}"
+    );
+    let output = crate::native_tests::emit_link_and_run("opaque-callee.ko", &executable, "entry");
+    assert_success(&output, b"still alive\nstill alive\n");
+}
+
+#[test]
+fn original_owned_opaque_callable_has_no_executable_entry_abi() {
+    use crate::ssa::LoweringErrorKind;
+    const SOURCE: &str = "fun run(own cb: move () -> Unit) { val used = cb() }";
+    let unit = UnitSource::analyze("opaque-owner.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    assert!(
+        unit.ownership().captures().is_empty(),
+        "do not guess a lambda"
+    );
+    let Err(error) = unit.lower_entry(unit.declaration("run", SymbolKind::Function)) else {
+        panic!("opaque owned callable remains outside the current view-only parameter ABI");
+    };
+    assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
+    assert_eq!(
+        unit.sources()
+            .slice(error.span.expect("actual parameter span")),
+        Ok("own cb: move () -> Unit")
+    );
+}
