@@ -181,6 +181,7 @@ impl Checker<'_> {
         &mut self,
         carrier: ExpressionId,
         producer: ExpressionId,
+        loan_start: usize,
         flows: &mut Flows,
     ) -> Result<(), OwnershipCheckingError> {
         let Some(next) = flows.next.as_mut() else {
@@ -190,7 +191,9 @@ impl Checker<'_> {
         let carrier_call = self.unit_expression(carrier);
         let candidate = self.borrowed_call_source(producer).and_then(|arg| {
             let argument = self.unit_expression(arg);
-            let mut rows = self.loans.iter().filter(|fact| {
+            // The producer must publish its loan during this argument evaluation.
+            // A prior or rolled-back evaluation cannot supply that witness.
+            let mut rows = self.loans.get(loan_start..)?.iter().filter(|fact| {
                 fact.call() == call
                     && fact.argument() == argument
                     && fact.kind() == LoanKind::Shared

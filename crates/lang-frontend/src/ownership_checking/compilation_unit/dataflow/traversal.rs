@@ -653,11 +653,13 @@ impl Checker<'_> {
                 .and_then(|contract| {
                     self.borrow_call_argument(id, argument.value, contract.parameter_type())
                 });
-            let inline_source = self.inline_range_argument(id, argument.value);
+            let inline_loan_start = self
+                .inline_range_argument(id, argument.value)
+                .then(|| self.loans.len());
             let previous_inline = range
                 .and_then(|carrier| self.inline_range_scope(id, argument.value, carrier))
                 .map(|scope| self.inline_range.replace(scope));
-            if inline_source {
+            if inline_loan_start.is_some() {
                 self.allowed_borrow_call = Some(argument.value);
             } else if let Some((expression, _)) = borrow_call {
                 self.allowed_borrow_call = Some(expression);
@@ -702,8 +704,10 @@ impl Checker<'_> {
             if let Some(previous) = previous_inline {
                 self.inline_range = previous;
             }
-            if inline_source && self.diagnostics.len() == diagnostic_count {
-                self.record_inline_range_source(id, argument.value, &mut flows)?;
+            if let Some(loan_start) = inline_loan_start
+                && self.diagnostics.len() == diagnostic_count
+            {
+                self.record_inline_range_source(id, argument.value, loan_start, &mut flows)?;
             }
             if self.diagnostics.len() == diagnostic_count
                 && let Some((expression, copies)) = borrow_call
