@@ -4,12 +4,15 @@ use crate::{
     ast::{ExpressionId, ItemId, TypeRefId},
     diagnostic::{DiagnosticCode, Severity},
     name_resolution::{
-        NameResolution, Namespace, ReferenceTarget, SourceUnitId, SymbolId, SymbolKind,
-        UnitReferenceTarget, UnitSymbolId, ValidatedCompilationUnitNames,
+        Namespace, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId,
+        ValidatedCompilationUnitNames,
     },
     parser::{Expression, Item, NameMarker, ParsedFile},
     source::{SourceMap, Span},
 };
+
+#[cfg(test)]
+use crate::name_resolution::{NameResolution, ReferenceTarget, SymbolId};
 
 pub(super) enum Shape {
     Complete,
@@ -77,6 +80,7 @@ pub(super) trait Facts {
         false
     }
 }
+#[cfg(test)]
 pub(super) struct Single<'a> {
     pub typed: &'a TypedFile,
     pub names: &'a NameResolution,
@@ -382,6 +386,7 @@ macro_rules! shape {
         }
     };
 }
+#[cfg(test)]
 impl Facts for Single<'_> {
     fn map_write_target(&self, target: ExpressionId) -> Option<MapWriteTarget> {
         let put = self.typed.map_put(target)?;

@@ -4,18 +4,19 @@ mod adapters;
 mod message;
 mod walk;
 
-use super::{
-    CompilationUnitTypeError, CompilationUnitTypes, TypeCheckingError, TypeEnvironment, TypedFile,
-};
+use super::{CompilationUnitTypeError, CompilationUnitTypes, TypeCheckingError, TypeEnvironment};
 use crate::{
-    diagnostic::{Diagnostic, Severity, ordered_diagnostics},
-    name_resolution::{
-        NameResolution, SourceUnitInput, ValidatedCompilationUnitNames, ordered_unit_diagnostics,
-    },
-    parser::ParsedFile,
+    diagnostic::{Diagnostic, Severity},
+    name_resolution::{SourceUnitInput, ValidatedCompilationUnitNames, ordered_unit_diagnostics},
     source::{SourceMap, Span},
 };
-use std::{error::Error, fmt, sync::Arc};
+use std::{error::Error, fmt};
+#[cfg(test)]
+use {
+    super::TypedFile,
+    crate::{diagnostic::ordered_diagnostics, name_resolution::NameResolution, parser::ParsedFile},
+    std::sync::Arc,
+};
 
 /// 最终准入失败；用户诊断与内部事实/身份缺失保持不同类别。
 #[derive(Debug)]
@@ -85,9 +86,11 @@ impl From<FinalTypeAdmissionInternalError> for FinalTypeAdmissionError {
 
 /// 只能由最终检查创建、借用原始单文件 typed 身份的完成资格。
 #[derive(Debug)]
-pub struct FinalTypedFile<'a> {
+#[cfg(test)]
+pub(crate) struct FinalTypedFile<'a> {
     typed: &'a TypedFile,
 }
+#[cfg(test)]
 impl FinalTypedFile<'_> {
     /// 返回取得资格的原产物，不能替换为另一次分析。
     #[must_use]
@@ -120,7 +123,8 @@ impl FinalCompilationUnitTypes<'_> {
 }
 
 /// 在不改变原 facts 的前提下检查单文件 ownership 消费所需的最终类型 roots。
-pub fn complete_file_types<'a>(
+#[cfg(test)]
+pub(crate) fn complete_file_types<'a>(
     sources: &SourceMap,
     parsed: &ParsedFile,
     names: &NameResolution,

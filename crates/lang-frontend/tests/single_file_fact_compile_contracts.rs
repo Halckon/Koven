@@ -153,3 +153,19 @@ fn iteration_validator_is_read_only_and_errors_remain_sealed() {
         &["private"],
     );
 }
+
+#[test]
+fn final_type_admission_only_exports_the_unit_capability() {
+    accepts(
+        "Unit final gate remains public",
+        "use lang_frontend::type_checking::{FinalCompilationUnitTypes, complete_compilation_unit_types};",
+    );
+    for name in ["FinalTypedFile", "complete_file_types"] {
+        rejects(
+            "retired Single final gate is not a public import",
+            &format!("use lang_frontend::type_checking::{name};"),
+            "E0432",
+            &[name],
+        );
+    }
+}

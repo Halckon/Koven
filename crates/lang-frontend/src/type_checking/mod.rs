@@ -21,9 +21,11 @@ mod error;
 mod expression_use;
 mod final_admission;
 mod flow_effects;
+#[cfg(test)]
+pub(crate) use final_admission::complete_file_types;
 pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
-    FinalTypedFile, complete_compilation_unit_types, complete_file_types,
+    complete_compilation_unit_types,
 };
 mod integer;
 mod integer_range;

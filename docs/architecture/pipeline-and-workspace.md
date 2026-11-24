@@ -68,8 +68,8 @@ source-set 仍保留 validated_names gate、typed recovery、NotBasic 无 owned 
 
 ## Rust 调用方：从 Single 迁移到 Unit
 
-普通编译或生成对象的调用方可按下列顺序迁移。旧 Single API 仍在；这不是一次函数改名，也不承诺
-旧诊断顺序、恢复产物或阶段身份错误与 Unit 完全相同。
+普通编译或生成对象的调用方可按下列顺序迁移。旧 Single 的名称、raw 类型和所有权入口暂留；
+单文件最终资格函数及其返回类型已退出生产公开面。迁移不承诺旧诊断顺序、恢复产物或阶段身份错误与 Unit 完全相同。
 
 1. **名称**：将 `resolve_names` 的单文件调用替换为
    [`index_compilation_unit`](../../crates/lang-frontend/src/name_resolution/compilation_unit/index.rs) →
@@ -81,8 +81,9 @@ source-set 仍保留 validated_names gate、typed recovery、NotBasic 无 owned 
    取得拥有这些输入的 `UnitNameSnapshot`，并在使用借用视图时保留投影出的 inputs。
 2. **类型**：用 [`check_compilation_unit_types`](../../crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker.rs)
    取代 `check_types` 并检查诊断；再对同一产物执行
-   [`complete_compilation_unit_types`](../../crates/lang-frontend/src/type_checking/final_admission.rs)
-   （对应 `complete_file_types`）。原始类型结果无诊断，或随后能通过 Basic 验证，都不等于完成最终类型准入。
+   [`complete_compilation_unit_types`](../../crates/lang-frontend/src/type_checking/final_admission.rs)。原始类型结果无诊断，或随后能通过 Basic 验证，都不等于完成最终类型准入。
+   原 `complete_file_types` / `FinalTypedFile` 仅供 crate 内历史回归；Map 六个动态实例原样断言仍由 core 测试执行，
+   原 integration 目标继续验证同一组源码的两种 Unit 布局。
    普通源码诊断与身份不匹配等内部错误分别处理；不要用重新解析相同文本替代这一步。
 3. **所有权**：替换 `check_ownership` 时，Basic 路径先做 `typed.validate()`，再调用
    [`check_compilation_unit_ownership`](../../crates/lang-frontend/src/ownership_checking/compilation_unit/analysis.rs)；

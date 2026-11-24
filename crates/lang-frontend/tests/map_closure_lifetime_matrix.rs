@@ -1,14 +1,15 @@
 //! New Guide-derived obligations, not a reconstruction/equivalence claim for historical active20/10.
+#[path = "support/map_replacement_shared.rs"]
+mod replacement;
 #[path = "support/closure_safety.rs"]
 mod support;
 use lang_frontend::{
-    ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget},
     ownership_checking::*,
-    parser::ParsedFile,
     source::SourceMap,
     type_checking::{UnitExpressionId, UnitStatementId},
 };
+use replacement::{expression, inspect_exit, old_declaration, replacement_body};
 use support::{Case, Facts, observe, observe_with};
 
 fn rejected(body: String, code: &'static str, needle: &'static str, primary: &'static str) -> Case {
@@ -83,163 +84,6 @@ fn active_source_rejects_mutation_relocation_move_and_drop() {
 #[test]
 fn return_operand_must_be_delivered_before_source_release() {
     both(rejected("fun release(own item: MutableMap<String,String>): Int { return 7 }\nfun run(own source: MutableMap<String,String>): Int { for ((key,value) in source) { val saved: () -> Unit = { read(value) }; saved(); return release(source) }; return 0 }".into(), "L0135", "release(source)", "source"));
-}
-
-fn expression(sources: &SourceMap, file: &ParsedFile, text: &str) -> ExpressionId {
-    let found = file
-        .ast()
-        .expressions()
-        .iter()
-        .filter(|(_, n)| sources.slice(n.span()).is_ok_and(|s| s == text))
-        .map(|(id, _)| id)
-        .collect::<Vec<_>>();
-    assert_eq!(found.len(), 1, "unique actual expression {text}");
-    found[0]
-}
-
-// The same logical assertions consume each entry's own qualified IDs, never compare bare Unit symbols.
-macro_rules! inspect_exit {
-    ($owned:expr, $new:expr, $old:expr, $key:expr, $value:expr, $source:path, $action:ident, $exit:ident, $point:ident, $capture:expr, $transfer:expr, $saved:expr, $old_point:expr, $call:expr, $drop:ident) => {{
-        let (owned, new, old, key, value) = ($owned, $new, $old, $key, $value);
-        assert_eq!(owned.captures().len(), 2);
-        for (closure, root) in [(old, if $capture == "value" { key } else { value }), (new, if $capture == "value" { value } else { key })] {
-            let captured = owned.captures_of(closure).collect::<Vec<_>>();
-            assert!(matches!(captured.as_slice(), [c] if c.source() == $source(root) && c.mode() == ClosureCaptureMode::Shared && c.effect() == ClosureCaptureEffect::Borrow), "actual lambda/root capture identity {captured:?}");
-        }
-        let [plan] = owned.map_iterations() else { panic!("one actual provider") };
-        let exits = plan.exits().iter().filter(|e| match e.kind() {
-            $exit::Break(_) => $transfer == "break", $exit::Continue(_) => $transfer == "continue", $exit::Return(_) => $transfer == "return", _ => false
-        }).collect::<Vec<_>>();
-        let [exit] = exits.as_slice() else { panic!("one actual transfer exit: {exits:?}") };
-        let jump = match exit.kind() { $exit::Break(e) | $exit::Continue(e) | $exit::Return(e) => e, _ => unreachable!() };
-        assert_eq!(exit.point(), $point::ControlTransfer(jump));
-        let drops = owned.drops().iter().filter(|d| d.target() == $drop::Named($saved)).map(|d| d.point()).collect::<Vec<_>>();
-        let expected = [$old_point, $point::ControlTransfer(jump), $point::CallReturn($call)];
-        assert_eq!(drops.len(), expected.len(), "no overlong or duplicate closure drops: {drops:?}");
-        for point in expected { assert_eq!(drops.iter().filter(|p| **p == point).count(), 1, "ASAP closure point {point:?}: {drops:?}"); }
-        let actions = exit.actions();
-        let positions = |test: &dyn Fn(&$action) -> bool| actions.iter().enumerate().filter(|(_, a)| test(a)).map(|(i, _)| i).collect::<Vec<_>>();
-        let captures = positions(&|a| matches!(a, $action::EndCaptureLoan { closure, source, .. } if *closure == new && *source == $source(if $capture == "value" {value} else {key})));
-        let keys = positions(&|a| matches!(a, $action::EndBinding { symbol, statement } if *symbol == key && *statement == plan.descriptor().statement()));
-        let values = positions(&|a| matches!(a, $action::EndBinding { symbol, statement } if *symbol == value && *statement == plan.descriptor().statement()));
-        let elements = positions(&|a| matches!(a, $action::EndElement(s) if *s == plan.descriptor().statement()));
-        assert!(matches!((captures.as_slice(), keys.as_slice(), values.as_slice()), ([c],[k],[v]) if c < v && c < k && v < k), "capture→value→key at original Map transfer: {actions:?}");
-        assert!(elements.is_empty(), "Map components use EndBinding, not Sequential EndElement: {actions:?}");
-        let finishes = positions(&|a| matches!(a, $action::FinishProvider(s) if *s == plan.descriptor().statement()));
-        let sources = positions(&|a| matches!(a, $action::EndSource(s) if *s == plan.descriptor().statement()));
-        if $transfer == "continue" { assert!(finishes.is_empty() && sources.is_empty()); }
-        else { assert!(matches!((finishes.as_slice(), sources.as_slice()), ([f],[s]) if keys[0] < *f && f < s), "finish then source: {actions:?}"); }
-    }};
-}
-
-fn old_declaration(sources: &SourceMap, file: &ParsedFile) -> lang_frontend::ast::StatementId {
-    let found = file
-        .ast()
-        .statements()
-        .iter()
-        .filter(|(_, n)| {
-            sources
-                .slice(n.span())
-                .is_ok_and(|t| t.starts_with("var saved:"))
-        })
-        .map(|(id, _)| id)
-        .collect::<Vec<_>>();
-    let [statement] = found.as_slice() else {
-        panic!("one original saved declaration")
-    };
-    *statement
-}
-
-// Single's published dynamic environment contract is checked without manufacturing a Unit analogue.
-fn inspect_single_instances(
-    owned: &OwnershipCheckedFile,
-    old: ExpressionId,
-    new: ExpressionId,
-    old_root: ClosureCaptureSource,
-    new_root: ClosureCaptureSource,
-    old_point: DropPoint,
-    call: ExpressionId,
-) {
-    let table = owned.cleanup_conditions();
-    let ends=owned.cleanup_steps().iter().filter(|(_,a)|matches!(a,IterationCleanupAction::EndCaptureLoan {closure,..} if *closure==old || *closure==new)).collect::<Vec<_>>();
-    assert_eq!(
-        ends.len(),
-        3,
-        "old ASAP once plus new on two disjoint paths: {ends:?}"
-    );
-    for (closure, root, count) in [(old, old_root, 1), (new, new_root, 2)] {
-        let creates = owned
-            .cleanup_steps()
-            .iter()
-            .filter_map(|(p, a)| match a {
-                IterationCleanupAction::CreateClosureOwner { owner, closure: c }
-                    if *c == closure =>
-                {
-                    Some((*p, *owner))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let [(formed_at, formed)] = creates.as_slice() else {
-            panic!("one actual closure formation")
-        };
-        assert_eq!(*formed_at, DropPoint::AfterExpression(closure));
-        assert!(
-            matches!(table.owner_value(*formed),Some(CleanupOwnerValue::Closure{expression,..}) if *expression==closure)
-        );
-        let selected=ends.iter().filter(|(_,a)|matches!(a,IterationCleanupAction::EndCaptureLoan{closure:c,..} if *c==closure)).collect::<Vec<_>>();
-        assert_eq!(selected.len(), count);
-        for (point, action) in selected {
-            let IterationCleanupAction::EndCaptureLoan {
-                owner,
-                instance_address,
-                capture_slot,
-                condition,
-                source,
-                value,
-                ..
-            } = action
-            else {
-                unreachable!()
-            };
-            assert_eq!(
-                *condition, None,
-                "these source branches use actual cleanup points, no conditional bypass"
-            );
-            assert_eq!(*owner, *formed);
-            assert_eq!(*source, root);
-            assert_eq!(*value, CleanupCaptureValue::Place(root));
-            let address = table.instance_address(*instance_address).unwrap();
-            assert_eq!(address.root(), *formed);
-            assert!(address.capture_path().is_empty());
-            assert_eq!(*capture_slot, table.capture_slot(*formed, root));
-            let slot = table
-                .capture_slot_value(capture_slot.expect("one real capture slot"))
-                .unwrap();
-            assert_eq!(slot.environment(), *formed);
-            assert_eq!(slot.closure(), closure);
-            assert_eq!(slot.source(), root);
-            assert_eq!(slot.position(), 0);
-            if closure == old {
-                assert_eq!(*point, old_point);
-            }
-            let at_point = owned
-                .cleanup_steps()
-                .iter()
-                .filter(|(p, _)| p == point)
-                .map(|(_, a)| a)
-                .collect::<Vec<_>>();
-            let drop_at=at_point.iter().position(|a|matches!(a,IterationCleanupAction::Drop(d) if d.owner()==Some(*formed)&&d.condition().is_none())).expect("same current environment is dropped before its capture ends");
-            let end_at = at_point
-                .iter()
-                .position(|a| std::ptr::eq(*a, action))
-                .unwrap();
-            assert!(drop_at < end_at);
-        }
-        if closure == new {
-            assert_eq!(ends.iter().filter(|(p,a)|*p==DropPoint::CallReturn(call)&&matches!(a,IterationCleanupAction::EndCaptureLoan{closure:c,..} if *c==new)).count(),1);
-        }
-    }
 }
 
 fn inspect(
@@ -354,93 +198,12 @@ fn inspect(
     Ok(())
 }
 
-// Keep the unavailable dynamic environment identity oracle local to this one
-// matrix; the shared safety harness and other suites use only Unit.
-fn inspect_legacy_replacement(case: &Case, component: &str, transfer: &str) -> Result<(), String> {
-    use lang_frontend::{
-        name_resolution::resolve_names,
-        type_checking::{check_types, complete_file_types, standard_environments},
-    };
-    assert!(case.rejected.is_none());
-    let (sources, _, file, _) = support::prepare(case)?;
-    let (name_environment, environment) = standard_environments();
-    let names = resolve_names(&sources, &file, &name_environment)
-        .map_err(|e| format!("legacy names {e:?}"))?;
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &file, &names, &environment)
-        .map_err(|e| format!("legacy raw {e:?}"))?;
-    assert!(typed.diagnostics().is_empty());
-    let complete = complete_file_types(&sources, &file, &names, &environment, &typed)
-        .map_err(|e| format!("legacy complete {e:?}"))?;
-    assert!(complete.is_same_analysis(&typed));
-    let owned = check_ownership(&sources, &file, &names, complete.types())
-        .map_err(|e| format!("legacy ownership {e:?}"))?;
-    assert!(owned.is_compatible_with(&names, &typed));
-    assert!(owned.diagnostics().is_empty());
-    assert!(owned.deferred().is_empty());
-    assert!(!owned.captures().is_empty());
-    validate_iteration_facts(&file, &names, &typed, &owned)
-        .map_err(|e| format!("legacy facts {e:?}"))?;
-    let (sources, file, names, owned) = (&sources, &file, &names, &owned);
-    let (old_text, new_text) = if component == "value" {
-        ("{ read(key) }", "{ read(value) }")
-    } else {
-        ("{ read(value) }", "{ read(key) }")
-    };
-    let symbol = |name| {
-        let items = names
-            .symbols()
-            .iter()
-            .filter(|s| s.name() == name && (name == "saved" || s.kind() == SymbolKind::ForBinding))
-            .collect::<Vec<_>>();
-        let [item] = items.as_slice() else {
-            panic!("unique real For binding {name}")
-        };
-        item.id()
-    };
-    let old = expression(sources, file, old_text);
-    let new = expression(sources, file, new_text);
-    let old_root =
-        ClosureCaptureSource::Symbol(symbol(if component == "value" { "key" } else { "value" }));
-    let new_root = ClosureCaptureSource::Symbol(symbol(component));
-    inspect_single_instances(
-        owned,
-        old,
-        new,
-        old_root,
-        new_root,
-        DropPoint::AfterStatement(old_declaration(sources, file)),
-        expression(sources, file, "saved()"),
-    );
-    inspect_exit!(
-        owned,
-        expression(sources, file, new_text),
-        expression(sources, file, old_text),
-        symbol("key"),
-        symbol("value"),
-        ClosureCaptureSource::Symbol,
-        IterationCleanupAction,
-        IterationExitKind,
-        DropPoint,
-        component,
-        transfer,
-        symbol("saved"),
-        DropPoint::AfterStatement(old_declaration(sources, file)),
-        expression(sources, file, "saved()"),
-        DropTarget
-    );
-    Ok(())
-}
-
 #[test]
 fn replacement_capture_ends_before_components_on_break_continue_and_return() {
     for component in ["key", "value"] {
         for transfer in ["break", "continue", "return"] {
-            let previous = if component == "key" { "value" } else { "key" };
             let case = Case {
-                body: format!(
-                    "fun run(source: Map<String,String>, flag: Boolean): Unit {{ for ((key,value) in source) {{ var saved: () -> Unit = {{ read({previous}) }}; saved = ({{ read({component}) }}); if (flag) {{ {transfer} }}; saved() }} }}"
-                ),
+                body: replacement_body(component, transfer),
                 rejected: None,
             };
             let results = [false, true].map(|rooted| {
@@ -451,11 +214,6 @@ fn replacement_capture_ends_before_components_on_break_continue_and_return() {
             assert!(
                 results.iter().all(|r| matches!(r, Ok(true))),
                 "component={component} transfer={transfer}: {results:#?}"
-            );
-            let legacy = inspect_legacy_replacement(&case, component, transfer);
-            assert!(
-                matches!(legacy, Ok(())),
-                "legacy instance slot/address {component} {transfer}: {legacy:#?}"
             );
         }
     }

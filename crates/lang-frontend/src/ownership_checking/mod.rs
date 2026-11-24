@@ -243,3 +243,6 @@ mod preflight;
 #[cfg(feature = "d10-catalog-experiment")]
 pub use compilation_unit::d10_catalog_experiment;
 pub use preflight::UnitPreflightFacts;
+
+#[cfg(test)]
+mod legacy_map_replacement_tests;
