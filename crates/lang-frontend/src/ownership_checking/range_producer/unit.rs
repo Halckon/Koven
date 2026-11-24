@@ -97,6 +97,7 @@ pub(in crate::ownership_checking) fn collect_unit(
                     )?;
                 Some((argument, Some(signature.name_span())))
             },
+            true,
         )?);
     }
     Ok(finish(collected))

@@ -16,7 +16,7 @@ pub(super) use unit::collect_unit;
 
 struct Candidate {
     name: Span,
-    dependency: Option<Span>,
+    dependencies: [Option<Span>; 2],
 }
 
 fn finish(candidates: Vec<Candidate>) -> Vec<Span> {
@@ -26,8 +26,10 @@ fn finish(candidates: Vec<Candidate>) -> Vec<Span> {
         for candidate in &candidates {
             if !proven.contains(&candidate.name)
                 && candidate
-                    .dependency
-                    .is_none_or(|dependency| proven.contains(&dependency))
+                    .dependencies
+                    .iter()
+                    .flatten()
+                    .all(|dependency| proven.contains(dependency))
             {
                 proven.push(candidate.name);
             }
@@ -86,6 +88,7 @@ fn candidates(
     parameter_reference: impl Fn(ExpressionId) -> Option<Span>,
     receiver_declaration: impl Fn(Span) -> Option<Span>,
     construction_path: impl Fn(ExpressionId) -> Option<(ExpressionId, Option<Span>)>,
+    allow_one_forwarded_source: bool,
 ) -> Result<Vec<Candidate>, OwnershipCheckingError> {
     let mut result = Vec::new();
     for (_, item) in parsed.ast().items().iter() {
@@ -127,12 +130,23 @@ fn candidates(
         let Some((argument, dependency)) = construction_path(returned) else {
             continue;
         };
-        if parameter_reference(argument) == Some(expected) {
-            result.push(Candidate {
-                name: marker_span(*name),
-                dependency,
-            });
-        }
+        let dependencies = if parameter_reference(argument) == Some(expected) {
+            [dependency, None]
+        } else if allow_one_forwarded_source
+            && let Some(outer) = dependency
+            && let Some((source, Some(inner))) = construction_path(argument)
+            && parameter_reference(source) == Some(expected)
+        {
+            // Both real calls must independently reach a construction; neither
+            // a declared from nor the wrapper's own signature proves its source.
+            [Some(outer), Some(inner)]
+        } else {
+            continue;
+        };
+        result.push(Candidate {
+            name: marker_span(*name),
+            dependencies,
+        });
     }
     Ok(result)
 }
@@ -218,6 +232,7 @@ pub(super) fn collect_single(
             let name = names.symbols().get(target.index())?.span();
             Some((source, Some(name)))
         },
+        false,
     )?;
     Ok(finish(candidates))
 }

@@ -374,6 +374,7 @@ pub(in crate::ssa) mod scalar_counts;
 
 #[path = "range_lowering_tests/local_control.rs"]
 pub(in crate::ssa) mod local_control;
+mod nested_return;
 
 mod drop_algorithms {
     //! Healthy source checks for std range algorithms; no IR mutation.

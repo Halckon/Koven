@@ -127,7 +127,7 @@ View metadata 的借用，返回后按 metadata → Range protection → `id` �
 均读到切片值并按真实分配身份释放一次；此见证不覆盖直接 `take(id(xs), 1)`。
 若再从 `first = take(backing, 2)` 派生 `child = take(first, 1)`，第二个 Range 建立自己的
 保护 loan。真实 SSA 与原生执行验证：构造 child 后可以结束 first 的 metadata 和 backing
-的借用，child 仍读取原列表中正确的切片，直到 child 结束才移交并唯一释放原列表。
+的借用，child 仍读取原列表中正确的切片，直到 child 结束才移交并唯一释放原列表。 已授权标准库生产者也可直接返回固定的双 provider 链 `drop(take(xs, 2), 1)`：两个实际定义都必须独立证明，链根必须是声明参数。双 Rooted 顺序核对父 metadata 与保护先结束、子描述符实际继承参数 loan 并传给普通应用；native 两次读取后才移动原列表。应用端不增生产者权限，错根、递归自证和提前移动仍拒绝。
 
 实现入口为两套`borrow_call_use.rs`、`borrow_result.rs`、pending-call/drop-planner接线及
 single`call_lifetimes.rs`/unit`borrow.rs`；普通多参数内部返回见[既有快照](multi-parameter-borrow-results.md)。
