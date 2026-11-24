@@ -114,8 +114,10 @@ impl Checker<'_> {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [only] = elements.as_slice() else {
-            return None;
+        let (only, stop) = match elements.as_slice() {
+            [only] => (only, None),
+            [only, stop] => (only, Some(self.inline_range_iteration_break(*stop)?)),
+            _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
         else {
@@ -152,11 +154,60 @@ impl Checker<'_> {
                 .allows_direct_iteration(
                     ast.expressions().get(carrier).ok()?.span(),
                     statement_node.span(),
+                    stop,
                 )
         {
             return None;
         }
         self.inline_range_carrier(carrier, Destination::Iteration, None)
+    }
+
+    // The only control admitted here is an actual, bare conditional break.
+    // The condition is a typed Boolean name, and the branch contains no other
+    // evaluation. All other jumps and conditional bodies remain blocked.
+    fn inline_range_iteration_break(&self, statement: StatementId) -> Option<(Span, Span)> {
+        use crate::parser::Statement;
+        let ast = self.parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let choice = ast.expressions().get(*expression).ok()?;
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            else_span: None,
+            ..
+        } = choice.payload()
+        else {
+            return None;
+        };
+        let condition_node = ast.expressions().get(*condition).ok()?;
+        let condition_ty = self
+            .typed
+            .expression_type(self.unit_expression(*condition))?;
+        if !matches!(condition_node.payload(), Expression::Name)
+            || self.reference_symbol(condition_node.span()).is_none()
+            || self.typed.types().get(condition_ty)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        {
+            return None;
+        }
+        let Statement::ControlBody { elements } =
+            ast.statements().get(*then_branch).ok()?.payload()
+        else {
+            return None;
+        };
+        let [only] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
+        else {
+            return None;
+        };
+        let jump = ast.expressions().get(*expression).ok()?;
+        matches!(jump.payload(), Expression::Break { .. }).then_some((choice.span(), jump.span()))
     }
 
     fn inline_range_carrier(

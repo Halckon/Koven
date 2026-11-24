@@ -1,13 +1,22 @@
 use crate::{
     native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
     ssa::{
-        model::{EntityId, Operation, PlaceAccess, TerminatorKind},
+        model::{BlockId, EntityId, Operation, PlaceAccess, TerminatorKind},
         range_lowering_tests::unit_with_provider_order,
     },
 };
 
 #[test]
 fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
+    assert_direct_iteration(false);
+}
+
+#[test]
+fn direct_inline_range_iteration_break_and_exhaustion_retire_move_once() {
+    assert_direct_iteration(true);
+}
+
+fn assert_direct_iteration(with_break: bool) {
     let source = "package app
         import koven.algorithms.take
         fun id(xs: List<Int>): borrow List<Int> from xs = xs
@@ -18,7 +27,15 @@ fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
             for (item in take(id(xs), n)) { observe(item) }
         }
         fun main(): Unit { run(0); run(2) }";
-    let (program, entry) = unit_with_provider_order(source, "", true);
+    let source = if with_break {
+        source
+            .replace("run(count: Int)", "run(count: Int, stop: Boolean)")
+            .replace("{ observe(item) }", "{ observe(item); if (stop) { break } }")
+            .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"break\")")
+    } else {
+        source.to_owned()
+    };
+    let (program, entry) = unit_with_provider_order(&source, "", true);
     let module = program.module(entry.module()).unwrap();
     let body = module
         .functions
@@ -160,7 +177,7 @@ fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
             _ => None,
         })
         .unwrap();
-    let (when_true, when_false) = body
+    let (header, when_true, when_false) = body
         .blocks
         .iter()
         .find_map(|block| {
@@ -172,11 +189,12 @@ fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
             else {
                 return None;
             };
-            Some((when_true.target, when_false.target))
+            Some((block.id, when_true.target, when_false.target))
         })
         .unwrap();
     let entered = ops(body, &body.blocks[when_true.index()]);
-    assert!(entered.contains(&&Operation::BorrowEnd { loan: element }));
+    let ends_element =
+        |op: &Operation| matches!(*op, Operation::BorrowEnd { loan } if loan_from(loan, element));
     let exhausted = ops(body, &body.blocks[when_false.index()]);
     let EntityId::Value(owner) = *owner else {
         panic!("backing owner is a Value");
@@ -204,9 +222,106 @@ fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
         .filter_map(|op| retirement(op))
         .collect::<Vec<_>>();
     assert_eq!(positions, [0, 1, 2, 3, 4], "{exhausted:?}");
+    if with_break {
+        let term = |block: crate::ssa::model::BlockId| {
+            &body.blocks[block.index()].terminator.as_ref().unwrap().kind
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true: leave,
+            when_false: next,
+        } = term(when_true)
+        else {
+            panic!("the entered loop tests the real stop argument");
+        };
+        let [_, stop] = body.blocks[0].parameters.as_slice() else {
+            panic!("count and stop are distinct products");
+        };
+        assert!(body.instructions.iter().any(|inst| {
+            inst.results.as_slice() == [EntityId::Value(*condition)]
+                && matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(flag) }
+                    if borne_by(EntityId::Loan(flag), *stop))
+        }));
+        let linear = |from| {
+            let mut blocks = Vec::new();
+            let mut current = from;
+            while !blocks.contains(&current) {
+                blocks.push(current);
+                let TerminatorKind::Branch(edge) = term(current) else {
+                    break;
+                };
+                current = edge.target;
+            }
+            blocks
+        };
+        let leaving_path = linear(leave.target);
+        let exhausted_path = linear(when_false);
+        let join = *leaving_path
+            .iter()
+            .find(|block| exhausted_path.contains(block))
+            .expect("both exit edges join");
+        let path_ops = |blocks: &[BlockId]| {
+            blocks
+                .iter()
+                .flat_map(|id| ops(body, &body.blocks[id.index()]))
+                .collect::<Vec<_>>()
+        };
+        let leaving = path_ops(
+            &leaving_path[..leaving_path
+                .iter()
+                .position(|&block| block == join)
+                .unwrap()],
+        );
+        let continued_path = linear(next.target);
+        assert_eq!(
+            continued_path.last(),
+            Some(&header),
+            "the non-stopping edge returns to HasNext"
+        );
+        let continued = path_ops(&continued_path[..continued_path.len() - 1]);
+        assert_eq!(
+            leaving
+                .iter()
+                .filter_map(|op| retirement(op))
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4]
+        );
+        let elem_end = leaving
+            .iter()
+            .position(|op| ends_element(op))
+            .expect("break retires its real element");
+        assert!(
+            elem_end
+                < leaving
+                    .iter()
+                    .position(|op| retirement(op) == Some(0))
+                    .unwrap()
+        );
+        assert!(continued.iter().all(|op| retirement(op).is_none()));
+        assert!(continued.iter().any(|op| ends_element(op)));
+        assert!(
+            path_ops(&linear(join))
+                .iter()
+                .all(|op| retirement(op).is_none())
+        );
+        assert_eq!(
+            body.instructions
+                .iter()
+                .filter(|inst| retirement(&inst.operation) == Some(4))
+                .count(),
+            2
+        );
+    } else {
+        assert!(entered.iter().any(|op| ends_element(op)));
+    }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
-    assert_success(&output, b"7\n9\n");
+    if with_break {
+        let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+        assert_success(&output, b"zero\n7\n9\nfull\n7\nbreak\n");
+    } else {
+        let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
+        assert_success(&output, b"7\n9\n");
+    }
 }
 
 fn ops<'a>(
@@ -280,11 +395,19 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
     let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
         .strip_prefix("package koven.algorithms\n")
         .unwrap();
-    for jump in ["break", "continue", "return"] {
+    for jump in [
+        "break",
+        "continue",
+        "return",
+        "observe(item); if (stop) { continue }",
+        "observe(item); if (stop) { return }",
+        "observe(item); if (!stop) { break }",
+    ] {
         let source = format!(
             "{provider}
             fun id(xs: List<Int>): borrow List<Int> from xs = xs
-            fun run(): Unit {{
+            fun observe(item: Int): Unit {{}}
+            fun run(stop: Boolean): Unit {{
                 val xs = listOf(7, 9)
                 val n: Int = 2
                 for (item in take(id(xs), n)) {{ {jump} }}

@@ -9,8 +9,9 @@ use crate::{
 pub(super) struct AdmissionIndex {
     functions: FunctionSpans,
     function_blocks: SourceBlockers,
-    non_for_blocks: SourceBlockers,
-    for_spans: Vec<(SourceId, Vec<(usize, usize)>)>,
+    non_for_blocks: ExactSourceSpans,
+    iteration_nothing: ExactSourceSpans,
+    for_spans: ExactSourceSpans,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
     #[cfg(test)]
@@ -22,8 +23,9 @@ impl AdmissionIndex {
         let mut index = Self {
             functions: FunctionSpans::Disjoint(Vec::new()),
             function_blocks: SourceBlockers::default(),
-            non_for_blocks: SourceBlockers::default(),
-            for_spans: Vec::new(),
+            non_for_blocks: ExactSourceSpans::default(),
+            iteration_nothing: ExactSourceSpans::default(),
+            for_spans: ExactSourceSpans::default(),
             call_blocks: SourceBlockers::default(),
             nothing: OffsetBlockers::default(),
             #[cfg(test)]
@@ -63,6 +65,7 @@ impl AdmissionIndex {
             }
             if is_nothing(expression) {
                 index.nothing.push(node.span());
+                index.iteration_nothing.push(node.span());
             }
         }
         for (_, node) in parsed.ast().statements().iter() {
@@ -74,25 +77,15 @@ impl AdmissionIndex {
                 let span = node.span();
                 index.function_blocks.push(span);
                 if matches!(node.payload(), Statement::For { .. }) {
-                    let offsets = (span.start(), span.end());
-                    if let Some((_, spans)) = index
-                        .for_spans
-                        .iter_mut()
-                        .find(|(id, _)| *id == span.source_id())
-                    {
-                        spans.push(offsets);
-                    } else {
-                        index.for_spans.push((span.source_id(), vec![offsets]));
-                    }
+                    index.for_spans.push(span);
                 } else {
                     index.non_for_blocks.push(span);
                 }
             }
         }
-        for (_, spans) in &mut index.for_spans {
-            spans.sort_unstable();
-        }
+        index.for_spans.finish();
         index.non_for_blocks.finish();
+        index.iteration_nothing.finish();
         index.functions = FunctionSpans::new(functions);
         index.function_blocks.finish();
         index.call_blocks.finish();
@@ -114,26 +107,37 @@ impl AdmissionIndex {
             && !self.nothing.within(call, || self.visit())
     }
 
-    // Exempt exactly the consuming for, never another loop or an expression blocker.
-    pub(super) fn allows_direct_iteration(&self, source: Span, statement: Span) -> bool {
+    // Exempt exactly the consuming for and the proven optional If/Break pair.
+    pub(super) fn allows_direct_iteration(
+        &self,
+        source: Span,
+        statement: Span,
+        stop: Option<(Span, Span)>,
+    ) -> bool {
         let Some(function) = self.functions.enclosing(source, || self.visit()) else {
             return false;
         };
-        let Some((_, spans)) = self
-            .for_spans
-            .iter()
-            .find(|(id, _)| *id == function.source_id())
-        else {
-            return false;
-        };
-        let first = spans.partition_point(|&(start, _)| start < function.start());
-        let after = spans.partition_point(|&(start, _)| start < function.end());
+        let is_exact = |span: Span| (span.start(), span.end());
         contains(function, statement)
             && contains(statement, source)
-            && spans[first..after] == [(statement.start(), statement.end())]
-            && !self.non_for_blocks.within(function, || self.visit())
+            && self.for_spans.starting_within(function) == [is_exact(statement)]
+            && !self
+                .non_for_blocks
+                .starting_within(function)
+                .iter()
+                .any(|&(start, end)| {
+                    end <= function.end()
+                        && stop.is_none_or(|(choice, _)| (start, end) != is_exact(choice))
+                })
             && !self.call_blocks.within(source, || self.visit())
-            && !self.nothing.within(statement, || self.visit())
+            && !self
+                .iteration_nothing
+                .starting_within(statement)
+                .iter()
+                .any(|&(start, end)| {
+                    end <= statement.end()
+                        && stop.is_none_or(|(_, jump)| (start, end) != is_exact(jump))
+                })
     }
 
     pub(super) fn same_function(&self, declaration: Span, reference: Span) -> bool {
@@ -255,6 +259,36 @@ impl SourceBlockers {
             .iter()
             .find(|(id, _)| *id == outer.source_id())
             .is_some_and(|(_, offsets)| offsets.within(outer, visit))
+    }
+}
+
+// Exact, source-qualified spans only for the one-direct-loop proof. A binary
+// search restricts each query to that function or its single eligible loop.
+#[derive(Default)]
+struct ExactSourceSpans(Vec<(SourceId, Vec<(usize, usize)>)>);
+impl ExactSourceSpans {
+    fn push(&mut self, span: Span) {
+        let offsets = (span.start(), span.end());
+        if let Some((_, spans)) = self.0.iter_mut().find(|(id, _)| *id == span.source_id()) {
+            spans.push(offsets);
+        } else {
+            self.0.push((span.source_id(), vec![offsets]));
+        }
+    }
+
+    fn finish(&mut self) {
+        for (_, spans) in &mut self.0 {
+            spans.sort_unstable();
+        }
+    }
+
+    fn starting_within(&self, span: Span) -> &[(usize, usize)] {
+        let Some((_, spans)) = self.0.iter().find(|(id, _)| *id == span.source_id()) else {
+            return &[];
+        };
+        let start = spans.partition_point(|&(start, _)| start < span.start());
+        let end = spans.partition_point(|&(start, _)| start < span.end());
+        &spans[start..end]
     }
 }
 

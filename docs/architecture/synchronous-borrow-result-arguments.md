@@ -193,7 +193,7 @@ initializer 把已验证的两条真实来源 loan 交给同一个 `part`；绑�
 切片依次读取不同元素、同一原列表只释放一次。
 
 直接迭代 `for (item in take(id(xs), n)) { observe(item) }` 只支持固定直线函数的单个循环、同步 Borrow 元素的 Unit 消费者，不借用绑定路径。
-count 在 `take` 返回后先结束，每轮先结束元素；零轮和非空都从实际 exhaustion 边结束 provider、Range、两层来源，最后释放原列表。不开放 break、continue、return。
+count 在 `take` 返回后先结束，每轮先结束元素；实际 exhaustion 与唯一受限的 `if (stop) { break }` 各自结束 provider、Range、两层来源，最后释放原列表，共享出口不重复清理。不开放其他跳转或循环形状。
 
 前端检查中的短 Range 交付只查本次表达式求值新记录的借用，再把实际来源直接交给接收调用
 或迭代，不为交接反复查找历史记录。未生成新来源时不会复用同一语法位置的旧来源；
