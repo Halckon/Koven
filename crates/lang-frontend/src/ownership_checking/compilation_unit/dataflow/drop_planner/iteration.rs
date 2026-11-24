@@ -348,7 +348,17 @@ impl DropPlanner<'_, '_> {
                     self.borrow_source_unwind_actions
                         .insert(self.iteration_actions.len());
                 }
+                let return_source = match &action {
+                    Action::EndCallLoan(consumer) => {
+                        self.take_early_return_transport(point, consumer, state)
+                    }
+                    _ => None,
+                };
                 self.iteration_actions.push((point, action));
+                if let Some(source) = return_source {
+                    self.iteration_actions
+                        .push((point, Action::EndCallLoan(source)));
+                }
             }
         }
     }

@@ -61,12 +61,12 @@ pub use compilation_unit::loop_no_carry::{
 };
 pub use compilation_unit::{
     CompilationUnitConstantOwnership, CompilationUnitOwnership, ConstEnabledOwnedUnit,
-    UnitAuxiliarySourceState, UnitBindingUseReturn, UnitBorrowAuxiliaryBindingRegion,
-    UnitBorrowAuxiliarySequenceRegion, UnitBorrowBindingRegion, UnitBorrowBindingTransportFact,
-    UnitBorrowBranchForwardPath, UnitBorrowBranchForwardRegion, UnitBorrowBranchForwardTopology,
-    UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact, UnitBorrowCallTransportFact,
-    UnitBorrowChildRegion, UnitBorrowDistinctAuxiliaryBindingRegion, UnitBorrowForwardRegion,
-    UnitBorrowForwardTransportFact, UnitBorrowInterleavedAuxiliaryRegion,
+    ReturnBorrowRetirement, UnitAuxiliarySourceState, UnitBindingUseReturn,
+    UnitBorrowAuxiliaryBindingRegion, UnitBorrowAuxiliarySequenceRegion, UnitBorrowBindingRegion,
+    UnitBorrowBindingTransportFact, UnitBorrowBranchForwardPath, UnitBorrowBranchForwardRegion,
+    UnitBorrowBranchForwardTopology, UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact,
+    UnitBorrowCallTransportFact, UnitBorrowChildRegion, UnitBorrowDistinctAuxiliaryBindingRegion,
+    UnitBorrowForwardRegion, UnitBorrowForwardTransportFact, UnitBorrowInterleavedAuxiliaryRegion,
     UnitBorrowLaterAuxiliaryBindingRegion, UnitBorrowMultiBindingRegion,
     UnitBorrowNestedForwardCascadeContinuation, UnitBorrowNestedForwardContinuation,
     UnitBorrowNestedForwardFlagLayout, UnitBorrowNestedForwardRegion,

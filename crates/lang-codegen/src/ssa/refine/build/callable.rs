@@ -87,10 +87,12 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         if !copies {
+            let controls =
+                self.proved_early_consumer_return(source, call, argument_id, fact.origin(), span)?;
             self.body
                 .loan_plans
                 .enter(call, argument_id, source, &self.bindings, span)?;
-            return self.lower_result_call(actual, source, span, None, None);
+            return self.lower_result_call(actual, source, span, None, None, controls.as_ref());
         }
 
         let payload = self.expression_type(argument)?;
@@ -107,7 +109,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let Some((loan, source_loans)) =
-            self.lower_result_call(actual, source, span, None, None)?
+            self.lower_result_call(actual, source, span, None, None, None)?
         else {
             return Ok(None);
         };

@@ -56,7 +56,7 @@ mod string;
 mod traversal;
 
 use crate::{
-    ast::ExpressionId,
+    ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, DiagnosticCode, Severity, codes},
     name_resolution::{
         CompilationUnitNames, DeclarationId, SourceUnitId, SourceUnitInput, SymbolKind,
@@ -148,6 +148,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<super::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<super::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<super::UnitBorrowCallTransportFact>,
+    pub(super) return_borrow_retirements: Vec<super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports: Vec<super::UnitBorrowBindingTransportFact>,
     pub(super) borrow_forward_transports: Vec<super::UnitBorrowForwardTransportFact>,
     pub(super) loan_action_observations: Vec<super::UnitLoanActionObservation>,
@@ -266,6 +267,7 @@ pub(super) fn analyze(
     let mut borrow_call_prefix_ends = Vec::new();
     let mut borrow_call_handoffs = Vec::new();
     let mut borrow_call_transports = Vec::new();
+    let mut return_borrow_retirements = Vec::new();
     let mut borrow_binding_transports = Vec::new();
     let mut borrow_forward_transports = Vec::new();
     let mut loan_action_observations = Vec::new();
@@ -425,6 +427,7 @@ pub(super) fn analyze(
         string_clone_loan_ends.extend(drop_analysis.string_clone_loan_ends);
         borrow_call_handoffs.extend(drop_analysis.borrow_call_handoffs);
         borrow_call_transports.extend(drop_analysis.borrow_call_transports);
+        return_borrow_retirements.extend(drop_analysis.return_borrow_retirements);
         borrow_binding_transports.extend(drop_analysis.borrow_binding_transports);
         borrow_forward_transports.extend(drop_analysis.borrow_forward_transports);
         borrow_call_prefix_ends.extend(drop_analysis.borrow_call_prefix_ends);
@@ -514,6 +517,7 @@ pub(super) fn analyze(
         receiver_call_return_ends.clear();
         string_clone_loan_ends.clear();
         borrow_call_transports.clear();
+        return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
         no_carry = Default::default();
@@ -585,6 +589,7 @@ pub(super) fn analyze(
         string_clone_loan_ends,
         borrow_call_handoffs,
         borrow_call_transports,
+        return_borrow_retirements,
         borrow_binding_transports,
         borrow_forward_transports,
         borrow_call_prefix_ends,
@@ -618,7 +623,11 @@ struct Codes {
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
+    direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
     loop_spans: loop_spans::LoopSpans,
+    // Exact source-local control and its terminal return, for a single producer/consumer pair.
+    return_borrow_candidates:
+        BTreeMap<(UnitExpressionId, UnitExpressionId), (ExpressionId, ExpressionId)>,
     #[cfg(feature = "d10-catalog-experiment")]
     loan_producers: loan_producers::Collection,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -836,6 +845,8 @@ impl<'a> Checker<'a> {
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
             borrow_call_admission: std::cell::OnceCell::new(),
+            direct_return_borrow_callers: std::cell::OnceCell::new(),
+            return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),
             range_producers: Vec::new(),
             current_borrow_return: None,

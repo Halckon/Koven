@@ -269,6 +269,39 @@ impl UnitBorrowCallTransportFact {
     }
 }
 
+/// An actual early Return retires the consumer then its transported parent,
+/// before releasing the same local owner. Not a normal CallReturn transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnBorrowRetirement {
+    pub(super) control: UnitExpressionId,
+    pub(super) exit: UnitExpressionId,
+    pub(super) consumer: UnitLoanFact,
+    pub(super) source: UnitLoanFact,
+    pub(super) owner_drop: super::UnitDropFact,
+}
+
+impl ReturnBorrowRetirement {
+    /// The later argument's exact control expression, not a general CFG permission.
+    pub const fn control(&self) -> UnitExpressionId {
+        self.control
+    }
+
+    /// The actual early return within the control expression.
+    pub const fn exit(&self) -> UnitExpressionId {
+        self.exit
+    }
+
+    /// The ended consumer loan followed by its transported source.
+    pub const fn ended_loans(&self) -> [&UnitLoanFact; 2] {
+        [&self.consumer, &self.source]
+    }
+
+    /// The same backing owner released only after both loans end.
+    pub const fn owner_drop(&self) -> &super::UnitDropFact {
+        &self.owner_drop
+    }
+}
+
 /// Actual source token carried from a direct/grouped initializer to local binding termination.
 /// This bounded transaction is not a complete loan-end stream or a shared cleanup order.
 /// Parent/provider/projected sources and forwarded results are not covered.

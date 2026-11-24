@@ -83,9 +83,9 @@ pub use loan_later_auxiliary_binding_regions::UnitBorrowLaterAuxiliaryBindingReg
 
 mod loan;
 pub use loan::{
-    UnitBorrowBindingTransportFact, UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact,
-    UnitBorrowCallTransportFact, UnitBorrowForwardTransportFact, UnitDirectCallLoanEndFact,
-    UnitExclusiveCallPrefixEndFact, UnitLoanFact, UnitLoanTarget,
+    ReturnBorrowRetirement, UnitBorrowBindingTransportFact, UnitBorrowCallHandoffFact,
+    UnitBorrowCallPrefixEndFact, UnitBorrowCallTransportFact, UnitBorrowForwardTransportFact,
+    UnitDirectCallLoanEndFact, UnitExclusiveCallPrefixEndFact, UnitLoanFact, UnitLoanTarget,
 };
 
 mod analysis;
@@ -499,6 +499,7 @@ pub struct CompilationUnitOwnership {
     direct_call_loan_ends: Vec<UnitDirectCallLoanEndFact>,
     borrow_call_handoffs: Vec<UnitBorrowCallHandoffFact>,
     borrow_call_transports: Vec<UnitBorrowCallTransportFact>,
+    return_borrow_retirements: Vec<loan::ReturnBorrowRetirement>,
     borrow_binding_transports: Vec<UnitBorrowBindingTransportFact>,
     borrow_forward_transports: Vec<UnitBorrowForwardTransportFact>,
     borrow_call_prefix_ends: Vec<UnitBorrowCallPrefixEndFact>,

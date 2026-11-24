@@ -248,6 +248,13 @@ impl CompilationUnitOwnership {
             } else {
                 Vec::new()
             },
+            return_borrow_retirements: if successful && dataflow.deferred.is_empty() {
+                let mut retirements = dataflow.return_borrow_retirements;
+                retirements.sort_by_key(|fact| fact.source.call());
+                retirements
+            } else {
+                Vec::new()
+            },
             borrow_call_handoffs: if successful && dataflow.deferred.is_empty() {
                 dataflow.borrow_call_handoffs
             } else {
@@ -436,6 +443,20 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact] {
         &self.borrow_call_handoffs
+    }
+
+    /// Sealed cleanup of this producer's returned borrow before consumer dispatch.
+    /// Keep all equal keys so the consumer can reject ambiguity.
+    #[must_use]
+    pub fn return_borrow_retirements_at(
+        &self,
+        producer: UnitExpressionId,
+    ) -> &[ReturnBorrowRetirement] {
+        let facts = &self.return_borrow_retirements;
+        let first = facts.partition_point(|fact| fact.source.call() < producer);
+        let remaining = &facts[first..];
+        let count = remaining.partition_point(|fact| fact.source.call() <= producer);
+        &remaining[..count]
     }
 
     /// 活跃 initializer 被 return 放弃时，已求值来源 token 的结束观察片。

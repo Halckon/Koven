@@ -387,7 +387,7 @@ impl Builder<'_, '_> {
             &fact,
         );
         let Some((loan, created)) =
-            self.lower_result_call(initializer, source, span, local_policy, None)?
+            self.lower_result_call(initializer, source, span, local_policy, None, None)?
         else {
             return Ok(Lowered::Diverged);
         };

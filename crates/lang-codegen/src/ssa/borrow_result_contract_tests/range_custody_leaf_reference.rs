@@ -174,11 +174,7 @@ fn ordinary_list_borrow_handoff_releases_before_moving_the_same_owner() {
     assert_success(&output, b"borrowed\nmoved\n");
 }
 
-#[test]
-fn ordinary_list_borrow_handoff_does_not_cross_unproved_returning_argument() {
-    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
-
-    let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+const EARLY_LIST_HANDOFF: &str = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
         fun observe(xs: List<Int>, n: Int): Unit {
             if (xs.size == 2 && n == 1) { println(\"borrowed\") }
         }
@@ -191,27 +187,193 @@ fn ordinary_list_borrow_handoff_does_not_cross_unproved_returning_argument() {
             consume(xs)
         }
         fun entry(): Unit { run(true); run(false) }";
-    // The straight-line handoff has no proof for cleanup while a later
-    // argument returns. Reject the original inner borrow before SSA.
-    let rejected = UnitSource::analyze("list-borrow-early-argument.ko", source)
-        .err()
-        .expect("an unproved abandonment must not acquire an executable capability");
-    assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
-    assert_eq!(
-        rejected.report.stages,
-        [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)]
+
+#[test]
+fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let unit = UnitSource::analyze("list-borrow-early-argument.ko", EARLY_LIST_HANDOFF)
+        .expect("the exact early-return handoff passes frontend analysis");
+    unit.assert_frontend_clean();
+    let declaration = unit.declaration(
+        "entry",
+        lang_frontend::name_resolution::SymbolKind::Function,
     );
-    let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
-        panic!("one ownership boundary diagnostic: {:?}", rejected.report);
+    let (program, entry) = unit
+        .lower_entry(declaration)
+        .expect("the sealed early retirement should allow the exact returning branch");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    assert_early_handoff_ssa(&program, entry);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"borrowed\nmoved\n");
+}
+
+#[test]
+fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
+    use crate::ssa::{
+        unit_lower::lower_owned_unit_with_entry,
+        unit_lower_test_support::{declaration, parsed},
     };
-    assert_eq!(*stage, "ownership");
-    assert_eq!(diagnostic.code().to_string(), "L0164");
-    assert_eq!(
-        rejected.sources.slice(diagnostic.primary_span()),
-        Ok("id(xs)")
-    );
-    assert_eq!(
-        diagnostic.primary_span().start(),
-        source.rfind("id(xs)").unwrap()
-    );
+    use lang_frontend::{
+        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
+        ownership_checking::{check_compilation_unit_ownership, owned_compilation_unit_view},
+        type_checking::{check_compilation_unit_types, complete_compilation_unit_types},
+    };
+
+    let mut sources = SourceMap::new();
+    let text = format!("package p\n{EARLY_LIST_HANDOFF}");
+    let (source, file) = parsed(&mut sources, "p/early.ko", &text);
+    let inputs = [SourceUnitInput::new("root", "p/early.ko", source, &file)];
+    let (name_environment, type_environment) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let raw = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    complete_compilation_unit_types(&sources, &inputs, &names, &type_environment, &raw).unwrap();
+    let typed = raw.validate().unwrap();
+    let ownership =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .unwrap()
+            .validate()
+            .unwrap();
+    let unit = owned_compilation_unit_view(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &typed,
+        &ownership,
+    )
+    .unwrap();
+    let (program, entry) =
+        lower_owned_unit_with_entry(&unit, declaration(&names, "p", "entry")).unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    assert_early_handoff_ssa(&program, entry);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"borrowed\nmoved\n");
+}
+
+fn assert_early_handoff_ssa(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+) {
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+
+    let module = program.module(entry.module()).unwrap();
+    let entry = module.function(entry).unwrap();
+    let Operation::DirectCall { callee, .. } = entry
+        .instructions
+        .iter()
+        .find(|instruction| matches!(instruction.operation, Operation::DirectCall { .. }))
+        .unwrap()
+        .operation
+    else {
+        unreachable!()
+    };
+    let run = module.function(callee).unwrap();
+    let owner = run
+        .instructions
+        .iter()
+        .find_map(|instruction| {
+            matches!(instruction.operation, Operation::ContainerConstruct { .. })
+                .then(|| instruction.results[0])
+        })
+        .unwrap();
+    let (source, result) = run
+        .instructions
+        .iter()
+        .find_map(|instruction| {
+            let Operation::BorrowCall { source, .. } = instruction.operation else {
+                return None;
+            };
+            Some((EntityId::Loan(source), instruction.results[0]))
+        })
+        .unwrap();
+    let (when_true, when_false) = run
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &block.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            Some((when_true, when_false))
+        })
+        .unwrap();
+    for (edge, expected) in [
+        (when_true, &["end result", "end source", "drop owner"][..]),
+        (
+            when_false,
+            &[
+                "observe",
+                "end scalar",
+                "end result",
+                "end source",
+                "consume",
+            ][..],
+        ),
+    ] {
+        let block = run.block(edge.target).unwrap();
+        let [owner, source, result] = [owner, source, result].map(|entity| {
+            let column = edge
+                .arguments
+                .iter()
+                .position(|&arg| arg == entity)
+                .unwrap();
+            block.parameters[column]
+        });
+        let mut actual = Vec::new();
+        let mut scalar_argument = None;
+        for &instruction in &block.instructions {
+            match &run.instruction(instruction).unwrap().operation {
+                Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == result => {
+                    actual.push("end result")
+                }
+                Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == source => {
+                    actual.push("end source")
+                }
+                Operation::BorrowEnd { loan } if Some(EntityId::Loan(*loan)) == scalar_argument => {
+                    actual.push("end scalar")
+                }
+                Operation::Drop { owner: dropped } if EntityId::Value(*dropped) == owner => {
+                    actual.push("drop owner")
+                }
+                Operation::DirectCall {
+                    callee, arguments, ..
+                } => {
+                    let name = &module.function(*callee).unwrap().name;
+                    if name.contains("observe")
+                        && let [received, scalar @ EntityId::Loan(_)] = arguments.as_slice()
+                        && *received == result
+                    {
+                        assert!(scalar_argument.replace(*scalar).is_none());
+                        assert_ne!(*scalar, source);
+                        assert_ne!(*scalar, result);
+                        actual.push("observe");
+                    } else if name.contains("consume") && arguments == &[owner] {
+                        actual.push("consume");
+                    } else {
+                        panic!("unexpected call on handoff path: {name} {arguments:?}");
+                    }
+                }
+                Operation::BorrowEnd { .. } | Operation::Drop { .. } => {
+                    panic!("unexpected loan or owner on handoff path")
+                }
+                _ => {}
+            }
+        }
+        assert!(matches!(&block.terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { values } if values.is_empty()));
+        assert_eq!(actual, expected);
+    }
 }

@@ -131,6 +131,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<crate::ownership_checking::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<crate::ownership_checking::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<crate::ownership_checking::UnitBorrowCallTransportFact>,
+    pub(super) return_borrow_retirements: Vec<super::super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports:
         Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
     pub(super) borrow_forward_transports:

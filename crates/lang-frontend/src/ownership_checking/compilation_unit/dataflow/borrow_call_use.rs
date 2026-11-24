@@ -15,6 +15,9 @@ use crate::{
 
 #[cfg(test)]
 pub(super) mod copy_test_observation;
+#[cfg(test)]
+pub(super) mod return_argument_probe;
+mod return_argument_shape;
 
 impl Checker<'_> {
     pub(super) fn borrow_call_argument(
@@ -45,14 +48,7 @@ impl Checker<'_> {
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
             )
-            || !self
-                .borrow_call_admission
-                .get_or_init(|| {
-                    super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
-                        self.is_nothing_expression(self.unit_expression(expression))
-                    })
-                })
-                .allows(self.parsed, call)
+            || !self.borrow_call_shape_allows(call, argument)
         {
             return None;
         }
@@ -74,6 +70,17 @@ impl Checker<'_> {
         let place = self.place(source).ok()??;
         self.borrow_call_source_supported(&place)
             .then_some((expression, copies))
+    }
+
+    fn borrow_call_shape_allows(&self, call: ExpressionId, argument: ExpressionId) -> bool {
+        self.borrow_call_admission
+            .get_or_init(|| {
+                super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
+                    self.is_nothing_expression(self.unit_expression(expression))
+                })
+            })
+            .allows(self.parsed, call)
+            || self.early_borrow_return_candidate(call, argument).is_some()
     }
 
     fn borrow_call_source_supported(
@@ -160,6 +167,12 @@ impl Checker<'_> {
                 codes::UNSUPPORTED_BORROW_FLOW,
                 "borrow argument source handoff is not proven",
                 self.parsed.ast().expressions().get(expression)?.span(),
+            );
+        }
+        if !copies && let Some(control) = self.early_borrow_return_candidate(call, argument) {
+            self.return_borrow_candidates.insert(
+                (self.unit_expression(call), self.unit_expression(argument)),
+                control,
             );
         }
         self.borrow_results.call_uses.push(BorrowCallUseFact {

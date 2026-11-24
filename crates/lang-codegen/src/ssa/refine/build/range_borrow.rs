@@ -2,10 +2,13 @@
 //! `borrow_return` / `carrier_return` contracts in the refined CFG.
 mod returns;
 
+use std::collections::BTreeSet;
+
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        BorrowSourceLoan, LoanKind as FrontendLoanKind, RangeUseSite, UnitDropPoint, UnitLoanTarget,
+        BorrowSourceLoan, LoanKind as FrontendLoanKind, RangeUseSite, UnitDropPoint,
+        UnitDropTarget, UnitLoanTarget,
     },
     parser::{CallArgument, Expression},
     source::Span,
@@ -138,6 +141,7 @@ impl Builder<'_, '_> {
         span: Span,
         local_policy: Option<Policy>,
         forwarded_entry: Option<Slot>,
+        early_controls: Option<&BTreeSet<usize>>,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let actual = self.ungrouped_expr(expression)?;
         let id = self.unit(actual);
@@ -195,7 +199,7 @@ impl Builder<'_, '_> {
                 call_span,
                 false,
                 &[],
-                None,
+                early_controls,
                 None,
                 |_| None,
                 |_, _| false,
@@ -281,6 +285,50 @@ impl Builder<'_, '_> {
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Some((result, continued)))
+    }
+
+    /// Only an original producer/consumer transaction can qualify its two
+    /// recorded AST nodes. Other syntax still goes through the ordinary guard.
+    pub(super) fn proved_early_consumer_return(
+        &self,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        origin: &UnitLoanTarget,
+        span: Span,
+    ) -> Result<Option<BTreeSet<usize>>, LoweringError> {
+        let retirement = match self
+            .inputs
+            .owned
+            .return_borrow_retirements_at(source.call())
+        {
+            [] => return Ok(None),
+            [retirement] => retirement,
+            _ => return Err(error(LoweringErrorKind::MissingFact, span)),
+        };
+        let [consumer, transported] = retirement.ended_loans();
+        let UnitLoanTarget::Place(place) = origin else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let exit = retirement.exit();
+        let control = retirement.control();
+        // The sealed transaction already holds the exact Drop from the original
+        // planner stream. Do not scan that stream again for every occurrence.
+        if (consumer.call(), consumer.argument()) != (call, argument)
+            || (transported.call(), transported.argument()) != (source.call(), source.argument())
+            || consumer.target() != origin
+            || transported.target() != origin
+            || [control, exit]
+                .iter()
+                .any(|id| id.source_unit() != self.inputs.source_unit)
+            || retirement.owner_drop().point() != UnitDropPoint::ControlTransfer(exit)
+            || retirement.owner_drop().target() != UnitDropTarget::Named(place.root())
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        Ok(Some(
+            [control.expression().index(), exit.expression().index()].into(),
+        ))
     }
 
     // Ordinary forwarding cannot return its source loan across an argument branch yet.

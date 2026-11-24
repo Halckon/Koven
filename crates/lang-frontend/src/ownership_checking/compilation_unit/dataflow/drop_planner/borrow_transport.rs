@@ -117,6 +117,137 @@ impl DropPlanner<'_, '_> {
         }
     }
 
+    /// Consume the transferred source only when the matching outer token
+    /// is removed on the recorded early return.
+    /// Do not publish it as a normal consumer retirement or producer prefix end.
+    pub(super) fn take_early_return_transport(
+        &self,
+        point: super::PlannerDropPoint,
+        consumer: &UnitLoanFact,
+        state: &mut ValueState,
+    ) -> Option<UnitLoanFact> {
+        let super::PlannerDropPoint::ControlTransfer(exit) = point else {
+            return None;
+        };
+        if consumer.kind() != LoanKind::Shared
+            || self
+                .checker
+                .return_borrow_candidates
+                .get(&(consumer.call(), consumer.argument()))
+                .is_none_or(|&(_, returned)| returned != exit)
+        {
+            return None;
+        }
+        let mut candidates =
+            state
+                .borrow_call_transports
+                .iter()
+                .enumerate()
+                .filter(|(_, pending)| {
+                    pending.consumer == consumer.call()
+                        && pending.argument == consumer.argument()
+                        && pending.source.target() == consumer.target()
+                });
+        let (row, _) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        Some(state.borrow_call_transports.remove(row).source)
+    }
+
+    /// Seal the exact, already performed exit independently of observation handles.
+    /// Operands are validated against the normal retirement of the same transaction.
+    pub(super) fn return_borrow_retirements(
+        &self,
+    ) -> Vec<crate::ownership_checking::compilation_unit::loan::ReturnBorrowRetirement> {
+        self.checker
+            .return_borrow_candidates
+            .iter()
+            .filter_map(|(&(call, argument), &(control, exit))| {
+                self.seal_return_borrow_retirement(call, argument, control, exit)
+            })
+            .collect()
+    }
+
+    fn seal_return_borrow_retirement(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        control: ExpressionId,
+        exit: ExpressionId,
+    ) -> Option<crate::ownership_checking::compilation_unit::loan::ReturnBorrowRetirement> {
+        use super::PlannerDropPoint;
+        use crate::ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+            compilation_unit::loan::ReturnBorrowRetirement,
+        };
+        let exit = self.checker.unit_expression(exit);
+        let transactions = self.iteration_actions.consumer_transports();
+        let mut matches = transactions.iter().filter(|transaction| {
+            let [consumer, _] = transaction.ended_loans();
+            consumer.call() == call && consumer.argument() == argument
+        });
+        let Some(transaction) = matches.next() else {
+            return None;
+        };
+        let [consumer, source] = transaction.ended_loans();
+        let UnitLoanTarget::Place(place) = source.target() else {
+            return None;
+        };
+        if matches.next().is_some()
+            || !place.is_root()
+            || consumer.target() != source.target()
+            || consumer.kind() != LoanKind::Shared
+            || source.kind() != LoanKind::Shared
+        {
+            return None;
+        }
+        let point = PlannerDropPoint::ControlTransfer(exit.expression());
+        let mut child = None;
+        let mut parent = None;
+        let mut release = None;
+        for (ordinal, (actual, action)) in self.iteration_actions.iter().enumerate() {
+            if *actual != point {
+                continue;
+            }
+            match action {
+                Action::EndCallLoan(loan) if loan == consumer => {
+                    if child.replace(ordinal).is_some() {
+                        return None;
+                    }
+                }
+                Action::EndCallLoan(loan) if loan == source => {
+                    if parent.replace(ordinal).is_some() {
+                        return None;
+                    }
+                }
+                Action::Drop(fact) if fact.target() == UnitDropTarget::Named(place.root()) => {
+                    if release.replace((ordinal, *fact)).is_some() {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (Some(child), Some(parent), Some((released, owner_drop))) = (child, parent, release)
+        else {
+            return None;
+        };
+        if child >= parent
+            || parent >= released
+            || owner_drop.point() != UnitDropPoint::ControlTransfer(exit)
+        {
+            return None;
+        }
+        Some(ReturnBorrowRetirement {
+            control: self.checker.unit_expression(control),
+            exit,
+            consumer: consumer.clone(),
+            source: source.clone(),
+            owner_drop,
+        })
+    }
+
     pub(super) fn finish_borrow_call_transports(
         &mut self,
         id: ExpressionId,

@@ -80,6 +80,7 @@ pub(super) fn plan_with_observations(
     let borrow_call_handoffs = planner.iteration_actions.borrow_handoffs();
     let borrow_ends = planner.iteration_actions.borrow_binding_ends();
     let borrow_call_transports = planner.iteration_actions.consumer_transports();
+    let return_borrow_retirements = planner.return_borrow_retirements();
     let borrow_forward_transports = planner.iteration_actions.forward_transports();
     #[cfg(feature = "d10-catalog-experiment")]
     let loop_catalog = planner.loop_pending();
@@ -133,6 +134,7 @@ pub(super) fn plan_with_observations(
         borrow_call_prefix_ends,
         borrow_call_handoffs,
         borrow_call_transports,
+        return_borrow_retirements,
         borrow_binding_transports: planner.borrow_binding_transports,
         borrow_forward_transports,
         exclusive_call_prefix_ends,

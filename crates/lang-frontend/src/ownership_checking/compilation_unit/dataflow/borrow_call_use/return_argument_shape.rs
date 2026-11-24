@@ -1,0 +1,324 @@
+//! Bounded typed candidate; actual planner retirement seals executable admission.
+use super::*;
+use crate::{
+    ast::{ItemId, StatementId},
+    name_resolution::{SymbolKind, UnitSymbolId},
+    parser::{
+        CallArgument, Expression, FunctionBody, FunctionForm, IntegerLiteralKind, Item,
+        LiteralKind, Statement, VariableKind,
+    },
+    type_checking::{BorrowReturnOrigin, BuiltinType, IntrinsicTypeConstructor},
+};
+use std::collections::BTreeMap;
+
+impl Checker<'_> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn early_borrow_return_candidate(
+        &self,
+        outer: ExpressionId,
+        argument: ExpressionId,
+    ) -> Option<(ExpressionId, ExpressionId)> {
+        let [first, second] = self.plain_call_arguments(outer)? else {
+            return None;
+        };
+        if first.value != argument {
+            return None;
+        }
+        let outer_call = self.typed.call(self.unit_expression(outer))?;
+        let [first_map, second_map] = outer_call.arguments() else {
+            return None;
+        };
+        if !matches!(outer_call.target(), UnitCallTarget::Declaration(_))
+            || outer_call.receiver().is_some()
+            || outer_call.aborts()
+            || outer_call.result_source() != CallableResultSource::Owned
+            || !self.builtin_expression(outer, BuiltinType::Unit)
+            || first_map.mode() != ParameterMode::Borrow
+            || second_map.mode() == ParameterMode::Inout
+            || first_map.argument_index() != 0
+            || first_map.parameter_index() != 0
+            || second_map.argument_index() != 1
+            || second_map.parameter_index() != 1
+            || first_map.crosses_thread()
+            || second_map.crosses_thread()
+            || self.typed.types().get(second_map.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        {
+            return None;
+        }
+        let [source] = self.plain_call_arguments(argument)? else {
+            return None;
+        };
+        let inner = self.typed.call(self.unit_expression(argument))?;
+        let [source_map] = inner.arguments() else {
+            return None;
+        };
+        let list = first_map.parameter_type();
+        let Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::List,
+            arguments,
+        }) = self.typed.types().get(list)
+        else {
+            return None;
+        };
+        let [element] = arguments.as_slice() else {
+            return None;
+        };
+        if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || !matches!(inner.target(), UnitCallTarget::Declaration(_))
+            || inner.receiver().is_some()
+            || inner.aborts()
+            || inner.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
+            || source_map.argument_index() != 0
+            || source_map.parameter_index() != 0
+            || source_map.mode() != ParameterMode::Borrow
+            || source_map.crosses_thread()
+            || source_map.parameter_type() != list
+            || self.typed.expression_type(self.unit_expression(argument))? != list
+            || self
+                .typed
+                .expression_type(self.unit_expression(source.value))?
+                != list
+            || !matches!(self.probe_expression(source.value)?, Expression::Name)
+        {
+            return None;
+        }
+        let place = self.place(source.value).ok()??;
+        if !place.is_root()
+            || self.symbol_kind(place.root()) != Some(SymbolKind::Variable)
+            || !self.is_move_only_variable(place.root())
+        {
+            return None;
+        }
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: Some(otherwise),
+            ..
+        } = self.probe_expression(second.value)?
+        else {
+            return None;
+        };
+        let returned = self.single_control_expression(*then_branch)?;
+        let continued = self.probe_expression_statement(*otherwise)?;
+        if !matches!(self.probe_expression(*condition)?, Expression::Name)
+            || !self.builtin_expression(*condition, BuiltinType::Boolean)
+            || !matches!(
+                self.probe_expression(returned)?,
+                Expression::Return { value: None, .. }
+            )
+            || !matches!(
+                self.probe_expression(continued)?,
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            )
+            || !self.builtin_expression(continued, BuiltinType::Int)
+        {
+            return None;
+        }
+        self.direct_return_borrow_caller(outer, *condition, place.root())
+            .then_some((second.value, returned))
+    }
+
+    fn direct_return_borrow_caller(
+        &self,
+        outer: ExpressionId,
+        condition: ExpressionId,
+        root: UnitSymbolId,
+    ) -> bool {
+        let ast = self.parsed.ast();
+        let Some(condition) = ast
+            .expressions()
+            .get(condition)
+            .ok()
+            .and_then(|node| self.reference_symbol(node.span()))
+        else {
+            return false;
+        };
+        let Some(&item) = self
+            .direct_return_borrow_callers
+            .get_or_init(|| self.index_direct_return_callers())
+            .get(&self.unit_expression(outer))
+        else {
+            return false;
+        };
+        let Ok(node) = ast.items().get(item) else {
+            return false;
+        };
+        let Item::Function {
+            extension_receiver: None,
+            type_parameters,
+            parameters,
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    ..
+                },
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        let [parameter] = parameters.as_slice() else {
+            return false;
+        };
+        if !type_parameters.is_empty()
+            || parameter.mode_marker.is_some()
+            || self.marker_symbol(parameter.name).copied() != Some(condition)
+        {
+            return false;
+        }
+        let Ok(body) = ast.statements().get(*body) else {
+            return false;
+        };
+        let Statement::Block { elements } = body.payload() else {
+            return false;
+        };
+        let [local, _, tail] = elements.as_slice() else {
+            return false;
+        };
+        let Ok(local) = ast.statements().get(*local) else {
+            return false;
+        };
+        let Statement::LocalVariable { declaration } = local.payload() else {
+            return false;
+        };
+        let Ok(declaration) = ast.items().get(*declaration) else {
+            return false;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name,
+            initializer,
+            ..
+        } = declaration.payload()
+        else {
+            return false;
+        };
+        if self.marker_symbol(*name).copied() != Some(root)
+            || self
+                .typed
+                .container_construction(self.unit_expression(*initializer))
+                .is_none()
+            || !self.plain_call_arguments(*initializer).is_some_and(|args| {
+                !args.is_empty()
+                    && args.iter().all(|arg| {
+                        matches!(
+                            self.probe_expression(arg.value),
+                            Some(Expression::Literal(LiteralKind::Integer(
+                                IntegerLiteralKind::Unsuffixed
+                            )))
+                        )
+                    })
+            })
+        {
+            return false;
+        }
+        let Some(tail) = self.probe_expression_statement(*tail) else {
+            return false;
+        };
+        let Some([arg]) = self.plain_call_arguments(tail) else {
+            return false;
+        };
+        let Some(call) = self.typed.call(self.unit_expression(tail)) else {
+            return false;
+        };
+        matches!(call.target(), UnitCallTarget::Declaration(_))
+            && !call.aborts()
+            && call.receiver().is_none()
+            && call.result_source() == CallableResultSource::Owned
+            && self.builtin_expression(tail, BuiltinType::Unit)
+            && matches!(call.arguments(), [mapping] if mapping.mode() == ParameterMode::Value
+                    && mapping.argument_index() == 0 && mapping.parameter_index() == 0
+                    && !mapping.crosses_thread())
+            && matches!(self.probe_expression(arg.value), Some(Expression::Name))
+            && self
+                .place(arg.value)
+                .ok()
+                .flatten()
+                .is_some_and(|place| place.is_root() && place.root() == root)
+    }
+
+    /// Index only the direct middle statement in the supported top-level body shape.
+    /// Other caller constraints are still checked against its exact AST and types.
+    fn index_direct_return_callers(&self) -> BTreeMap<UnitExpressionId, ItemId> {
+        let ast = self.parsed.ast();
+        self.parsed
+            .roots()
+            .iter()
+            .copied()
+            .filter_map(|item| {
+                let Item::Function {
+                    extension_receiver: None,
+                    form:
+                        FunctionForm::Explicit {
+                            body: FunctionBody::Block(body),
+                            ..
+                        },
+                    ..
+                } = ast.items().get(item).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [_, call, _] = elements.as_slice() else {
+                    return None;
+                };
+                let call = self.probe_expression_statement(*call)?;
+                matches!(self.probe_expression(call)?, Expression::Call { .. })
+                    .then_some((self.unit_expression(call), item))
+            })
+            .collect()
+    }
+
+    fn plain_call_arguments(&self, id: ExpressionId) -> Option<&[CallArgument]> {
+        let Expression::Call {
+            callee,
+            type_arguments,
+            arguments,
+            ..
+        } = self.probe_expression(id)?
+        else {
+            return None;
+        };
+        (type_arguments.is_empty()
+            && matches!(self.probe_expression(*callee)?, Expression::Name)
+            && arguments
+                .iter()
+                .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()))
+        .then_some(arguments)
+    }
+
+    fn probe_expression(&self, id: ExpressionId) -> Option<&Expression> {
+        Some(self.parsed.ast().expressions().get(id).ok()?.payload())
+    }
+
+    fn single_control_expression(&self, id: StatementId) -> Option<ExpressionId> {
+        let Statement::ControlBody { elements } =
+            self.parsed.ast().statements().get(id).ok()?.payload()
+        else {
+            return None;
+        };
+        let [statement] = elements.as_slice() else {
+            return None;
+        };
+        self.probe_expression_statement(*statement)
+    }
+
+    fn probe_expression_statement(&self, id: StatementId) -> Option<ExpressionId> {
+        let Statement::Expression { expression } =
+            self.parsed.ast().statements().get(id).ok()?.payload()
+        else {
+            return None;
+        };
+        Some(*expression)
+    }
+
+    fn builtin_expression(&self, id: ExpressionId, expected: BuiltinType) -> bool {
+        self.typed
+            .expression_type(self.unit_expression(id))
+            .and_then(|ty| self.typed.types().get(ty))
+            == Some(&UnitTypeKind::Builtin(expected))
+    }
+}

@@ -184,6 +184,7 @@ pub(super) fn analyze_inner(
         dataflow.string_clone_loan_ends.clear();
         dataflow.borrow_call_handoffs.clear();
         dataflow.borrow_call_transports.clear();
+        dataflow.return_borrow_retirements.clear();
         dataflow.borrow_binding_transports.clear();
         dataflow.borrow_forward_transports.clear();
         dataflow.borrow_call_prefix_ends.clear();

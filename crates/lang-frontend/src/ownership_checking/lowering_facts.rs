@@ -212,6 +212,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn borrow_binding_transports(&self) -> &[UnitBorrowBindingTransportFact];
     /// Original borrow call handoffs query.
     fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact];
+    /// Bounded pre-dispatch retirement; not a normal CallReturn or general CFG permission.
+    fn return_borrow_retirements_at(
+        &self,
+        _producer: UnitExpressionId,
+    ) -> &[ReturnBorrowRetirement] {
+        &[]
+    }
     /// Original call argument completed query.
     fn call_argument_completed(&self, expression: UnitExpressionId) -> bool;
     /// Original call may dispatch query.
@@ -487,6 +494,12 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
     fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact] {
         CompilationUnitOwnership::borrow_call_handoffs(self)
+    }
+    fn return_borrow_retirements_at(
+        &self,
+        producer: UnitExpressionId,
+    ) -> &[ReturnBorrowRetirement] {
+        CompilationUnitOwnership::return_borrow_retirements_at(self, producer)
     }
     fn call_argument_completed(&self, expression: UnitExpressionId) -> bool {
         CompilationUnitOwnership::call_argument_completed(self, expression)

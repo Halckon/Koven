@@ -95,7 +95,7 @@ impl Builder<'_, '_> {
                     None
                 };
                 let Some((loan, _)) =
-                    self.lower_result_call(actual, source, node_span, None, entry_loan)?
+                    self.lower_result_call(actual, source, node_span, None, entry_loan, None)?
                 else {
                     return Ok(Lowered::Diverged);
                 };

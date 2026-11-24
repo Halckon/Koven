@@ -100,7 +100,37 @@ impl Checker<'_> {
                 self.check_item(root, super::State::default())?;
             }
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
-                super::drop_planner::plan(self)
+                let plan = super::drop_planner::plan(self)?;
+                if plan.deferred.is_empty()
+                    && plan.return_borrow_retirements.len() != self.return_borrow_candidates.len()
+                {
+                    let missing: Vec<_> = self
+                        .return_borrow_candidates
+                        .keys()
+                        .copied()
+                        .filter(|&(call, argument)| {
+                            !plan.return_borrow_retirements.iter().any(|fact| {
+                                (fact.consumer.call(), fact.consumer.argument()) == (call, argument)
+                            })
+                        })
+                        .collect();
+                    for (_, argument) in missing {
+                        let span = self
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(argument.expression())?
+                            .span();
+                        self.emit_borrow_binding_diagnostic(
+                            crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                            "caller borrow result return retirement is not proven",
+                            span,
+                        )?;
+                    }
+                    Ok(super::drop_planner::Analysis::default())
+                } else {
+                    Ok(plan)
+                }
             } else {
                 Ok(super::drop_planner::Analysis::default())
             }

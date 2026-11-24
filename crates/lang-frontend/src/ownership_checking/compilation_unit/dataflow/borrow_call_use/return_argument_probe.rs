@@ -1,0 +1,230 @@
+//! Strict Unit proof and neighboring controls for bounded return handoff.
+use super::*;
+use crate::ownership_checking::{
+    UnitDropTarget, UnitIterationCleanupAction as Action, UnitLoanAction,
+    compilation_unit::formed_tests::Fixture,
+};
+#[test]
+fn returning_argument_retires_transported_source_before_owner_in_planner_probe() {
+    let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(xs: List<Int>, n: Int): Unit {
+            if (xs.size == 2 && n == 1) { println(\"borrowed\") }
+        }
+        fun consume(own xs: List<Int>): Unit {
+            if (xs.size == 2) { println(\"moved\") }
+        }
+        fun run(stop: Boolean): Unit {
+            val xs = listOf(7, 9)
+            observe(id(xs), if (stop) { return } else 1)
+            consume(xs)
+        }
+        fun entry(): Unit { run(true); run(false) }";
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("list-borrow-early-argument.ko", source, rooted);
+        let expression =
+            |syntax| UnitExpressionId::new(fixture.source(0), fixture.expression(0, syntax));
+        let outer = expression("observe(id(xs), if (stop) { return } else 1)");
+        let inner = expression("id(xs)");
+        let exit = DropPoint::ControlTransfer(expression("return"));
+        let unit = fixture.source(0);
+        let local_offset = source.find("val xs =").unwrap() + "val ".len();
+        let local = fixture.names.names().source_units()[unit.index()]
+            .resolution()
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.span().start() == local_offset && symbol.name() == "xs")
+            .map(|symbol| crate::name_resolution::UnitSymbolId::new(unit, symbol.id()))
+            .expect("actual local List declaration, not an equally named parameter");
+        let owned = fixture.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        let [fact] = owned.borrow_results().call_uses() else {
+            panic!("one actual checker handoff");
+        };
+        assert_eq!(
+            (fact.call(), fact.argument(), fact.expression()),
+            (outer, inner, inner)
+        );
+        let [normal] = owned.borrow_call_transports() else {
+            panic!(
+                "one actual normal retirement: {:?}",
+                owned.borrow_call_transports()
+            );
+        };
+        let [consumer, transported] = normal.ended_loans();
+        assert_eq!((consumer.call(), consumer.argument()), (outer, inner));
+        assert_eq!(transported.call(), inner);
+        assert_eq!(transported.argument(), fact.source_loan().argument());
+        assert_eq!(transported.target(), fact.origin());
+
+        let [retirement] = owned.return_borrow_retirements.as_slice() else {
+            panic!("one sealed actual exit, independent of observation");
+        };
+        assert_eq!(DropPoint::ControlTransfer(retirement.exit), exit);
+        assert_eq!(
+            (&retirement.consumer, &retirement.source),
+            (consumer, transported)
+        );
+        assert_eq!(retirement.owner_drop.point(), exit);
+        assert_eq!(retirement.owner_drop.target(), UnitDropTarget::Named(local));
+
+        let [catalog] = owned.loan_action_observations() else {
+            panic!("one source observation");
+        };
+        let actions = catalog.actions();
+        let transfers: Vec<_> = actions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, action)| match action {
+                UnitLoanAction::BorrowConsumerTransfer {
+                    source,
+                    consumer,
+                    argument,
+                } if (source, *consumer, *argument) == (transported, outer, inner) => Some(i),
+                _ => None,
+            })
+            .collect();
+        let [transfer] = transfers.as_slice() else {
+            panic!("one exact planner transport: {actions:?}");
+        };
+        let cleanup: Vec<_> = actions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, action)| match action {
+                UnitLoanAction::Cleanup { point, action } if *point == exit => Some((i, action)),
+                _ => None,
+            })
+            .collect();
+        let child = cleanup
+            .iter()
+            .find_map(|(i, action)| {
+                matches!(action, Action::EndCallLoan(loan) if loan == consumer).then_some(*i)
+            })
+            .expect("the actual outer token is removed on return");
+        let drop = cleanup.iter().find_map(|(i, action)| {
+            matches!(action, Action::Drop(fact) if fact.target() == UnitDropTarget::Named(local)).then_some(*i)
+        }).expect("the actual backing owner is dropped on return");
+        assert!(*transfer < child && child < drop);
+        let parents: Vec<_> = cleanup
+            .iter()
+            .filter_map(|(i, action)| {
+                matches!(action, Action::EndCallLoan(loan) if loan == transported).then_some(*i)
+            })
+            .collect();
+        let [parent] = parents.as_slice() else {
+            panic!("exactly one actual transported source retirement: {cleanup:?}");
+        };
+        assert_eq!(*parent, child + 1);
+        assert_eq!(drop, parent + 1);
+        #[cfg(feature = "loan-observation-test-support")]
+        {
+            use crate::ownership_checking::{legacy_ownership_eq, with_loan_observation};
+            let off = with_loan_observation(false, || fixture.shared());
+            assert!(off.loan_action_observations().is_empty());
+            assert!(legacy_ownership_eq(&owned, &off));
+        }
+    }
+}
+
+#[test]
+fn early_argument_probe_leaves_neighboring_source_shapes_rejected() {
+    for (parameter, body, inner) in [
+        (
+            "Int",
+            "observe(id(xs), if (!stop) { return } else 1)",
+            "id(xs)",
+        ),
+        (
+            "Int",
+            "observe(id(xs), if (stop) { return } else (1))",
+            "id(xs)",
+        ),
+        (
+            "Int",
+            "observe(id(xs), if (stop) { val marker = 1; return } else 1)",
+            "id(xs)",
+        ),
+        (
+            "Int",
+            "observe(id(xs), if (stop) 1 else { return })",
+            "id(xs)",
+        ),
+        (
+            "Long",
+            "observe(id(xs), if (stop) { return } else 1L)",
+            "id(xs)",
+        ),
+        (
+            "Int",
+            "observe(id((xs)), if (stop) { return } else 1)",
+            "id((xs))",
+        ),
+    ] {
+        let source = format!(
+            "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(xs: List<Int>, n: {parameter}): Unit {{}}
+            fun consume(own xs: List<Int>): Unit {{}}
+            fun run(stop: Boolean): Unit {{ val xs = listOf(7, 9); {body}; consume(xs) }}"
+        );
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("neighbor.ko", &source, rooted);
+            let baseline = fixture.shared();
+            let [diagnostic] = baseline.diagnostics() else {
+                panic!("{body}: {:?}", baseline.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0164", "{body}");
+            assert_eq!(fixture.sources.slice(diagnostic.primary_span()), Ok(inner));
+            assert!(baseline.borrow_results().call_uses().is_empty(), "{body}");
+            assert!(baseline.borrow_call_transports().is_empty(), "{body}");
+            assert!(baseline.return_borrow_retirements.is_empty(), "{body}");
+        }
+    }
+}
+
+#[test]
+fn adjacent_handoff_callers_keep_distinct_retirements() {
+    use std::collections::BTreeSet;
+    let mut source = String::from(
+        "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+         fun observe(xs: List<Int>, n: Int): Unit {}
+         fun consume(own xs: List<Int>): Unit {}",
+    );
+    let mut callers = Vec::new();
+    for index in 0..16 {
+        let start = source.len();
+        source.push_str(&format!(
+            "\nfun caller{index}(stop: Boolean): Unit {{
+                val xs = listOf(7)
+                observe(id(xs), if (stop) {{ return }} else 1)
+                consume(xs)
+            }}"
+        ));
+        callers.push(start..source.len());
+    }
+
+    let fixture = Fixture::standard_source("adjacent-handoffs.ko", &source, false);
+    let owned = fixture.shared();
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+    assert_eq!(owned.return_borrow_retirements.len(), callers.len());
+
+    let expressions = fixture.parsed[0].ast().expressions();
+    let mut covered = BTreeSet::new();
+    for proof in &owned.return_borrow_retirements {
+        let span = |id: UnitExpressionId| {
+            assert_eq!(id.source_unit(), fixture.source(0));
+            expressions.get(id.expression()).unwrap().span()
+        };
+        let outer = span(proof.consumer.call());
+        let inner = span(proof.source.call());
+        let exit = span(proof.exit);
+        let caller = callers
+            .iter()
+            .position(|range| range.contains(&outer.start()))
+            .expect("retirement must belong to one generated caller");
+        let range = &callers[caller];
+        assert!(range.contains(&inner.start()));
+        assert!(range.contains(&exit.start()));
+        assert!(covered.insert(caller), "exactly one retirement per caller");
+    }
+}
