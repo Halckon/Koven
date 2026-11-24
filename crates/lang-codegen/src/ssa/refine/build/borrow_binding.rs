@@ -434,15 +434,34 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
     ) -> Result<(), LoweringError> {
-        let ends: Vec<_> = self
-            .inputs
-            .owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|fact| fact.point() == point)
-            .copied()
-            .collect();
+        let facts = self.inputs.owned.borrow_results().ends();
+        if facts.is_empty() {
+            return Ok(());
+        }
+        let matching = |fact: &&lang_frontend::ownership_checking::BorrowBindingEndFact<
+            lang_frontend::name_resolution::UnitSymbolId,
+            UnitDropPoint,
+        >| {
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| c.binding_end_rows += 1);
+            fact.point() == point
+        };
+        #[cfg(test)]
+        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+            c.binding_end_queries += 1;
+            c.binding_end_full_scan_rows += facts.len();
+        });
+        let ends: Vec<_> = if let Some(index) = self.inputs.drop_index {
+            index
+                .binding_end_rows(point, facts)
+                .iter()
+                .filter_map(|&row| facts.get(row))
+                .filter(matching)
+                .copied()
+                .collect()
+        } else {
+            facts.iter().filter(matching).copied().collect()
+        };
         // A control transfer ends the bindings on its own path only; the fall-through path
         // still holds them (SPEC-0393).
         let transfer = matches!(point, UnitDropPoint::ControlTransfer(_));

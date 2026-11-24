@@ -12,6 +12,10 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) emission_drop_queries: usize,
     pub(in crate::ssa::refine) emission_drop_full_scan_rows: usize,
     pub(in crate::ssa::refine) emission_conditional_index_rows: usize,
+    pub(in crate::ssa::refine) binding_end_index_rows: usize,
+    pub(in crate::ssa::refine) binding_end_rows: usize,
+    pub(in crate::ssa::refine) binding_end_queries: usize,
+    pub(in crate::ssa::refine) binding_end_full_scan_rows: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -238,6 +242,10 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 emission_drop_queries: 0,
                 emission_drop_full_scan_rows: 0,
                 emission_conditional_index_rows: 0,
+                binding_end_index_rows: 0,
+                binding_end_rows: 0,
+                binding_end_queries: 0,
+                binding_end_full_scan_rows: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_index_rows: 0,
@@ -645,4 +653,71 @@ fn drop_emission_preselects_exact_points_instead_of_rescanning_unit() {
         );
     }
     assert_eq!(large.emission_drop_rows, 2 * small.emission_drop_rows);
+}
+
+#[test]
+fn borrow_binding_end_emission_visits_only_exact_point_rows() {
+    let count = |n| {
+        let mut text =
+            String::from("fun view(source: String): borrow String from source = source\n");
+        for i in 0..n {
+            writeln!(text, "fun show{i}(source: String): Unit {{ block {{ borrow val item = view(source); println((item)) }} }}").unwrap();
+        }
+        text.push_str("fun entry(): Unit {\n");
+        for i in 0..n {
+            writeln!(text, "show{i}(\"msg\")").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "binding_end_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        let ((result, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, decl,
+                )
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.starts_with("koven.show"))
+                .count(),
+            n,
+            "{routes:?}"
+        );
+        let facts = owned.ownership().borrow_results().ends().len();
+        assert_eq!(facts, n, "{counts:?}");
+        assert_eq!(counts.binding_end_index_rows, n, "{counts:?}");
+        assert_eq!(counts.binding_end_rows, n, "{counts:?}");
+        assert!(counts.binding_end_queries >= n, "{counts:?}");
+        assert_eq!(
+            counts.binding_end_full_scan_rows,
+            n * counts.binding_end_queries
+        );
+        assert!(
+            counts.binding_end_index_rows + counts.binding_end_rows
+                < counts.binding_end_full_scan_rows
+        );
+        eprintln!("N={n}: borrow binding end counts {counts:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        counts
+    };
+    let small = count(8);
+    let large = count(16);
+    assert_eq!(large.binding_end_rows, 2 * small.binding_end_rows);
 }
