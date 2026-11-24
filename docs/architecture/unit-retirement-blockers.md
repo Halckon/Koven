@@ -54,6 +54,23 @@ D10-02 的另一个独立见证是旧 `pending_temporary_capture_loan_end_names_
 在迁移旧测试前，需要保留实际选中环境直到调用点，证明其各自的来源及清理，不可把
 条件分支的两个不同布局合流为一个无来源的环境。原 Single 见证仍保留。
 
+D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
+Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
+或 loan。其余五个前端已发布迭代事实，但经普通 MemoryDocument SSA 入口仍各自拒绝：
+
+| 原测试位置 | 具体形状 | 当前卡点 |
+|---|---|---|
+| [nested_instance_replay.rs](../../crates/lang-frontend/tests/ownership_iteration/nested_instance_replay.rs) | 具体 lambda 与 opaque 参数混用 | `own cb: move () -> Unit`，与 owned callable Value 参数 ABI 另算 |
+| 同上 | 具体 lambda 与函数返回的 callable 混用 | 捕获 `g` |
+| [recursive_capture_graph.rs](../../crates/lang-frontend/tests/ownership_iteration/recursive_capture_graph.rs) | 同一个 owner 分别进入互斥的两条父环境路径 | 捕获 `base` |
+| 同上 | 同一 lambda 的两次动态形成经两条父环境路径共存 | 捕获 `first` |
+| 同上 | 同一共享捕获经两条父环境路径共存 | 前端 L0164，捕获 `xs` |
+| [enclosing_leaf_snapshots.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_leaf_snapshots.rs) | enclosing 环境内运输已知与 opaque 叶子 | enclosing thunk 内的 `move { base() }` |
+
+五项 SSA 结果都是 `UnsupportedNode`；未产出可验证 SSA、LLVM 或 native。前端通过不代表
+环境运输等价，也不能把不同卡点合成一个放行条件。这六个原 Single 见证均保留。迁移前需在
+实际运行边上核对父子环境、互斥条件与同一源码 lambda 的不同实例，不把上述拒绝冻结为新正例。
+
 已迁移原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs`：双 Unit 前端证明
 `read(x)` 借用原参数且回边不释放；Refine Verifier 对照实际 wrapper 从入口运输到 header、
 body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空边只 take 原 payload，
