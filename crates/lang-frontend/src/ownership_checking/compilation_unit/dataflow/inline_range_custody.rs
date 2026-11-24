@@ -44,14 +44,68 @@ impl Checker<'_> {
             || outer.result_source() != CallableResultSource::Owned
             || self.typed.types().get(outer.return_type())
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-            || !matches!(outer.arguments(), [arg] if arg.mode() == ParameterMode::Borrow && !arg.crosses_thread())
             || argument != carrier
             || !self.borrow_call_shape_allows(consumer, argument)
         {
             return None;
         }
-        self.inline_range_carrier(carrier, Destination::Call(consumer), None)
-            .or_else(|| self.inline_derived_range_parent_scope(carrier))
+        match outer.arguments() {
+            [arg] if arg.mode() == ParameterMode::Borrow && !arg.crosses_thread() => self
+                .inline_range_carrier(carrier, Destination::Call(consumer), None)
+                .or_else(|| self.inline_derived_range_parent_scope(carrier)),
+            [_, _] => self.inline_range_pair_scope(consumer, carrier),
+            _ => None,
+        }
+    }
+
+    fn inline_range_pair_scope(
+        &self,
+        consumer: ExpressionId,
+        carrier: ExpressionId,
+    ) -> Option<Scope> {
+        let ast = self.parsed.ast();
+        let Expression::Call { arguments, .. } = ast.expressions().get(consumer).ok()?.payload()
+        else {
+            return None;
+        };
+        let [first, second] = arguments.as_slice() else {
+            return None;
+        };
+        if first.value == second.value || ![first.value, second.value].contains(&carrier) {
+            return None;
+        }
+        let outer = self.typed.call(self.unit_expression(consumer))?;
+        let pair_member = |index, arg: &crate::parser::CallArgument| {
+            let id = self.unit_expression(arg.value);
+            let mapping = outer
+                .arguments()
+                .iter()
+                .find(|mapping| mapping.parameter_index() == index)?;
+            if arg.named_prefix.is_some()
+                || arg.mode_marker.is_some()
+                || mapping.argument_index() != index
+                || mapping.mode() != ParameterMode::Borrow
+                || mapping.crosses_thread()
+                || self.typed.expression_type(id) != Some(mapping.parameter_type())
+                || self.typed.call(id)?.range_construction().is_some()
+            {
+                return None;
+            }
+            let scope = self.inline_range_carrier(arg.value, Destination::Call(consumer), None)?;
+            let source = self.borrowed_call_source(scope.producer)?;
+            let place = self.place(source).ok()??;
+            (place.is_root()).then_some((scope, place.root()))
+        };
+        let (first_scope, left) = pair_member(0, first)?;
+        let (second_scope, right) = pair_member(1, second)?;
+        if left == right {
+            return None;
+        }
+        Some(if carrier == first.value {
+            first_scope
+        } else {
+            second_scope
+        })
     }
 
     // The destination (synchronous call or explicit binding) was proved

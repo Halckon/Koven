@@ -35,19 +35,7 @@ impl RefineInputs<'_> {
                 && matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root()))
             .then_some(upstream);
         }
-        let facts = self.owned.borrow_results().range_uses();
-        let fact = if let Some(index) = self.drop_index {
-            index.inline_range(facts, carrier)?
-        } else {
-            let mut uses = facts.iter().filter(|fact| {
-                fact.expression() == carrier && fact.upstream_source_loan().is_some()
-            });
-            let first = uses.next()?;
-            if uses.next().is_some() {
-                return None;
-            }
-            first
-        };
+        let fact = self.unique_inline_range_use(carrier)?;
         let origin = fact.source_loan();
         let upstream = fact.upstream_source_loan()?;
         if carrier.source_unit() != self.source_unit {
@@ -68,6 +56,12 @@ impl RefineInputs<'_> {
                 if let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() {
                     matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
                         || self.is_inline_derived_range_consumer(
+                            consumer,
+                            carrier,
+                            arguments,
+                            fact.origin(),
+                        )
+                        || self.is_inline_range_pair_consumer(
                             consumer,
                             carrier,
                             arguments,
@@ -99,6 +93,104 @@ impl RefineInputs<'_> {
             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()))
         .then_some(upstream)
     }
+    fn unique_inline_range_use(
+        &self,
+        carrier: UnitExpressionId,
+    ) -> Option<&super::drop_index::RangeContinuation> {
+        let facts = self.owned.borrow_results().range_uses();
+        if let Some(index) = self.drop_index {
+            index.inline_range(facts, carrier)
+        } else {
+            let mut uses = facts.iter().filter(|fact| {
+                fact.expression() == carrier && fact.upstream_source_loan().is_some()
+            });
+            let first = uses.next()?;
+            if uses.next().is_some() {
+                return None;
+            }
+            Some(first)
+        }
+    }
+
+    fn is_inline_range_pair_consumer(
+        &self,
+        consumer: UnitExpressionId,
+        carrier: UnitExpressionId,
+        arguments: &[lang_frontend::parser::CallArgument],
+        origin: &UnitLoanTarget,
+    ) -> bool {
+        use lang_frontend::{
+            ownership_checking::RangeUseSite,
+            type_checking::{
+                BuiltinType, CallableResultSource, IntrinsicTypeConstructor, ParameterMode,
+                UnitCallTarget, UnitTypeKind,
+            },
+        };
+        let [first, second] = arguments else {
+            return false;
+        };
+        let other = match (
+            first.value == carrier.expression(),
+            second.value == carrier.expression(),
+        ) {
+            (true, false) => second.value,
+            (false, true) => first.value,
+            _ => return false,
+        };
+        let Some(call) = self.typed.call(consumer) else {
+            return false;
+        };
+        let UnitLoanTarget::Place(root) = origin else {
+            return false;
+        };
+        let other = UnitExpressionId::new(consumer.source_unit(), other);
+        let Some(peer) = self.unique_inline_range_use(other) else {
+            return false;
+        };
+        let UnitLoanTarget::Place(other_root) = peer.origin() else {
+            return false;
+        };
+        let peer_source = peer.source_loan();
+        root.is_root()
+            && other_root.is_root()
+            && root.root() != other_root.root()
+            && peer.site() == RangeUseSite::Call(consumer)
+            && peer_source.call() == other
+            && peer.upstream_source_loan().is_some_and(|loan| {
+                loan.call() == peer_source.argument()
+                    && loan.argument().source_unit() == consumer.source_unit()
+            })
+            && arguments
+                .iter()
+                .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none())
+            && matches!(call.target(), UnitCallTarget::Declaration(_))
+            && call.receiver().is_none()
+            && !call.aborts()
+            && call.result_source() == CallableResultSource::Owned
+            && self.typed.types().get(call.return_type())
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            && call.arguments().len() == arguments.len()
+            && arguments.iter().enumerate().all(|(index, arg)| {
+                call.arguments().iter().any(|mapping| {
+                    mapping.argument_index() == index
+                        && mapping.parameter_index() == index
+                        && mapping.mode() == ParameterMode::Borrow
+                        && !mapping.crosses_thread()
+                        && self
+                            .typed
+                            .expression_type(UnitExpressionId::new(self.source_unit, arg.value))
+                            == Some(mapping.parameter_type())
+                        && matches!(
+                            self.typed.types().get(mapping.parameter_type()),
+                            Some(UnitTypeKind::Intrinsic {
+                                constructor: IntrinsicTypeConstructor::View,
+                                ..
+                            })
+                        )
+                })
+            })
+    }
+
     fn inline_range_binding(
         &self,
         initializer: UnitExpressionId,
