@@ -39,15 +39,34 @@ pub(in crate::ssa) fn owned_string_presence_only(
     typed: &CompilationUnitTypes,
     plan: &UnitNullableWhenOwnershipPlan,
 ) -> bool {
+    owned_string_presence_candidate(typed, plan)
+        && !typed
+            .nullable_when_uses()
+            .iter()
+            .any(|use_| use_.control() == plan.descriptor().expression())
+}
+
+/// Ordinary Refine shares its immutable typed-use index across subset and emission.
+pub(super) fn refined_owned_string_presence_only(
+    inputs: &RefineInputs<'_>,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> bool {
+    owned_string_presence_candidate(inputs.typed, plan)
+        && inputs
+            .nullable_when_uses(plan.descriptor().expression())
+            .next()
+            .is_none()
+}
+
+fn owned_string_presence_candidate(
+    typed: &CompilationUnitTypes,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> bool {
     let descriptor = plan.descriptor();
     descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot
         && typed.types().get(descriptor.inner_type())
             == Some(&UnitTypeKind::Builtin(BuiltinType::String))
         && plan.uses().is_empty()
-        && !typed
-            .nullable_when_uses()
-            .iter()
-            .any(|use_| use_.control() == descriptor.expression())
 }
 
 /// The initial narrowed target is a write, not an actual payload read. In

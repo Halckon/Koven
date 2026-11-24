@@ -92,7 +92,7 @@ impl Builder<'_, '_> {
                 self.temporaries.insert(*operand, owner);
             }
         }
-        let presence_only = nullable_when::owned_string_presence_only(inputs.typed, source.plan)
+        let presence_only = nullable_when::refined_owned_string_presence_only(inputs, source.plan)
             || nullable_when::owned_class_replacement_target(inputs, source.plan).is_some();
         let proof = (!presence_only).then(|| {
             self.body.slot(EntityType::Loan {

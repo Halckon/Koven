@@ -261,7 +261,10 @@ impl Checker<'_, '_> {
         let write_only =
             super::super::nullable_when::owned_class_replacement_target(self.inputs, source.plan);
         let presence_only = write_only.is_some()
-            || super::super::owned_string_presence_only(self.inputs.typed, source.plan);
+            || super::super::nullable_when::refined_owned_string_presence_only(
+                self.inputs,
+                source.plan,
+            );
         let supported = if source.copyable_scalar {
             self.copyability_of(nullable) == Copyability::Copyable
                 && self.copyability_of(inner) == Copyability::Copyable

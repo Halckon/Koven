@@ -142,3 +142,60 @@ else -> { x = null } } }
             .is_none()
     );
 }
+
+#[test]
+fn owned_string_presence_probes_without_reading_sibling_witnesses() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{model::Operation, refine::observe_routing},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for callers in [8, 16] {
+        let mut source = String::from("class Node {}\nfun see(node: Node): Unit {}\n");
+        for index in 0..callers {
+            writeln!(source, "fun clear{index}(own input: Node?): Unit {{ var x = input\nwhen (x) {{ null -> {{}}\nelse -> {{ x = null\n if (x != null) {{ see(x) }} }} }} }}").unwrap();
+            writeln!(source, "fun tag{index}(own text: String?): Unit {{ when (text) {{ null -> println(\"null\")\nelse -> println(\"present\") }} }}").unwrap();
+        }
+        source += "fun entry(): Unit {\n";
+        for index in 0..callers {
+            writeln!(source, "clear{index}(null)\ntag{index}(null)").unwrap();
+        }
+        source += "}";
+        let unit = UnitSource::analyze("owned-string-presence-work.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.types().nullable_when_uses().len(),
+            callers,
+            "only the sibling clears publish typed use rows"
+        );
+        let counts = measure(|| {
+            let (result, routes) = observe_routing(|| {
+                unit.lower_entry(unit.declaration("entry", SymbolKind::Function))
+            });
+            let (program, entry) = result.unwrap();
+            let tags = program.modules[0]
+                .functions
+                .iter()
+                .filter(|f| f.name.contains(".tag"));
+            assert_eq!(tags.clone().count(), callers);
+            for tag in tags {
+                assert!(routes.contains(&tag.name), "{routes:?}");
+                assert_eq!(
+                    tag.instructions
+                        .iter()
+                        .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
+                        .count(),
+                    1
+                );
+            }
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        });
+        assert_eq!(
+            (counts.0, counts.1, counts.2),
+            (callers, 6 * callers, 3 * callers),
+            "each String subject adds two empty probes (subset and emission), no sibling row visits"
+        );
+    }
+}
