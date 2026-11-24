@@ -103,12 +103,7 @@ impl Checker<'_> {
         }
         uses.truncate(len);
     }
-    pub(super) fn is_range_return_expression(&self, expression: ExpressionId) -> bool {
-        self.borrow_results
-            .range_returns
-            .iter()
-            .any(|fact| fact.expression() == self.unit_expression(expression))
-    }
+
     pub(super) fn range_call_is_proven(
         &self,
         call: &crate::type_checking::UnitCallDescriptor,

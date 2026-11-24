@@ -27,6 +27,15 @@ pub(super) fn index_range_upstream(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> 
 }
 
 impl DropPlanner<'_, '_> {
+    pub(super) fn borrow_return_reads(&self, expression: UnitExpressionId) -> bool {
+        #[cfg(test)]
+        {
+            let [queries, probes] = self.return_lookup_probe.get();
+            self.return_lookup_probe.set([queries + 1, probes + 1]);
+        }
+        self.return_reads.contains(&expression)
+    }
+
     pub(super) fn range_use(&self, expression: ExpressionId) -> Option<&UnitRangeUse> {
         self.range_use_index
             .get(&self.checker.unit_expression(expression))

@@ -48,7 +48,7 @@ mod short_circuit;
 mod string;
 mod string_when;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ast::{ExpressionId, ItemId, StatementId},
@@ -164,6 +164,8 @@ fn plan_with_owner_observation(
 
 struct DropPlanner<'a, 'checker> {
     #[cfg(test)]
+    return_lookup_probe: std::cell::Cell<[usize; 2]>,
+    #[cfg(test)]
     carry_probe: Option<Vec<owner_transport::carry_probe::Visit>>,
     // Opt-in contiguous source-root boundaries; not a callable capability or filtered trace.
     #[cfg(any(test, feature = "d10-catalog-experiment"))]
@@ -208,6 +210,7 @@ struct DropPlanner<'a, 'checker> {
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
     checker: &'a Checker<'checker>,
+    return_reads: BTreeSet<UnitExpressionId>,
     range_use_index: borrow_result::RangeUseIndex<'a>,
     range_upstream_index: borrow_result::RangeUseIndex<'a>,
     receiver_activation_index: BTreeMap<
@@ -230,6 +233,8 @@ struct DropPlanner<'a, 'checker> {
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
     fn new(checker: &'a Checker<'checker>, liveness: liveness::Liveness) -> Self {
         Self {
+            #[cfg(test)]
+            return_lookup_probe: Default::default(),
             #[cfg(test)]
             carry_probe: None,
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
@@ -266,6 +271,21 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             reselected_assignment: None,
             rc_projection_scope: None,
             checker,
+            // Both origin tables were sealed by the checker before planning.
+            // Read is selected by exact source-qualified expression, not span
+            // or declaration. An origin appearing in both tables still matches once.
+            return_reads: checker
+                .borrow_return_origins
+                .iter()
+                .map(|fact| fact.expression())
+                .chain(
+                    checker
+                        .borrow_results
+                        .range_returns
+                        .iter()
+                        .map(|fact| fact.expression()),
+                )
+                .collect(),
             range_use_index: borrow_result::index_range_uses(checker.borrow_results.range_uses()),
             range_upstream_index: borrow_result::index_range_upstream(
                 checker.borrow_results.range_uses(),

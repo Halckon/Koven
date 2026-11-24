@@ -158,13 +158,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         {
             return self.construction_operands(id, &descriptor, state);
         }
-        let usage = if self
-            .checker
-            .borrow_return_origins
-            .iter()
-            .any(|fact| fact.expression() == self.checker.unit_expression(id))
-            || self.checker.is_range_return_expression(id)
-        {
+        let usage = if self.borrow_return_reads(self.checker.unit_expression(id)) {
             DropExpressionUse::Read
         } else {
             usage
