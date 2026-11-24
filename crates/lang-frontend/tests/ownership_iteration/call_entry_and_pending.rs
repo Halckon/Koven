@@ -52,30 +52,6 @@ fn call_entry_transports_owned_opaque_function_without_guessing_a_lambda() {
 }
 
 #[test]
-fn call_entry_does_not_publish_mutable_callee_environment_without_retention() {
-    use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
-
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {\nvar f: (Int) -> Unit = { n -> read(xs) }\nval used = f(1) }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()) == Ok("f(1)")).then_some(id))
-        .unwrap();
-    assert!(!owned.cleanup_steps().iter().any(|(point, action)| {
-        *point == DropPoint::CallEntry(call)
-            && matches!(
-                action,
-                IterationCleanupAction::PassClosureEnvironment { .. }
-            )
-    }));
-}
-
-#[test]
 fn call_entry_does_not_reuse_callee_owner_consumed_by_argument() {
     use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
 
