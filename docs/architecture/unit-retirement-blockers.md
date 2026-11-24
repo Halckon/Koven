@@ -101,6 +101,12 @@ D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_captur
 元素 loan」。普通 MemoryDocument SSA 仍在 `g` 报 `UnsupportedNode`，未到 LLVM/native。
 条件版旧断言保留：不能用静态捕获和 drop 位置代替选中环境的实际借用结束。
 
+同片直线近邻 `var f = {}; f = ({ read(xs) }); f()` 已走默认 Refine；
+[原借用 List 的释放与旧薄指针身份](borrowed-closure-escape.md#单轮迭代中替换闭包)有实际 SSA/native 证据，
+但它原本就不依赖旧入口，不冲减上面的旧测试数。
+[两条分支捕获同一个 List 的原例](borrowed-closure-escape.md#同一来源不等于同一个闭包实例)
+另需跨循环保留各自具体环境，不能由这两个直线正例销账。
+
 D10-02 另有一个不依赖分支、循环或 opaque callable 参数的独立边界：
 [`owned_nested_capture_facts_keep_the_moved_slot_identity`](../../crates/lang-frontend/tests/ownership_iteration/capture_owner_identity.rs)
 的原样源码先将 `xs` 移入 `outer`，再从该环境的实际槽位移入 `inner`。普通 MemoryDocument
