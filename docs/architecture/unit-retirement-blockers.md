@@ -2,8 +2,8 @@
 
 > **性质**：本地实现差距与暂留清单，非规范 · **状态**：current · **读取时机**：评估 D10/E2/E3 收口或删除旧入口前 · **唯一真源**：本页列出的源码见证、测试与 Git 快照
 
-2026-11-24 对照本地三线集成 `54c43663`；对应 D10 `949ec1ff`、E2 `ddbc537b`、
-E3 `7737ce80`。这是本地账本，不是 main 的交付或远端 CI 结论。只登记已经确认的阻塞，
+2026-11-24 对照本地三线集成 `33ba77e5`；对应 D10 `9ff7dcfe`、E2 `ddbc537b`、
+E3 `d4f6c4df`。这是本地账本，不是 main 的交付或远端 CI 结论。只登记已经确认的阻塞，
 不把未重核的旧用例全称为缺陷，不把设计未授权的能力当成待放行。
 
 | ID | 暂留或尚缺 | 精确源码与实测边界 | 销账所需的证据 |
@@ -33,11 +33,12 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 不能把入口拒绝当作这两项断言的等价迁移，也不为退役而打开 owned ABI。无 `own` 的 Borrow
 变体走同一 ADR 的非拥有 callable view，单独验收。
 
-E2-02 的本地测试原型（独立分支 `aa26bec3`，未纳入本集成）只对原用例的精确
-调用与实参启用探针。MemoryDocument 和 Rooted 两种输入均验证了真实提前出口的动作顺序：
-先结束子借用，再结束转移中保留的上游来源，最后释放 backing owner；正常调用交接仍存在。
-这只验证前端清理计划。默认入口仍报 L0164，尚无提前边的普通 Refine、LLVM 或 native 对照，
-不能以原型销账或放行默认路由。
+E2-02 的独立实验（`f282501a`，未纳入本集成）只对原用例的精确调用形态推导前端资格，
+不再借助测试开关放行。MemoryDocument 和 Rooted 两种输入验证了同一提前出口的动作顺序：
+先结束子借用，再结束交接保留的上游来源，最后释放 backing owner；正常调用交接仍存在。
+独立实验的 macOS 定向用例确认该 caller 选中普通 Refine 路径，但在裸 `return` 处报
+`UnsupportedNode`，未生成可验证 SSA、LLVM 或 native 程序。此集成的严格入口仍报 L0164，
+不能以实验取代默认路由的验收。
 
 规格与例外以 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)、
 [同步 Borrow 实参](synchronous-borrow-result-arguments.md) 和 [E3 当前对账](ownership-refinement-status.md)
