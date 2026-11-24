@@ -154,6 +154,15 @@ impl Checker<'_, '_> {
             Statement::While {
                 condition, body, ..
             } => self.linear_scalar_expression(*condition) && self.linear_scalar_statement(*body),
+            Statement::Loop { body, .. } => {
+                self.inputs.typed.loop_falls_through(
+                    lang_frontend::type_checking::UnitStatementId::new(
+                        self.inputs.source_unit,
+                        statement,
+                    ),
+                ) == Some(true)
+                    && self.linear_scalar_statement(*body)
+            }
             Statement::Expression { expression } => self.linear_scalar_expression(*expression),
             Statement::LocalVariable { declaration } => self
                 .inputs

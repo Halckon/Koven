@@ -871,3 +871,5 @@ fun main(): Unit {
 }
 
 mod owned_generic;
+
+mod bare_loop;
