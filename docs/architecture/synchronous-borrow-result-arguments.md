@@ -94,6 +94,9 @@ outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout�
 分离的 app/stdlib Rooted 源只授权实际标准库；两种输入顺序核对真实跨源 `RangeCall`
 消费 `id` 的返回 loan，结束 Range、返回 loan、根 loan 后才移交原 owner。macOS 原生
 均读到切片值并按真实分配身份释放一次；此见证不覆盖直接 `take(id(xs), 1)`。
+若再从 `first = take(backing, 2)` 派生 `child = take(first, 1)`，第二个 Range 建立自己的
+保护 loan。真实 SSA 与原生执行验证：构造 child 后可以结束 first 的 metadata 和 backing
+的借用，child 仍读取原列表中正确的切片，直到 child 结束才移交并唯一释放原列表。
 
 实现入口为两套`borrow_call_use.rs`、`borrow_result.rs`、pending-call/drop-planner接线及
 single`call_lifetimes.rs`/unit`borrow.rs`；普通多参数内部返回见[既有快照](multi-parameter-borrow-results.md)。

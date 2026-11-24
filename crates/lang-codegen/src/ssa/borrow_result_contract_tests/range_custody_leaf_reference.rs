@@ -646,3 +646,113 @@ fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
         assert_success(&output, b"range\nmoved\n");
     }
 }
+
+#[test]
+fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata() {
+    use crate::{
+        native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
+        ssa::{
+            model::{EntityId, Operation},
+            range_lowering_tests::unit_with_provider_order,
+        },
+    };
+    let source = "package app
+        import koven.algorithms.take
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"child\") } else { println(\"wrong item\") } } }
+        fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
+        fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child); consume(xs) }";
+    let (program, entry) = unit_with_provider_order(source, "", true);
+    let body = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let (root, returned) = body
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::BorrowCall { source, .. }, [EntityId::Loan(returned)]) => {
+                Some((*source, *returned))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let ranges = body
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (
+                Operation::RangeCall { source, .. },
+                [EntityId::Value(view), EntityId::Loan(protection)],
+            ) => Some((inst.id.index(), *source, *view, *protection)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [
+        (_, original, first, first_protection),
+        (made_child, metadata, child, child_protection),
+    ] = ranges.as_slice()
+    else {
+        panic!("one parent and one child");
+    };
+    assert_eq!(*original, returned);
+    assert_ne!(*first, *child);
+    assert_ne!(*first_protection, *child_protection);
+    let index = |operation: Operation| {
+        let occurrences = body
+            .instructions
+            .iter()
+            .filter(|i| i.operation == operation)
+            .collect::<Vec<_>>();
+        let [only] = occurrences.as_slice() else {
+            panic!("expected once: {operation:?}");
+        };
+        only.id.index()
+    };
+    let (metadata_index, place) = body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)]) =
+                (&inst.operation, inst.results.as_slice())
+                && loan == metadata
+            {
+                Some((inst.id.index(), *place))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let first_place = body
+        .instructions
+        .iter()
+        .find(|inst| inst.results.as_slice() == [EntityId::Place(place)])
+        .unwrap();
+    assert_eq!(
+        first_place.operation,
+        Operation::RootPlace { owner: *first }
+    );
+    assert!(first_place.id.index() < metadata_index && metadata_index < *made_child);
+    let releases = [
+        *made_child,
+        index(Operation::BorrowEnd { loan: *metadata }),
+        index(Operation::RangeEnd {
+            view: *first,
+            source: *first_protection,
+        }),
+        index(Operation::BorrowEnd { loan: returned }),
+        index(Operation::BorrowEnd { loan: root }),
+        index(Operation::RangeEnd {
+            view: *child,
+            source: *child_protection,
+        }),
+    ];
+    assert!(
+        releases.windows(2).all(|pair| pair[0] < pair[1]),
+        "{releases:?}"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0]);
+    assert_success(&output, b"child\nmoved\n");
+}
