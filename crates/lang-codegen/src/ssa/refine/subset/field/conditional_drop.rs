@@ -4,7 +4,7 @@ use super::*;
 impl Checker<'_, '_> {
     pub(super) fn conditional_drop_facts_supported(&self) -> bool {
         let facts = self.inputs.owned.conditional_receiver_drops();
-        let selected = self.inputs.subset_drop_index.and_then(|index| {
+        let selected = self.inputs.drop_index.and_then(|index| {
             index.conditional_candidates(
                 self.inputs.names,
                 self.inputs.source_unit,
