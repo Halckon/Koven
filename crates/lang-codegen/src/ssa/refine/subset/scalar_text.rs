@@ -541,11 +541,11 @@ impl Checker<'_, '_> {
 
 pub(in crate::ssa::refine) mod control {
     //! Conservative condition outcomes, short-circuit structure, and loop-destructuring routing.
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     use lang_frontend::{
         ast::{ExpressionId, StatementId},
-        name_resolution::{ScopeKind, UnitSymbolId},
+        name_resolution::UnitSymbolId,
         ownership_checking::UnitShortCircuitRhs,
         parser::{BinaryOperator, Expression, Item, PrefixOperator, Statement},
         source::Span,
@@ -595,47 +595,6 @@ pub(in crate::ssa::refine) mod control {
         })
     }
 
-    fn index_while_scopes(inputs: &RefineInputs<'_>) -> Option<BTreeMap<(usize, usize), bool>> {
-        let names = inputs
-            .names
-            .names()
-            .source_units()
-            .get(inputs.source_unit.index())?;
-        let mut while_spans: BTreeSet<_> = inputs
-            .parsed
-            .ast()
-            .statements()
-            .iter()
-            .filter_map(|(_, node)| {
-                let span = node.span();
-                matches!(node.payload(), Statement::While { .. })
-                    .then_some((span.start(), span.end()))
-            })
-            .collect();
-        let scopes = names.resolution().scopes();
-        let mut callable_by_scope = Vec::with_capacity(scopes.len());
-        let mut has_while = BTreeMap::new();
-        for scope in scopes {
-            let key = scope.span().map(|span| (span.start(), span.end()));
-            let callable = if matches!(scope.kind(), ScopeKind::Function | ScopeKind::Lambda) {
-                let key = key?;
-                has_while.insert(key, false);
-                Some(key)
-            } else if let Some(parent) = scope.parent() {
-                // Name resolution assigns the parent before entering a child.
-                *callable_by_scope.get(parent.index())?
-            } else {
-                None
-            };
-            callable_by_scope.push(callable);
-            if scope.kind() == ScopeKind::Loop && key.is_some_and(|key| while_spans.remove(&key)) {
-                *has_while.get_mut(&callable?)? = true;
-            }
-        }
-        // Preserve the conservative route if the AST and lexical scope facts disagree.
-        while_spans.is_empty().then_some(has_while)
-    }
-
     impl Checker<'_, '_> {
         pub(in crate::ssa::refine::subset) fn check_while(
             &mut self,
@@ -652,20 +611,6 @@ pub(in crate::ssa::refine) mod control {
                 self.loop_route = LoopRoute::Verified;
             }
             ok
-        }
-
-        pub(in crate::ssa::refine::subset) fn scope_has_while_loop(&self) -> bool {
-            let Some(owner) = self.inputs.scope_span() else {
-                return true;
-            };
-            self.inputs
-                .while_scopes
-                .0
-                .get_or_init(|| index_while_scopes(self.inputs))
-                .as_ref()
-                .and_then(|scopes| scopes.get(&(owner.start(), owner.end())))
-                .copied()
-                .unwrap_or(true)
         }
 
         /// Mirrors the builder: `!`, groups, `&&`, `||` and null comparisons are branch form

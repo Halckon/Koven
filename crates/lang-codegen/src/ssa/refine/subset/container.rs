@@ -756,7 +756,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let needs_local_destructuring =
-            self.scope_has_while_loop() && !self.scope_requires_refine();
+            self.scope_has_potentially_repeating_while() && !self.scope_requires_refine();
         if needs_local_destructuring && self.loop_route == super::LoopRoute::Existing {
             self.loop_route_retry = true;
             return false;

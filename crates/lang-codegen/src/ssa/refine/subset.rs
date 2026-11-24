@@ -17,6 +17,7 @@ mod pending_callback_exit;
 mod range_borrow;
 mod scalar_text;
 mod when_control;
+mod while_route;
 mod whole_nominal_exit;
 use control::LoopRoute;
 pub(super) use control::accepts;
