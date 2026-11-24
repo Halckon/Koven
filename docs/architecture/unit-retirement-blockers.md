@@ -101,6 +101,15 @@ D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_captur
 元素 loan」。普通 MemoryDocument SSA 仍在 `g` 报 `UnsupportedNode`，未到 LLVM/native。
 条件版旧断言保留：不能用静态捕获和 drop 位置代替选中环境的实际借用结束。
 
+D10-02 另有一个不依赖分支、循环或 opaque callable 参数的独立边界：
+[`owned_nested_capture_facts_keep_the_moved_slot_identity`](../../crates/lang-frontend/tests/ownership_iteration/capture_owner_identity.rs)
+的原样源码先将 `xs` 移入 `outer`，再从该环境的实际槽位移入 `inner`。普通 MemoryDocument
+前端无诊断或 deferred，但 Unit SSA 在 `move { read(xs) }` 报 `UnsupportedNode`，未生成 LLVM。
+现有[内层借用用例](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/nested.rs)
+只从外槽重借，不能替代这项旧见证。当前 [closure ABI](../adr/accepted/0009-concrete-closure-internal-abi.md#llvm-表示与调用)
+不将环境所有权交给 thunk；须先明确如何合法移出该槽、调用能力与空槽的清理规则，再验证
+原槽不重复释放以及不同实际环境实例不串槽。原旧测试保留，不放宽 SSA 准入。
+
 已迁移原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs`：双 Unit 前端证明
 `read(x)` 借用原参数且回边不释放；Refine Verifier 对照实际 wrapper 从入口运输到 header、
 body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空边只 take 原 payload，
