@@ -21,6 +21,13 @@ helper 调用旧 `checked()` 的命名测试清点为 **65 项 / 16 个模块**�
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或 65 项的全量复验。
 
+D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_opaque_function_without_guessing_a_lambda`
+中的 `own cb: move () -> Unit` 能通过严格 Unit 前端，但入口规划在该参数上报
+`UnsupportedNode`。[ADR-0034 §4](../adr/accepted/0034-refine-closures-and-callable-views.md#4-value-位置保留-concrete-identity)
+明确将 Value callable 参数排除在现有 ABI 外。旧的环境身份与 `CallReturn` 清理断言暂留；
+不能把入口拒绝当作这两项断言的等价迁移，也不为退役而打开 owned ABI。无 `own` 的 Borrow
+变体走同一 ADR 的非拥有 callable view，单独验收。
+
 E2-02 的本地测试原型（独立分支 `aa26bec3`，未纳入本集成）只对原用例的精确
 调用与实参启用探针。MemoryDocument 和 Rooted 两种输入均验证了真实提前出口的动作顺序：
 先结束子借用，再结束转移中保留的上游来源，最后释放 backing owner；正常调用交接仍存在。
