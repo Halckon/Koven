@@ -326,3 +326,35 @@ fn nullable_parameter_elvis_continues_only_on_its_non_null_edge() {
         b"initial\nbefore\nbefore\npresent\nselected\nbefore\npresent\nbefore\npresent\nselected\n",
     );
 }
+
+#[test]
+fn while_condition_replacement_reaches_the_following_loop() {
+    let source = "fun run(flags: List<Boolean>, flag: Boolean) {
+        var f: () -> Unit = {}
+        while (if (flag) { block { f = ({ val selected = 1 }) }\nfalse } else false) { return }
+        for (_ in flags) { val invoked = f() }
+        val used = f()
+    }";
+    exact_original(source, None);
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace("val selected = 1", "println(\"selected\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>(), false); run(listOf<Boolean>(), true); run(listOf(true), false); run(listOf(true, false), true)",
+        2,
+        b"initial\nselected\ninitial\ninitial\nselected\nselected\nselected\n",
+    );
+    // When the condition instead selects true, the same assignment happens
+    // once but no callable invocation reaches the following iteration.
+    let returning = visible.replace("false } else false", "true } else false");
+    observe(
+        &returning,
+        "run(listOf(true), true); run(listOf(true), false)",
+        2,
+        b"initial\ninitial\n",
+    );
+}

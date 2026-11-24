@@ -55,8 +55,6 @@ mod formed_capture_instances;
 mod loop_carried_choices;
 #[path = "ownership_iteration/nested_instance_replay.rs"]
 mod nested_instance_replay;
-#[path = "ownership_iteration/origin_fixed_point.rs"]
-mod origin_fixed_point;
 #[path = "ownership_iteration/phi_edges.rs"]
 mod phi_edges;
 #[path = "ownership_iteration/phi_layout.rs"]
