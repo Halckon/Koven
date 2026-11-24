@@ -6,9 +6,8 @@ use crate::{
     source::{SourceId, Span},
 };
 
-#[derive(Default)]
 pub(super) struct AdmissionIndex {
-    functions: Vec<Span>,
+    functions: FunctionSpans,
     function_blocks: SourceBlockers,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
@@ -18,11 +17,19 @@ pub(super) struct AdmissionIndex {
 
 impl AdmissionIndex {
     pub(super) fn new(parsed: &ParsedFile, is_nothing: impl Fn(ExpressionId) -> bool) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            functions: FunctionSpans::Disjoint(Vec::new()),
+            function_blocks: SourceBlockers::default(),
+            call_blocks: SourceBlockers::default(),
+            nothing: OffsetBlockers::default(),
+            #[cfg(test)]
+            visits: std::cell::Cell::new(0),
+        };
+        let mut functions = Vec::new();
         for (_, node) in parsed.ast().items().iter() {
             index.visit();
             if matches!(node.payload(), Item::Function { .. }) {
-                index.functions.push(node.span());
+                functions.push(node.span());
             }
         }
         for (expression, node) in parsed.ast().expressions().iter() {
@@ -59,6 +66,7 @@ impl AdmissionIndex {
                 index.function_blocks.push(node.span());
             }
         }
+        index.functions = FunctionSpans::new(functions);
         index.function_blocks.finish();
         index.call_blocks.finish();
         index.nothing.finish();
@@ -70,17 +78,7 @@ impl AdmissionIndex {
             return false;
         };
         let call = node.span();
-        // Keep original iteration order, including min_by_key's equal-length tie rule.
-        let Some(function) = self
-            .functions
-            .iter()
-            .copied()
-            .filter(|span| {
-                self.visit();
-                contains(*span, call)
-            })
-            .min_by_key(|span| span.end() - span.start())
-        else {
+        let Some(function) = self.functions.enclosing(call, || self.visit()) else {
             return false;
         };
         !self.function_blocks.within(function, || self.visit())
@@ -93,6 +91,54 @@ impl AdmissionIndex {
     fn visit(&self) {
         #[cfg(test)]
         self.visits.set(self.visits.get() + 1);
+    }
+}
+
+/// Most parsed files have disjoint function spans in one physical source.
+/// Keep the original ordinal order when overlap makes the innermost rule
+/// relevant, including equal-length ties and zero-width calls at a boundary.
+enum FunctionSpans {
+    Disjoint(Vec<Span>),
+    Original(Vec<Span>),
+}
+
+impl FunctionSpans {
+    fn new(functions: Vec<Span>) -> Self {
+        if functions.len() <= 1 {
+            return Self::Disjoint(functions);
+        }
+        let mut ordered = functions.clone();
+        ordered.sort_unstable_by_key(|span| span.start());
+        if ordered.windows(2).all(|pair| {
+            pair[0].source_id() == pair[1].source_id() && pair[0].end() < pair[1].start()
+        }) {
+            Self::Disjoint(ordered)
+        } else {
+            Self::Original(functions)
+        }
+    }
+
+    fn enclosing(&self, call: Span, mut visit: impl FnMut()) -> Option<Span> {
+        let functions = match self {
+            Self::Disjoint(functions) if functions.len() > 1 => {
+                let end = functions.partition_point(|span| {
+                    visit();
+                    span.start() <= call.start()
+                });
+                let span = *functions.get(end.checked_sub(1)?)?;
+                visit();
+                return contains(span, call).then_some(span);
+            }
+            Self::Disjoint(functions) | Self::Original(functions) => functions,
+        };
+        functions
+            .iter()
+            .copied()
+            .filter(|span| {
+                visit();
+                contains(*span, call)
+            })
+            .min_by_key(|span| span.end() - span.start())
     }
 }
 
