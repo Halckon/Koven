@@ -48,7 +48,7 @@ impl Checker<'_> {
         {
             return None;
         }
-        self.inline_range_carrier(carrier, Destination::Call(consumer))
+        self.inline_range_carrier(carrier, Destination::Call(consumer), None)
     }
 
     pub(super) fn inline_range_binding_scope(
@@ -56,6 +56,7 @@ impl Checker<'_> {
         binding: UnitSymbolId,
         initializer: ExpressionId,
         carrier: ExpressionId,
+        state: &State,
     ) -> Option<Scope> {
         if initializer != carrier
             || !self.borrow_call_shape_allows(carrier, initializer)
@@ -66,13 +67,14 @@ impl Checker<'_> {
         {
             return None;
         }
-        self.inline_range_carrier(carrier, Destination::Binding(binding))
+        self.inline_range_carrier(carrier, Destination::Binding(binding), Some(state))
     }
 
     fn inline_range_carrier(
         &self,
         carrier: ExpressionId,
         destination: Destination,
+        binding_state: Option<&State>,
     ) -> Option<Scope> {
         let ast = self.parsed.ast();
         let call = |id| self.typed.call(self.unit_expression(id));
@@ -147,8 +149,17 @@ impl Checker<'_> {
         let source = self.borrowed_call_source(producer)?;
         let place = self.place(source).ok()??;
         let source_ty = self.typed.expression_type(self.unit_expression(source))?;
+        let source_node = ast.expressions().get(source).ok()?;
         if !place.is_root()
-            || !self.formed_owned_locals.contains(&place.root())
+            || !(self.formed_owned_locals.contains(&place.root())
+                || carrier_call.range_construction().is_none()
+                    && binding_state.is_some_and(|state| {
+                        self.inline_range_owns_entry_parameter(
+                            place.root(),
+                            source_node.span(),
+                            state,
+                        )
+                    }))
             || source_ty != inner.return_type()
             || !matches!(
                 self.typed.types().get(source_ty),
@@ -157,10 +168,7 @@ impl Checker<'_> {
                     ..
                 })
             )
-            || !matches!(
-                ast.expressions().get(source).ok()?.payload(),
-                Expression::Name
-            )
+            || !matches!(source_node.payload(), Expression::Name)
         {
             return None;
         }
@@ -170,6 +178,23 @@ impl Checker<'_> {
             producer,
             loan: None,
         })
+    }
+
+    fn inline_range_owns_entry_parameter(
+        &self,
+        symbol: UnitSymbolId,
+        source: Span,
+        state: &State,
+    ) -> bool {
+        self.symbol_kind(symbol) == Some(SymbolKind::ValueParameter)
+            && self.bindings.get(&symbol).is_some_and(|binding| {
+                binding.kind() == OwnershipBindingKind::Owned
+                    && self.borrow_call_admission.get().is_some_and(|index| {
+                        index.same_function(binding.declaration_span(), source)
+                    })
+            })
+            && !state.moved.contains_key(&symbol)
+            && state.immutable_capture_origin(symbol).is_none()
     }
 
     /// Unlike an expression evaluated during this call, reading an already formed

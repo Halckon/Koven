@@ -30,6 +30,51 @@ fn bound_standard_take_with_named_count_preserves_backing_until_last_consumer() 
 }
 
 #[test]
+fn standard_take_inline_source_borrows_the_actual_owned_parameter() {
+    assert_standard_take(StandardRangeMode::InlineOwnedBacking);
+}
+
+#[test]
+fn standard_take_inline_source_borrows_the_actual_owned_parameter_only() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for (parameter, operand) in [
+        ("xs: List<Int>", "take(id(xs), 1)"),
+        ("inout xs: List<Int>", "take(id(xs), 1)"),
+        ("own xs: List<Int>", "rangeView(id(xs), 0, 1)"),
+    ] {
+        let source = format!(
+            "{provider}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(part: View<Int>): Unit {{}}
+            fun survey({parameter}): Unit {{ borrow val part = {operand}; observe(part) }}"
+        );
+        let rejected = UnitSource::analyze_with_type_environment(
+            "inline-take-parameter-negative.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("only an owned entry parameter and named Range provider may use the new route");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!("one diagnostic for {parameter} and {operand}: {rejected:?}");
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        let span = diagnostic.primary_span();
+        assert_eq!(&source[span.start()..span.end()], "id(xs)");
+    }
+}
+
+#[test]
 fn bound_standard_take_with_named_count_rejects_invalid_counts_and_premature_move() {
     use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
 
@@ -103,6 +148,7 @@ enum StandardRangeMode {
     InlineBound,
     InlineNamedCount,
     InlineBoundNamedCount,
+    InlineOwnedBacking,
 }
 
 fn assert_standard_take(mode: StandardRangeMode) {
@@ -141,6 +187,13 @@ fn assert_standard_take(mode: StandardRangeMode) {
                 "val n: Int = 2; borrow val part = take(id(xs), n); observe(part); observe(part)",
             )
             .replace("println(\"wrong item\")", "println(\"second\")"),
+        StandardRangeMode::InlineOwnedBacking => source
+            .replace(
+                "fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part); consume(xs) }",
+                "fun survey(own xs: List<Int>): Unit { val n: Int = 2; borrow val part = take(id(xs), n); observe(part); observe(part); consume(xs) }
+                fun main(): Unit { val sibling = listOf(11, 12); survey(listOf(7, 9)); consume(sibling) }",
+            )
+            .replace("println(\"wrong item\")", "println(\"second\")"),
         StandardRangeMode::InlineBound => source.replace(
             "borrow val backing = id(xs); borrow val part = take(backing, 1)",
             "borrow val part = take(id(xs), 1)",
@@ -149,19 +202,37 @@ fn assert_standard_take(mode: StandardRangeMode) {
     for reverse in [false, true] {
         let (program, entry) = unit_with_provider_order(&source, "", reverse);
         let module = program.module(entry.module()).unwrap();
-        let body = module.function(entry).unwrap();
+        let uses_owned_backing = matches!(mode, StandardRangeMode::InlineOwnedBacking);
+        let body = if uses_owned_backing {
+            module
+                .functions
+                .iter()
+                .find(|function| function.name.contains("survey"))
+                .unwrap()
+        } else {
+            module.function(entry).unwrap()
+        };
         let [block] = body.blocks.as_slice() else {
             panic!("the application caller should remain a straight-line body");
         };
-        let [owner @ EntityId::Value(_)] = body
-            .instructions
-            .iter()
-            .find_map(|inst| {
-                matches!(inst.operation, Operation::ContainerConstruct { .. })
-                    .then_some(inst.results.as_slice())
-            })
-            .unwrap()
-        else {
+        let owners = if uses_owned_backing {
+            assert!(
+                !body
+                    .instructions
+                    .iter()
+                    .any(|inst| matches!(inst.operation, Operation::ContainerConstruct { .. }))
+            );
+            block.parameters.as_slice()
+        } else {
+            body.instructions
+                .iter()
+                .find_map(|inst| {
+                    matches!(inst.operation, Operation::ContainerConstruct { .. })
+                        .then_some(inst.results.as_slice())
+                })
+                .unwrap()
+        };
+        let [owner @ EntityId::Value(_)] = owners else {
             panic!("one backing list");
         };
         let (root, returned) = body
@@ -204,7 +275,9 @@ fn assert_standard_take(mode: StandardRangeMode) {
             .unwrap();
         if matches!(
             mode,
-            StandardRangeMode::InlineNamedCount | StandardRangeMode::InlineBoundNamedCount
+            StandardRangeMode::InlineNamedCount
+                | StandardRangeMode::InlineBoundNamedCount
+                | StandardRangeMode::InlineOwnedBacking
         ) {
             use crate::ssa::model::ScalarConstant;
             let root_of = |id| {
@@ -280,7 +353,10 @@ fn assert_standard_take(mode: StandardRangeMode) {
             assert_eq!(arguments.as_slice(), &[EntityId::Loan(*view_loan)]);
             assert_eq!((*actual_view, *actual_protection), (view, protection));
         }
-        if matches!(mode, StandardRangeMode::InlineBoundNamedCount) {
+        if matches!(
+            mode,
+            StandardRangeMode::InlineBoundNamedCount | StandardRangeMode::InlineOwnedBacking
+        ) {
             let at = |op: Operation| {
                 let positions = after_range
                     .iter()
@@ -366,8 +442,16 @@ fn assert_standard_take(mode: StandardRangeMode) {
         assert_eq!(**end_root, Operation::BorrowEnd { loan: root });
         assert!(matches!(move_owner, Operation::DirectCall { .. }));
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-        let output = run_counted_allocations_in_order(&llvm, &[0]);
-        if matches!(mode, StandardRangeMode::InlineBoundNamedCount) {
+        let output = run_counted_allocations_in_order(
+            &llvm,
+            if uses_owned_backing { &[1, 0] } else { &[0] },
+        );
+        if uses_owned_backing {
+            assert_success(&output, b"range\nsecond\nrange\nsecond\nmoved\nmoved\n");
+        } else if matches!(
+            mode,
+            StandardRangeMode::InlineBoundNamedCount | StandardRangeMode::InlineOwnedBacking
+        ) {
             assert_success(&output, b"range\nsecond\nrange\nsecond\nmoved\n");
         } else if matches!(mode, StandardRangeMode::InlineNamedCount) {
             assert_success(&output, b"range\nsecond\nmoved\n");

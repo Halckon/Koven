@@ -87,6 +87,11 @@ impl AdmissionIndex {
             && !self.nothing.within(call, || self.visit())
     }
 
+    pub(super) fn same_function(&self, declaration: Span, reference: Span) -> bool {
+        let enclosing = |span| self.functions.enclosing(span, || self.visit());
+        enclosing(declaration).is_some_and(|function| enclosing(reference) == Some(function))
+    }
+
     #[inline]
     fn visit(&self) {
         #[cfg(test)]

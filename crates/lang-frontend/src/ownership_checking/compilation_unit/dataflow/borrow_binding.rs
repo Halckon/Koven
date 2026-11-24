@@ -91,7 +91,7 @@ impl Checker<'_> {
         let before = self.diagnostics.len();
         let inline_scope = call.and_then(|carrier| {
             let binding = *self.marker_symbol(name)?;
-            self.inline_range_binding_scope(binding, initializer, carrier)
+            self.inline_range_binding_scope(binding, initializer, carrier, &state)
         });
         let saved_inline = inline_scope.map(|scope| self.inline_range.replace(scope));
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
