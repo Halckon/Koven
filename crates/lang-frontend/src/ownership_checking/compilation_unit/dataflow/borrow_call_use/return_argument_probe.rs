@@ -205,6 +205,71 @@ fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>, factory_o
 }
 
 #[test]
+fn integer_return_value_preserves_the_exact_early_owner_retirement() {
+    let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(xs: List<Int>, n: Int): Unit {}
+        fun consume(own xs: List<Int>): Unit {}
+        fun run(stop: Boolean): Int {
+            val xs = listOf(7, 9)
+            observe(id(xs), if (stop) { return 0 } else 1)
+            consume(xs)
+            return 1
+        }";
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("int-return-handoff.ko", source, rooted);
+        let owned = fixture.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [retired] = owned.return_borrow_retirements.as_slice() else {
+            panic!("one sealed actual return");
+        };
+        let exit = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "return 0"));
+        assert_eq!(retired.exit, exit);
+        assert_eq!(
+            retired.normal_tail(),
+            Some(UnitExpressionId::new(
+                fixture.source(0),
+                fixture.expression(0, "return 1")
+            ))
+        );
+        assert_eq!(retired.owner_drop.point(), DropPoint::ControlTransfer(exit));
+        let [normal] = owned.borrow_call_transports() else {
+            panic!("the other path must complete the real consumer");
+        };
+        assert_eq!(normal.ended_loans(), [&retired.consumer, &retired.source]);
+        let root = source.find("val xs").unwrap() + "val ".len();
+        assert_eq!(retired.owner_drop.value_origin().start(), root);
+    }
+}
+
+#[test]
+fn integer_return_handoff_does_not_accept_a_computed_return_operand() {
+    let source = r#"fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(xs: List<Int>, n: Int): Unit {}
+        fun consume(own xs: List<Int>): Unit {}
+        fun value(): Int { println("side effect"); return 0 }
+        fun run(stop: Boolean): Int {
+            val xs = listOf(7, 9)
+            observe(id(xs), if (stop) { return value() } else 1)
+            consume(xs)
+            return 2
+        }"#;
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("computed-return-handoff.ko", source, rooted);
+        let owned = fixture.shared();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("expected only the unchanged continuation rejection");
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert_eq!(
+            fixture.sources.slice(diagnostic.primary_span()),
+            Ok("id(xs)")
+        );
+        assert!(owned.borrow_results().call_uses().is_empty());
+        assert!(owned.return_borrow_retirements.is_empty());
+    }
+}
+
+#[test]
 fn factory_with_an_operand_does_not_admit_an_early_handoff() {
     let source = "fun fresh(n: Int): List<Int> = listOf(n, 9)
         fun id(xs: List<Int>): borrow List<Int> from xs = xs

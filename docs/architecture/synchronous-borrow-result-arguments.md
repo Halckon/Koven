@@ -83,6 +83,10 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束
 child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
 随后移交原 owner。细化层只消费这份已封存证明，不添加新 SSA 操作或更改 LLVM ABI。
+独立的 Copyable 返回片仅覆盖显式内建 `Int` 结果、同一局部字面量 List 构造、提前和
+正常两条路径均直接返回无后缀 Int 字面量的四语句 caller。提前边先生成该实际 SSA 结果，
+再结束 child/source loan 并释放 owner、最后返回该结果；正常边仍调用 consumer、移交
+原 owner，再返回自己的结果。该片不开放计算/有副作用的返回表达式或其他 owner 来源。
 
 ## 保持的边界
 

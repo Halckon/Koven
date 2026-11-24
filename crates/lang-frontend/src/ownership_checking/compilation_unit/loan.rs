@@ -275,6 +275,7 @@ impl UnitBorrowCallTransportFact {
 pub struct ReturnBorrowRetirement {
     pub(super) control: UnitExpressionId,
     pub(super) exit: UnitExpressionId,
+    pub(super) normal_tail: Option<UnitExpressionId>,
     pub(super) consumer: UnitLoanFact,
     pub(super) source: UnitLoanFact,
     pub(super) owner_drop: super::UnitDropFact,
@@ -289,6 +290,13 @@ impl ReturnBorrowRetirement {
     /// The actual early return within the control expression.
     pub const fn exit(&self) -> UnitExpressionId {
         self.exit
+    }
+
+    /// Compiler-only syntax provenance for the validated Copyable Int tail
+    /// following the separately observed normal consumer transaction.
+    #[doc(hidden)]
+    pub const fn normal_tail(&self) -> Option<UnitExpressionId> {
+        self.normal_tail
     }
 
     /// The ended consumer loan followed by its transported source.

@@ -287,8 +287,8 @@ impl Builder<'_, '_> {
         Ok(Some((result, continued)))
     }
 
-    /// Only an original producer/consumer transaction can qualify its two
-    /// recorded AST nodes. Other syntax still goes through the ordinary guard.
+    /// Only an original producer/consumer transaction can qualify its exact
+    /// AST nodes. Other syntax still goes through the ordinary guard.
     pub(super) fn proved_early_consumer_return(
         &self,
         source: BorrowSourceLoan<UnitExpressionId>,
@@ -326,9 +326,37 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
-        Ok(Some(
-            [control.expression().index(), exit.expression().index()].into(),
-        ))
+        let mut controls =
+            BTreeSet::from([control.expression().index(), exit.expression().index()]);
+        if let Some(tail) = retirement.normal_tail() {
+            use lang_frontend::{
+                parser::{IntegerLiteralKind, LiteralKind},
+                type_checking::BuiltinType,
+            };
+            if tail.source_unit() != self.inputs.source_unit
+                || !controls.insert(tail.expression().index())
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            let (
+                Expression::Return {
+                    value: Some(value), ..
+                },
+                _,
+            ) = self.node(tail.expression())?
+            else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            if !matches!(
+                self.node(value)?.0,
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            ) || self.inputs.typed.types().get(self.expression_type(value)?)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+        }
+        Ok(Some(controls))
     }
 
     // Ordinary forwarding cannot return its source loan across an argument branch yet.

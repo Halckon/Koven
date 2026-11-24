@@ -7,7 +7,7 @@ use crate::{
         CallArgument, Expression, FunctionBody, FunctionForm, IntegerLiteralKind, Item,
         LiteralKind, ParameterModeMarker, Statement, VariableKind,
     },
-    type_checking::{BorrowReturnOrigin, BuiltinType, IntrinsicTypeConstructor},
+    type_checking::{BorrowReturnOrigin, BuiltinType, IntrinsicTypeConstructor, UnitTypeRefId},
 };
 use std::collections::BTreeMap;
 
@@ -16,7 +16,7 @@ impl Checker<'_> {
         &self,
         outer: ExpressionId,
         argument: ExpressionId,
-    ) -> Option<(ExpressionId, ExpressionId)> {
+    ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
         let [first, second] = self.plain_call_arguments(outer)? else {
             return None;
         };
@@ -106,30 +106,44 @@ impl Checker<'_> {
         {
             return None;
         }
-        let returned = self
-            .bare_return_and_integer(*then_branch, *otherwise)
-            .or_else(|| self.bare_return_and_integer(*otherwise, *then_branch))?;
-        self.direct_return_borrow_caller(outer, *condition, place.root())
-            .then_some((second.value, returned))
+        let (returned, returns_int) = self
+            .return_and_integer(*then_branch, *otherwise)
+            .or_else(|| self.return_and_integer(*otherwise, *then_branch))?;
+        let normal_tail =
+            self.direct_return_borrow_caller(outer, *condition, place.root(), returns_int)?;
+        Some((second.value, returned, normal_tail))
     }
 
     /// Both alternatives have the same narrow syntax contract; preserve the
     /// actual return expression so the planner must prove its own CFG edge.
-    fn bare_return_and_integer(
+    fn return_and_integer(
         &self,
         returning: StatementId,
         continuing: StatementId,
-    ) -> Option<ExpressionId> {
+    ) -> Option<(ExpressionId, bool)> {
         let returned = self.single_control_expression(returning)?;
         let continued = self.probe_expression_statement(continuing)?;
-        (matches!(
-            self.probe_expression(returned)?,
-            Expression::Return { value: None, .. }
-        ) && matches!(
-            self.probe_expression(continued)?,
-            Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-        ) && self.builtin_expression(continued, BuiltinType::Int))
-        .then_some(returned)
+        let Expression::Return { value, .. } = self.probe_expression(returned)? else {
+            return None;
+        };
+        (self.bare_int(continued) && value.is_none_or(|value| self.bare_int(value)))
+            .then_some((returned, value.is_some()))
+    }
+
+    fn bare_int(&self, expression: ExpressionId) -> bool {
+        matches!(
+            self.probe_expression(expression),
+            Some(Expression::Literal(LiteralKind::Integer(
+                IntegerLiteralKind::Unsuffixed
+            )))
+        ) && self.builtin_expression(expression, BuiltinType::Int)
+    }
+
+    fn statement_bare_int_return(&self, statement: StatementId) -> Option<ExpressionId> {
+        let expression = self.probe_expression_statement(statement)?;
+        matches!(self.probe_expression(expression)?,
+            Expression::Return { value: Some(value), .. } if self.bare_int(*value))
+        .then_some(expression)
     }
 
     fn direct_return_borrow_caller(
@@ -137,7 +151,8 @@ impl Checker<'_> {
         outer: ExpressionId,
         condition: ExpressionId,
         root: UnitSymbolId,
-    ) -> bool {
+        returns_int: bool,
+    ) -> Option<Option<ExpressionId>> {
         let ast = self.parsed.ast();
         let Some(condition) = ast
             .expressions()
@@ -145,17 +160,17 @@ impl Checker<'_> {
             .ok()
             .and_then(|node| self.reference_symbol(node.span()))
         else {
-            return false;
+            return None;
         };
         let Some(&item) = self
             .direct_return_borrow_callers
             .get_or_init(|| self.index_direct_return_callers())
             .get(&self.unit_expression(outer))
         else {
-            return false;
+            return None;
         };
         let Ok(node) = ast.items().get(item) else {
-            return false;
+            return None;
         };
         let Item::Function {
             extension_receiver: None,
@@ -164,61 +179,83 @@ impl Checker<'_> {
             form:
                 FunctionForm::Explicit {
                     body: FunctionBody::Block(body),
+                    type_ref,
+                    result_source,
                     ..
                 },
             ..
         } = node.payload()
         else {
-            return false;
+            return None;
         };
-        if !type_parameters.is_empty() {
-            return false;
+        if !type_parameters.is_empty()
+            || (returns_int
+                && (result_source.is_some()
+                    || self
+                        .typed
+                        .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))
+                        .and_then(|id| self.typed.types().get(id))
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
+        {
+            return None;
         }
         let Ok(body) = ast.statements().get(*body) else {
-            return false;
+            return None;
         };
         let Statement::Block { elements } = body.payload() else {
-            return false;
+            return None;
         };
-        let (parameter, tail) = match (parameters.as_slice(), elements.as_slice()) {
-            ([parameter], [local, _, tail]) if self.local_return_borrow_owner(*local, root) => {
-                (parameter, tail)
-            }
-            ([first, second], [_, tail])
-                if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
-            {
-                // Find the exact owned entry binding, independent of declaration
-                // order; the remaining parameter must still be the condition.
-                let owns_root = |mode, name| {
-                    matches!(mode, Some(ParameterModeMarker::Own(_)))
-                        && self.marker_symbol(name).copied() == Some(root)
-                };
-                match (
-                    owns_root(first.mode_marker, first.name),
-                    owns_root(second.mode_marker, second.name),
-                ) {
-                    (true, false) => (second, tail),
-                    (false, true) => (first, tail),
-                    _ => return false,
+        let (parameter, tail, normal_tail) =
+            match (returns_int, parameters.as_slice(), elements.as_slice()) {
+                (true, [parameter], [local, _, tail, returned])
+                    if self.local_return_borrow_owner(*local, root, false) =>
+                {
+                    (
+                        parameter,
+                        tail,
+                        Some(self.statement_bare_int_return(*returned)?),
+                    )
                 }
-            }
-            _ => return false,
-        };
+                (false, [parameter], [local, _, tail])
+                    if self.local_return_borrow_owner(*local, root, true) =>
+                {
+                    (parameter, tail, None)
+                }
+                (false, [first, second], [_, tail])
+                    if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
+                {
+                    // Find the exact owned entry binding, independent of declaration
+                    // order; the remaining parameter must still be the condition.
+                    let owns_root = |mode, name| {
+                        matches!(mode, Some(ParameterModeMarker::Own(_)))
+                            && self.marker_symbol(name).copied() == Some(root)
+                    };
+                    match (
+                        owns_root(first.mode_marker, first.name),
+                        owns_root(second.mode_marker, second.name),
+                    ) {
+                        (true, false) => (second, tail, None),
+                        (false, true) => (first, tail, None),
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
         if parameter.mode_marker.is_some()
             || self.marker_symbol(parameter.name).copied() != Some(condition)
         {
-            return false;
+            return None;
         }
         let Some(tail) = self.probe_expression_statement(*tail) else {
-            return false;
+            return None;
         };
         let Some([arg]) = self.plain_call_arguments(tail) else {
-            return false;
+            return None;
         };
         let Some(call) = self.typed.call(self.unit_expression(tail)) else {
-            return false;
+            return None;
         };
-        matches!(call.target(), UnitCallTarget::Declaration(_))
+        (matches!(call.target(), UnitCallTarget::Declaration(_))
             && !call.aborts()
             && call.receiver().is_none()
             && call.result_source() == CallableResultSource::Owned
@@ -231,10 +268,16 @@ impl Checker<'_> {
                 .place(arg.value)
                 .ok()
                 .flatten()
-                .is_some_and(|place| place.is_root() && place.root() == root)
+                .is_some_and(|place| place.is_root() && place.root() == root))
+        .then_some(normal_tail)
     }
 
-    fn local_return_borrow_owner(&self, local: StatementId, root: UnitSymbolId) -> bool {
+    fn local_return_borrow_owner(
+        &self,
+        local: StatementId,
+        root: UnitSymbolId,
+        allow_factory: bool,
+    ) -> bool {
         let ast = self.parsed.ast();
         let Ok(local) = ast.statements().get(local) else {
             return false;
@@ -274,9 +317,11 @@ impl Checker<'_> {
                     })
             });
         }
-        self.typed
-            .symbol_type(root)
-            .is_some_and(|list| self.typed_owned_list_factory(*initializer, list))
+        allow_factory
+            && self
+                .typed
+                .symbol_type(root)
+                .is_some_and(|list| self.typed_owned_list_factory(*initializer, list))
     }
 
     fn typed_owned_list_factory(&self, initializer: ExpressionId, list: UnitTypeId) -> bool {
@@ -345,7 +390,7 @@ impl Checker<'_> {
                     return None;
                 };
                 let call = match elements.as_slice() {
-                    [_, call, _] | [call, _] => call,
+                    [_, call, _, _] | [_, call, _] | [call, _] => call,
                     _ => return None,
                 };
                 let call = self.probe_expression_statement(*call)?;

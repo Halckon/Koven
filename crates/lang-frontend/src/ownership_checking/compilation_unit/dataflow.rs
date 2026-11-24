@@ -626,9 +626,11 @@ struct Checker<'a> {
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
     loop_spans: loop_spans::LoopSpans,
-    // Exact source-local control and its terminal return, for a single producer/consumer pair.
-    return_borrow_candidates:
-        BTreeMap<(UnitExpressionId, UnitExpressionId), (ExpressionId, ExpressionId)>,
+    // Exact source-local control and its terminal returns, for a single producer/consumer pair.
+    return_borrow_candidates: BTreeMap<
+        (UnitExpressionId, UnitExpressionId),
+        (ExpressionId, ExpressionId, Option<ExpressionId>),
+    >,
     #[cfg(feature = "d10-catalog-experiment")]
     loan_producers: loan_producers::Collection,
     #[cfg(feature = "d10-catalog-experiment")]

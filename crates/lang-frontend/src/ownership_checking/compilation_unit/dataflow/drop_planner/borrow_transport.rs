@@ -142,7 +142,7 @@ impl DropPlanner<'_, '_> {
                 .checker
                 .return_borrow_candidates
                 .get(&(consumer.call(), consumer.argument()))
-                .is_none_or(|&(_, returned)| returned != exit)
+                .is_none_or(|&(_, returned, _)| returned != exit)
         {
             return None;
         }
@@ -188,7 +188,7 @@ impl DropPlanner<'_, '_> {
         // while collecting only the terminal exits nominated by these candidates.
         let mut actions: BTreeMap<_, Vec<_>> = candidates
             .values()
-            .map(|&(_, exit)| (exit.index(), Vec::new()))
+            .map(|&(_, exit, _)| (exit.index(), Vec::new()))
             .collect();
         for (ordinal, (point, action)) in self.iteration_actions.iter().enumerate() {
             if let PlannerDropPoint::ControlTransfer(exit) = point
@@ -199,11 +199,12 @@ impl DropPlanner<'_, '_> {
         }
         candidates
             .iter()
-            .filter_map(|(key, &(control, exit))| {
+            .filter_map(|(key, &(control, exit, normal_tail))| {
                 let transaction = transactions.get(key)?.as_ref()?;
                 self.seal_return_borrow_retirement(
                     control,
                     exit,
+                    normal_tail,
                     transaction,
                     actions.get(&exit.index())?,
                 )
@@ -215,6 +216,7 @@ impl DropPlanner<'_, '_> {
         &self,
         control: ExpressionId,
         exit: ExpressionId,
+        normal_tail: Option<ExpressionId>,
         transaction: &UnitBorrowCallTransportFact,
         actions: &[(usize, &Action)],
     ) -> Option<crate::ownership_checking::compilation_unit::loan::ReturnBorrowRetirement> {
@@ -271,6 +273,7 @@ impl DropPlanner<'_, '_> {
         Some(ReturnBorrowRetirement {
             control: self.checker.unit_expression(control),
             exit,
+            normal_tail: normal_tail.map(|exit| self.checker.unit_expression(exit)),
             consumer: consumer.clone(),
             source: source.clone(),
             owner_drop,

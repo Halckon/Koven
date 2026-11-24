@@ -112,6 +112,42 @@ fn factory_returned_list_is_the_exact_owner_on_both_handoff_edges() {
     );
 }
 
+#[test]
+fn integer_return_handoff_preserves_distinct_scalar_results_and_exact_cleanup() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = EARLY_LIST_HANDOFF
+        .replace("run(stop: Boolean): Unit", "run(stop: Boolean): Int")
+        .replace("if (stop) { return } else 1", "if (stop) { return 0 } else 1")
+        .replace("consume(xs)\n        }", "consume(xs)\n            return 2\n        }")
+        .replace(
+            "run(true); run(false)",
+            "val a = run(true); if (a == 0) { println(\"early 0\") }; val b = run(false); if (b == 2) { println(\"normal 2\") }",
+        );
+    let unit = UnitSource::analyze("list-borrow-int-return.ko", &source).unwrap();
+    unit.assert_frontend_clean();
+    let declaration = unit.declaration(
+        "entry",
+        lang_frontend::name_resolution::SymbolKind::Function,
+    );
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    assert_handoff(
+        &program,
+        entry,
+        true,
+        OwnerInit::Construction,
+        [Some(0), Some(2)],
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"early 0\nborrowed\nmoved\nnormal 2\n",
+    );
+}
+
 pub(super) enum OwnerInit {
     Construction,
     Parameter(usize),
@@ -124,7 +160,17 @@ pub(super) fn assert_early_handoff_ssa(
     exit_on_true: bool,
     owner_init: OwnerInit,
 ) {
-    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+    assert_handoff(program, entry, exit_on_true, owner_init, [None, None]);
+}
+
+fn assert_handoff(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+    exit_on_true: bool,
+    owner_init: OwnerInit,
+    returned_ints: [Option<i128>; 2],
+) {
+    use crate::ssa::model::{EntityId, Operation, ScalarConstant, TerminatorKind};
 
     let module = program.module(entry.module()).unwrap();
     let entry = module.function(entry).unwrap();
@@ -209,7 +255,7 @@ pub(super) fn assert_early_handoff_ssa(
     if !exit_on_true {
         std::mem::swap(&mut early, &mut normal);
     }
-    for (edge, expected) in [
+    for (index, (edge, expected)) in [
         (early, &["end result", "end source", "drop owner"][..]),
         (
             normal,
@@ -221,7 +267,10 @@ pub(super) fn assert_early_handoff_ssa(
                 "consume",
             ][..],
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let block = run.block(edge.target).unwrap();
         let [owner, source, result] = [owner, source, result].map(|entity| {
             let column = edge
@@ -271,8 +320,42 @@ pub(super) fn assert_early_handoff_ssa(
                 _ => {}
             }
         }
-        assert!(matches!(&block.terminator.as_ref().unwrap().kind,
-            TerminatorKind::Return { values } if values.is_empty()));
+        let TerminatorKind::Return { values } = &block.terminator.as_ref().unwrap().kind else {
+            panic!("both edges must reach Return");
+        };
+        if let Some(expected_value) = returned_ints[index] {
+            let [returned] = values.as_slice() else {
+                panic!("one actual Int SSA value must be returned");
+            };
+            let definition = block
+                .instructions
+                .iter()
+                .position(|&id| {
+                    let instruction = run.instruction(id).unwrap();
+                    instruction.results.as_slice() == [EntityId::Value(*returned)]
+                        && instruction.operation
+                            == Operation::Constant(ScalarConstant::Integer(expected_value))
+                })
+                .expect("exact branch result is materialized on its own edge");
+            if index == 0 {
+                let cleanup = block
+                    .instructions
+                    .iter()
+                    .position(|&id| {
+                        matches!(
+                            run.instruction(id).unwrap().operation,
+                            Operation::BorrowEnd { .. }
+                        )
+                    })
+                    .unwrap();
+                assert!(
+                    definition < cleanup,
+                    "early result must be evaluated before the cleanup chain"
+                );
+            }
+        } else {
+            assert!(values.is_empty());
+        }
         assert_eq!(actual, expected);
     }
 }
