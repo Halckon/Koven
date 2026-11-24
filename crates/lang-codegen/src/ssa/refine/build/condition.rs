@@ -31,7 +31,7 @@ pub(super) fn index_if_entry_drops(
         return BTreeMap::new();
     }
     let drops = inputs.owned.drops();
-    let candidates = inputs.subset_drop_index.and_then(|index| {
+    let candidates = inputs.drop_index.and_then(|index| {
         index.candidates(
             inputs.names,
             inputs.source_unit,
