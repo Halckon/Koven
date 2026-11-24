@@ -19,6 +19,9 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) binding_marker_index_rows: usize,
     pub(in crate::ssa::refine) binding_marker_queries: usize,
     pub(in crate::ssa::refine) binding_marker_scan_rows: usize,
+    pub(in crate::ssa::refine) binding_initializer_index_rows: usize,
+    pub(in crate::ssa::refine) binding_initializer_queries: usize,
+    pub(in crate::ssa::refine) binding_initializer_scan_rows: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -252,6 +255,9 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 binding_marker_index_rows: 0,
                 binding_marker_queries: 0,
                 binding_marker_scan_rows: 0,
+                binding_initializer_index_rows: 0,
+                binding_initializer_queries: 0,
+                binding_initializer_scan_rows: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_index_rows: 0,
@@ -713,6 +719,9 @@ fn borrow_binding_end_emission_visits_only_exact_point_rows() {
         assert_eq!(counts.binding_marker_index_rows, n, "{counts:?}");
         assert_eq!(counts.binding_marker_queries, n, "{counts:?}");
         assert_eq!(counts.binding_marker_scan_rows, 0, "{counts:?}");
+        assert_eq!(counts.binding_initializer_index_rows, n, "{counts:?}");
+        assert_eq!(counts.binding_initializer_queries, 2 * n, "{counts:?}");
+        assert_eq!(counts.binding_initializer_scan_rows, 0, "{counts:?}");
         assert!(counts.binding_end_queries >= n, "{counts:?}");
         assert_eq!(
             counts.binding_end_full_scan_rows,

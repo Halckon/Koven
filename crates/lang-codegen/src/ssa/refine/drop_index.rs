@@ -2,13 +2,22 @@
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint,
+        BorrowBindingEndFact, BorrowBindingFact, UnitConditionalReceiverDropFact, UnitDropFact,
+        UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
+    type_checking::UnitExpressionId,
 };
 use std::{cell::OnceCell, collections::HashMap};
 
 type ScopeRows = Vec<(usize, usize)>;
+pub(super) type BindingFact = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
+
+#[derive(Default)]
+struct BindingInitializers {
+    by_expression: HashMap<UnitExpressionId, usize>,
+    by_binding: HashMap<(UnitExpressionId, UnitSymbolId), usize>,
+}
 
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
@@ -17,6 +26,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
+    binding_initializers: OnceCell<BindingInitializers>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
@@ -74,6 +84,36 @@ impl RefineDropIndex {
             index
         });
         index.get(&binding).copied()
+    }
+
+    /// Match both original first-row queries: declaration discovery by
+    /// initializer, and fact consumption by exact initializer/binding pair.
+    pub(super) fn binding_initializer<'a>(
+        &self,
+        facts: &'a [BindingFact],
+        initializer: UnitExpressionId,
+        binding: Option<UnitSymbolId>,
+    ) -> Option<&'a BindingFact> {
+        let index = self.binding_initializers.get_or_init(|| {
+            let mut index = BindingInitializers::default();
+            for (row, fact) in facts.iter().enumerate() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| {
+                    c.binding_initializer_index_rows += 1
+                });
+                index.by_expression.entry(fact.initializer()).or_insert(row);
+                index
+                    .by_binding
+                    .entry((fact.initializer(), fact.binding()))
+                    .or_insert(row);
+            }
+            index
+        });
+        let row = match binding {
+            Some(binding) => index.by_binding.get(&(initializer, binding))?,
+            None => index.by_expression.get(&initializer)?,
+        };
+        facts.get(*row)
     }
 
     /// Match the old `.find`: if a point has several rows, the first wins

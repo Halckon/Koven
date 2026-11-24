@@ -814,14 +814,7 @@ pub(in crate::ssa::refine::build) mod field {
                 }
                 return Ok(Lowered::Diverged);
             }
-            if let Some(fact) = self
-                .inputs
-                .owned
-                .borrow_results()
-                .bindings()
-                .iter()
-                .find(|fact| fact.initializer() == self.unit(initializer))
-            {
+            if let Some(fact) = self.borrow_binding_initializer(initializer, None) {
                 return self.local_borrow_binding(fact.binding(), initializer, span);
             }
             let symbol = self.declared_symbol(name_span)?;
