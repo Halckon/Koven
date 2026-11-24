@@ -518,3 +518,65 @@ pub(in crate::ssa) mod control_completion {
 
 #[path = "temporary_sequential_for/structural_constructor_sibling.rs"]
 mod structural_constructor_sibling;
+
+#[test]
+fn standalone_scalar_array_iteration_no_longer_requires_an_unrelated_anchor() {
+    const LOOP: &str = r#"for (item in arrayOf(1, 2)) {
+        if (item == 2) { println("two") }
+    }"#;
+    let plain = format!("fun f(): Unit {{ {LOOP} }}");
+    let anchored = format!(
+        "value class Pair(val first: Int, val second: Int)\n\
+         fun f(): Unit {{ val (first, second) = Pair(3, 4); {LOOP} }}"
+    );
+    use crate::ssa::model::{EntityId, EntityType, Operation};
+    for source in [&anchored, &plain] {
+        let (result, routed) = route(source);
+        let program = result.expect("ordinary Unit lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(
+            routed,
+            "unmodified original function should refine: {source}"
+        );
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let constructors: Vec<_> = function
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction.operation {
+                Operation::ContainerConstruct { container, .. } => Some(container),
+                _ => None,
+            })
+            .collect();
+        let [container] = constructors.as_slice() else {
+            panic!("one actual array construction")
+        };
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    instruction.operation,
+                    Operation::Drop { owner } if function.entity(EntityId::Value(owner))
+                        .is_some_and(|entity| entity.ty == EntityType::Value(*container))
+                ))
+                .count(),
+            1,
+            "the temporary array owner has one drop, independent of the String print operand",
+        );
+    }
+    let output = crate::native_tests::emit_link_and_run("standalone-array-for.ko", &plain, "f");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"two\n");
+
+    let transfer = plain.replace("println(\"two\")", "break");
+    let (result, routed) = route(&transfer);
+    assert!(
+        !routed,
+        "an explicit transfer still requires its original route"
+    );
+    crate::ssa::verify::verify_program(&result.expect("compatibility transfer")).unwrap();
+}

@@ -71,7 +71,7 @@ struct Checker<'i, 'a> {
     /// A validated local destructuring in this callable requires refinement.
     has_local_destructuring: bool,
     /// A temporary sequential source can refine only in an already migrated scope.
-    has_temporary_sequential_for: bool,
+    has_temporary_for_requiring_anchor: bool,
     /// A validated function-value call needs the refinement callable ABI.
     has_function_value_call: bool,
     loop_route: LoopRoute,
@@ -111,7 +111,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         loops: 0,
         migrated: false,
         has_local_destructuring: false,
-        has_temporary_sequential_for: false,
+        has_temporary_for_requiring_anchor: false,
         has_function_value_call: false,
         loop_route,
         loop_route_retry: false,
@@ -244,7 +244,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         && body_ok
         && (loop_route == LoopRoute::Existing
             || checker.loop_route == LoopRoute::Verified && checker.has_local_destructuring)
-        && (!checker.has_temporary_sequential_for
+        && (!checker.has_temporary_for_requiring_anchor
             || checker.has_local_destructuring
             || checker.has_function_value_call
             || matches!(inputs.body, RefineBody::Lambda(_))
@@ -305,7 +305,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         loops: 0,
         migrated: false,
         has_local_destructuring: false,
-        has_temporary_sequential_for: false,
+        has_temporary_for_requiring_anchor: false,
         has_function_value_call: false,
         loop_route: LoopRoute::Existing,
         loop_route_retry: false,

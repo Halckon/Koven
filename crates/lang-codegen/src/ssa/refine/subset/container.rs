@@ -20,6 +20,7 @@ use super::Checker;
 
 #[cfg(test)]
 mod compound_drop_work;
+mod standalone_array_for;
 
 impl Checker<'_, '_> {
     /// A concrete sequential container (`Array<T>`, `List<T>`, `MutableList<T>`) whose
@@ -864,7 +865,9 @@ impl Checker<'_, '_> {
             }
         }
         let ok = self.loop_body(body);
-        self.has_temporary_sequential_for |= ok && is_temporary;
+        self.has_temporary_for_requiring_anchor |= ok
+            && is_temporary
+            && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }
