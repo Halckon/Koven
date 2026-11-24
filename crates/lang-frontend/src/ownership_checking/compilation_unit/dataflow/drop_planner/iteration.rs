@@ -233,7 +233,11 @@ impl DropPlanner<'_, '_> {
                     .map(|value| value.symbol)
                     .collect::<Vec<_>>();
                 for symbol in candidates.into_iter().rev() {
-                    self.drop_named_asap(point, symbol, state);
+                    // Unlike return, break continues in the enclosing scope. A
+                    // surviving closure is a use even with no direct source read.
+                    if !self.has_live_shared_capture(state, symbol) {
+                        self.drop_named_asap(point, symbol, state);
+                    }
                 }
             }
             _ => {}

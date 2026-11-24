@@ -1,6 +1,8 @@
 //! Same original sources, now through strict Unit's intentionally different behavior.
 #[path = "guarded_capture_unit_retirement_tests/callable_slots.rs"]
 mod callable_slots;
+#[path = "guarded_capture_unit_retirement_tests/held_owner.rs"]
+mod held_owner;
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]
 mod leaf_phi;
 #[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]
