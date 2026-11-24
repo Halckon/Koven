@@ -162,9 +162,7 @@ impl CompilationUnitTypes {
                 .iter()
                 .find(|p| p.expression() == expression),
             None => self
-                .calls()
-                .iter()
-                .find(|call| call.expression() == expression)
+                .call(expression)
                 .and_then(|call| call.range_construction()),
         }
     }

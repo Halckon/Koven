@@ -828,3 +828,46 @@ fn generic_source_calls_instantiate_while_reference_and_safe_calls_remain_deferr
 
 #[path = "type_callable/expected_move_literals.rs"]
 mod expected_move_literals;
+
+#[test]
+fn unit_call_query_keeps_the_original_descriptor_for_each_source() {
+    use lang_frontend::name_resolution::{
+        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+    };
+    use lang_frontend::type_checking::check_compilation_unit_types;
+
+    let body = std::iter::repeat_n("println(item)", 16)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut sources = SourceMap::new();
+    let first = sources
+        .add_source("a.ko", format!("fun runA(item: String) {{ {body} }}"))
+        .unwrap();
+    let second = sources
+        .add_source("b.ko", format!("fun runB(item: String) {{ {body} }}"))
+        .unwrap();
+    let a = parse_file_twice(&sources, first, "first call source");
+    let b = parse_file_twice(&sources, second, "second call source");
+    let inputs = [
+        SourceUnitInput::new("root", "a.ko", first, &a),
+        SourceUnitInput::new("root", "b.ko", second, &b),
+    ];
+    let (environment, types) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    let calls = typed.calls();
+    assert_eq!(calls.len(), 32);
+    for (left, right) in calls[..16].iter().zip(&calls[16..]) {
+        let a = left.expression();
+        let b = right.expression();
+        assert_eq!(a.expression(), b.expression());
+        assert_ne!(a.source_unit(), b.source_unit());
+        assert!(std::ptr::eq(typed.call(a).unwrap(), left));
+        assert!(std::ptr::eq(typed.call(b).unwrap(), right));
+    }
+}

@@ -29,7 +29,13 @@ impl CompilationUnitTypes {
         let provenance = BodyTypeProvenance {
             analysis_owner: Arc::new(()),
         };
+        // Build after trial rollback; keep the existing iteration order and first match.
+        let mut call_positions = BTreeMap::new();
+        for (position, call) in parts.calls.iter().enumerate() {
+            call_positions.entry(call.expression()).or_insert(position);
+        }
         Self {
+            call_positions,
             recovery_ownership: parts.recovery_ownership,
             resource_classifications: crate::type_checking::resource::ResourceCache::new(),
             iterations: parts.iterations,
@@ -177,9 +183,10 @@ impl CompilationUnitTypes {
     /// 查询一个成功 call expression 的 descriptor。
     #[must_use]
     pub fn call(&self, expression: UnitExpressionId) -> Option<&UnitCallDescriptor> {
-        self.calls
-            .iter()
-            .find(|descriptor| descriptor.expression() == expression)
+        self.call_positions
+            .get(&expression)
+            .and_then(|&position| self.calls.get(position))
+            .filter(|descriptor| descriptor.expression() == expression)
     }
 
     /// 返回源码稳定顺序的聚合分量投影事实。

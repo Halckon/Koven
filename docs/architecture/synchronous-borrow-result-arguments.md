@@ -61,6 +61,10 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 退出证明按 consumer 实参与 return 位置收集已发生的动作，每个源仅遍历一次真实清理序列，
 保留动作原序及重证拒绝。
 
+普通 Unit 的 typed call 查询在类型 trial 完成后按完整 `UnitExpressionId` 建一次位置索引。
+保留原描述符顺序、来源身份与恢复模式中禁止发布执行事实的边界。普通借用来源和 Range
+的合法产物查询复用该索引，避免为每次查找扫描整个 Unit 的 call 表。索引不授予新的准入。
+
 真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束
 child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
 随后移交原 owner。细化层只消费这份已封存证明，不添加新 SSA 操作或更改 LLVM ABI。

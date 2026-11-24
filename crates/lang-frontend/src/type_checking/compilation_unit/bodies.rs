@@ -496,6 +496,7 @@ pub struct CompilationUnitTypes {
     parameter_modes: BTreeMap<UnitSymbolId, ParameterMode>,
     assignments: Vec<UnitAssignmentDescriptor>,
     calls: Vec<UnitCallDescriptor>,
+    call_positions: BTreeMap<UnitExpressionId, usize>,
     aggregate_projections: Vec<UnitAggregateProjectionDescriptor>,
     constructions: Vec<UnitConstructionDescriptor>,
     destructurings: Vec<UnitDestructuringDescriptor>,

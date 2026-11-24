@@ -45,11 +45,7 @@ impl Checker<'_> {
             return Some((descriptor.receiver().expression(), None));
         }
 
-        let call = self
-            .typed
-            .calls()
-            .iter()
-            .find(|call| call.expression() == self.unit_expression(expression))?;
+        let call = self.typed.call(self.unit_expression(expression))?;
         if let Some(range) = self.typed.diagnostic_range_construction(call.expression()) {
             return Some((range.source().expression(), None));
         }

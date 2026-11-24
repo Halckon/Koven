@@ -103,9 +103,7 @@ impl Checker<'_> {
     }
     pub(super) fn range_expression_is_proven(&self, expression: ExpressionId) -> bool {
         self.typed
-            .calls()
-            .iter()
-            .find(|call| call.expression() == self.unit_expression(expression))
+            .call(self.unit_expression(expression))
             .is_some_and(|call| self.range_call_is_proven(call))
     }
 
@@ -115,12 +113,7 @@ impl Checker<'_> {
         call: Option<ExpressionId>,
     ) -> BorrowBindingStorage {
         if call
-            .and_then(|id| {
-                self.typed
-                    .calls()
-                    .iter()
-                    .find(|c| c.expression() == self.unit_expression(id))
-            })
+            .and_then(|id| self.typed.call(self.unit_expression(id)))
             .is_some_and(|c| self.range_call_is_proven(c))
         {
             return BorrowBindingStorage::NewRangeDescriptor;
@@ -148,12 +141,7 @@ impl Checker<'_> {
         expression: ExpressionId,
         owned: bool,
     ) -> Result<bool, OwnershipCheckingError> {
-        let Some(call) = self
-            .typed
-            .calls()
-            .iter()
-            .find(|c| c.expression() == self.unit_expression(expression))
-        else {
+        let Some(call) = self.typed.call(self.unit_expression(expression)) else {
             return Ok(false);
         };
         let CallableResultSource::Carrier(contract) = call.result_source() else {
