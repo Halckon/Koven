@@ -96,17 +96,31 @@ pub(super) fn owned_class_replacement_target(
     if !matches!(
         ast.expressions().get(*target).ok()?.payload(),
         Expression::Name
-    ) || !matches!(
-        ast.expressions().get(*value).ok()?.payload(),
-        Expression::Name
     ) {
         return None;
+    }
+    let value_id = UnitExpressionId::new(inputs.source_unit, *value);
+    match ast.expressions().get(*value).ok()?.payload() {
+        Expression::Name => {}
+        Expression::Literal(LiteralKind::Null) => {
+            let inner = inputs.concrete(descriptor.inner_type())?;
+            if inputs.typed.is_resource_type(inner) != Some(false)
+                || !matches!(
+                    inputs.typed.types().get(inner),
+                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+                )
+                || inputs.typed.expression_type(value_id) != Some(descriptor.nullable_type())
+            {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let assignment = inputs
         .typed
         .assignment(UnitExpressionId::new(inputs.source_unit, *expression))?;
     if assignment.target() != UnitExpressionId::new(inputs.source_unit, *target)
-        || assignment.value() != UnitExpressionId::new(inputs.source_unit, *value)
+        || assignment.value() != value_id
     {
         return None;
     }

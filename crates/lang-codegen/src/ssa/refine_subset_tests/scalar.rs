@@ -619,6 +619,109 @@ fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
 }
 
 #[test]
+fn mixed_nullable_null_literal_overwrite_refines_with_map_rc_and_size() {
+    let source = MIXED_NULLABLE_REPLACEMENT_SOURCE.replace("x = replacement", "x = null");
+    assert_ne!(source, MIXED_NULLABLE_REPLACEMENT_SOURCE);
+    let (result, routes) = super::routing::routes_from_entry(&source, "main");
+    let program = result.expect("ordinary mixed source lowers");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    assert!(routes.contains(&function.name), "{routes:?}");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let output = crate::native_tests::emit_link_and_run("mixed-null-literal.ko", &source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"map-empty\nlist-two\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+    );
+}
+
+#[test]
+fn nullable_literal_overwrite_keeps_old_owner_drop_and_actual_null_edge() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::Operation,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    let source = r#"
+class Node {}
+fun observe(value: Node): Unit { println("unexpected node") }
+fun f(own input: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> { println("skip") }
+        else -> {
+            x = null
+            if (x != null) { observe(x) }
+            println("clear")
+        }
+    }
+}
+fun main(): Unit { f(Node()); f(null) }
+"#;
+    let (root, root_routes) = super::routing::routes_from_entry(source, "main");
+    let unit = UnitSource::analyze("nullable-literal-overwrite.ko", source).unwrap();
+    let (memory, memory_routes) =
+        observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+    let (memory, entry) = memory.unwrap();
+    let root = root.unwrap();
+    for (program, routes) in [(&root, root_routes), (&memory, memory_routes)] {
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|op| matches!(op.operation, Operation::NullableIsNull { .. }))
+                .count(),
+            1,
+            "original subject is a presence test"
+        );
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|op| matches!(op.operation, Operation::NullableNull { .. }))
+                .count(),
+            1,
+            "the replacement instantiates its own null"
+        );
+        crate::ssa::verify::verify_program(program).unwrap();
+        crate::llvm::render_verified_program(program).unwrap();
+    }
+    let llvm = crate::llvm::render_verified_program_with_entry(&memory, entry).unwrap();
+    assert_success(
+        &run_counted_allocations_in_order(&llvm, &[0]),
+        b"clear\nskip\n",
+    );
+
+    // A payload read of the old subject before replacement is not a presence-only write.
+    let payload_first = source.replace(
+        "            x = null",
+        "            observe(x)\n            x = null",
+    );
+    let (result, routes) = super::routing::routes_from_entry(&payload_first, "main");
+    let program = result.expect("payload-read neighbor still lowers");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert!(!routes.contains(&function.name), "{routes:?}");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
 fn nullable_rebinding_refines_with_or_without_container_families() {
     let input = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let start = input.find("    val map = ").unwrap();

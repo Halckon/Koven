@@ -177,7 +177,7 @@ SSA 操作及 LLVM/native 输出，未强制测试路由。此项本地证据不
 已走 Refine；守卫有无和前置覆盖对照通过。MemoryDocument/Rooted 的具名普通 class
 回归通过 SSA/LLVM，native 检查四个独立分配按旧值、替换值及跳过分支的次序各释放一次。
 带显式 `deinit` 的同形尝试仍在前端 deferred 为 `ResourceLifetime`，不扩展该能力，
-也不凭这一片删除 Compatibility 家族。
+也不凭这一片删除 Compatibility 家族。非泛型、非 Resource 的同形 `x = null` 本地也走 Refine；核对 contextual nullable 类型、实际旧 owner 的结束点及唯一释放。
 
 2026-11-25 本地候选：无独立触发条件的原样混合构造也进入 Refine。只覆盖非泛型、非 Resource、两个 Int 字段且有完整根计划的普通 class；第一实参为完成的无参直达调用，第二实参的两个裸 loop 分别有前端不继续／继续事实。两臂都继续的近邻保持 Compatibility。
 双 Unit 布局的实际 SSA、LLVM 和原生行为均核对前序实参先执行、不继续臂返回且不分配、继续臂唯一构造及清理；未执行 Linux 或远端 CI。
