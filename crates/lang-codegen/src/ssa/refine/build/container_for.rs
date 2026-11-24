@@ -261,8 +261,7 @@ impl Builder<'_, '_> {
         }
         let plan = self
             .inputs
-            .owned
-            .iteration(statement_id)
+            .ordinary_iteration(statement_id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         match plan.descriptor().provider() {
             IterationProvider::NumericRange(_) => {
@@ -284,8 +283,7 @@ impl Builder<'_, '_> {
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
         let plan = self
             .inputs
-            .owned
-            .iteration(statement_id)
+            .ordinary_iteration(statement_id)
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let descriptor = plan.descriptor();

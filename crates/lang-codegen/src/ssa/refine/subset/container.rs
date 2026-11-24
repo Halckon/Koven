@@ -771,7 +771,7 @@ impl Checker<'_, '_> {
             self.loop_route_retry = true;
             return false;
         }
-        let Some(plan) = self.inputs.owned.iteration(statement_id) else {
+        let Some(plan) = self.inputs.ordinary_iteration(statement_id) else {
             return false;
         };
         let descriptor = plan.descriptor();

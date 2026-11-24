@@ -204,6 +204,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn map_iteration(&self, statement: UnitStatementId) -> Option<&UnitMapIterationOwnershipPlan>;
     /// Original iteration_cleanup_at query.
     fn iteration_cleanup_at(&self, point: UnitDropPoint) -> Option<&[UnitIterationCleanupAction]>;
+    /// Ordinary sequential/numeric provider rows in original publication order.
+    /// Narrow handoffs continue to supply only their existing point queries.
+    fn ordinary_iterations(&self) -> Option<&[UnitIterationOwnershipPlan]> {
+        None
+    }
     /// Original iteration query.
     fn iteration(&self, statement: UnitStatementId) -> Option<&UnitIterationOwnershipPlan>;
     /// Original bindings query.
@@ -480,6 +485,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
 
     fn iteration_cleanup_at(&self, point: UnitDropPoint) -> Option<&[UnitIterationCleanupAction]> {
         CompilationUnitOwnership::iteration_cleanup_at(self, point)
+    }
+
+    fn ordinary_iterations(&self) -> Option<&[UnitIterationOwnershipPlan]> {
+        Some(self.iterations())
     }
 
     fn iteration(&self, statement: UnitStatementId) -> Option<&UnitIterationOwnershipPlan> {

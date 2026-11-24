@@ -2,6 +2,8 @@
 #[cfg(test)]
 mod construction_work;
 #[cfg(test)]
+mod array_iteration_work;
+#[cfg(test)]
 mod nullable_when_work;
 #[cfg(test)]
 mod range_use_work;
@@ -10,7 +12,7 @@ use lang_frontend::{
     ownership_checking::{
         BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact, RangeUseSite,
         UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan, UnitDropFact,
-        UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+        UnitDropPoint, UnitDropTarget, UnitIterationOwnershipPlan, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
@@ -39,6 +41,7 @@ type InvariantLoops = HashMap<UnitStatementId, (usize, bool)>;
 
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
+    ordinary_iterations: OnceCell<HashMap<UnitStatementId, usize>>,
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
@@ -82,6 +85,36 @@ impl RangeRole {
 }
 
 impl super::RefineInputs<'_> {
+    pub(super) fn ordinary_iteration(
+        &self,
+        statement: UnitStatementId,
+    ) -> Option<&UnitIterationOwnershipPlan> {
+        let Some(rows) = self.owned.ordinary_iterations() else {
+            return self.owned.iteration(statement);
+        };
+        #[cfg(test)]
+        array_iteration_work::observe(|work| work.0 += 1);
+        if let Some(index) = self.drop_index {
+            let indexed = index.ordinary_iterations.get_or_init(|| {
+                let mut indexed = HashMap::with_capacity(rows.len());
+                for (ordinal, plan) in rows.iter().enumerate() {
+                    #[cfg(test)]
+                    array_iteration_work::observe(|work| work.1 += 1);
+                    indexed.entry(plan.descriptor().statement()).or_insert(ordinal);
+                }
+                indexed
+            });
+            #[cfg(test)]
+            array_iteration_work::observe(|work| work.2 += 1);
+            return rows.get(*indexed.get(&statement)?);
+        }
+        rows.iter().find(|plan| {
+            #[cfg(test)]
+            array_iteration_work::observe(|work| work.2 += 1);
+            plan.descriptor().statement() == statement
+        })
+    }
+
     pub(super) fn has_range_use(&self, id: UnitExpressionId, role: RangeRole) -> bool {
         #[cfg(test)]
         range_use_work::visit(|current| current.probes[role as usize] += 1);
