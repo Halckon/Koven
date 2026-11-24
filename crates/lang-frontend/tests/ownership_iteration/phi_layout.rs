@@ -33,7 +33,7 @@ fn loop_phi_layout_uses_distinct_statement_sources_before_body_choices() {
         .iter()
         .position(|selector| selector.control() == Some(body_choice))
         .unwrap();
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let f = names
         .symbols()
         .iter()
@@ -114,7 +114,7 @@ fn loop_phi_layout_keeps_opaque_owned_parameters_and_bindings() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let plan = &owned.iterations()[0];
     for name in ["f", "g"] {
         let symbol = names
@@ -144,7 +144,7 @@ fn loop_phi_layout_keeps_uncaptured_owned_parameter_in_header() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let symbol = names
         .symbols()
         .iter()
@@ -171,7 +171,7 @@ fn loop_phi_layout_keeps_owned_root_in_elvis_null_rhs() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let x = names
         .symbols()
         .iter()
@@ -211,7 +211,7 @@ fn loop_phi_layout_separates_captured_owner_slots_for_prior_and_current_environm
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let plan = &owned.iterations()[0];
     let capture = owned
         .captures()
@@ -324,7 +324,7 @@ fn phi_capture_slots_distinguish_same_source_in_alternative_lambdas() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let f = names
         .symbols()
         .iter()
@@ -428,7 +428,7 @@ fn nested_phi_capture_drop_uses_the_root_layout_slot() {
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let f = names
         .symbols()
         .iter()

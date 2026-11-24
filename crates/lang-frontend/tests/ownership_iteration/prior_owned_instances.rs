@@ -365,7 +365,7 @@ fn two_round_owned_capture_keeps_each_prior_environment_instance() {
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let symbol = |name| {
         names
             .symbols()

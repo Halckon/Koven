@@ -14,7 +14,7 @@ fn loop_phi_entry_writes_actual_owner_and_initializes_absent_origins() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let f = names
         .symbols()
         .iter()
@@ -147,7 +147,7 @@ fn loop_phi_completed_body_edges_use_the_replacement_environment() {
             }}"
         ));
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+        let names = unit_local_names(&sources, &parsed, &standard_environments().0);
         let f = names
             .symbols()
             .iter()
@@ -233,7 +233,7 @@ fn loop_phi_entry_keeps_conditional_capture_sources_separate() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let f = names
         .symbols()
         .iter()

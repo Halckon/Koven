@@ -33,7 +33,7 @@ fn assert_loop_phi_source_replay(transfer: &str) {
         }}"
     ));
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let symbol = |name| {
         names
             .symbols()

@@ -18,7 +18,7 @@ pub use model::*;
 /// 对已解析文件执行单文件名称解析。
 ///
 /// package/import 不在此入口展开；调用方必须显式提供不可变外部环境。
-pub fn resolve_names(
+pub(crate) fn resolve_names(
     sources: &SourceMap,
     parsed: &ParsedFile,
     environment: &NameEnvironment,

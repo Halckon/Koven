@@ -116,7 +116,7 @@ fn assert_loop_carried_sibling_release(call_order: [&str; 2]) {
             })
             .unwrap()
     };
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let symbol = |name| {
         names
             .symbols()

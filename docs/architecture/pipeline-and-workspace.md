@@ -71,7 +71,7 @@ source-set 仍保留 validated_names gate、typed recovery、NotBasic 无 owned 
 普通编译或生成对象的调用方可按下列顺序迁移。旧 Single 的名称、raw 类型和所有权入口暂留；
 单文件最终资格函数及其返回类型已退出生产公开面。迁移不承诺旧诊断顺序、恢复产物或阶段身份错误与 Unit 完全相同。
 
-1. **名称**：将 `resolve_names` 的单文件调用替换为
+1. **名称**：公开的单文件名称阶段已退役，使用
    [`index_compilation_unit`](../../crates/lang-frontend/src/name_resolution/compilation_unit/index.rs) →
    [`resolve_compilation_unit_names`](../../crates/lang-frontend/src/name_resolution/compilation_unit/names.rs)，并检查名称诊断及
    `names.validate()`。宿主持有原 SourceMap、明确列出的源码以及与 SourceId 配对的原 ParsedFile。
@@ -79,6 +79,7 @@ source-set 仍保留 validated_names gate、typed recovery、NotBasic 无 owned 
    `SourceUnitInput::new` 并保留根身份与逻辑路径，不从 package 猜路径或隐式发现其他文件。
    也可用 [`analyze_unit_names` 或 `analyze_parsed_unit_names`](../../crates/lang-frontend/src/analysis/unit_names.rs)
    取得拥有这些输入的 `UnitNameSnapshot`，并在使用借用视图时保留投影出的 inputs。
+   剩余原 Single 类型／所有权测试从已验证 Unit 名称产物读取同源局部符号身份，保留原清理断言。
 2. **类型**：用 [`check_compilation_unit_types`](../../crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker.rs)
    取代 `check_types` 并检查诊断；再对同一产物执行
    [`complete_compilation_unit_types`](../../crates/lang-frontend/src/type_checking/final_admission.rs)。原始类型结果无诊断，或随后能通过 Basic 验证，都不等于完成最终类型准入。

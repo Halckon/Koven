@@ -16,7 +16,7 @@ fn owned_nested_capture_facts_keep_the_moved_slot_identity() {
         }",
     );
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
+    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
     let xs = names
         .symbols()
         .iter()

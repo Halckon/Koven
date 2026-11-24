@@ -155,6 +155,20 @@ fn iteration_validator_is_read_only_and_errors_remain_sealed() {
 }
 
 #[test]
+fn name_admission_only_exports_the_unit_entry() {
+    accepts(
+        "Unit name resolver remains public",
+        "use lang_frontend::name_resolution::resolve_compilation_unit_names;",
+    );
+    rejects(
+        "shared file resolver is not a public stage entry",
+        "use lang_frontend::name_resolution::resolve_names;",
+        "E0603",
+        &["function `resolve_names` is private"],
+    );
+}
+
+#[test]
 fn final_type_admission_only_exports_the_unit_capability() {
     accepts(
         "Unit final gate remains public",
