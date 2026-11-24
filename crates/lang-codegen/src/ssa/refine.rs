@@ -199,6 +199,29 @@ impl RefineInputs<'_> {
         ) {
             return None;
         }
+        let bindings = self.owned.borrow_results().bindings();
+        let binding = if let Some(index) = self.drop_index {
+            index.binding_initializer(bindings, carrier, None)
+        } else {
+            bindings
+                .iter()
+                .find(|binding| binding.initializer() == carrier)
+        };
+        if let Some(binding) = binding
+            && let Some(upstream) = binding.upstream_range_source()
+        {
+            let source = binding.source_loan()?;
+            return (binding.storage()
+                == lang_frontend::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
+                && carrier.source_unit() == self.source_unit
+                && binding.binding().source_unit() == carrier.source_unit()
+                && source.call() == carrier
+                && source.argument() == argument
+                && upstream.call() == argument
+                && upstream.argument().source_unit() == self.source_unit
+                && matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root()))
+            .then_some(upstream);
+        }
         let facts = self.owned.borrow_results().range_uses();
         let fact = if let Some(index) = self.drop_index {
             index.inline_range(facts, carrier)?

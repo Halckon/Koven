@@ -89,9 +89,17 @@ impl Checker<'_> {
             return Ok(Flows::next(state));
         }
         let before = self.diagnostics.len();
+        let inline_scope = call.and_then(|carrier| {
+            let binding = *self.marker_symbol(name)?;
+            self.inline_range_binding_scope(binding, initializer, carrier)
+        });
+        let saved_inline = inline_scope.map(|scope| self.inline_range.replace(scope));
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
+        let inline = saved_inline.and_then(|previous| {
+            std::mem::replace(&mut self.inline_range, previous).and_then(|scope| scope.loan)
+        });
         let mut flows = checked?;
         if self.diagnostics.len() != before {
             return Ok(flows);
@@ -174,6 +182,34 @@ impl Checker<'_> {
                 .iter()
                 .find(|loan| loan.call() == source.call && loan.argument() == source.argument)
                 .map(|loan| loan.begin_span());
+            if let Some(upstream) = inline.as_ref() {
+                let incoming = next.loans.iter().filter(|loan| {
+                    loan.owner == ActiveLoanOwner::Call(source.call)
+                        && matches!(&loan.target, ActiveLoanTarget::Place(place) if place == &origin)
+                        && loan.kind == LoanKind::Shared
+                        && !loan.reserved
+                });
+                let source_count = incoming
+                    .clone()
+                    .filter(|loan| Some(loan.origin) == source_span)
+                    .count();
+                if !matches!(&upstream.target, LoanTarget::Place(place) if place == &origin)
+                    || upstream.source.call() != source.argument()
+                    || source_span == Some(upstream.begin)
+                    || source_count != 1
+                    || incoming
+                        .filter(|loan| loan.origin == upstream.begin)
+                        .count()
+                        != 1
+                {
+                    self.emit_borrow_binding_diagnostic(
+                        codes::UNSUPPORTED_BORROW_FLOW,
+                        "range binding cannot identify both actual source loans",
+                        marker,
+                    )?;
+                    return Ok(flows);
+                }
+            }
             let mut transferred = false;
             for loan in &mut next.loans {
                 if loan.owner == ActiveLoanOwner::Call(source.call)
@@ -189,6 +225,15 @@ impl Checker<'_> {
                         loan,
                     );
                     transferred = true;
+                } else if loan.owner == ActiveLoanOwner::Call(source.call)
+                    && inline
+                        .as_ref()
+                        .is_some_and(|upstream| upstream.begin == loan.origin)
+                    && matches!(&loan.target, ActiveLoanTarget::Place(place) if place == &origin)
+                    && loan.kind == LoanKind::Shared
+                    && !loan.reserved
+                {
+                    loan.owner = ActiveLoanOwner::BorrowBinding(binding);
                 }
             }
             if !transferred {
@@ -231,6 +276,7 @@ impl Checker<'_> {
             origin: LoanTarget::Place(origin),
             parent,
             source_loan,
+            upstream_range_source: inline.map(|loan| loan.source),
             marker,
         };
         if !self

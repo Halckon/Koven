@@ -22,13 +22,16 @@ impl Checker<'_> {
             return;
         };
         let upstream_source = self.inline_range.as_ref().and_then(|scope| {
-            (scope.carrier == expression
-                && site
-                    == crate::ownership_checking::RangeUseSite::Call(
-                        self.unit_expression(scope.consumer),
-                    ))
-            .then(|| scope.loan.as_ref().map(|loan| loan.source))
-            .flatten()
+            let super::inline_range_custody::Destination::Call(consumer) = scope.destination else {
+                return None;
+            };
+            if scope.carrier != expression
+                || site
+                    != crate::ownership_checking::RangeUseSite::Call(self.unit_expression(consumer))
+            {
+                return None;
+            }
+            scope.loan.as_ref().map(|loan| loan.source)
         });
         self.borrow_results
             .range_uses

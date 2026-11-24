@@ -83,9 +83,10 @@ outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout�
 调用、跨线程、上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。后序错误调用/return
 不能发布一个并不存在的outer正常Return终止。owned参数（含Int）、普通val、owned返回
 继续拒绝直接借用结果；显式borrow val的Copyable读取仍按已有独立规则处理。
-普通 Unit 的 `rangeView(id(xs), 0, 1)`（`id` 返回普通 Borrow）仍报 L0164：
+引入[内联 Range 合同](#本地候选range-的内联借用来源)前，普通 Unit 的
+`rangeView(id(xs), 0, 1)`（`id` 返回普通 Borrow）报 L0164：
 同步调用的借用见证只为 Owned-result callee 发布，不能替代 Carrier 接管来源贷款的证明。
-普通应用也能触发同一缺口：实际标准库导入 `koven.algorithms.take`，只有独立标准库源拥有
+改动前，普通应用也可触发同一缺口：实际标准库导入 `koven.algorithms.take`，只有独立标准库源拥有
 Range 原语权限；把其第一个实参写成 `id(xs)`（`borrow val part = take(id(xs), 1)`），
 Rooted Unit 所有权在 `id(xs)` 报 L0164，未产生可供 SSA 使用的借用结果事实。
 该调用形态需另证返回 loan 是 Range 生产者实际接管的 source，并随 Range 的真实结束边
@@ -106,7 +107,7 @@ Rooted Unit 所有权在 `id(xs)` 报 L0164，未产生可供 SSA 使用的借�
 也经真实标准库验证。`take` 返回即结束仅用于 count 的借用；随后 `observe` 使用实际
 View metadata 的借用，返回后按 metadata → Range protection → `id` 返回借用 → 原列表
 来源借用顺序结束，才把同一列表交付给拥有参数。两个 Rooted 输入顺序均通过 SSA、LLVM
-和 native；命名 `backing` 仍不可省略。
+和 native；内联形式由下方的独立合同覆盖。
 
 普通应用可用已公开的标准库接口而无需 Range 原语权限：先绑定
 `borrow val backing = id(xs)`，再 `borrow val part = take(backing, 1)`。
@@ -145,14 +146,14 @@ scope 用线程局部RAII仅控制真实planner的loan观察，owner开关不变
 artifact均无features；这不是release运行证明。显式启用feature或all-features会编入该API，
 `doc(hidden)`不隔离库代码；未调用scope时仍默认观察on，不提供正常生产运行时开关。
 
-## 隔离候选：立即消费内联借用来源
+## 本地候选：Range 的内联借用来源
 
 原始红测 `observe(rangeView(id(xs), 0, 1))` 在普通借用结果处报 L0164。
 隔离候选只处理已获授权的 Range 原语、整数字面量边界、具名普通借用结果来自已形成的
 具名 List owner，以及一个无线程转移的直接同步 Unit 消费者。普通应用可用已证明的具名
 Range 生产者，例如 `observe(take(id(xs), 1))`：来源是第一个 Borrow 实参，第二个是
 Int 字面量，两个实参都无命名或模式改写；真实标准库函数体继续由原有证明与信任边界验证。
-不放开普通应用的原语权限、`borrow val part = take(id(xs), 1)`、返回 Range、循环或任意退出边。
+不放开普通应用的原语权限、返回 Range、循环或任意提前退出。
 
 源限定 `RangeUseFact` 在正常结果到达实际消费者时发布两条不同的来源：普通 `id` 真实
 来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。既有 `BorrowCallUseFact` 不因此出现；
@@ -163,5 +164,9 @@ owner 到消费者返回，即使调用后无再次使用。Refine 由同一证�
 Mac 两种 Unit 布局验证了原语完整路径；实际 `koven.algorithms.take` 使用独立 app/std 源，
 验证两种 Rooted 输入顺序。`take` 返回先结束 count 借用，实际切片使用结束后才释放列表；
 SSA、LLVM 与 native 验证均确认切片值正确、列表只释放一次。Refine 按 Carrier 表达式建
-一次索引，同一表达式证据重复时不采信，并复核真正消费者的实参。该证据仅属于隔离候选，
-不是整合分支或远端 CI 已验收。
+一次索引，同一表达式证据重复时不采信，并复核真正消费者的实参。该证据仅属于本地候选，不等于远端 CI 已验收。
+
+显式绑定 `borrow val part = take(id(xs), 1)` 另用绑定合同，而不是伪造同步使用。成功的
+initializer 把已验证的两条真实来源 loan 交给同一个 `part`；绑定结束之前即使 `take` 已
+返回，也禁止移动原列表。最后使用后按子先父结束，才允许后续交付或释放列表。该固定
+直线路径也适用于已获授权的 Range 原语；多路径绑定、循环、计算边界和任意返回仍不开放。

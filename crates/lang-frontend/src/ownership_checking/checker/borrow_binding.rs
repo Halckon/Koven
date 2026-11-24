@@ -199,6 +199,7 @@ impl Checker<'_> {
             origin: LoanTarget::Place(origin),
             parent,
             source_loan,
+            upstream_range_source: None,
             marker,
         };
         if !self

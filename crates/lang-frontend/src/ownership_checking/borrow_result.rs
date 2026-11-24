@@ -216,6 +216,7 @@ pub struct BorrowBindingFact<E, S, T> {
     pub(crate) origin: T,
     pub(crate) parent: Option<S>,
     pub(crate) source_loan: Option<BorrowSourceLoan<E>>,
+    pub(crate) upstream_range_source: Option<BorrowSourceLoan<E>>,
     pub(crate) marker: Span,
 }
 impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
@@ -242,6 +243,10 @@ impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
     /// 调用返回时交接给结果的来源 loan；stable-place 绑定没有调用 loan。
     pub const fn source_loan(&self) -> Option<BorrowSourceLoan<E>> {
         self.source_loan
+    }
+    /// 新 Range 接管的普通借用调用来源；必须与两层结果一起延续到本绑定结束。
+    pub const fn upstream_range_source(&self) -> Option<BorrowSourceLoan<E>> {
+        self.upstream_range_source
     }
     /// 显式 borrow val 的建立位置。
     pub const fn marker_span(&self) -> Span {

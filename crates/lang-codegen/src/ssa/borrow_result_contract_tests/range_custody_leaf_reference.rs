@@ -588,10 +588,16 @@ fn inline_standard_take_transports_the_source_loan_until_the_view_consumer_retur
     assert_standard_take(StandardRangeMode::InlineImmediate);
 }
 
+#[test]
+fn bound_standard_take_from_an_inline_loan_holds_the_actual_backing_list() {
+    assert_standard_take(StandardRangeMode::InlineBound);
+}
+
 enum StandardRangeMode {
     Bound,
     NamedImmediate,
     InlineImmediate,
+    InlineBound,
 }
 
 fn assert_standard_take(mode: StandardRangeMode) {
@@ -617,6 +623,10 @@ fn assert_standard_take(mode: StandardRangeMode) {
         StandardRangeMode::InlineImmediate => source.replace(
             "borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part)",
             "observe(take(id(xs), 1))",
+        ),
+        StandardRangeMode::InlineBound => source.replace(
+            "borrow val backing = id(xs); borrow val part = take(backing, 1)",
+            "borrow val part = take(id(xs), 1)",
         ),
     };
     for reverse in [false, true] {
@@ -682,7 +692,10 @@ fn assert_standard_take(mode: StandardRangeMode) {
             .skip(1)
             .map(|id| &body.instruction(*id).unwrap().operation)
             .collect::<Vec<_>>();
-        if !matches!(mode, StandardRangeMode::Bound) {
+        if matches!(
+            mode,
+            StandardRangeMode::NamedImmediate | StandardRangeMode::InlineImmediate
+        ) {
             let [
                 Operation::BorrowEnd {
                     loan: retired_count,

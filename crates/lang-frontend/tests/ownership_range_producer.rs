@@ -56,7 +56,7 @@ fn checked(
 fn carrier_source_does_not_inherit_ordinary_nested_borrow_call_authority() {
     let prefix = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\nfun observe(part: View<Int>): Unit {}\n";
     let (sources, memory, rooted) = checked(&format!(
-        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); borrow val part = rangeView(id(xs), 0, 1); observe(part) }}"
+        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); val bound = 1; borrow val part = rangeView(id(xs), 0, bound); observe(part) }}"
     ));
     for owned in [memory, rooted] {
         let diagnostic = owned
@@ -400,6 +400,81 @@ fn inline_source_short_range_keeps_a_separate_custody_chain_until_the_consumer()
                     panic!("one actual root drop")
                 };
                 assert_eq!(drop.point(), UnitDropPoint::CallReturn(consumer));
+            }
+            assert!(owned.validate().is_ok());
+        }
+    }
+}
+
+#[test]
+fn bound_inline_source_keeps_the_original_list_protected_until_its_last_use() {
+    use lang_frontend::ownership_checking::{BorrowBindingStorage, UnitDropTarget, UnitLoanTarget};
+
+    let prefix = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(part: View<Int>): Unit {}
+        fun consume(own source: List<Int>): Unit {}";
+    for (suffix, moves, rejected) in [
+        ("observe(part)", false, false),
+        ("observe(part); consume(xs)", true, false),
+        ("consume(xs); observe(part)", true, true),
+    ] {
+        let text = format!(
+            "{prefix}\nfun run(): Unit {{
+            val xs = listOf(1, 2)
+            borrow val part = rangeView(id(xs), 0, 1)
+            {suffix}
+        }}"
+        );
+        let (sources, memory, rooted) = checked(&text);
+        for owned in [memory, rooted] {
+            if rejected {
+                assert!(
+                    owned
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.code().to_string() == "L0135"
+                            && sources.slice(d.primary_span()) == Ok("xs")),
+                    "{:?}",
+                    owned.diagnostics()
+                );
+                assert!(owned.borrow_results().bindings().is_empty());
+                assert!(owned.borrow_results().range_uses().is_empty());
+                assert!(owned.validate().is_err());
+                continue;
+            }
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let [binding] = owned.borrow_results().bindings() else {
+                panic!("one explicit Range binding");
+            };
+            assert_eq!(binding.storage(), BorrowBindingStorage::NewRangeDescriptor);
+            assert!(binding.parent().is_none());
+            let incoming = binding
+                .upstream_range_source()
+                .expect("the separate upstream proof");
+            let carrier = binding.source_loan().expect("the real Range source");
+            assert_eq!(carrier.call(), binding.initializer());
+            assert_eq!(incoming.call(), carrier.argument());
+            assert!(owned.borrow_results().range_uses().is_empty());
+            assert!(owned.borrow_results().call_uses().is_empty());
+            let [end] = owned.borrow_results().ends() else {
+                panic!("one binding retirement");
+            };
+            assert_eq!(end.binding(), binding.binding());
+            let UnitLoanTarget::Place(place) = binding.origin() else {
+                panic!("real root");
+            };
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|d| d.target() == UnitDropTarget::Named(place.root()))
+                .collect::<Vec<_>>();
+            if moves {
+                assert!(drops.is_empty(), "one move, no caller drop");
+            } else {
+                let [drop] = drops.as_slice() else {
+                    panic!("root dropped after the bound Range");
+                };
+                assert_eq!(drop.point(), end.point());
             }
             assert!(owned.validate().is_ok());
         }

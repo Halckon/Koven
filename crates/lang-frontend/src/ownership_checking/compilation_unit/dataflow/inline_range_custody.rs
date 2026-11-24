@@ -9,9 +9,15 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Destination {
+    Call(ExpressionId),
+    Binding(UnitSymbolId),
+}
+
 pub(super) struct Scope {
     pub(super) carrier: ExpressionId,
-    pub(super) consumer: ExpressionId,
+    pub(super) destination: Destination,
     pub(super) producer: ExpressionId,
     pub(super) loan: Option<Upstream>,
 }
@@ -29,9 +35,7 @@ impl Checker<'_> {
         argument: ExpressionId,
         carrier: ExpressionId,
     ) -> Option<Scope> {
-        let ast = self.parsed.ast();
-        let call = |id| self.typed.call(self.unit_expression(id));
-        let outer = call(consumer)?;
+        let outer = self.typed.call(self.unit_expression(consumer))?;
         if outer.aborts()
             || outer.receiver().is_some()
             || !matches!(outer.target(), UnitCallTarget::Declaration(_))
@@ -44,6 +48,34 @@ impl Checker<'_> {
         {
             return None;
         }
+        self.inline_range_carrier(carrier, Destination::Call(consumer))
+    }
+
+    pub(super) fn inline_range_binding_scope(
+        &self,
+        binding: UnitSymbolId,
+        initializer: ExpressionId,
+        carrier: ExpressionId,
+    ) -> Option<Scope> {
+        if initializer != carrier
+            || !self.borrow_call_shape_allows(carrier, initializer)
+            || self.typed.symbol_type(binding)
+                != self
+                    .typed
+                    .expression_type(self.unit_expression(initializer))
+        {
+            return None;
+        }
+        self.inline_range_carrier(carrier, Destination::Binding(binding))
+    }
+
+    fn inline_range_carrier(
+        &self,
+        carrier: ExpressionId,
+        destination: Destination,
+    ) -> Option<Scope> {
+        let ast = self.parsed.ast();
+        let call = |id| self.typed.call(self.unit_expression(id));
         let carrier_call = call(carrier)?;
         let is_literal = |expression| {
             matches!(
@@ -133,7 +165,7 @@ impl Checker<'_> {
         }
         Some(Scope {
             carrier,
-            consumer,
+            destination,
             producer,
             loan: None,
         })
