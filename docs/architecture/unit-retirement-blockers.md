@@ -71,6 +71,23 @@ Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处�
 环境运输等价，也不能把不同卡点合成一个放行条件。这六个原 Single 见证均保留。迁移前需在
 实际运行边上核对父子环境、互斥条件与同一源码 lambda 的不同实例，不把上述拒绝冻结为新正例。
 
+D10-01 进一步区分了两个没有条件 RHS 的替换原例：
+[phi_edges.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 中的
+`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins` 与
+`skipped_outer_branch_does_not_read_uninitialized_loop_phi_selectors` 均在普通 MemoryDocument
+前端对循环中的新共享捕获 `ys` 报 L0164。即使每次都赋同一个 lambda，原闭包与替换闭包
+仍需分别覆盖零轮、至少一轮和外层跳过循环；跳过分支不得读未初始化的循环选择状态。
+[phi_layout.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs) 原样的外层
+Borrow 元素变体不在此前端拒绝之列，却在内层替换的 `{ read(n) }` 处报 SSA
+`UnsupportedNode`；必须证明两层迭代的原元素借用与内层替换清理，而不是把元素变为拥有值。
+
+D10-02 中两个只有一个静态候选的原例见
+[enclosing_owned_captures.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_owned_captures.rs)：
+用于只读 `read(xs)` 与消费 `take(xs)` 的叶子各跑一次，普通 MemoryDocument 入口均通过前端，
+并在 enclosing thunk 的 `move { base() }` 报 SSA `UnsupportedNode`。此差距不依赖
+多布局合流，不能用同一只读 reborrow 正例代替两个原例；需要分别保全捕获槽的 owner 和释放
+身份，消费场景另验证调用后不重复释放。这五个原 Single 见证均继续保留，未达到 LLVM 或 native。
+
 已迁移原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs`：双 Unit 前端证明
 `read(x)` 借用原参数且回边不释放；Refine Verifier 对照实际 wrapper 从入口运输到 header、
 body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空边只 take 原 payload，
