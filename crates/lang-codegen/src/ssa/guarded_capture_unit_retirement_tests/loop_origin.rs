@@ -1,0 +1,223 @@
+//! Observable equivalents for the old callable-origin fixed-point suite.
+use super::{Operation, SymbolKind, UnitSource};
+use crate::native_tests::boxed_enum_tests::{
+    assert_success, lower_to_llvm, run_counted_allocations,
+};
+
+fn exact_original(source: &str, forbidden_closure: Option<&str>) {
+    let unit = UnitSource::analyze("loop-origin.ko", source).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    if let Some(forbidden) = forbidden_closure {
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert!(
+            !run.instructions.iter().any(|inst| {
+                matches!(
+                    inst.operation,
+                    Operation::FunctionAddress { .. } | Operation::ClosureConstruct { .. }
+                ) && unit
+                    .sources()
+                    .slice(inst.origin.span())
+                    .unwrap()
+                    .contains(forbidden)
+            }),
+            "unreachable lambda must not enter the callable flow"
+        );
+    }
+}
+
+fn observe(source: &str, calls: &str, allocations: usize, expected: &[u8]) {
+    let text = format!("{source}\nfun entry(): Unit {{ {calls} }}");
+    let ir = lower_to_llvm("loop-origin.ko", &text);
+    assert_success(&run_counted_allocations(&ir, allocations), expected);
+}
+
+#[test]
+fn prior_callables_propagate_across_multiple_backedges() {
+    let source = r#"fun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            var g: () -> Unit = {}
+            var h: () -> Unit = {}
+            for (_ in flags) {
+                block { h = g }
+                block { g = f }
+                block { f = ({ val marker = 7 }) }
+            }
+            val first = h()
+            val second = g()
+            val third = f()
+        }"#;
+    exact_original(source, None);
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"F\") }",
+        )
+        .replace(
+            "var g: () -> Unit = {}",
+            "var g: () -> Unit = { println(\"G\") }",
+        )
+        .replace(
+            "var h: () -> Unit = {}",
+            "var h: () -> Unit = { println(\"H\") }",
+        )
+        .replace("val marker = 7", "println(\"N\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>()); run(listOf(true)); run(listOf(true, false)); run(listOf(true, false, true))",
+        3,
+        b"H\nG\nF\nG\nF\nN\nF\nN\nN\nN\nN\nN\n",
+    );
+}
+
+#[test]
+fn callable_flow_distinguishes_jumps_and_discards_the_dead_tail() {
+    for (transfer, result) in [
+        ("continue", "initial\nround\nround\nselected\n"),
+        ("break", "initial\nround\nselected\n"),
+        ("return", "initial\nround\n"),
+        ("error(\"stop\")", "initial\n"),
+    ] {
+        let source = format!(
+            r#"fun run(flags: List<Boolean>) {{
+                var f: () -> Unit = {{}}
+                for (_ in flags) {{
+                    block {{ f = ({{ val selected = 1 }}) }}
+                    {transfer}
+                    block {{ f = ({{ val unreachable = 2 }}) }}
+                }}
+                val used = f()
+            }}"#
+        );
+        exact_original(&source, Some("val unreachable"));
+        let visible = source
+            .replace(
+                "var f: () -> Unit = {}",
+                "var f: () -> Unit = { println(\"initial\") }",
+            )
+            .replace(
+                "block { f = ({ val selected = 1 }) }",
+                "println(\"round\"); block { f = ({ println(\"selected\") }) }",
+            )
+            .replace("val unreachable = 2", "println(\"dead\")");
+        if transfer.starts_with("error") {
+            observe(&visible, "run(listOf<Boolean>())", 0, result.as_bytes());
+            let program = format!(
+                "{visible}\nfun entry(): Unit {{ run(listOf(true)); println(\"unexpected\") }}"
+            );
+            let ir = lower_to_llvm("loop-origin.ko", &program);
+            let stopped = run_counted_allocations(&ir, 1);
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(stopped.status.signal(), Some(6), "{stopped:?}");
+            assert_eq!(stopped.stdout, b"round\n");
+            assert!(stopped.stderr.starts_with(b"abort: stop\n"), "{stopped:?}");
+        } else {
+            observe(
+                &visible,
+                "run(listOf<Boolean>()); run(listOf(true, false))",
+                1,
+                result.as_bytes(),
+            );
+        }
+    }
+}
+
+#[test]
+fn outer_backedge_value_reaches_inner_and_subsequent_loops() {
+    let source = r#"fun run(outer: List<Boolean>, inner: List<Boolean>, after: List<Boolean>) {
+            var f: () -> Unit = {}
+            for (_ in outer) {
+                for (_ in inner) {
+                    val g = f
+                    block { f = g }
+                }
+                block { f = ({ val later = 1 }) }
+            }
+            for (_ in after) { val used = f() }
+            val used = f()
+        }"#;
+    exact_original(source, None);
+    // Observe the value seen on entry to the inner loop as well as subsequent calls.
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace("val g = f", "val g = f\nval observed = g()")
+        .replace("val later = 1", "println(\"later\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>(), listOf(true), listOf(true)); run(listOf(true, false), listOf(true), listOf(true))",
+        5,
+        b"initial\ninitial\ninitial\nlater\nlater\nlater\n",
+    );
+}
+
+#[test]
+fn inner_break_does_not_export_alias_or_terminate_outer_body() {
+    let source = r#"fun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            for (_ in flags) {
+                val alias = f
+                block { f = alias }
+                loop { break }
+                block { f = ({ val reached = 1 }) }
+            }
+            val used = f()
+        }"#;
+    exact_original(source, None);
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace(
+            "block { f = alias }",
+            "block { f = alias }\nval observed = f()",
+        )
+        .replace("val reached = 1", "println(\"reached\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>()); run(listOf(true, false))",
+        1,
+        b"initial\ninitial\nreached\nreached\n",
+    );
+}
+
+#[test]
+fn jump_inside_callable_does_not_exit_the_creating_loop() {
+    let source = r#"fun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            for (_ in flags) {
+                val action: () -> Unit = { for (_ in flags) { break } }
+                val invoked = action()
+                block { f = ({ val continued = 1 }) }
+            }
+            val used = f()
+        }"#;
+    exact_original(source, None);
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace(
+            "for (_ in flags) { break }",
+            "for (_ in flags) { println(\"inner\"); break }",
+        )
+        .replace("val continued = 1", "println(\"continued\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>()); run(listOf(true, false))",
+        1,
+        b"initial\ninner\ninner\ncontinued\n",
+    );
+}

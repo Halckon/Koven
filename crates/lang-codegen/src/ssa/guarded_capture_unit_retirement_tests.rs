@@ -1,6 +1,8 @@
 //! Same original sources, now through strict Unit's intentionally different behavior.
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]
 mod leaf_phi;
+#[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]
+mod loop_origin;
 #[path = "guarded_capture_unit_retirement_tests/nested.rs"]
 mod nested;
 
