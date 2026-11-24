@@ -36,9 +36,10 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 E2-02 的独立实验（`f282501a`，未纳入本集成）只对原用例的精确调用形态推导前端资格，
 不再借助测试开关放行。MemoryDocument 和 Rooted 两种输入验证了同一提前出口的动作顺序：
 先结束子借用，再结束交接保留的上游来源，最后释放 backing owner；正常调用交接仍存在。
-独立实验的 macOS 定向用例确认该 caller 选中普通 Refine 路径，但在裸 `return` 处报
-`UnsupportedNode`，未生成可验证 SSA、LLVM 或 native 程序。此集成的严格入口仍报 L0164，
-不能以实验取代默认路由的验收。
+独立实验的 `1fc600c8` 已在 macOS 验证同一源码从普通 Refine 生成 SSA、LLVM 与 native：
+提前边按实际跨块实体结束结果和来源借用后释放 backing owner，不调用外层函数；正常边调用
+consumer、结束同一对借用、再把同一个 owner 移交给后续调用。原直线 native 对照和前端相邻负例
+仍通过。实验尚未纳入此集成，此处的严格入口仍报 L0164；范围仅为已证明的调用形态。
 
 规格与例外以 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)、
 [同步 Borrow 实参](synchronous-borrow-result-arguments.md) 和 [E3 当前对账](ownership-refinement-status.md)
