@@ -51,3 +51,17 @@ break/exhaustion 边。初值和替换值使用不同类型的 SSA slot；零轮
 [原例回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)
 核对本轮 element reborrow、内外两层 closure owner、调用返回后的唯一 Drop 及 element/provider
 终止顺序。严格 SSA/LLVM 与 native 覆盖零轮和非空列表；条件版旧 oracle 不变。
+
+## 同一来源不等于同一个闭包实例
+
+[旧原例 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs)
+的两个 `move` 分支各捕获同一个 `xs: List<Int>`，但调用前须保留各自的闭包来源与捕获槽；
+循环自然耗尽后，只执行选中环境的调用和清理。严格 MemoryDocument Unit 前端通过，
+普通 SSA 入口在整个 `if (flag) (move { read(xs) }) else (move { read(xs) })` initializer
+报 `UnsupportedNode`；未构造此函数的可验证 SSA、LLVM 或 native。旧 oracle 保留。
+
+[ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md#typed-ssa-保留具体-callable-identity)
+保留逐 lambda/实例的具体类型，[Refine 的闭包合流](ownership-refinement.md)不擦除这种身份。
+物理字段一样不是共享同一 owner 槽的证明。不同类型若要复用现有 ABI，可让各分支持有本分支的
+真环境直至调用；合并点只能放在环境和捕获都清理之后，并验证 provider 仅执行一次、调用仍在
+循环之后，及每条边实际消费的析构事实。现有单轮无 owner 过边支持不覆盖此形态。
