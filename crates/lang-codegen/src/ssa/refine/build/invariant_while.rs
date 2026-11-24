@@ -17,26 +17,39 @@ impl Builder<'_, '_> {
         statement: StatementId,
         span: Span,
     ) -> Result<Option<InvariantLease>, LoweringError> {
-        let mut selected = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .filter(|fact| {
-                fact.binding().source_unit() == self.inputs.source_unit
-                    && crate::ssa::borrow_result_support::invariant_while::admitted(
-                        self.inputs.parsed,
-                        self.inputs.names,
-                        self.inputs.typed,
-                        self.inputs.owned,
-                        fact,
-                    ) == Some(statement)
-            });
-        let Some(fact) = selected.next() else {
+        let facts = self.inputs.owned.borrow_results().bindings();
+        if facts.is_empty() {
+            return Ok(None);
+        }
+        let source = self.inputs.source_unit;
+        let admit = |fact: &crate::ssa::refine::drop_index::BindingFact| {
+            if fact.binding().source_unit() != source {
+                return None;
+            }
+            crate::ssa::borrow_result_support::invariant_while::admitted(
+                self.inputs.parsed,
+                self.inputs.names,
+                self.inputs.typed,
+                self.inputs.owned,
+                fact,
+            )
+            .map(|statement| UnitStatementId::new(source, statement))
+        };
+        let id = UnitStatementId::new(source, statement);
+        #[cfg(test)]
+        crate::ssa::refine::receiver_receipt::work_count::visit(|c| c.invariant_loop_queries += 1);
+        let found = if let Some(index) = self.inputs.drop_index {
+            index.invariant_binding(id, facts, admit)
+        } else {
+            let mut selected = facts.iter().filter(|fact| admit(fact) == Some(id));
+            selected
+                .next()
+                .map(|fact| (fact, selected.next().is_some()))
+        };
+        let Some((fact, duplicate)) = found else {
             return Ok(None);
         };
-        if selected.next().is_some() {
+        if duplicate {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         let lang_frontend::ownership_checking::UnitLoanTarget::Place(root) = fact.origin() else {

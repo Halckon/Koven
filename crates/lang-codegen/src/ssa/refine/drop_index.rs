@@ -6,9 +6,12 @@ use lang_frontend::{
         UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
-    type_checking::UnitExpressionId,
+    type_checking::{UnitExpressionId, UnitStatementId},
 };
-use std::{cell::OnceCell, collections::HashMap};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+};
 
 type ScopeRows = Vec<(usize, usize)>;
 pub(super) type BindingFact = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
@@ -19,6 +22,8 @@ struct BindingInitializers {
     by_binding: HashMap<(UnitExpressionId, UnitSymbolId), usize>,
 }
 
+type InvariantLoops = HashMap<UnitStatementId, (usize, bool)>;
+
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
@@ -27,6 +32,8 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
+    invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
+    invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
@@ -84,6 +91,53 @@ impl RefineDropIndex {
             index
         });
         index.get(&binding).copied()
+    }
+
+    /// Cache only admission, never the current builder's lease/slot state.
+    /// Keep a duplicate marker so malformed models still fail at lookup.
+    pub(super) fn invariant_binding<'a>(
+        &self,
+        statement: UnitStatementId,
+        facts: &'a [BindingFact],
+        admit: impl Fn(&BindingFact) -> Option<UnitStatementId>,
+    ) -> Option<(&'a BindingFact, bool)> {
+        let rows = self
+            .invariant_source_rows
+            .get_or_init(|| {
+                let mut rows = HashMap::<_, Vec<_>>::new();
+                for (ordinal, fact) in facts.iter().enumerate() {
+                    #[cfg(test)]
+                    super::receiver_receipt::work_count::visit(|c| {
+                        c.invariant_loop_index_rows += 1
+                    });
+                    rows.entry(fact.binding().source_unit())
+                        .or_default()
+                        .push(ordinal);
+                }
+                rows
+            })
+            .get(&statement.source_unit())?;
+        let mut per_source = self.invariant_loops.borrow_mut();
+        let index = per_source
+            .entry(statement.source_unit())
+            .or_insert_with(|| {
+                let mut index = InvariantLoops::new();
+                for &ordinal in rows {
+                    #[cfg(test)]
+                    super::receiver_receipt::work_count::visit(|c| {
+                        c.invariant_loop_candidate_rows += 1
+                    });
+                    if let Some(id) = admit(&facts[ordinal]) {
+                        index
+                            .entry(id)
+                            .and_modify(|row| row.1 = true)
+                            .or_insert((ordinal, false));
+                    }
+                }
+                index
+            });
+        let (ordinal, duplicate) = *index.get(&statement)?;
+        Some((facts.get(ordinal)?, duplicate))
     }
 
     /// Match both original first-row queries: declaration discovery by
