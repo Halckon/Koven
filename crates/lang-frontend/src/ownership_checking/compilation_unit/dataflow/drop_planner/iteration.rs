@@ -100,7 +100,7 @@ impl DropPlanner<'_, '_> {
             self.checker.parsed,
             source,
             |actual| {
-                self.checker.range_use(actual).is_some_and(|fact| {
+                self.range_use(actual).is_some_and(|fact| {
                     fact.site() == crate::ownership_checking::RangeUseSite::Iteration
                 })
             },

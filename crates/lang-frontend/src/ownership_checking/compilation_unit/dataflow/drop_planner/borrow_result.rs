@@ -1,8 +1,28 @@
 //! Borrow binding 的来源保护及显式子到父终止顺序。
 use super::borrow_binding_transport::dependency_drop::Batch;
 use super::*;
-use crate::ownership_checking::BorrowBindingEndFact;
+use crate::ownership_checking::{BorrowBindingEndFact, RangeUseFact, UnitLoanTarget};
+
+type UnitRangeUse = RangeUseFact<UnitExpressionId, UnitLoanTarget>;
+pub(super) type RangeUseIndex<'a> = BTreeMap<UnitExpressionId, &'a UnitRangeUse>;
+
+pub(super) fn index_range_uses(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> {
+    // Checker rollback is complete. Keep the prior first-match behavior without
+    // scanning unrelated ranges (including on the common no-fact path).
+    let mut index = BTreeMap::new();
+    for fact in facts {
+        index.entry(fact.expression()).or_insert(fact);
+    }
+    index
+}
+
 impl DropPlanner<'_, '_> {
+    pub(super) fn range_use(&self, expression: ExpressionId) -> Option<&UnitRangeUse> {
+        self.range_use_index
+            .get(&self.checker.unit_expression(expression))
+            .copied()
+    }
+
     pub(super) fn continue_borrow_call_source(
         &self,
         id: ExpressionId,
@@ -40,7 +60,7 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn continue_range_source(&self, id: ExpressionId, state: &mut ValueState) {
-        if let Some(fact) = self.checker.range_use(id) {
+        if let Some(fact) = self.range_use(id) {
             let consumer = match fact.site() {
                 crate::ownership_checking::RangeUseSite::Call(outer) => outer.expression(),
                 crate::ownership_checking::RangeUseSite::Iteration => id,
@@ -247,5 +267,40 @@ impl DropPlanner<'_, '_> {
                 self.drop_named_asap_with_binding_drop(point, root, state, cause);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ownership_checking::{
+        BorrowSourceLoan, RangeUseSite, compilation_unit::formed_tests::Fixture,
+    };
+
+    #[test]
+    fn range_use_index_keeps_first_fact_and_does_not_alias_source_local_ids() {
+        let fixture = Fixture::new(&[("a.ko", "fun a(): Int = 1"), ("b.ko", "fun b(): Int = 2")]);
+        let a = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "1"));
+        let b = UnitExpressionId::new(fixture.source(1), fixture.expression(1, "2"));
+        assert_eq!(a.expression(), b.expression(), "same local AST handle");
+        let fact = |expression, site| RangeUseFact {
+            expression,
+            source_loan: BorrowSourceLoan {
+                call: expression,
+                argument: expression,
+            },
+            origin: UnitLoanTarget::Temporary(expression),
+            site,
+        };
+        let facts = [
+            fact(a, RangeUseSite::Iteration),
+            fact(b, RangeUseSite::Call(b)),
+            fact(a, RangeUseSite::Call(a)),
+        ];
+        let index = index_range_uses(&facts);
+        assert_eq!(index.len(), 2);
+        assert!(std::ptr::eq(index[&a], &facts[0]));
+        assert!(std::ptr::eq(index[&b], &facts[1]));
+        assert!(index_range_uses(&[]).get(&a).is_none());
     }
 }

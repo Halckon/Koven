@@ -34,6 +34,10 @@ Unit checker 私有 `OnceCell` 缓存当前 parsed/typed 输入的稀疏 span �
 缓存不含可回滚事实，生命周期限定于同一 checker。一次建立遍历 AST，另含逐表达式
 类型查询；每次查询仅扫描候选，多个函数或大量禁用节点仍可能有二次最坏成本。
 
+Range 清理规划在 checker 完成事务回滚后，按完整 `UnitExpressionId` 对已生成的
+`RangeUseFact` 建一次只读索引。规划器的临时值归属、同步消费者和迭代 provider 查询复用
+同一原始事实；保留首条匹配与发布顺序。每次查询不再扫全表，也不扩大 Range 准入。
+
 ## SSA 与普通 native
 
 single普通DirectCall在局部Vec中运输`lower_result_call`返回的新建source祖先；outer先结束

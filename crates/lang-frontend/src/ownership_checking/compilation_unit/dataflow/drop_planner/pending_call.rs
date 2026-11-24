@@ -242,7 +242,7 @@ impl DropPlanner<'_, '_> {
     ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         if kind != UnitCallArgumentOwnershipKind::SharedLoan
             || self.checker.borrow_result_call(argument).is_some()
-            || self.checker.range_use(argument).is_some()
+            || self.range_use(argument).is_some()
         {
             return Ok(None);
         }
