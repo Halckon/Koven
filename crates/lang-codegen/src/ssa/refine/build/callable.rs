@@ -68,14 +68,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let argument_id = self.unit(argument);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .call_uses()
-            .iter()
-            .find(|fact| fact.call() == call && fact.argument() == argument_id)
-        else {
+        let Some(fact) = self.inputs.synchronous_borrow_use(call, argument_id) else {
             return Ok(None);
         };
         let actual = self.ungrouped_expr(argument)?;

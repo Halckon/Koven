@@ -7,8 +7,8 @@
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(crate) mod arm_loop_receipt;
 mod body;
-mod callable_rebinding;
 pub(in crate::ssa) mod build;
+mod callable_rebinding;
 mod child_cycle_receipt;
 mod control_bridge_receipt;
 #[cfg(test)]
@@ -187,6 +187,21 @@ pub(in crate::ssa) struct RefineInputs<'a> {
 }
 
 impl RefineInputs<'_> {
+    fn synchronous_borrow_use(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> Option<&drop_index::SynchronousBorrowUse> {
+        let facts = self.owned.borrow_results().call_uses();
+        if let Some(index) = self.drop_index {
+            index.synchronous_borrow_use(facts, (call, argument))
+        } else {
+            facts
+                .iter()
+                .find(|fact| fact.call() == call && fact.argument() == argument)
+        }
+    }
+
     /// A capture's origin span may be the nested reference that caused it
     /// to be captured. The owning closure, not the nested thunk, drops it.
     fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {

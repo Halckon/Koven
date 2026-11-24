@@ -38,6 +38,10 @@ Range 清理规划在 checker 完成事务回滚后，按完整 `UnitExpressionI
 `RangeUseFact` 建一次只读索引。规划器的临时值归属、同步消费者和迭代 provider 查询复用
 同一原始事实；保留首条匹配与发布顺序。每次查询不再扫全表，也不扩大 Range 准入。
 
+普通 Refine 准入与生成共享同一份只读同步借用见证索引：用完整 `(outer call, argument)`
+查找第一条已发布的事实。仍由消费者分别核对内层调用、真实来源与退出点。这只消除重复
+的全表查询；Carrier 不能借用这份索引代替自身的接管证明。
+
 ## SSA 与普通 native
 
 single普通DirectCall在局部Vec中运输`lower_result_call`返回的新建source祖先；outer先结束

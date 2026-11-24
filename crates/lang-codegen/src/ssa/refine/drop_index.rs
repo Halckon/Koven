@@ -2,8 +2,8 @@
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, BorrowBindingFact, UnitConditionalReceiverDropFact, UnitDropFact,
-        UnitDropPoint, UnitLoanTarget,
+        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact,
+        UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{UnitExpressionId, UnitStatementId},
@@ -15,6 +15,9 @@ use std::{
 
 type ScopeRows = Vec<(usize, usize)>;
 pub(super) type BindingFact = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
+pub(super) type SynchronousBorrowUse =
+    BorrowCallUseFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget, UnitDropPoint>;
+type BorrowUseKey = (UnitExpressionId, UnitExpressionId);
 
 #[derive(Default)]
 struct BindingInitializers {
@@ -32,12 +35,33 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
+    synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
 impl RefineDropIndex {
+    /// Share the synchronous Borrow proof between subset and emission while
+    /// retaining the frontend's existing first-row match and original evidence.
+    pub(super) fn synchronous_borrow_use<'a>(
+        &self,
+        facts: &'a [SynchronousBorrowUse],
+        key: BorrowUseKey,
+    ) -> Option<&'a SynchronousBorrowUse> {
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.synchronous_borrows.get_or_init(|| {
+            let mut index = HashMap::with_capacity(facts.len());
+            for (row, fact) in facts.iter().enumerate() {
+                index.entry((fact.call(), fact.argument())).or_insert(row);
+            }
+            index
+        });
+        facts.get(*index.get(&key)?)
+    }
+
     /// Keep original ordinals in publication order. Consumption remains per builder.
     pub(super) fn emission_rows(&self, point: UnitDropPoint, facts: &[UnitDropFact]) -> &[usize] {
         let index = self.emission.get_or_init(|| {

@@ -677,11 +677,7 @@ impl Checker<'_, '_> {
         let argument_id = self.id(argument);
         let Some(fact) = self
             .inputs
-            .owned
-            .borrow_results()
-            .call_uses()
-            .iter()
-            .find(|fact| fact.call() == call_id && fact.argument() == argument_id)
+            .synchronous_borrow_use(call_id, argument_id)
             .cloned()
         else {
             return false;
