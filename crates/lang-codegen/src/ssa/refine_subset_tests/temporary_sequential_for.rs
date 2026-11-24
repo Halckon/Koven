@@ -580,3 +580,82 @@ fn standalone_scalar_array_iteration_no_longer_requires_an_unrelated_anchor() {
     );
     crate::ssa::verify::verify_program(&result.expect("compatibility transfer")).unwrap();
 }
+
+#[test]
+fn standalone_scalar_array_call_iteration_refines_once_without_anchor() {
+    use crate::ssa::model::{EntityId, EntityType, Operation};
+
+    let prelude = r#"
+fun make(): Array<Int> { println("make"); return arrayOf(1, 2) }
+value class Pair(val first: Int, val second: Int)
+"#;
+    const LOOP: &str = r#"for (item in make()) {
+        if (item == 2) { println("two") }
+    }"#;
+    let plain = format!("{prelude}\nfun f(): Unit {{ {LOOP} }}");
+    let anchored =
+        format!("{prelude}\nfun f(): Unit {{ val (first, second) = Pair(3, 4); {LOOP} }}");
+    for source in [&anchored, &plain] {
+        let (result, routed) = route(source);
+        let program = result.expect("ordinary Unit lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(
+            routed,
+            "original loop should refine without unrelated anchor: {source}"
+        );
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let make = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".make.d"))
+            .unwrap();
+        let calls: Vec<_> = function
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction.operation, Operation::DirectCall { callee, .. } if callee == make.id
+                )
+            })
+            .collect();
+        let [call] = calls.as_slice() else {
+            panic!("one provider call")
+        };
+        let [owner @ EntityId::Value(_)] = call.results.as_slice() else {
+            panic!("real owned container")
+        };
+        let EntityType::Value(ty) = function.entity(*owner).unwrap().ty else {
+            panic!("value")
+        };
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    instruction.operation,
+                    Operation::Drop { owner } if function.entity(EntityId::Value(owner))
+                        .is_some_and(|entity| entity.ty == EntityType::Value(ty))
+                ))
+                .count(),
+            1
+        );
+    }
+    let output =
+        crate::native_tests::emit_link_and_run("standalone-array-for-call.ko", &plain, "f");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"make\ntwo\n");
+
+    let with_argument = plain
+        .replace("fun make()", "fun make(seed: Int)")
+        .replace("in make()", "in make(0)");
+    let transfer = plain.replace("println(\"two\")", "break");
+    for retained in [with_argument, transfer] {
+        let (result, routed) = route(&retained);
+        assert!(!routed, "retained Compatibility: {retained}");
+        crate::ssa::verify::verify_program(&result.expect("retained route lowers")).unwrap();
+    }
+}
