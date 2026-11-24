@@ -3,10 +3,12 @@
 mod construction_work;
 #[cfg(test)]
 mod nullable_when_work;
+#[cfg(test)]
+mod range_use_work;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact,
+        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact, RangeUseSite,
         UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan, UnitDropFact,
         UnitDropPoint, UnitDropTarget, UnitLoanTarget,
     },
@@ -17,7 +19,7 @@ use lang_frontend::{
 };
 use std::{
     cell::{OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
 };
 
 type ScopeRows = Vec<(usize, usize)>;
@@ -44,7 +46,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
-    inline_ranges: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    range_uses: OnceCell<RangeUseRows>,
     nullable_when_descriptors: OnceCell<HashMap<UnitExpressionId, usize>>,
     nullable_when_uses: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
@@ -53,7 +55,47 @@ pub(in crate::ssa) struct RefineDropIndex {
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
+#[derive(Default)]
+struct RangeUseRows {
+    // Presence retains the original any-row semantics. A duplicated inline
+    // witness is different: it must not authorize a borrow at all.
+    present: [HashSet<UnitExpressionId>; 3],
+    inline: HashMap<UnitExpressionId, Option<usize>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RangeRole {
+    ImmediateSource,
+    IterationSource,
+    CallConsumer,
+}
+
+impl RangeRole {
+    fn matches(self, row: &RangeContinuation, id: UnitExpressionId) -> bool {
+        match (self, row.site()) {
+            (Self::ImmediateSource, RangeUseSite::Call(_)) => row.expression() == id,
+            (Self::IterationSource, RangeUseSite::Iteration) => row.expression() == id,
+            (Self::CallConsumer, RangeUseSite::Call(call)) => call == id,
+            _ => false,
+        }
+    }
+}
+
 impl super::RefineInputs<'_> {
+    pub(super) fn has_range_use(&self, id: UnitExpressionId, role: RangeRole) -> bool {
+        #[cfg(test)]
+        range_use_work::visit(|current| current.probes[role as usize] += 1);
+        let facts = self.owned.borrow_results().range_uses();
+        match self.drop_index {
+            Some(index) => index.has_range_use(facts, id, role),
+            None => facts.iter().any(|row| {
+                #[cfg(test)]
+                range_use_work::visit(|current| current.rows += 1);
+                role.matches(row, id)
+            }),
+        }
+    }
+
     /// Read-only proof: unlike emission, this never consumes a drop row.
     pub(super) fn has_named_drop_at(&self, point: UnitDropPoint, root: UnitSymbolId) -> bool {
         let facts = self.owned.drops();
@@ -201,6 +243,43 @@ impl RefineDropIndex {
         (plan.construction() == expression).then_some(plan)
     }
 
+    fn range_use_rows(&self, facts: &[RangeContinuation]) -> &RangeUseRows {
+        self.range_uses.get_or_init(|| {
+            let mut index = RangeUseRows::default();
+            for (row, fact) in facts.iter().enumerate() {
+                #[cfg(test)]
+                range_use_work::visit(|current| current.rows += 1);
+                let expression = fact.expression();
+                match fact.site() {
+                    RangeUseSite::Call(consumer) => {
+                        index.present[RangeRole::ImmediateSource as usize].insert(expression);
+                        index.present[RangeRole::CallConsumer as usize].insert(consumer);
+                    }
+                    RangeUseSite::Iteration => {
+                        index.present[RangeRole::IterationSource as usize].insert(expression);
+                    }
+                }
+                if fact.upstream_source_loan().is_some() {
+                    index
+                        .inline
+                        .entry(expression)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(row));
+                }
+            }
+            index
+        })
+    }
+
+    fn has_range_use(
+        &self,
+        facts: &[RangeContinuation],
+        expression: UnitExpressionId,
+        role: RangeRole,
+    ) -> bool {
+        !facts.is_empty() && self.range_use_rows(facts).present[role as usize].contains(&expression)
+    }
+
     pub(super) fn inline_range<'a>(
         &self,
         facts: &'a [RangeContinuation],
@@ -209,19 +288,8 @@ impl RefineDropIndex {
         if facts.is_empty() {
             return None;
         }
-        let index = self.inline_ranges.get_or_init(|| {
-            let mut index = HashMap::new();
-            for (row, fact) in facts.iter().enumerate() {
-                if fact.upstream_source_loan().is_some() {
-                    index
-                        .entry(fact.expression())
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(Some(row));
-                }
-            }
-            index
-        });
-        facts.get((*index.get(&expression)?)?)
+        let index = self.range_use_rows(facts);
+        facts.get((*index.inline.get(&expression)?)?)
     }
 
     /// Share the synchronous Borrow proof between subset and emission while

@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        BorrowSourceLoan, LoanKind as FrontendLoanKind, RangeUseSite, UnitDropPoint,
-        UnitDropTarget, UnitLoanTarget,
+        BorrowSourceLoan, LoanKind as FrontendLoanKind, UnitDropPoint, UnitDropTarget,
+        UnitLoanTarget,
     },
     parser::{CallArgument, Expression},
     source::Span,
@@ -188,11 +188,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if self
             .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.site() == RangeUseSite::Call(id))
+            .has_range_use(id, crate::ssa::refine::drop_index::RangeRole::CallConsumer)
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, call_span));
         }
@@ -958,14 +954,10 @@ impl Builder<'_, '_> {
             return Ok(Some((loan, vec![loan], Some(expression))));
         }
         let id = self.unit(actual);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && matches!(fact.site(), RangeUseSite::Call(_)))
-        {
+        if !self.inputs.has_range_use(
+            id,
+            crate::ssa::refine::drop_index::RangeRole::ImmediateSource,
+        ) {
             return Ok(None);
         }
         let ty = self.ssa_type(parameter, span)?;

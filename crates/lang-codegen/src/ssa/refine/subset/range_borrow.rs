@@ -6,7 +6,7 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        BorrowBindingStorage, BorrowSourceLoan, RangeUseSite, UnitDropPoint,
+        BorrowBindingStorage, BorrowSourceLoan, UnitDropPoint,
         UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
     },
     parser::Expression,
@@ -601,13 +601,10 @@ impl Checker<'_, '_> {
         }
         let actual_source = self.ungrouped(source);
         let actual_id = self.id(actual_source);
-        let is_short_range = self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == actual_id && fact.site() == RangeUseSite::Iteration);
+        let is_short_range = self.inputs.has_range_use(
+            actual_id,
+            crate::ssa::refine::drop_index::RangeRole::IterationSource,
+        );
         if is_short_range {
             if !self.range_call_at(actual_source, Some(plan)) {
                 return false;
@@ -748,14 +745,10 @@ impl Checker<'_, '_> {
         }
         let actual = self.ungrouped(argument);
         let id = self.id(actual);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && matches!(fact.site(), RangeUseSite::Call(_)))
-        {
+        if !self.inputs.has_range_use(
+            id,
+            crate::ssa::refine::drop_index::RangeRole::ImmediateSource,
+        ) {
             return false;
         }
         let ok = self.range_call(actual);

@@ -1,7 +1,7 @@
 //! Intrinsic `Rc<T>` (SPEC-0359), `RangeView` reads, and member-call receivers in the refined CFG.
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::{RangeUseSite, UnitDropPoint},
+    ownership_checking::UnitDropPoint,
     parser::Expression,
     source::Span,
     type_checking::{
@@ -236,14 +236,10 @@ impl Builder<'_, '_> {
     ) -> Result<Option<Slot>, LoweringError> {
         let actual = self.ungrouped_expr(source)?;
         let id = self.unit(actual);
-        if self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && fact.site() == RangeUseSite::Iteration)
-        {
+        if self.inputs.has_range_use(
+            id,
+            crate::ssa::refine::drop_index::RangeRole::IterationSource,
+        ) {
             let Some((view, protecting, continued)) =
                 self.lower_range_call_at(actual, Some(plan), span)?
             else {
