@@ -113,6 +113,8 @@ impl DropPlanner<'_, '_> {
                     && capture.effect() == ClosureCaptureEffect::Move
                 {
                     self.drop_capture_owner(point, value.owner.as_ref(), capture.source());
+                    #[cfg(test)]
+                    super::selected_capture_replay::cleanup(point, closure, capture.source());
                     self.push_fact(PlannerDropFact::new(
                         point,
                         PlannerDropTarget::Captured {

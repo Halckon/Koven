@@ -1,0 +1,282 @@
+//! Experimental per-arm execution of the real planner, with no published evidence.
+//! The test preserves child identity at the actual move so the opaque slot cleanup
+//! can recover it. It does not claim a child EndCaptureLoan was emitted.
+use std::cell::RefCell;
+
+use super::{ExpressionId, PlannerDropPoint, UnitStatementId, UnitSymbolId, ValueState};
+use crate::{
+    ownership_checking::{
+        LoanKind, UnitClosureCaptureDescriptor, UnitClosureCaptureSource as Source, UnitDropPoint,
+        UnitDropTarget, UnitIterationCleanupAction, UnitIterationExitKind,
+        compilation_unit::formed_tests::Fixture,
+    },
+    parser::Expression,
+    type_checking::UnitExpressionId,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Selection {
+    control: ExpressionId,
+    arm: usize,
+    g: UnitSymbolId,
+    wrapper: ExpressionId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Child {
+    pub(super) lambda: ExpressionId,
+    provider: UnitStatementId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SlotCleanup {
+    arm: usize,
+    child: ExpressionId,
+    provider: UnitStatementId,
+    borrow: Vec<Source>,
+    point: PlannerDropPoint,
+}
+
+struct Replay {
+    selection: Selection,
+    incoming: Option<[ExpressionId; 2]>,
+    saved: Option<(Child, Vec<Source>)>,
+    slot_cleanup: Option<SlotCleanup>,
+}
+
+thread_local! {
+    static REPLAY: RefCell<Option<Replay>> = const { RefCell::new(None) };
+}
+
+fn replay<T>(selection: Selection, analyze: impl FnOnce() -> T) -> (T, Replay) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            REPLAY.with_borrow_mut(|replay| *replay = None);
+        }
+    }
+    REPLAY.with_borrow_mut(|replay| {
+        assert!(replay.is_none());
+        *replay = Some(Replay {
+            selection,
+            incoming: None,
+            saved: None,
+            slot_cleanup: None,
+        });
+    });
+    let _reset = Reset;
+    let data = analyze();
+    let observation = REPLAY.with_borrow_mut(|replay| replay.take().unwrap());
+    (data, observation)
+}
+
+pub(super) fn select(control: ExpressionId, states: &mut Vec<ValueState>) {
+    REPLAY.with_borrow_mut(|replay| {
+        let Some(replay) = replay.as_mut().filter(|r| r.selection.control == control) else {
+            return;
+        };
+        let [left, right] = states.as_slice() else {
+            panic!("both original arms must actually continue");
+        };
+        assert!(replay.incoming.is_none());
+        replay.incoming = Some([
+            left.closures[&replay.selection.g],
+            right.closures[&replay.selection.g],
+        ]);
+        let selected = states.swap_remove(replay.selection.arm);
+        states.clear();
+        states.push(selected);
+    });
+}
+
+pub(super) fn before_move(
+    wrapper: ExpressionId,
+    symbol: UnitSymbolId,
+    state: &ValueState,
+) -> Option<Child> {
+    REPLAY.with_borrow(|replay| {
+        let selection = replay.as_ref()?.selection;
+        (selection.wrapper == wrapper && selection.g == symbol).then_some(())?;
+        Some(Child {
+            lambda: *state.closures.get(&symbol)?,
+            provider: state.iterations.last()?.statement,
+        })
+    })
+}
+
+pub(super) fn moved(child: Child, captures: impl Iterator<Item = UnitClosureCaptureDescriptor>) {
+    REPLAY.with_borrow_mut(|replay| {
+        let replay = replay.as_mut().unwrap();
+        let borrowed = captures
+            .filter(|capture| capture.borrow_kind() == Some(LoanKind::Shared))
+            .map(|capture| capture.source())
+            .collect();
+        assert!(replay.saved.replace((child, borrowed)).is_none());
+    });
+}
+
+pub(super) fn cleanup(point: PlannerDropPoint, wrapper: ExpressionId, source: Source) {
+    REPLAY.with_borrow_mut(|replay| {
+        let Some(replay) = replay
+            .as_mut()
+            .filter(|r| r.selection.wrapper == wrapper && source == Source::Symbol(r.selection.g))
+        else {
+            return;
+        };
+        let (child, borrow) = replay
+            .saved
+            .take()
+            .expect("actual captured child still belongs to the wrapper");
+        assert!(
+            replay
+                .slot_cleanup
+                .replace(SlotCleanup {
+                    arm: replay.selection.arm,
+                    child: child.lambda,
+                    provider: child.provider,
+                    borrow,
+                    point,
+                })
+                .is_none()
+        );
+    });
+}
+
+fn verifies(
+    evidence: &SlotCleanup,
+    arm: usize,
+    incoming: [ExpressionId; 2],
+    provider: UnitStatementId,
+    element: UnitSymbolId,
+    call: ExpressionId,
+) -> bool {
+    evidence.arm == arm
+        && evidence.child == incoming[arm]
+        && evidence.provider == provider
+        && evidence.point == PlannerDropPoint::CallReturn(call)
+        && if arm == 0 {
+            evidence.borrow == [Source::Symbol(element)]
+        } else {
+            evidence.borrow.is_empty()
+        }
+}
+
+#[test]
+fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
+    const SOURCE: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("iteration.ko", SOURCE, rooted);
+        let unit = fixture.source(0);
+        let expr = |text| fixture.expression(0, text);
+        let lambda = |text| match fixture.parsed[0]
+            .ast()
+            .expressions()
+            .get(expr(text))
+            .unwrap()
+            .payload()
+        {
+            Expression::Group { expression } => *expression,
+            other => panic!("expected grouped lambda, got {other:?}"),
+        };
+        let incoming = [lambda("({ read(n) })"), lambda("({})")];
+        assert_ne!(incoming[0], incoming[1]);
+        let g = fixture.local(0, "g");
+        let f = fixture.local(0, "f");
+        let wrapper = expr("move { g() }");
+        let call = expr("f()");
+        let jump = expr("break");
+        let control = expr("if (flag) { g = ({ read(n) }) } else { g = ({}) }");
+        for arm in 0..2 {
+            // Results from this isolated path replay are not normal ownership output.
+            let (trial, replay) = replay(
+                Selection {
+                    control,
+                    arm,
+                    g,
+                    wrapper,
+                },
+                || fixture.shared(),
+            );
+            assert!(trial.diagnostics().is_empty(), "{:?}", trial.diagnostics());
+            assert!(trial.deferred().is_empty(), "{:?}", trial.deferred());
+            assert_eq!(replay.incoming, Some(incoming));
+            assert!(replay.saved.is_none());
+            let evidence = replay.slot_cleanup.expect("actual captured owner cleanup");
+            let [provider] = trial.iterations() else {
+                panic!("one real provider")
+            };
+            let statement = provider.descriptor().statement();
+            let [binding] = provider.bindings() else {
+                panic!("one real element")
+            };
+            let element = binding.symbol();
+            assert_eq!(fixture.sources.slice(binding.declaration_span()), Ok("n"));
+            assert!(verifies(&evidence, arm, incoming, statement, element, call));
+            for bad in [
+                SlotCleanup {
+                    arm: 1 - arm,
+                    ..evidence.clone()
+                },
+                SlotCleanup {
+                    child: incoming[1 - arm],
+                    ..evidence.clone()
+                },
+                SlotCleanup {
+                    point: PlannerDropPoint::ControlTransfer(jump),
+                    ..evidence.clone()
+                },
+                SlotCleanup {
+                    borrow: if arm == 0 {
+                        vec![]
+                    } else {
+                        vec![Source::Symbol(element)]
+                    },
+                    ..evidence.clone()
+                },
+            ] {
+                assert!(!verifies(&bad, arm, incoming, statement, element, call));
+            }
+            let jump = UnitExpressionId::new(unit, jump);
+            let exit = provider
+                .exits()
+                .iter()
+                .find(|exit| exit.kind() == UnitIterationExitKind::Break(jump))
+                .expect("actual provider reaches the original break");
+            assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(jump));
+            assert!(
+                exit.actions()
+                    .contains(&UnitIterationCleanupAction::EndElement(statement))
+            );
+            let wrapper = UnitExpressionId::new(unit, wrapper);
+            let call = UnitExpressionId::new(unit, call);
+            let drops = trial
+                .drops()
+                .iter()
+                .filter(|drop| {
+                    drop.target()
+                        == UnitDropTarget::Captured {
+                            closure: wrapper,
+                            source: Source::Symbol(g),
+                        }
+                })
+                .map(|drop| drop.point())
+                .collect::<Vec<_>>();
+            assert_eq!(drops, [UnitDropPoint::CallReturn(call)]);
+            let named = trial
+                .drops()
+                .iter()
+                .filter(|drop| drop.target() == UnitDropTarget::Named(f))
+                .map(|drop| drop.point())
+                .collect::<Vec<_>>();
+            assert_eq!(named, [UnitDropPoint::CallReturn(call)]);
+            assert!(
+                !trial.iteration_loan_ends.iter().any(|(_, action)| matches!(
+                    action,
+                    UnitIterationCleanupAction::EndCaptureLoan { closure, .. }
+                        if *closure == UnitExpressionId::new(unit, incoming[arm])
+                )),
+                "this prototype must not manufacture child-loan retirement"
+            );
+        }
+    }
+}

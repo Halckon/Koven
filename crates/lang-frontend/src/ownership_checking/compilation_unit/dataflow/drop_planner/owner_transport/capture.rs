@@ -47,7 +47,20 @@ impl DropPlanner<'_, '_> {
                 && let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
             {
                 // Preserve the legacy removal and its order even when observation is disabled.
+                #[cfg(test)]
+                let child =
+                    super::super::selected_capture_replay::before_move(expression, symbol, state);
                 let value = self.take_named(expression, symbol, state);
+                #[cfg(test)]
+                if let Some(child) = child
+                    && value.is_some()
+                    && !state.closures.contains_key(&symbol)
+                {
+                    super::super::selected_capture_replay::moved(
+                        child,
+                        self.checker.captures_of(child.lambda),
+                    );
+                }
                 if self.owner_observation_active() {
                     if let Some(owner) = value.and_then(|value| value.owner) {
                         inputs.push((symbol, owner));

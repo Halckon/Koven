@@ -42,6 +42,8 @@ mod pending_call;
 mod receiver_loan_end;
 mod resource;
 mod root_traversal;
+#[cfg(test)]
+mod selected_capture_replay;
 mod short_circuit;
 mod string;
 mod string_when;

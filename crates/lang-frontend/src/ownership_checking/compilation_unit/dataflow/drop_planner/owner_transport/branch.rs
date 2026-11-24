@@ -310,6 +310,8 @@ impl DropPlanner<'_, '_> {
             &branch_states,
             state,
         );
+        #[cfg(test)]
+        super::super::selected_capture_replay::select(id, &mut branch_states);
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);
