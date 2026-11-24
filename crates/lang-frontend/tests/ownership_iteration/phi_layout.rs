@@ -160,30 +160,6 @@ fn loop_phi_layout_keeps_uncaptured_owned_parameter_in_header() {
 }
 
 #[test]
-fn loop_phi_layout_does_not_own_shared_lambda_capture() {
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, flags: List<Boolean>) {
-            val action: () -> Unit = { for (_ in flags) {}\nread(xs) }
-            val invoked = action()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = resolve_names(&sources, &parsed, &standard_environments().0).unwrap();
-    let xs = names
-        .symbols()
-        .iter()
-        .rev()
-        .find(|symbol| sources.slice(symbol.span()).unwrap() == "xs")
-        .unwrap()
-        .id();
-    let plan = &owned.iterations()[0];
-    assert!(
-        plan.closure_phis().iter().all(|phi| phi.symbol() != xs),
-        "shared capture only borrows the outer owner"
-    );
-}
-
-#[test]
 fn loop_phi_layout_keeps_owned_root_in_elvis_null_rhs() {
     use lang_frontend::ownership_checking::IterationPhiBoundary;
     let (sources, parsed, owned) = checked(

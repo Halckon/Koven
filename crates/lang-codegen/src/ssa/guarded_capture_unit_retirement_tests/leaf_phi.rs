@@ -586,3 +586,97 @@ fn owned_lambda_parameter_is_carried_from_entry_to_exhaustion() {
         );
     }
 }
+
+#[test]
+fn shared_lambda_loop_does_not_take_ownership_of_outer_list() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, flags: List<Boolean>) {
+            val action: () -> Unit = { for (_ in flags) {}\nread(xs) }
+            val invoked = action()
+        }";
+    let unit = UnitSource::analyze("shared-lambda-loop.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    let [EntityId::Value(owner), EntityId::Loan(_)] = run.blocks[0].parameters.as_slice() else {
+        panic!("only the outer function receives the owned List");
+    };
+    let formation = run
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+        .unwrap();
+    let Operation::ClosureConstruct {
+        thunk, captures, ..
+    } = &formation.operation
+    else {
+        unreachable!();
+    };
+    assert_eq!(captures.len(), 2);
+    assert!(
+        captures
+            .iter()
+            .all(|c| matches!(c, ClosureCaptureOperand::Shared(_)))
+    );
+    let xs_loan = run.instructions.iter().find_map(|inst| {
+        (inst.operation == Operation::RootPlace { owner: *owner }).then(|| inst.results[0])
+    }).and_then(|root| run.instructions.iter().find_map(|inst| {
+        matches!(inst.operation, Operation::BorrowBegin { place, .. } if EntityId::Place(place) == root)
+            .then(|| inst.results[0])
+    })).unwrap();
+    assert!(captures.iter().any(|capture| matches!(capture, ClosureCaptureOperand::Shared(loan) if EntityId::Loan(*loan) == xs_loan)));
+    let [EntityId::Value(action)] = formation.results.as_slice() else {
+        panic!("one closure");
+    };
+    let invoke = run.instructions.iter().position(|inst| matches!(inst.operation, Operation::CallableInvoke { callable, .. } if callable == *action)).unwrap();
+    let drop = run
+        .instructions
+        .iter()
+        .position(|inst| inst.operation == Operation::Drop { owner: *owner })
+        .unwrap();
+    assert!(invoke < drop);
+    let thunk = module.function(*thunk).unwrap();
+    let head = branch_from(thunk, thunk.blocks[0].id).target;
+    let TerminatorKind::Conditional {
+        when_false: exit, ..
+    } = &thunk.block(head).unwrap().terminator.as_ref().unwrap().kind
+    else {
+        panic!("loop header");
+    };
+    assert!(
+        thunk.instructions.iter().any(|inst| {
+            inst.block == exit.target
+                && unit.sources().slice(inst.origin.span()) == Ok("read(xs)")
+                && matches!(&inst.operation, Operation::DirectCall { arguments, .. }
+                    if matches!(arguments.as_slice(), [EntityId::Loan(_)]))
+        }),
+        "the reader must receive a loan on exhaustion:\n{}",
+        crate::ssa::render::render_program(&program),
+    );
+    assert!(
+        !thunk
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.operation, Operation::Drop { .. }))
+    );
+
+    let visible = SOURCE.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"borrowed-owner\") } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7), listOf<Boolean>()); run(listOf(7, 9), listOf(true, false)) }}"
+    );
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("shared-lambda-loop.ko", &executable);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"borrowed-owner\nborrowed-owner\n",
+    );
+}
