@@ -24,6 +24,15 @@ fn ordinary_list_borrow_handoff_retires_on_the_else_edge() {
 
 #[test]
 fn owned_parameter_early_handoff_releases_only_the_transferred_list() {
+    assert_owned_parameter_handoff(false);
+}
+
+#[test]
+fn owned_parameter_before_condition_keeps_the_original_entry_slot_on_each_edge() {
+    assert_owned_parameter_handoff(true);
+}
+
+fn assert_owned_parameter_handoff(owner_first: bool) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
     let source = EARLY_LIST_HANDOFF
@@ -35,6 +44,20 @@ fn owned_parameter_early_handoff_releases_only_the_transferred_list() {
             "run(true); run(false)",
             "val keep = listOf(1, 2, 3); run(true, listOf(7, 9)); run(false, listOf(7, 9)); if (keep.size == 3) { println(\"kept\") }; consume(keep)",
         );
+    let source = if owner_first {
+        source
+            .replace(
+                "stop: Boolean, own xs: List<Int>",
+                "own xs: List<Int>, stop: Boolean",
+            )
+            .replace(
+                "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
+                "run(listOf(7, 9), true); run(listOf(7, 9), false)",
+            )
+            .replace("if (stop) { return } else 1", "if (stop) 1 else { return }")
+    } else {
+        source
+    };
     let unit = UnitSource::analyze("list-borrow-parameter-return.ko", &source)
         .expect("the bounded entry-owner source passes frontend analysis");
     unit.assert_frontend_clean();
@@ -44,7 +67,12 @@ fn owned_parameter_early_handoff_releases_only_the_transferred_list() {
     );
     let (program, entry) = unit.lower_entry(declaration).unwrap();
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, true, Some(1));
+    assert_early_handoff_ssa(
+        &program,
+        entry,
+        !owner_first,
+        Some(usize::from(!owner_first)),
+    );
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     // ID 0 is a caller-owned sibling. Only the two explicit argument owners
     // may retire within run, and the caller still uses its list afterwards.

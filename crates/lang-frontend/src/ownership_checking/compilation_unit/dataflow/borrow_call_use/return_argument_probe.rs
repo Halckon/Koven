@@ -6,20 +6,26 @@ use crate::ownership_checking::{
 };
 #[test]
 fn returning_argument_retires_transported_source_before_owner_in_planner_probe() {
-    assert_return_cleanup("if (stop) { return } else 1", false);
+    assert_return_cleanup("if (stop) { return } else 1", None);
 }
 
 #[test]
 fn else_returning_argument_retires_transported_source_before_owner() {
-    assert_return_cleanup("if (stop) 1 else { return }", false);
+    assert_return_cleanup("if (stop) 1 else { return }", None);
 }
 
 #[test]
 fn owned_parameter_returning_argument_retires_original_entry_owner() {
-    assert_return_cleanup("if (stop) { return } else 1", true);
+    assert_return_cleanup("if (stop) { return } else 1", Some(1));
 }
 
-fn assert_return_cleanup(conditional: &str, parameter_owner: bool) {
+#[test]
+fn owned_parameter_before_condition_retires_original_entry_owner() {
+    assert_return_cleanup("if (stop) { return } else 1", Some(0));
+}
+
+fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>) {
+    let parameter_owner = owner_slot.is_some();
     let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
         fun observe(xs: List<Int>, n: Int): Unit {
             if (xs.size == 2 && n == 1) { println(\"borrowed\") }
@@ -43,6 +49,19 @@ fn assert_return_cleanup(conditional: &str, parameter_owner: bool) {
             .replace(
                 "run(true); run(false)",
                 "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
+            )
+    } else {
+        source
+    };
+    let source = if owner_slot == Some(0) {
+        source
+            .replace(
+                "stop: Boolean, own xs: List<Int>",
+                "own xs: List<Int>, stop: Boolean",
+            )
+            .replace(
+                "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
+                "run(listOf(7, 9), true); run(listOf(7, 9), false)",
             )
     } else {
         source

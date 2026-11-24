@@ -184,12 +184,23 @@ impl Checker<'_> {
             ([parameter], [local, _, tail]) if self.local_return_borrow_owner(*local, root) => {
                 (parameter, tail)
             }
-            ([parameter, owner], [_, tail])
-                if matches!(owner.mode_marker, Some(ParameterModeMarker::Own(_)))
-                    && self.marker_symbol(owner.name).copied() == Some(root)
-                    && self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
+            ([first, second], [_, tail])
+                if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
             {
-                (parameter, tail)
+                // Find the exact owned entry binding, independent of declaration
+                // order; the remaining parameter must still be the condition.
+                let owns_root = |mode, name| {
+                    matches!(mode, Some(ParameterModeMarker::Own(_)))
+                        && self.marker_symbol(name).copied() == Some(root)
+                };
+                match (
+                    owns_root(first.mode_marker, first.name),
+                    owns_root(second.mode_marker, second.name),
+                ) {
+                    (true, false) => (second, tail),
+                    (false, true) => (first, tail),
+                    _ => return false,
+                }
             }
             _ => return false,
         };
