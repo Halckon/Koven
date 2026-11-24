@@ -177,7 +177,7 @@ SSA 操作及 LLVM/native 输出，未强制测试路由。此项本地证据不
 已走 Refine；守卫有无和前置覆盖对照通过。MemoryDocument/Rooted 的具名普通 class
 回归通过 SSA/LLVM，native 检查四个独立分配按旧值、替换值及跳过分支的次序各释放一次。
 带显式 `deinit` 的同形尝试仍在前端 deferred 为 `ResourceLifetime`，不扩展该能力，
-也不凭这一片删除 Compatibility 家族。非泛型、非 Resource 的同形 `x = null` 本地也走 Refine；核对 contextual nullable 类型、实际旧 owner 的结束点及唯一释放。同型无字段主构造 `x = Node()` 也走 Refine，独立构造计划与旧根清理保证先释放旧对象再分配新对象；一般调用仍走 Compatibility。该 write-only 见证按完整 control ID 建一次有序索引，准入和发射只检查该控制的行，重复见证仍拒绝。 typed 描述符也按完整控制表达式 ID 建一次索引，保留首项匹配；owned 计划沿用自己的二分查询并仍交叉核对。 Refine 的 owned String 纯判空也共用 typed-use 索引；provider 仍用原独立检查。覆盖旧具名根的清理证明复用现有按精确结束点分桶的发射索引，只读且不消费清理；无索引仍顺序查找。
+也不凭这一片删除 Compatibility 家族。非泛型、非 Resource 的同形 `x = null` 本地也走 Refine；核对 contextual nullable 类型、实际旧 owner 的结束点及唯一释放。同型无字段主构造 `x = Node()` 也走 Refine，独立构造计划与旧根清理保证先释放旧对象再分配新对象；一般调用仍走 Compatibility。该 write-only 见证按完整 control ID 建一次有序索引，准入和发射只检查该控制的行，重复见证仍拒绝。 typed 描述符也按完整控制表达式 ID 建一次索引，保留首项匹配；owned 计划沿用自己的二分查询并仍交叉核对。 Refine 的 owned String 纯判空也共用 typed-use 索引；provider 仍用原独立检查。覆盖旧具名根的清理证明复用现有按精确结束点分桶的发射索引，只读且不消费清理；无索引仍顺序查找。临时主体的提前清理缺席检查和控制点 0/1 次清理证明也共用该索引，保留括号层之间的交叉匹配及重复拒绝。
 
 2026-11-25 本地候选：无独立触发条件的原样混合构造也进入 Refine。只覆盖非泛型、非 Resource、两个 Int 字段且有完整根计划的普通 class；第一实参为完成的无参直达调用，第二实参的两个裸 loop 分别有前端不继续／继续事实。两臂都继续的近邻保持 Compatibility。
 双 Unit 布局的实际 SSA、LLVM 和原生行为均核对前序实参先执行、不继续臂返回且不分配、继续臂唯一构造及清理；未执行 Linux 或远端 CI。已知可续行的构造不会进入提前退出计划查找；不续行构造使用 Unit 共用唯一计划索引，8／16 个真实调用者各一条索引记录及一次查询。

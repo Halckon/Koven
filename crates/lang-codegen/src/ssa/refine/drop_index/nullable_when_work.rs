@@ -276,3 +276,124 @@ fn owned_replacement_drop_proofs_only_visit_exact_point_rows() {
         );
     }
 }
+
+#[test]
+fn temporary_subject_drop_proofs_only_visit_exact_point_rows() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{model::TerminatorKind, refine::observe_routing},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for callers in [8, 16] {
+        let mut source = String::from(
+            "class Node {}\nfun make(own present: Boolean): Node? { if (present) { val result: Node? = Node(); return result }; return null }\n",
+        );
+        for index in 0..callers {
+            writeln!(
+                source,
+                "fun unrelated{index}(own dropped: Node?): Unit {{}}"
+            )
+            .unwrap();
+            writeln!(source, "fun temporary{index}(own present: Boolean): Unit {{ when (((make(present)))) {{ null -> println(\"null\"); else -> println(\"present\") }} }}").unwrap();
+        }
+        source += "fun entry(): Unit {\n";
+        for index in 0..callers {
+            writeln!(source, "unrelated{index}(null)\ntemporary{index}(true)").unwrap();
+        }
+        source += "}";
+        let unit = UnitSource::analyze("temporary-when-drop-work.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                DROP_PROOF_WORK.with(|counts| counts.set(None));
+            }
+        }
+        DROP_PROOF_WORK.with(|counts| assert!(counts.replace(Some((0, 0, 0))).is_none()));
+        let _reset = Reset;
+        let (result, routes) =
+            observe_routing(|| unit.lower_entry(unit.declaration("entry", SymbolKind::Function)));
+        let (program, entry) = result.unwrap();
+        let temporaries = program.modules[0]
+            .functions
+            .iter()
+            .filter(|f| f.name.contains(".temporary"));
+        assert_eq!(temporaries.clone().count(), callers);
+        for function in temporaries {
+            assert!(routes.contains(&function.name), "{routes:?}");
+            assert!(function.blocks.iter().any(|block| matches!(
+                block.terminator.as_ref().map(|term| &term.kind),
+                Some(TerminatorKind::NullableBranch { .. })
+            )));
+        }
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        assert_eq!(
+            DROP_PROOF_WORK.with(|counts| counts.take().unwrap()),
+            (4 * callers, 4 * callers, 0)
+        );
+    }
+}
+
+#[test]
+fn temporary_drop_proof_preserves_cross_operand_rejection_and_cleanup_multiplicity() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+
+    let unit = UnitSource::analyze(
+        "temporary-when-drop-contract.ko",
+        r#"
+class Node {}
+fun inspect(own input: Node?): Node? = input
+fun entry(own input: Node?): Unit {
+    when (((inspect(input)))) { null -> println("null"); else -> println("present") }
+}
+"#,
+    )
+    .unwrap();
+    let [descriptor] = unit.types().nullable_whens() else {
+        panic!("one descriptor")
+    };
+    let control = descriptor.expression();
+    let subject = descriptor.subject();
+    assert_ne!(control, subject);
+    let drop = *unit
+        .ownership()
+        .drops()
+        .iter()
+        .find(|fact| {
+            fact.point() == UnitDropPoint::AfterExpression(control)
+                && fact.target() == UnitDropTarget::Temporary(subject)
+        })
+        .expect("one published normal-position subject cleanup");
+    let prove = |facts: &[_], operands: &[_], expected| {
+        let index = super::RefineDropIndex::default();
+        let indexed = super::temporary_when_drop_contract(
+            Some(&index),
+            facts,
+            operands,
+            control,
+            subject,
+            expected,
+        );
+        assert_eq!(
+            indexed,
+            super::temporary_when_drop_contract(None, facts, operands, control, subject, expected)
+        );
+        indexed
+    };
+    assert!(prove(&[drop], &[subject], 1));
+    assert!(prove(&[], &[subject], 0));
+    assert!(!prove(&[drop], &[subject], 0));
+    assert!(
+        !prove(&[drop, drop], &[subject], 1),
+        "duplicate finish rows are rejected"
+    );
+    // The unchanged real drop is cross-matched as an early retirement under
+    // a hypothetical grouping list containing both distinct IDs.
+    assert!(
+        !prove(&[drop], &[control, subject], 1),
+        "different point/target operands still match"
+    );
+}

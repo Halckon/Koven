@@ -437,6 +437,56 @@ impl RefineDropIndex {
     }
 }
 
+/// The subject and its grouping operands must survive evaluation, then
+/// the whole control must carry exactly the expected subject cleanup.
+pub(super) fn temporary_when_drop_contract(
+    index: Option<&RefineDropIndex>,
+    facts: &[UnitDropFact],
+    operands: &[UnitExpressionId],
+    control: UnitExpressionId,
+    subject: UnitExpressionId,
+    expected: usize,
+) -> bool {
+    #[cfg(test)]
+    nullable_when_work::visit_drop_proof(|counts| counts.0 += 1);
+    let early = |fact: &UnitDropFact| {
+        let operand_point = matches!(fact.point(), UnitDropPoint::AfterExpression(point) if operands.contains(&point));
+        #[cfg(test)]
+        nullable_when_work::visit_drop_proof(|counts| {
+            counts.1 += 1;
+            counts.2 += usize::from(!operand_point);
+        });
+        operand_point
+            && matches!(fact.target(), UnitDropTarget::Temporary(target) if operands.contains(&target))
+    };
+    let control_point = UnitDropPoint::AfterExpression(control);
+    let cleanup = |fact: &UnitDropFact| {
+        let at_control = fact.point() == control_point;
+        #[cfg(test)]
+        nullable_when_work::visit_drop_proof(|counts| {
+            counts.1 += 1;
+            counts.2 += usize::from(!at_control);
+        });
+        at_control && fact.target() == UnitDropTarget::Temporary(subject)
+    };
+    if let Some(index) = index {
+        let at = |point| {
+            index
+                .emission_rows(point, facts)
+                .iter()
+                .filter_map(|&row| facts.get(row))
+        };
+        // A wrapper's point can drop a *different* operand. Do not pair
+        // each point only with a temporary of the same expression ID.
+        !operands
+            .iter()
+            .any(|&operand| at(UnitDropPoint::AfterExpression(operand)).any(early))
+            && at(control_point).filter(|fact| cleanup(fact)).count() == expected
+    } else {
+        !facts.iter().any(early) && facts.iter().filter(|fact| cleanup(fact)).count() == expected
+    }
+}
+
 fn scoped_candidates(
     index: &OnceCell<Option<Vec<ScopeRows>>>,
     names: &ValidatedCompilationUnitNames,

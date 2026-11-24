@@ -5,7 +5,7 @@ use lang_frontend::{
     name_resolution::SymbolKind,
     ownership_checking::{
         BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind, UnitDropPoint,
-        UnitDropTarget, UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
     parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition},
     type_checking::{
@@ -415,21 +415,23 @@ pub(super) fn source<'i, 'a>(
             }
         }
         Temporary => {
-            if descriptor.stable_symbol().is_some() || descriptor.subject_reference().is_some()
-                || descriptor.source_generation().is_some() || plan.source_place().is_some()
+            if descriptor.stable_symbol().is_some()
+                || descriptor.subject_reference().is_some()
+                || descriptor.source_generation().is_some()
+                || plan.source_place().is_some()
                 || !plan.uses().is_empty()
                 || inputs.nullable_when_uses(control).next().is_some()
                 || operands.iter().any(|&operand| {
                     inputs.typed.expression_category(operand) != Some(ExpressionCategory::Temporary)
                 })
-                || inputs.owned.drops().iter().any(|fact| {
-                    matches!(fact.point(), UnitDropPoint::AfterExpression(point) if operands.contains(&point))
-                        && matches!(fact.target(), UnitDropTarget::Temporary(target) if operands.contains(&target))
-                })
-                || inputs.owned.drops().iter().filter(|fact| {
-                    fact.point() == UnitDropPoint::AfterExpression(control)
-                        && fact.target() == UnitDropTarget::Temporary(descriptor.subject())
-                }).count() != usize::from(!copyable_scalar && descriptor.falls_through())
+                || !super::drop_index::temporary_when_drop_contract(
+                    inputs.drop_index,
+                    inputs.owned.drops(),
+                    &operands,
+                    control,
+                    descriptor.subject(),
+                    usize::from(!copyable_scalar && descriptor.falls_through()),
+                )
             {
                 return Err(missing());
             }
