@@ -555,6 +555,7 @@ impl Checker<'_> {
                     if let Some(actual) = range {
                         self.allowed_borrow_call = Some(actual);
                     }
+                    let loan_start = self.loans.len();
                     let checked = if consume {
                         self.check_map_consume_receiver(receiver.expression(), state)
                             .map(|(flows, admitted)| {
@@ -569,16 +570,13 @@ impl Checker<'_> {
                     if let Some(actual) = range
                         && self.diagnostics.len() == diagnostic_count
                         && flows.next.is_some()
-                    {
-                        self.record_range_use(
+                        && let Some(handoff) = self.record_range_use(
                             actual,
                             crate::ownership_checking::RangeUseSite::Call(call),
-                        );
-                        self.continue_range_source(
-                            actual,
-                            super::ActiveLoanOwner::Call(call),
-                            &mut flows,
-                        );
+                            loan_start,
+                        )
+                    {
+                        handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
                     }
                     flows
                 }
@@ -653,13 +651,12 @@ impl Checker<'_> {
                 .and_then(|contract| {
                     self.borrow_call_argument(id, argument.value, contract.parameter_type())
                 });
-            let inline_loan_start = self
-                .inline_range_argument(id, argument.value)
-                .then(|| self.loans.len());
+            let inline_source = self.inline_range_argument(id, argument.value);
+            let loan_start = self.loans.len();
             let previous_inline = range
                 .and_then(|carrier| self.inline_range_scope(id, argument.value, carrier))
                 .map(|scope| self.inline_range.replace(scope));
-            if inline_loan_start.is_some() {
+            if inline_source {
                 self.allowed_borrow_call = Some(argument.value);
             } else if let Some((expression, _)) = borrow_call {
                 self.allowed_borrow_call = Some(expression);
@@ -690,23 +687,18 @@ impl Checker<'_> {
             if let Some(actual) = range
                 && self.diagnostics.len() == diagnostic_count
                 && flows.next.is_some()
+                && let Some(handoff) = self.record_range_use(
+                    actual,
+                    crate::ownership_checking::RangeUseSite::Call(call),
+                    loan_start,
+                )
             {
-                self.record_range_use(
-                    actual,
-                    crate::ownership_checking::RangeUseSite::Call(self.unit_expression(id)),
-                );
-                self.continue_range_source(
-                    actual,
-                    super::ActiveLoanOwner::Call(self.unit_expression(id)),
-                    &mut flows,
-                );
+                handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
             }
             if let Some(previous) = previous_inline {
                 self.inline_range = previous;
             }
-            if let Some(loan_start) = inline_loan_start
-                && self.diagnostics.len() == diagnostic_count
-            {
+            if inline_source && self.diagnostics.len() == diagnostic_count {
                 self.record_inline_range_source(id, argument.value, loan_start, &mut flows)?;
             }
             if self.diagnostics.len() == diagnostic_count

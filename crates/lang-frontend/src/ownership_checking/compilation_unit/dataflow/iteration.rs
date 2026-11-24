@@ -67,6 +67,7 @@ impl Checker<'_> {
         if let Some(actual) = range {
             self.allowed_borrow_call = Some(actual);
         }
+        let loan_start = self.loans.len();
         let checked = if map_descriptor.is_some() {
             self.check_map_iteration_source(source, state)
         } else {
@@ -87,13 +88,13 @@ impl Checker<'_> {
         if let Some(actual) = range
             && prefix.next.is_some()
             && self.diagnostics.len() == errors
-        {
-            self.record_range_use(actual, crate::ownership_checking::RangeUseSite::Iteration);
-            self.continue_range_source(
+            && let Some(handoff) = self.record_range_use(
                 actual,
-                ActiveLoanOwner::IterationSource(UnitStatementId::new(self.source_unit, statement)),
-                &mut prefix,
-            );
+                crate::ownership_checking::RangeUseSite::Iteration,
+                loan_start,
+            )
+        {
+            handoff.continue_to(ActiveLoanOwner::IterationSource(statement_id), &mut prefix);
         }
         let Some(base) = prefix.next.as_mut() else {
             return Ok(prefix);

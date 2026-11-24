@@ -121,3 +121,33 @@ fn successful_assignment_keeps_both_range_uses_and_sources() {
     assert!(raw.deferred.is_empty());
     assert_eq!(raw.borrow_results.range_uses().len(), 2);
 }
+
+#[test]
+fn range_use_requires_a_source_loan_from_the_current_evaluation() {
+    let text = source(true);
+    let fixture = Fixture::range_source(&[("current_range.ko", &text)], 0);
+    let shared = fixture.shared();
+    let parts = fixture.parts(&shared);
+    with_checker_phase(&fixture, &parts, false, false, |checker| {
+        let [prior, _] = checker.borrow_results.range_uses() else {
+            panic!("genuine earlier Range uses");
+        };
+        let prior = prior.clone();
+        let start_without_new_loans = checker.loans.len();
+        assert!(
+            checker
+                .record_range_use(
+                    prior.expression().expression(),
+                    prior.site(),
+                    start_without_new_loans,
+                )
+                .is_none()
+        );
+        assert_eq!(checker.borrow_results.range_uses().len(), 2);
+        assert_eq!(
+            checker.range_use(prior.expression().expression()),
+            Some(&prior),
+            "no new witness, but the previous valid use remains queryable"
+        );
+    });
+}

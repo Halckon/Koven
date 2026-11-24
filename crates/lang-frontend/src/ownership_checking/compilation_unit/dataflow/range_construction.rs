@@ -3,25 +3,44 @@ use super::*;
 use crate::ownership_checking::BorrowBindingStorage;
 use crate::type_checking::{CallableResultSource, IntrinsicTypeConstructor, UnitTypeKind};
 
+/// The active loans established during this evaluation, not older rows for the same syntax.
+pub(super) struct RangeSourceHandoff {
+    call: UnitExpressionId,
+    begin: Span,
+    upstream_begin: Option<Span>,
+}
+
+impl RangeSourceHandoff {
+    // A prefix jump has no descriptor to transfer; only continue the actual loans on next.
+    pub(super) fn continue_to(self, owner: ActiveLoanOwner, flows: &mut Flows) {
+        if let Some(state) = flows.next.as_mut() {
+            for loan in &mut state.loans {
+                if loan.owner == ActiveLoanOwner::Call(self.call)
+                    && (loan.origin == self.begin || Some(loan.origin) == self.upstream_begin)
+                {
+                    loan.owner = owner;
+                }
+            }
+        }
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn record_range_use(
         &mut self,
         expression: ExpressionId,
-        site: crate::ownership_checking::RangeUseSite<crate::type_checking::UnitExpressionId>,
-    ) {
-        let Some(argument) = self.borrowed_call_source(expression) else {
-            return;
-        };
+        site: crate::ownership_checking::RangeUseSite<UnitExpressionId>,
+        loan_start: usize,
+    ) -> Option<RangeSourceHandoff> {
+        let argument = self.borrowed_call_source(expression)?;
         let call = self.unit_expression(expression);
         let argument = self.unit_expression(argument);
-        let Some(loan) = self.loans.iter().find(|loan| {
+        let loan = self.loans.get(loan_start..)?.iter().find(|loan| {
             loan.call() == call
                 && loan.argument() == argument
                 && loan.kind() == crate::ownership_checking::LoanKind::Shared
-        }) else {
-            return;
-        };
-        let upstream_source = self.inline_range.as_ref().and_then(|scope| {
+        })?;
+        let upstream = self.inline_range.as_ref().and_then(|scope| {
             let super::inline_range_custody::Destination::Call(consumer) = scope.destination else {
                 return None;
             };
@@ -31,7 +50,7 @@ impl Checker<'_> {
             {
                 return None;
             }
-            scope.loan.as_ref().map(|loan| loan.source)
+            scope.loan.as_ref()
         });
         self.range_use_slots
             .entry(call)
@@ -41,46 +60,17 @@ impl Checker<'_> {
             .push(crate::ownership_checking::RangeUseFact {
                 expression: call,
                 source_loan: crate::ownership_checking::BorrowSourceLoan { call, argument },
-                upstream_source,
+                upstream_source: upstream.map(|loan| loan.source),
                 origin: loan.target().clone(),
                 site,
             });
+        Some(RangeSourceHandoff {
+            call,
+            begin: loan.begin_span(),
+            upstream_begin: upstream.map(|loan| loan.begin),
+        })
     }
-    // The producer's source loan survives until its actual consumer ends.
-    pub(super) fn continue_range_source(
-        &self,
-        expression: ExpressionId,
-        owner: super::ActiveLoanOwner,
-        flows: &mut Flows,
-    ) {
-        let call = self.unit_expression(expression);
-        if let Some(fact) = self.range_use(expression) {
-            let source = fact.source_loan();
-            let begin = self
-                .loans
-                .iter()
-                .find(|loan| loan.call() == source.call() && loan.argument() == source.argument())
-                .map(|loan| loan.begin_span());
-            let upstream = fact.upstream_source_loan().and_then(|source| {
-                self.loans
-                    .iter()
-                    .find(|loan| {
-                        loan.call() == source.call() && loan.argument() == source.argument()
-                    })
-                    .map(|loan| loan.begin_span())
-            });
-            // A prefix jump has no descriptor to transfer to this consumer.
-            if let Some(state) = flows.next.as_mut() {
-                for loan in &mut state.loans {
-                    if loan.owner == super::ActiveLoanOwner::Call(call)
-                        && (Some(loan.origin) == begin || Some(loan.origin) == upstream)
-                    {
-                        loan.owner = owner;
-                    }
-                }
-            }
-        }
-    }
+
     pub(super) fn range_use(
         &self,
         expression: ExpressionId,
