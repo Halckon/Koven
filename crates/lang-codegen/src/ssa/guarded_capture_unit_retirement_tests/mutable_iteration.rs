@@ -321,3 +321,160 @@ fn different_callable_layout_stays_unadmitted_across_backedge_or_post_loop_use()
         }
     }
 }
+
+const DIRECT_BORROWED_REBINDING: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>) { var f: () -> Unit = {}
+f = ({ read(xs) })
+val used = f() }";
+
+#[test]
+fn borrowed_rebinding_drops_new_callable_before_its_original_backing_list() {
+    use crate::ssa::model::LoanKind;
+
+    let unit =
+        UnitSource::analyze("direct-borrowed-rebinding.ko", DIRECT_BORROWED_REBINDING).unwrap();
+    unit.assert_frontend_clean();
+    let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+        unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+    });
+    let (program, entry) = lowered.unwrap_or_else(|error| {
+        panic!(
+            "{error:?}; exact span {:?}; drops {:?}",
+            error.span.and_then(|span| unit.sources().slice(span).ok()),
+            unit.ownership().drops(),
+        )
+    });
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let run = module.function(entry).unwrap();
+    assert!(routes.contains(&run.name), "{routes:?}");
+    let [EntityId::Value(original)] = run.blocks[0].parameters.as_slice() else {
+        panic!("actual owning List parameter");
+    };
+    let [(thin, thin_id)] = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::FunctionAddress { .. }, [EntityId::Value(id)]) => Some((inst, *id)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one capture-free placeholder")
+    };
+    let [(closure, concrete, loan)] = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::ClosureConstruct { captures, .. }, [EntityId::Value(id)]) => {
+                let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+                    panic!("new environment borrows rather than copies the List");
+                };
+                Some((inst, *id, *loan))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one capturing environment")
+    };
+    assert_ne!(
+        run.entity(EntityId::Value(thin_id)).unwrap().ty,
+        run.entity(EntityId::Value(concrete)).unwrap().ty
+    );
+    let loan_place = run
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (
+                Operation::BorrowBegin {
+                    place,
+                    kind: LoanKind::Shared,
+                },
+                [EntityId::Loan(actual)],
+            ) if *actual == loan => Some(*place),
+            _ => None,
+        })
+        .expect("new closure captures the original borrow");
+    assert!(run.instructions.iter().any(|inst| {
+        inst.results == [EntityId::Place(loan_place)]
+            && inst.operation == Operation::RootPlace { owner: *original }
+    }));
+    let [(call,)] = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match &inst.operation {
+            Operation::CallableInvoke {
+                callable,
+                arguments,
+            } if *callable == concrete && arguments.is_empty() => Some((inst,)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("sole invocation of the new concrete owner")
+    };
+    assert_eq!(unit.sources().slice(call.origin.span()), Ok("f()"));
+    let drops = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match &inst.operation {
+            Operation::Drop { owner } => Some((inst.block, inst.id.index(), *owner)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [
+        (thin_block, thin_drop, thin_owner),
+        (closure_block, closure_drop, closure_owner),
+        (backing_block, backing_drop, backing_owner),
+    ] = drops.as_slice()
+    else {
+        panic!("one retirement per actual owner: {drops:?}");
+    };
+    assert_eq!(
+        (*thin_owner, *closure_owner, *backing_owner),
+        (thin_id, concrete, *original)
+    );
+    assert_eq!(
+        (*thin_block, *closure_block, *backing_block),
+        (thin.block, call.block, call.block)
+    );
+    assert!(thin.id.index() < *thin_drop && *thin_drop < closure.id.index());
+    assert!(
+        closure.id.index() < call.id.index()
+            && call.id.index() < *closure_drop
+            && *closure_drop < *backing_drop
+    );
+
+    let visible = DIRECT_BORROWED_REBINDING.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"captured\") } }",
+    );
+    let executable = format!(
+        "{visible}
+fun entry(): Unit {{ run(listOf(7)) }}"
+    );
+    let ir = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "direct-borrowed-rebinding.ko",
+        &executable,
+    );
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&ir, &[0]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"captured\n");
+}
+
+#[test]
+fn borrowed_rebinding_does_not_extend_to_early_observations_or_another_replacement() {
+    for text in [
+        DIRECT_BORROWED_REBINDING.replace("\nf =", "\nval before = f()\nf ="),
+        DIRECT_BORROWED_REBINDING.replace("\nval used", "\nf = ({ read(xs) })\nval used"),
+    ] {
+        let unit = UnitSource::analyze("nonterminal-borrowed-rebinding.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        let error = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .err()
+            .expect("unproven physical rebindings are not admitted");
+        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    }
+}

@@ -52,6 +52,11 @@ break/exhaustion 边。初值和替换值使用不同类型的 SSA slot；零轮
 核对本轮 element reborrow、内外两层 closure owner、调用返回后的唯一 Drop 及 element/provider
 终止顺序。严格 SSA/LLVM 与 native 覆盖零轮和非空列表；条件版旧 oracle 不变。
 
+直线同样仅支持有证的异构替换：薄指针绑定先结束，接着赋值、调用各唯一且无其他控制边。
+新闭包必须共享借用一个真实的自有 List 参数；原 Unit 计划证明在同一个 CallReturn
+先析构新闭包、再释放这个原参数。两种 callable 用不同 SSA slot，不复制借用对象，
+也不放宽替换前的观察、后续重绑定或多路径的准入。
+
 ## 同一来源不等于同一个闭包实例
 
 [旧原例 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs)

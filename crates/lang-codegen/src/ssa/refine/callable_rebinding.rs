@@ -10,13 +10,13 @@ use lang_frontend::{
     },
     parser::{Expression, Item, NameMarker, Statement, VariableKind},
     type_checking::{
-        IterationProvider, UnitCallTarget, UnitExpressionId, UnitSequentialIterationBinding,
-        UnitStatementId,
+        IntrinsicTypeConstructor, IterationProvider, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId, UnitTypeKind,
     },
 };
 
-/// For the exact one-shot provider loop, the thin initializer is gone before the
-/// header and the new owner is gone at its sole call before the break. Neither
+/// The thin initializer has retired before replacement; the new owner has
+/// one direct call and retires on its return. In the provider form neither
 /// owner reaches the exhaustion/break join. Return the separate physical types.
 pub(super) fn one_shot(
     inputs: &RefineInputs<'_>,
@@ -42,9 +42,7 @@ pub(super) fn one_shot(
     let Statement::Block { elements } = scoped_body.payload() else {
         return None;
     };
-    let [declaration, loop_statement] = elements.as_slice() else {
-        return None;
-    };
+    let (declaration, rest) = elements.split_first()?;
     let variable = |statement: StatementId| match statements.get(statement).ok()?.payload() {
         Statement::LocalVariable { declaration } => {
             match ast.items().get(*declaration).ok()?.payload() {
@@ -77,40 +75,59 @@ pub(super) fn one_shot(
     {
         return None;
     }
-    let plan = inputs.owned.iteration(stmt_id(*loop_statement))?;
-    let descriptor = plan.descriptor();
-    let UnitSequentialIterationBinding::Name(element) = descriptor.binding() else {
-        return None;
-    };
-    if !matches!(descriptor.provider(), IterationProvider::Sequential(_)) {
-        return None;
-    }
-    let Statement::For { body, .. } = statements.get(*loop_statement).ok()?.payload() else {
-        return None;
-    };
-    let (Statement::Block { elements } | Statement::ControlBody { elements }) =
-        statements.get(*body).ok()?.payload()
-    else {
-        return None;
-    };
-    let [inner, set, use_call, end] = elements.as_slice() else {
-        return None;
-    };
-    let (_, inner_name, inner_value) = variable(*inner)?;
-    let (_, _, call) = variable(*use_call)?;
     let expression = |statement| match statements.get(statement).ok()?.payload() {
         Statement::Expression { expression } => Some(*expression),
         _ => None,
     };
-    let break_expr = expression(*end)?;
-    if expression(*set)? != assignment
-        || !matches!(
-            expressions.get(break_expr).ok()?.payload(),
-            Expression::Break { .. }
-        )
-    {
+    let (set, use_call, loop_element) = match rest {
+        [set, use_call] => (*set, *use_call, None),
+        [loop_statement] => {
+            let plan = inputs.owned.iteration(stmt_id(*loop_statement))?;
+            let descriptor = plan.descriptor();
+            let UnitSequentialIterationBinding::Name(element) = descriptor.binding() else {
+                return None;
+            };
+            if !matches!(descriptor.provider(), IterationProvider::Sequential(_)) {
+                return None;
+            }
+            let Statement::For { body, .. } = statements.get(*loop_statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let (Statement::Block { elements } | Statement::ControlBody { elements }) =
+                statements.get(*body).ok()?.payload()
+            else {
+                return None;
+            };
+            let [inner, set, use_call, end] = elements.as_slice() else {
+                return None;
+            };
+            let break_expr = expression(*end)?;
+            if !matches!(
+                expressions.get(break_expr).ok()?.payload(),
+                Expression::Break { .. }
+            ) {
+                return None;
+            }
+            let mut exits = plan.exits().iter().map(|exit| exit.kind());
+            let first = exits.next()?;
+            let second = exits.next()?;
+            if exits.next().is_some()
+                || !matches!((first, second),
+                    (UnitIterationExitKind::Break(id), UnitIterationExitKind::Exhaustion)
+                    | (UnitIterationExitKind::Exhaustion, UnitIterationExitKind::Break(id))
+                        if id == expr_id(break_expr))
+            {
+                return None;
+            }
+            (*set, *use_call, Some((*element, *inner)))
+        }
+        _ => return None,
+    };
+    if expression(set)? != assignment {
         return None;
     }
+    let (_, _, call) = variable(use_call)?;
     let Expression::Call {
         callee, arguments, ..
     } = expressions.get(call).ok()?.payload()
@@ -138,55 +155,82 @@ pub(super) fn one_shot(
         inputs.callables.get(&expr_id(root))
     };
     let initial = planned_literal(initial_value)?;
-    let inner = planned_literal(inner_value)?;
     let replacement = planned_literal(rhs)?;
-    let ([shared], [captured]) = (inner.captures.as_slice(), replacement.captures.as_slice())
-    else {
+    let [capture] = replacement.captures.as_slice() else {
         return None;
     };
-    if !initial.captures.is_empty()
-        || initial.callable == replacement.callable
-        || shared.symbol != *element
-        || shared.mode != ClosureCaptureMode::Shared
-        || shared.effect != ClosureCaptureEffect::Borrow
-        || !captured.checked_callable_layout
-        || captured.ty != inner.callable
-        || captured.mode != ClosureCaptureMode::Owned
-        || captured.effect != ClosureCaptureEffect::Move
-        || captured.symbol.source_unit() != inputs.source_unit
-        || source
-            .resolution()
-            .symbols()
-            .get(captured.symbol.symbol().index())?
-            .span()
-            != inner_name
-    {
+    if !initial.captures.is_empty() || initial.callable == replacement.callable {
         return None;
     }
-    let mut exits = plan.exits().iter().map(|exit| exit.kind());
-    let first = exits.next()?;
-    let second = exits.next()?;
-    if exits.next().is_some()
-        || !matches!((first, second),
-            (UnitIterationExitKind::Break(id), UnitIterationExitKind::Exhaustion)
-            | (UnitIterationExitKind::Exhaustion, UnitIterationExitKind::Break(id))
-                if id == expr_id(break_expr))
-    {
-        return None;
-    }
+    let backing = if let Some((element, inner)) = loop_element {
+        let (_, inner_name, inner_value) = variable(inner)?;
+        let inner = planned_literal(inner_value)?;
+        let [shared] = inner.captures.as_slice() else {
+            return None;
+        };
+        if shared.symbol != element
+            || shared.mode != ClosureCaptureMode::Shared
+            || shared.effect != ClosureCaptureEffect::Borrow
+            || !capture.checked_callable_layout
+            || capture.ty != inner.callable
+            || capture.mode != ClosureCaptureMode::Owned
+            || capture.effect != ClosureCaptureEffect::Move
+            || capture.symbol.source_unit() != inputs.source_unit
+            || source
+                .resolution()
+                .symbols()
+                .get(capture.symbol.symbol().index())?
+                .span()
+                != inner_name
+        {
+            return None;
+        }
+        None
+    } else {
+        // The direct replacement instead reborrows one existing owned List;
+        // it must not construct a substitute owner from the source's type.
+        let symbol = capture.symbol;
+        let ty = inputs.concrete(inputs.typed.symbol_type(symbol)?)?;
+        if capture.mode != ClosureCaptureMode::Shared
+            || capture.effect != ClosureCaptureEffect::Borrow
+            || !inputs
+                .parameters
+                .iter()
+                .zip(&inputs.modes)
+                .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Value)
+            || !matches!(
+                inputs.typed.types().get(ty),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::List,
+                    ..
+                })
+            )
+        {
+            return None;
+        }
+        Some(symbol)
+    };
 
     // One exact physical source for this route. Reuse the existing lazy
     // ordinal index instead of scanning all Unit drops for each function.
     let facts = inputs.owned.drops();
-    let ordinals = inputs
-        .drop_index?
-        .candidates(inputs.names, inputs.source_unit, scope, facts)?;
+    let drop_scope = if backing.is_some() {
+        // The original parameter's value origin is in the signature.
+        inputs.scope_span()?
+    } else {
+        scope
+    };
+    let ordinals =
+        inputs
+            .drop_index?
+            .candidates(inputs.names, inputs.source_unit, drop_scope, facts)?;
     let mut drops = ordinals
-        .into_iter()
-        .map(|ordinal| &facts[ordinal])
-        .filter(|fact| fact.target() == UnitDropTarget::Named(symbol));
-    let initial_drop = drops.next()?;
-    let replacement_drop = drops.next()?;
+        .iter()
+        .copied()
+        .filter(|index| facts[*index].target() == UnitDropTarget::Named(symbol));
+    let initial_drop = facts[drops.next()?];
+    let replacement_index = drops.next()?;
+    let replacement_drop = facts[replacement_index];
     if drops.next().is_some()
         || initial_drop.point() != UnitDropPoint::AfterStatement(stmt_id(*declaration))
         || initial_drop.value_origin() != name
@@ -196,6 +240,26 @@ pub(super) fn one_shot(
         || replacement_drop.is_conditional_temporary()
     {
         return None;
+    }
+    if let Some(backing) = backing {
+        let mut drops = ordinals
+            .iter()
+            .copied()
+            .filter(|index| facts[*index].target() == UnitDropTarget::Named(backing));
+        let index = drops.next()?;
+        if drops.next().is_some()
+            || index <= replacement_index
+            || facts[index].point() != replacement_drop.point()
+            || facts[index].value_origin()
+                != source
+                    .resolution()
+                    .symbols()
+                    .get(backing.symbol().index())?
+                    .span()
+            || facts[index].is_conditional_temporary()
+        {
+            return None;
+        }
     }
     Some((initial.callable, replacement.callable))
 }
