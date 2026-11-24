@@ -33,6 +33,15 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 不能把入口拒绝当作这两项断言的等价迁移，也不为退役而打开 owned ABI。无 `own` 的 Borrow
 变体走同一 ADR 的非拥有 callable view，单独验收。
 
+同一 ADR 边界也卡住 [旧 pending-callee 两个用例](../../crates/lang-frontend/tests/ownership_iteration/call_entry_and_pending.rs)：
+`f(consume(f))`、以及仅一个分支执行 `consume(f)`，均通过严格 Unit 前端，实例规划
+在移交给 `own` 参数的实参 `f` 上报告 `UnsupportedNode`。只把 `consume` 改成 Borrow
+仍在 lambda 的 Unit 型参数 `arg` 上拒绝。这两个拒绝都发生在外层调用前，不能证明旧用例
+断言的「不发布已转移闭包的 CallEntry 环境」。原两项清理断言继续保留。
+另有标量 Borrow 对照通过普通 Unit SSA、LLVM 和 macOS native：直线调用使用原闭包实体；
+分支两边都将该实体传到合流参数，实际调用与唯一后续 drop 使用同一合流参数。不以该邻近
+正例替代两个旧 owning 源的断言。
+
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给
