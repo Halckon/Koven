@@ -88,6 +88,13 @@ D10-02 中两个只有一个静态候选的原例见
 多布局合流，不能用同一只读 reborrow 正例代替两个原例；需要分别保全捕获槽的 owner 和释放
 身份，消费场景另验证调用后不重复释放。这五个原 Single 见证均继续保留，未达到 LLVM 或 native。
 
+D10-02 另复核 [两个同轮用完的原例](../../crates/lang-frontend/tests/ownership_iteration/capture_escape.rs)。
+两种 Unit 布局均通过前端，并保留共享捕获 `n` 与 move 环境中的 `g`。直线版本在 `f()` 返回处
+列出捕获 `g` 和外层闭包的 drop；条件版本到 `break` 才列出内层捕获 drop，未证明原 Single
+断言的「仅选中捕获分支时在 `f()` 返回结束元素 loan」。普通 MemoryDocument SSA 入口分别在
+`n` 和 `g` 报 `UnsupportedNode`，未到 LLVM/native。两项旧断言继续保留：不能以静态捕获
+或 drop 位置代替当前轮、选中环境的实际借用结束，也不能把原例推广到逃逸的 move closure。
+
 已迁移原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs`：双 Unit 前端证明
 `read(x)` 借用原参数且回边不释放；Refine Verifier 对照实际 wrapper 从入口运输到 header、
 body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空边只 take 原 payload，
