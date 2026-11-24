@@ -169,6 +169,15 @@ SSA 操作及 LLVM/native 输出，未强制测试路由。此项本地证据不
 随后对新值进入 `when`，则走 Refine。Mac 的三个对照均通过 SSA 验证；这是当前路由证据，
 不代表任意可空写回已经迁移，也不拟定新的准入规则。
 
+2026-11-24 本地后续：上面固定候选中，非空分支第一句直接以同类型变量覆盖拥有的
+`class?` 本地根。原用例在类型表里只有赋值目标见证，没有 payload 读或借用，且存在
+旧 owner 在 subject 求值后的实际清理事实。Refine 现在对这一片只检测是否为 null，
+不创建指向待释放旧值的借用；覆盖后的判空重新建立自己的证明。原样 Map/Rc 混合用例
+已走 Refine；守卫有无和前置覆盖对照通过。MemoryDocument/Rooted 的具名普通 class
+回归通过 SSA/LLVM，native 检查四个独立分配按旧值、替换值及跳过分支的次序各释放一次。
+带显式 `deinit` 的同形尝试仍在前端 deferred 为 `ResourceLifetime`，不扩展该能力，
+也不凭这一片删除 Compatibility 家族。
+
 ## 局部组合候选验收（2026-11-22）
 
 本地组合实测 `de7bc251b38a27cd0b80bdec3887425e6ffa656c`，树

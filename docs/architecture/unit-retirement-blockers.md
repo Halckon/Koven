@@ -13,7 +13,7 @@ E3 `7737ce80`。这是本地账本，不是 main 的交付或远端 CI 结论。
 | D10-03 | 旧前端公开入口及恢复诊断合同暂留 | `resolve_names`、`check_types`、`complete_file_types`、`check_ownership` 未退役。 [ownership_checking.rs](../../crates/lang-frontend/tests/ownership_checking.rs) 的 `error_nodes_do_not_create_ownership_cascades` 在旧入口检查恢复 AST，原样 Unit 在名称阶段先拒绝；见 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)。 | 迁移仍有效的行为断言；明确区分恢复合同变化与等价迁移。删除公开入口前复查全仓消费者，共用内部实现不随入口删除。 |
 | E2-01 | 普通借用来源进入 Range carrier | `rangeView(id(xs), 0, 1)` 仍报 L0164。普通同步借用见证覆盖 Owned-result consumer；不等于 Carrier 接手来源。见 [同步 Borrow 实参边界](synchronous-borrow-result-arguments.md#保持的边界)。实验性 DirectRange 有独立本地分支，不在本集成头或默认能力内。 | 独立证明实际 source loan、carrier 的接管及唯一终止，再用普通入口验证；不以 opt-in 的封闭正例代替生产合同。 |
 | E2-02 | 后序实参提前终止时的借用交接 | [List handoff 定向回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/range_custody_leaf_reference.rs)：直线 `observe(id(xs)); consume(xs)` 可执行；后序实参含提前 `return` 的组合在所有权阶段仍报 L0164。 | 证明真实提前出口先结束结果及上游借用，再释放 backing owner，且不执行未发生的调用；正常边仍保留原释放与传递顺序。 |
-| E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：混合函数仍实际从 Compatibility 生成 Map 构造/大小、Rc 构造与顺序容器大小；另有可空主值分支内替换、原样借用 receiver 双调用等已测对照。默认简单用例走 Refine 不代表这些兼容实现已死。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
+| E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 双调用仍走 Compatibility。原来可空主值分支内替换的固定普通 class + Map/Rc 混合源已局部迁至 Refine；带显式 deinit 的同形变体前端仍 deferred。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
 helper 调用旧 `checked()` 的命名测试清点为 **65 项 / 16 个模块**。一个测试可包含多个原源码变体；
