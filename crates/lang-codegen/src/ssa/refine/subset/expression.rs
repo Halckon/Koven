@@ -384,6 +384,12 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
+            if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
             if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .is_none()
                 || !self.expression(left)

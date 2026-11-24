@@ -555,6 +555,14 @@ impl Builder<'_, '_> {
             ) {
                 return self.returning_scalar_elvis(expression, left, right, payload, span);
             }
+            if let Some((symbol, payload)) = crate::ssa::refine::elvis::named_owned_parameter_join(
+                self.inputs,
+                expression,
+                left,
+                right,
+            ) {
+                return self.named_owned_elvis_join(expression, left, right, symbol, payload, span);
+            }
             return self.returning_owned_elvis(expression, left, right, span);
         }
         if matches!(

@@ -1,4 +1,7 @@
 //! Exact original control/member sources; compare ordinary Unit before retiring Single.
+#[path = "control_and_member_unit_retirement_tests/owned_elvis_rhs.rs"]
+mod owned_elvis_rhs;
+
 use super::analyze_single_root;
 use crate::{
     llvm::render_verified_program,

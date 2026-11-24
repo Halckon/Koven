@@ -269,3 +269,97 @@ pub(super) fn returning_call_operand(
             .any(|drop| drop.point() == point))
     .then_some((source, payload))
 }
+
+/// Only a first immutable binding can take a named owned nullable parameter
+/// into a normal RHS join. The existing RHS planning must retire the wrapper.
+pub(super) fn named_owned_parameter_join(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<(UnitSymbolId, UnitTypeId)> {
+    let RefineBody::Block(body) = inputs.body else {
+        return None;
+    };
+    if inputs.receiver.is_some()
+        || inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || !inputs.substitutions.is_empty()
+        || inputs.constant_owned.is_some()
+    {
+        return None;
+    }
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    if types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit)) {
+        return None;
+    }
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+        return None;
+    };
+    let [statement] = elements.as_slice() else {
+        return None;
+    };
+    let Statement::LocalVariable { declaration } = ast.statements().get(*statement).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(ast.items().get(*declaration).ok()?.payload(),
+        Item::Variable { kind: VariableKind::Val, initializer, .. } if *initializer == expression)
+    {
+        return None;
+    }
+    let operand = ast.expressions().get(left).ok()?;
+    if !matches!(operand.payload(), Expression::Name)
+        || !matches!(
+            ast.expressions().get(right).ok()?.payload(),
+            Expression::If {
+                else_branch: Some(_),
+                ..
+            }
+        )
+        || inputs.typed.non_null_use(at(left)).is_some()
+        || inputs.typed.expression_falls_through(at(right)) != Some(true)
+    {
+        return None;
+    }
+    let span = operand.span();
+    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
+    let mut owned_parameters = inputs
+        .parameters
+        .iter()
+        .zip(&inputs.modes)
+        .filter_map(|(parameter, mode)| (*mode == ParameterMode::Value).then_some(*parameter));
+    if owned_parameters.next() != Some(symbol)
+        || owned_parameters.next().is_some()
+        || inputs.modes.contains(&ParameterMode::Inout)
+    {
+        return None;
+    }
+    let payload = inputs.typed.expression_type(at(expression))?;
+    let nullable = inputs.typed.expression_type(at(left))?;
+    if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
+        || inputs.typed.expression_type(at(right)) != Some(payload)
+        || inputs.typed.copyability(payload) != Copyability::MoveOnly
+        || inputs.typed.is_resource_type(payload) != Some(false)
+    {
+        return None;
+    }
+    let UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    } = types.get(payload)?
+    else {
+        return None;
+    };
+    (arguments.is_empty()
+        && inputs
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?
+            .kind()
+            == NominalKind::Class)
+        .then_some((symbol, payload))
+}

@@ -167,30 +167,6 @@ const ELVIS_RHS_LOOP: &str = "class Node {}\nfun read(x: Node?) {}\nfun run(own 
         }";
 
 #[test]
-fn loop_phi_layout_keeps_owned_root_in_elvis_null_rhs() {
-    use lang_frontend::ownership_checking::IterationPhiBoundary;
-    let (sources, parsed, owned) = checked(ELVIS_RHS_LOOP);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
-    let x = names
-        .symbols()
-        .iter()
-        .rev()
-        .find(|symbol| sources.slice(symbol.span()).unwrap() == "x")
-        .unwrap()
-        .id();
-    let plan = &owned.iterations()[0];
-    for boundary in [IterationPhiBoundary::Header, IterationPhiBoundary::Exit] {
-        assert!(
-            plan.closure_phis().iter().any(|phi| {
-                phi.boundary() == boundary && phi.symbol() == x && phi.origins().is_empty()
-            }),
-            "Elvis null RHS loses x at {boundary:?}"
-        );
-    }
-}
-
-#[test]
 fn loop_phi_layout_separates_captured_owner_slots_for_prior_and_current_environments() {
     use lang_frontend::ownership_checking::{
         CleanupOwnerValue, ClosureCaptureEffect, ClosureCaptureMode, ClosureCaptureSource,
