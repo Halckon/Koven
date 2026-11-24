@@ -49,6 +49,12 @@ D10-02 的另一个独立见证是旧 `pending_temporary_capture_loan_end_names_
 在迁移旧测试前，需要保留实际选中环境直到调用点，证明其各自的来源及清理，不可把
 条件分支的两个不同布局合流为一个无来源的环境。原 Single 见证仍保留。
 
+原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs` 的同源双 Unit 前端对照已证明：
+`read(x)` 的借用确实指向原可空参数，循环体正常回边不释放它；耗尽路径关闭 provider、
+结束来源借用后释放原 wrapper，跳过循环的 RHS 另一臂则独立释放同一来源，非空臂不触发
+该清理。SSA 仍拒绝整段 `x ?: if (...) ...`，所以还未验证可执行的 header/exit 运输，
+原来的 Single phi 断言未删除。
+
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给
