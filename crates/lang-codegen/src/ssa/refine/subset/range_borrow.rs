@@ -492,12 +492,12 @@ impl Checker<'_, '_> {
             let Some(src_ty) = self.expression_type(src) else {
                 return false;
             };
-            // A Carrier call accepts checked containers and range descriptors.
-            // The nested borrow-argument proof is only for Owned-result calls;
-            // it cannot establish custody for this Carrier's escaping source loan.
+            let inline_source = self.inputs.inline_range_source(id, self.id(src));
+            // Only the distinct Carrier fact admits an inline borrowed source.
             return (self.container_element(src_ty) == Some(elem_ty)
                 || self.range_view_element(src_ty) == Some(elem_ty))
-                && (self.borrowed_move_only_name(src, src_ty)
+                && (inline_source.is_some_and(|source| self.result_call(src, source))
+                    || self.borrowed_move_only_name(src, src_ty)
                     || self.short_range_argument(src, src_ty)
                     || self.expression(src))
                 && self.expression(arguments[1].value)

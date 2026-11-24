@@ -16,6 +16,16 @@ pub(super) fn index_range_uses(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> {
     index
 }
 
+pub(super) fn index_range_upstream(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> {
+    let mut index = BTreeMap::new();
+    for fact in facts {
+        if let Some(source) = fact.upstream_source_loan() {
+            index.entry(source.call()).or_insert(fact);
+        }
+    }
+    index
+}
+
 impl DropPlanner<'_, '_> {
     pub(super) fn range_use(&self, expression: ExpressionId) -> Option<&UnitRangeUse> {
         self.range_use_index
@@ -28,6 +38,17 @@ impl DropPlanner<'_, '_> {
         id: ExpressionId,
         state: &mut ValueState,
     ) -> Option<(UnitSymbolId, PlannerDropPoint)> {
+        if let Some(fact) = self
+            .range_upstream_index
+            .get(&self.checker.unit_expression(id))
+            && let crate::ownership_checking::RangeUseSite::Call(consumer) = fact.site()
+            && let UnitLoanTarget::Place(place) = fact.origin()
+        {
+            let pending = (consumer.expression(), place.root());
+            if state.position(place.root()).is_some() && !state.pending_borrows.contains(&pending) {
+                state.pending_borrows.push(pending);
+            }
+        }
         let mut copied_source = None;
         for fact in self
             .checker
@@ -289,6 +310,7 @@ mod tests {
                 call: expression,
                 argument: expression,
             },
+            upstream_source: None,
             origin: UnitLoanTarget::Temporary(expression),
             site,
         };

@@ -21,11 +21,21 @@ impl Checker<'_> {
         }) else {
             return;
         };
+        let upstream_source = self.inline_range.as_ref().and_then(|scope| {
+            (scope.carrier == expression
+                && site
+                    == crate::ownership_checking::RangeUseSite::Call(
+                        self.unit_expression(scope.consumer),
+                    ))
+            .then(|| scope.loan.as_ref().map(|loan| loan.source))
+            .flatten()
+        });
         self.borrow_results
             .range_uses
             .push(crate::ownership_checking::RangeUseFact {
                 expression: call,
                 source_loan: crate::ownership_checking::BorrowSourceLoan { call, argument },
+                upstream_source,
                 origin: loan.target().clone(),
                 site,
             });
@@ -45,11 +55,19 @@ impl Checker<'_> {
                 .iter()
                 .find(|loan| loan.call() == source.call() && loan.argument() == source.argument())
                 .map(|loan| loan.begin_span());
+            let upstream = fact.upstream_source_loan().and_then(|source| {
+                self.loans
+                    .iter()
+                    .find(|loan| {
+                        loan.call() == source.call() && loan.argument() == source.argument()
+                    })
+                    .map(|loan| loan.begin_span())
+            });
             // A prefix jump has no descriptor to transfer to this consumer.
             if let Some(state) = flows.next.as_mut() {
                 for loan in &mut state.loans {
                     if loan.owner == super::ActiveLoanOwner::Call(call)
-                        && Some(loan.origin) == begin
+                        && (Some(loan.origin) == begin || Some(loan.origin) == upstream)
                     {
                         loan.owner = owner;
                     }

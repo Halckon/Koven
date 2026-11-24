@@ -187,6 +187,35 @@ pub(in crate::ssa) struct RefineInputs<'a> {
 }
 
 impl RefineInputs<'_> {
+    fn inline_range_source(
+        &self,
+        carrier: UnitExpressionId,
+        argument: UnitExpressionId,
+    ) -> Option<lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>> {
+        use lang_frontend::ownership_checking::RangeUseSite;
+        let mut uses = self
+            .owned
+            .borrow_results()
+            .range_uses()
+            .iter()
+            .filter(|fact| fact.expression() == carrier && fact.upstream_source_loan().is_some());
+        let fact = uses.next()?;
+        let origin = fact.source_loan();
+        let upstream = fact.upstream_source_loan()?;
+        let RangeUseSite::Call(consumer) = fact.site() else {
+            return None;
+        };
+        (uses.next().is_none()
+            && consumer.source_unit() == carrier.source_unit()
+            && consumer != carrier
+            && origin.call() == carrier
+            && origin.argument() == argument
+            && upstream.call() == argument
+            && upstream.argument().source_unit() == carrier.source_unit()
+            && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()))
+        .then_some(upstream)
+    }
+
     fn synchronous_borrow_use(
         &self,
         call: UnitExpressionId,

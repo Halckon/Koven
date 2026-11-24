@@ -21,6 +21,7 @@ mod flow;
 mod formed_publication;
 #[cfg(test)]
 mod formed_tests;
+mod inline_range_custody;
 mod iteration;
 mod liveness;
 mod loop_capture;
@@ -668,6 +669,7 @@ struct Checker<'a> {
     current_receiver: Option<ReceiverContext>,
     checking_borrow_return: bool,
     allowed_borrow_call: Option<ExpressionId>,
+    inline_range: Option<inline_range_custody::Scope>,
     no_carry: Option<no_carry::Session>,
     no_carry_prefix: no_carry_prefix::Evidence,
     no_carry_proofs: Vec<crate::ownership_checking::loop_no_carry::Proof<UnitSymbolId>>,
@@ -840,6 +842,7 @@ impl<'a> Checker<'a> {
             current_receiver: None,
             checking_borrow_return: false,
             allowed_borrow_call: None,
+            inline_range: None,
             no_carry: None,
             no_carry_prefix: Default::default(),
             no_carry_proofs: Vec::new(),

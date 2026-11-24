@@ -89,6 +89,16 @@ impl Checker<'_> {
                             .filter(|_| !copied_borrow)
                             .map(|fact| fact.origin().clone())
                             .or_else(|| {
+                                self.inline_range
+                                    .as_ref()
+                                    .filter(|scope| {
+                                        scope.carrier == contract.call().expression()
+                                            && scope.producer == contract.argument().expression()
+                                    })
+                                    .and_then(|scope| scope.loan.as_ref())
+                                    .map(|loan| loan.target.clone())
+                            })
+                            .or_else(|| {
                                 crate::ownership_checking::borrow_result::borrow_result_call(
                                     self.parsed,
                                     contract.argument().expression(),

@@ -207,6 +207,7 @@ struct DropPlanner<'a, 'checker> {
     rc_projection_scope: Option<ExpressionId>,
     checker: &'a Checker<'checker>,
     range_use_index: borrow_result::RangeUseIndex<'a>,
+    range_upstream_index: borrow_result::RangeUseIndex<'a>,
     receiver_activation_index: BTreeMap<
         UnitExpressionId,
         Option<&'a crate::ownership_checking::UnitReceiverOwnershipFact>,
@@ -264,6 +265,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             rc_projection_scope: None,
             checker,
             range_use_index: borrow_result::index_range_uses(checker.borrow_results.range_uses()),
+            range_upstream_index: borrow_result::index_range_upstream(
+                checker.borrow_results.range_uses(),
+            ),
             receiver_activation_index: receiver_loan_end::activation_index(
                 &checker.receiver_activations,
             ),

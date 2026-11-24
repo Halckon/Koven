@@ -653,7 +653,13 @@ impl Checker<'_> {
                 .and_then(|contract| {
                     self.borrow_call_argument(id, argument.value, contract.parameter_type())
                 });
-            if let Some((expression, _)) = borrow_call {
+            let inline_source = self.inline_range_argument(id, argument.value);
+            let previous_inline = range
+                .and_then(|carrier| self.inline_range_scope(id, argument.value, carrier))
+                .map(|scope| self.inline_range.replace(scope));
+            if inline_source {
+                self.allowed_borrow_call = Some(argument.value);
+            } else if let Some((expression, _)) = borrow_call {
                 self.allowed_borrow_call = Some(expression);
             } else if let Some(actual) = range {
                 self.allowed_borrow_call = Some(actual);
@@ -692,6 +698,12 @@ impl Checker<'_> {
                     super::ActiveLoanOwner::Call(self.unit_expression(id)),
                     &mut flows,
                 );
+            }
+            if let Some(previous) = previous_inline {
+                self.inline_range = previous;
+            }
+            if inline_source && self.diagnostics.len() == diagnostic_count {
+                self.record_inline_range_source(id, argument.value, &mut flows)?;
             }
             if self.diagnostics.len() == diagnostic_count
                 && let Some((expression, copies)) = borrow_call
@@ -742,6 +754,7 @@ impl Checker<'_> {
                     .find(|fact| fact.call() == call && fact.argument() == argument)
                     .map(|fact| fact.begin_span())
             });
+        let inline_upstream = self.inline_range_loan(id).map(|loan| loan.begin);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let consumer_return = self.research_prepare_consumer(id, &flows);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
@@ -762,7 +775,9 @@ impl Checker<'_> {
                 );
                 state.loans.retain(|loan| {
                     loan.owner != super::ActiveLoanOwner::Call(call)
-                        || completes && source_origin == Some(loan.origin)
+                        || completes
+                            && (source_origin == Some(loan.origin)
+                                || inline_upstream == Some(loan.origin))
                 });
                 #[cfg(test)]
                 if completes {

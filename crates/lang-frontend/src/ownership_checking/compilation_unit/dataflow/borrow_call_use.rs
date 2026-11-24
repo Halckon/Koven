@@ -72,7 +72,11 @@ impl Checker<'_> {
             .then_some((expression, copies))
     }
 
-    fn borrow_call_shape_allows(&self, call: ExpressionId, argument: ExpressionId) -> bool {
+    pub(super) fn borrow_call_shape_allows(
+        &self,
+        call: ExpressionId,
+        argument: ExpressionId,
+    ) -> bool {
         self.borrow_call_admission
             .get_or_init(|| {
                 super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {

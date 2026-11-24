@@ -380,15 +380,20 @@ fn assert_early_handoff_ssa(
 
 #[test]
 fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
-    assert_named_borrow_source_survives_range(false);
+    assert_borrow_source_survives_range(false, false);
 }
 
 #[test]
 fn named_range_binding_keeps_the_producer_source_alive_until_after_its_own_end() {
-    assert_named_borrow_source_survives_range(true);
+    assert_borrow_source_survives_range(true, false);
 }
 
-fn assert_named_borrow_source_survives_range(named_range: bool) {
+#[test]
+fn inline_borrow_result_feeds_temporary_range_without_losing_custody() {
+    assert_borrow_source_survives_range(false, true);
+}
+
+fn assert_borrow_source_survives_range(named_range: bool, inline: bool) {
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -406,7 +411,18 @@ fn assert_named_borrow_source_survives_range(named_range: bool) {
         fun take(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
         fun entry(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); read(rangeView(backing, 0, 1)); take(xs) }";
     let immediate = "read(rangeView(backing, 0, 1))";
-    let (text, read) = if named_range {
+    let range = if inline {
+        "rangeView(id(xs), 0, 1)"
+    } else {
+        "rangeView(backing, 0, 1)"
+    };
+    let (text, read) = if inline {
+        (
+            text.replace("borrow val backing = id(xs); ", "")
+                .replace(immediate, "read(rangeView(id(xs), 0, 1))"),
+            "read(rangeView(id(xs), 0, 1))",
+        )
+    } else if named_range {
         (
             text.replace(
                 immediate,
@@ -430,6 +446,15 @@ fn assert_named_borrow_source_survives_range(named_range: bool) {
         complete_compilation_unit_types(&sources, &inputs, &names, &types, typed.types()).unwrap();
         let results = owned.ownership().borrow_results();
         assert!(results.call_uses().is_empty());
+        if inline {
+            let [usage] = results.range_uses() else {
+                panic!("one actual continuation");
+            };
+            assert_eq!(
+                usage.upstream_source_loan().unwrap().call(),
+                usage.source_loan().argument()
+            );
+        }
         if named_range {
             let [backing, part] = results.bindings() else {
                 panic!("one ordinary borrowed storage and one Range");
@@ -501,7 +526,7 @@ fn assert_named_borrow_source_survives_range(named_range: bool) {
         let [EntityId::Loan(producer_result)] = producer.results.as_slice() else {
             panic!("one returned loan");
         };
-        let range = original("rangeView(backing, 0, 1)");
+        let range = original(range);
         assert!(
             matches!(range.operation, Operation::RangeConstruct { source, .. } if source == *producer_result)
         );

@@ -608,9 +608,15 @@ impl Builder<'_, '_> {
                     lowered_slots[param_slot] = Some(view);
                     continue;
                 }
-                if let Some((loan, created)) =
-                    self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
+                let borrowed = if param_slot == source_index
+                    && descriptor.range_construction().is_some()
+                    && let Some(source) = self.inputs.inline_range_source(call, arg_id)
                 {
+                    self.lower_result_call(value_expr, source, call_arg_span, None, None, None)?
+                } else {
+                    self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
+                };
+                if let Some((loan, created)) = borrowed {
                     for &c in &created {
                         created_loans.push((c, call_arg_span));
                         self.pending_call_loans.push(c);

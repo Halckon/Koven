@@ -56,7 +56,7 @@ fn checked(
 fn carrier_source_does_not_inherit_ordinary_nested_borrow_call_authority() {
     let prefix = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\nfun observe(part: View<Int>): Unit {}\n";
     let (sources, memory, rooted) = checked(&format!(
-        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); observe(rangeView(id(xs), 0, 1)) }}"
+        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); borrow val part = rangeView(id(xs), 0, 1); observe(part) }}"
     ));
     for owned in [memory, rooted] {
         let diagnostic = owned
@@ -328,6 +328,80 @@ fn qualified_unit_forwarding_preserves_origin_across_sources_and_input_order() {
         assert_eq!(unit.borrow_results().ends()[0].binding(), binding.binding());
         for fact in unit.borrow_results().range_return_origins() {
             assert_eq!(sources.slice(fact.declaration_span()).unwrap(), "from");
+        }
+    }
+}
+
+#[test]
+fn inline_source_short_range_keeps_a_separate_custody_chain_until_the_consumer() {
+    use lang_frontend::ownership_checking::{
+        RangeUseSite, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+    };
+
+    for consume_after in [false, true] {
+        let suffix = if consume_after { "; consume(xs)" } else { "" };
+        let text = format!(
+            "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(part: View<Int>): Unit {{}}
+            fun consume(own source: List<Int>): Unit {{}}
+            fun run(): Unit {{ val xs = listOf(1, 2); observe(rangeView(id(xs), 0, 1)){suffix} }}"
+        );
+        let (sources, memory, rooted) = checked(&text);
+        for owned in [memory, rooted] {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(
+                owned.borrow_results().call_uses().is_empty(),
+                "not a synchronous producer-to-Carrier Borrow call"
+            );
+            let [usage] = owned.borrow_results().range_uses() else {
+                panic!("one completed short-lived Range result");
+            };
+            let RangeUseSite::Call(consumer) = usage.site() else {
+                panic!("the temporary Range belongs to a real synchronous consumer");
+            };
+            let UnitLoanTarget::Place(place) = usage.origin() else {
+                panic!("actual root place")
+            };
+            assert!(place.is_root());
+            assert_ne!(usage.expression(), consumer);
+            let source = usage.source_loan();
+            let upstream = usage
+                .upstream_source_loan()
+                .expect("separate inline source proof");
+            assert_eq!(source.call(), usage.expression());
+            assert_eq!(upstream.call(), source.argument());
+            assert_ne!(source, upstream);
+            for (identity, spelling) in [(upstream, "xs"), (source, "id(xs)")] {
+                let [loan] = owned
+                    .loans()
+                    .iter()
+                    .filter(|loan| {
+                        loan.call() == identity.call() && loan.argument() == identity.argument()
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual shared loan per link in the proof");
+                };
+                assert_eq!(loan.target(), usage.origin());
+                assert_eq!(sources.slice(loan.begin_span()), Ok(spelling));
+            }
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == UnitDropTarget::Named(place.root()))
+                .collect::<Vec<_>>();
+            if consume_after {
+                assert!(
+                    drops.is_empty(),
+                    "the original list is moved, not dropped by the caller"
+                );
+            } else {
+                let [drop] = drops.as_slice() else {
+                    panic!("one actual root drop")
+                };
+                assert_eq!(drop.point(), UnitDropPoint::CallReturn(consumer));
+            }
+            assert!(owned.validate().is_ok());
         }
     }
 }

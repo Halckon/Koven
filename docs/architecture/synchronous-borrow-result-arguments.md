@@ -144,3 +144,19 @@ scope 用线程局部RAII仅控制真实planner的loan观察，owner开关不变
 恢复与线程隔离有普通测试，panic恢复仅编译。默认CLI检查的frontend/codegen/CLI三个
 artifact均无features；这不是release运行证明。显式启用feature或all-features会编入该API，
 `doc(hidden)`不隔离库代码；未调用scope时仍默认观察on，不提供正常生产运行时开关。
+
+## 隔离候选：立即消费内联借用来源
+
+原始红测 `observe(rangeView(id(xs), 0, 1))` 在普通借用结果处报 L0164。
+隔离候选只处理已获授权的 Range 原语、整数字面量边界、具名普通借用结果来自已形成的
+具名 List owner，以及一个无线程转移的直接同步 Unit 消费者。不放开普通应用的原语权限、
+绑定或返回 Range、循环或任意退出边，也未支持标准库 `take(id(xs), 1)`。
+
+源限定 `RangeUseFact` 在正常结果到达实际消费者时发布两条不同的来源：普通 `id` 真实
+来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。既有 `BorrowCallUseFact` 不因此出现；
+范围之外或失败不发布链，默认同步 Owned-result 逻辑保持。Drop planner 搬运同一 backing
+owner 到消费者返回，即使调用后无再次使用。Refine 由同一证明发出实际返回 loan 和 Range
+操作，结束顺序为 metadata、Range、返回 loan、根 loan，再移交同一列表。未更改 ABI。
+
+Mac 两种 Unit 布局已按原式验证前端、SSA、LLVM 和 native，实际切片值正确、列表只释放
+一次。该证据仅属于隔离候选，不是整合分支或远端 CI 已验收。

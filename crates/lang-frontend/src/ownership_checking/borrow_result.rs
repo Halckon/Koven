@@ -102,6 +102,7 @@ pub enum RangeUseSite<E> {
 pub struct RangeUseFact<E, T> {
     pub(crate) expression: E,
     pub(crate) source_loan: BorrowSourceLoan<E>,
+    pub(crate) upstream_source: Option<BorrowSourceLoan<E>>,
     pub(crate) origin: T,
     pub(crate) site: RangeUseSite<E>,
 }
@@ -113,6 +114,10 @@ impl<E: Copy, T> RangeUseFact<E, T> {
     /// 构造调用实际建立并续接的来源 loan。
     pub const fn source_loan(&self) -> BorrowSourceLoan<E> {
         self.source_loan
+    }
+    /// 普通借用调用交给 Range 的真实上游 source loan；不在 Range 返回时结束。
+    pub const fn upstream_source_loan(&self) -> Option<BorrowSourceLoan<E>> {
+        self.upstream_source
     }
     /// 从实际来源操作数验证的根 owner/place。
     pub const fn origin(&self) -> &T {
