@@ -18,6 +18,15 @@ use lang_frontend::{
 
 impl Checker<'_, '_> {
     pub(super) fn bounded_named_call(&self) -> Option<UnitExpressionId> {
+        self.bounded_named_borrow_call(false)
+    }
+
+    /// Route an ordinary class argument without enrolling it in the String receipt.
+    pub(super) fn bounded_named_class_call(&self) -> Option<UnitExpressionId> {
+        self.bounded_named_borrow_call(true)
+    }
+
+    fn bounded_named_borrow_call(&self, class: bool) -> Option<UnitExpressionId> {
         let inputs = self.inputs;
         if inputs.receiver.is_some()
             || inputs.static_self.is_some()
@@ -96,7 +105,16 @@ impl Checker<'_, '_> {
             return None;
         }
         let ty = self.symbol_type(*symbol)?;
-        if !self.string(ty) {
+        let supported_type = if class {
+            self.class(ty)
+                && inputs.typed.is_resource_type(ty) == Some(false)
+                && matches!(inputs.typed.types().get(ty),
+                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+                )
+        } else {
+            self.string(ty)
+        };
+        if !supported_type {
             return None;
         }
         let binding = inputs
@@ -152,14 +170,13 @@ impl Checker<'_, '_> {
             return None;
         }
         let point = UnitDropPoint::CallReturn(id);
-        (inputs
-            .owned
-            .direct_call_loan_ends()
-            .iter()
-            .any(|end| end.loan() == fact && end.point() == point)
-            && inputs.owned.drops().iter().any(|drop| {
-                drop.point() == point && drop.target() == UnitDropTarget::Named(*symbol)
-            }))
+        let mut ends = inputs.owned.direct_call_loan_ends().iter()
+            .filter(|end| end.loan() == fact && end.point() == point);
+        let mut drops = inputs.owned.drops().iter()
+            .filter(|drop| drop.point() == point && drop.target() == UnitDropTarget::Named(*symbol));
+        (ends.next().is_some()
+            && drops.next().is_some()
+            && (!class || ends.next().is_none() && drops.next().is_none()))
         .then_some(id)
     }
 

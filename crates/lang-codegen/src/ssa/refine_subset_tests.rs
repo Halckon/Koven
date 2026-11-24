@@ -959,3 +959,6 @@ fn element_compound_assignment_reads_element_before_rhs_and_checks_bounds() {
         "side effect must not run when index is out of bounds; got stdout: {stdout}"
     );
 }
+
+#[path = "refine_subset_tests/named_class_borrow.rs"]
+mod named_class_borrow;
