@@ -6,7 +6,7 @@ pub(super) const SOURCE: &str =
 
 #[test]
 fn borrowed_receiver_refines_and_forwards_entry_loan_without_owning_release() {
-    verify_borrowed_receiver(SOURCE, &[""], true);
+    verify_borrowed_receiver(SOURCE, &[("touch", "")], true);
 }
 
 #[test]
@@ -16,11 +16,11 @@ fn borrowed_receiver_refine_anchor_forwards_entry_loan_without_owning_release() 
         "{ val anchor: Int? = null; node.touch() }",
     );
     assert_ne!(anchored, SOURCE);
-    verify_borrowed_receiver(&anchored, &[""], true);
+    verify_borrowed_receiver(&anchored, &[("touch", "")], true);
 }
 
 #[test]
-fn repeated_borrowed_receiver_preserves_the_same_imported_loan_on_both_routes() {
+fn repeated_borrowed_receiver_refines_without_reborrowing_the_imported_loan() {
     let original = SOURCE.replace("{ node.touch() }", "{ node.touch(); node.touch() }");
     let anchored = original.replace(
         "{ node.touch();",
@@ -28,17 +28,29 @@ fn repeated_borrowed_receiver_preserves_the_same_imported_loan_on_both_routes() 
     );
     assert_ne!(original, SOURCE);
     assert_ne!(anchored, original);
-    verify_borrowed_receiver(&original, &["", ""], false);
-    verify_borrowed_receiver(&anchored, &["", ""], true);
+    verify_borrowed_receiver(&original, &[("touch", ""), ("touch", "")], true);
+    verify_borrowed_receiver(&anchored, &[("touch", ""), ("touch", "")], true);
 }
 
 #[test]
 fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
     let text = "class Node { fun touch(own x: Int): Int = x }\nfun run(node: Node): Unit { node.touch(7); node.touch(9) }";
-    verify_borrowed_receiver(text, &["7", "9"], false);
+    verify_borrowed_receiver(text, &[("touch", "7"), ("touch", "9")], false);
 }
 
-fn verify_borrowed_receiver(source_text: &str, expected_arguments: &[&str], refine: bool) {
+#[test]
+fn other_borrowed_receiver_sequences_keep_compatibility() {
+    let triple = SOURCE.replace(
+        "{ node.touch() }",
+        "{ node.touch(); node.touch(); node.touch() }",
+    );
+    verify_borrowed_receiver(&triple, &[("touch", ""); 3], false);
+    let distinct = "class Node { fun touch(): Int = 1; fun other(): Int = 2 }
+fun run(node: Node): Unit { node.touch(); node.other() }";
+    verify_borrowed_receiver(distinct, &[("touch", ""), ("other", "")], false);
+}
+
+fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], refine: bool) {
     let text = format!("{source_text}\nfun entry(): Unit {{ val node = Node(); run(node) }}");
     let mut sources = SourceMap::new();
     let (source, parsed) =
@@ -150,7 +162,10 @@ fn verify_borrowed_receiver(source_text: &str, expected_arguments: &[&str], refi
         }
         assert!(run.instructions.iter().all(|instruction| !matches!(
             instruction.operation,
-            Operation::BorrowBegin { .. } | Operation::BorrowEnd { .. } | Operation::Drop { .. }
+            Operation::BorrowBegin { .. }
+                | Operation::SharedReborrow { .. }
+                | Operation::BorrowEnd { .. }
+                | Operation::Drop { .. }
         )));
         let forwards = run_block
             .instructions
@@ -160,11 +175,12 @@ fn verify_borrowed_receiver(source_text: &str, expected_arguments: &[&str], refi
             .collect::<Vec<_>>();
         assert_eq!(
             forwards.len(),
-            expected_arguments.len(),
+            expected_calls.len(),
             "exact forwarding call count"
         );
         let mut previous = None;
-        for (forward, expected) in forwards.into_iter().zip(expected_arguments.iter().copied()) {
+        for (forward, (name, expected)) in forwards.into_iter().zip(expected_calls.iter().copied())
+        {
             let Operation::DirectCall {
                 callee: method,
                 receiver,
@@ -193,13 +209,13 @@ fn verify_borrowed_receiver(source_text: &str, expected_arguments: &[&str], refi
             let span = forward.origin.span();
             assert_eq!(
                 sources.slice(span).unwrap(),
-                format!("node.touch({expected})")
+                format!("node.{name}({expected})")
             );
-            if let Some((prior_method, prior_end)) = previous {
-                assert_eq!(*method, prior_method);
+            if let Some((prior_method, prior_name, prior_end)) = previous {
+                assert_eq!(*method == prior_method, name == prior_name);
                 assert!(prior_end <= span.start(), "successive real call sites");
             }
-            previous = Some((*method, span.end()));
+            previous = Some((*method, name, span.end()));
             let method = module.function(*method).unwrap();
             assert!(
                 method

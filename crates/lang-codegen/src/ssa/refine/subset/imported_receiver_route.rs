@@ -7,7 +7,7 @@ use lang_frontend::{
     parser::{Expression, Item, Statement},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitTypeKind,
+        UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget, UnitTypeKind,
     },
 };
 
@@ -50,34 +50,11 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [statement] = elements.as_slice() else {
+        if !(1..=2).contains(&elements.len()) {
             return None;
-        };
-        let Statement::Expression { expression } = ast.statements().get(*statement).ok()?.payload()
-        else {
-            return None;
-        };
-        let call_node = ast.expressions().get(*expression).ok()?;
-        let Expression::Call {
-            callee, arguments, ..
-        } = call_node.payload()
-        else {
-            return None;
-        };
-        let Expression::Member {
-            receiver: root,
-            safe: false,
-            ..
-        } = ast.expressions().get(*callee).ok()?.payload()
-        else {
-            return None;
-        };
-        let root_node = ast.expressions().get(*root).ok()?;
+        }
         let ty = self.symbol_type(*symbol)?;
-        if !arguments.is_empty()
-            || !matches!(root_node.payload(), Expression::Name)
-            || self.reference(*root) != Some(*symbol)
-            || !self.class(ty)
+        if !self.class(ty)
             || !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
             || self.copyability_of(ty) != Copyability::MoveOnly
             || inputs.typed.is_resource_type(ty) != Some(false)
@@ -97,46 +74,91 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let id = self.id(*expression);
-        let root_id = self.id(*root);
-        let call = inputs.typed.call(id)?;
-        let receiver = call.receiver()?;
-        if !matches!(call.target(), UnitCallTarget::Symbol(_))
-            || call.aborts()
-            || !call.arguments().is_empty()
-            || !call.instance().type_arguments().is_empty()
-            || call.result_source() != CallableResultSource::Owned
-            || self.kind(self.c(call.return_type()))
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            || receiver.mode() != ParameterMode::Borrow
-            || receiver.category() != ExpressionCategory::Place
-            || receiver.origin() != UnitCallReceiverOrigin::Expression(root_id)
-            || self.c(receiver.ty()) != ty
-            || inputs.typed.expression_type(root_id) != Some(receiver.ty())
-        {
-            return None;
+        // Each call must independently prove the same direct dispatch and borrowed root.
+        // The imported entry loan, not a fresh locally owned loan, serves both calls.
+        let mut previous = None;
+        for statement in elements {
+            let Statement::Expression { expression } =
+                ast.statements().get(*statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let call_node = ast.expressions().get(*expression).ok()?;
+            let Expression::Call {
+                callee, arguments, ..
+            } = call_node.payload()
+            else {
+                return None;
+            };
+            let Expression::Member {
+                receiver: root,
+                safe: false,
+                ..
+            } = ast.expressions().get(*callee).ok()?.payload()
+            else {
+                return None;
+            };
+            let root_node = ast.expressions().get(*root).ok()?;
+            if !arguments.is_empty()
+                || !matches!(root_node.payload(), Expression::Name)
+                || self.reference(*root) != Some(*symbol)
+            {
+                return None;
+            }
+            let id = self.id(*expression);
+            let root_id = self.id(*root);
+            let call = inputs.typed.call(id)?;
+            let receiver = call.receiver()?;
+            let UnitCallTarget::Symbol(member) = call.target() else {
+                return None;
+            };
+            if call.aborts()
+                || !call.arguments().is_empty()
+                || !call.instance().type_arguments().is_empty()
+                || call.result_source() != CallableResultSource::Owned
+                || self.kind(self.c(call.return_type()))
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                || receiver.mode() != ParameterMode::Borrow
+                || receiver.category() != ExpressionCategory::Place
+                || receiver.origin() != UnitCallReceiverOrigin::Expression(root_id)
+                || self.c(receiver.ty()) != ty
+                || inputs.typed.expression_type(root_id) != Some(receiver.ty())
+            {
+                return None;
+            }
+            let site = inputs.source_plan.call_site(inputs.source_token, id)?;
+            let dispatch = site.dispatch_key()?;
+            if dispatch.target() != UnitCallableTarget::Symbol(member)
+                || !inputs.function_ids.contains_key(dispatch)
+                || !site.delegation().is_empty()
+                || previous.is_some_and(|(earlier, end, target)| {
+                    earlier == id || end > call_node.span().start() || target != dispatch
+                })
+            {
+                return None;
+            }
+            let fact = inputs.single_receiver_facts.map_or_else(
+                || inputs.owned.receiver_fact(id),
+                |index| index.receiver(inputs.owned, id),
+            )?;
+            let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+                return None;
+            };
+            if !(fact.call() == id
+                && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+                && fact.source() == receiver.origin()
+                && fact.receiver_type() == receiver.ty()
+                && !fact.is_receiver_reservation()
+                && fact.activation_point().is_none()
+                && place.is_root()
+                && place.root() == *symbol
+                && fact.begin_span() == root_node.span()
+                && fact.end_span() == call_node.span())
+            {
+                return None;
+            }
+            previous = Some((id, call_node.span().end(), dispatch));
         }
-        let site = inputs.source_plan.call_site(inputs.source_token, id)?;
-        if site.dispatch_key().is_none() || !site.delegation().is_empty() {
-            return None;
-        }
-        let fact = inputs.single_receiver_facts.map_or_else(
-            || inputs.owned.receiver_fact(id),
-            |index| index.receiver(inputs.owned, id),
-        )?;
-        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
-            return None;
-        };
-        (fact.call() == id
-            && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
-            && fact.source() == receiver.origin()
-            && fact.receiver_type() == receiver.ty()
-            && !fact.is_receiver_reservation()
-            && fact.activation_point().is_none()
-            && place.is_root()
-            && place.root() == *symbol
-            && fact.begin_span() == root_node.span()
-            && fact.end_span() == call_node.span())
-        .then_some(())
+        Some(())
     }
 }

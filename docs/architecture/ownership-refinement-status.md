@@ -150,12 +150,10 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 
 ### 本地 Borrow 接收者两次调用对照（2026-11-23）
 
-同一借用参数连续两次调用同一个无实参、返回 Int 的 Shared 方法。
-原源码仍走 Compatibility；仅加入已有 Refine 触发条件的空可空绑定后，走通用 Refine。
-两条路径都在实际调用点转发同一条入口 loan，内层不重新借用或释放；
-外层在调用返回后结束借用，再唯一释放原 owner。
-两种 Unit 布局均通过 SSA、LLVM 与 native 验证，关闭观察后的路由和产物一致。
-本回归只证明该固定形态的实现能力，不改变默认准入，不授予后端 Protocol 2 收据。
+迁移前，同一普通 class 借用形参连续两次调用同一个无实参、返回 Int 的 Shared 方法时，原样源码走 Compatibility，加空可空绑定才走 Refine。
+2026-11-24 本地候选：非泛型、非 Resource class 的该原样源码现在默认走 Refine。逐调用核对 source-qualified 共享 receiver 事实、实际直达方法实例与借用根。
+两次实际调用转发同一入口 loan，内层不重借、不结束 loan、不释放 owner；外层在 `run` 返回后结束真实借用，再唯一释放原 owner。无新 ABI、无后端 Protocol 2 收据。
+三次、不同方法或带标量实参的相邻源码仍走 Compatibility。Mac 两种 Unit 布局的 SSA、LLVM、native 及观察开启／关闭等价已验证；未运行 Linux 或远端 CI。
 
 ### #449：默认路由迁移不等于兼容实现退役
 
