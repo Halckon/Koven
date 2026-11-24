@@ -578,7 +578,7 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
 "#;
 
 #[test]
-fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
+fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
     use crate::ssa::model::Operation;
     let source = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let (result, routed) = super::routing::routes_from_entry(source, "main");
@@ -588,7 +588,7 @@ fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
         .iter()
         .find(|f| f.name.starts_with("koven.p.f.d"))
         .expect("the mixed caller is really emitted");
-    assert!(!routed.contains(&function.name), "{routed:?}");
+    assert!(routed.contains(&function.name), "{routed:?}");
     let ops = &function.instructions;
     for (operation, matches) in [
         (
@@ -606,7 +606,7 @@ fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
         assert_eq!(
             ops.iter().filter(|i| matches(&i.operation)).count(),
             1,
-            "the compatible function still emits exactly one {operation}"
+            "the refined function emits exactly one {operation}"
         );
     }
     crate::ssa::verify::verify_program(&program).unwrap();
@@ -619,7 +619,7 @@ fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
 }
 
 #[test]
-fn nullable_rebinding_not_container_families_requires_compatibility_in_this_body() {
+fn nullable_rebinding_refines_with_or_without_container_families() {
     let input = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let start = input.find("    val map = ").unwrap();
     let replacement = input.find("    var x = input").unwrap();
@@ -632,7 +632,7 @@ fn nullable_rebinding_not_container_families_requires_compatibility_in_this_body
         (
             "replacement without families",
             variant("", branches),
-            false,
+            true,
             b"node\n".as_slice(),
         ),
         (
@@ -658,7 +658,7 @@ fn nullable_rebinding_not_container_families_requires_compatibility_in_this_body
 }
 
 #[test]
-fn nullable_subject_scope_not_the_fresh_guard_controls_rebinding_route() {
+fn nullable_subject_rebinding_keeps_replacement_and_fresh_guard_separate() {
     let source = r#"
 class Node {}
 fun observe(value: Node): Unit { println("node") }
@@ -680,8 +680,8 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
     let outside_write =
         "    x = replacement\n    when (x) {\n        null -> {}\n        else -> {";
     for (candidate, expected_refine) in [
-        (source.replace(guard, ""), false),
-        (source.to_owned(), false),
+        (source.replace(guard, ""), true),
+        (source.to_owned(), true),
         (
             source
                 .replace(inside_write, outside_write)
@@ -699,4 +699,67 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
         assert_eq!(routes.contains(&function.name), expected_refine);
         crate::ssa::verify::verify_program(&program).unwrap();
     }
+}
+
+#[test]
+fn nullable_subject_replacement_drops_old_and_new_owners_once_on_real_edges() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::Operation,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = r#"
+class Node(val label: String) {}
+fun observe(value: Node): Unit { println(value.label) }
+fun f(own input: Node?, own replacement: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> {}
+        else -> {
+            x = replacement
+            if (x != null) { observe(x) }
+        }
+    }
+}
+fun main(): Unit {
+    f(Node("old-present"), Node("new-present"))
+    f(Node("old-null-rhs"), null)
+    f(null, Node("unused-rhs"))
+}
+"#;
+    let (rooted, routes) = super::routing::routes_from_entry(source, "main");
+    let unit = UnitSource::analyze("nullable-replace-owners.ko", source).unwrap();
+    let (memory, memory_routes) =
+        observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+    for (program, routes) in [
+        (rooted.unwrap(), routes),
+        (memory.unwrap().0, memory_routes),
+    ] {
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
+                .count(),
+            1,
+            "only the original subject uses a pure presence test; the new payload needs its own proof"
+        );
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("main", SymbolKind::Function))
+        .unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3]);
+    assert_success(&output, b"new-present\n");
 }

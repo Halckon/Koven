@@ -258,8 +258,10 @@ impl Checker<'_, '_> {
         };
         let nullable = self.c(descriptor.nullable_type());
         let inner = self.c(descriptor.inner_type());
-        let presence_only =
-            super::super::owned_string_presence_only(self.inputs.typed, source.plan);
+        let write_only =
+            super::super::nullable_when::owned_class_replacement_target(self.inputs, source.plan);
+        let presence_only = write_only.is_some()
+            || super::super::owned_string_presence_only(self.inputs.typed, source.plan);
         let supported = if source.copyable_scalar {
             self.copyability_of(nullable) == Copyability::Copyable
                 && self.copyability_of(inner) == Copyability::Copyable
@@ -361,7 +363,8 @@ impl Checker<'_, '_> {
                                     && self.id(self.ungrouped(operation.receiver().expression()))
                                         == reference
                             }));
-                    !self.string_when_reads.contains(&reference)
+                    write_only != Some(reference)
+                        && !self.string_when_reads.contains(&reference)
                         && !direct_call
                         && !exclusive_operation
                         && !self.inputs.owned.borrow_results().bindings().iter().any(|binding| {
