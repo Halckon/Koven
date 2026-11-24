@@ -550,6 +550,15 @@ fn assert_named_borrow_source_survives_range(named_range: bool) {
 
 #[test]
 fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
+    assert_standard_take_from_named_borrow(true);
+}
+
+#[test]
+fn immediate_standard_take_ends_source_only_after_the_view_consumer_returns() {
+    assert_standard_take_from_named_borrow(false);
+}
+
+fn assert_standard_take_from_named_borrow(bind_part: bool) {
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -563,8 +572,16 @@ fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
         fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"range\") } else { println(\"wrong item\") } } }
         fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
         fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part); consume(xs) }";
+    let source = if bind_part {
+        source.to_owned()
+    } else {
+        source.replace(
+            "borrow val part = take(backing, 1); observe(part)",
+            "observe(take(backing, 1))",
+        )
+    };
     for reverse in [false, true] {
-        let (program, entry) = unit_with_provider_order(source, "", reverse);
+        let (program, entry) = unit_with_provider_order(&source, "", reverse);
         let module = program.module(entry.module()).unwrap();
         let body = module.function(entry).unwrap();
         let [block] = body.blocks.as_slice() else {
@@ -591,12 +608,16 @@ fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
                 _ => None,
             })
             .unwrap();
-        let (range, view, protection) = body
+        let (range, view, protection, count_loan) = body
             .instructions
             .iter()
             .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
                 (
-                    Operation::RangeCall { callee, source, .. },
+                    Operation::RangeCall {
+                        callee,
+                        source,
+                        arguments,
+                    },
                     [EntityId::Value(view), EntityId::Loan(protection)],
                 ) => {
                     assert_eq!(*source, returned);
@@ -606,26 +627,61 @@ fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
                         producer.origin.span().source_id(),
                         body.origin.span().source_id()
                     );
-                    Some((inst.id, *view, *protection))
+                    let [EntityId::Loan(src), EntityId::Loan(count)] = arguments.as_slice() else {
+                        panic!("take receives backing and count by borrow")
+                    };
+                    assert_eq!(src, source);
+                    Some((inst.id, *view, *protection, *count))
                 }
                 _ => None,
             })
             .unwrap();
-        let retired = block
+        let after_range = block
             .instructions
             .iter()
             .skip_while(|id| **id != range)
             .skip(1)
-            .filter_map(|id| {
-                let op = &body.instruction(*id).unwrap().operation;
-                match op {
-                    Operation::BorrowEnd { loan } if *loan == returned || *loan == root => Some(op),
-                    Operation::RangeEnd { .. } => Some(op),
-                    Operation::DirectCall { arguments, .. } if arguments.as_slice() == [*owner] => {
-                        Some(op)
-                    }
-                    _ => None,
+            .map(|id| &body.instruction(*id).unwrap().operation)
+            .collect::<Vec<_>>();
+        if !bind_part {
+            let [
+                Operation::BorrowEnd {
+                    loan: retired_count,
+                },
+                Operation::RootPlace {
+                    owner: metadata_owner,
+                },
+                Operation::BorrowBegin { .. },
+                Operation::DirectCall {
+                    arguments, callee, ..
+                },
+                Operation::BorrowEnd { loan: view_loan },
+                Operation::RangeEnd {
+                    view: actual_view,
+                    source: actual_protection,
+                },
+                ..,
+            ] = after_range.as_slice()
+            else {
+                panic!(
+                    "the real synchronous View consumer precedes metadata and Range retirement: {after_range:?}"
+                );
+            };
+            assert_eq!(*retired_count, count_loan);
+            assert_eq!(*metadata_owner, view);
+            assert!(module.function(*callee).unwrap().name.contains("observe"));
+            assert_eq!(arguments.as_slice(), &[EntityId::Loan(*view_loan)]);
+            assert_eq!((*actual_view, *actual_protection), (view, protection));
+        }
+        let retired = after_range
+            .into_iter()
+            .filter_map(|op| match op {
+                Operation::BorrowEnd { loan } if *loan == returned || *loan == root => Some(op),
+                Operation::RangeEnd { .. } => Some(op),
+                Operation::DirectCall { arguments, .. } if arguments.as_slice() == [*owner] => {
+                    Some(op)
                 }
+                _ => None,
             })
             .collect::<Vec<_>>();
         let [end_view, end_returned, end_root, move_owner] = retired.as_slice() else {

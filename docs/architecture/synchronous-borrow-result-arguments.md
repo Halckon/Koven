@@ -98,6 +98,12 @@ Rooted Unit 所有权在 `id(xs)` 报 L0164，未产生可供 SSA 使用的借�
 寿命等同于底层来源 loan。双布局保留真实 SSA、LLVM、原生切片值和唯一释放验证；
 如果尝试在 `part` 的最后使用前移交列表，仍报 L0135。
 
+普通应用的同步用法 `observe(take(backing, 1))`（先以 `borrow val backing = id(xs)` 绑定）
+也经真实标准库验证。`take` 返回即结束仅用于 count 的借用；随后 `observe` 使用实际
+View metadata 的借用，返回后按 metadata → Range protection → `id` 返回借用 → 原列表
+来源借用顺序结束，才把同一列表交付给拥有参数。两个 Rooted 输入顺序均通过 SSA、LLVM
+和 native；命名 `backing` 仍不可省略。
+
 普通应用可用已公开的标准库接口而无需 Range 原语权限：先绑定
 `borrow val backing = id(xs)`，再 `borrow val part = take(backing, 1)`。
 分离的 app/stdlib Rooted 源只授权实际标准库；两种输入顺序核对真实跨源 `RangeCall`
