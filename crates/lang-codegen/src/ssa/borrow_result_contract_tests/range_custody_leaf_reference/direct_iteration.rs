@@ -338,7 +338,7 @@ fn ops<'a>(
 // Loop parameters are fresh SSA entities, including on the false edge.
 // Every incoming path must trace to the same acquired provider/root, not just
 // the first predecessor; a pure cycle without the acquisition does not prove it.
-fn transported_from(
+pub(super) fn transported_from(
     body: &crate::ssa::model::Function,
     active: EntityId,
     initial: EntityId,

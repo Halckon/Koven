@@ -359,3 +359,129 @@ fn assert_handoff(
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn early_handoff_normal_operand_reads_its_actual_integer_parameter() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::{EntityId, Operation, PlaceAccess},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = EARLY_LIST_HANDOFF
+        .replace("run(stop: Boolean): Unit", "run(stop: Boolean, count: Int): Unit")
+        .replace("if (stop) { return } else 1", "if (stop) { return } else count")
+        .replace("if (xs.size == 2 && n == 1) { println(\"borrowed\") }",
+            "if (xs.size == 2 && n == 11) { println(\"n11\") }; if (xs.size == 2 && n == 22) { println(\"n22\") }; if (n == 88) { println(\"wrong\") }")
+        .replace("run(true); run(false)", "run(true, 88); println(\"early\"); run(false, 11); run(false, 22)");
+    let unit = UnitSource::analyze("list-borrow-dynamic-normal-argument.ko", &source).unwrap();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .unwrap();
+    assert_early_handoff_ssa(&program, entry, true, OwnerInit::Construction);
+    let module = program.module(entry.module()).unwrap();
+    let actual_callee = module
+        .function(entry)
+        .unwrap()
+        .instructions
+        .iter()
+        .find_map(|inst| match inst.operation {
+            Operation::DirectCall { callee, .. } => Some(callee),
+            _ => None,
+        })
+        .unwrap();
+    let run = module.function(actual_callee).unwrap();
+    let [_, count @ EntityId::Loan(_)] = run.blocks[0].parameters.as_slice() else {
+        panic!("two source arguments including a genuine shared count entry");
+    };
+    let actual = run
+        .instructions
+        .iter()
+        .find_map(|inst| match &inst.operation {
+            Operation::DirectCall {
+                callee, arguments, ..
+            } if module.function(*callee).unwrap().name.contains("observe") => {
+                let [_, EntityId::Loan(scalar)] = arguments.as_slice() else {
+                    panic!("actual scalar loan");
+                };
+                Some(*scalar)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let place = run
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)]) if *loan == actual => {
+                Some(*place)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let owner = run
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::RootPlace { owner }, [EntityId::Place(p)]) if *p == place => Some(*owner),
+            _ => None,
+        })
+        .unwrap();
+    let transmitted = super::direct_iteration::transported_from;
+    assert!(
+        run.instructions.iter().any(|inst| {
+            match (&inst.operation, inst.results.as_slice()) {
+                (
+                    Operation::Read {
+                        source: PlaceAccess::Loan(source),
+                    },
+                    [read],
+                ) => {
+                    transmitted(run, EntityId::Loan(*source), *count)
+                        && transmitted(run, EntityId::Value(owner), *read)
+                }
+                _ => false,
+            }
+        }),
+        "real scalar comes from the entry count, not a guessed literal or other loan"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    assert_success(&output, b"early\nn11\nmoved\nn22\nmoved\n");
+}
+
+#[test]
+fn early_handoff_normal_operand_leaves_unproved_integer_reads_closed() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    for (mode, operand) in [("", "(count)"), ("", "count + 1"), ("own ", "count")] {
+        let source = EARLY_LIST_HANDOFF
+            .replace(
+                "run(stop: Boolean): Unit",
+                &format!("run(stop: Boolean, {mode}count: Int): Unit"),
+            )
+            .replace(
+                "if (stop) { return } else 1",
+                &format!("if (stop) {{ return }} else {operand}"),
+            )
+            .replace("run(true); run(false)", "run(true, 88); run(false, 11)");
+        let rejected = UnitSource::analyze("list-borrow-dynamic-normal-negative.ko", &source)
+            .err()
+            .expect("a neighboring unproved route must remain closed");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        assert!(
+            rejected
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    let span = diagnostic.primary_span();
+                    *stage == "ownership"
+                        && diagnostic.code().to_string() == "L0164"
+                        && &source[span.start()..span.end()] == "id(xs)"
+                }),
+            "{mode}{operand}: {rejected:?}"
+        );
+    }
+}

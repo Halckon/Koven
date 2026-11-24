@@ -106,11 +106,16 @@ impl Checker<'_> {
         {
             return None;
         }
-        let (returned, returns_int) = self
+        let (returned, returns_int, normal_parameter) = self
             .return_and_integer(*then_branch, *otherwise)
             .or_else(|| self.return_and_integer(*otherwise, *then_branch))?;
-        let normal_tail =
-            self.direct_return_borrow_caller(outer, *condition, place.root(), returns_int)?;
+        let normal_tail = self.direct_return_borrow_caller(
+            outer,
+            *condition,
+            place.root(),
+            returns_int,
+            normal_parameter,
+        )?;
         Some((second.value, returned, normal_tail))
     }
 
@@ -120,14 +125,33 @@ impl Checker<'_> {
         &self,
         returning: StatementId,
         continuing: StatementId,
-    ) -> Option<(ExpressionId, bool)> {
+    ) -> Option<(ExpressionId, bool, Option<UnitSymbolId>)> {
         let returned = self.single_control_expression(returning)?;
         let continued = self.probe_expression_statement(continuing)?;
         let Expression::Return { value, .. } = self.probe_expression(returned)? else {
             return None;
         };
-        (self.bare_int(continued) && value.is_none_or(|value| self.bare_int(value)))
-            .then_some((returned, value.is_some()))
+        if value.is_some_and(|result| !self.bare_int(result)) {
+            return None;
+        }
+        if self.bare_int(continued) {
+            return Some((returned, value.is_some(), None));
+        }
+        // A dynamic normal operand may read only the caller's own Int
+        // parameter. It cannot compute/call, or change the early return value.
+        let node = self.parsed.ast().expressions().get(continued).ok()?;
+        if value.is_some()
+            || !matches!(node.payload(), Expression::Name)
+            || !self.builtin_expression(continued, BuiltinType::Int)
+        {
+            return None;
+        }
+        let parameter = self.reference_symbol(node.span())?;
+        (self.symbol_kind(parameter) == Some(SymbolKind::ValueParameter)).then_some((
+            returned,
+            false,
+            Some(parameter),
+        ))
     }
 
     fn bare_int(&self, expression: ExpressionId) -> bool {
@@ -152,6 +176,7 @@ impl Checker<'_> {
         condition: ExpressionId,
         root: UnitSymbolId,
         returns_int: bool,
+        normal_parameter: Option<UnitSymbolId>,
     ) -> Option<Option<ExpressionId>> {
         let ast = self.parsed.ast();
         let Some(condition) = ast
@@ -205,42 +230,64 @@ impl Checker<'_> {
         let Statement::Block { elements } = body.payload() else {
             return None;
         };
-        let (parameter, tail, normal_tail) =
-            match (returns_int, parameters.as_slice(), elements.as_slice()) {
-                (true, [parameter], [local, _, tail, returned])
-                    if self.local_return_borrow_owner(*local, root, false) =>
-                {
-                    (
-                        parameter,
-                        tail,
-                        Some(self.statement_bare_int_return(*returned)?),
-                    )
+        let (parameter, tail, normal_tail) = match (
+            returns_int,
+            normal_parameter,
+            parameters.as_slice(),
+            elements.as_slice(),
+        ) {
+            (true, None, [parameter], [local, _, tail, returned])
+                if self.local_return_borrow_owner(*local, root, false) =>
+            {
+                (
+                    parameter,
+                    tail,
+                    Some(self.statement_bare_int_return(*returned)?),
+                )
+            }
+            (false, None, [parameter], [local, _, tail])
+                if self.local_return_borrow_owner(*local, root, true) =>
+            {
+                (parameter, tail, None)
+            }
+            (false, None, [first, second], [_, tail])
+                if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
+            {
+                // Find the exact owned entry binding, independent of declaration
+                // order; the remaining parameter must still be the condition.
+                let owns_root = |mode, name| {
+                    matches!(mode, Some(ParameterModeMarker::Own(_)))
+                        && self.marker_symbol(name).copied() == Some(root)
+                };
+                match (
+                    owns_root(first.mode_marker, first.name),
+                    owns_root(second.mode_marker, second.name),
+                ) {
+                    (true, false) => (second, tail, None),
+                    (false, true) => (first, tail, None),
+                    _ => return None,
                 }
-                (false, [parameter], [local, _, tail])
-                    if self.local_return_borrow_owner(*local, root, true) =>
-                {
-                    (parameter, tail, None)
-                }
-                (false, [first, second], [_, tail])
-                    if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
-                {
-                    // Find the exact owned entry binding, independent of declaration
-                    // order; the remaining parameter must still be the condition.
-                    let owns_root = |mode, name| {
-                        matches!(mode, Some(ParameterModeMarker::Own(_)))
-                            && self.marker_symbol(name).copied() == Some(root)
-                    };
-                    match (
-                        owns_root(first.mode_marker, first.name),
-                        owns_root(second.mode_marker, second.name),
-                    ) {
-                        (true, false) => (second, tail, None),
-                        (false, true) => (first, tail, None),
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            };
+            }
+            (false, Some(normal), [parameter, count], [local, _, tail])
+                if count.mode_marker.is_none()
+                    && result_source.is_none()
+                    && self
+                        .typed
+                        .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))
+                        .and_then(|id| self.typed.types().get(id))
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                    && self.marker_symbol(count.name).copied() == Some(normal)
+                    && self
+                        .typed
+                        .symbol_type(normal)
+                        .and_then(|ty| self.typed.types().get(ty))
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    && self.local_return_borrow_owner(*local, root, false) =>
+            {
+                (parameter, tail, None)
+            }
+            _ => return None,
+        };
         if parameter.mode_marker.is_some()
             || self.marker_symbol(parameter.name).copied() != Some(condition)
         {
