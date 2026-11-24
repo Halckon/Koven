@@ -680,3 +680,92 @@ fun run(own xs: List<Int>, flags: List<Boolean>) {
         b"borrowed-owner\nborrowed-owner\n",
     );
 }
+
+#[test]
+fn moved_list_stays_in_its_callables_loop_carried_environment() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, flags: List<Boolean>) {
+            var f: move () -> Unit = move { read(xs) }
+            for (_ in flags) { val invoked = f() }
+            val after = f()
+        }";
+    let unit = UnitSource::analyze("owned-capture-loop.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("run", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let run = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let preheader = &run.blocks[0];
+    let [EntityId::Value(xs), EntityId::Loan(_)] = preheader.parameters.as_slice() else {
+        panic!("the owned List and shared flags");
+    };
+    let formation = run
+        .instructions
+        .iter()
+        .find(|inst| {
+            matches!(&inst.operation, Operation::ClosureConstruct { captures, .. }
+            if captures.as_slice() == [ClosureCaptureOperand::Owned(*xs)])
+        })
+        .expect("the actual xs enters the environment by move");
+    let [action @ EntityId::Value(_)] = formation.results.as_slice() else {
+        panic!("one concrete environment");
+    };
+    let enters = branch_from(run, preheader.id);
+    assert!(!enters.arguments.contains(&EntityId::Value(*xs)));
+    let carried = delivered(run, enters, *action);
+    let header = run.block(enters.target).unwrap();
+    let TerminatorKind::Conditional {
+        when_true: body,
+        when_false: exhausted,
+        ..
+    } = &header.terminator.as_ref().unwrap().kind
+    else {
+        panic!("loop header");
+    };
+    let in_body = delivered(run, body, carried);
+    let at_exit = delivered(run, exhausted, carried);
+    let back = branch_from(run, body.target);
+    assert_eq!(back.target, header.id);
+    assert_eq!(delivered(run, back, in_body), carried);
+    let calls = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::CallableInvoke { callable, .. } => {
+                Some((inst.block, EntityId::Value(callable)))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls, [(body.target, in_body), (exhausted.target, at_exit)]);
+    let drops = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::Drop { owner } => Some((inst.block, EntityId::Value(owner))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(drops, [(exhausted.target, at_exit)]);
+
+    let visible = SOURCE.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"moved-owner\") } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7), listOf<Boolean>()); run(listOf(7, 9), listOf(true, false)) }}"
+    );
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("owned-capture-loop.ko", &executable);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"moved-owner\nmoved-owner\nmoved-owner\nmoved-owner\n",
+    );
+}

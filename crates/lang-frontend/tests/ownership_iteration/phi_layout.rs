@@ -312,41 +312,6 @@ fn loop_phi_layout_does_not_own_a_borrowed_outer_element_capture() {
 }
 
 #[test]
-fn loop_phi_layout_distinguishes_owned_move_capture_source() {
-    use lang_frontend::ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode};
-    let (sources, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, flags: List<Boolean>) {
-            var f: move () -> Unit = move { read(xs) }
-            for (_ in flags) { val invoked = f() }
-            val after = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let capture = owned
-        .captures()
-        .iter()
-        .find(|capture| sources.slice(capture.reference_span()).unwrap() == "xs")
-        .unwrap();
-    let plan = &owned.iterations()[0];
-    let origins = plan
-        .closure_phis()
-        .iter()
-        .flat_map(|phi| phi.origins())
-        .filter(|origin| origin.closure() == capture.lambda())
-        .collect::<Vec<_>>();
-    assert_eq!(origins.len(), 2, "header and exit keep separate sources");
-    for origin in origins {
-        let slot = origin
-            .sources()
-            .iter()
-            .find(|slot| slot.source() == capture.source())
-            .unwrap();
-        assert_eq!(slot.mode(), ClosureCaptureMode::Owned);
-        assert_eq!(slot.effect(), ClosureCaptureEffect::Move);
-    }
-}
-
-#[test]
 fn loop_phi_source_slots_keep_checked_capture_order() {
     use lang_frontend::ownership_checking::ClosureCaptureSource;
     let (sources, parsed, owned) = checked(
