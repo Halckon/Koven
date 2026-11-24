@@ -1,7 +1,9 @@
-//! Shared Refine drop indices: subset scope and exact emission point.
+//! Shared Refine cleanup indices: subset scope and exact emission point.
 use lang_frontend::{
-    name_resolution::{SourceUnitId, ValidatedCompilationUnitNames},
-    ownership_checking::{UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint},
+    name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
+    ownership_checking::{
+        BorrowBindingEndFact, UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint,
+    },
     source::{SourceId, Span},
 };
 use std::{cell::OnceCell, collections::HashMap};
@@ -13,6 +15,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
@@ -24,6 +27,28 @@ impl RefineDropIndex {
             for (ordinal, fact) in facts.iter().enumerate() {
                 #[cfg(test)]
                 super::receiver_receipt::work_count::visit(|c| c.emission_drop_index_rows += 1);
+                index.entry(fact.point()).or_default().push(ordinal);
+            }
+            index
+        });
+        index.get(&point).map_or(&[], Vec::as_slice)
+    }
+
+    /// Borrow binding retirement can share a point with other ends. Preserve
+    /// every row, in the frontend's exact publication order.
+    pub(super) fn binding_end_rows(
+        &self,
+        point: UnitDropPoint,
+        facts: &[BorrowBindingEndFact<UnitSymbolId, UnitDropPoint>],
+    ) -> &[usize] {
+        if facts.is_empty() {
+            return &[];
+        }
+        let index = self.binding_ends.get_or_init(|| {
+            let mut index = HashMap::<_, Vec<_>>::new();
+            for (ordinal, fact) in facts.iter().enumerate() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.binding_end_index_rows += 1);
                 index.entry(fact.point()).or_default().push(ordinal);
             }
             index
