@@ -38,6 +38,62 @@ impl Checker<'_, '_> {
             }
     }
 
+    /// Direct generic owner transfer requires no ambient route trigger. The
+    /// ordinary body/signature and drop checks remain authoritative.
+    pub(super) fn direct_owned_generic_identity(&self) -> bool {
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind, type_checking::ExpressionCategory,
+        };
+
+        let inputs = self.inputs;
+        let RefineBody::Expression(expression) = inputs.body else {
+            return false;
+        };
+        let [parameter] = inputs.parameters.as_slice() else {
+            return false;
+        };
+        if inputs.function_item.is_none()
+            || inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || inputs.modes.as_slice() != [ParameterMode::Value]
+            || inputs.substitutions.len() != 1
+            || inputs.owned.binding_kind(*parameter) != Some(OwnershipBindingKind::Owned)
+            || self.reference(expression) != Some(*parameter)
+            || inputs.typed.expression_category(self.id(expression))
+                != Some(ExpressionCategory::Place)
+            || !matches!(
+                inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(expression)
+                    .ok()
+                    .map(|node| node.payload()),
+                Some(Expression::Name)
+            )
+        {
+            return false;
+        }
+        let Some(generic) = inputs.typed.symbol_type(*parameter) else {
+            return false;
+        };
+        let Some(UnitTypeKind::TypeParameter(type_parameter)) = inputs.typed.types().get(generic)
+        else {
+            return false;
+        };
+        let concrete = inputs.return_type;
+        inputs.substitutions.get(type_parameter) == Some(&concrete)
+            && inputs.typed.expression_type(self.id(expression)) == Some(generic)
+            && self.symbol_type(*parameter) == Some(concrete)
+            && self.class(concrete)
+            && inputs.typed.is_resource_type(concrete) == Some(false)
+            && matches!(inputs.typed.types().get(concrete),
+                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+            )
+    }
+
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.
     fn linear_scalar_expression(&self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {

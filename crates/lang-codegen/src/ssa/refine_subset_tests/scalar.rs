@@ -869,3 +869,5 @@ fun main(): Unit {
     let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3]);
     assert_success(&output, b"new-present\n");
 }
+
+mod owned_generic;

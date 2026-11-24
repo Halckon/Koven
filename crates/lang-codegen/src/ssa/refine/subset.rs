@@ -257,7 +257,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || checker.owned_receiver_sequence_route().is_some()
             || checker.bounded_named_call().is_some()
             || checker.bounded_temporary_call().is_some()
-            || checker.linear_scalar_body());
+            || checker.linear_scalar_body()
+            || checker.direct_owned_generic_identity());
     (accepted, signature && checker.loop_route_retry)
 }
 
