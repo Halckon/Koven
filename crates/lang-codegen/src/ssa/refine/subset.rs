@@ -48,6 +48,7 @@ struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     /// Parameters and locals declared so far, with whether they are `var`.
     known: BTreeSet<UnitSymbolId>,
+    storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
     shared_capture_bindings: BTreeSet<UnitSymbolId>,
@@ -97,6 +98,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     let mut checker = Checker {
         inputs,
         known,
+        storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeSet::new(),
         callable_ssa_types: BTreeMap::new(),
@@ -290,6 +292,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker {
         inputs,
         known: BTreeSet::new(),
+        storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeSet::new(),
         callable_ssa_types: BTreeMap::new(),

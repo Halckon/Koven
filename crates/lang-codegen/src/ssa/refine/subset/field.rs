@@ -126,6 +126,7 @@ impl Checker<'_, '_> {
         };
         if super::super::elvis::storage_free_null_local(self.inputs, kind, declared, initializer) {
             // There is no value slot. Ordinary name reads remain unsupported.
+            self.storage_free_nulls.insert(symbol);
             self.migrated = true;
             return true;
         }

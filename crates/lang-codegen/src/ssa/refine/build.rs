@@ -89,6 +89,7 @@ pub(super) struct Builder<'i, 'a> {
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
+    storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
@@ -189,6 +190,7 @@ pub(super) fn build(
         },
         block: None,
         bindings: BTreeMap::new(),
+        storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         capture_loans: Vec::new(),
         receiver: None,
