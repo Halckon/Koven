@@ -18,6 +18,23 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return self.expression(subject);
         }
+        if let Expression::Binary {
+            left,
+            operator: BinaryOperator::Elvis,
+            right,
+            ..
+        } = *node.payload()
+            && super::super::elvis::null_local_returns(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| self.storage_free_nulls.contains(&symbol),
+            )
+        {
+            self.migrated = true;
+            return self.expression(right);
+        }
         let id = self.id(expression);
         if matches!(node.payload(), Expression::Call { .. })
             && let Some(receiver) =

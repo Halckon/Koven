@@ -248,3 +248,33 @@ fn unused_bottom_nullable_literal_has_no_runtime_slot() {
         );
     }
 }
+
+#[test]
+fn bottom_nullable_elvis_returns_before_replacing_loop_callable() {
+    let source = "fun run(flags: List<Boolean>, maybe: Int?) {
+        var f: () -> Unit = {}
+        val none: Nothing? = null
+        for (_ in flags) {
+            val observed = none ?: return
+            block { f = ({ val selected = 1 }) }
+        }
+        val used = f()
+    }";
+    exact_original(source, Some("selected"));
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace(
+            "val observed = none ?: return",
+            "println(\"before\")\nval observed = none ?: return",
+        )
+        .replace("val selected = 1", "println(\"selected\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>(), null); run(listOf(true, false), 7)",
+        1,
+        b"initial\nbefore\n",
+    );
+}

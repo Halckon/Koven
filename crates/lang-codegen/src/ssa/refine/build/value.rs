@@ -837,6 +837,7 @@ pub(in crate::ssa::refine::build) mod field {
                 declared,
                 initializer,
             ) {
+                self.storage_free_nulls.insert(symbol);
                 return Ok(Lowered::Unit);
             }
             if self.is_unit(declared) {

@@ -517,6 +517,19 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         if operator == BinaryOperator::Elvis {
+            if crate::ssa::refine::elvis::null_local_returns(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| self.storage_free_nulls.contains(&symbol),
+            ) {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(left)))?;
+                return match self.expression(right)? {
+                    Lowered::Diverged => Ok(Lowered::Diverged),
+                    _ => Err(error(LoweringErrorKind::InvalidModel, span)),
+                };
+            }
             return self.returning_owned_elvis(expression, left, right, span);
         }
         if matches!(
