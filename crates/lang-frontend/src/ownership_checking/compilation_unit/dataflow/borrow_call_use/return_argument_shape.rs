@@ -254,12 +254,15 @@ impl Checker<'_> {
         else {
             return false;
         };
-        self.marker_symbol(*name).copied() == Some(root)
-            && self
-                .typed
-                .container_construction(self.unit_expression(*initializer))
-                .is_some()
-            && self.plain_call_arguments(*initializer).is_some_and(|args| {
+        if self.marker_symbol(*name).copied() != Some(root) {
+            return false;
+        }
+        if self
+            .typed
+            .container_construction(self.unit_expression(*initializer))
+            .is_some()
+        {
+            return self.plain_call_arguments(*initializer).is_some_and(|args| {
                 !args.is_empty()
                     && args.iter().all(|arg| {
                         matches!(
@@ -269,7 +272,51 @@ impl Checker<'_> {
                             )))
                         )
                     })
-            })
+            });
+        }
+        self.typed
+            .symbol_type(root)
+            .is_some_and(|list| self.typed_owned_list_factory(*initializer, list))
+    }
+
+    fn typed_owned_list_factory(&self, initializer: ExpressionId, list: UnitTypeId) -> bool {
+        let Some([]) = self.plain_call_arguments(initializer) else {
+            return false;
+        };
+        let id = self.unit_expression(initializer);
+        let Some(call) = self.typed.call(id) else {
+            return false;
+        };
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return false;
+        };
+        let Some(declaration) = self.names.index().declarations().get(target.index()) else {
+            return false;
+        };
+        let Some(signature) = self
+            .typed
+            .signatures()
+            .declaration(target)
+            .and_then(|decl| decl.callable())
+        else {
+            return false;
+        };
+        // Check the resolved ordinary declaration and its exact owned result.
+        // The planner will still require the formed local and actual transports.
+        declaration.id() == target
+            && declaration.kind() == SymbolKind::Function
+            && signature.type_parameters().is_empty()
+            && signature.parameters().is_empty()
+            && signature.receiver().is_none()
+            && signature.has_body()
+            && call.instance().type_arguments().is_empty()
+            && call.arguments().is_empty()
+            && call.receiver().is_none()
+            && !call.aborts()
+            && call.result_source() == CallableResultSource::Owned
+            && call.return_type() == list
+            && self.typed.expression_type(id) == Some(list)
+            && self.typed.expression_falls_through(id) == Some(true)
     }
 
     /// Index only the direct call statement in either supported caller body.

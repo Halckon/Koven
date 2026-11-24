@@ -203,7 +203,7 @@ fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
         .lower_entry(declaration)
         .expect("the sealed early retirement should allow the exact returning branch");
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, true, None);
+    assert_early_handoff_ssa(&program, entry, true, OwnerInit::Construction);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
@@ -212,7 +212,7 @@ fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
 
 #[path = "range_custody_leaf_reference/early_else.rs"]
 mod early_else;
-use early_else::assert_early_handoff_ssa;
+use early_else::{OwnerInit, assert_early_handoff_ssa};
 
 #[test]
 fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
@@ -256,7 +256,7 @@ fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
     let (program, entry) =
         lower_owned_unit_with_entry(&unit, declaration(&names, "p", "entry")).unwrap();
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, true, None);
+    assert_early_handoff_ssa(&program, entry, true, OwnerInit::Construction);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);

@@ -15,7 +15,7 @@ fn ordinary_list_borrow_handoff_retires_on_the_else_edge() {
     );
     let (program, entry) = unit.lower_entry(declaration).unwrap();
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, false, None);
+    assert_early_handoff_ssa(&program, entry, false, OwnerInit::Construction);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
@@ -71,7 +71,7 @@ fn assert_owned_parameter_handoff(owner_first: bool) {
         &program,
         entry,
         !owner_first,
-        Some(usize::from(!owner_first)),
+        OwnerInit::Parameter(usize::from(!owner_first)),
     );
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     // ID 0 is a caller-owned sibling. Only the two explicit argument owners
@@ -81,11 +81,48 @@ fn assert_owned_parameter_handoff(owner_first: bool) {
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"borrowed\nmoved\nkept\n");
 }
 
+#[test]
+fn factory_returned_list_is_the_exact_owner_on_both_handoff_edges() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = format!(
+        "fun fresh(): List<Int> {{ println(\"made\"); return listOf(7, 9) }}\n{}",
+        EARLY_LIST_HANDOFF
+            .replace("val xs = listOf(7, 9)", "val xs = fresh()")
+            .replace(
+                "run(true); run(false)",
+                "val keep = listOf(1, 2, 3); run(true); run(false); if (keep.size == 3) { println(\"kept\") }; consume(keep)",
+            ),
+    );
+    let unit = UnitSource::analyze("list-borrow-factory-return.ko", &source).unwrap();
+    unit.assert_frontend_clean();
+    let declaration = unit.declaration(
+        "entry",
+        lang_frontend::name_resolution::SymbolKind::Function,
+    );
+    let (program, entry) = unit.lower_entry(declaration).unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    assert_early_handoff_ssa(&program, entry, true, OwnerInit::Factory);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"made\nmade\nborrowed\nmoved\nkept\n",
+    );
+}
+
+pub(super) enum OwnerInit {
+    Construction,
+    Parameter(usize),
+    Factory,
+}
+
 pub(super) fn assert_early_handoff_ssa(
     program: &crate::ssa::model::Program,
     entry: crate::ssa::model::FunctionId,
     exit_on_true: bool,
-    owner_parameter: Option<usize>,
+    owner_init: OwnerInit,
 ) {
     use crate::ssa::model::{EntityId, Operation, TerminatorKind};
 
@@ -105,19 +142,44 @@ pub(super) fn assert_early_handoff_ssa(
         .instructions
         .iter()
         .find(|instruction| matches!(instruction.operation, Operation::ContainerConstruct { .. }));
-    let owner = if let Some(index) = owner_parameter {
-        assert!(
-            contents.is_none(),
-            "the List owner enters as an argument, not a local"
-        );
-        let owner = run.blocks[0].parameters[index];
-        assert!(
-            matches!(owner, EntityId::Value(_)),
-            "entry owner is a value, not a loan"
-        );
-        owner
-    } else {
-        contents.unwrap().results[0]
+    let owner = match owner_init {
+        OwnerInit::Construction => contents.unwrap().results[0],
+        OwnerInit::Parameter(index) => {
+            assert!(
+                contents.is_none(),
+                "the List owner enters as an argument, not a local"
+            );
+            let owner = run.blocks[0].parameters[index];
+            assert!(
+                matches!(owner, EntityId::Value(_)),
+                "entry owner is a value, not a loan"
+            );
+            owner
+        }
+        OwnerInit::Factory => {
+            assert!(
+                contents.is_none(),
+                "the owner must not be reconstructed in the caller"
+            );
+            let (before_borrow, _) = run.instructions.split_at(
+                run.instructions
+                    .iter()
+                    .position(|instruction| {
+                        matches!(instruction.operation, Operation::BorrowCall { .. })
+                    })
+                    .unwrap(),
+            );
+            let [call] = before_borrow.iter().filter(|instruction|
+                matches!(&instruction.operation, Operation::DirectCall { callee, arguments, receiver: None }
+                    if arguments.is_empty() && module.function(*callee).unwrap().name.contains("fresh"))
+            ).collect::<Vec<_>>()[..] else {
+                panic!("exactly one prior factory call");
+            };
+            let [owner @ EntityId::Value(_)] = call.results.as_slice() else {
+                panic!("one owned value returned by the actual factory");
+            };
+            *owner
+        }
     };
     let (source, result) = run
         .instructions

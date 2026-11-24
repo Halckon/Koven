@@ -6,25 +6,30 @@ use crate::ownership_checking::{
 };
 #[test]
 fn returning_argument_retires_transported_source_before_owner_in_planner_probe() {
-    assert_return_cleanup("if (stop) { return } else 1", None);
+    assert_return_cleanup("if (stop) { return } else 1", None, false);
 }
 
 #[test]
 fn else_returning_argument_retires_transported_source_before_owner() {
-    assert_return_cleanup("if (stop) 1 else { return }", None);
+    assert_return_cleanup("if (stop) 1 else { return }", None, false);
 }
 
 #[test]
 fn owned_parameter_returning_argument_retires_original_entry_owner() {
-    assert_return_cleanup("if (stop) { return } else 1", Some(1));
+    assert_return_cleanup("if (stop) { return } else 1", Some(1), false);
 }
 
 #[test]
 fn owned_parameter_before_condition_retires_original_entry_owner() {
-    assert_return_cleanup("if (stop) { return } else 1", Some(0));
+    assert_return_cleanup("if (stop) { return } else 1", Some(0), false);
 }
 
-fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>) {
+#[test]
+fn factory_owned_list_retires_the_real_local_before_return() {
+    assert_return_cleanup("if (stop) { return } else 1", None, true);
+}
+
+fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>, factory_owner: bool) {
     let parameter_owner = owner_slot.is_some();
     let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
         fun observe(xs: List<Int>, n: Int): Unit {
@@ -63,6 +68,14 @@ fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>) {
                 "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
                 "run(listOf(7, 9), true); run(listOf(7, 9), false)",
             )
+    } else {
+        source
+    };
+    let source = if factory_owner {
+        format!(
+            "fun fresh(): List<Int> = listOf(7, 9)\n{}",
+            source.replace("val xs = listOf(7, 9)", "val xs = fresh()")
+        )
     } else {
         source
     };
@@ -188,6 +201,33 @@ fn assert_return_cleanup(conditional: &str, owner_slot: Option<usize>) {
             assert!(off.loan_action_observations().is_empty());
             assert!(legacy_ownership_eq(&owned, &off));
         }
+    }
+}
+
+#[test]
+fn factory_with_an_operand_does_not_admit_an_early_handoff() {
+    let source = "fun fresh(n: Int): List<Int> = listOf(n, 9)
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(xs: List<Int>, n: Int): Unit {}
+        fun consume(own xs: List<Int>): Unit {}
+        fun run(stop: Boolean): Unit {
+            val xs = fresh(7)
+            observe(id(xs), if (stop) { return } else 1)
+            consume(xs)
+        }";
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("factory-with-operand.ko", source, rooted);
+        let owned = fixture.shared();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("expected only the unchanged continuation rejection");
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert_eq!(
+            fixture.sources.slice(diagnostic.primary_span()),
+            Ok("id(xs)")
+        );
+        assert!(owned.borrow_results().call_uses().is_empty());
+        assert!(owned.return_borrow_retirements.is_empty());
     }
 }
 
