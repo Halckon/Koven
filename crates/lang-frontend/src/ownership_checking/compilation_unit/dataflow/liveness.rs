@@ -104,15 +104,16 @@ impl Checker<'_> {
                 if plan.deferred.is_empty()
                     && plan.return_borrow_retirements.len() != self.return_borrow_candidates.len()
                 {
+                    let proved = plan
+                        .return_borrow_retirements
+                        .iter()
+                        .map(|fact| (fact.consumer.call(), fact.consumer.argument()))
+                        .collect::<std::collections::BTreeSet<_>>();
                     let missing: Vec<_> = self
                         .return_borrow_candidates
                         .keys()
                         .copied()
-                        .filter(|&(call, argument)| {
-                            !plan.return_borrow_retirements.iter().any(|fact| {
-                                (fact.consumer.call(), fact.consumer.argument()) == (call, argument)
-                            })
-                        })
+                        .filter(|key| !proved.contains(key))
                         .collect();
                     for (_, argument) in missing {
                         let span = self
