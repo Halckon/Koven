@@ -178,10 +178,9 @@ pub(super) fn one_shot(
     // One exact physical source for this route. Reuse the existing lazy
     // ordinal index instead of scanning all Unit drops for each function.
     let facts = inputs.owned.drops();
-    let ordinals =
-        inputs
-            .subset_drop_index?
-            .candidates(inputs.names, inputs.source_unit, scope, facts)?;
+    let ordinals = inputs
+        .drop_index?
+        .candidates(inputs.names, inputs.source_unit, scope, facts)?;
     let mut drops = ordinals
         .into_iter()
         .map(|ordinal| &facts[ordinal])
