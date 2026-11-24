@@ -2,7 +2,7 @@
 
 > **性质**：本地实现差距与暂留清单，非规范 · **状态**：current · **读取时机**：评估 D10/E2/E3 收口或删除旧入口前 · **唯一真源**：本页列出的源码见证、测试与 Git 快照
 
-2026-11-24 对照本地三线集成候选；对应 D10 `596649f0`、E2 `1c5072e4`（另加 caller 索引）、
+2026-11-24 对照本地三线集成候选；对应 D10 `8a1d1123`、E2 `1c5072e4`（另加 caller 索引）、
 E3 `d4f6c4df`。这是本地账本，不是 main 的交付或远端 CI 结论。只登记已经确认的阻塞，
 不把未重核的旧用例全称为缺陷，不把设计未授权的能力当成待放行。
 
@@ -16,7 +16,7 @@ E3 `d4f6c4df`。这是本地账本，不是 main 的交付或远端 CI 结论。
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 双调用仍走 Compatibility。原来可空主值分支内替换的固定普通 class + Map/Rc 混合源已局部迁至 Refine；带显式 deinit 的同形变体前端仍 deferred。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
-helper 调用旧 `checked()` 的命名测试清点为 **65 项 / 16 个模块**。一个测试可包含多个原源码变体；
+helper 调用旧 `checked()` 的命名测试清点为 **64 项 / 16 个模块**。一个测试可包含多个原源码变体；
 这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，原 135 项测试目标全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或 65 项的全量复验。
@@ -49,11 +49,14 @@ D10-02 的另一个独立见证是旧 `pending_temporary_capture_loan_end_names_
 在迁移旧测试前，需要保留实际选中环境直到调用点，证明其各自的来源及清理，不可把
 条件分支的两个不同布局合流为一个无来源的环境。原 Single 见证仍保留。
 
-原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs` 的同源双 Unit 前端对照已证明：
-`read(x)` 的借用确实指向原可空参数，循环体正常回边不释放它；耗尽路径关闭 provider、
-结束来源借用后释放原 wrapper，跳过循环的 RHS 另一臂则独立释放同一来源，非空臂不触发
-该清理。SSA 仍拒绝整段 `x ?: if (...) ...`，所以还未验证可执行的 header/exit 运输，
-原来的 Single phi 断言未删除。
+已迁移原 `loop_phi_layout_keeps_owned_root_in_elvis_null_rhs`：双 Unit 前端证明
+`read(x)` 借用原参数且回边不释放；Refine Verifier 对照实际 wrapper 从入口运输到 header、
+body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空边只 take 原 payload，
+与 fallback 结果汇入同一 SSA owner 后唯一释放。macOS native 覆盖非空、空且跳过、
+空列表零轮和空且多轮，共五个实际 allocation 各释放一次；旧 Single phi 见证由当前
+Unit 实际边和原借用、清理证明接替。适用于 sole owned nullable 参数的第一条且唯一
+`val` 初始化、普通非泛型非 Resource class 与同结果类型 `if/else` RHS；不是任意 nullable
+operand 或多 owner CFG 准入。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
