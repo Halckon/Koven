@@ -22,6 +22,9 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) binding_initializer_index_rows: usize,
     pub(in crate::ssa::refine) binding_initializer_queries: usize,
     pub(in crate::ssa::refine) binding_initializer_scan_rows: usize,
+    pub(in crate::ssa::refine) invariant_loop_index_rows: usize,
+    pub(in crate::ssa::refine) invariant_loop_candidate_rows: usize,
+    pub(in crate::ssa::refine) invariant_loop_queries: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -258,6 +261,9 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 binding_initializer_index_rows: 0,
                 binding_initializer_queries: 0,
                 binding_initializer_scan_rows: 0,
+                invariant_loop_index_rows: 0,
+                invariant_loop_candidate_rows: 0,
+                invariant_loop_queries: 0,
                 subset_drop_index_rows: 0,
                 subset_drop_rows: 0,
                 subset_conditional_drop_index_rows: 0,
@@ -739,4 +745,61 @@ fn borrow_binding_end_emission_visits_only_exact_point_rows() {
     let small = count(8);
     let large = count(16);
     assert_eq!(large.binding_end_rows, 2 * small.binding_end_rows);
+}
+
+#[test]
+fn invariant_loop_emission_admits_each_binding_row_once() {
+    for n in [8, 16] {
+        let mut text = String::from(
+            "fun view(source: String): borrow String from source = source\nfun consume(item: String): Unit {}\n",
+        );
+        for i in 0..n {
+            writeln!(text, "fun run{i}(source: String, flag: Boolean): Unit {{ borrow val item = view(source); while (flag) {{ consume(item); break }} }}").unwrap();
+        }
+        text.push_str("fun entry(): Unit {\n");
+        for i in 0..n {
+            writeln!(text, "run{i}(\"msg\", true)").unwrap();
+        }
+        text.push_str("}\n");
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "invariant_count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let decl = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name() == "entry")
+            .unwrap()
+            .id();
+        let ((result, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, decl,
+                )
+            })
+        });
+        let (program, entry) = result.unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|name| name.starts_with("koven.run"))
+                .count(),
+            n
+        );
+        assert_eq!(owned.ownership().borrow_results().bindings().len(), n);
+        assert_eq!(counts.invariant_loop_index_rows, n, "{counts:?}");
+        assert_eq!(counts.invariant_loop_candidate_rows, n, "{counts:?}");
+        assert_eq!(counts.invariant_loop_queries, 2 * n, "{counts:?}");
+        eprintln!(
+            "N={n}: setup={n}, admission candidates={n}, emission inquiries={}",
+            2 * n
+        );
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
 }
