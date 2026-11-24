@@ -864,3 +864,130 @@ fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata(
     let output = run_counted_allocations_in_order(&llvm, &[0]);
     assert_success(&output, b"child\nmoved\n");
 }
+
+#[test]
+fn sibling_inline_standard_ranges_retain_independent_loans_on_the_same_root() {
+    use crate::{
+        native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
+        ssa::{
+            model::{EntityId, Operation},
+            range_lowering_tests::unit_with_provider_order,
+        },
+    };
+    let source = "package app
+        import koven.algorithms.take
+        import koven.algorithms.drop
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"first\") } else { println(\"second\") } } }
+        fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
+        fun main(): Unit {
+            val xs = listOf(7, 9)
+            borrow val first = take(id(xs), 1)
+            borrow val second = drop(id(xs), 1)
+            observe(first)
+            observe(second)
+            consume(xs)
+        }";
+    let (program, entry) = unit_with_provider_order(source, "", true);
+    let module = program.module(entry.module()).unwrap();
+    let body = module.function(entry).unwrap();
+    let borrows = body
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::BorrowCall { source, .. }, [EntityId::Loan(result)]) => {
+                Some((inst.id.index(), *source, *result))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let ranges = body
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (
+                Operation::RangeCall { source, callee, .. },
+                [EntityId::Value(view), EntityId::Loan(protect)],
+            ) => Some((inst.id.index(), *source, *callee, *view, *protect)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [
+        (id_first, root_first, loan_first),
+        (id_second, root_second, loan_second),
+    ] = borrows.as_slice()
+    else {
+        panic!("exactly two producer deliveries");
+    };
+    let [
+        (take, take_source, take_fn, first, first_protect),
+        (drop, drop_source, drop_fn, second, second_protect),
+    ] = ranges.as_slice()
+    else {
+        panic!("each descriptor owns a separate protection");
+    };
+    assert!(*id_first < *take && *take < *id_second && *id_second < *drop);
+    assert_eq!(take_source, loan_first);
+    assert_eq!(drop_source, loan_second);
+    assert_ne!(first_protect, second_protect);
+    assert!(module.function(*take_fn).unwrap().name.contains("take"));
+    assert!(module.function(*drop_fn).unwrap().name.contains("drop"));
+    let index = |op: Operation| {
+        let [only] = body
+            .instructions
+            .iter()
+            .filter(|inst| inst.operation == op)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("exactly one retirement for {op:?}");
+        };
+        only.id.index()
+    };
+    let mut calls = body.instructions.iter().filter_map(|inst| {
+        let Operation::DirectCall { callee, .. } = inst.operation else {
+            return None;
+        };
+        Some((
+            inst.id.index(),
+            module.function(callee).unwrap().name.as_str(),
+        ))
+    });
+    let (first_read, first_name) = calls.next().unwrap();
+    let (second_read, second_name) = calls.next().unwrap();
+    let (owner_move, owner_name) = calls.next().unwrap();
+    assert!(calls.next().is_none());
+    assert!(
+        first_name.contains("observe")
+            && second_name.contains("observe")
+            && owner_name.contains("consume")
+    );
+    assert_ne!(root_first, root_second);
+    assert_ne!(loan_first, loan_second);
+    let sequence = [
+        *drop,
+        first_read,
+        index(Operation::RangeEnd {
+            view: *first,
+            source: *first_protect,
+        }),
+        index(Operation::BorrowEnd { loan: *loan_first }),
+        index(Operation::BorrowEnd { loan: *root_first }),
+        second_read,
+        index(Operation::RangeEnd {
+            view: *second,
+            source: *second_protect,
+        }),
+        index(Operation::BorrowEnd { loan: *loan_second }),
+        index(Operation::BorrowEnd { loan: *root_second }),
+        owner_move,
+    ];
+    assert!(
+        sequence.windows(2).all(|pair| pair[0] < pair[1]),
+        "{sequence:?}"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    assert_success(
+        &run_counted_allocations_in_order(&llvm, &[0]),
+        b"first\nsecond\nmoved\n",
+    );
+}
