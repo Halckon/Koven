@@ -6,15 +6,20 @@ use crate::ownership_checking::{
 };
 #[test]
 fn returning_argument_retires_transported_source_before_owner_in_planner_probe() {
-    assert_return_cleanup("if (stop) { return } else 1");
+    assert_return_cleanup("if (stop) { return } else 1", false);
 }
 
 #[test]
 fn else_returning_argument_retires_transported_source_before_owner() {
-    assert_return_cleanup("if (stop) 1 else { return }");
+    assert_return_cleanup("if (stop) 1 else { return }", false);
 }
 
-fn assert_return_cleanup(conditional: &str) {
+#[test]
+fn owned_parameter_returning_argument_retires_original_entry_owner() {
+    assert_return_cleanup("if (stop) { return } else 1", true);
+}
+
+fn assert_return_cleanup(conditional: &str, parameter_owner: bool) {
     let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
         fun observe(xs: List<Int>, n: Int): Unit {
             if (xs.size == 2 && n == 1) { println(\"borrowed\") }
@@ -29,6 +34,19 @@ fn assert_return_cleanup(conditional: &str) {
         }
         fun entry(): Unit { run(true); run(false) }"
         .replace("if (stop) { return } else 1", conditional);
+    let source = if parameter_owner {
+        source
+            .replace(
+                "run(stop: Boolean): Unit {\n            val xs = listOf(7, 9)",
+                "run(stop: Boolean, own xs: List<Int>): Unit {",
+            )
+            .replace(
+                "run(true); run(false)",
+                "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
+            )
+    } else {
+        source
+    };
     let call = format!("observe(id(xs), {conditional})");
     for rooted in [false, true] {
         let fixture = Fixture::standard_source("list-borrow-early-argument.ko", &source, rooted);
@@ -39,14 +57,26 @@ fn assert_return_cleanup(conditional: &str) {
         let inner = expression("id(xs)");
         let exit = DropPoint::ControlTransfer(expression("return"));
         let unit = fixture.source(0);
-        let local_offset = source.find("val xs =").unwrap() + "val ".len();
+        let (prefix, kind) = if parameter_owner {
+            (
+                "own xs:",
+                crate::name_resolution::SymbolKind::ValueParameter,
+            )
+        } else {
+            ("val xs =", crate::name_resolution::SymbolKind::Variable)
+        };
+        let local_offset = source.rfind(prefix).unwrap() + "own ".len();
         let local = fixture.names.names().source_units()[unit.index()]
             .resolution()
             .symbols()
             .iter()
-            .find(|symbol| symbol.span().start() == local_offset && symbol.name() == "xs")
+            .find(|symbol| {
+                symbol.span().start() == local_offset
+                    && symbol.name() == "xs"
+                    && symbol.kind() == kind
+            })
             .map(|symbol| crate::name_resolution::UnitSymbolId::new(unit, symbol.id()))
-            .expect("actual local List declaration, not an equally named parameter");
+            .expect("actual List owner, not an equally named parameter");
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
@@ -80,6 +110,9 @@ fn assert_return_cleanup(conditional: &str) {
         );
         assert_eq!(retirement.owner_drop.point(), exit);
         assert_eq!(retirement.owner_drop.target(), UnitDropTarget::Named(local));
+        if parameter_owner {
+            assert_eq!(retirement.owner_drop.value_origin().start(), local_offset);
+        }
 
         let [catalog] = owned.loan_action_observations() else {
             panic!("one source observation");

@@ -68,6 +68,9 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 命中后仍核查具体 AST、绑定和类型，不能把另一调用的形态作为本次证明。
 退出证明按 consumer 实参与 return 位置收集已发生的动作，每个源仅遍历一次真实清理序列，
 保留动作原序及重证拒绝。
+同一受限组合也接受由 `run(stop: Boolean, own xs: List<Int>)` 接收的原始 List owner，
+此时 caller 函数体只有上述同步调用和随后移交 `xs`；planner 必须在实际入口参数绑定中
+找到仍未被替换的 owner，不能把其他 caller root 或临时值当作来源。
 
 普通 Unit 的 typed call 查询在类型 trial 完成后按完整 `UnitExpressionId` 建一次位置索引。
 保留原描述符顺序、来源身份与恢复模式中禁止发布执行事实的边界。普通借用来源和 Range

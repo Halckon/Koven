@@ -5,7 +5,7 @@ use crate::{
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{
         CallArgument, Expression, FunctionBody, FunctionForm, IntegerLiteralKind, Item,
-        LiteralKind, Statement, VariableKind,
+        LiteralKind, ParameterModeMarker, Statement, VariableKind,
     },
     type_checking::{BorrowReturnOrigin, BuiltinType, IntrinsicTypeConstructor},
 };
@@ -84,7 +84,10 @@ impl Checker<'_> {
         }
         let place = self.place(source.value).ok()??;
         if !place.is_root()
-            || self.symbol_kind(place.root()) != Some(SymbolKind::Variable)
+            || !matches!(
+                self.symbol_kind(place.root()),
+                Some(SymbolKind::Variable | SymbolKind::ValueParameter)
+            )
             || !self.is_move_only_variable(place.root())
         {
             return None;
@@ -168,13 +171,7 @@ impl Checker<'_> {
         else {
             return false;
         };
-        let [parameter] = parameters.as_slice() else {
-            return false;
-        };
-        if !type_parameters.is_empty()
-            || parameter.mode_marker.is_some()
-            || self.marker_symbol(parameter.name).copied() != Some(condition)
-        {
+        if !type_parameters.is_empty() {
             return false;
         }
         let Ok(body) = ast.statements().get(*body) else {
@@ -183,43 +180,21 @@ impl Checker<'_> {
         let Statement::Block { elements } = body.payload() else {
             return false;
         };
-        let [local, _, tail] = elements.as_slice() else {
-            return false;
+        let (parameter, tail) = match (parameters.as_slice(), elements.as_slice()) {
+            ([parameter], [local, _, tail]) if self.local_return_borrow_owner(*local, root) => {
+                (parameter, tail)
+            }
+            ([parameter, owner], [_, tail])
+                if matches!(owner.mode_marker, Some(ParameterModeMarker::Own(_)))
+                    && self.marker_symbol(owner.name).copied() == Some(root)
+                    && self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
+            {
+                (parameter, tail)
+            }
+            _ => return false,
         };
-        let Ok(local) = ast.statements().get(*local) else {
-            return false;
-        };
-        let Statement::LocalVariable { declaration } = local.payload() else {
-            return false;
-        };
-        let Ok(declaration) = ast.items().get(*declaration) else {
-            return false;
-        };
-        let Item::Variable {
-            kind: VariableKind::Val,
-            name,
-            initializer,
-            ..
-        } = declaration.payload()
-        else {
-            return false;
-        };
-        if self.marker_symbol(*name).copied() != Some(root)
-            || self
-                .typed
-                .container_construction(self.unit_expression(*initializer))
-                .is_none()
-            || !self.plain_call_arguments(*initializer).is_some_and(|args| {
-                !args.is_empty()
-                    && args.iter().all(|arg| {
-                        matches!(
-                            self.probe_expression(arg.value),
-                            Some(Expression::Literal(LiteralKind::Integer(
-                                IntegerLiteralKind::Unsuffixed
-                            )))
-                        )
-                    })
-            })
+        if parameter.mode_marker.is_some()
+            || self.marker_symbol(parameter.name).copied() != Some(condition)
         {
             return false;
         }
@@ -248,7 +223,45 @@ impl Checker<'_> {
                 .is_some_and(|place| place.is_root() && place.root() == root)
     }
 
-    /// Index only the direct middle statement in the supported top-level body shape.
+    fn local_return_borrow_owner(&self, local: StatementId, root: UnitSymbolId) -> bool {
+        let ast = self.parsed.ast();
+        let Ok(local) = ast.statements().get(local) else {
+            return false;
+        };
+        let Statement::LocalVariable { declaration } = local.payload() else {
+            return false;
+        };
+        let Ok(declaration) = ast.items().get(*declaration) else {
+            return false;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name,
+            initializer,
+            ..
+        } = declaration.payload()
+        else {
+            return false;
+        };
+        self.marker_symbol(*name).copied() == Some(root)
+            && self
+                .typed
+                .container_construction(self.unit_expression(*initializer))
+                .is_some()
+            && self.plain_call_arguments(*initializer).is_some_and(|args| {
+                !args.is_empty()
+                    && args.iter().all(|arg| {
+                        matches!(
+                            self.probe_expression(arg.value),
+                            Some(Expression::Literal(LiteralKind::Integer(
+                                IntegerLiteralKind::Unsuffixed
+                            )))
+                        )
+                    })
+            })
+    }
+
+    /// Index only the direct call statement in either supported caller body.
     /// Other caller constraints are still checked against its exact AST and types.
     fn index_direct_return_callers(&self) -> BTreeMap<UnitExpressionId, ItemId> {
         let ast = self.parsed.ast();
@@ -273,8 +286,9 @@ impl Checker<'_> {
                 else {
                     return None;
                 };
-                let [_, call, _] = elements.as_slice() else {
-                    return None;
+                let call = match elements.as_slice() {
+                    [_, call, _] | [call, _] => call,
+                    _ => return None,
                 };
                 let call = self.probe_expression_statement(*call)?;
                 matches!(self.probe_expression(call)?, Expression::Call { .. })

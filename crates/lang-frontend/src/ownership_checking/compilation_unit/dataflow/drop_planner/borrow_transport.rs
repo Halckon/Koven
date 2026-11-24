@@ -2,8 +2,10 @@
 use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::{
     ast::ExpressionId,
+    name_resolution::SymbolKind,
     ownership_checking::{
-        LoanKind, UnitBorrowCallTransportFact, UnitIterationCleanupAction as Action, UnitLoanFact,
+        LoanKind, OwnershipBindingKind, UnitBorrowCallTransportFact,
+        UnitIterationCleanupAction as Action, UnitLoanFact, UnitLoanTarget,
     },
     type_checking::{CallableResultSource, UnitCallTarget, UnitExpressionId},
 };
@@ -81,6 +83,10 @@ impl DropPlanner<'_, '_> {
             {
                 continue;
             }
+            let checked_entry_owner = self
+                .checker
+                .return_borrow_candidates
+                .contains_key(&(use_fact.call(), use_fact.argument()));
             let source = use_fact.source_loan();
             let Some(index) =
                 state
@@ -91,7 +97,8 @@ impl DropPlanner<'_, '_> {
                     if loan.call() == source.call()
                     && loan.argument() == source.argument()
                     && loan.target() == use_fact.origin()
-                    && self.observes_borrow_auxiliary(loan, state))
+                    && (self.observes_borrow_auxiliary(loan, state)
+                        || checked_entry_owner && self.is_live_return_handoff_parameter(loan, state)))
                     })
             else {
                 continue;
@@ -268,6 +275,33 @@ impl DropPlanner<'_, '_> {
             source: source.clone(),
             owner_drop,
         })
+    }
+
+    // The bounded return caller may transport a value received at entry.
+    // Keep this tied to the real pending loan and the unreplaced entry owner;
+    // the general local auxiliary observations stay unchanged.
+    fn is_live_return_handoff_parameter(&self, loan: &UnitLoanFact, state: &ValueState) -> bool {
+        let UnitLoanTarget::Place(place) = loan.target() else {
+            return false;
+        };
+        let root = place.root();
+        loan.kind() == LoanKind::Shared
+            && place.is_root()
+            && self.checker.symbol_kind(root) == Some(SymbolKind::ValueParameter)
+            && self
+                .checker
+                .bindings
+                .get(&root)
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Owned)
+            && self.is_observable_owned_loan_root(root)
+            && self
+                .checker
+                .place(loan.argument().expression())
+                .is_ok_and(|actual| actual.as_ref() == Some(place))
+            && state.position(root).is_some_and(|index| {
+                let owner = &state.values[index];
+                owner.scope_depth == 0 && owner.origin == owner.declaration
+            })
     }
 
     pub(super) fn finish_borrow_call_transports(

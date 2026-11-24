@@ -203,7 +203,7 @@ fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
         .lower_entry(declaration)
         .expect("the sealed early retirement should allow the exact returning branch");
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, true);
+    assert_early_handoff_ssa(&program, entry, true, None);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
@@ -212,6 +212,7 @@ fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
 
 #[path = "range_custody_leaf_reference/early_else.rs"]
 mod early_else;
+use early_else::assert_early_handoff_ssa;
 
 #[test]
 fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
@@ -255,134 +256,11 @@ fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
     let (program, entry) =
         lower_owned_unit_with_entry(&unit, declaration(&names, "p", "entry")).unwrap();
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry, true);
+    assert_early_handoff_ssa(&program, entry, true, None);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"borrowed\nmoved\n");
-}
-
-fn assert_early_handoff_ssa(
-    program: &crate::ssa::model::Program,
-    entry: crate::ssa::model::FunctionId,
-    exit_on_true: bool,
-) {
-    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
-
-    let module = program.module(entry.module()).unwrap();
-    let entry = module.function(entry).unwrap();
-    let Operation::DirectCall { callee, .. } = entry
-        .instructions
-        .iter()
-        .find(|instruction| matches!(instruction.operation, Operation::DirectCall { .. }))
-        .unwrap()
-        .operation
-    else {
-        unreachable!()
-    };
-    let run = module.function(callee).unwrap();
-    let owner = run
-        .instructions
-        .iter()
-        .find_map(|instruction| {
-            matches!(instruction.operation, Operation::ContainerConstruct { .. })
-                .then(|| instruction.results[0])
-        })
-        .unwrap();
-    let (source, result) = run
-        .instructions
-        .iter()
-        .find_map(|instruction| {
-            let Operation::BorrowCall { source, .. } = instruction.operation else {
-                return None;
-            };
-            Some((EntityId::Loan(source), instruction.results[0]))
-        })
-        .unwrap();
-    let (mut early, mut normal) = run
-        .blocks
-        .iter()
-        .find_map(|block| {
-            let TerminatorKind::Conditional {
-                when_true,
-                when_false,
-                ..
-            } = &block.terminator.as_ref()?.kind
-            else {
-                return None;
-            };
-            Some((when_true, when_false))
-        })
-        .unwrap();
-    if !exit_on_true {
-        std::mem::swap(&mut early, &mut normal);
-    }
-    for (edge, expected) in [
-        (early, &["end result", "end source", "drop owner"][..]),
-        (
-            normal,
-            &[
-                "observe",
-                "end scalar",
-                "end result",
-                "end source",
-                "consume",
-            ][..],
-        ),
-    ] {
-        let block = run.block(edge.target).unwrap();
-        let [owner, source, result] = [owner, source, result].map(|entity| {
-            let column = edge
-                .arguments
-                .iter()
-                .position(|&arg| arg == entity)
-                .unwrap();
-            block.parameters[column]
-        });
-        let mut actual = Vec::new();
-        let mut scalar_argument = None;
-        for &instruction in &block.instructions {
-            match &run.instruction(instruction).unwrap().operation {
-                Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == result => {
-                    actual.push("end result")
-                }
-                Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == source => {
-                    actual.push("end source")
-                }
-                Operation::BorrowEnd { loan } if Some(EntityId::Loan(*loan)) == scalar_argument => {
-                    actual.push("end scalar")
-                }
-                Operation::Drop { owner: dropped } if EntityId::Value(*dropped) == owner => {
-                    actual.push("drop owner")
-                }
-                Operation::DirectCall {
-                    callee, arguments, ..
-                } => {
-                    let name = &module.function(*callee).unwrap().name;
-                    if name.contains("observe")
-                        && let [received, scalar @ EntityId::Loan(_)] = arguments.as_slice()
-                        && *received == result
-                    {
-                        assert!(scalar_argument.replace(*scalar).is_none());
-                        assert_ne!(*scalar, source);
-                        assert_ne!(*scalar, result);
-                        actual.push("observe");
-                    } else if name.contains("consume") && arguments == &[owner] {
-                        actual.push("consume");
-                    } else {
-                        panic!("unexpected call on handoff path: {name} {arguments:?}");
-                    }
-                }
-                Operation::BorrowEnd { .. } | Operation::Drop { .. } => {
-                    panic!("unexpected loan or owner on handoff path")
-                }
-                _ => {}
-            }
-        }
-        assert!(matches!(&block.terminator.as_ref().unwrap().kind,
-            TerminatorKind::Return { values } if values.is_empty()));
-        assert_eq!(actual, expected);
-    }
 }
 
 #[test]
