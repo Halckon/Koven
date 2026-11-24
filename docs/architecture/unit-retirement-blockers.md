@@ -42,6 +42,13 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 分支两边都将该实体传到合流参数，实际调用与唯一后续 drop 使用同一合流参数。不以该邻近
 正例替代两个旧 owning 源的断言。
 
+D10-02 的另一个独立见证是旧 `pending_temporary_capture_loan_end_names_its_created_environment`。
+对原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()`，两个严格 Unit 输入的 ownership
+均无诊断且识别两处捕获，但 planner 把两个来源的清理排在条件分支出口，未发布外层调用的
+逐环境捕获结束证据。当前普通 Refine 不准入这种 computed callee，未发现可执行错误。
+在迁移旧测试前，需要保留实际选中环境直到调用点，证明其各自的来源及清理，不可把
+条件分支的两个不同布局合流为一个无来源的环境。原 Single 见证仍保留。
+
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给
