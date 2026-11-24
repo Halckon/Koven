@@ -211,3 +211,139 @@ fn original_owned_opaque_callable_has_no_executable_entry_abi() {
         Ok("own cb: move () -> Unit")
     );
 }
+
+#[test]
+fn pending_named_callable_source_checks_distinguish_argument_transport() {
+    // The owning cases reproduce the two Single sources. The Borrow neighbors
+    // leave the currently bound owner intact through the inner call.
+    for (mode, conditional) in [("own ", false), ("own ", true), ("", false), ("", true)] {
+        let (parameter, prelude, body) = if conditional {
+            (
+                "flag: Boolean, ",
+                "fun noop(): Unit {}\n",
+                "if (flag) (consume(f)) else (noop())",
+            )
+        } else {
+            ("", "", "consume(f)")
+        };
+        let source = format!(
+            "fun read(xs: List<Int>) {{}}\nfun consume({mode}g: move (Unit) -> Unit) {{}}\n{prelude}fun run({parameter}own xs: List<Int>) {{\nval f: move (Unit) -> Unit = move {{ arg -> read(xs) }}\nval used = f({body}) }}"
+        );
+        let unit = UnitSource::analyze("pending-callee.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let Err(error) = unit.lower_entry(unit.declaration("run", SymbolKind::Function)) else {
+            panic!("unsupported callable input unexpectedly lowered: {mode:?} {body}");
+        };
+        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+        assert_eq!(
+            unit.sources()
+                .slice(error.span.expect("exact rejected operand")),
+            Ok(if mode.is_empty() { "arg" } else { "f" }),
+            "{mode:?} {body}"
+        );
+    }
+}
+
+#[test]
+fn pending_named_callable_scalar_borrow_retains_the_original_owner() {
+    for argument in ["observe(f)", "if (flag) (observe(f)) else (noop())"] {
+        let source = format!(
+            "fun read(xs: List<Int>) {{ if (xs[0] == 7) {{ println(\"invoked\") }} }}
+             fun observe(g: move (Int) -> Unit): Int = 3
+             fun noop(): Int = 3
+             fun run(flag: Boolean, own xs: List<Int>) {{
+                 val f: move (Int) -> Unit = move {{ n -> if (n == 3) {{ read(xs) }} else {{ println(\"wrong argument\") }} }}
+                 val used = f({argument})
+             }}
+             fun entry(): Unit {{ run(true, listOf(7)); run(false, listOf(7)) }}"
+        );
+        let unit = UnitSource::analyze("pending-callee-control.ko", &source).unwrap();
+        let (program, entry) = verified(&unit);
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let formation = run
+            .instructions
+            .iter()
+            .find(|inst| {
+                matches!(&inst.operation, Operation::ClosureConstruct { captures, .. }
+                if matches!(captures.as_slice(), [ClosureCaptureOperand::Owned(_)]))
+            })
+            .unwrap();
+        let [EntityId::Value(owner)] = formation.results.as_slice() else {
+            panic!("one actual callable owner");
+        };
+        let invocations = run
+            .instructions
+            .iter()
+            .filter_map(|inst| match &inst.operation {
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } if arguments.len() == 1 => Some((inst, *callable)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let &[(invoke, invoked_owner)] = invocations.as_slice() else {
+            panic!("one source call with one argument");
+        };
+        if argument == "observe(f)" {
+            assert_eq!(invoked_owner, *owner);
+        } else {
+            use crate::ssa::model::TerminatorKind;
+            let join = run.block(invoke.block).unwrap();
+            let join_slot = join
+                .parameters
+                .iter()
+                .position(|arg| *arg == EntityId::Value(invoked_owner))
+                .expect("invoke the owner reaching the join, not a stale entry value");
+            let initial = run.block(formation.block).unwrap();
+            let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &initial.terminator.as_ref().unwrap().kind
+            else {
+                panic!("argument selects an edge after the callable has formed");
+            };
+            assert_ne!(when_true.target, when_false.target);
+            for selected in [when_true, when_false] {
+                let arm = run.block(selected.target).unwrap();
+                let slot = selected
+                    .arguments
+                    .iter()
+                    .position(|arg| *arg == EntityId::Value(*owner))
+                    .expect("both input edges carry the actual formed owner");
+                let TerminatorKind::Branch(to_join) = &arm.terminator.as_ref().unwrap().kind else {
+                    panic!("both arms lead to the common invocation");
+                };
+                assert_eq!(to_join.target, join.id);
+                assert_eq!(to_join.arguments[join_slot], arm.parameters[slot]);
+            }
+        }
+        let drops = run
+            .instructions
+            .iter()
+            .filter(|inst| {
+                inst.operation
+                    == (Operation::Drop {
+                        owner: invoked_owner,
+                    })
+            })
+            .collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("retire the invoked owner exactly once");
+        };
+        assert_eq!(drop.block, invoke.block);
+        assert!(drop.id.index() > invoke.id.index());
+        assert_eq!(
+            unit.sources().slice(invoke.origin.span()).unwrap(),
+            format!("f({argument})")
+        );
+        let output =
+            crate::native_tests::emit_link_and_run("pending-callee-control.ko", &source, "entry");
+        assert_success(&output, b"invoked\ninvoked\n");
+    }
+}
