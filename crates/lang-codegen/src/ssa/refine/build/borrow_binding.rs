@@ -269,6 +269,33 @@ impl Builder<'_, '_> {
         self.body.child_plans.drop_fact(index, target, slot, span)
     }
 
+    pub(super) fn borrow_binding_initializer(
+        &self,
+        initializer: ExpressionId,
+        binding: Option<UnitSymbolId>,
+    ) -> Option<&crate::ssa::refine::drop_index::BindingFact> {
+        let facts = self.inputs.owned.borrow_results().bindings();
+        if facts.is_empty() {
+            return None;
+        }
+        let initializer = self.unit(initializer);
+        #[cfg(test)]
+        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+            c.binding_initializer_queries += 1
+        });
+        if let Some(index) = self.inputs.drop_index {
+            return index.binding_initializer(facts, initializer, binding);
+        }
+        facts.iter().find(|fact| {
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                c.binding_initializer_scan_rows += 1
+            });
+            fact.initializer() == initializer
+                && binding.is_none_or(|symbol| fact.binding() == symbol)
+        })
+    }
+
     pub(super) fn local_borrow_binding(
         &mut self,
         symbol: UnitSymbolId,
@@ -277,12 +304,7 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(initializer);
         let fact = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
+            .borrow_binding_initializer(initializer, Some(symbol))
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if fact.storage() == BorrowBindingStorage::NewRangeDescriptor {
