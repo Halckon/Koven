@@ -18,6 +18,9 @@ use lang_frontend::{
 
 use super::Checker;
 
+#[cfg(test)]
+mod compound_drop_work;
+
 impl Checker<'_, '_> {
     /// A concrete sequential container (`Array<T>`, `List<T>`, `MutableList<T>`) whose
     /// element type is a supported non-`Unit` storage type.
@@ -513,14 +516,20 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let facts: Vec<_> = self
-            .inputs
-            .owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.point() == UnitDropPoint::AfterReplacement(assignment_id))
-            .collect();
-        if !facts.is_empty() {
+        #[cfg(test)]
+        compound_drop_work::probe();
+        let point = UnitDropPoint::AfterReplacement(assignment_id);
+        let drops = self.inputs.owned.drops();
+        let has_drop = if let Some(index) = self.inputs.drop_index {
+            !index.emission_rows(point, drops).is_empty()
+        } else {
+            drops.iter().any(|fact| {
+                #[cfg(test)]
+                compound_drop_work::visit();
+                fact.point() == point
+            })
+        };
+        if has_drop {
             return false;
         }
         let index = place_desc.index().expression();
