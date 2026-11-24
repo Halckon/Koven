@@ -135,6 +135,42 @@ impl Checker<'_, '_> {
                 value,
                 ..
             } => self.linear_scalar_expression(*target) && self.linear_scalar_expression(*value),
+            Expression::Assignment {
+                target,
+                operator,
+                value,
+                ..
+            } => {
+                let Some(symbol) = self.reference(*target) else {
+                    return false;
+                };
+                let Some(target_ty) = self.expression_type(*target) else {
+                    return false;
+                };
+                matches!(
+                    self.inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(*target)
+                        .ok()
+                        .map(|node| node.payload()),
+                    Some(Expression::Name)
+                ) && self.parameter_mode(symbol).is_none()
+                    && self.integer_type(target_ty)
+                    && self.expression_type(*value) == Some(target_ty)
+                    && self
+                        .inputs
+                        .typed
+                        .assignment(self.id(expression))
+                        .is_some_and(|fact| {
+                            fact.target() == self.id(*target)
+                                && fact.value() == self.id(*value)
+                                && fact.operator() == *operator
+                                && self.c(fact.target_type()) == target_ty
+                        })
+                    && self.linear_scalar_expression(*value)
+            }
             Expression::Return { value, .. } => {
                 value.is_none_or(|value| self.linear_scalar_expression(value))
             }

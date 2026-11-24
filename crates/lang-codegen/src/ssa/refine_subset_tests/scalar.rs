@@ -873,3 +873,5 @@ fun main(): Unit {
 mod owned_generic;
 
 mod bare_loop;
+
+mod local_compound;

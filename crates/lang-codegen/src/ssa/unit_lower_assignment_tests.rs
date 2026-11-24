@@ -227,11 +227,12 @@ fn updates_the_binding_after_each_checked_compound_assignment() {
         .iter()
         .find(|function| function.name.contains("p.update"))
         .expect("update function exists");
-    let checked = update
+    let mut checked = update
         .instructions
         .iter()
         .filter(|instruction| matches!(instruction.operation, Operation::CheckedArithmetic { .. }))
         .collect::<Vec<_>>();
+    checked.sort_by_key(|instruction| instruction.origin.span().start());
     assert_eq!(checked.len(), 5);
     assert_eq!(
         checked
@@ -260,9 +261,10 @@ fn updates_the_binding_after_each_checked_compound_assignment() {
         let Operation::CheckedArithmetic { left, right, .. } = instruction.operation else {
             unreachable!();
         };
-        assert_eq!(
-            left, expected_left,
-            "each assignment reads the updated binding"
+        crate::ssa::lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::transported(
+            update,
+            EntityId::Value(left),
+            EntityId::Value(expected_left),
         );
         let literal = update
             .instructions
@@ -321,7 +323,14 @@ fn updates_the_binding_after_each_checked_compound_assignment() {
             },
         )
         .expect("update returns its final binding");
-    assert_eq!(returned, &[final_result]);
+    let [returned] = returned else {
+        panic!("one returned integer");
+    };
+    crate::ssa::lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::transported(
+        update,
+        EntityId::Value(*returned),
+        EntityId::Value(final_result),
+    );
 }
 
 #[test]
