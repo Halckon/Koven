@@ -101,6 +101,12 @@ D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_captur
 元素 loan」。普通 MemoryDocument SSA 仍在 `g` 报 `UnsupportedNode`，未到 LLVM/native。
 条件版旧断言保留：不能用静态捕获和 drop 位置代替选中环境的实际借用结束。
 
+[Unit checker 观察](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/tests/selected_capture_probe.rs)
+区分赋值后两个实际臂的 lambda ID：只有捕获臂形成 `n` 的共享 loan。汇合状态中 `f` 保留两种可能的
+内层来源，正常 `f()` CallReturn 移除 checker 的捕获 loan，而 `break` 进入时当前元素权限仍活跃，
+由该退出边结束。这不构成逐路径的后端清理凭据：合流时 loan 只保留“可能活跃”，未保留可消费的
+分支条件；不能凭该集合发布无守卫的结束事件。
+
 同片直线近邻 `var f = {}; f = ({ read(xs) }); f()` 已走默认 Refine；
 [原借用 List 的释放与旧薄指针身份](borrowed-closure-escape.md#单轮迭代中替换闭包)有实际 SSA/native 证据，
 但它原本就不依赖旧入口，不冲减上面的旧测试数。

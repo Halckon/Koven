@@ -793,7 +793,11 @@ impl Checker<'_> {
         {
             self.release_last_closure_use(expression, &mut flows)?;
         }
+        #[cfg(test)]
+        let before = super::tests::selected_capture_probe::call_input(&flows);
         self.finish_call_closures(call, &mut flows);
+        #[cfg(test)]
+        super::tests::selected_capture_probe::call_return(call, before, &flows);
         // The callee may itself return Nothing. Only the operand prefix controls entry.
         *self.call_dispatch.entry(call).or_default() |= flows.next.is_some();
         if self.is_nothing_expression(call) {

@@ -39,6 +39,8 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            #[cfg(test)]
+            super::tests::selected_capture_probe::branch(self.unit_expression(control), 0, &flows);
             prefix.merge(flows);
         }
         if reaches_else {
@@ -51,6 +53,8 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            #[cfg(test)]
+            super::tests::selected_capture_probe::branch(self.unit_expression(control), 1, &flows);
             prefix.merge(flows);
         }
         if unchanged && let (Some(plan), Some(entry)) = (candidate, original) {

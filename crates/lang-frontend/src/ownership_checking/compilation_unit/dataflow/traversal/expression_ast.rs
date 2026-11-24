@@ -84,6 +84,11 @@ impl Checker<'_> {
                 Ok(flows)
             }
             Expression::Break { .. } => {
+                #[cfg(test)]
+                super::super::tests::selected_capture_probe::break_edge(
+                    self.unit_expression(id),
+                    &state,
+                );
                 self.no_carry_break(id, &state);
                 Ok(Flows {
                     breaks: Some(state),

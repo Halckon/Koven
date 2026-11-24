@@ -362,6 +362,8 @@ impl Checker<'_> {
             return Ok(Flows::next(entry_state));
         }
         state.closure_captures.insert(lambda_id, captured_closures);
+        #[cfg(test)]
+        super::tests::selected_capture_probe::formation(lambda_id, &state);
         Ok(Flows::next(state))
     }
 

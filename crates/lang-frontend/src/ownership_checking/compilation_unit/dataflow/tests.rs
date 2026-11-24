@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub(super) mod borrow_binding_origin_probe;
+pub(super) mod selected_capture_probe;
 
 use super::{OwnershipCheckingError, collect_construction_descriptors};
 
