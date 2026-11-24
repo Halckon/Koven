@@ -7,6 +7,7 @@
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(crate) mod arm_loop_receipt;
 mod body;
+mod callable_rebinding;
 pub(in crate::ssa) mod build;
 mod child_cycle_receipt;
 mod control_bridge_receipt;

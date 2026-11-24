@@ -38,3 +38,16 @@ view 且没有普通调用或地址入口时信任环境投影。
 
 闭包 root replace/swap 延续[既有准入边界](root-ownership-primitives.md)。入口 Borrow loan 的
 直接捕获重绑和 raw `SharedReference<CallableView>` 值的逃逸另行复审。
+
+## 单轮迭代中替换闭包
+
+Refine 的单源顺序容器循环可处理一种独立的 callable 重绑定：薄指针初值已在循环前析构，
+循环体创建本轮元素的借用闭包及其唯一的外层 owner，覆盖后直接调用且在该调用返回时析构，
+然后无条件 `break`。准入核对局部符号唯一写入与调用、真实捕获布局、两条 owner 清理事实与
+break/exhaustion 边。初值和替换值使用不同类型的 SSA slot；零轮路径不构造或调用替换闭包，
+两种 owner 不经循环边或退出合流传播。未启用跨回边、循环后使用或条件选择异构 layout；
+不改变闭包 ABI、borrow/drop 事实或兼容路径。
+
+[原例回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)
+核对本轮 element reborrow、内外两层 closure owner、调用返回后的唯一 Drop 及 element/provider
+终止顺序。严格 SSA/LLVM 与 native 覆盖零轮和非空列表；条件版旧 oracle 不变。

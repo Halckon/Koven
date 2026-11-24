@@ -178,12 +178,29 @@ impl Checker<'_, '_> {
             return false;
         }
         if self.callables.contains(&symbol) {
-            let ok = self.parameter_mode(symbol).is_none()
+            let mut ok = false;
+            if self.parameter_mode(symbol).is_none()
                 && self.view_or_function(target_ty)
                 && self.callable_value_expr(value)
-                && self
-                    .callable_ssa_type(value)
-                    .is_some_and(|rhs| self.callable_ssa_types.get(&symbol).copied() == Some(rhs));
+                && let (Some(rhs), Some(current)) = (
+                    self.callable_ssa_type(value),
+                    self.callable_ssa_types.get(&symbol).copied(),
+                )
+            {
+                ok = current == rhs;
+                if !ok
+                    && super::super::callable_rebinding::one_shot(
+                        self.inputs,
+                        assignment,
+                        target,
+                        value,
+                        symbol,
+                    ) == Some((current, rhs))
+                {
+                    self.callable_ssa_types.insert(symbol, rhs);
+                    ok = true;
+                }
+            }
             self.migrated |= ok;
             self.view_symbols.remove(&symbol);
             return ok;

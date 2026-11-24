@@ -331,6 +331,25 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         self.end_views_of(symbol, span)?;
         self.sync_dead();
+        let binding = match (self.body.slots[binding.0], self.body.slots[slot.0]) {
+            (EntityType::Value(current), EntityType::Value(rhs)) if current != rhs => {
+                if !self.dead.contains(&symbol)
+                    || super::super::callable_rebinding::one_shot(
+                        self.inputs,
+                        assignment,
+                        target,
+                        value,
+                        symbol,
+                    ) != Some((current, rhs))
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let fresh = self.body.slot(EntityType::Value(rhs));
+                self.bindings.insert(symbol, fresh);
+                fresh
+            }
+            _ => binding,
+        };
         self.dead.remove(&symbol);
         self.push(ROp::Alias { source: slot }, vec![binding], span)?;
         self.arm_counter_alias(symbol, value, slot, binding, false, span)?;
