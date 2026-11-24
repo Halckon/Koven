@@ -51,24 +51,26 @@ impl Checker<'_> {
             return None;
         }
         self.inline_range_carrier(carrier, Destination::Call(consumer), None)
-            .or_else(|| {
-                // The outer consumer was just proved synchronous. Only one
-                // anonymous derived View may use an inline borrowed List source.
-                let parent = self.inline_named_range_source(carrier)?;
-                let parent_call = self.typed.call(self.unit_expression(parent))?;
-                if parent_call.range_construction().is_some()
-                    || !matches!(
-                        self.typed.types().get(parent_call.return_type()),
-                        Some(UnitTypeKind::Intrinsic {
-                            constructor: IntrinsicTypeConstructor::View,
-                            ..
-                        })
-                    )
-                {
-                    return None;
-                }
-                self.inline_range_carrier(parent, Destination::Call(carrier), None)
-            })
+            .or_else(|| self.inline_derived_range_parent_scope(carrier))
+    }
+
+    // The destination (synchronous call or explicit binding) was proved
+    // separately. One anonymous derived View may take an inline parent.
+    fn inline_derived_range_parent_scope(&self, carrier: ExpressionId) -> Option<Scope> {
+        let parent = self.inline_named_range_source(carrier)?;
+        let parent_call = self.typed.call(self.unit_expression(parent))?;
+        if parent_call.range_construction().is_some()
+            || !matches!(
+                self.typed.types().get(parent_call.return_type()),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::View,
+                    ..
+                })
+            )
+        {
+            return None;
+        }
+        self.inline_range_carrier(parent, Destination::Call(carrier), None)
     }
 
     pub(super) fn inline_range_binding_scope(
@@ -88,6 +90,7 @@ impl Checker<'_> {
             return None;
         }
         self.inline_range_carrier(carrier, Destination::Binding(binding), Some(state))
+            .or_else(|| self.inline_derived_range_parent_scope(carrier))
     }
 
     pub(super) fn inline_range_iteration_scope(

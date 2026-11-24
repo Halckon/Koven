@@ -98,7 +98,11 @@ impl Checker<'_> {
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
         let inline = saved_inline.and_then(|previous| {
-            std::mem::replace(&mut self.inline_range, previous).and_then(|scope| scope.loan)
+            // When a child consumes an anonymous parent, the parent's inline
+            // loan belongs to that immediate call, not to this child binding.
+            std::mem::replace(&mut self.inline_range, previous)
+                .filter(|scope| scope.carrier == initializer)
+                .and_then(|scope| scope.loan)
         });
         let mut flows = checked?;
         if self.diagnostics.len() != before {

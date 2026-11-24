@@ -464,15 +464,28 @@ mod standard_take;
 
 #[test]
 fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata() {
-    assert_derived_standard_range(false);
+    assert_derived_standard_range(DerivedRangeMode::Named);
 }
 
 #[test]
 fn anonymous_derived_range_retires_actual_parent_before_reading_child() {
-    assert_derived_standard_range(true);
+    assert_derived_standard_range(DerivedRangeMode::Immediate);
 }
 
-fn assert_derived_standard_range(anonymous: bool) {
+#[test]
+fn bound_anonymous_derived_range_keeps_child_through_second_read() {
+    assert_derived_standard_range(DerivedRangeMode::Bound);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DerivedRangeMode {
+    Named,
+    Immediate,
+    Bound,
+}
+
+fn assert_derived_standard_range(mode: DerivedRangeMode) {
+    let anonymous = mode != DerivedRangeMode::Named;
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -488,7 +501,11 @@ fn assert_derived_standard_range(anonymous: bool) {
         fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child); consume(xs) }";
     let source = if anonymous {
         source.replace("import koven.algorithms.take", "import koven.algorithms.take\nimport koven.algorithms.drop")
-            .replace("borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child)", "val n: Int = 2; observe(drop(take(id(xs), n), 1))")
+            .replace("borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child)", if mode == DerivedRangeMode::Bound {
+                "val n: Int = 2; borrow val child = drop(take(id(xs), n), 1); observe(child); observe(child)"
+            } else {
+                "val n: Int = 2; observe(drop(take(id(xs), n), 1))"
+            })
             .replace("item == 7", "item == 9")
     } else {
         source.to_owned()
@@ -618,13 +635,18 @@ fn assert_derived_standard_range(anonymous: bool) {
                 }
             })
             .collect::<Vec<_>>();
-        let [(observed, name, args), (moved, consumer, value)] = calls.as_slice() else {
+        let [reads @ .., (moved, consumer, value)] = calls.as_slice() else {
             panic!("read the actual child and move the root");
         };
-        assert!(name.contains("observe") && consumer.contains("consume"));
-        let [EntityId::Loan(child_metadata)] = args.as_slice() else {
-            panic!("read real child metadata");
-        };
+        assert!(consumer.contains("consume"));
+        assert_eq!(
+            reads.len(),
+            if mode == DerivedRangeMode::Bound {
+                2
+            } else {
+                1
+            }
+        );
         let [EntityId::Value(owner)] = value.as_slice() else {
             panic!("move actual List owner");
         };
@@ -653,13 +675,24 @@ fn assert_derived_standard_range(anonymous: bool) {
                 })
                 .unwrap()
         };
-        assert_eq!(root_owner(*child_metadata), *child);
+        for (observed, name, args) in reads {
+            assert!(name.contains("observe"));
+            let [EntityId::Loan(child_metadata)] = args.as_slice() else {
+                panic!("read real child metadata");
+            };
+            assert_eq!(root_owner(*child_metadata), *child);
+            assert!(releases[4] < *observed && *observed < releases[5]);
+        }
         assert_eq!(root_owner(root), *owner);
-        assert!(releases[4] < *observed && *observed < releases[5] && releases[5] < *moved);
+        assert!(releases[5] < *moved);
     }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output = run_counted_allocations_in_order(&llvm, &[0]);
-    assert_success(&output, b"child\nmoved\n");
+    if mode == DerivedRangeMode::Bound {
+        assert_success(&output, b"child\nchild\nmoved\n");
+    } else {
+        assert_success(&output, b"child\nmoved\n");
+    }
 }
 
 #[test]
@@ -830,6 +863,65 @@ fn anonymous_derived_range_keeps_unproved_source_and_owner_moves_closed() {
                     *stage == "ownership"
                         && diagnostic.code().to_string() == "L0164"
                         && &source[span.start()..span.end()] == "id(xs)"
+                }),
+            "{body}: {rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn bound_anonymous_derived_range_rejects_moving_the_still_borrowed_root() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for (body, code, fragment) in [
+        (
+            "val n: Int = 2; borrow val child = drop(take(id(xs), n), 1); observe(child); consume(xs); observe(child)",
+            "L0135",
+            "xs",
+        ),
+        (
+            "var n: Int = 2; borrow val child = drop(take(id(xs), n), 1); observe(child)",
+            "L0164",
+            "id(xs)",
+        ),
+        (
+            "val n: Int = 2; borrow val child = drop(drop(take(id(xs), n), 1), 1); observe(child)",
+            "L0164",
+            "id(xs)",
+        ),
+    ] {
+        let source = format!(
+            "{std}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(v: View<Int>): Unit {{}}
+            fun consume(own xs: List<Int>): Unit {{}}
+            fun entry(): Unit {{ val xs = listOf(7,9); {body} }}"
+        );
+        let rejection = UnitSource::analyze_with_type_environment(
+            "bound-anonymous-derived-range-negative.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("the unsupported composition must remain closed");
+        assert!(matches!(rejection.kind, SourceRejectionKind::Diagnostics));
+        assert!(
+            rejection
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    let span = diagnostic.primary_span();
+                    *stage == "ownership"
+                        && diagnostic.code().to_string() == code
+                        && &source[span.start()..span.end()] == fragment
                 }),
             "{body}: {rejection:?}"
         );

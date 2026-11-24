@@ -19,14 +19,7 @@ impl RefineInputs<'_> {
         ) {
             return None;
         }
-        let bindings = self.owned.borrow_results().bindings();
-        let binding = if let Some(index) = self.drop_index {
-            index.binding_initializer(bindings, carrier, None)
-        } else {
-            bindings
-                .iter()
-                .find(|binding| binding.initializer() == carrier)
-        };
+        let binding = self.inline_range_binding(carrier);
         if let Some(binding) = binding
             && let Some(upstream) = binding.upstream_range_source()
         {
@@ -74,7 +67,12 @@ impl RefineInputs<'_> {
                     .ok()?;
                 if let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() {
                     matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
-                        || self.is_inline_derived_range_consumer(consumer, carrier, arguments)
+                        || self.is_inline_derived_range_consumer(
+                            consumer,
+                            carrier,
+                            arguments,
+                            fact.origin(),
+                        )
                 } else {
                     false
                 }
@@ -101,11 +99,26 @@ impl RefineInputs<'_> {
             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()))
         .then_some(upstream)
     }
+    fn inline_range_binding(
+        &self,
+        initializer: UnitExpressionId,
+    ) -> Option<&super::drop_index::BindingFact> {
+        let bindings = self.owned.borrow_results().bindings();
+        if let Some(index) = self.drop_index {
+            index.binding_initializer(bindings, initializer, None)
+        } else {
+            bindings
+                .iter()
+                .find(|binding| binding.initializer() == initializer)
+        }
+    }
+
     fn is_inline_derived_range_consumer(
         &self,
         consumer: UnitExpressionId,
         parent: UnitExpressionId,
         arguments: &[lang_frontend::parser::CallArgument],
+        origin: &UnitLoanTarget,
     ) -> bool {
         use lang_frontend::type_checking::{
             BorrowReturnOrigin, BuiltinType, CallableResultSource, IntrinsicTypeConstructor,
@@ -137,7 +150,14 @@ impl RefineInputs<'_> {
                 && second.argument_index() == 1 && second.parameter_index() == 1
                 && second.mode() == ParameterMode::Borrow && !second.crosses_thread()
                 && self.typed.types().get(second.parameter_type()) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
-            && self.has_range_use(consumer, super::drop_index::RangeRole::ImmediateSource)
+            && (self.has_range_use(consumer, super::drop_index::RangeRole::ImmediateSource)
+                || self.inline_range_binding(consumer).is_some_and(|binding| {
+                    binding.binding().source_unit() == self.source_unit
+                        && binding.storage() == lang_frontend::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
+                        && binding.upstream_range_source().is_none()
+                        && binding.origin() == origin
+                        && binding.source_loan().is_some_and(|loan| loan.call() == consumer && loan.argument() == parent)
+                }))
     }
 
     fn inline_range_iteration_exits(
