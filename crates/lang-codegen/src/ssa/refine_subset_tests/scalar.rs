@@ -618,6 +618,9 @@ fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
     );
 }
 
+#[path = "scalar/constructor_overwrite.rs"]
+mod constructor_overwrite;
+
 #[test]
 fn mixed_nullable_null_literal_overwrite_refines_with_map_rc_and_size() {
     let source = MIXED_NULLABLE_REPLACEMENT_SOURCE.replace("x = replacement", "x = null");

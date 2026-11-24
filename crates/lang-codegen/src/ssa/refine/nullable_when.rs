@@ -4,15 +4,15 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
     ownership_checking::{
-        BorrowBindingStorage, OwnershipBindingKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
-        UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind, UnitDropPoint,
+        UnitDropTarget, UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
     parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ExpressionCategory, IntrinsicTypeConstructor,
-        NominalKind, NullableWhenSubjectCategory, ParameterMode, UnitExpressionId,
-        UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        NominalKind, NullableWhenSubjectCategory, ParameterMode, UnitConstructionTarget,
+        UnitExpressionId, UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -114,6 +114,9 @@ pub(super) fn owned_class_replacement_target(
                 return None;
             }
         }
+        Expression::Call { arguments, .. } if arguments.is_empty() => {
+            checked_empty_replacement_construction(inputs, descriptor.inner_type(), value_id)?;
+        }
         _ => return None,
     }
     let assignment = inputs
@@ -150,6 +153,53 @@ pub(super) fn owned_class_replacement_target(
         return None;
     }
     Some(target)
+}
+
+// Only an empty primary constructor is in this slice. A general call or
+// constructor operand can access the old storage, diverge, or introduce
+// additional obligations; none can rely on the write-only evidence here.
+fn checked_empty_replacement_construction(
+    inputs: &RefineInputs<'_>,
+    inner: UnitTypeId,
+    value: UnitExpressionId,
+) -> Option<()> {
+    let typed = inputs.typed;
+    let inner = inputs.concrete(inner)?;
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(inner)
+    else {
+        return None;
+    };
+    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+    let construction = typed.construction(value)?;
+    let mut plans = inputs
+        .owned
+        .construction_plans()
+        .iter()
+        .filter(|plan| plan.construction() == value);
+    let (Some(plan), None) = (plans.next(), plans.next()) else {
+        return None;
+    };
+    let root = plan.root_obligation()?;
+    (nominal.kind() == NominalKind::Class
+        && arguments.is_empty()
+        && nominal.fields().is_empty()
+        && typed.is_resource_type(inner) == Some(false)
+        && construction.expression() == value
+        && construction.target() == UnitConstructionTarget::Nominal(*declaration)
+        && construction.instance().type_arguments().is_empty()
+        && construction.arguments().is_empty()
+        && inputs.concrete(construction.result_type()) == Some(inner)
+        && typed.expression_falls_through(value) == Some(true)
+        && plan.target() == construction.target()
+        && plan.deliveries().is_empty()
+        && plan.terminating_operand().is_none()
+        && root.kind() == ConstructionRootKind::HeapOwner
+        && root.construction() == value
+        && inputs.concrete(root.result_type()) == Some(inner))
+    .then_some(())
 }
 
 pub(super) struct Source<'a> {
