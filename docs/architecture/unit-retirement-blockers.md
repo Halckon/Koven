@@ -19,7 +19,12 @@ D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_i
 helper 调用旧 `checked()` 的命名测试清点为 **64 项 / 16 个模块**。一个测试可包含多个原源码变体；
 这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，原 135 项测试目标全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
-这不是 11 个独立语言缺陷或 65 项的全量复验。
+这不是 11 个独立语言缺陷或剩余测试的全量复验。
+
+D10-01 另核 `sibling_source_loans` 的两个原顺序：严格 MemoryDocument 与 Rooted 都在两处
+捕获 `xs` 上报 L0135，并共同标注循环体内原声明。旧合同要求两个动态环境各有借用槽，
+但根是同一轮次的 `xs`，须等最后调用才唯一释放。循环外先形成的单闭包对照不提供这些
+证明；不能把词法作用域拒绝当成旧正例已迁，也不在本批默认引入跨作用域延长。
 
 D10-03 更正：`118f74ba` 已把 `error_nodes_do_not_create_ownership_cascades` 迁到
 `analyze_unit_recovery`，MemoryDocument 与 Rooted 都复验通过。普通严格入口仍拒绝 malformed
