@@ -478,11 +478,55 @@ fn bound_standard_take_from_an_inline_loan_holds_the_actual_backing_list() {
     assert_standard_take(StandardRangeMode::InlineBound);
 }
 
+#[test]
+fn standard_take_inline_source_reads_its_named_immutable_count() {
+    assert_standard_take(StandardRangeMode::InlineNamedCount);
+}
+
+#[test]
+fn standard_take_inline_source_does_not_admit_mutable_or_computed_counts() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+
+    let provider = include_str!("../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for (declaration, count) in [("var n: Int = 2", "n"), ("val n: Int = 1", "n + 1")] {
+        let source = format!("{provider}
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(v: View<Int>): Unit {{}}
+        fun main(): Unit {{ val xs = listOf(7, 9); {declaration}; observe(take(id(xs), {count})) }}");
+        let rejected = UnitSource::analyze_with_type_environment(
+            "inline-take-count-negative.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("neither a mutable slot nor a computation qualifies as an immutable count name");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!("only the unsupported incoming borrow should be rejected: {rejected:?}");
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        let span = diagnostic.primary_span();
+        assert_eq!(
+            &source[span.start() as usize..span.end() as usize],
+            "id(xs)"
+        );
+    }
+}
+
 enum StandardRangeMode {
     Bound,
     NamedImmediate,
     InlineImmediate,
     InlineBound,
+    InlineNamedCount,
 }
 
 fn assert_standard_take(mode: StandardRangeMode) {
@@ -509,6 +553,12 @@ fn assert_standard_take(mode: StandardRangeMode) {
             "borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part)",
             "observe(take(id(xs), 1))",
         ),
+        StandardRangeMode::InlineNamedCount => source
+            .replace(
+                "borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part)",
+                "val n: Int = 2; observe(take(id(xs), n))",
+            )
+            .replace("println(\"wrong item\")", "println(\"second\")"),
         StandardRangeMode::InlineBound => source.replace(
             "borrow val backing = id(xs); borrow val part = take(backing, 1)",
             "borrow val part = take(id(xs), 1)",
@@ -570,6 +620,39 @@ fn assert_standard_take(mode: StandardRangeMode) {
                 _ => None,
             })
             .unwrap();
+        if matches!(mode, StandardRangeMode::InlineNamedCount) {
+            use crate::ssa::model::ScalarConstant;
+            let root_of = |id| {
+                let place = body
+                    .instructions
+                    .iter()
+                    .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                        (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)])
+                            if *loan == id =>
+                        {
+                            Some(*place)
+                        }
+                        _ => None,
+                    })
+                    .expect("the actual incoming loan has a BorrowBegin");
+                body.instructions
+                    .iter()
+                    .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                        (Operation::RootPlace { owner }, [EntityId::Place(p)]) if *p == place => {
+                            Some(*owner)
+                        }
+                        _ => None,
+                    })
+                    .expect("the loan has a real root place")
+            };
+            assert_eq!(EntityId::Value(root_of(root)), *owner);
+            assert_ne!(count_loan, root);
+            assert_ne!(count_loan, returned);
+            let count_owner = root_of(count_loan);
+            assert!(body.instructions.iter().any(|inst| inst.results.as_slice()
+                == [EntityId::Value(count_owner)]
+                && inst.operation == Operation::Constant(ScalarConstant::Integer(2))));
+        }
         let after_range = block
             .instructions
             .iter()
@@ -579,7 +662,9 @@ fn assert_standard_take(mode: StandardRangeMode) {
             .collect::<Vec<_>>();
         if matches!(
             mode,
-            StandardRangeMode::NamedImmediate | StandardRangeMode::InlineImmediate
+            StandardRangeMode::NamedImmediate
+                | StandardRangeMode::InlineImmediate
+                | StandardRangeMode::InlineNamedCount
         ) {
             let [
                 Operation::BorrowEnd {
@@ -636,7 +721,11 @@ fn assert_standard_take(mode: StandardRangeMode) {
         assert!(matches!(move_owner, Operation::DirectCall { .. }));
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let output = run_counted_allocations_in_order(&llvm, &[0]);
-        assert_success(&output, b"range\nmoved\n");
+        if matches!(mode, StandardRangeMode::InlineNamedCount) {
+            assert_success(&output, b"range\nsecond\nmoved\n");
+        } else {
+            assert_success(&output, b"range\nmoved\n");
+        }
     }
 }
 

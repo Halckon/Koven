@@ -110,7 +110,9 @@ impl Checker<'_> {
             if arguments
                 .iter()
                 .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
-                || !is_literal(count.value)
+                || !(is_literal(count.value)
+                    || matches!(destination, Destination::Call(_))
+                        && self.inline_range_count_is_immutable_local(count.value))
                 || carrier_call.arguments().len() != 2
             {
                 return None;
@@ -169,6 +171,20 @@ impl Checker<'_> {
             producer,
             loan: None,
         })
+    }
+
+    /// Unlike an expression evaluated during this call, reading an already formed
+    /// immutable local cannot introduce an exit or interfere with the incoming loan.
+    /// The caller separately verifies that this exact argument has builtin Int type.
+    fn inline_range_count_is_immutable_local(&self, count: ExpressionId) -> bool {
+        let Ok(node) = self.parsed.ast().expressions().get(count) else {
+            return false;
+        };
+        matches!(node.payload(), Expression::Name)
+            && self.reference_symbol(node.span()).is_some_and(|symbol| {
+                self.variable_kinds.get(&symbol) == Some(&VariableKind::Val)
+                    && self.formed_owned_locals.contains(&symbol)
+            })
     }
 
     pub(super) fn inline_range_argument(&self, call: ExpressionId, argument: ExpressionId) -> bool {
