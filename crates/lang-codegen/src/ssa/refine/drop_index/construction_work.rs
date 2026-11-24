@@ -99,3 +99,73 @@ fn duplicate_constructor_rows_are_rejected_without_masking_another_plan() {
         Some(other)
     );
 }
+
+#[test]
+fn terminated_constructors_probe_once_per_caller_without_allocating() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{model::Operation, refine::observe_routing},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    for callers in [8, 16] {
+        let mut source =
+            String::from("class Node(val first: Int, val second: Int)\nfun prefix(): Int = 1\n");
+        for index in 0..callers {
+            writeln!(
+                source,
+                "fun terminate{index}(flag: Boolean): Unit {{ val result = Node(prefix(), if (flag) {{ loop {{ return }}; 1 }} else {{ loop {{ return }}; 2 }}) }}"
+            )
+            .unwrap();
+        }
+        source += "fun entry(): Unit {\n";
+        for index in 0..callers {
+            writeln!(source, "terminate{index}(true)").unwrap();
+        }
+        source += "}";
+        let unit = UnitSource::analyze("terminated-constructor-work.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let rows = unit.ownership().construction_plans();
+        assert_eq!(rows.len(), callers);
+        assert!(rows.iter().all(|row| {
+            row.root_obligation().is_none()
+                && row.terminating_operand().is_some()
+                && row.deliveries().len() == 1
+        }));
+        let counts = measure(|| {
+            let ((program, entry), routes) = {
+                let (lowered, routes) = observe_routing(|| {
+                    unit.lower_entry(unit.declaration("entry", SymbolKind::Function))
+                });
+                (lowered.unwrap(), routes)
+            };
+            let module = program.module(entry.module()).unwrap();
+            let prefix = module
+                .functions
+                .iter()
+                .find(|fun| fun.name.contains(".prefix."))
+                .unwrap();
+            let lowered = module
+                .functions
+                .iter()
+                .filter(|fun| fun.name.contains(".terminate"));
+            assert_eq!(lowered.clone().count(), callers);
+            for fun in lowered {
+                assert!(routes.contains(&fun.name), "{routes:?}");
+                assert_eq!(fun.instructions.iter().filter(|op| matches!(
+                    op.operation, Operation::DirectCall { callee, .. } if callee == prefix.id
+                )).count(), 1);
+                assert!(!fun.instructions.iter().any(|op| matches!(
+                    op.operation,
+                    Operation::HeapAllocate { .. } | Operation::Drop { .. }
+                )));
+            }
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        });
+        assert_eq!(
+            counts,
+            (callers, callers),
+            "one Unit scan and one probe per caller"
+        );
+    }
+}
