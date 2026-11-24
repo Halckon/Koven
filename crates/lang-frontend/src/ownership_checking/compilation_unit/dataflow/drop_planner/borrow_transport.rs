@@ -1,5 +1,5 @@
 //! Move real pending source tokens across inner return; do not reconstruct ends from facts.
-use super::{DropPlanner, ValueState};
+use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::{
     ast::ExpressionId,
     ownership_checking::{
@@ -7,6 +7,7 @@ use crate::{
     },
     type_checking::{CallableResultSource, UnitCallTarget, UnitExpressionId},
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub(super) struct PendingTransport {
@@ -160,56 +161,76 @@ impl DropPlanner<'_, '_> {
     pub(super) fn return_borrow_retirements(
         &self,
     ) -> Vec<crate::ownership_checking::compilation_unit::loan::ReturnBorrowRetirement> {
-        self.checker
-            .return_borrow_candidates
+        let candidates = &self.checker.return_borrow_candidates;
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut transactions = BTreeMap::new();
+        for transaction in self.iteration_actions.consumer_transports() {
+            let [consumer, _] = transaction.ended_loans();
+            let key = (consumer.call(), consumer.argument());
+            if candidates.contains_key(&key) {
+                transactions
+                    .entry(key)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(transaction));
+            }
+        }
+
+        // One planner belongs to one source. Preserve the original action ordinal
+        // while collecting only the terminal exits nominated by these candidates.
+        let mut actions: BTreeMap<_, Vec<_>> = candidates
+            .values()
+            .map(|&(_, exit)| (exit.index(), Vec::new()))
+            .collect();
+        for (ordinal, (point, action)) in self.iteration_actions.iter().enumerate() {
+            if let PlannerDropPoint::ControlTransfer(exit) = point
+                && let Some(records) = actions.get_mut(&exit.index())
+            {
+                records.push((ordinal, action));
+            }
+        }
+        candidates
             .iter()
-            .filter_map(|(&(call, argument), &(control, exit))| {
-                self.seal_return_borrow_retirement(call, argument, control, exit)
+            .filter_map(|(key, &(control, exit))| {
+                let transaction = transactions.get(key)?.as_ref()?;
+                self.seal_return_borrow_retirement(
+                    control,
+                    exit,
+                    transaction,
+                    actions.get(&exit.index())?,
+                )
             })
             .collect()
     }
 
     fn seal_return_borrow_retirement(
         &self,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
         control: ExpressionId,
         exit: ExpressionId,
+        transaction: &UnitBorrowCallTransportFact,
+        actions: &[(usize, &Action)],
     ) -> Option<crate::ownership_checking::compilation_unit::loan::ReturnBorrowRetirement> {
-        use super::PlannerDropPoint;
         use crate::ownership_checking::{
             UnitDropPoint, UnitDropTarget, UnitLoanTarget,
             compilation_unit::loan::ReturnBorrowRetirement,
         };
         let exit = self.checker.unit_expression(exit);
-        let transactions = self.iteration_actions.consumer_transports();
-        let mut matches = transactions.iter().filter(|transaction| {
-            let [consumer, _] = transaction.ended_loans();
-            consumer.call() == call && consumer.argument() == argument
-        });
-        let Some(transaction) = matches.next() else {
-            return None;
-        };
         let [consumer, source] = transaction.ended_loans();
         let UnitLoanTarget::Place(place) = source.target() else {
             return None;
         };
-        if matches.next().is_some()
-            || !place.is_root()
+        if !place.is_root()
             || consumer.target() != source.target()
             || consumer.kind() != LoanKind::Shared
             || source.kind() != LoanKind::Shared
         {
             return None;
         }
-        let point = PlannerDropPoint::ControlTransfer(exit.expression());
         let mut child = None;
         let mut parent = None;
         let mut release = None;
-        for (ordinal, (actual, action)) in self.iteration_actions.iter().enumerate() {
-            if *actual != point {
-                continue;
-            }
+        for &(ordinal, action) in actions {
             match action {
                 Action::EndCallLoan(loan) if loan == consumer => {
                     if child.replace(ordinal).is_some() {
@@ -221,10 +242,11 @@ impl DropPlanner<'_, '_> {
                         return None;
                     }
                 }
-                Action::Drop(fact) if fact.target() == UnitDropTarget::Named(place.root()) => {
-                    if release.replace((ordinal, *fact)).is_some() {
-                        return None;
-                    }
+                Action::Drop(fact)
+                    if fact.target() == UnitDropTarget::Named(place.root())
+                        && release.replace((ordinal, *fact)).is_some() =>
+                {
+                    return None;
                 }
                 _ => {}
             }

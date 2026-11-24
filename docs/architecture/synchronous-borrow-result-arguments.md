@@ -58,6 +58,8 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 `consume(xs)`。`id` 的借用结果来自该局部 owner，外层选择普通 Borrow 参数；继续边为
 整数常量。这里不是通用 CFG 准入。source-qualified 调用索引按文件惰性创建一次，
 命中后仍核查具体 AST、绑定和类型，不能把另一调用的形态作为本次证明。
+退出证明按 consumer 实参与 return 位置收集已发生的动作，每个源仅遍历一次真实清理序列，
+保留动作原序及重证拒绝。
 
 真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束
 child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
