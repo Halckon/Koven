@@ -33,6 +33,9 @@ impl Checker<'_> {
             }
             scope.loan.as_ref().map(|loan| loan.source)
         });
+        self.range_use_slots
+            .entry(call)
+            .or_insert(self.borrow_results.range_uses.len());
         self.borrow_results
             .range_uses
             .push(crate::ownership_checking::RangeUseFact {
@@ -87,10 +90,25 @@ impl Checker<'_> {
             crate::ownership_checking::UnitLoanTarget,
         >,
     > {
+        let expression = self.unit_expression(expression);
+        let slot = *self.range_use_slots.get(&expression)?;
         self.borrow_results
             .range_uses
-            .iter()
-            .find(|fact| fact.expression() == self.unit_expression(expression))
+            .get(slot)
+            .filter(|fact| fact.expression() == expression)
+    }
+
+    pub(super) fn rollback_range_uses(&mut self, len: usize) {
+        let uses = &mut self.borrow_results.range_uses;
+        // The index names the first occurrence. Removing a later duplicate
+        // must not revoke an earlier fact kept by the transaction.
+        for (offset, fact) in uses[len..].iter().enumerate() {
+            let key = fact.expression();
+            if self.range_use_slots.get(&key) == Some(&(len + offset)) {
+                self.range_use_slots.remove(&key);
+            }
+        }
+        uses.truncate(len);
     }
     pub(super) fn is_range_return_expression(&self, expression: ExpressionId) -> bool {
         self.borrow_results

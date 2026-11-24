@@ -241,7 +241,7 @@ impl Checker<'_> {
         self.receiver_activations.truncate(lengths.9);
         // A consumer cannot outlive the source loan removed by this transaction.
         self.borrow_results.call_uses.truncate(lengths.10);
-        self.borrow_results.range_uses.truncate(lengths.11);
+        self.rollback_range_uses(lengths.11);
     }
 
     fn restore_flow_states(mut flows: Flows, entry: &State) -> Flows {

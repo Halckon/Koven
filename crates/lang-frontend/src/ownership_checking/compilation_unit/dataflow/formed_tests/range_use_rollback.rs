@@ -67,6 +67,28 @@ fn rejected_assignment_keeps_prefix_and_revokes_rhs_range_use() {
             "rangeView(source,0,1)"
         );
         assert!(call_span.start() < checker.diagnostics[0].primary_span().start());
+        let rolled_back = checker
+            .parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                let span = node.span();
+                (span.start() > call_span.start()
+                    && fixture.sources.slice(span) == Ok("rangeView(source,0,1)"))
+                .then_some(id)
+            })
+            .expect("the distinct RHS Range expression");
+        assert_eq!(
+            checker.range_use(uses[0].expression().expression()),
+            Some(&uses[0]),
+        );
+        assert!(
+            !checker
+                .range_use_slots
+                .contains_key(&checker.unit_expression(rolled_back))
+        );
+        assert!(checker.range_use(rolled_back).is_none());
         assert_source_loans_present(checker);
     });
     // The existing aggregate failure gate already revokes public/raw products.
@@ -86,6 +108,12 @@ fn successful_assignment_keeps_both_range_uses_and_sources() {
         let uses = checker.borrow_results.range_uses();
         assert_eq!(uses.len(), 2);
         assert_ne!(uses[0].expression(), uses[1].expression());
+        for usage in uses {
+            assert_eq!(
+                checker.range_use(usage.expression().expression()),
+                Some(usage),
+            );
+        }
         assert_source_loans_present(checker);
     });
     let raw = fixture.dataflow(&parts);
