@@ -9,7 +9,7 @@ use lang_frontend::{
     source::SourceMap,
     type_checking::{UnitExpressionId, UnitStatementId},
 };
-use support::{Case, Facts, observe, observe_legacy_instance_identity, observe_with};
+use support::{Case, Facts, observe, observe_with};
 
 fn rejected(body: String, code: &'static str, needle: &'static str, primary: &'static str) -> Case {
     Case {
@@ -258,155 +258,177 @@ fn inspect(
     } else {
         "{ read(value) }"
     };
-    match facts {
-        Facts::Single(file, names, owned) => {
-            let symbol = |name| {
-                let items = names
-                    .symbols()
-                    .iter()
-                    .filter(|s| {
-                        s.name() == name && (name == "saved" || s.kind() == SymbolKind::ForBinding)
-                    })
-                    .collect::<Vec<_>>();
-                let [item] = items.as_slice() else {
-                    panic!("unique real For binding {name}")
-                };
-                item.id()
-            };
-            let old = expression(sources, file, old_text);
-            let new = expression(sources, file, new_text);
-            let old_root = ClosureCaptureSource::Symbol(symbol(if component == "value" {
-                "key"
-            } else {
-                "value"
-            }));
-            let new_root = ClosureCaptureSource::Symbol(symbol(component));
-            inspect_single_instances(
-                owned,
-                old,
-                new,
-                old_root,
-                new_root,
-                DropPoint::AfterStatement(old_declaration(sources, file)),
-                expression(sources, file, "saved()"),
-            );
-            inspect_exit!(
-                owned,
-                expression(sources, file, new_text),
-                expression(sources, file, old_text),
-                symbol("key"),
-                symbol("value"),
-                ClosureCaptureSource::Symbol,
-                IterationCleanupAction,
-                IterationExitKind,
-                DropPoint,
-                component,
-                transfer,
-                symbol("saved"),
-                DropPoint::AfterStatement(old_declaration(sources, file)),
-                expression(sources, file, "saved()"),
-                DropTarget
-            );
-        }
-        Facts::Unit(file, names, owned) => {
-            let [unit] = names.names().source_units() else {
-                panic!("one source unit")
-            };
-            let symbol = |name| {
-                let items = unit
-                    .resolution()
-                    .symbols()
-                    .iter()
-                    .filter(|s| {
-                        s.name() == name && (name == "saved" || s.kind() == SymbolKind::ForBinding)
-                    })
-                    .collect::<Vec<_>>();
-                let [item] = items.as_slice() else {
-                    panic!("unique real unit For binding {name}")
-                };
-                names
-                    .names()
-                    .references()
-                    .iter()
-                    .find_map(|r| match r.target() {
-                        UnitReferenceTarget::Symbol(s)
-                            if s.source_unit() == unit.source_unit() && s.symbol() == item.id() =>
-                        {
-                            Some(*s)
-                        }
-                        _ => None,
-                    })
-                    .expect("qualified symbol from actual reference")
-            };
-            let old = expression(sources, file, old_text);
-            let new = expression(sources, file, new_text);
-            let old_point = UnitDropPoint::AfterStatement(UnitStatementId::new(
-                unit.source_unit(),
-                old_declaration(sources, file),
-            ));
-            let saved = symbol("saved");
-            inspect_exit!(
-                owned,
-                UnitExpressionId::new(unit.source_unit(), new),
-                UnitExpressionId::new(unit.source_unit(), old),
-                symbol("key"),
-                symbol("value"),
-                UnitClosureCaptureSource::Symbol,
-                UnitIterationCleanupAction,
-                UnitIterationExitKind,
-                UnitDropPoint,
-                component,
-                transfer,
-                saved,
-                old_point,
-                UnitExpressionId::new(unit.source_unit(), expression(sources, file, "saved()")),
-                UnitDropTarget
-            );
-            // Unit records the capture end as metadata before the environment
-            // drop; neither may move past the component cleanup. This is not
-            // the dynamic instance/slot proof retained in the legacy branch.
-            let exit = owned.map_iterations()[0]
-                .exits()
-                .iter()
-                .find(|exit| {
-                    matches!(
-                        exit.kind(),
-                        UnitIterationExitKind::Break(_)
-                            | UnitIterationExitKind::Continue(_)
-                            | UnitIterationExitKind::Return(_)
-                    )
-                })
-                .expect("jump exit");
-            let new = UnitExpressionId::new(unit.source_unit(), new);
-            let value = symbol("value");
-            let relevant = exit
-                .actions()
-                .iter()
-                .filter_map(|action| match action {
-                    UnitIterationCleanupAction::EndCaptureLoan { closure, .. }
-                        if *closure == new =>
-                    {
-                        Some("capture end")
-                    }
-                    UnitIterationCleanupAction::Drop(drop)
-                        if drop.target() == UnitDropTarget::Named(saved)
-                            && drop.point() == exit.point() =>
-                    {
-                        Some("environment drop")
-                    }
-                    UnitIterationCleanupAction::EndBinding { symbol, .. } if *symbol == value => {
-                        Some("value end")
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                relevant,
-                ["capture end", "environment drop", "value end"],
-                "{exit:?}"
-            );
-        }
-    }
+    let Facts(file, names, owned) = facts;
+    let [unit] = names.names().source_units() else {
+        panic!("one source unit")
+    };
+    let symbol = |name| {
+        let items = unit
+            .resolution()
+            .symbols()
+            .iter()
+            .filter(|s| s.name() == name && (name == "saved" || s.kind() == SymbolKind::ForBinding))
+            .collect::<Vec<_>>();
+        let [item] = items.as_slice() else {
+            panic!("unique real unit For binding {name}")
+        };
+        names
+            .names()
+            .references()
+            .iter()
+            .find_map(|r| match r.target() {
+                UnitReferenceTarget::Symbol(s)
+                    if s.source_unit() == unit.source_unit() && s.symbol() == item.id() =>
+                {
+                    Some(*s)
+                }
+                _ => None,
+            })
+            .expect("qualified symbol from actual reference")
+    };
+    let old = expression(sources, file, old_text);
+    let new = expression(sources, file, new_text);
+    let old_point = UnitDropPoint::AfterStatement(UnitStatementId::new(
+        unit.source_unit(),
+        old_declaration(sources, file),
+    ));
+    let saved = symbol("saved");
+    inspect_exit!(
+        owned,
+        UnitExpressionId::new(unit.source_unit(), new),
+        UnitExpressionId::new(unit.source_unit(), old),
+        symbol("key"),
+        symbol("value"),
+        UnitClosureCaptureSource::Symbol,
+        UnitIterationCleanupAction,
+        UnitIterationExitKind,
+        UnitDropPoint,
+        component,
+        transfer,
+        saved,
+        old_point,
+        UnitExpressionId::new(unit.source_unit(), expression(sources, file, "saved()")),
+        UnitDropTarget
+    );
+    // Unit records the capture end as metadata before the environment
+    // drop; neither may move past the component cleanup. This is not
+    // the dynamic instance/slot proof retained in the legacy branch.
+    let exit = owned.map_iterations()[0]
+        .exits()
+        .iter()
+        .find(|exit| {
+            matches!(
+                exit.kind(),
+                UnitIterationExitKind::Break(_)
+                    | UnitIterationExitKind::Continue(_)
+                    | UnitIterationExitKind::Return(_)
+            )
+        })
+        .expect("jump exit");
+    let new = UnitExpressionId::new(unit.source_unit(), new);
+    let value = symbol("value");
+    let relevant = exit
+        .actions()
+        .iter()
+        .filter_map(|action| match action {
+            UnitIterationCleanupAction::EndCaptureLoan { closure, .. } if *closure == new => {
+                Some("capture end")
+            }
+            UnitIterationCleanupAction::Drop(drop)
+                if drop.target() == UnitDropTarget::Named(saved)
+                    && drop.point() == exit.point() =>
+            {
+                Some("environment drop")
+            }
+            UnitIterationCleanupAction::EndBinding { symbol, .. } if *symbol == value => {
+                Some("value end")
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        relevant,
+        ["capture end", "environment drop", "value end"],
+        "{exit:?}"
+    );
+    Ok(())
+}
+
+// Keep the unavailable dynamic environment identity oracle local to this one
+// matrix; the shared safety harness and other suites use only Unit.
+fn inspect_legacy_replacement(case: &Case, component: &str, transfer: &str) -> Result<(), String> {
+    use lang_frontend::{
+        name_resolution::resolve_names,
+        type_checking::{check_types, complete_file_types, standard_environments},
+    };
+    assert!(case.rejected.is_none());
+    let (sources, _, file, _) = support::prepare(case)?;
+    let (name_environment, environment) = standard_environments();
+    let names = resolve_names(&sources, &file, &name_environment)
+        .map_err(|e| format!("legacy names {e:?}"))?;
+    assert!(names.diagnostics().is_empty());
+    let typed = check_types(&sources, &file, &names, &environment)
+        .map_err(|e| format!("legacy raw {e:?}"))?;
+    assert!(typed.diagnostics().is_empty());
+    let complete = complete_file_types(&sources, &file, &names, &environment, &typed)
+        .map_err(|e| format!("legacy complete {e:?}"))?;
+    assert!(complete.is_same_analysis(&typed));
+    let owned = check_ownership(&sources, &file, &names, complete.types())
+        .map_err(|e| format!("legacy ownership {e:?}"))?;
+    assert!(owned.is_compatible_with(&names, &typed));
+    assert!(owned.diagnostics().is_empty());
+    assert!(owned.deferred().is_empty());
+    assert!(!owned.captures().is_empty());
+    validate_iteration_facts(&file, &names, &typed, &owned)
+        .map_err(|e| format!("legacy facts {e:?}"))?;
+    let (sources, file, names, owned) = (&sources, &file, &names, &owned);
+    let (old_text, new_text) = if component == "value" {
+        ("{ read(key) }", "{ read(value) }")
+    } else {
+        ("{ read(value) }", "{ read(key) }")
+    };
+    let symbol = |name| {
+        let items = names
+            .symbols()
+            .iter()
+            .filter(|s| s.name() == name && (name == "saved" || s.kind() == SymbolKind::ForBinding))
+            .collect::<Vec<_>>();
+        let [item] = items.as_slice() else {
+            panic!("unique real For binding {name}")
+        };
+        item.id()
+    };
+    let old = expression(sources, file, old_text);
+    let new = expression(sources, file, new_text);
+    let old_root =
+        ClosureCaptureSource::Symbol(symbol(if component == "value" { "key" } else { "value" }));
+    let new_root = ClosureCaptureSource::Symbol(symbol(component));
+    inspect_single_instances(
+        owned,
+        old,
+        new,
+        old_root,
+        new_root,
+        DropPoint::AfterStatement(old_declaration(sources, file)),
+        expression(sources, file, "saved()"),
+    );
+    inspect_exit!(
+        owned,
+        expression(sources, file, new_text),
+        expression(sources, file, old_text),
+        symbol("key"),
+        symbol("value"),
+        ClosureCaptureSource::Symbol,
+        IterationCleanupAction,
+        IterationExitKind,
+        DropPoint,
+        component,
+        transfer,
+        symbol("saved"),
+        DropPoint::AfterStatement(old_declaration(sources, file)),
+        expression(sources, file, "saved()"),
+        DropTarget
+    );
     Ok(())
 }
 
@@ -430,11 +452,9 @@ fn replacement_capture_ends_before_components_on_break_continue_and_return() {
                 results.iter().all(|r| matches!(r, Ok(true))),
                 "component={component} transfer={transfer}: {results:#?}"
             );
-            let legacy = observe_legacy_instance_identity(&case, |sources, facts| {
-                inspect(sources, facts, component, transfer)
-            });
+            let legacy = inspect_legacy_replacement(&case, component, transfer);
             assert!(
-                matches!(legacy, Ok(true)),
+                matches!(legacy, Ok(())),
                 "legacy instance slot/address {component} {transfer}: {legacy:#?}"
             );
         }
