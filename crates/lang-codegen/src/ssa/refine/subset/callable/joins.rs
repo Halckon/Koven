@@ -37,6 +37,15 @@ impl Checker<'_, '_> {
                 .call_site(self.inputs.source_token, self.id(root))
                 .and_then(|site| self.inputs.function_ids.get(site.key()))
                 .and_then(|callee| self.inputs.callable_returns.get(callee).copied()),
+            Expression::Binary {
+                left,
+                operator: lang_frontend::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                let rhs = self.null_local_elvis_closure(root, *left, *right)?;
+                self.callable_ssa_type(rhs)
+            }
             Expression::If {
                 condition,
                 then_branch,
@@ -87,6 +96,21 @@ impl Checker<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    fn null_local_elvis_closure(
+        &self,
+        expression: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> Option<ExpressionId> {
+        crate::ssa::refine::elvis::null_local_closure(
+            self.inputs,
+            expression,
+            left,
+            right,
+            |symbol| self.storage_free_nulls.contains(&symbol),
+        )
     }
 
     fn callable_branch_tail(
@@ -167,6 +191,17 @@ impl Checker<'_, '_> {
             }
             Expression::Name | Expression::Call { .. } => {
                 self.callable_value(root) && self.expression(root)
+            }
+            Expression::Binary {
+                left,
+                operator: lang_frontend::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } => {
+                let rhs = self.null_local_elvis_closure(root, left, right);
+                let ok = rhs.is_some_and(|rhs| self.callable_value_expr(rhs));
+                self.migrated |= ok;
+                ok
             }
             Expression::If {
                 condition,

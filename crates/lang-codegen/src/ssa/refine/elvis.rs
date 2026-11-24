@@ -1,4 +1,4 @@
-//! Bounded ownership evidence for a direct nullable owner call with an empty return fallback.
+//! Shared admission receipts for the supported Elvis shapes.
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
     ast::ExpressionId,
@@ -34,8 +34,28 @@ pub(super) fn storage_free_null_local(
         && crate::ssa::lowering_support::is_null_literal(inputs.parsed, initializer)
 }
 
-/// A known-null local cannot bypass a bare return. The binding was admitted
-/// without a slot; lowering must still emit the left read's cleanup point.
+fn null_local_operand(
+    inputs: &RefineInputs<'_>,
+    left: ExpressionId,
+    storage_free: impl FnOnce(UnitSymbolId) -> bool,
+) -> bool {
+    let Ok(node) = inputs.parsed.ast().expressions().get(left) else {
+        return false;
+    };
+    let span = node.span();
+    matches!(node.payload(), Expression::Name)
+        && inputs
+            .typed
+            .expression_type(UnitExpressionId::new(inputs.source_unit, left))
+            .is_some_and(|ty| is_null_only(inputs, ty))
+        && inputs
+            .references
+            .get(&(span.start(), span.end()))
+            .copied()
+            .is_some_and(storage_free)
+}
+
+/// A known-null local cannot bypass a bare return.
 pub(super) fn null_local_returns(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
@@ -44,26 +64,48 @@ pub(super) fn null_local_returns(
     storage_free: impl FnOnce(UnitSymbolId) -> bool,
 ) -> bool {
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ast = inputs.parsed.ast();
-    let (Ok(left_node), Ok(right_node)) =
-        (ast.expressions().get(left), ast.expressions().get(right))
-    else {
-        return false;
-    };
-    let span = left_node.span();
-    matches!(left_node.payload(), Expression::Name)
-        && matches!(right_node.payload(), Expression::Return { value: None, .. })
-        && inputs
-            .typed
-            .expression_type(at(left))
-            .is_some_and(|ty| is_null_only(inputs, ty))
-        && inputs.typed.expression_falls_through(at(expression)) == Some(false)
+    inputs.typed.expression_falls_through(at(expression)) == Some(false)
         && inputs.typed.expression_falls_through(at(right)) == Some(false)
         && inputs
-            .references
-            .get(&(span.start(), span.end()))
-            .copied()
-            .is_some_and(storage_free)
+            .parsed
+            .ast()
+            .expressions()
+            .get(right)
+            .is_ok_and(|node| matches!(node.payload(), Expression::Return { value: None, .. }))
+        && null_local_operand(inputs, left, storage_free)
+}
+
+/// Matches the frontend's RHS-only callable delivery. The concrete lambda,
+/// not the result's abstract function type, defines the SSA representation.
+pub(super) fn null_local_closure(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+    storage_free: impl FnOnce(UnitSymbolId) -> bool,
+) -> Option<ExpressionId> {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ty = inputs.typed.expression_type(at(expression))?;
+    if inputs.typed.expression_type(at(right)) != Some(ty)
+        || !matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Function { .. })
+        )
+        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
+        || !null_local_operand(inputs, left, storage_free)
+    {
+        return None;
+    }
+    let mut root = right;
+    loop {
+        match inputs.parsed.ast().expressions().get(root).ok()?.payload() {
+            Expression::Group { expression } => root = *expression,
+            Expression::Lambda { .. } if inputs.callables.contains_key(&at(root)) => {
+                return Some(root);
+            }
+            _ => return None,
+        }
+    }
 }
 
 pub(super) fn returning_call_operand(

@@ -278,3 +278,26 @@ fn bottom_nullable_elvis_returns_before_replacing_loop_callable() {
         b"initial\nbefore\n",
     );
 }
+
+#[test]
+fn bottom_nullable_elvis_delivers_the_selected_loop_callable() {
+    let source = "fun run(flags: List<Boolean>) {
+        var f: () -> Unit = {}
+        val none: Nothing? = null
+        for (_ in flags) { block { f = (none ?: ({ val selected = 1 })) }\nbreak }
+        val used = f()
+    }";
+    exact_original(source, None);
+    let visible = source
+        .replace(
+            "var f: () -> Unit = {}",
+            "var f: () -> Unit = { println(\"initial\") }",
+        )
+        .replace("val selected = 1", "println(\"selected\")");
+    observe(
+        &visible,
+        "run(listOf<Boolean>()); run(listOf(true, false))",
+        1,
+        b"initial\nselected\n",
+    );
+}

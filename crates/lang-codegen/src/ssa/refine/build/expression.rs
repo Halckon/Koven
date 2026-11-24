@@ -530,6 +530,23 @@ impl Builder<'_, '_> {
                     _ => Err(error(LoweringErrorKind::InvalidModel, span)),
                 };
             }
+            if crate::ssa::refine::elvis::null_local_closure(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| self.storage_free_nulls.contains(&symbol),
+            )
+            .is_some()
+            {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(left)))?;
+                let value = self
+                    .required(right)?
+                    .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                // The selected RHS becomes the Elvis result without a second owner.
+                self.deliver(right);
+                return Ok(Lowered::Value(value));
+            }
             return self.returning_owned_elvis(expression, left, right, span);
         }
         if matches!(
