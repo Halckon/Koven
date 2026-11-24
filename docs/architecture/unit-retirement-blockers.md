@@ -21,6 +21,12 @@ helper 调用旧 `checked()` 的命名测试清点为 **65 项 / 16 个模块**�
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或 65 项的全量复验。
 
+E2-02 的本地测试原型（独立分支 `aa26bec3`，未纳入本集成）只对原用例的精确
+调用与实参启用探针。MemoryDocument 和 Rooted 两种输入均验证了真实提前出口的动作顺序：
+先结束子借用，再结束转移中保留的上游来源，最后释放 backing owner；正常调用交接仍存在。
+这只验证前端清理计划。默认入口仍报 L0164，尚无提前边的普通 Refine、LLVM 或 native 对照，
+不能以原型销账或放行默认路由。
+
 规格与例外以 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)、
 [同步 Borrow 实参](synchronous-borrow-result-arguments.md) 和 [E3 当前对账](ownership-refinement-status.md)
 为准。本清单不重复追踪已闭合的性能切片、纯命名清理或已明确不属于当前 Phase 的能力。
