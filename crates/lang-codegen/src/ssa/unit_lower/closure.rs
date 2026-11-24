@@ -333,9 +333,8 @@ pub(in crate::ssa) mod layout {
                     .ast()
                     .statements()
                     .iter()
-                    .filter_map(|(_, node)| {
-                        matches!(node.payload(), Statement::For { .. }).then(|| node.span())
-                    })
+                    .filter(|(_, node)| matches!(node.payload(), Statement::For { .. }))
+                    .map(|(_, node)| node.span())
                     .collect::<Vec<_>>();
                 loops.sort_unstable_by_key(|span| (span.start(), std::cmp::Reverse(span.end())));
                 let mut stack: Vec<Span> = Vec::new();
@@ -374,8 +373,7 @@ pub(in crate::ssa) mod layout {
         source: &BTreeMap<usize, (Span, Span, VariableKind, ExpressionId)>,
         symbol: UnitSymbolId,
         concrete: UnitTypeId,
-        scope: Span,
-        capture: Span,
+        (scope, capture): (Span, Span),
         mutable: impl FnOnce(Span) -> Option<UnitExpressionId>,
     ) -> Option<()> {
         let (names, typed, owned) = facts;
@@ -739,8 +737,7 @@ pub(in crate::ssa) mod layout {
                                 locals,
                                 symbol,
                                 concrete,
-                                instance.span(),
-                                capture_span,
+                                (instance.span(), capture_span),
                                 |binding| {
                                     let index = mutable_layout.get_or_insert_with(|| {
                                         MutablePointerLayoutFacts::index(
