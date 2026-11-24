@@ -343,10 +343,7 @@ impl Checker<'_, '_> {
         if !source.copyable_scalar
             && self
                 .inputs
-                .typed
-                .nullable_when_uses()
-                .iter()
-                .filter(|use_| use_.control() == descriptor.expression())
+                .nullable_when_uses(descriptor.expression())
                 .any(|use_| {
                     let reference = use_.reference();
                     let direct_call = source.plan.uses().iter().any(|fact| {

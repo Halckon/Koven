@@ -1,0 +1,112 @@
+//! Work counts at ordinary nullable When refinement, not wall-clock timings.
+use std::{cell::Cell, fmt::Write};
+
+thread_local! {
+    static COUNTS: Cell<Option<(usize, usize, usize)>> = const { Cell::new(None) };
+}
+
+pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize))) {
+    COUNTS.with(|counts| {
+        if let Some(mut value) = counts.get() {
+            update(&mut value);
+            counts.set(Some(value));
+        }
+    });
+}
+
+fn measure(work: impl FnOnce()) -> (usize, usize, usize) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            COUNTS.with(|counts| counts.set(None));
+        }
+    }
+    COUNTS.with(|counts| assert!(counts.replace(Some((0, 0, 0))).is_none()));
+    let _reset = Reset;
+    work();
+    COUNTS.with(|counts| counts.take().unwrap())
+}
+
+#[test]
+fn nullable_subject_witnesses_are_indexed_once_for_real_refine_callers() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{model::Operation, refine::observe_routing},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for callers in [8, 16] {
+        let mut source = String::from("class Node {}\nfun see(node: Node): Unit {}\n");
+        for index in 0..callers {
+            writeln!(source, "fun clear{index}(own input: Node?): Unit {{ var x = input\nwhen (x) {{ null -> {{}}\nelse -> {{ x = null\n if (x != null) {{ see(x) }} }} }} }}").unwrap();
+        }
+        source += "fun entry(): Unit {\n";
+        for index in 0..callers {
+            writeln!(source, "clear{index}(null)").unwrap();
+        }
+        source += "}";
+        let unit = UnitSource::analyze("nullable-witness-index.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        assert_eq!(unit.types().nullable_when_uses().len(), callers);
+        let counts = measure(|| {
+            let (result, routes) = observe_routing(|| {
+                unit.lower_entry(unit.declaration("entry", SymbolKind::Function))
+            });
+            let (program, entry) = result.unwrap();
+            for caller in program.modules[0]
+                .functions
+                .iter()
+                .filter(|f| f.name.contains(".clear"))
+            {
+                assert!(routes.contains(&caller.name), "{routes:?}");
+                assert_eq!(
+                    caller
+                        .instructions
+                        .iter()
+                        .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
+                        .count(),
+                    1,
+                    "one genuine tag test"
+                );
+            }
+            assert_eq!(
+                routes.iter().filter(|name| name.contains(".clear")).count(),
+                callers
+            );
+            crate::ssa::verify::verify_program(&program).unwrap();
+            crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        });
+        assert_eq!(counts, (callers, 3 * callers, 3 * callers));
+    }
+}
+
+#[test]
+fn control_rows_preserve_duplicates_and_do_not_mix_sibling_controls() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    let unit = UnitSource::analyze(
+        "nullable-witness-order.ko",
+        r#"
+class Node {}
+fun first(own input: Node?): Unit { var x = input
+when (x) { null -> {}
+else -> { x = null } } }
+fun second(own input: Node?): Unit { var x = input
+when (x) { null -> {}
+else -> { x = null } } }
+"#,
+    )
+    .unwrap();
+    let [a, b] = unit.types().nullable_when_uses() else {
+        panic!("two original typed witnesses")
+    };
+    assert_ne!(a.control(), b.control());
+    let facts = [*a, *b, *a];
+    let index = super::RefineDropIndex::default();
+    assert_eq!(index.nullable_when_use_rows(&facts, a.control()), [0, 2]);
+    assert_eq!(index.nullable_when_use_rows(&facts, b.control()), [1]);
+    assert!(
+        index
+            .nullable_when_use_rows(&facts, a.expression())
+            .is_empty()
+    );
+}

@@ -1,6 +1,8 @@
 //! Shared Refine handoff indices: subset scope, preparation, and exact emission point.
 #[cfg(test)]
 mod construction_work;
+#[cfg(test)]
+mod nullable_when_work;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
@@ -9,7 +11,7 @@ use lang_frontend::{
         UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
-    type_checking::{UnitExpressionId, UnitStatementId},
+    type_checking::{UnitExpressionId, UnitNullableWhenUseWitness, UnitStatementId},
 };
 use std::{
     cell::{OnceCell, RefCell},
@@ -41,6 +43,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
     inline_ranges: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    nullable_when_uses: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
@@ -48,6 +51,31 @@ pub(in crate::ssa) struct RefineDropIndex {
 }
 
 impl super::RefineInputs<'_> {
+    pub(super) fn nullable_when_uses(
+        &self,
+        control: UnitExpressionId,
+    ) -> impl Iterator<Item = &UnitNullableWhenUseWitness> {
+        let facts = self.typed.nullable_when_uses();
+        let (slots, fallback) = match self.drop_index {
+            Some(index) => (index.nullable_when_use_rows(facts, control), &[][..]),
+            None => (&[][..], facts),
+        };
+        slots
+            .iter()
+            .filter_map(move |&slot| {
+                #[cfg(test)]
+                nullable_when_work::visit(|counts| counts.2 += 1);
+                facts
+                    .get(slot)
+                    .filter(|witness| witness.control() == control)
+            })
+            .chain(
+                fallback
+                    .iter()
+                    .filter(move |witness| witness.control() == control),
+            )
+    }
+
     pub(super) fn unique_construction_plan(
         &self,
         expression: UnitExpressionId,
@@ -65,6 +93,28 @@ impl super::RefineInputs<'_> {
 }
 
 impl RefineDropIndex {
+    fn nullable_when_use_rows(
+        &self,
+        facts: &[UnitNullableWhenUseWitness],
+        control: UnitExpressionId,
+    ) -> &[usize] {
+        if facts.is_empty() {
+            return &[];
+        }
+        let index = self.nullable_when_uses.get_or_init(|| {
+            let mut index = HashMap::<_, Vec<_>>::new();
+            for (slot, witness) in facts.iter().enumerate() {
+                #[cfg(test)]
+                nullable_when_work::visit(|counts| counts.0 += 1);
+                index.entry(witness.control()).or_default().push(slot);
+            }
+            index
+        });
+        #[cfg(test)]
+        nullable_when_work::visit(|counts| counts.1 += 1);
+        index.get(&control).map_or(&[], Vec::as_slice)
+    }
+
     fn unique_construction_plan<'a>(
         &self,
         plans: &'a [UnitConstructionOwnershipPlan],

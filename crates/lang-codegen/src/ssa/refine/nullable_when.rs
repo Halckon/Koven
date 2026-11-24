@@ -128,11 +128,7 @@ pub(super) fn owned_class_replacement_target(
         return None;
     }
     let target = assignment.target();
-    let mut uses = inputs
-        .typed
-        .nullable_when_uses()
-        .iter()
-        .filter(|use_| use_.control() == descriptor.expression());
+    let mut uses = inputs.nullable_when_uses(descriptor.expression());
     let use_ = uses.next()?;
     if uses.next().is_some()
         || use_.reference() != target
@@ -404,7 +400,7 @@ pub(super) fn source<'i, 'a>(
             if descriptor.stable_symbol().is_some() || descriptor.subject_reference().is_some()
                 || descriptor.source_generation().is_some() || plan.source_place().is_some()
                 || !plan.uses().is_empty()
-                || inputs.typed.nullable_when_uses().iter().any(|use_| use_.control() == control)
+                || inputs.nullable_when_uses(control).next().is_some()
                 || operands.iter().any(|&operand| {
                     inputs.typed.expression_category(operand) != Some(ExpressionCategory::Temporary)
                 })
