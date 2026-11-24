@@ -364,10 +364,22 @@ fn single_receiver_receipt_decl_lookup_preserves_cross_source_item_identity() {
 
 #[test]
 fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
+    assert_imported_receiver_index_growth(1, "node.touch()");
+}
+
+#[test]
+fn repeated_imported_receiver_route_indexes_unit_rows_once_at_8_and_16_callers() {
+    assert_imported_receiver_index_growth(2, "node.touch(); node.touch()");
+}
+
+// This checks lookup work only, not wall-clock time or full compiler work.
+fn assert_imported_receiver_index_growth(calls_per_body: usize, body: &str) {
+    use crate::ssa::model::{EntityId, Operation};
+
     for n in [8, 16] {
         let mut text = String::from("class Node { fun touch(): Int = 1 }\n");
         for i in 0..n {
-            writeln!(text, "fun forward{i}(node: Node): Unit {{ node.touch() }}").unwrap();
+            writeln!(text, "fun forward{i}(node: Node): Unit {{ {body} }}").unwrap();
         }
         text.push_str("fun entry(): Unit { val node = Node()\n");
         for i in 0..n {
@@ -412,11 +424,45 @@ fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
             "borrowed entry is not an owned receiver proof"
         );
         assert_eq!(counts.route_bindings, owned.ownership().bindings().len());
-        assert_eq!(counts.receiver_rows, n, "{counts:?}");
+        let total_calls = calls_per_body * n;
+        assert_eq!(owned.ownership().receiver_facts().len(), total_calls);
+        assert_eq!(counts.receiver_rows, total_calls, "{counts:?}");
         // Body checking, imported-route admission and emission each probe once.
         // Counting only setup would also pass with an unindexed body check.
-        assert_eq!(counts.receiver_probes, 3 * n, "{counts:?}");
+        assert_eq!(counts.receiver_probes, 3 * total_calls, "{counts:?}");
         assert_eq!(counts.route_ends, 0, "{counts:?}");
+        let module = program.module(entry.module()).unwrap();
+        let forwarders = module
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("koven.forward"))
+            .collect::<Vec<_>>();
+        assert_eq!(forwarders.len(), n);
+        for function in forwarders {
+            let [EntityId::Loan(imported)] = function.blocks[0].parameters.as_slice() else {
+                panic!("{} must import its single receiver loan", function.name);
+            };
+            let direct_calls = function
+                .instructions
+                .iter()
+                .filter_map(|inst| {
+                    if let Operation::DirectCall {
+                        receiver,
+                        arguments,
+                        ..
+                    } = &inst.operation
+                    {
+                        Some((*receiver, arguments.as_slice()))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(direct_calls.len(), calls_per_body);
+            assert!(direct_calls.iter().all(|(receiver, args)| *receiver
+                == Some(EntityId::Loan(*imported))
+                && args.is_empty()));
+        }
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
