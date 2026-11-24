@@ -173,3 +173,45 @@ fn ordinary_list_borrow_handoff_releases_before_moving_the_same_owner() {
     let output = run_counted_allocations_in_order(&llvm, &[0]);
     assert_success(&output, b"borrowed\nmoved\n");
 }
+
+#[test]
+fn ordinary_list_borrow_handoff_does_not_cross_unproved_returning_argument() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+
+    let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(xs: List<Int>, n: Int): Unit {
+            if (xs.size == 2 && n == 1) { println(\"borrowed\") }
+        }
+        fun consume(own xs: List<Int>): Unit {
+            if (xs.size == 2) { println(\"moved\") }
+        }
+        fun run(stop: Boolean): Unit {
+            val xs = listOf(7, 9)
+            observe(id(xs), if (stop) { return } else 1)
+            consume(xs)
+        }
+        fun entry(): Unit { run(true); run(false) }";
+    // The straight-line handoff has no proof for cleanup while a later
+    // argument returns. Reject the original inner borrow before SSA.
+    let rejected = UnitSource::analyze("list-borrow-early-argument.ko", source)
+        .err()
+        .expect("an unproved abandonment must not acquire an executable capability");
+    assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+    assert_eq!(
+        rejected.report.stages,
+        [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)]
+    );
+    let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+        panic!("one ownership boundary diagnostic: {:?}", rejected.report);
+    };
+    assert_eq!(*stage, "ownership");
+    assert_eq!(diagnostic.code().to_string(), "L0164");
+    assert_eq!(
+        rejected.sources.slice(diagnostic.primary_span()),
+        Ok("id(xs)")
+    );
+    assert_eq!(
+        diagnostic.primary_span().start(),
+        source.rfind("id(xs)").unwrap()
+    );
+}
