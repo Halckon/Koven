@@ -160,10 +160,7 @@ pub(super) fn owned_class_replacement_target(
         || assignment.operator() != AssignmentOperator::Assign
         || assignment.target_type() != descriptor.nullable_type()
         || !assignment.falls_through()
-        || !inputs.owned.drops().iter().any(|fact| {
-            fact.point() == UnitDropPoint::AfterExpression(descriptor.subject())
-                && fact.target() == UnitDropTarget::Named(root)
-        })
+        || !inputs.has_named_drop_at(UnitDropPoint::AfterExpression(descriptor.subject()), root)
     {
         return None;
     }

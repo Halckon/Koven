@@ -8,7 +8,7 @@ use lang_frontend::{
     ownership_checking::{
         BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact,
         UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan, UnitDropFact,
-        UnitDropPoint, UnitLoanTarget,
+        UnitDropPoint, UnitDropTarget, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
@@ -54,6 +54,29 @@ pub(in crate::ssa) struct RefineDropIndex {
 }
 
 impl super::RefineInputs<'_> {
+    /// Read-only proof: unlike emission, this never consumes a drop row.
+    pub(super) fn has_named_drop_at(&self, point: UnitDropPoint, root: UnitSymbolId) -> bool {
+        let facts = self.owned.drops();
+        #[cfg(test)]
+        nullable_when_work::visit_drop_proof(|counts| counts.0 += 1);
+        let matches = |fact: &UnitDropFact| {
+            #[cfg(test)]
+            nullable_when_work::visit_drop_proof(|counts| {
+                counts.1 += 1;
+                counts.2 += usize::from(fact.point() != point);
+            });
+            fact.point() == point && fact.target() == UnitDropTarget::Named(root)
+        };
+        match self.drop_index {
+            Some(index) => index
+                .emission_rows(point, facts)
+                .iter()
+                .filter_map(|&slot| facts.get(slot))
+                .any(matches),
+            None => facts.iter().any(matches),
+        }
+    }
+
     pub(super) fn nullable_when_descriptor(
         &self,
         control: UnitExpressionId,
