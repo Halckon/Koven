@@ -16,6 +16,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
@@ -54,6 +55,25 @@ impl RefineDropIndex {
             index
         });
         index.get(&point).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the first published marker for a source-qualified binding,
+    /// matching the unindexed lookup.
+    pub(super) fn binding_marker(
+        &self,
+        binding: UnitSymbolId,
+        markers: impl Iterator<Item = (UnitSymbolId, Span)>,
+    ) -> Option<Span> {
+        let index = self.binding_markers.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (symbol, span) in markers {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.binding_marker_index_rows += 1);
+                index.entry(symbol).or_insert(span);
+            }
+            index
+        });
+        index.get(&binding).copied()
     }
 
     /// Match the old `.find`: if a point has several rows, the first wins

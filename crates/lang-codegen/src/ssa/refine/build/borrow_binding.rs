@@ -548,14 +548,30 @@ impl Builder<'_, '_> {
             let Some(loan) = loan else {
                 continue;
             };
-            let span = self
+            let markers = self
                 .inputs
                 .owned
                 .borrow_results()
                 .bindings()
                 .iter()
-                .find(|b| b.binding() == fact.binding())
-                .map_or(self.inputs.span, |b| b.marker_span());
+                .map(|b| (b.binding(), b.marker_span()));
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                c.binding_marker_queries += 1
+            });
+            let marker = if let Some(index) = self.inputs.drop_index {
+                index.binding_marker(fact.binding(), markers)
+            } else {
+                markers
+                    .inspect(|_| {
+                        #[cfg(test)]
+                        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                            c.binding_marker_scan_rows += 1
+                        });
+                    })
+                    .find_map(|(symbol, span)| (symbol == fact.binding()).then_some(span))
+            };
+            let span = marker.unwrap_or(self.inputs.span);
             // The nullable proof borrows this lexical loan's slot. Keep the
             // producer alive until its active proof has been retired on this path.
             self.end_views_of(fact.binding(), span)?;
