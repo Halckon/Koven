@@ -215,7 +215,9 @@ pub(super) fn source<'i, 'a>(
     {
         return Err(unsupported());
     }
-    let descriptor = inputs.typed.nullable_when(control).ok_or_else(missing)?;
+    let descriptor = inputs
+        .nullable_when_descriptor(control)
+        .ok_or_else(missing)?;
     let plan = inputs.owned.nullable_when(control).ok_or_else(missing)?;
     if control.source_unit() != inputs.source_unit || plan.descriptor() != descriptor {
         return Err(missing());

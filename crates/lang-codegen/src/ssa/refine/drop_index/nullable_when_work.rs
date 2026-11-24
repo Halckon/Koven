@@ -2,10 +2,10 @@
 use std::{cell::Cell, fmt::Write};
 
 thread_local! {
-    static COUNTS: Cell<Option<(usize, usize, usize)>> = const { Cell::new(None) };
+    static COUNTS: Cell<Option<(usize, usize, usize, usize, usize)>> = const { Cell::new(None) };
 }
 
-pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize))) {
+pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize, usize, usize))) {
     COUNTS.with(|counts| {
         if let Some(mut value) = counts.get() {
             update(&mut value);
@@ -14,14 +14,14 @@ pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize))) {
     });
 }
 
-fn measure(work: impl FnOnce()) -> (usize, usize, usize) {
+fn measure(work: impl FnOnce()) -> (usize, usize, usize, usize, usize) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
             COUNTS.with(|counts| counts.set(None));
         }
     }
-    COUNTS.with(|counts| assert!(counts.replace(Some((0, 0, 0))).is_none()));
+    COUNTS.with(|counts| assert!(counts.replace(Some((0, 0, 0, 0, 0))).is_none()));
     let _reset = Reset;
     work();
     COUNTS.with(|counts| counts.take().unwrap())
@@ -76,7 +76,18 @@ fn nullable_subject_witnesses_are_indexed_once_for_real_refine_callers() {
             crate::ssa::verify::verify_program(&program).unwrap();
             crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         });
-        assert_eq!(counts, (callers, 3 * callers, 3 * callers));
+        assert_eq!(
+            (counts.0, counts.1, counts.2),
+            (callers, 3 * callers, 3 * callers)
+        );
+        assert_eq!(
+            counts.3, callers,
+            "typed descriptors index once for the Unit"
+        );
+        assert!(
+            counts.4 >= 4 * callers,
+            "subset and emission both query the index"
+        );
     }
 }
 
@@ -108,5 +119,26 @@ else -> { x = null } } }
         index
             .nullable_when_use_rows(&facts, a.expression())
             .is_empty()
+    );
+    let [left, right] = unit.types().nullable_whens() else {
+        panic!("two original typed descriptors");
+    };
+    let descriptors = [left.clone(), right.clone(), left.clone()];
+    assert!(std::ptr::eq(
+        index
+            .nullable_when_descriptor(&descriptors, left.expression())
+            .unwrap(),
+        &descriptors[0]
+    ));
+    assert!(std::ptr::eq(
+        index
+            .nullable_when_descriptor(&descriptors, right.expression())
+            .unwrap(),
+        &descriptors[1]
+    ));
+    assert!(
+        index
+            .nullable_when_descriptor(&descriptors, a.expression())
+            .is_none()
     );
 }

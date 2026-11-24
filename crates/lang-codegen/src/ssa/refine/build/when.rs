@@ -111,7 +111,7 @@ impl Builder<'_, '_> {
                 }
             })
             .transpose()?;
-        let mut subject = if self.inputs.typed.nullable_when(control).is_some() {
+        let mut subject = if self.inputs.nullable_when_descriptor(control).is_some() {
             match self.nullable_when_subject(control)? {
                 Some(subject) => Some(subject),
                 None => return Ok(Lowered::Diverged),

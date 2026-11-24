@@ -99,7 +99,7 @@ impl Checker<'_, '_> {
         if self.inputs.typed.range_size(id).is_some() {
             return self.storage_type(ty) && self.range_size(expression);
         }
-        if self.inputs.typed.nullable_when(id).is_some() {
+        if self.inputs.nullable_when_descriptor(id).is_some() {
             return self.nullable_when(expression);
         }
         if self.view_or_function(ty)

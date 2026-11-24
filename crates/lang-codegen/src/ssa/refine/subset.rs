@@ -547,7 +547,7 @@ impl Checker<'_, '_> {
             && typed.string_operation(id).is_none()
             && typed.rc_operation(id).is_none()
             && typed.range_size(id).is_none()
-            && typed.nullable_when(id).is_none()
+            && self.inputs.nullable_when_descriptor(id).is_none()
             && !self.has_container_fact(expression)
     }
 

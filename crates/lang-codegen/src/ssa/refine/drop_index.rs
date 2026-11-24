@@ -11,7 +11,9 @@ use lang_frontend::{
         UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
-    type_checking::{UnitExpressionId, UnitNullableWhenUseWitness, UnitStatementId},
+    type_checking::{
+        UnitExpressionId, UnitNullableWhenDescriptor, UnitNullableWhenUseWitness, UnitStatementId,
+    },
 };
 use std::{
     cell::{OnceCell, RefCell},
@@ -43,6 +45,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
     inline_ranges: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    nullable_when_descriptors: OnceCell<HashMap<UnitExpressionId, usize>>,
     nullable_when_uses: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
@@ -51,6 +54,16 @@ pub(in crate::ssa) struct RefineDropIndex {
 }
 
 impl super::RefineInputs<'_> {
+    pub(super) fn nullable_when_descriptor(
+        &self,
+        control: UnitExpressionId,
+    ) -> Option<&UnitNullableWhenDescriptor> {
+        match self.drop_index {
+            Some(index) => index.nullable_when_descriptor(self.typed.nullable_whens(), control),
+            None => self.typed.nullable_when(control),
+        }
+    }
+
     pub(super) fn nullable_when_uses(
         &self,
         control: UnitExpressionId,
@@ -93,6 +106,30 @@ impl super::RefineInputs<'_> {
 }
 
 impl RefineDropIndex {
+    fn nullable_when_descriptor<'a>(
+        &self,
+        facts: &'a [UnitNullableWhenDescriptor],
+        control: UnitExpressionId,
+    ) -> Option<&'a UnitNullableWhenDescriptor> {
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.nullable_when_descriptors.get_or_init(|| {
+            let mut index = HashMap::with_capacity(facts.len());
+            for (slot, descriptor) in facts.iter().enumerate() {
+                #[cfg(test)]
+                nullable_when_work::visit(|counts| counts.3 += 1);
+                // The typed product's exact lookup returns its first matching row.
+                index.entry(descriptor.expression()).or_insert(slot);
+            }
+            index
+        });
+        #[cfg(test)]
+        nullable_when_work::visit(|counts| counts.4 += 1);
+        let descriptor = facts.get(*index.get(&control)?)?;
+        (descriptor.expression() == control).then_some(descriptor)
+    }
+
     fn nullable_when_use_rows(
         &self,
         facts: &[UnitNullableWhenUseWitness],
