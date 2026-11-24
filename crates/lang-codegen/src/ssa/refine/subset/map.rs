@@ -15,6 +15,9 @@ use lang_frontend::{
 
 use super::Checker;
 
+#[cfg(test)]
+mod field_presence_work;
+
 impl Checker<'_, '_> {
     /// A concrete `Map<K, V>` or `MutableMap<K, V>` with scalar or `String` keys and any
     /// non-recursive supported storage value `V` (nullable `V` must be a pointer-like handle).
@@ -500,14 +503,27 @@ impl Checker<'_, '_> {
             };
             let inner = *inner;
             if self.string(inner) {
-                let temporary_parent = self.inputs.owned.drops().iter().find_map(|fact| {
-                    let lang_frontend::ownership_checking::UnitDropTarget::Temporary(parent) =
-                        fact.target()
-                    else {
-                        return None;
-                    };
-                    (fact.point() == point && self.id(root) != parent).then_some(parent)
-                });
+                #[cfg(test)]
+                field_presence_work::probe();
+                let drops = self.inputs.owned.drops();
+                let (rows, fallback) = match self.inputs.drop_index {
+                    Some(index) => (index.emission_rows(point, drops), &[][..]),
+                    None => (&[][..], drops),
+                };
+                let temporary_parent = rows
+                    .iter()
+                    .filter_map(|&row| drops.get(row))
+                    .chain(fallback)
+                    .find_map(|fact| {
+                        #[cfg(test)]
+                        field_presence_work::visit(fact.point() == point);
+                        let lang_frontend::ownership_checking::UnitDropTarget::Temporary(parent) =
+                            fact.target()
+                        else {
+                            return None;
+                        };
+                        (fact.point() == point && self.id(root) != parent).then_some(parent)
+                    });
                 if self.shared_field_read_type(operand, temporary_parent) == Some(ty) {
                     self.note_nullable(ty);
                     self.migrated = true;
