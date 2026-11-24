@@ -183,3 +183,70 @@ fn unrelated_blockers_do_not_require_a_full_scan_per_call() {
         eprintln!("{n} blocker groups: {visits} candidate visits for {calls} queries");
     }
 }
+
+#[test]
+fn function_span_search_preserves_original_selection_on_overlap_and_ties() {
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("function.ko", "abcdefgh").unwrap();
+    let mut other = SourceMap::new();
+    let foreign = other.add_source("function.ko", "abcdefgh").unwrap();
+    let local = |start, end| sources.span(source, start, end).unwrap();
+    let foreign_span = other.span(foreign, 1, 3).unwrap();
+    for functions in [
+        vec![local(6, 8), local(0, 2), local(3, 4)],
+        vec![local(2, 6), local(1, 5), local(0, 8)],
+        vec![local(3, 6), local(3, 4), local(0, 3)],
+        vec![local(0, 4), foreign_span, local(5, 7)],
+    ] {
+        let index = FunctionSpans::new(functions.clone());
+        for (map, id) in [(&sources, source), (&other, foreign)] {
+            for start in 0..=8 {
+                for end in start..=8 {
+                    let call = map.span(id, start, end).unwrap();
+                    let expected = functions
+                        .iter()
+                        .copied()
+                        .filter(|&f| contains(f, call))
+                        .min_by_key(|span| span.end() - span.start());
+                    assert_eq!(index.enclosing(call, || {}), expected, "{call:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn disjoint_function_admission_avoids_scanning_every_function_per_call() {
+    use std::fmt::Write;
+    let mut sources = SourceMap::new();
+    for n in [32, 64] {
+        let mut text = String::new();
+        for i in 0..n {
+            writeln!(
+                text,
+                "fun run{i}(source:String):Unit {{ count(view(source)) }}"
+            )
+            .unwrap();
+        }
+        let parsed = parse(&mut sources, &format!("functions{n}.ko"), &text);
+        let index = AdmissionIndex::new(&parsed, |_| false);
+        assert!(matches!(&index.functions, FunctionSpans::Disjoint(rows) if rows.len() == n));
+        let before = index.visits.get();
+        let mut calls = 0;
+        for (id, node) in parsed.ast().expressions().iter() {
+            if matches!(node.payload(), Expression::Call { .. }) {
+                assert!(index.allows(&parsed, id));
+                assert!(oracle(&parsed, id, None));
+                calls += 1;
+            }
+        }
+        let visits = index.visits.get() - before;
+        assert_eq!(calls, 2 * n);
+        assert!(
+            visits <= calls * 9,
+            "{n} functions: {visits} candidate visits"
+        );
+        assert!(visits < n * calls);
+        eprintln!("{n} disjoint functions: {visits} candidate visits for {calls} queries");
+    }
+}
