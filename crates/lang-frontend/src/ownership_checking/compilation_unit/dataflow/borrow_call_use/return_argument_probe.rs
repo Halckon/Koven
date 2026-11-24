@@ -6,6 +6,15 @@ use crate::ownership_checking::{
 };
 #[test]
 fn returning_argument_retires_transported_source_before_owner_in_planner_probe() {
+    assert_return_cleanup("if (stop) { return } else 1");
+}
+
+#[test]
+fn else_returning_argument_retires_transported_source_before_owner() {
+    assert_return_cleanup("if (stop) 1 else { return }");
+}
+
+fn assert_return_cleanup(conditional: &str) {
     let source = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
         fun observe(xs: List<Int>, n: Int): Unit {
             if (xs.size == 2 && n == 1) { println(\"borrowed\") }
@@ -18,12 +27,15 @@ fn returning_argument_retires_transported_source_before_owner_in_planner_probe()
             observe(id(xs), if (stop) { return } else 1)
             consume(xs)
         }
-        fun entry(): Unit { run(true); run(false) }";
+        fun entry(): Unit { run(true); run(false) }"
+        .replace("if (stop) { return } else 1", conditional);
+    let call = format!("observe(id(xs), {conditional})");
     for rooted in [false, true] {
-        let fixture = Fixture::standard_source("list-borrow-early-argument.ko", source, rooted);
+        let fixture = Fixture::standard_source("list-borrow-early-argument.ko", &source, rooted);
         let expression =
             |syntax| UnitExpressionId::new(fixture.source(0), fixture.expression(0, syntax));
-        let outer = expression("observe(id(xs), if (stop) { return } else 1)");
+        let outer = expression(&call);
+        let control = expression(conditional);
         let inner = expression("id(xs)");
         let exit = DropPoint::ControlTransfer(expression("return"));
         let unit = fixture.source(0);
@@ -60,6 +72,7 @@ fn returning_argument_retires_transported_source_before_owner_in_planner_probe()
         let [retirement] = owned.return_borrow_retirements.as_slice() else {
             panic!("one sealed actual exit, independent of observation");
         };
+        assert_eq!(retirement.control, control);
         assert_eq!(DropPoint::ControlTransfer(retirement.exit), exit);
         assert_eq!(
             (&retirement.consumer, &retirement.source),
@@ -146,7 +159,7 @@ fn early_argument_probe_leaves_neighboring_source_shapes_rejected() {
         ),
         (
             "Int",
-            "observe(id(xs), if (stop) 1 else { return })",
+            "observe(id(xs), if (stop) 1 else { val marker = 1; return })",
             "id(xs)",
         ),
         (

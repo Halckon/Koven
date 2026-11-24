@@ -62,8 +62,8 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 ## 本地候选：后序实参裸 return
 
 普通 Unit 的一个受限调用形态允许在后序实参求值中提前离开：具名、非泛型的顶层 Unit
-函数含局部 `List<Int>`、`observe(id(xs), if (stop) { return } else 1)` 以及后续
-`consume(xs)`。`id` 的借用结果来自该局部 owner，外层选择普通 Borrow 参数；继续边为
+函数含局部 `List<Int>`、`observe(id(xs), if (stop) { return } else 1)`（或等范围的
+`if (stop) 1 else { return }`）以及后续 `consume(xs)`。`id` 的借用结果来自该局部 owner，外层选择普通 Borrow 参数；继续边为
 整数常量。这里不是通用 CFG 准入。source-qualified 调用索引按文件惰性创建一次，
 命中后仍核查具体 AST、绑定和类型，不能把另一调用的形态作为本次证明。
 退出证明按 consumer 实参与 return 位置收集已发生的动作，每个源仅遍历一次真实清理序列，

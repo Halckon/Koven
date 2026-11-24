@@ -98,24 +98,35 @@ impl Checker<'_> {
         else {
             return None;
         };
-        let returned = self.single_control_expression(*then_branch)?;
-        let continued = self.probe_expression_statement(*otherwise)?;
         if !matches!(self.probe_expression(*condition)?, Expression::Name)
             || !self.builtin_expression(*condition, BuiltinType::Boolean)
-            || !matches!(
-                self.probe_expression(returned)?,
-                Expression::Return { value: None, .. }
-            )
-            || !matches!(
-                self.probe_expression(continued)?,
-                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-            )
-            || !self.builtin_expression(continued, BuiltinType::Int)
         {
             return None;
         }
+        let returned = self
+            .bare_return_and_integer(*then_branch, *otherwise)
+            .or_else(|| self.bare_return_and_integer(*otherwise, *then_branch))?;
         self.direct_return_borrow_caller(outer, *condition, place.root())
             .then_some((second.value, returned))
+    }
+
+    /// Both alternatives have the same narrow syntax contract; preserve the
+    /// actual return expression so the planner must prove its own CFG edge.
+    fn bare_return_and_integer(
+        &self,
+        returning: StatementId,
+        continuing: StatementId,
+    ) -> Option<ExpressionId> {
+        let returned = self.single_control_expression(returning)?;
+        let continued = self.probe_expression_statement(continuing)?;
+        (matches!(
+            self.probe_expression(returned)?,
+            Expression::Return { value: None, .. }
+        ) && matches!(
+            self.probe_expression(continued)?,
+            Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+        ) && self.builtin_expression(continued, BuiltinType::Int))
+        .then_some(returned)
     }
 
     fn direct_return_borrow_caller(

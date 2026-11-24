@@ -203,12 +203,15 @@ fn ordinary_list_borrow_handoff_retires_early_and_dispatches_normally() {
         .lower_entry(declaration)
         .expect("the sealed early retirement should allow the exact returning branch");
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry);
+    assert_early_handoff_ssa(&program, entry, true);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"borrowed\nmoved\n");
 }
+
+#[path = "range_custody_leaf_reference/early_else.rs"]
+mod early_else;
 
 #[test]
 fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
@@ -252,7 +255,7 @@ fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
     let (program, entry) =
         lower_owned_unit_with_entry(&unit, declaration(&names, "p", "entry")).unwrap();
     crate::ssa::verify::verify_program(&program).unwrap();
-    assert_early_handoff_ssa(&program, entry);
+    assert_early_handoff_ssa(&program, entry, true);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0, 1]);
@@ -262,6 +265,7 @@ fn rooted_list_borrow_handoff_uses_strict_unit_facts() {
 fn assert_early_handoff_ssa(
     program: &crate::ssa::model::Program,
     entry: crate::ssa::model::FunctionId,
+    exit_on_true: bool,
 ) {
     use crate::ssa::model::{EntityId, Operation, TerminatorKind};
 
@@ -295,7 +299,7 @@ fn assert_early_handoff_ssa(
             Some((EntityId::Loan(source), instruction.results[0]))
         })
         .unwrap();
-    let (when_true, when_false) = run
+    let (mut early, mut normal) = run
         .blocks
         .iter()
         .find_map(|block| {
@@ -310,10 +314,13 @@ fn assert_early_handoff_ssa(
             Some((when_true, when_false))
         })
         .unwrap();
+    if !exit_on_true {
+        std::mem::swap(&mut early, &mut normal);
+    }
     for (edge, expected) in [
-        (when_true, &["end result", "end source", "drop owner"][..]),
+        (early, &["end result", "end source", "drop owner"][..]),
         (
-            when_false,
+            normal,
             &[
                 "observe",
                 "end scalar",
