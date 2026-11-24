@@ -77,6 +77,11 @@ outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout�
 继续拒绝直接借用结果；显式borrow val的Copyable读取仍按已有独立规则处理。
 普通 Unit 的 `rangeView(id(xs), 0, 1)`（`id` 返回普通 Borrow）仍报 L0164：
 同步调用的借用见证只为 Owned-result callee 发布，不能替代 Carrier 接管来源贷款的证明。
+普通应用也能触发同一缺口：实际标准库导入 `koven.algorithms.take`，只有独立标准库源拥有
+Range 原语权限；把其第一个实参写成 `id(xs)`（`borrow val part = take(id(xs), 1)`），
+Rooted Unit 所有权在 `id(xs)` 报 L0164，未产生可供 SSA 使用的借用结果事实。
+该调用形态需另证返回 loan 是 Range 生产者实际接管的 source，并随 Range 的真实结束边
+释放；不能给现有同步事实补一个 `CallReturn(take)` 来视为完成。
 已验证的原语嵌套 `rangeView(rangeView(xs, ...), ...)` 仍可用，不代表 DirectRange 实验已启用。
 
 在已有授权的标准库 Range 原语环境中，可以先 `borrow val backing = id(xs)`，再即时
