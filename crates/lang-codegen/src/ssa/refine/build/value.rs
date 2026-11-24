@@ -795,7 +795,10 @@ pub(in crate::ssa::refine::build) mod field {
                 .get(declaration)
                 .map_err(|_| error(LoweringErrorKind::MissingFact, span))?;
             let lang_frontend::parser::Item::Variable {
-                name, initializer, ..
+                kind,
+                name,
+                initializer,
+                ..
             } = node.payload().clone()
             else {
                 return Err(error(LoweringErrorKind::MissingFact, span));
@@ -828,6 +831,14 @@ pub(in crate::ssa::refine::build) mod field {
             let declared = self
                 .symbol_type(symbol)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if crate::ssa::refine::elvis::storage_free_null_local(
+                self.inputs,
+                kind,
+                declared,
+                initializer,
+            ) {
+                return Ok(Lowered::Unit);
+            }
             if self.is_unit(declared) {
                 if self.expression(initializer)? == Lowered::Diverged {
                     return Ok(Lowered::Diverged);

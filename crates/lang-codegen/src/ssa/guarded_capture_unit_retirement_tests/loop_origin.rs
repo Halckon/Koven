@@ -221,3 +221,30 @@ fn jump_inside_callable_does_not_exit_the_creating_loop() {
         b"initial\ninner\ninner\ncontinued\n",
     );
 }
+
+#[test]
+fn unused_bottom_nullable_literal_has_no_runtime_slot() {
+    for literal in ["null", "(null)"] {
+        let source = format!(
+            "fun run(flags: List<Boolean>) {{
+                var f: () -> Unit = {{}}
+                val none: Nothing? = {literal}
+                for (_ in flags) {{ block {{ f = ({{ val marker = 7 }}) }} }}
+                val used = f()
+            }}"
+        );
+        exact_original(&source, None);
+        let visible = source
+            .replace(
+                "var f: () -> Unit = {}",
+                "var f: () -> Unit = { println(\"initial\") }",
+            )
+            .replace("val marker = 7", "println(\"updated\")");
+        observe(
+            &visible,
+            "run(listOf<Boolean>()); run(listOf(true))",
+            1,
+            b"initial\nupdated\n",
+        );
+    }
+}

@@ -49,6 +49,7 @@ impl Checker<'_, '_> {
                     && span.end() <= scope.end())
                 .then(|| self.symbol_type(*symbol))
                 .flatten()
+                .filter(|ty| !super::super::elvis::is_null_only(self.inputs, *ty))
             })
     }
     pub(super) fn local_variable(&mut self, mut declaration: ItemId) -> bool {
@@ -125,6 +126,11 @@ impl Checker<'_, '_> {
         let Some(declared) = self.symbol_type(symbol) else {
             return false;
         };
+        if super::super::elvis::storage_free_null_local(self.inputs, kind, declared, initializer) {
+            // There is no value slot. Ordinary name reads remain unsupported.
+            self.migrated = true;
+            return true;
+        }
         self.note_nullable(declared);
         if self.view_or_function(declared) {
             return self.callable_local(symbol, initializer, kind == VariableKind::Val);

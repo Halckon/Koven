@@ -10,6 +10,29 @@ use lang_frontend::{
     },
 };
 
+/// A checked bottom-nullable has no non-null payload to store.
+pub(super) fn is_null_only(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
+    let types = inputs.typed.types();
+    matches!(types.get(ty), Some(UnitTypeKind::Nullable(inner))
+        if types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
+}
+
+/// The declaration may be omitted only when establishing it cannot run code.
+pub(super) fn storage_free_null_local(
+    inputs: &RefineInputs<'_>,
+    kind: VariableKind,
+    ty: UnitTypeId,
+    initializer: ExpressionId,
+) -> bool {
+    kind == VariableKind::Val
+        && is_null_only(inputs, ty)
+        && inputs
+            .typed
+            .expression_type(UnitExpressionId::new(inputs.source_unit, initializer))
+            .is_some_and(|ty| is_null_only(inputs, ty))
+        && crate::ssa::lowering_support::is_null_literal(inputs.parsed, initializer)
+}
+
 pub(super) fn returning_call_operand(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
