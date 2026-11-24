@@ -179,6 +179,9 @@ SSA 操作及 LLVM/native 输出，未强制测试路由。此项本地证据不
 带显式 `deinit` 的同形尝试仍在前端 deferred 为 `ResourceLifetime`，不扩展该能力，
 也不凭这一片删除 Compatibility 家族。
 
+2026-11-25 本地候选：无独立触发条件的原样混合构造也进入 Refine。只覆盖非泛型、非 Resource、两个 Int 字段且有完整根计划的普通 class；第一实参为完成的无参直达调用，第二实参的两个裸 loop 分别有前端不继续／继续事实。两臂都继续的近邻保持 Compatibility。
+双 Unit 布局的实际 SSA、LLVM 和原生行为均核对前序实参先执行、不继续臂返回且不分配、继续臂唯一构造及清理；未执行 Linux 或远端 CI。
+
 ## 局部组合候选验收（2026-11-22）
 
 本地组合实测 `de7bc251b38a27cd0b80bdec3887425e6ffa656c`，树

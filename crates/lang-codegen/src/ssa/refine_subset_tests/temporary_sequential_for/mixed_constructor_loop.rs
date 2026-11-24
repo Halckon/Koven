@@ -1,5 +1,5 @@
 //! Mixed structural termination preserves the continuing constructor branch.
-use super::TERMINATING_CONSTRUCTOR_PREFIX;
+use super::{TERMINATING_CONSTRUCTOR_PREFIX, route};
 use crate::ssa::{
     model::{Operation, TerminatorKind},
     unit_lower_test_support::{analyze, parsed},
@@ -20,6 +20,21 @@ fn mixed_structural_loop_constructor_only_allocates_on_continuing_arm() {
 #[test]
 fn independently_anchored_mixed_constructor_preserves_both_native_edges_on_refine() {
     check_mixed_constructor(true);
+}
+
+#[test]
+fn ordinary_if_with_two_locally_completing_loops_keeps_compatibility() {
+    let source =
+        TERMINATING_CONSTRUCTOR_PREFIX.replace("while (true) { return }", "loop { break }");
+    assert_eq!(source.matches("loop { break }").count(), 2);
+    let (lowered, refined) = route(&source);
+    assert!(
+        !refined,
+        "a pair of loops alone must not enable the mixed route"
+    );
+    let program = lowered.expect("ordinary continuing constructor lowers");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
 }
 
 fn check_mixed_constructor(anchored: bool) {
@@ -148,16 +163,12 @@ fn check_mixed_constructor(anchored: bool) {
             .iter()
             .find(|f| f.name.contains(".firstArgument.d"))
             .unwrap();
-        // Observe, but do not assume, the route until real Rust/codegen evaluation.
         let refines = routes.contains(&callable.name);
-        eprintln!("mixed constructor actual Refine={refines}; routes={routes:?}");
         routed_modes.push(refines);
-        if anchored {
-            assert!(
-                refines,
-                "independent integer trigger should distinguish route admission; {routes:?}"
-            );
-        }
+        assert!(
+            refines,
+            "original mixed constructor must refine: {routes:?}"
+        );
         assert_eq!(callable.instructions.iter().filter(|op| matches!(op.operation, Operation::DirectCall { callee, .. } if callee==prefix_function.id)).count(),1);
         let mut allocations = callable
             .instructions
@@ -207,6 +218,14 @@ fn check_mixed_constructor(anchored: bool) {
         };
         assert!(!reaches(callable, when_true.target, allocation.block));
         assert!(reaches(callable, when_false.target, allocation.block));
+        assert!(
+            callable.blocks.iter().any(|block| {
+                reaches(callable, when_true.target, block.id)
+                    && matches!(block.terminator.as_ref().map(|term| &term.kind),
+                    Some(TerminatorKind::Return { values }) if values.is_empty())
+            }),
+            "early branch must actually return after the prefix"
+        );
 
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry_function).unwrap();

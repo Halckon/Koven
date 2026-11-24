@@ -1,4 +1,5 @@
 //! Subset rules for class construction, field reads and `!!`; they mirror the builder.
+mod mixed_constructor_exit;
 mod temporary_field;
 mod terminated_construction;
 
@@ -319,7 +320,18 @@ impl Checker<'_, '_> {
         }
         let mut arguments = descriptor.arguments().iter().collect::<Vec<_>>();
         arguments.sort_by_key(|argument| argument.evaluation_index());
-        arguments
+        let mixed_exit = type_arguments.is_empty()
+            && typed.is_resource_type(result) == Some(false)
+            && fields.len() == 2
+            && fields.iter().all(|ty| {
+                self.kind(*ty)
+                    == Some(&UnitTypeKind::Builtin(
+                        lang_frontend::type_checking::BuiltinType::Int,
+                    ))
+            })
+            && matches!(arguments.as_slice(), [prefix, last]
+                if self.mixed_constructor_exit(id, prefix.argument(), last.argument()));
+        let supported = arguments
             .into_iter()
             .zip(plan.deliveries().to_vec())
             .enumerate()
@@ -337,7 +349,9 @@ impl Checker<'_, '_> {
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
                     && self.expression(value.expression())
-            })
+            });
+        self.migrated |= supported && mixed_exit;
+        supported
     }
 
     /// The value's type is the parameter type or its frontend-approved nullable wrap.
