@@ -229,6 +229,7 @@ pub(in crate::ssa::refine::build) mod receiver {
 impl Builder<'_, '_> {
     pub(super) fn range_iteration_loan(
         &mut self,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
         source: ExpressionId,
         ty: SsaTypeId,
         span: Span,
@@ -243,7 +244,9 @@ impl Builder<'_, '_> {
             .iter()
             .any(|fact| fact.expression() == id && fact.site() == RangeUseSite::Iteration)
         {
-            let Some((view, protecting, continued)) = self.lower_range_call(actual, span)? else {
+            let Some((view, protecting, continued)) =
+                self.lower_range_call_at(actual, Some(plan), span)?
+            else {
                 return Ok(None);
             };
             let loan =

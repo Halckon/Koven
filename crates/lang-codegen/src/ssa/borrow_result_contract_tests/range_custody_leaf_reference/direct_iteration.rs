@@ -1,0 +1,314 @@
+use crate::{
+    native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
+    ssa::{
+        model::{EntityId, Operation, PlaceAccess, TerminatorKind},
+        range_lowering_tests::unit_with_provider_order,
+    },
+};
+
+#[test]
+fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
+    let source = "package app
+        import koven.algorithms.take
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(item: Int): Unit { if (item == 7) { println(\"7\") } else if (item == 9) { println(\"9\") } else { println(\"wrong\") } }
+        fun run(count: Int): Unit {
+            val xs = listOf(7, 9)
+            val n: Int = count
+            for (item in take(id(xs), n)) { observe(item) }
+        }
+        fun main(): Unit { run(0); run(2) }";
+    let (program, entry) = unit_with_provider_order(source, "", true);
+    let module = program.module(entry.module()).unwrap();
+    let body = module
+        .functions
+        .iter()
+        .find(|function| function.name.contains("run"))
+        .unwrap();
+    let [owner] = body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            matches!(inst.operation, Operation::ContainerConstruct { .. })
+                .then_some(inst.results.as_slice())
+        })
+        .unwrap()
+    else {
+        panic!("one backing List");
+    };
+    let (list_source, list_result) = body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let (Operation::BorrowCall { source, .. }, [EntityId::Loan(result)]) =
+                (&inst.operation, inst.results.as_slice())
+            {
+                Some((*source, *result))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let (call, range, protection, count) = body
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let (
+                Operation::RangeCall {
+                    callee,
+                    source,
+                    arguments,
+                },
+                [EntityId::Value(range), EntityId::Loan(protection)],
+            ) = (&inst.operation, inst.results.as_slice())
+            {
+                assert!(module.function(*callee).unwrap().name.contains("take"));
+                assert_eq!(*source, list_result);
+                let [EntityId::Loan(actual_source), EntityId::Loan(count)] = arguments.as_slice()
+                else {
+                    panic!("std take borrows both operands");
+                };
+                assert_eq!(*actual_source, list_result);
+                Some((inst.id, *range, *protection, *count))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let count_place = body
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)]) if *loan == count => {
+                Some(*place)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let count_value = body
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::RootPlace { owner }, [EntityId::Place(place)]) if *place == count_place => {
+                Some(*owner)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(body.blocks[0].parameters.iter().any(|parameter| {
+        body.instructions.iter().any(|inst| {
+            matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(loan) } if *parameter == EntityId::Loan(loan))
+            && inst.results.as_slice() == [EntityId::Value(count_value)]
+        })
+    }), "the scalar comes from the actual invocation argument");
+    let after_call = ops(body, &body.blocks[0]);
+    let call_pos = body.blocks[0]
+        .instructions
+        .iter()
+        .position(|id| *id == call)
+        .unwrap();
+    assert_eq!(
+        *after_call[call_pos + 1],
+        Operation::BorrowEnd { loan: count }
+    );
+    let same_root = |loan, owner| {
+        body.instructions.iter().any(|inst| {
+            let Operation::BorrowBegin { place, .. } = inst.operation else { return false; };
+            inst.results.as_slice() == [EntityId::Loan(loan)]
+                && body.instructions.iter().any(|root| {
+                    root.results.as_slice() == [EntityId::Place(place)]
+                        && matches!(root.operation, Operation::RootPlace { owner: value } if EntityId::Value(value) == owner)
+                })
+        })
+    };
+    assert!(same_root(list_source, *owner));
+    let (element_place, provider_loan) = body
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::RangeElementPlace { view, .. }, [EntityId::Place(place)]) => {
+                Some((*place, *view))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let provider_entry = body
+        .instructions
+        .iter()
+        .find_map(|inst| match inst.operation {
+            Operation::RangeLength {
+                view: EntityId::Loan(loan),
+            } if same_root(loan, EntityId::Value(range)) => Some(loan),
+            _ => None,
+        })
+        .expect("the provider metadata borrows the actual RangeCall result");
+    let borne_by = |active, initial| transported_from(body, active, initial);
+    let loan_from = |active, initial| borne_by(EntityId::Loan(active), EntityId::Loan(initial));
+    assert!(
+        loan_from(provider_loan, provider_entry),
+        "the body uses the caller's real metadata loan through the loop"
+    );
+    let element = body
+        .instructions
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)])
+                if *place == element_place =>
+            {
+                Some(*loan)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let (when_true, when_false) = body
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &block.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            Some((when_true.target, when_false.target))
+        })
+        .unwrap();
+    let entered = ops(body, &body.blocks[when_true.index()]);
+    assert!(entered.contains(&&Operation::BorrowEnd { loan: element }));
+    let exhausted = ops(body, &body.blocks[when_false.index()]);
+    let EntityId::Value(owner) = *owner else {
+        panic!("backing owner is a Value");
+    };
+    let retirement = |op: &Operation| match *op {
+        Operation::BorrowEnd { loan } if loan_from(loan, provider_entry) => Some(0),
+        Operation::RangeEnd { view, source }
+            if borne_by(EntityId::Value(view), EntityId::Value(range))
+                && loan_from(source, protection) =>
+        {
+            Some(1)
+        }
+        Operation::BorrowEnd { loan } if loan_from(loan, list_result) => Some(2),
+        Operation::BorrowEnd { loan } if loan_from(loan, list_source) => Some(3),
+        Operation::Drop { owner: actual }
+            if borne_by(EntityId::Value(actual), EntityId::Value(owner)) =>
+        {
+            Some(4)
+        }
+        _ => None,
+    };
+    assert!(entered.iter().all(|op| retirement(op).is_none()));
+    let positions = exhausted
+        .iter()
+        .filter_map(|op| retirement(op))
+        .collect::<Vec<_>>();
+    assert_eq!(positions, [0, 1, 2, 3, 4], "{exhausted:?}");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
+    assert_success(&output, b"7\n9\n");
+}
+
+fn ops<'a>(
+    body: &'a crate::ssa::model::Function,
+    block: &crate::ssa::model::Block,
+) -> Vec<&'a Operation> {
+    block
+        .instructions
+        .iter()
+        .map(|id| &body.instruction(*id).unwrap().operation)
+        .collect()
+}
+
+// Loop parameters are fresh SSA entities, including on the false edge.
+// Every incoming path must trace to the same acquired provider/root, not just
+// the first predecessor; a pure cycle without the acquisition does not prove it.
+fn transported_from(
+    body: &crate::ssa::model::Function,
+    active: EntityId,
+    initial: EntityId,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![active];
+    let mut found = false;
+    while let Some(node) = pending.pop() {
+        if node == initial {
+            found = true;
+            continue;
+        }
+        if !seen.insert(node) {
+            continue;
+        }
+        let Some((target, index)) = body.blocks.iter().find_map(|block| {
+            block
+                .parameters
+                .iter()
+                .position(|&arg| arg == node)
+                .map(|i| (block.id, i))
+        }) else {
+            return false;
+        };
+        let mut predecessors = 0;
+        for block in &body.blocks {
+            let edges: Vec<_> = match block.terminator.as_ref().map(|term| &term.kind) {
+                Some(TerminatorKind::Branch(edge)) => vec![edge],
+                Some(TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                }) => vec![when_true, when_false],
+                _ => Vec::new(),
+            };
+            for edge in edges.into_iter().filter(|edge| edge.target == target) {
+                let Some(&input) = edge.arguments.get(index) else {
+                    return false;
+                };
+                pending.push(input);
+                predecessors += 1;
+            }
+        }
+        if predecessors == 0 {
+            return false;
+        }
+    }
+    found
+}
+
+#[test]
+fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for jump in ["break", "continue", "return"] {
+        let source = format!(
+            "{provider}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun run(): Unit {{
+                val xs = listOf(7, 9)
+                val n: Int = 2
+                for (item in take(id(xs), n)) {{ {jump} }}
+            }}"
+        );
+        let rejected = UnitSource::analyze_with_type_environment(
+            "direct-inline-range-jump.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("the direct inline iteration proof does not authorize jumps");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!("one ownership diagnostic for {jump}: {rejected:?}");
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        let span = diagnostic.primary_span();
+        assert_eq!(&source[span.start()..span.end()], "id(xs)");
+    }
+}

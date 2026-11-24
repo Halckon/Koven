@@ -29,6 +29,13 @@ use crate::ssa::{
 
 type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
 
+#[derive(Clone, Copy)]
+enum SourceOperandContext<'a> {
+    Ordinary,
+    Reborrow(UnitExpressionId),
+    Iteration(&'a lang_frontend::ownership_checking::UnitIterationOwnershipPlan),
+}
+
 impl Builder<'_, '_> {
     pub(super) fn ungrouped_expr(
         &self,
@@ -229,7 +236,10 @@ impl Builder<'_, '_> {
                 &arguments,
                 &descriptor,
                 index,
-                proof_source,
+                proof_source.map_or(
+                    SourceOperandContext::Ordinary,
+                    SourceOperandContext::Reborrow,
+                ),
                 call_span,
             )?
         else {
@@ -525,7 +535,7 @@ impl Builder<'_, '_> {
         arguments: &[CallArgument],
         descriptor: &UnitCallDescriptor,
         source_index: usize,
-        proof_source: Option<UnitExpressionId>,
+        context: SourceOperandContext<'_>,
         span: Span,
     ) -> Result<
         Option<(
@@ -638,9 +648,20 @@ impl Builder<'_, '_> {
                 }
                 let borrowed = if param_slot == source_index
                     && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))
-                    && let Some(source) = self.inputs.inline_range_source(call, arg_id)
-                {
-                    self.lower_result_call(value_expr, source, call_arg_span, None, None, None)?
+                    && let Some(source) = self.inputs.inline_range_source(
+                        call,
+                        arg_id,
+                        match context {
+                            SourceOperandContext::Iteration(plan) => Some(plan),
+                            _ => None,
+                        },
+                    ) {
+                    // The exact provider and both real exits have already been
+                    // validated by inline_range_source. Keep the scoped
+                    // operand check without the generic function-wide loop ban.
+                    let policy = matches!(context, SourceOperandContext::Iteration(_))
+                        .then_some(Policy::Scoped);
+                    self.lower_result_call(value_expr, source, call_arg_span, policy, None, None)?
                 } else {
                     self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
                 };
@@ -728,7 +749,9 @@ impl Builder<'_, '_> {
                 let Some((mut loan, mut created, read_expr)) = operand else {
                     return Ok(None);
                 };
-                if proof_source == Some(arg_id) && param_slot == source_index {
+                if matches!(context, SourceOperandContext::Reborrow(source) if source == arg_id)
+                    && param_slot == source_index
+                {
                     // The prefix owns this call loan, while the arm owns its proof.
                     loan = self.value(
                         ROp::SharedReborrow { source: loan },
@@ -773,6 +796,15 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
+        self.lower_range_call_at(expression, None, span)
+    }
+
+    pub(super) fn lower_range_call_at(
+        &mut self,
+        expression: ExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+        span: Span,
+    ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
         let actual = self.ungrouped_expr(expression)?;
         let (Expression::Call { arguments, .. }, call_span) = self.node(actual)? else {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
@@ -798,7 +830,17 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let Some((lowered_args, mut arg_loans, created_loans, view_reads)) = self
-            .lower_source_call_arguments(call, &arguments, &descriptor, index, None, call_span)?
+            .lower_source_call_arguments(
+                call,
+                &arguments,
+                &descriptor,
+                index,
+                iteration.map_or(
+                    SourceOperandContext::Ordinary,
+                    SourceOperandContext::Iteration,
+                ),
+                call_span,
+            )?
         else {
             return Ok(None);
         };

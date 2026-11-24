@@ -458,6 +458,7 @@ fn assert_borrow_source_survives_range(named_range: bool, inline: bool) {
     }
 }
 
+mod direct_iteration;
 #[path = "range_custody_leaf_reference/standard_take.rs"]
 mod standard_take;
 

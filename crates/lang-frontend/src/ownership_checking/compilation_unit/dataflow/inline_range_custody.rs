@@ -1,6 +1,7 @@
 //! An immediately consumed Range can inherit the actual loan of an inline Borrow producer.
 use super::*;
 use crate::{
+    ast::StatementId,
     ownership_checking::{BorrowSourceLoan, UnitLoanTarget},
     parser::{Expression, LiteralKind},
     type_checking::{
@@ -13,6 +14,7 @@ use crate::{
 pub(super) enum Destination {
     Call(ExpressionId),
     Binding(UnitSymbolId),
+    Iteration,
 }
 
 pub(super) struct Scope {
@@ -68,6 +70,93 @@ impl Checker<'_> {
             return None;
         }
         self.inline_range_carrier(carrier, Destination::Binding(binding), Some(state))
+    }
+
+    pub(super) fn inline_range_iteration_scope(
+        &self,
+        statement: StatementId,
+        source: ExpressionId,
+        carrier: ExpressionId,
+        body: StatementId,
+    ) -> Option<Scope> {
+        use crate::{
+            parser::{ForBinding, Statement},
+            type_checking::{IterationProvider, UnitSequentialIterationBinding, UnitStatementId},
+        };
+        if source != carrier
+            || self
+                .typed
+                .call(self.unit_expression(carrier))?
+                .range_construction()
+                .is_some()
+        {
+            return None;
+        }
+        let ast = self.parsed.ast();
+        let statement_node = ast.statements().get(statement).ok()?;
+        let Statement::For {
+            binding: ForBinding::Name(marker),
+            ..
+        } = statement_node.payload()
+        else {
+            return None;
+        };
+        let item = *self.marker_symbol(*marker)?;
+        let descriptor = self
+            .typed
+            .diagnostic_sequential_iteration(UnitStatementId::new(self.source_unit, statement))?;
+        if descriptor.source() != self.unit_expression(carrier)
+            || descriptor.provider() != IterationProvider::RangeView
+            || descriptor.binding() != &UnitSequentialIterationBinding::Name(item)
+        {
+            return None;
+        }
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [only] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Call { arguments, .. } = ast.expressions().get(*expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let [arg] = arguments.as_slice() else {
+            return None;
+        };
+        let arg_node = ast.expressions().get(arg.value).ok()?;
+        let consumer = self.typed.call(self.unit_expression(*expression))?;
+        if arg.mode_marker.is_some()
+            || arg.named_prefix.is_some()
+            || !matches!(arg_node.payload(), Expression::Name)
+            || self.reference_symbol(arg_node.span()) != Some(item)
+            || consumer.aborts()
+            || consumer.receiver().is_some()
+            || !matches!(consumer.target(), UnitCallTarget::Declaration(_))
+            || consumer.result_source() != CallableResultSource::Owned
+            || self.typed.types().get(consumer.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || !matches!(consumer.arguments(), [mapping] if mapping.mode() == ParameterMode::Borrow
+                && mapping.argument_index() == 0 && mapping.parameter_index() == 0 && !mapping.crosses_thread())
+            || !self
+                .borrow_call_admission
+                .get_or_init(|| {
+                    super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expr| {
+                        self.is_nothing_expression(self.unit_expression(expr))
+                    })
+                })
+                .allows_direct_iteration(
+                    ast.expressions().get(carrier).ok()?.span(),
+                    statement_node.span(),
+                )
+        {
+            return None;
+        }
+        self.inline_range_carrier(carrier, Destination::Iteration, None)
     }
 
     fn inline_range_carrier(

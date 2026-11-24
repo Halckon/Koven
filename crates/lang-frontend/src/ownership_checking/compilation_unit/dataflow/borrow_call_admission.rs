@@ -9,6 +9,8 @@ use crate::{
 pub(super) struct AdmissionIndex {
     functions: FunctionSpans,
     function_blocks: SourceBlockers,
+    non_for_blocks: SourceBlockers,
+    for_spans: Vec<(SourceId, Vec<(usize, usize)>)>,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
     #[cfg(test)]
@@ -20,6 +22,8 @@ impl AdmissionIndex {
         let mut index = Self {
             functions: FunctionSpans::Disjoint(Vec::new()),
             function_blocks: SourceBlockers::default(),
+            non_for_blocks: SourceBlockers::default(),
+            for_spans: Vec::new(),
             call_blocks: SourceBlockers::default(),
             nothing: OffsetBlockers::default(),
             #[cfg(test)]
@@ -42,6 +46,7 @@ impl AdmissionIndex {
                     | Expression::Binary { .. }
             ) {
                 index.function_blocks.push(node.span());
+                index.non_for_blocks.push(node.span());
             }
             if matches!(
                 node.payload(),
@@ -53,6 +58,9 @@ impl AdmissionIndex {
             ) {
                 index.call_blocks.push(node.span());
             }
+            if matches!(node.payload(), Expression::Lambda { .. }) {
+                index.non_for_blocks.push(node.span());
+            }
             if is_nothing(expression) {
                 index.nothing.push(node.span());
             }
@@ -63,9 +71,28 @@ impl AdmissionIndex {
                 node.payload(),
                 Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
             ) {
-                index.function_blocks.push(node.span());
+                let span = node.span();
+                index.function_blocks.push(span);
+                if matches!(node.payload(), Statement::For { .. }) {
+                    let offsets = (span.start(), span.end());
+                    if let Some((_, spans)) = index
+                        .for_spans
+                        .iter_mut()
+                        .find(|(id, _)| *id == span.source_id())
+                    {
+                        spans.push(offsets);
+                    } else {
+                        index.for_spans.push((span.source_id(), vec![offsets]));
+                    }
+                } else {
+                    index.non_for_blocks.push(span);
+                }
             }
         }
+        for (_, spans) in &mut index.for_spans {
+            spans.sort_unstable();
+        }
+        index.non_for_blocks.finish();
         index.functions = FunctionSpans::new(functions);
         index.function_blocks.finish();
         index.call_blocks.finish();
@@ -85,6 +112,28 @@ impl AdmissionIndex {
             && !self.call_blocks.within(call, || self.visit())
             // Preserve the old typed-Nothing check's offset-only containment.
             && !self.nothing.within(call, || self.visit())
+    }
+
+    // Exempt exactly the consuming for, never another loop or an expression blocker.
+    pub(super) fn allows_direct_iteration(&self, source: Span, statement: Span) -> bool {
+        let Some(function) = self.functions.enclosing(source, || self.visit()) else {
+            return false;
+        };
+        let Some((_, spans)) = self
+            .for_spans
+            .iter()
+            .find(|(id, _)| *id == function.source_id())
+        else {
+            return false;
+        };
+        let first = spans.partition_point(|&(start, _)| start < function.start());
+        let after = spans.partition_point(|&(start, _)| start < function.end());
+        contains(function, statement)
+            && contains(statement, source)
+            && spans[first..after] == [(statement.start(), statement.end())]
+            && !self.non_for_blocks.within(function, || self.visit())
+            && !self.call_blocks.within(source, || self.visit())
+            && !self.nothing.within(statement, || self.visit())
     }
 
     pub(super) fn same_function(&self, declaration: Span, reference: Span) -> bool {

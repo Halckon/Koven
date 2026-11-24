@@ -67,6 +67,9 @@ impl Checker<'_> {
         if let Some(actual) = range {
             self.allowed_borrow_call = Some(actual);
         }
+        let previous_inline = range
+            .and_then(|carrier| self.inline_range_iteration_scope(statement, source, carrier, body))
+            .map(|scope| self.inline_range.replace(scope));
         let loan_start = self.loans.len();
         let checked = if map_descriptor.is_some() {
             self.check_map_iteration_source(source, state)
@@ -84,8 +87,9 @@ impl Checker<'_> {
             )
         };
         self.allowed_borrow_call = previous;
-        let mut prefix = checked?;
-        if let Some(actual) = range
+        let mut checked = checked;
+        if let Ok(prefix) = &mut checked
+            && let Some(actual) = range
             && prefix.next.is_some()
             && self.diagnostics.len() == errors
             && let Some(handoff) = self.record_range_use(
@@ -94,8 +98,12 @@ impl Checker<'_> {
                 loan_start,
             )
         {
-            handoff.continue_to(ActiveLoanOwner::IterationSource(statement_id), &mut prefix);
+            handoff.continue_to(ActiveLoanOwner::IterationSource(statement_id), prefix);
         }
+        if let Some(previous) = previous_inline {
+            self.inline_range = previous;
+        }
+        let mut prefix = checked?;
         let Some(base) = prefix.next.as_mut() else {
             return Ok(prefix);
         };

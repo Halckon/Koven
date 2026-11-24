@@ -309,7 +309,7 @@ impl Builder<'_, '_> {
         let int_ty = self.ssa_type(int_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
         let source_loan = if is_range_view {
-            let Some(loan) = self.range_iteration_loan(source, container, span)? else {
+            let Some(loan) = self.range_iteration_loan(&plan, source, container, span)? else {
                 return Ok(Lowered::Diverged);
             };
             loan

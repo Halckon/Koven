@@ -191,6 +191,7 @@ impl RefineInputs<'_> {
         &self,
         carrier: UnitExpressionId,
         argument: UnitExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
     ) -> Option<lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>> {
         use lang_frontend::ownership_checking::RangeUseSite;
         if !matches!(
@@ -237,25 +238,64 @@ impl RefineInputs<'_> {
         };
         let origin = fact.source_loan();
         let upstream = fact.upstream_source_loan()?;
-        let RangeUseSite::Call(consumer) = fact.site() else {
-            return None;
-        };
-        if consumer.source_unit() != carrier.source_unit()
-            || consumer == carrier
-            || carrier.source_unit() != self.source_unit
-        {
+        if carrier.source_unit() != self.source_unit {
             return None;
         }
-        let node = self
-            .parsed
-            .ast()
-            .expressions()
-            .get(consumer.expression())
-            .ok()?;
-        let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() else {
-            return None;
+        let accepts_site = match fact.site() {
+            RangeUseSite::Call(consumer)
+                if iteration.is_none()
+                    && consumer.source_unit() == self.source_unit
+                    && consumer != carrier =>
+            {
+                let node = self
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(consumer.expression())
+                    .ok()?;
+                matches!(node.payload(), lang_frontend::parser::Expression::Call { arguments, .. }
+                    if matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression()))
+            }
+            RangeUseSite::Iteration => {
+                use lang_frontend::ownership_checking::{
+                    UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
+                };
+                use lang_frontend::type_checking::IterationProvider;
+                let plan = iteration?;
+                let descriptor = plan.descriptor();
+                let statement = descriptor.statement();
+                statement.source_unit() == self.source_unit
+                    && descriptor.source() == carrier
+                    && descriptor.provider() == IterationProvider::RangeView
+                    && self.typed.sequential_iteration(statement) == Some(descriptor)
+                    && plan.source() == Some(fact.origin())
+                    && plan
+                        .exits()
+                        .iter()
+                        .all(|exit| matches!(exit.kind(), Exit::Fallthrough | Exit::Exhaustion))
+                    && plan
+                        .exits()
+                        .iter()
+                        .filter(|exit| {
+                            exit.kind() == Exit::Fallthrough
+                                && exit.actions().contains(&Action::EndElement(statement))
+                        })
+                        .count()
+                        == 1
+                    && plan
+                        .exits()
+                        .iter()
+                        .filter(|exit| {
+                            exit.kind() == Exit::Exhaustion
+                                && exit.point() == UnitDropPoint::LoopExit(statement)
+                                && exit.actions().contains(&Action::EndSource(statement))
+                        })
+                        .count()
+                        == 1
+            }
+            _ => false,
         };
-        (matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
+        (accepts_site
             && origin.call() == carrier
             && origin.argument() == argument
             && upstream.call() == argument

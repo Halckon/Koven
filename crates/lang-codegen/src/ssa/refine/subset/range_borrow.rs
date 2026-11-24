@@ -459,6 +459,14 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn range_call(&mut self, expression: ExpressionId) -> bool {
+        self.range_call_at(expression, None)
+    }
+
+    fn range_call_at(
+        &mut self,
+        expression: ExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+    ) -> bool {
         let actual = self.ungrouped(expression);
         let id = self.id(actual);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
@@ -492,7 +500,7 @@ impl Checker<'_, '_> {
             let Some(src_ty) = self.expression_type(src) else {
                 return false;
             };
-            let inline_source = self.inputs.inline_range_source(id, self.id(src));
+            let inline_source = self.inputs.inline_range_source(id, self.id(src), None);
             // Only the distinct Carrier fact admits an inline borrowed source.
             return (self.container_element(src_ty) == Some(elem_ty)
                 || self.range_view_element(src_ty) == Some(elem_ty))
@@ -511,7 +519,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments(actual, &values)
+        self.arguments_at(actual, &values, iteration)
     }
 
     pub(super) fn range_size(&mut self, expression: ExpressionId) -> bool {
@@ -601,7 +609,7 @@ impl Checker<'_, '_> {
             .iter()
             .any(|fact| fact.expression() == actual_id && fact.site() == RangeUseSite::Iteration);
         if is_short_range {
-            if !self.range_call(actual_source) {
+            if !self.range_call_at(actual_source, Some(plan)) {
                 return false;
             }
         } else {
@@ -715,13 +723,14 @@ impl Checker<'_, '_> {
         argument: ExpressionId,
         mode: ParameterMode,
         parameter: UnitTypeId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
     ) -> Option<bool> {
         if mode != ParameterMode::Borrow {
             return None;
         }
-        let source = self
-            .inputs
-            .inline_range_source(self.id(call), self.id(argument))?;
+        let source =
+            self.inputs
+                .inline_range_source(self.id(call), self.id(argument), iteration)?;
         Some(
             self.expression_type(argument)
                 .is_some_and(|ty| self.c(ty) == parameter)

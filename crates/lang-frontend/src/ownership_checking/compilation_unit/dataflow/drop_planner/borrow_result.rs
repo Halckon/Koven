@@ -41,10 +41,15 @@ impl DropPlanner<'_, '_> {
         if let Some(fact) = self
             .range_upstream_index
             .get(&self.checker.unit_expression(id))
-            && let crate::ownership_checking::RangeUseSite::Call(consumer) = fact.site()
             && let UnitLoanTarget::Place(place) = fact.origin()
         {
-            let pending = (consumer.expression(), place.root());
+            let consumer = match fact.site() {
+                crate::ownership_checking::RangeUseSite::Call(consumer) => consumer.expression(),
+                crate::ownership_checking::RangeUseSite::Iteration => {
+                    fact.expression().expression()
+                }
+            };
+            let pending = (consumer, place.root());
             if state.position(place.root()).is_some() && !state.pending_borrows.contains(&pending) {
                 state.pending_borrows.push(pending);
             }

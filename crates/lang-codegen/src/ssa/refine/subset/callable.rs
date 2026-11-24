@@ -840,6 +840,15 @@ impl Checker<'_, '_> {
     /// Arguments are plain expressions, except that a Borrow argument may be a MoveOnly
     /// non-null name read through its proof view.
     pub(super) fn arguments(&mut self, call: ExpressionId, values: &[ExpressionId]) -> bool {
+        self.arguments_at(call, values, None)
+    }
+
+    pub(super) fn arguments_at(
+        &mut self,
+        call: ExpressionId,
+        values: &[ExpressionId],
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+    ) -> bool {
         let Some(descriptor) = self.inputs.typed.call(self.id(call)) else {
             return false;
         };
@@ -912,7 +921,9 @@ impl Checker<'_, '_> {
                 self.migrated |= ok;
                 return ok;
             }
-            if let Some(admitted) = self.inline_range_operand(call, value, mode, parameter) {
+            if let Some(admitted) =
+                self.inline_range_operand(call, value, mode, parameter, iteration)
+            {
                 return admitted;
             }
             if mode == ParameterMode::Borrow

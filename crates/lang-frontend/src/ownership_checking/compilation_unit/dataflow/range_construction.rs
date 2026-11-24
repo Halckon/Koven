@@ -41,13 +41,16 @@ impl Checker<'_> {
                 && loan.kind() == crate::ownership_checking::LoanKind::Shared
         })?;
         let upstream = self.inline_range.as_ref().and_then(|scope| {
-            let super::inline_range_custody::Destination::Call(consumer) = scope.destination else {
-                return None;
+            use super::inline_range_custody::Destination;
+            use crate::ownership_checking::RangeUseSite;
+            let matches_destination = match (scope.destination, site) {
+                (Destination::Call(consumer), RangeUseSite::Call(actual)) => {
+                    self.unit_expression(consumer) == actual
+                }
+                (Destination::Iteration, RangeUseSite::Iteration) => true,
+                _ => false,
             };
-            if scope.carrier != expression
-                || site
-                    != crate::ownership_checking::RangeUseSite::Call(self.unit_expression(consumer))
-            {
+            if scope.carrier != expression || !matches_destination {
                 return None;
             }
             scope.loan.as_ref()
