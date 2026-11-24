@@ -377,3 +377,122 @@ fn assert_early_handoff_ssa(
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
+    use crate::{
+        native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
+        ssa::{
+            model::{EntityId, Operation},
+            unit_lower::lower_scalar_unit_with_entry,
+            unit_lower_test_support::{analyze, declaration, parsed},
+            verify::verify_program,
+        },
+    };
+    use lang_frontend::type_checking::complete_compilation_unit_types;
+
+    let text = "package p
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun read(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"range\") } else { println(\"wrong item\") } } }
+        fun take(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
+        fun entry(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); read(rangeView(backing, 0, 1)); take(xs) }";
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, "p/short-range-source.ko", text);
+    let (environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, source).unwrap();
+    for input in [
+        SourceUnitInput::new("root", "p/short-range-source.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ] {
+        let inputs = [input];
+        let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, typed.types()).unwrap();
+        assert!(owned.ownership().borrow_results().call_uses().is_empty());
+        let (program, entry) = lower_scalar_unit_with_entry(
+            &sources,
+            &inputs,
+            &names,
+            &types,
+            &typed,
+            &owned,
+            declaration(&names, "p", "entry"),
+        )
+        .unwrap();
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let body = module.function(entry).unwrap();
+        let original = |spelling: &str| {
+            body.instructions
+                .iter()
+                .find(|inst| {
+                    sources.slice(inst.origin.span()) == Ok(spelling)
+                        && matches!(
+                            inst.operation,
+                            Operation::ContainerConstruct { .. }
+                                | Operation::BorrowCall { .. }
+                                | Operation::RangeConstruct { .. }
+                                | Operation::DirectCall { .. }
+                        )
+                })
+                .unwrap()
+        };
+        let allocation = original("listOf(7, 9)");
+        let [owner @ EntityId::Value(_)] = allocation.results.as_slice() else {
+            panic!("one backing owner");
+        };
+        let producer = original("id(xs)");
+        let Operation::BorrowCall {
+            source: root_loan, ..
+        } = producer.operation
+        else {
+            panic!("use producer's real imported loan");
+        };
+        let [EntityId::Loan(producer_result)] = producer.results.as_slice() else {
+            panic!("one returned loan");
+        };
+        let range = original("rangeView(backing, 0, 1)");
+        assert!(
+            matches!(range.operation, Operation::RangeConstruct { source, .. } if source == *producer_result)
+        );
+        let [EntityId::Value(view), EntityId::Loan(protection)] = range.results.as_slice() else {
+            panic!("Range descriptor and shared protection");
+        };
+        let consumer = original("read(rangeView(backing, 0, 1))");
+        let Operation::DirectCall { arguments, .. } = &consumer.operation else {
+            panic!("call consumes a borrowed descriptor, not its backing owner");
+        };
+        let [EntityId::Loan(metadata)] = arguments.as_slice() else {
+            panic!("one metadata loan");
+        };
+        let after_call = &body.instructions[consumer.id.index() + 1..];
+        let [end_metadata, end_range, end_producer, end_root, take] = after_call else {
+            panic!("exact order of terminal operations: {after_call:?}");
+        };
+        assert_eq!(
+            end_metadata.operation,
+            Operation::BorrowEnd { loan: *metadata }
+        );
+        assert_eq!(
+            end_range.operation,
+            Operation::RangeEnd {
+                view: *view,
+                source: *protection
+            }
+        );
+        assert_eq!(
+            end_producer.operation,
+            Operation::BorrowEnd {
+                loan: *producer_result
+            }
+        );
+        assert_eq!(end_root.operation, Operation::BorrowEnd { loan: root_loan });
+        assert_eq!(take.id, original("take(xs)").id);
+        assert!(
+            matches!(&take.operation, Operation::DirectCall { arguments, .. } if arguments.as_slice() == [*owner])
+        );
+
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let output = run_counted_allocations_in_order(&llvm, &[0]);
+        assert_success(&output, b"range\nmoved\n");
+    }
+}
