@@ -51,6 +51,24 @@ impl Checker<'_> {
             return None;
         }
         self.inline_range_carrier(carrier, Destination::Call(consumer), None)
+            .or_else(|| {
+                // The outer consumer was just proved synchronous. Only one
+                // anonymous derived View may use an inline borrowed List source.
+                let parent = self.inline_named_range_source(carrier)?;
+                let parent_call = self.typed.call(self.unit_expression(parent))?;
+                if parent_call.range_construction().is_some()
+                    || !matches!(
+                        self.typed.types().get(parent_call.return_type()),
+                        Some(UnitTypeKind::Intrinsic {
+                            constructor: IntrinsicTypeConstructor::View,
+                            ..
+                        })
+                    )
+                {
+                    return None;
+                }
+                self.inline_range_carrier(parent, Destination::Call(carrier), None)
+            })
     }
 
     pub(super) fn inline_range_binding_scope(
@@ -231,51 +249,7 @@ impl Checker<'_> {
             }
             range.source().expression()
         } else {
-            let CallableResultSource::Carrier(result) = carrier_call.result_source() else {
-                return None;
-            };
-            if result.origin() != BorrowReturnOrigin::Parameter(0)
-                || carrier_call.aborts()
-                || carrier_call.receiver().is_some()
-                || !matches!(carrier_call.target(), UnitCallTarget::Declaration(_))
-                || !self.range_call_is_proven(carrier_call)
-            {
-                return None;
-            }
-            let Expression::Call { arguments, .. } = ast.expressions().get(carrier).ok()?.payload()
-            else {
-                return None;
-            };
-            let [source, count] = arguments.as_slice() else {
-                return None;
-            };
-            if arguments
-                .iter()
-                .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
-                || !(is_literal(count.value)
-                    || self.inline_range_count_is_immutable_local(count.value))
-                || carrier_call.arguments().len() != 2
-            {
-                return None;
-            }
-            for (index, arg) in arguments.iter().enumerate() {
-                let mapping = carrier_call
-                    .arguments()
-                    .iter()
-                    .find(|mapping| mapping.parameter_index() == index)?;
-                if mapping.argument_index() != index
-                    || mapping.mode() != ParameterMode::Borrow
-                    || mapping.crosses_thread()
-                    || self.typed.expression_type(self.unit_expression(arg.value))
-                        != Some(mapping.parameter_type())
-                    || (index == 1
-                        && self.typed.types().get(mapping.parameter_type())
-                            != Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
-                {
-                    return None;
-                }
-            }
-            source.value
+            self.inline_named_range_source(carrier)?
         };
         let inner = call(producer)?;
         if inner.aborts()
@@ -318,6 +292,61 @@ impl Checker<'_> {
             producer,
             loan: None,
         })
+    }
+
+    fn inline_named_range_source(&self, carrier: ExpressionId) -> Option<ExpressionId> {
+        let ast = self.parsed.ast();
+        let carrier_call = self.typed.call(self.unit_expression(carrier))?;
+        let is_literal = |expression| {
+            matches!(
+                ast.expressions().get(expression).map(|node| node.payload()),
+                Ok(Expression::Literal(LiteralKind::Integer(_)))
+            )
+        };
+        let CallableResultSource::Carrier(result) = carrier_call.result_source() else {
+            return None;
+        };
+        if result.origin() != BorrowReturnOrigin::Parameter(0)
+            || carrier_call.aborts()
+            || carrier_call.receiver().is_some()
+            || !matches!(carrier_call.target(), UnitCallTarget::Declaration(_))
+            || !self.range_call_is_proven(carrier_call)
+        {
+            return None;
+        }
+        let Expression::Call { arguments, .. } = ast.expressions().get(carrier).ok()?.payload()
+        else {
+            return None;
+        };
+        let [source, count] = arguments.as_slice() else {
+            return None;
+        };
+        if arguments
+            .iter()
+            .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
+            || !(is_literal(count.value) || self.inline_range_count_is_immutable_local(count.value))
+            || carrier_call.arguments().len() != 2
+        {
+            return None;
+        }
+        for (index, arg) in arguments.iter().enumerate() {
+            let mapping = carrier_call
+                .arguments()
+                .iter()
+                .find(|mapping| mapping.parameter_index() == index)?;
+            if mapping.argument_index() != index
+                || mapping.mode() != ParameterMode::Borrow
+                || mapping.crosses_thread()
+                || self.typed.expression_type(self.unit_expression(arg.value))
+                    != Some(mapping.parameter_type())
+                || (index == 1
+                    && self.typed.types().get(mapping.parameter_type())
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+            {
+                return None;
+            }
+        }
+        Some(source.value)
     }
 
     fn inline_range_owns_entry_parameter(

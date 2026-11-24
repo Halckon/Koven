@@ -464,6 +464,15 @@ mod standard_take;
 
 #[test]
 fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata() {
+    assert_derived_standard_range(false);
+}
+
+#[test]
+fn anonymous_derived_range_retires_actual_parent_before_reading_child() {
+    assert_derived_standard_range(true);
+}
+
+fn assert_derived_standard_range(anonymous: bool) {
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -477,12 +486,16 @@ fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata(
         fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"child\") } else { println(\"wrong item\") } } }
         fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
         fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child); consume(xs) }";
-    let (program, entry) = unit_with_provider_order(source, "", true);
-    let body = program
-        .module(entry.module())
-        .unwrap()
-        .function(entry)
-        .unwrap();
+    let source = if anonymous {
+        source.replace("import koven.algorithms.take", "import koven.algorithms.take\nimport koven.algorithms.drop")
+            .replace("borrow val backing = id(xs); borrow val first = take(backing, 2); borrow val child = take(first, 1); observe(child)", "val n: Int = 2; observe(drop(take(id(xs), n), 1))")
+            .replace("item == 7", "item == 9")
+    } else {
+        source.to_owned()
+    };
+    let (program, entry) = unit_with_provider_order(&source, "", true);
+    let module = program.module(entry.module()).unwrap();
+    let body = module.function(entry).unwrap();
     let (root, returned) = body
         .instructions
         .iter()
@@ -567,6 +580,83 @@ fn derived_standard_range_has_its_own_protection_after_retiring_parent_metadata(
         releases.windows(2).all(|pair| pair[0] < pair[1]),
         "{releases:?}"
     );
+    if anonymous {
+        let producers = body
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                let Operation::RangeCall { callee, .. } = inst.operation else {
+                    return None;
+                };
+                let value = module.function(callee).unwrap();
+                assert_ne!(
+                    value.origin.span().source_id(),
+                    body.origin.span().source_id()
+                );
+                Some(value.name.as_str())
+            })
+            .collect::<Vec<_>>();
+        let [take, drop] = producers.as_slice() else {
+            panic!("real standard producer calls");
+        };
+        assert!(take.contains("take") && drop.contains("drop"));
+        let calls = body
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                if let Operation::DirectCall {
+                    callee, arguments, ..
+                } = &inst.operation
+                {
+                    Some((
+                        inst.id.index(),
+                        module.function(*callee).unwrap().name.as_str(),
+                        arguments,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let [(observed, name, args), (moved, consumer, value)] = calls.as_slice() else {
+            panic!("read the actual child and move the root");
+        };
+        assert!(name.contains("observe") && consumer.contains("consume"));
+        let [EntityId::Loan(child_metadata)] = args.as_slice() else {
+            panic!("read real child metadata");
+        };
+        let [EntityId::Value(owner)] = value.as_slice() else {
+            panic!("move actual List owner");
+        };
+        let root_owner = |loan| {
+            let place = body
+                .instructions
+                .iter()
+                .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                    (Operation::BorrowBegin { place, .. }, [EntityId::Loan(actual)])
+                        if *actual == loan =>
+                    {
+                        Some(*place)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            body.instructions
+                .iter()
+                .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                    (Operation::RootPlace { owner }, [EntityId::Place(actual)])
+                        if *actual == place =>
+                    {
+                        Some(*owner)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(root_owner(*child_metadata), *child);
+        assert_eq!(root_owner(root), *owner);
+        assert!(releases[4] < *observed && *observed < releases[5] && releases[5] < *moved);
+    }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output = run_counted_allocations_in_order(&llvm, &[0]);
     assert_success(&output, b"child\nmoved\n");
@@ -697,4 +787,51 @@ fn sibling_inline_standard_ranges_retain_independent_loans_on_the_same_root() {
         &run_counted_allocations_in_order(&llvm, &[0]),
         b"first\nsecond\nmoved\n",
     );
+}
+
+#[test]
+fn anonymous_derived_range_keeps_unproved_source_and_owner_moves_closed() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for body in [
+        "val n: Int = 2; readAndMove(drop(take(id(xs), n), 1), xs)",
+        "var n: Int = 2; observe(drop(take(id(xs), n), 1))",
+        "val n: Int = 2; observe(drop(drop(take(id(xs), n), 1), 1))",
+    ] {
+        let source = format!(
+            "{std}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(v: View<Int>): Unit {{}}
+            fun readAndMove(v: View<Int>, own xs: List<Int>): Unit {{}}
+            fun entry(): Unit {{ val xs = listOf(7,9); {body} }}"
+        );
+        let rejection = UnitSource::analyze_with_type_environment(
+            "anonymous-derived-range-negative.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("the unsupported composition must remain closed");
+        assert!(matches!(rejection.kind, SourceRejectionKind::Diagnostics));
+        assert!(
+            rejection
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    let span = diagnostic.primary_span();
+                    *stage == "ownership"
+                        && diagnostic.code().to_string() == "L0164"
+                        && &source[span.start()..span.end()] == "id(xs)"
+                }),
+            "{body}: {rejection:?}"
+        );
+    }
 }

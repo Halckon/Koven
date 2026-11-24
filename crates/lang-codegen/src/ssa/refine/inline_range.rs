@@ -72,8 +72,12 @@ impl RefineInputs<'_> {
                     .expressions()
                     .get(consumer.expression())
                     .ok()?;
-                matches!(node.payload(), lang_frontend::parser::Expression::Call { arguments, .. }
-                    if matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression()))
+                if let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() {
+                    matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
+                        || self.is_inline_derived_range_consumer(consumer, carrier, arguments)
+                } else {
+                    false
+                }
             }
             RangeUseSite::Iteration => {
                 use lang_frontend::type_checking::IterationProvider;
@@ -97,6 +101,45 @@ impl RefineInputs<'_> {
             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()))
         .then_some(upstream)
     }
+    fn is_inline_derived_range_consumer(
+        &self,
+        consumer: UnitExpressionId,
+        parent: UnitExpressionId,
+        arguments: &[lang_frontend::parser::CallArgument],
+    ) -> bool {
+        use lang_frontend::type_checking::{
+            BorrowReturnOrigin, BuiltinType, CallableResultSource, IntrinsicTypeConstructor,
+            ParameterMode, UnitCallTarget, UnitTypeKind,
+        };
+        let [source, _] = arguments else {
+            return false;
+        };
+        let Some(call) = self.typed.call(consumer) else {
+            return false;
+        };
+        source.value == parent.expression()
+            && arguments
+                .iter()
+                .all(|arg| arg.mode_marker.is_none() && arg.named_prefix.is_none())
+            && !call.aborts()
+            && call.receiver().is_none()
+            && call.range_construction().is_none()
+            && matches!(call.target(), UnitCallTarget::Declaration(_))
+            && matches!(call.result_source(), CallableResultSource::Carrier(carrier)
+                if carrier.origin() == BorrowReturnOrigin::Parameter(0))
+            && matches!(call.arguments(), [first, second]
+                if first.argument_index() == 0 && first.parameter_index() == 0
+                && first.mode() == ParameterMode::Borrow && !first.crosses_thread()
+                && matches!(self.typed.types().get(first.parameter_type()), Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::View, ..
+                }))
+                && self.typed.expression_type(parent) == Some(first.parameter_type())
+                && second.argument_index() == 1 && second.parameter_index() == 1
+                && second.mode() == ParameterMode::Borrow && !second.crosses_thread()
+                && self.typed.types().get(second.parameter_type()) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+            && self.has_range_use(consumer, super::drop_index::RangeRole::ImmediateSource)
+    }
+
     fn inline_range_iteration_exits(
         &self,
         plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
