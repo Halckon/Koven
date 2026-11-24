@@ -1,4 +1,6 @@
 //! Shared admission receipts for the supported Elvis shapes.
+#[cfg(test)]
+mod cleanup_work;
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
     ast::ExpressionId,
@@ -245,11 +247,23 @@ pub(super) fn returning_call_operand(
         return None;
     }
     let point = UnitDropPoint::ControlTransfer(at(right));
-    let mut drops = inputs
-        .owned
-        .drops()
+    #[cfg(test)]
+    cleanup_work::probe();
+    let facts = inputs.owned.drops();
+    let (rows, fallback) = match inputs.drop_index {
+        Some(index) => (index.emission_rows(point, facts), &[][..]),
+        None => (&[][..], facts),
+    };
+    let mut drops = rows
         .iter()
-        .filter(|drop| drop.point() == point);
+        .filter_map(|&row| facts.get(row))
+        .chain(fallback)
+        .filter(|drop| {
+            let matched = drop.point() == point;
+            #[cfg(test)]
+            cleanup_work::visit(matched);
+            matched
+        });
     let drop = drops.next()?;
     (drops.next().is_none()
         && drop.target() == UnitDropTarget::Temporary(at(source))
