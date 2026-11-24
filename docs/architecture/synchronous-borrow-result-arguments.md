@@ -51,10 +51,22 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 较早consumer清理不结束较晚consumer的loan或owner。验证读取正常source产生的原样Program，
 随后使用原版LLVM/object/link/run；实际命令和运行范围见[SPEC-0307](../archive/specs/0307-synchronous-borrow-result-arguments.md)。
 
+## 本地候选：后序实参裸 return
+
+普通 Unit 的一个受限调用形态允许在后序实参求值中提前离开：具名、非泛型的顶层 Unit
+函数含局部 `List<Int>`、`observe(id(xs), if (stop) { return } else 1)` 以及后续
+`consume(xs)`。`id` 的借用结果来自该局部 owner，外层选择普通 Borrow 参数；继续边为
+整数常量。这里不是通用 CFG 准入。source-qualified 调用索引按文件惰性创建一次，
+命中后仍核查具体 AST、绑定和类型，不能把另一调用的形态作为本次证明。
+
+真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束
+child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
+随后移交原 owner。细化层只消费这份已封存证明，不添加新 SSA 操作或更改 LLVM ABI。
+
 ## 保持的边界
 
 outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout来源、间接/内建特殊
-调用、跨线程、CFG/loop与含Nothing的outer调用前缀仍无本片延续证明。后序错误调用/return
+调用、跨线程、上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。后序错误调用/return
 不能发布一个并不存在的outer正常Return终止。owned参数（含Int）、普通val、owned返回
 继续拒绝直接借用结果；显式borrow val的Copyable读取仍按已有独立规则处理。
 普通 Unit 的 `rangeView(id(xs), 0, 1)`（`id` 返回普通 Borrow）仍报 L0164：
