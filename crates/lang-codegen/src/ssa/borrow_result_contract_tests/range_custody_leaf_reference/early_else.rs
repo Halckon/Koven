@@ -485,3 +485,100 @@ fn early_handoff_normal_operand_leaves_unproved_integer_reads_closed() {
         );
     }
 }
+
+#[test]
+fn early_handoff_retires_factory_owned_string_payload_before_its_list() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::{EntityId, Operation, TerminatorKind},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    let source = "fun fresh(): List<String> { return listOf(\"payload\".clone()) }
+        fun id(xs: List<String>): borrow List<String> from xs = xs
+        fun observe(xs: List<String>, n: Int): Unit {
+            if (n == 1) { for (item in xs) { println(item) } }
+        }
+        fun consume(own xs: List<String>): Unit { println(\"moved\") }
+        fun run(stop: Boolean): Unit {
+            val xs = fresh()
+            observe(id(xs), if (stop) { return } else 1)
+            consume(xs)
+        }
+        fun entry(): Unit { run(true); println(\"early\"); run(false) }";
+    let unit = UnitSource::analyze("early-string-list.ko", source).unwrap();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .unwrap();
+    assert_early_handoff_ssa(&program, entry, true, OwnerInit::Factory);
+    let module = program.module(entry.module()).unwrap();
+    let factory = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains("fresh"))
+        .unwrap();
+    let [clone] = factory
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::StringClone { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("factory really allocates one String buffer");
+    };
+    let [EntityId::Value(payload)] = clone.results.as_slice() else {
+        panic!("owned String value");
+    };
+    let [list] = factory.instructions.iter().filter(|inst|
+        matches!(&inst.operation, Operation::ContainerConstruct { elements, .. } if elements == &[*payload])
+    ).collect::<Vec<_>>()[..] else {
+        panic!("actual List takes ownership of the cloned String");
+    };
+    assert!(clone.id.index() < list.id.index());
+    assert!(factory.blocks.iter().any(|block| {
+        matches!(&block.terminator.as_ref().unwrap().kind, TerminatorKind::Return { values }
+            if matches!(list.results.as_slice(), [EntityId::Value(owner)] if values == &[*owner]))
+    }));
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    // Factory SSA allocates the String before the owning List. In the early
+    // (0, 1) and normal (2, 3) calls, retire the actual payload before its list.
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3]);
+    assert_success(&output, b"early\npayload\nmoved\n");
+}
+
+#[test]
+fn early_handoff_retires_factory_owned_string_only_preserving_unproved_factory_and_source_boundaries()
+ {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+
+    for initializer in ["listOf(\"local\".clone())", "fresh(1)"] {
+        let source = format!(
+            "fun fresh(n: Int): List<String> {{ return listOf(\"payload\".clone()) }}
+            fun id(xs: List<String>): borrow List<String> from xs = xs
+            fun observe(xs: List<String>, n: Int): Unit {{}}
+            fun consume(own xs: List<String>): Unit {{}}
+            fun run(stop: Boolean): Unit {{
+                val xs = {initializer}
+                observe(id(xs), if (stop) {{ return }} else 1)
+                consume(xs)
+            }}"
+        );
+        let rejected = UnitSource::analyze("early-string-list-negative.ko", &source)
+            .err()
+            .expect("other source forms must stay closed");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        assert!(
+            rejected
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    let span = diagnostic.primary_span();
+                    *stage == "ownership"
+                        && diagnostic.code().to_string() == "L0164"
+                        && &source[span.start()..span.end()] == "id(xs)"
+                }),
+            "{initializer}: {rejected:?}"
+        );
+    }
+}

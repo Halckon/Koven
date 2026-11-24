@@ -11,6 +11,13 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalOwnerForm {
+    LiteralOnly,
+    LiteralOrFactory,
+    FactoryOnly,
+}
+
 impl Checker<'_> {
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn early_borrow_return_candidate(
         &self,
@@ -63,8 +70,12 @@ impl Checker<'_> {
         let [element] = arguments.as_slice() else {
             return None;
         };
-        if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            || !matches!(inner.target(), UnitCallTarget::Declaration(_))
+        let string_factory = match self.typed.types().get(*element) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Int)) => false,
+            Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+            _ => return None,
+        };
+        if !matches!(inner.target(), UnitCallTarget::Declaration(_))
             || inner.receiver().is_some()
             || inner.aborts()
             || inner.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
@@ -109,12 +120,16 @@ impl Checker<'_> {
         let (returned, returns_int, normal_parameter) = self
             .return_and_integer(*then_branch, *otherwise)
             .or_else(|| self.return_and_integer(*otherwise, *then_branch))?;
+        if string_factory && (returns_int || normal_parameter.is_some()) {
+            return None;
+        }
         let normal_tail = self.direct_return_borrow_caller(
             outer,
             *condition,
             place.root(),
             returns_int,
             normal_parameter,
+            string_factory,
         )?;
         Some((second.value, returned, normal_tail))
     }
@@ -177,6 +192,7 @@ impl Checker<'_> {
         root: UnitSymbolId,
         returns_int: bool,
         normal_parameter: Option<UnitSymbolId>,
+        string_factory: bool,
     ) -> Option<Option<ExpressionId>> {
         let ast = self.parsed.ast();
         let Some(condition) = ast
@@ -214,6 +230,13 @@ impl Checker<'_> {
             return None;
         };
         if !type_parameters.is_empty()
+            || (string_factory
+                && (result_source.is_some()
+                    || self
+                        .typed
+                        .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))
+                        .and_then(|id| self.typed.types().get(id))
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))))
             || (returns_int
                 && (result_source.is_some()
                     || self
@@ -237,7 +260,7 @@ impl Checker<'_> {
             elements.as_slice(),
         ) {
             (true, None, [parameter], [local, _, tail, returned])
-                if self.local_return_borrow_owner(*local, root, false) =>
+                if self.local_return_borrow_owner(*local, root, LocalOwnerForm::LiteralOnly) =>
             {
                 (
                     parameter,
@@ -246,12 +269,21 @@ impl Checker<'_> {
                 )
             }
             (false, None, [parameter], [local, _, tail])
-                if self.local_return_borrow_owner(*local, root, true) =>
+                if self.local_return_borrow_owner(
+                    *local,
+                    root,
+                    if string_factory {
+                        LocalOwnerForm::FactoryOnly
+                    } else {
+                        LocalOwnerForm::LiteralOrFactory
+                    },
+                ) =>
             {
                 (parameter, tail, None)
             }
             (false, None, [first, second], [_, tail])
-                if self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
+                if !string_factory
+                    && self.symbol_kind(root) == Some(SymbolKind::ValueParameter) =>
             {
                 // Find the exact owned entry binding, independent of declaration
                 // order; the remaining parameter must still be the condition.
@@ -282,7 +314,11 @@ impl Checker<'_> {
                         .symbol_type(normal)
                         .and_then(|ty| self.typed.types().get(ty))
                         == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-                    && self.local_return_borrow_owner(*local, root, false) =>
+                    && self.local_return_borrow_owner(
+                        *local,
+                        root,
+                        LocalOwnerForm::LiteralOnly,
+                    ) =>
             {
                 (parameter, tail, None)
             }
@@ -323,7 +359,7 @@ impl Checker<'_> {
         &self,
         local: StatementId,
         root: UnitSymbolId,
-        allow_factory: bool,
+        form: LocalOwnerForm,
     ) -> bool {
         let ast = self.parsed.ast();
         let Ok(local) = ast.statements().get(local) else {
@@ -352,19 +388,20 @@ impl Checker<'_> {
             .container_construction(self.unit_expression(*initializer))
             .is_some()
         {
-            return self.plain_call_arguments(*initializer).is_some_and(|args| {
-                !args.is_empty()
-                    && args.iter().all(|arg| {
-                        matches!(
-                            self.probe_expression(arg.value),
-                            Some(Expression::Literal(LiteralKind::Integer(
-                                IntegerLiteralKind::Unsuffixed
-                            )))
-                        )
-                    })
-            });
+            return form != LocalOwnerForm::FactoryOnly
+                && self.plain_call_arguments(*initializer).is_some_and(|args| {
+                    !args.is_empty()
+                        && args.iter().all(|arg| {
+                            matches!(
+                                self.probe_expression(arg.value),
+                                Some(Expression::Literal(LiteralKind::Integer(
+                                    IntegerLiteralKind::Unsuffixed
+                                )))
+                            )
+                        })
+                });
         }
-        allow_factory
+        form != LocalOwnerForm::LiteralOnly
             && self
                 .typed
                 .symbol_type(root)

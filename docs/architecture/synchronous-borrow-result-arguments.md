@@ -70,7 +70,7 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 保留动作原序及重证拒绝。
 局部 `val xs` 也可由已解析、带函数体、非泛型的顶层无参普通调用交付 owned
 `List<Int>`；前置调用须有正常续点，不凭源码函数名推断，仍由原 planner 的实际形成
-局部 owner 和同一借用链验证两个出口。不开放带实参调用、借用结果或任意初始化表达式。
+局部 owner 和同一借用链验证两个出口。无参 factory 的窄形也支持拥有实际 String 元素的 `List<String>`，验证两个出口均先释放元素再释放列表。不开放带实参调用、借用结果或任意初始化表达式。
 同一受限组合也接受由 `run(stop: Boolean, own xs: List<Int>)` 接收的原始 List owner，
 两形参的声明顺序不限，仍按实际绑定识别 owner 与条件；
 此时 caller 函数体只有上述同步调用和随后移交 `xs`；planner 必须在实际入口参数绑定中
