@@ -106,3 +106,80 @@ fn repeated_straight_line_calls_visit_linear_candidates() {
     assert!(old_large > 3 * old_small);
     assert!(large < old_large);
 }
+
+#[test]
+fn blocker_lookup_preserves_source_qualification_and_crossing_span_containment() {
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("same.ko", "abcdefgh").unwrap();
+    let mut foreign = SourceMap::new();
+    let other = foreign.add_source("same.ko", "abcdefgh").unwrap();
+    let spans = [
+        sources.span(source, 0, 5).unwrap(),
+        sources.span(source, 2, 6).unwrap(),
+        sources.span(source, 2, 8).unwrap(),
+        sources.span(source, 5, 5).unwrap(),
+        foreign.span(other, 3, 4).unwrap(),
+    ];
+    let mut offset_only = OffsetBlockers::default();
+    let mut qualified = SourceBlockers::default();
+    for span in spans {
+        qualified.push(span);
+        offset_only.push(span);
+    }
+    qualified.finish();
+    offset_only.finish();
+    for (map, id) in [(&sources, source), (&foreign, other)] {
+        for start in 0..=8 {
+            for end in start..=8 {
+                let outer = map.span(id, start, end).unwrap();
+                assert_eq!(
+                    qualified.within(outer, || {}),
+                    spans.iter().any(|&span| contains(outer, span))
+                );
+                assert_eq!(
+                    offset_only.within(outer, || {}),
+                    spans
+                        .iter()
+                        .any(|span| start <= span.start() && span.end() <= end)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unrelated_blockers_do_not_require_a_full_scan_per_call() {
+    let mut sources = SourceMap::new();
+    for n in [32, 64] {
+        let text = format!(
+            "fun run(source:String):Unit {{ {} }}\nfun other():Unit {{ {} }}",
+            "count(view(source));".repeat(n),
+            "val a = 1 + 2; val b = -1; val c = absent!!;".repeat(n)
+        );
+        let parsed = parse(&mut sources, &format!("blockers{n}.ko"), &text);
+        let is_nothing = |id| {
+            let node = parsed.ast().expressions().get(id).unwrap();
+            sources.slice(node.span()).unwrap() == "absent"
+        };
+        let index = AdmissionIndex::new(&parsed, is_nothing);
+        let before = index.visits.get();
+        let mut calls = 0;
+        for (id, node) in parsed.ast().expressions().iter() {
+            if matches!(node.payload(), Expression::Call { .. }) {
+                assert!(index.allows(&parsed, id));
+                calls += 1;
+            }
+        }
+        let visits = index.visits.get() - before;
+        assert_eq!(calls, 2 * n);
+        assert!(
+            visits <= calls * 32,
+            "{n} blockers: {visits} candidate visits"
+        );
+        assert!(
+            visits < calls * (2 + 4 * n),
+            "must avoid the old full scans"
+        );
+        eprintln!("{n} blocker groups: {visits} candidate visits for {calls} queries");
+    }
+}
