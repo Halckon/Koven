@@ -89,6 +89,12 @@ outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout�
 寿命等同于底层来源 loan。双布局保留真实 SSA、LLVM、原生切片值和唯一释放验证；
 如果尝试在 `part` 的最后使用前移交列表，仍报 L0135。
 
+普通应用可用已公开的标准库接口而无需 Range 原语权限：先绑定
+`borrow val backing = id(xs)`，再 `borrow val part = take(backing, 1)`。
+分离的 app/stdlib Rooted 源只授权实际标准库；两种输入顺序核对真实跨源 `RangeCall`
+消费 `id` 的返回 loan，结束 Range、返回 loan、根 loan 后才移交原 owner。macOS 原生
+均读到切片值并按真实分配身份释放一次；此见证不覆盖直接 `take(id(xs), 1)`。
+
 实现入口为两套`borrow_call_use.rs`、`borrow_result.rs`、pending-call/drop-planner接线及
 single`call_lifetimes.rs`/unit`borrow.rs`；普通多参数内部返回见[既有快照](multi-parameter-borrow-results.md)。
 本片不表示完整M2B、任意表达式借用、receiver/Inout或完整NLL已实现。

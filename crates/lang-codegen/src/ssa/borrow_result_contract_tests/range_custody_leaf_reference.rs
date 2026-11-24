@@ -547,3 +547,102 @@ fn assert_named_borrow_source_survives_range(named_range: bool) {
         assert_success(&output, b"range\nmoved\n");
     }
 }
+
+#[test]
+fn standard_take_keeps_a_callers_named_borrow_without_trusting_app_source() {
+    use crate::{
+        native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
+        ssa::{
+            model::{EntityId, Operation},
+            range_lowering_tests::unit_with_provider_order,
+        },
+    };
+    let source = "package app
+        import koven.algorithms.take
+        fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"range\") } else { println(\"wrong item\") } } }
+        fun consume(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
+        fun main(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); borrow val part = take(backing, 1); observe(part); consume(xs) }";
+    for reverse in [false, true] {
+        let (program, entry) = unit_with_provider_order(source, "", reverse);
+        let module = program.module(entry.module()).unwrap();
+        let body = module.function(entry).unwrap();
+        let [block] = body.blocks.as_slice() else {
+            panic!("the application caller should remain a straight-line body");
+        };
+        let [owner @ EntityId::Value(_)] = body
+            .instructions
+            .iter()
+            .find_map(|inst| {
+                matches!(inst.operation, Operation::ContainerConstruct { .. })
+                    .then_some(inst.results.as_slice())
+            })
+            .unwrap()
+        else {
+            panic!("one backing list");
+        };
+        let (root, returned) = body
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::BorrowCall { source, .. }, [EntityId::Loan(returned)]) => {
+                    Some((*source, *returned))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (range, view, protection) = body
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (
+                    Operation::RangeCall { callee, source, .. },
+                    [EntityId::Value(view), EntityId::Loan(protection)],
+                ) => {
+                    assert_eq!(*source, returned);
+                    let producer = module.function(*callee).unwrap();
+                    assert!(producer.name.contains("take"));
+                    assert_ne!(
+                        producer.origin.span().source_id(),
+                        body.origin.span().source_id()
+                    );
+                    Some((inst.id, *view, *protection))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let retired = block
+            .instructions
+            .iter()
+            .skip_while(|id| **id != range)
+            .skip(1)
+            .filter_map(|id| {
+                let op = &body.instruction(*id).unwrap().operation;
+                match op {
+                    Operation::BorrowEnd { loan } if *loan == returned || *loan == root => Some(op),
+                    Operation::RangeEnd { .. } => Some(op),
+                    Operation::DirectCall { arguments, .. } if arguments.as_slice() == [*owner] => {
+                        Some(op)
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        let [end_view, end_returned, end_root, move_owner] = retired.as_slice() else {
+            panic!("one retirement for each dependency, then one owner move: {retired:?}");
+        };
+        assert_eq!(
+            **end_view,
+            Operation::RangeEnd {
+                view,
+                source: protection
+            }
+        );
+        assert_eq!(**end_returned, Operation::BorrowEnd { loan: returned });
+        assert_eq!(**end_root, Operation::BorrowEnd { loan: root });
+        assert!(matches!(move_owner, Operation::DirectCall { .. }));
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let output = run_counted_allocations_in_order(&llvm, &[0]);
+        assert_success(&output, b"range\nmoved\n");
+    }
+}
