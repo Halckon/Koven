@@ -380,6 +380,15 @@ fn assert_early_handoff_ssa(
 
 #[test]
 fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
+    assert_named_borrow_source_survives_range(false);
+}
+
+#[test]
+fn named_range_binding_keeps_the_producer_source_alive_until_after_its_own_end() {
+    assert_named_borrow_source_survives_range(true);
+}
+
+fn assert_named_borrow_source_survives_range(named_range: bool) {
     use crate::{
         native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order},
         ssa::{
@@ -396,8 +405,20 @@ fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
         fun read(v: View<Int>): Unit { for (item in v) { if (item == 7) { println(\"range\") } else { println(\"wrong item\") } } }
         fun take(own xs: List<Int>): Unit { if (xs.size == 2) { println(\"moved\") } }
         fun entry(): Unit { val xs = listOf(7, 9); borrow val backing = id(xs); read(rangeView(backing, 0, 1)); take(xs) }";
+    let immediate = "read(rangeView(backing, 0, 1))";
+    let (text, read) = if named_range {
+        (
+            text.replace(
+                immediate,
+                "borrow val part = rangeView(backing, 0, 1); read(part)",
+            ),
+            "read(part)",
+        )
+    } else {
+        (text.to_owned(), immediate)
+    };
     let mut sources = SourceMap::new();
-    let (source, file) = parsed(&mut sources, "p/short-range-source.ko", text);
+    let (source, file) = parsed(&mut sources, "p/short-range-source.ko", &text);
     let (environment, mut types) = standard_environments();
     types.authorize_range_source(&sources, source).unwrap();
     for input in [
@@ -407,7 +428,37 @@ fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
         let inputs = [input];
         let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
         complete_compilation_unit_types(&sources, &inputs, &names, &types, typed.types()).unwrap();
-        assert!(owned.ownership().borrow_results().call_uses().is_empty());
+        let results = owned.ownership().borrow_results();
+        assert!(results.call_uses().is_empty());
+        if named_range {
+            let [backing, part] = results.bindings() else {
+                panic!("one ordinary borrowed storage and one Range");
+            };
+            assert_eq!(part.parent(), Some(backing.binding()));
+            assert_eq!(part.origin(), backing.origin());
+            let [end_part, end_backing] = results.ends() else {
+                panic!("exactly one retirement per binding");
+            };
+            assert_eq!(end_part.binding(), part.binding());
+            assert_eq!(end_backing.binding(), backing.binding());
+            assert_eq!(end_part.point(), end_backing.point());
+            let lang_frontend::ownership_checking::UnitDropPoint::AfterStatement(point) =
+                end_part.point()
+            else {
+                panic!("both releases follow the real last use");
+            };
+            assert_eq!(point.source_unit(), part.binding().source_unit());
+            assert_eq!(
+                sources.slice(
+                    file.ast()
+                        .statements()
+                        .get(point.statement())
+                        .unwrap()
+                        .span()
+                ),
+                Ok(read)
+            );
+        }
         let (program, entry) = lower_scalar_unit_with_entry(
             &sources,
             &inputs,
@@ -457,7 +508,7 @@ fn named_borrow_result_feeds_a_short_range_until_the_consumer_returns() {
         let [EntityId::Value(view), EntityId::Loan(protection)] = range.results.as_slice() else {
             panic!("Range descriptor and shared protection");
         };
-        let consumer = original("read(rangeView(backing, 0, 1))");
+        let consumer = original(read);
         let Operation::DirectCall { arguments, .. } = &consumer.operation else {
             panic!("call consumes a borrowed descriptor, not its backing owner");
         };

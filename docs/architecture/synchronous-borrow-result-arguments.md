@@ -83,9 +83,11 @@ outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout�
 `read(rangeView(backing, 0, 1))`。双 Unit 布局核对 `RangeConstruct` 使用原 `id` 返回的 loan，
 调用返回依序结束 metadata、Range、返回 loan、根 loan，最后才移交同一列表给后续拥有调用。
 原生实跑读取切片中的元素并确认列表只释放一次。这是已有准入的新回归，不授权用户源码
-直接调用 Range 原语，也不开放内联形式。若把新 Range 也绑定为 `borrow val part` 再传递，
-同一受信任 MemoryDocument 探针虽通过前端，但普通 SSA 返回 `InvalidModel`。该有名
-Range 延续尚未闭合；在定位实际 verifier 拒绝与父 loan 的终止边前，不承诺此写法可用。
+直接调用 Range 原语，也不开放内联形式。将新 Range 绑定为 `borrow val part` 的普通 Unit
+曾过早结束 `backing`，SSA verifier 因仍有 Range protection 拒绝。当前本地候选记录普通
+借用存储的父依赖，在 `read(part)` 后按 child → parent 结束；未把父 View metadata 的
+寿命等同于底层来源 loan。双布局保留真实 SSA、LLVM、原生切片值和唯一释放验证；
+如果尝试在 `part` 的最后使用前移交列表，仍报 L0135。
 
 实现入口为两套`borrow_call_use.rs`、`borrow_result.rs`、pending-call/drop-planner接线及
 single`call_lifetimes.rs`/unit`borrow.rs`；普通多参数内部返回见[既有快照](multi-parameter-borrow-results.md)。

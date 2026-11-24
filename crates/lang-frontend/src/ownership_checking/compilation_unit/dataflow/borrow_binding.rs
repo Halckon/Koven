@@ -129,14 +129,21 @@ impl Checker<'_> {
             return Ok(flows);
         };
         let storage = self.range_binding_storage(initializer, call);
-        let parent = (storage
-            != crate::ownership_checking::BorrowBindingStorage::NewRangeDescriptor)
-            .then(|| {
-                next.borrow_bindings
-                    .contains_key(&place.root())
-                    .then_some(place.root())
-            })
-            .flatten();
+        use crate::ownership_checking::BorrowBindingStorage;
+        let parent = next
+            .borrow_bindings
+            .contains_key(&place.root())
+            .then_some(place.root())
+            .filter(|&parent| {
+                storage != BorrowBindingStorage::NewRangeDescriptor
+                    // A new Range does not retain parent View metadata. However, a
+                    // named borrowed storage operand supplies its actual source
+                    // loan, which must stay alive until the new Range ends.
+                    || place.is_root()
+                        && self.borrow_results.bindings.iter().any(|fact| {
+                            fact.binding == parent && fact.storage == BorrowBindingStorage::BorrowedStorage
+                        })
+            });
         let origin = self.canonical_borrow_place(&place, next);
         let source_loan = call.and_then(|call| {
             let argument = self.borrowed_call_source(call)?;
