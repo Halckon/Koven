@@ -213,13 +213,7 @@ impl Checker<'_, '_> {
         let [argument] = descriptor.arguments() else {
             return false;
         };
-        let mut plans = self
-            .inputs
-            .owned
-            .construction_plans()
-            .iter()
-            .filter(|plan| plan.construction() == id);
-        let (Some(plan), None) = (plans.next(), plans.next()) else {
+        let Some(plan) = self.inputs.unique_construction_plan(id) else {
             return false;
         };
         let [delivery] = plan.deliveries() else {
@@ -291,13 +285,7 @@ impl Checker<'_, '_> {
         {
             self.migrated = true;
         }
-        let mut plans = self
-            .inputs
-            .owned
-            .construction_plans()
-            .iter()
-            .filter(|plan| plan.construction() == id);
-        let (Some(plan), None) = (plans.next(), plans.next()) else {
+        let Some(plan) = self.inputs.unique_construction_plan(id) else {
             return false;
         };
         let identity = matches!(

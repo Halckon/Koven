@@ -1,9 +1,12 @@
-//! Shared Refine cleanup indices: subset scope and exact emission point.
+//! Shared Refine handoff indices: subset scope, preparation, and exact emission point.
+#[cfg(test)]
+mod construction_work;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
         BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact,
-        UnitConditionalReceiverDropFact, UnitDropFact, UnitDropPoint, UnitLoanTarget,
+        UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan, UnitDropFact,
+        UnitDropPoint, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{UnitExpressionId, UnitStatementId},
@@ -38,12 +41,56 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
     inline_ranges: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
 }
 
+impl super::RefineInputs<'_> {
+    pub(super) fn unique_construction_plan(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<&UnitConstructionOwnershipPlan> {
+        let plans = self.owned.construction_plans();
+        if let Some(index) = self.drop_index {
+            return index.unique_construction_plan(plans, expression);
+        }
+        let mut rows = plans.iter().filter(|row| row.construction() == expression);
+        match (rows.next(), rows.next()) {
+            (Some(row), None) => Some(row),
+            _ => None,
+        }
+    }
+}
+
 impl RefineDropIndex {
+    fn unique_construction_plan<'a>(
+        &self,
+        plans: &'a [UnitConstructionOwnershipPlan],
+        expression: UnitExpressionId,
+    ) -> Option<&'a UnitConstructionOwnershipPlan> {
+        if plans.is_empty() {
+            return None;
+        }
+        let index = self.construction_roots.get_or_init(|| {
+            let mut index = HashMap::with_capacity(plans.len());
+            for (slot, plan) in plans.iter().enumerate() {
+                #[cfg(test)]
+                construction_work::visit(|counts| counts.0 += 1);
+                index
+                    .entry(plan.construction())
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(slot));
+            }
+            index
+        });
+        #[cfg(test)]
+        construction_work::visit(|counts| counts.1 += 1);
+        let plan = plans.get((*index.get(&expression)?)?)?;
+        (plan.construction() == expression).then_some(plan)
+    }
+
     pub(super) fn inline_range<'a>(
         &self,
         facts: &'a [RangeContinuation],

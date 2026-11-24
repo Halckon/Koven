@@ -174,14 +174,7 @@ fn checked_empty_replacement_construction(
     };
     let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
     let construction = typed.construction(value)?;
-    let mut plans = inputs
-        .owned
-        .construction_plans()
-        .iter()
-        .filter(|plan| plan.construction() == value);
-    let (Some(plan), None) = (plans.next(), plans.next()) else {
-        return None;
-    };
+    let plan = inputs.unique_construction_plan(value)?;
     let root = plan.root_obligation()?;
     (nominal.kind() == NominalKind::Class
         && arguments.is_empty()
