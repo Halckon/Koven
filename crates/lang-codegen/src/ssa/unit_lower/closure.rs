@@ -653,6 +653,12 @@ pub(in crate::ssa) mod layout {
                 let mut capture_types = Vec::new();
                 let capture_facts = owned.captures_of(id).collect::<Vec<_>>();
 
+                capture_layout::reject_unimplemented_guarded_layout(
+                    (&closures, instance.source_token()),
+                    owned,
+                    id,
+                    &capture_facts,
+                )?;
                 for capture in capture_facts {
                     if capture.borrow_kind()
                         == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)

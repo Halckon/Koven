@@ -96,11 +96,13 @@ mod constant;
 mod constants_tests;
 mod construction;
 pub(super) mod contracts;
+mod guarded_capture_layout;
 mod iteration;
 mod iteration_validation;
 mod map_iteration;
 mod map_iteration_validation;
 mod product;
+pub use guarded_capture_layout::UnitGuardedCaptureLayout;
 pub use map_iteration::*;
 #[cfg(test)]
 mod iteration_validation_tests;
@@ -450,6 +452,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) guarded_capture_layouts:
+        std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     #[cfg(feature = "d10-catalog-experiment")]
     source_collection_ledger: Option<d10_catalog_experiment::SourceCollectionLedger>,
     no_carry: loop_no_carry::CompletedNoCarry,

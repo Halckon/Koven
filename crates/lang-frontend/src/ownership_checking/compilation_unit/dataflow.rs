@@ -89,13 +89,6 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "private incoming facts awaiting the guarded continuation consumer"
-        )
-    )]
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,

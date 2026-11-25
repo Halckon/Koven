@@ -447,6 +447,13 @@ break } }";
             assert_eq!(pair.site.wrapper, expr("move { g() }"));
             assert_eq!(pair.site.call, expr("f()"));
             assert_eq!(pair.site.jump, expr("break"));
+            let sealed = crate::ownership_checking::UnitLoweringFacts::guarded_capture_layout(
+                &shared,
+                pair.site.wrapper,
+            )
+            .expect("validated ordinary Unit exposes only the complete pair");
+            assert_eq!(sealed.children(), pair.site.formations);
+            assert_eq!(sealed.selected(), pair.site.selected);
             assert_eq!(receipt.plan.control, pair.site.control);
             let end = pair
                 .retirement
@@ -546,6 +553,13 @@ break } }";
                 let shared = fixture.shared();
                 let raw = fixture.dataflow(&fixture.parts(&shared));
                 assert!(raw.guarded_capture_inputs.is_empty(), "{invalid}");
+                assert!(shared.closures().iter().all(|closure| {
+                    crate::ownership_checking::UnitLoweringFacts::guarded_capture_layout(
+                        &shared,
+                        closure.expression(),
+                    )
+                    .is_none()
+                }));
             }
             let invalid = format!("{SOURCE}\nfun rejected() {{ val target = 0; target = 1 }}");
             let rejected = Fixture::standard_source("iteration.ko", &invalid, rooted);

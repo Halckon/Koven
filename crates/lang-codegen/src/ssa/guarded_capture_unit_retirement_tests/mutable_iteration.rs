@@ -1,5 +1,6 @@
 //! One-shot iteration callable transport keeps concrete physical identities.
 use super::*;
+use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 #[test]
 fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
@@ -21,6 +22,30 @@ fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
     ] {
         let unit = UnitSource::analyze("mutable-iteration-capture.ko", text).unwrap();
         unit.assert_frontend_clean();
+        let evidenced = unit
+            .ownership()
+            .closures()
+            .iter()
+            .filter_map(|closure| {
+                unit.ownership()
+                    .guarded_capture_layout(closure.expression())
+            })
+            .collect::<Vec<_>>();
+        if name == "conditional-layout" {
+            let [layout] = evidenced.as_slice() else {
+                panic!("one sealed guarded wrapper")
+            };
+            let [left, right] = layout.children();
+            assert_ne!(left, right);
+            let left_captures = unit.ownership().captures_of(left).collect::<Vec<_>>();
+            let [left_capture] = left_captures.as_slice() else {
+                panic!("one iteration child capture")
+            };
+            assert_eq!(left_capture.mode(), ClosureCaptureMode::Shared);
+            assert_eq!(unit.ownership().captures_of(right).count(), 0);
+        } else {
+            assert!(evidenced.is_empty(), "{name}");
+        }
         let result = unit.lower_entry(unit.declaration("run", SymbolKind::Function));
         if let Some(rejected_at) = rejected_at {
             let error = result

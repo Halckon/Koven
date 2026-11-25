@@ -40,6 +40,17 @@ pub(in super::super) struct Arm {
     pub(in super::super) retirement: Option<Retirement>,
 }
 
+impl Receipt {
+    pub(in crate::ownership_checking::compilation_unit) fn layout(
+        &self,
+    ) -> crate::ownership_checking::UnitGuardedCaptureLayout {
+        let site = self.pair.site;
+        crate::ownership_checking::compilation_unit::guarded_capture_layout::UnitGuardedCaptureLayout::new(
+            site.wrapper, site.selected, [self.plan.arms[0].formation, self.plan.arms[1].formation],
+        )
+    }
+}
+
 impl DropPlanner<'_, '_> {
     pub(in super::super) fn begin_guarded_teardown(
         &mut self,

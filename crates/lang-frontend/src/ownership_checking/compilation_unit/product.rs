@@ -94,6 +94,18 @@ impl CompilationUnitOwnership {
             Vec::new()
         };
         Self {
+            guarded_capture_layouts: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .guarded_capture_inputs
+                    .into_iter()
+                    .map(|receipt| {
+                        let layout = receipt.layout();
+                        (layout.wrapper(), layout)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
             #[cfg(feature = "d10-catalog-experiment")]
             source_collection_ledger: (successful && dataflow.deferred.is_empty()).then(|| {
                 dataflow
