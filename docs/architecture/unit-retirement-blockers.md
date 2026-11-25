@@ -25,7 +25,7 @@ helper 调用旧 `checked()` 的命名测试清点为 **51 项 / 14 个模块**�
 D10-01 的 `sibling_source_loans` 两个非法跨出用例已退役（`3d6aad67` / `3f520e57`）。严格 MemoryDocument 与 Rooted 都在两处
 捕获 `xs` 上报 L0135，并共同标注循环体内原声明。合法同轮闭包验证两个实际环境各自结束借用，
 两个调用顺序均只有第二次调用完成后唯一释放共同来源。
-同模块第三个用例仍保留；不延长局部借用的词法作用域。
+同模块第三个原样（292 B）双布局均在两处逃逸引用报 L0135，无可用产物；合法同轮 move 包装的近例虽通过前端，但未发布两个子环境的逐槽借用结束与最后借用见证，不能以原 drop 次序替代，旧测试暂留；不延长词法作用域。
 
 D10-03 更正：`118f74ba` 已把 `error_nodes_do_not_create_ownership_cascades` 迁到
 `analyze_unit_recovery`，MemoryDocument 与 Rooted 都复验通过。普通严格入口仍拒绝 malformed
