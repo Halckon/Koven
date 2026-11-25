@@ -12,7 +12,7 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | D10-01 | 循环上不同闭包环境及其借用来源的运输 | [phi_edges.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 的 `loop_phi_completed_body_edges_use_the_replacement_environment`：fallthrough / continue / break 在 Unit 所有权阶段均为 L0164。 [phi_source_replay.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_source_replay.rs) 的两路在轮次局部来源上报 L0135。两类不可混为一项简单放行。 | 分别确定合法范围。对合法原源，验证实际边上的环境与来源身份、被替换值的终止和清理；不能把原正例仅改成负例。 |
 | D10-02 | 分支闭包合流、嵌套环境、借用 callable 实参 | [conditional_cleanup.rs](../../crates/lang-frontend/tests/ownership_iteration/conditional_cleanup.rs)：三项 `chosen()` / `invoke(chosen)` 变体以及内层条件或 `previous` 快照变体通过前端、SSA 拒绝；branch-local closure chain 在前端报 L0135。 [enclosing_leaf_snapshots.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_leaf_snapshots.rs) 另保留嵌套 callable 环境见证。 | 对照原闭包、实际捕获来源、未选分支不读取的条件、终止及析构顺序。不同环境布局不能仅靠放宽同型合流条件。 |
 | D10-03 | 旧前端公开入口及实例级清理见证暂留 | `check_types`、`check_ownership` 未退役。单文件公开 `resolve_names`、最终类型准入 `complete_file_types` 与其返回类型已退出候选的生产公开面；Unit 仍复用 crate 内逐文件名称解析。旧实例地址／槽位断言仍由 [crate 单测](../../crates/lang-frontend/src/ownership_checking/legacy_map_replacement_tests.rs) 独立覆盖；共享闭包测试 harness 与 [Map 集成矩阵](../../crates/lang-frontend/tests/map_closure_lifetime_matrix.rs) 使用 Unit。恢复 AST 不再是旧 API 阻塞，见表下注。 | 保留原用例的实际动态环境之 formation／slot／end 身份，不用仅有清理顺序的 Unit 断言代替。删公开入口前复查全仓消费者，共用实现另保留。 |
-| E2-01 | 普通借用来源进入 Range carrier | 本地已打通固定直线的短期消费与显式 `borrow val`：普通应用可写 `observe(take(id(xs), 1))`，也可把同样的 `take` 结果绑定后使用。真实 `id` 的两级来源持续到消费或绑定结束；提前移动原 owner 仍拒绝。见 [内联 Range](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。 | 对计算边界、循环、提前退出、返回 Range 或多条来源独立验证实际交接和逐路径终止；固定直线通过不等于这几项或远端验收完成。 |
+| E2-01 | 普通借用来源进入 Range carrier | 本地已打通固定直线的短期消费与显式 `borrow val`：普通应用可写 `observe(take(id(xs), 1))`，也可把同样的 `take` 结果绑定后使用。真实 `id` 的两级来源持续到消费或绑定结束；提前移动原 owner 仍拒绝。见 [内联 Range](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。 | 两个仅含无接收者的同步标量借用调用、均正常到达合流的臂也已本地验收；仍需分别验证会改写或退出的分支、循环、返回 Range 和更多来源，不视为远端验收。 |
 | E2-02 | 后序实参提前终止时的借用交接 | [List handoff 定向回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/range_custody_leaf_reference.rs)：直线 `observe(id(xs)); consume(xs)` 可执行；精确形态的后序实参裸 `return` 已进入本地候选，其余形态未放宽。 | 对新形态独立验证真实提前出口的借用、owner 及正常边身份；不能套用单一调用原型的证明。 |
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 的同方法无实参双调用在本地已迁至 Refine；同一借用根的三次、异方法双调用与带标量实参双调用仍走 Compatibility。可空主值分支内先替换的固定普通 class + Map/Rc 混合源（具名同型替换及非泛型、非 Resource 的 `x = null` / 同型空主构造）已局部迁至 Refine，先读取旧 payload 的清空变体仍走 Compatibility；带显式 deinit 的同形变体前端仍 deferred。普通非 Resource class 固定的构造器实参混合 return/break 也已本地迁入 Refine；两臂都继续的近邻仍走 Compatibility。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
@@ -146,6 +146,13 @@ body、backedge 与 exhaustion，跳过循环时单独结束原 wrapper。非空
 Unit 实际边和原借用、清理证明接替。适用于 sole owned nullable 参数的第一条且唯一
 `val` 初始化、普通非泛型非 Resource class 与同结果类型 `if/else` RHS；不是任意 nullable
 operand 或多 owner CFG 准入。
+
+E2-01 的具名分支切片已进入本地候选 `1d71f538`。普通 Unit 只接受带完整真实证据的形状：
+同一个来源借用跨两个正常继续的分支，在合流后的唯一最后一次 `observe` 结束 Range，再移动
+原列表。实际 SSA 顺序为 `observe → EndRange → Move`；标准库和应用交换输入顺序的两次
+macOS 原生执行各只释放一次原列表。提前移动、错根、分支内改写或提前退出不获准入；直接
+Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/16 个真实函数的用例验证
+各表访问量最多翻倍，无候选时不读事实表。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
