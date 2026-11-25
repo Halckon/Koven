@@ -460,6 +460,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) conditional_alias_views:
+        std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
     pub(super) conditional_alias_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,

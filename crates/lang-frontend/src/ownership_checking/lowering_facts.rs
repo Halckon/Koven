@@ -27,6 +27,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Lookup the same sealed proof by its exact borrowed call, for instance planning.
+    fn conditional_alias_view(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        None
+    }
+
     /// Scoped borrowed conditional callback retirement in a direct declaration call.
     fn callback_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
         None
@@ -335,6 +343,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn conditional_alias_view(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        self.conditional_alias_cleanups
+            .get(self.conditional_alias_views.get(&call)?)
+    }
+
     fn conditional_alias_cleanup(
         &self,
         scope: UnitStatementId,

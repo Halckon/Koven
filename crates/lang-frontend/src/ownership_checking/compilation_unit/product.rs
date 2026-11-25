@@ -93,21 +93,25 @@ impl CompilationUnitOwnership {
         } else {
             Vec::new()
         };
+        let mut conditional_alias_views = std::collections::BTreeMap::new();
+        let conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .conditional_aliases
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitConditionalAliasCleanup::new(receipt);
+                    if let Some(view) = cleanup.view_end() {
+                        conditional_alias_views.insert(view.call(), cleanup.scope());
+                    }
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         Self {
-            conditional_alias_cleanups: if successful && dataflow.deferred.is_empty() {
-                dataflow
-                    .conditional_aliases
-                    .into_iter()
-                    // The existing consumer supports only a direct invocation.
-                    .filter(|receipt| receipt.view_end.is_none())
-                    .map(|receipt| {
-                        let cleanup = UnitConditionalAliasCleanup::new(receipt);
-                        (cleanup.scope(), cleanup)
-                    })
-                    .collect()
-            } else {
-                Default::default()
-            },
+            conditional_alias_views,
+            conditional_alias_cleanups,
             callback_cleanups: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .callback_prefixes

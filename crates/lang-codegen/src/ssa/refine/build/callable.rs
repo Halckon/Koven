@@ -532,6 +532,23 @@ impl Builder<'_, '_> {
             };
             (owner, callable, Some(value))
         };
+        let (lent, loan) = self.lend_callable_owner(owner, callable, view, root_span, span)?;
+        Ok((lent, vec![loan, lent], read_arg))
+    }
+
+    /// Borrow the already-formed concrete environment without recreating or transferring it.
+    pub(super) fn lend_callable_owner(
+        &mut self,
+        owner: Slot,
+        callable: SsaTypeId,
+        view: SsaTypeId,
+        root_span: Span,
+        span: Span,
+    ) -> Result<(Slot, Slot), LoweringError> {
+        let view_loan = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: view,
+        };
         let place = self.value(
             ROp::RootPlace { owner },
             EntityType::Place(callable),
@@ -549,7 +566,7 @@ impl Builder<'_, '_> {
             root_span,
         )?;
         let lent = self.value(ROp::CallableViewOf { source: loan }, view_loan, span)?;
-        Ok((lent, vec![loan, lent], read_arg))
+        Ok((lent, loan))
     }
 
     pub(super) fn form_known_function(

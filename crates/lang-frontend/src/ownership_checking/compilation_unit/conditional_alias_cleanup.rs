@@ -2,7 +2,7 @@
 use super::dataflow::drop_planner::conditional_alias_cleanup::Receipt;
 use crate::{
     name_resolution::UnitSymbolId,
-    ownership_checking::{UnitDropFact, UnitIterationCleanupAction},
+    ownership_checking::{UnitDropFact, UnitIterationCleanupAction, UnitLoanFact},
     type_checking::{UnitExpressionId, UnitStatementId},
 };
 
@@ -17,6 +17,7 @@ pub struct UnitConditionalAliasCleanup {
     chosen: UnitSymbolId,
     arms: [(UnitExpressionId, UnitSymbolId); 2],
     branch_exits: [[UnitDropFact; 2]; 2],
+    view_end: Option<UnitLoanFact>,
     flat_chosen: UnitDropFact,
     actions: [[UnitIterationCleanupAction; 3]; 2],
 }
@@ -35,6 +36,7 @@ impl UnitConditionalAliasCleanup {
             chosen: site.chosen,
             arms: site.arms.map(|arm| (arm.formation, arm.source)),
             branch_exits: receipt.branch_exits,
+            view_end: receipt.view_end,
             flat_chosen: receipt.flat_chosen,
             actions: receipt.arms,
         }
@@ -68,6 +70,11 @@ impl UnitConditionalAliasCleanup {
     /// Both original backing drops on each arm; only the selected one is relocated.
     pub const fn branch_exits(&self) -> &[[UnitDropFact; 2]; 2] {
         &self.branch_exits
+    }
+
+    /// The actual named-view loan ended before this terminal cleanup, if any.
+    pub const fn view_end(&self) -> Option<&UnitLoanFact> {
+        self.view_end.as_ref()
     }
 
     /// Actual ordinary named drop and exact guarded replacements.

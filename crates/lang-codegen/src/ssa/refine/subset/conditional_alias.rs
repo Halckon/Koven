@@ -20,9 +20,11 @@ impl Checker<'_, '_> {
         }
         let (split, call) = receipt.points();
         let arms = receipt.arms();
+        let argument = receipt.view_end().map(|view| view.argument().expression());
+        let values = argument.as_slice();
         if split.source_unit() != self.inputs.source_unit
             || call.source_unit() != self.inputs.source_unit
-            || !self.call(call.expression(), &[])
+            || !self.call(call.expression(), values)
         {
             return false;
         }

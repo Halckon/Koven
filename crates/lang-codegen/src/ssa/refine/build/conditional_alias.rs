@@ -3,7 +3,7 @@ use super::*;
 use lang_frontend::{
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
-        UnitConditionalAliasCleanup, UnitIterationCleanupAction as Action,
+        UnitConditionalAliasCleanup, UnitIterationCleanupAction as Action, UnitLoanTarget,
     },
     parser::{Item, VariableKind},
     type_checking::UnitCallTarget,
@@ -50,22 +50,66 @@ impl Builder<'_, '_> {
         else {
             return Err(missing());
         };
-        let (Expression::Name, callee_span) = self.node(self.ungrouped_expr(callee)?)? else {
-            return Err(missing());
-        };
         let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
         if self.unit(first_leaf) != split
             || self.unit(call_leaf) != call
             || self.reference(alias_span)? != initial
-            || self.reference(callee_span)? != chosen
-            || !arguments.is_empty()
-            || descriptor.target() != UnitCallTarget::FunctionValue
             || descriptor.receiver().is_some()
             || descriptor.aborts()
             || !self.is_unit(self.expression_type(call_leaf)?)
         {
             return Err(missing());
         }
+        let borrowed = if let Some(loan) = receipt.view_end() {
+            let [operand] = arguments.as_slice() else {
+                return Err(missing());
+            };
+            let [parameter] = descriptor.arguments() else {
+                return Err(missing());
+            };
+            let (Expression::Name, chosen_span) = self.node(self.ungrouped_expr(operand.value)?)?
+            else {
+                return Err(missing());
+            };
+            if !matches!(
+                descriptor.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            ) || self.reference(chosen_span)? != chosen
+                || loan.call() != call
+                || loan.argument() != self.unit(operand.value)
+                || loan.kind() != lang_frontend::ownership_checking::LoanKind::Shared
+                || !matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == chosen && place.is_root())
+                || parameter.mode() != ParameterMode::Borrow
+                || parameter.parameter_index() != 0
+                || parameter.argument_index() != 0
+            {
+                return Err(missing());
+            }
+            let view = *self
+                .inputs
+                .views
+                .get(&self.c(parameter.parameter_type()))
+                .ok_or_else(missing)?;
+            let callee = *self
+                .inputs
+                .source_plan
+                .call_site(self.inputs.source_token, call)
+                .and_then(|site| site.dispatch_key())
+                .and_then(|key| self.inputs.function_ids.get(key))
+                .ok_or_else(missing)?;
+            Some((callee, view, chosen_span))
+        } else {
+            let (Expression::Name, callee_span) = self.node(self.ungrouped_expr(callee)?)? else {
+                return Err(missing());
+            };
+            if self.reference(callee_span)? != chosen
+                || !arguments.is_empty()
+                || descriptor.target() != UnitCallTarget::FunctionValue
+            {
+                return Err(missing());
+            }
+            None
+        };
 
         let (
             Expression::If {
@@ -117,6 +161,7 @@ impl Builder<'_, '_> {
             {
                 return Err(missing());
             }
+            let physical = instance.callable;
             let rows = self.collect_drops(exit);
             let expected = &receipt.branch_exits()[index];
             if rows.len() != 2
@@ -163,14 +208,30 @@ impl Builder<'_, '_> {
                 self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
             self.emit_drops(&[unselected])?;
             self.finish_drops(&rows);
-            self.push(
-                ROp::CallableInvoke {
-                    callable: chosen_owner,
-                    arguments: Vec::new(),
-                },
-                Vec::new(),
-                call_span,
-            )?;
+            if let Some((callee, view, chosen_span)) = borrowed {
+                let (lent, loan) =
+                    self.lend_callable_owner(chosen_owner, physical, view, chosen_span, call_span)?;
+                self.push(
+                    ROp::DirectCall {
+                        callee,
+                        receiver: None,
+                        arguments: vec![lent],
+                    },
+                    Vec::new(),
+                    call_span,
+                )?;
+                self.end_short_call_loan(lent, call_span)?;
+                self.end_short_call_loan(loan, call_span)?;
+            } else {
+                self.push(
+                    ROp::CallableInvoke {
+                        callable: chosen_owner,
+                        arguments: Vec::new(),
+                    },
+                    Vec::new(),
+                    call_span,
+                )?;
+            }
             self.push(
                 ROp::Drop {
                     owner: chosen_owner,
