@@ -35,6 +35,7 @@ mod loan_region;
 mod loop_invariant_capture;
 mod map;
 mod model;
+pub(super) mod named_callable_cleanup;
 mod nested_forward_scope;
 pub(super) mod no_carry_exit;
 mod nullable_comparison;
@@ -76,6 +77,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -213,6 +215,7 @@ struct DropPlanner<'a, 'checker> {
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
+    named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
     guarded_teardown: guarded_teardown::Scope,
     checker: &'a Checker<'checker>,
@@ -276,6 +279,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
+            named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),
             guarded_teardown: guarded_teardown::Scope::default(),
             checker,

@@ -1,6 +1,6 @@
 //! Identity is transported at existing planner transitions, never reconstructed from drops.
 mod branch;
-mod capture;
+pub(super) mod capture;
 #[cfg(test)]
 pub(super) mod carry_probe;
 pub(super) mod choice;

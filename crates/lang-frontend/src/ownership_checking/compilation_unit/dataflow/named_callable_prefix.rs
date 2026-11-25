@@ -14,7 +14,7 @@ pub(in super::super) struct Arm {
     pub(super) binding: UnitSymbolId,
     pub(super) formation: UnitExpressionId,
     pub(super) source: UnitSymbolId,
-    loan: ActiveLoan,
+    pub(super) loan: ActiveLoan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,9 +271,10 @@ mod tests {
             let shared = fixture.shared();
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
-            let [witness] = raw.named_callable_prefixes.as_slice() else {
+            let [receipt] = raw.named_callable_prefixes.as_slice() else {
                 panic!("one original call prefix has both real exits, rooted={rooted}");
             };
+            let witness = &receipt.witness;
             let source = fixture.source(0);
             let id = |text| UnitExpressionId::new(source, fixture.expression(0, text));
             assert_eq!(
@@ -293,6 +294,66 @@ mod tests {
                 assert!(
                     matches!(&arm.loan.target, ActiveLoanTarget::Place(place) if place.root() == arm.source)
                 );
+            }
+            use crate::ownership_checking::{
+                UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            };
+            for (branch, (selected, plan)) in witness.arms.iter().zip(&receipt.arms).enumerate() {
+                let unselected = &witness.arms[1 - branch];
+                let entry = UnitDropPoint::BranchEntry {
+                    control: witness.split,
+                    branch,
+                };
+                let entry_targets = raw
+                    .drops
+                    .iter()
+                    .filter_map(|drop| (drop.point() == entry).then_some(drop.target()))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    entry_targets,
+                    [
+                        UnitDropTarget::Named(unselected.binding),
+                        UnitDropTarget::Named(unselected.source)
+                    ]
+                );
+                let old = plan.stale_backing;
+                assert_eq!(
+                    old.point(),
+                    UnitDropPoint::BranchExit {
+                        control: witness.split,
+                        branch
+                    }
+                );
+                assert_eq!(old.target(), UnitDropTarget::Named(selected.source));
+                assert_eq!(raw.drops.iter().filter(|drop| **drop == old).count(), 1);
+                for (actions, point) in [
+                    (&plan.at_return, UnitDropPoint::CallReturn(witness.call)),
+                    (
+                        &plan.at_transfer,
+                        UnitDropPoint::ControlTransfer(witness.exit),
+                    ),
+                ] {
+                    let [end, Action::Drop(environment), Action::Drop(backing)] = actions else {
+                        panic!("expected End then ordered destruction: {actions:?}");
+                    };
+                    assert_eq!(
+                        *end,
+                        Action::EndCaptureLoan {
+                            closure: selected.formation,
+                            source: UnitClosureCaptureSource::Symbol(selected.source),
+                        }
+                    );
+                    assert_eq!(
+                        environment.target(),
+                        UnitDropTarget::Named(selected.binding)
+                    );
+                    assert_eq!(backing.target(), old.target());
+                    assert_eq!(backing.value_origin(), old.value_origin());
+                    assert_eq!(environment.point(), point);
+                    assert_eq!(backing.point(), point);
+                    assert!(!raw.drops.iter().any(|drop| drop.point() == point
+                        && [environment.target(), backing.target()].contains(&drop.target())));
+                }
             }
             for invalid in [
                 ORIGINAL.replace("read(ys)", "read(xs)"),

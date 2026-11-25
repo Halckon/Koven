@@ -95,10 +95,10 @@ pub(super) struct Analysis {
         not(test),
         allow(
             dead_code,
-            reason = "private witnesses for a future scoped owner planner"
+            reason = "private scoped cleanups until lowering consumes them"
         )
     )]
-    pub(super) named_callable_prefixes: Vec<named_callable_prefix::Witness>,
+    pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -452,7 +452,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
-        named_callable_prefixes.extend(checker.named_callable_prefixes.into_values().flatten());
+        named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);

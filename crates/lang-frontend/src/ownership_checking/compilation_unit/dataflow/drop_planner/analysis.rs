@@ -126,6 +126,12 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        named_callable_prefixes: planner
+            .named_callable_cleanup
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
         computed_callee_retirements: planner
             .computed_callee
             .complete

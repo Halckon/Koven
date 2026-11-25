@@ -468,6 +468,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         self.hold_pending_capture_borrows(id, callee, Some(place.root()), state);
                     }
                 } else {
+                    self.begin_named_callable_cleanup(id);
                     self.begin_computed_callee(id);
                     if !self.expression(callee, DropExpressionUse::Read, state)? {
                         return Ok(false);
@@ -605,6 +606,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.call_return_copy_source = copied_source.map(|(root, _)| root);
                 self.finish_pending_temporaries(id, PlannerDropPoint::CallReturn(id), state);
                 self.finish_computed_callee(id);
+                self.finish_named_callable_cleanup(id);
                 let mut copied_drop = None;
                 for root in borrowed_roots {
                     if !self.liveness.expression_after[id.index()].contains(&root) {

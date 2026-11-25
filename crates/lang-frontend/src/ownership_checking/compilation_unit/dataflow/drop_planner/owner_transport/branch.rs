@@ -101,6 +101,7 @@ impl DropPlanner<'_, '_> {
             self.enter_root_branch_arm(id, 0);
             self.scalar_entry_boundary(id, 2, true, &then_state);
             let computed = self.computed_callee_arm_start(id, 0, &then_state);
+            let named = self.named_callable_arm_input(id, 0, &then_state);
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
@@ -108,6 +109,7 @@ impl DropPlanner<'_, '_> {
             if then_result.continues {
                 self.drop_branch_exit(id, 0, &mut then_state);
                 self.computed_callee_arm_finish(id, 0, then_tail, computed);
+                self.finish_named_callable_arm(id, 0, then_tail, &then_state, named);
             }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_branch(
@@ -144,6 +146,7 @@ impl DropPlanner<'_, '_> {
                 self.enter_root_branch_arm(id, 1);
                 self.scalar_entry_boundary(id, 5, true, &else_state);
                 let computed = self.computed_callee_arm_start(id, 1, &else_state);
+                let named = self.named_callable_arm_input(id, 1, &else_state);
                 let evaluated =
                     self.evaluate_control_body(else_branch, branch_usage, &mut else_state);
                 self.leave_root_branch_arm(id, 1);
@@ -152,6 +155,7 @@ impl DropPlanner<'_, '_> {
                 if else_result.continues {
                     self.drop_branch_exit(id, 1, &mut else_state);
                     self.computed_callee_arm_finish(id, 1, else_tail, computed);
+                    self.finish_named_callable_arm(id, 1, else_tail, &else_state, named);
                 }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 self.origin_branch(
@@ -372,6 +376,9 @@ impl DropPlanner<'_, '_> {
         } else {
             None
         };
+        if value.is_none() {
+            self.observe_named_callable_transfer(id);
+        }
         self.observe_branch_return(state, false);
         self.observe_nested_return(id, state, false);
         self.observe_bounded_return(id, state, false);
