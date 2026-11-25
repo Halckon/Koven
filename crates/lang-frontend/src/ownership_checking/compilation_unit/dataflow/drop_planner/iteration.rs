@@ -9,12 +9,18 @@ use crate::{
     ownership_checking::{
         OwnershipCheckingError, UnitIterationCleanupAction as Action,
         UnitIterationExitKind as Exit, UnitIterationExitPlan, UnitIterationOwnershipPlan,
-        UnitLoanTarget,
+        UnitLoanFact, UnitLoanTarget, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
     },
     parser::Expression,
     source::Span,
-    type_checking::UnitStatementId,
+    type_checking::{UnitExpressionId, UnitStatementId},
 };
+use std::collections::BTreeMap;
+
+pub(super) type ArgumentRegistrations<'a> =
+    BTreeMap<(UnitExpressionId, UnitExpressionId), Vec<&'a UnitLoanFact>>;
+pub(super) type ReceiverRegistrations<'a> =
+    BTreeMap<UnitExpressionId, Vec<&'a UnitReceiverOwnershipFact>>;
 
 #[derive(Clone, Debug)]
 pub(super) struct IterationFrame {
@@ -275,10 +281,38 @@ impl DropPlanner<'_, '_> {
         argument: ExpressionId,
         state: &mut ValueState,
     ) {
-        for loan in self.checker.loans.iter().filter(|loan| {
-            loan.call() == self.checker.unit_expression(call)
-                && loan.argument() == self.checker.unit_expression(argument)
-        }) {
+        let checker = self.checker;
+        if checker.loans.is_empty() {
+            return;
+        }
+        let by_operand = self.pending_loan_registrations.get_or_init(|| {
+            let mut index = ArgumentRegistrations::new();
+            // These checker rows are now stable after rollback. Appending
+            // in original order preserves every matching occurrence, including duplicates.
+            for loan in checker.loans.iter() {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
+                if loan.call().source_unit() == checker.source_unit
+                    && loan.argument().source_unit() == checker.source_unit
+                {
+                    index
+                        .entry((loan.call(), loan.argument()))
+                        .or_default()
+                        .push(loan);
+                }
+            }
+            index
+        });
+        let key = (
+            checker.unit_expression(call),
+            checker.unit_expression(argument),
+        );
+        let Some(loans) = by_operand.get(&key) else {
+            return;
+        };
+        for &loan in loans {
+            #[cfg(test)]
+            super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
             let acquisition = self.iteration_actions.begin(loan.clone());
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Some(probe) = &mut self.origin_probe {
@@ -300,14 +334,33 @@ impl DropPlanner<'_, '_> {
         call: ExpressionId,
         state: &mut ValueState,
     ) {
-        for fact in self.checker.receiver_facts.iter().filter(|fact| {
-            fact.call() == self.checker.unit_expression(call)
-                && matches!(
-                    fact.kind(),
-                    crate::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
-                        | crate::ownership_checking::UnitReceiverOwnershipKind::ExclusiveLoan
-                )
-        }) {
+        let checker = self.checker;
+        if checker.receiver_facts.is_empty() {
+            return;
+        }
+        let by_call = self.pending_receiver_registrations.get_or_init(|| {
+            let mut index = ReceiverRegistrations::new();
+            for fact in checker.receiver_facts.iter() {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
+                if fact.call().source_unit() == checker.source_unit
+                    && matches!(
+                        fact.kind(),
+                        UnitReceiverOwnershipKind::SharedLoan
+                            | UnitReceiverOwnershipKind::ExclusiveLoan
+                    )
+                {
+                    index.entry(fact.call()).or_default().push(fact);
+                }
+            }
+            index
+        });
+        let Some(facts) = by_call.get(&checker.unit_expression(call)) else {
+            return;
+        };
+        for &fact in facts {
+            #[cfg(test)]
+            super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
             self.iteration_actions.begin_receiver(fact.clone());
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Some(probe) = &mut self.origin_probe {

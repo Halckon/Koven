@@ -235,6 +235,8 @@ struct DropPlanner<'a, 'checker> {
     return_reads: BTreeSet<UnitExpressionId>,
     range_use_index: borrow_result::RangeUseIndex<'a>,
     range_upstream_index: borrow_result::RangeUseIndex<'a>,
+    pending_loan_registrations: std::cell::OnceCell<iteration::ArgumentRegistrations<'a>>,
+    pending_receiver_registrations: std::cell::OnceCell<iteration::ReceiverRegistrations<'a>>,
     receiver_activation_index: BTreeMap<
         UnitExpressionId,
         Option<&'a crate::ownership_checking::UnitReceiverOwnershipFact>,
@@ -319,6 +321,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             range_upstream_index: borrow_result::index_range_upstream(
                 checker.borrow_results.range_uses(),
             ),
+            pending_loan_registrations: std::cell::OnceCell::new(),
+            pending_receiver_registrations: std::cell::OnceCell::new(),
             receiver_activation_index: receiver_loan_end::activation_index(
                 &checker.receiver_activations,
             ),

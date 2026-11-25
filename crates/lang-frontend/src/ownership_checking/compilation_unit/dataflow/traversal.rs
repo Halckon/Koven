@@ -771,7 +771,14 @@ impl Checker<'_> {
             if self.diagnostics.len() == diagnostic_count
                 && let Some((expression, copies)) = borrow_call
             {
-                self.record_borrow_call_use(id, argument.value, expression, copies, &mut flows)?;
+                self.record_borrow_call_use(
+                    id,
+                    argument.value,
+                    expression,
+                    copies,
+                    loan_start,
+                    &mut flows,
+                )?;
             }
             let operand = self.unit_expression(argument.value);
             if self.is_nothing_expression(operand) {

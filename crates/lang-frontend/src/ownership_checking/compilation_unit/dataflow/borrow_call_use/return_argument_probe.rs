@@ -398,3 +398,126 @@ fn adjacent_handoff_callers_keep_distinct_retirements() {
         assert!(covered.insert(caller), "exactly one retirement per caller");
     }
 }
+
+thread_local! {
+    static REGISTRATION_WORK: std::cell::Cell<Option<[usize; 3]>> = const { std::cell::Cell::new(None) };
+}
+
+/// Count both index construction and rows registered, not timing or just hits.
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn record_registration_work(
+    lane: usize,
+) {
+    REGISTRATION_WORK.with(|slot| {
+        if let Some(mut counts) = slot.get() {
+            counts[lane] += 1;
+            slot.set(Some(counts));
+        }
+    });
+}
+
+fn measure_registration_work(run: impl FnOnce()) -> [usize; 3] {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REGISTRATION_WORK.with(|slot| slot.set(None));
+        }
+    }
+    REGISTRATION_WORK.with(|slot| assert!(slot.replace(Some([0; 3])).is_none()));
+    let _restore = Restore;
+    run();
+    REGISTRATION_WORK.with(|slot| slot.take().unwrap())
+}
+
+#[test]
+fn bounded_argument_and_receiver_registrations_visit_only_their_actual_rows() {
+    fn source(package: &str, count: usize) -> String {
+        let mut out = format!(
+            r#"package {package}
+class Reader(val tag: Int) {{
+    fun present(): Int {{ return this.tag }}
+}}
+fun id(xs: List<Int>): borrow List<Int> from xs = xs
+fun observe(xs: List<Int>, n: Int): Unit {{
+    if (xs.size == 2 && n == 1) {{ println("borrowed") }}
+}}
+fun consume(own xs: List<Int>): Unit {{
+    if (xs.size == 2) {{ println("moved") }}
+}}
+"#
+        );
+        for i in 0..count {
+            out.push_str(&format!(
+                r#"
+fun call{i}(stop: Boolean): Unit {{
+    val xs = listOf(7, 9)
+    observe(id(xs), if (stop) {{ return }} else 1)
+    consume(xs)
+}}
+fun method{i}(reader: Reader): Unit {{
+    if (reader.present() == 9) {{ println("reader live") }}
+}}
+"#
+            ));
+        }
+        out
+    }
+    let run = |count| {
+        let first = source("first", count);
+        let second = source("second", count);
+        let fixture = Fixture::new(&[("first/source.ko", &first), ("second/source.ko", &second)]);
+        measure_registration_work(|| {
+            let product = fixture.shared();
+            assert!(
+                product.diagnostics().is_empty(),
+                "{:?}",
+                product.diagnostics()
+            );
+            assert!(product.deferred().is_empty(), "{:?}", product.deferred());
+            let mut normal = std::collections::BTreeMap::new();
+            for transport in product.borrow_call_transports() {
+                let [child, source] = transport.ended_loans();
+                assert!(
+                    normal
+                        .insert((child.call(), child.argument()), [child, source])
+                        .is_none()
+                );
+            }
+            assert_eq!(normal.len(), 2 * count);
+            assert_eq!(product.return_borrow_retirements.len(), 2 * count);
+            for seal in &product.return_borrow_retirements {
+                let [child, source] = seal.ended_loans();
+                assert_eq!(
+                    normal.remove(&(child.call(), child.argument())),
+                    Some([child, source])
+                );
+                assert_eq!(child.target(), source.target());
+                assert_eq!(child.call().source_unit(), source.call().source_unit());
+                assert_eq!(
+                    seal.owner_drop().point(),
+                    DropPoint::ControlTransfer(seal.exit())
+                );
+            }
+            assert!(normal.is_empty());
+        })
+    };
+    let zero = run(0);
+    let eight = run(8);
+    let sixteen = run(16);
+    eprintln!(
+        "sites/source 0,8,16: [loan rows, receiver rows, exact checker source rows] {zero:?}, {eight:?}, {sixteen:?}"
+    );
+    assert_eq!(zero[1..], [0, 0]);
+    for lane in 0..2 {
+        assert!(eight[lane] > zero[lane] && sixteen[lane] > eight[lane]);
+        assert_eq!(
+            sixteen[lane] - eight[lane],
+            eight[lane] - zero[lane],
+            "lane {lane}"
+        );
+    }
+    assert_eq!(
+        (eight[2], sixteen[2]),
+        (16, 32),
+        "one appended source per real qualified site"
+    );
+}

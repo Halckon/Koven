@@ -104,6 +104,7 @@ impl Checker<'_> {
         argument: ExpressionId,
         expression: ExpressionId,
         copies: bool,
+        loan_start: usize,
         flows: &mut Flows,
     ) -> Result<(), OwnershipCheckingError> {
         let Some(state) = flows.next.as_mut() else {
@@ -114,12 +115,34 @@ impl Checker<'_> {
             .map(|source| self.place(source))
             .transpose()?
             .flatten();
+        let early = (!copies)
+            .then(|| self.early_borrow_return_candidate(call, argument))
+            .flatten();
         let source_loan = source.and_then(|argument| {
-            self.loans.iter().find(|loan| {
-                loan.call() == self.unit_expression(expression)
-                    && loan.argument() == self.unit_expression(argument)
+            let call_id = self.unit_expression(expression);
+            let argument_id = self.unit_expression(argument);
+            let matches = |loan: &&crate::ownership_checking::UnitLoanFact| {
+                #[cfg(test)]
+                return_argument_probe::record_registration_work(2);
+                loan.call() == call_id
+                    && loan.argument() == argument_id
                     && loan.kind() == LoanKind::Shared
-            })
+            };
+            // Only the existing bounded route authenticates a direct source
+            // with one stable argument contract. Its begin span does not vary
+            // if the same source node has already been visited. Other providers
+            // and absent or ambiguous appends retain the existing lookup.
+            if early.is_some()
+                && let Some(window) = self.loans.get(loan_start..)
+            {
+                let mut rows = window.iter().filter(matches);
+                if let Some(loan) = rows.next()
+                    && rows.next().is_none()
+                {
+                    return Some(loan);
+                }
+            }
+            self.loans.iter().find(matches)
         });
         let Some((place, source_loan)) = place.zip(source_loan) else {
             return self.emit_borrow_binding_diagnostic(
@@ -173,7 +196,7 @@ impl Checker<'_> {
                 self.parsed.ast().expressions().get(expression)?.span(),
             );
         }
-        if !copies && let Some(control) = self.early_borrow_return_candidate(call, argument) {
+        if let Some(control) = early {
             self.return_borrow_candidates.insert(
                 (self.unit_expression(call), self.unit_expression(argument)),
                 control,
