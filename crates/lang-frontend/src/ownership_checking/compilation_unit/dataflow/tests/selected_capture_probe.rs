@@ -37,12 +37,14 @@ impl Snapshot {
 enum Event {
     Branch(UnitExpressionId, usize, Snapshot),
     Formation(UnitExpressionId, Snapshot),
-    CallReturn(UnitExpressionId, Snapshot, Snapshot),
+    CallReturn(UnitExpressionId, Snapshot, Snapshot, Vec<ActiveLoan>),
+    Removed(ActiveLoan),
     Break(UnitExpressionId, Snapshot),
 }
 
 thread_local! {
     static EVENTS: RefCell<Option<Vec<Event>>> = const { RefCell::new(None) };
+    static SELECTION: std::cell::Cell<Option<(UnitExpressionId, usize)>> = const { std::cell::Cell::new(None) };
 }
 
 fn record(event: impl FnOnce() -> Event) {
@@ -72,31 +74,124 @@ fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
     )
 }
 
-pub(in super::super) fn branch(control: UnitExpressionId, arm: usize, flows: &Flows) {
+pub(in super::super) fn branch(control: UnitExpressionId, arm: usize, flows: &Flows) -> bool {
     if let Some(state) = &flows.next {
         record(|| Event::Branch(control, arm, Snapshot::new(state)));
     }
+    // Tests can replay one continuation without turning the ordinary union
+    // into a guard. Both source arms are still checked by the real checker.
+    SELECTION
+        .get()
+        .is_none_or(|(selected_control, selected_arm)| {
+            control != selected_control || arm == selected_arm
+        })
+}
+
+pub(in super::super) fn removed(loan: &ActiveLoan) {
+    record(|| Event::Removed(loan.clone()));
+}
+
+pub(in super::super) struct CallInput {
+    state: Snapshot,
+    event_start: usize,
+}
+
+#[derive(Clone)]
+pub(in super::super) struct SelectedReturn {
+    pub(in super::super) call: UnitExpressionId,
+    pub(in super::super) provider: crate::type_checking::UnitStatementId,
+    pub(in super::super) provider_loan_stayed_active: bool,
+    pub(in super::super) selected_children: Vec<UnitExpressionId>,
+    pub(in super::super) removed: Vec<ActiveLoan>,
+}
+
+pub(in super::super) fn observe_selected_return<T>(
+    control: UnitExpressionId,
+    arm: usize,
+    call: UnitExpressionId,
+    wrapper: UnitExpressionId,
+    provider: crate::type_checking::UnitStatementId,
+    run: impl FnOnce() -> T,
+) -> (T, SelectedReturn) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SELECTION.set(None);
+        }
+    }
+    assert!(SELECTION.replace(Some((control, arm))).is_none());
+    let _reset = Reset;
+    let (result, trace) = capture(run);
+    let iter_loan = |state: &Snapshot| {
+        state
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::IterationElement(provider))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut selected = trace.into_iter().filter_map(|event| match event {
+        Event::CallReturn(at, before, after, removed) if at == call => {
+            let original = iter_loan(&before);
+            Some(SelectedReturn {
+                call: at,
+                provider,
+                provider_loan_stayed_active: original.len() == 1 && original == iter_loan(&after),
+                selected_children: before
+                    .closure_captures
+                    .get(&wrapper)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect(),
+                removed,
+            })
+        }
+        _ => None,
+    });
+    let evidence = selected.next().expect("one real selected return");
+    assert!(selected.next().is_none());
+    (result, evidence)
 }
 
 pub(in super::super) fn formation(lambda: UnitExpressionId, state: &State) {
     record(|| Event::Formation(lambda, Snapshot::new(state)));
 }
 
-pub(in super::super) fn call_input(flows: &Flows) -> Option<Snapshot> {
+pub(in super::super) fn call_input(flows: &Flows) -> Option<CallInput> {
     EVENTS.with_borrow(|events| {
-        events
-            .as_ref()
-            .and_then(|_| flows.next.as_ref().map(Snapshot::new))
+        let event_start = events.as_ref()?.len();
+        Some(CallInput {
+            state: Snapshot::new(flows.next.as_ref()?),
+            event_start,
+        })
     })
 }
 
 pub(in super::super) fn call_return(
     call: UnitExpressionId,
-    before: Option<Snapshot>,
+    before: Option<CallInput>,
     flows: &Flows,
 ) {
     if let (Some(before), Some(after)) = (before, &flows.next) {
-        record(|| Event::CallReturn(call, before, Snapshot::new(after)));
+        EVENTS.with_borrow_mut(|events| {
+            let Some(events) = events else {
+                return;
+            };
+            let removed = events[before.event_start..]
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Removed(loan) => Some(loan.clone()),
+                    _ => None,
+                })
+                .collect();
+            events.push(Event::CallReturn(
+                call,
+                before.state,
+                Snapshot::new(after),
+                removed,
+            ));
+        });
     }
 }
 
@@ -158,13 +253,14 @@ fn branch_capture_enters_wrapper_and_leaves_checker_at_call_return_before_break(
                 Event::Formation(at, ..) => *at == wrapper,
                 Event::CallReturn(at, ..) => *at == call,
                 Event::Break(at, ..) => *at == jump,
+                Event::Removed(_) => false,
             })
             .collect::<Vec<_>>();
         let [
             Event::Branch(_, 0, left),
             Event::Branch(_, 1, right),
             Event::Formation(_, formed),
-            Event::CallReturn(_, before, after),
+            Event::CallReturn(_, before, after, removed),
             Event::Break(_, breaking),
         ] = relevant.as_slice()
         else {
@@ -204,6 +300,7 @@ fn branch_capture_enters_wrapper_and_leaves_checker_at_call_return_before_break(
         assert_eq!(capture_loans(before), [loan]);
         assert!(!after.pending_closure_calls.contains_key(&call));
         assert!(!after.closure_captures.contains_key(&wrapper));
+        assert_eq!(removed, &[(*loan).clone()]);
         assert!(capture_loans(after).is_empty());
         assert!(capture_loans(breaking).is_empty());
         let statement = provider.descriptor().statement();

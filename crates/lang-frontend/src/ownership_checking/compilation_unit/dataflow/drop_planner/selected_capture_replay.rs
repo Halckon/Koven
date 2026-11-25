@@ -1,6 +1,10 @@
 //! Experimental per-arm execution of the real planner, with no published evidence.
 //! The test preserves child identity at the actual move so the opaque slot cleanup
-//! can recover it. It does not claim a child EndCaptureLoan was emitted.
+//! can recover it, linked to real checker removals. It emits no child EndCaptureLoan.
+use super::super::{
+    ActiveLoanOwner, ActiveLoanTarget,
+    tests::selected_capture_probe::{SelectedReturn, observe_selected_return},
+};
 use std::cell::RefCell;
 
 use super::{
@@ -212,6 +216,35 @@ fn verifies(
         }
 }
 
+fn matches_actual_retirement(
+    selected: &SelectedReturn,
+    arm: usize,
+    provider: UnitStatementId,
+    child: UnitExpressionId,
+    element: UnitSymbolId,
+    call: UnitExpressionId,
+    capture_origin: Option<Span>,
+) -> bool {
+    if selected.call != call
+        || selected.provider != provider
+        || !selected.provider_loan_stayed_active
+        || selected.selected_children != [child]
+    {
+        return false;
+    }
+    match (arm, capture_origin, selected.removed.as_slice()) {
+        (0, Some(origin), [loan]) => {
+            loan.owner == ActiveLoanOwner::Closure(child)
+                && loan.kind == LoanKind::Shared
+                && !loan.reserved
+                && loan.origin == origin
+                && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == element)
+        }
+        (1, None, []) => true,
+        _ => false,
+    }
+}
+
 #[test]
 fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
     const SOURCE: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
@@ -237,9 +270,20 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
         let call = expr("f()");
         let jump = expr("break");
         let control = expr("if (flag) { g = ({ read(n) }) } else { g = ({}) }");
+        let qualified = |expr| UnitExpressionId::new(unit, expr);
+        let statement = fixture.parsed[0]
+            .ast()
+            .statements()
+            .iter()
+            .find_map(|(id, node)| {
+                matches!(node.payload(), crate::parser::Statement::For { .. })
+                    .then_some(UnitStatementId::new(unit, id))
+            })
+            .expect("the actual outer provider");
         for arm in 0..2 {
-            // Results from this isolated path replay are not normal ownership output.
-            let (trial, replay) = replay(
+            // Both observers use the same actual selected analysis, not a fabricated
+            // capture-end action or equality of unrelated partial analyses.
+            let ((trial, selected), replay) = replay(
                 Selection {
                     control,
                     arm,
@@ -247,7 +291,16 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
                     f,
                     wrapper,
                 },
-                || fixture.shared(),
+                || {
+                    observe_selected_return(
+                        qualified(control),
+                        arm,
+                        qualified(call),
+                        qualified(wrapper),
+                        statement,
+                        || fixture.shared(),
+                    )
+                },
             );
             assert!(trial.diagnostics().is_empty(), "{:?}", trial.diagnostics());
             assert!(trial.deferred().is_empty(), "{:?}", trial.deferred());
@@ -257,7 +310,7 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
             let [provider] = trial.iterations() else {
                 panic!("one real provider")
             };
-            let statement = provider.descriptor().statement();
+            assert_eq!(statement, provider.descriptor().statement());
             let [binding] = provider.bindings() else {
                 panic!("one real element")
             };
@@ -293,6 +346,37 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
                 call,
                 origin
             ));
+            let child = qualified(evidence.child);
+            let capture_origin = trial.captures().iter().find_map(|capture| {
+                (capture.lambda() == child && capture.source() == Source::Symbol(element))
+                    .then_some(capture.reference_span())
+            });
+            let check = |returned, arm, source, provider| {
+                matches_actual_retirement(
+                    returned,
+                    arm,
+                    provider,
+                    child,
+                    source,
+                    qualified(call),
+                    capture_origin,
+                )
+            };
+            assert!(check(&selected, arm, element, statement));
+            assert!(!check(&selected, 1 - arm, element, statement));
+            assert!(!check(&selected, arm, element, wrong_provider));
+            let mut early = selected.clone();
+            early.call = qualified(wrapper);
+            assert!(!check(&early, arm, element, statement));
+            if arm == 0 {
+                assert!(!check(&selected, arm, g, statement));
+                let mut duplicate = selected.clone();
+                duplicate.removed.push(selected.removed[0].clone());
+                assert!(!check(&duplicate, arm, element, statement));
+                let mut absent = selected.clone();
+                absent.removed.clear();
+                assert!(!check(&absent, arm, element, statement));
+            }
             for bad in [
                 SlotCleanup {
                     arm: 1 - arm,
@@ -340,9 +424,23 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
                 .find(|exit| exit.kind() == UnitIterationExitKind::Break(jump))
                 .expect("actual provider reaches the original break");
             assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(jump));
+            let end_element = exit
+                .actions()
+                .iter()
+                .position(|action| *action == UnitIterationCleanupAction::EndElement(statement))
+                .expect("real break ends the iteration element");
+            let end_provider = exit
+                .actions()
+                .iter()
+                .position(|action| *action == UnitIterationCleanupAction::EndSource(statement))
+                .expect("real break ends the provider after the element");
+            assert!(end_element < end_provider);
             assert!(
-                exit.actions()
-                    .contains(&UnitIterationCleanupAction::EndElement(statement))
+                !exit.actions().iter().any(|action| matches!(
+                    action,
+                    UnitIterationCleanupAction::EndCaptureLoan { .. }
+                )),
+                "break must not end the child again"
             );
             let wrapper = UnitExpressionId::new(unit, wrapper);
             let call = UnitExpressionId::new(unit, call);

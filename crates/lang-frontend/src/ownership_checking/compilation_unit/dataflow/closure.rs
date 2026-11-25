@@ -592,9 +592,14 @@ impl Checker<'_> {
             {
                 continue;
             }
-            state
-                .loans
-                .retain(|loan| loan.owner != ActiveLoanOwner::Closure(current));
+            state.loans.retain(|loan| {
+                let keep = loan.owner != ActiveLoanOwner::Closure(current);
+                #[cfg(test)]
+                if !keep {
+                    super::tests::selected_capture_probe::removed(loan);
+                }
+                keep
+            });
             if let Some(captured) = state.closure_captures.remove(&current) {
                 pending.extend(captured);
             }

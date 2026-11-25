@@ -40,8 +40,16 @@ impl Checker<'_> {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
             #[cfg(test)]
-            super::tests::selected_capture_probe::branch(self.unit_expression(control), 0, &flows);
-            prefix.merge(flows);
+            let selected = super::tests::selected_capture_probe::branch(
+                self.unit_expression(control),
+                0,
+                &flows,
+            );
+            #[cfg(not(test))]
+            let selected = true;
+            if selected {
+                prefix.merge(flows);
+            }
         }
         if reaches_else {
             self.release_branch_captures(control, 1, &mut base);
@@ -54,8 +62,16 @@ impl Checker<'_> {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
             #[cfg(test)]
-            super::tests::selected_capture_probe::branch(self.unit_expression(control), 1, &flows);
-            prefix.merge(flows);
+            let selected = super::tests::selected_capture_probe::branch(
+                self.unit_expression(control),
+                1,
+                &flows,
+            );
+            #[cfg(not(test))]
+            let selected = true;
+            if selected {
+                prefix.merge(flows);
+            }
         }
         if unchanged && let (Some(plan), Some(entry)) = (candidate, original) {
             self.prefix_complete(plan, entry);
