@@ -176,6 +176,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 *owner_result = self.form_capture_owner(id, usage, state);
                 self.computed_callee_formation(id, state)?;
                 self.observe_callback_formation(id, state)?;
+                self.replacement_choice
+                    .observe_formation(self.checker.unit_expression(id), state);
                 self.observe_alias_formation(id, state);
                 Ok(true)
             }
@@ -625,6 +627,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if let Some((root, point)) = copied_drop {
                     self.drop_named_asap(point, root, state);
                 }
+                self.replacement_choice
+                    .observe_call(self.checker.unit_expression(id), state);
                 self.iteration_actions.complete_region(loan_region);
                 *replace_consumer = self.finish_replace_return_call(id, state);
                 Ok(true)

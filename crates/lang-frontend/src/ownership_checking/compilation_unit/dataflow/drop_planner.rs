@@ -45,6 +45,7 @@ mod owner_cleanup;
 mod owner_transport;
 mod pending_call;
 mod receiver_loan_end;
+pub(super) mod replacement_choice;
 mod resource;
 mod root_traversal;
 #[cfg(test)]
@@ -79,6 +80,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
     pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
@@ -222,6 +224,7 @@ struct DropPlanner<'a, 'checker> {
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
     alias_cleanup: conditional_alias_cleanup::Plans<'a>,
+    replacement_choice: replacement_choice::Plans<'a>,
     callback_cleanup: callback_prefix_cleanup::Scope,
     named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
@@ -288,6 +291,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             reselected_assignment: None,
             rc_projection_scope: None,
             alias_cleanup: conditional_alias_cleanup::Plans::new(checker),
+            replacement_choice: replacement_choice::Plans::new(checker),
             callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),

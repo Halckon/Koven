@@ -94,8 +94,11 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg(test)]
-    replacement_choices: Vec<replacement_choice::Witness>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "sealed lowering consumer is not yet connected")
+    )]
+    replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
     pub(super) owned_conditional_aliases:
         Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
@@ -322,7 +325,6 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
-    #[cfg(test)]
     let mut replacement_choices = Vec::new();
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
@@ -412,15 +414,8 @@ pub(super) fn analyze(
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
-        #[cfg(test)]
-        replacement_choices.extend(
-            checker
-                .replacement_choice
-                .complete
-                .values()
-                .flatten()
-                .cloned(),
-        );
+
+        replacement_choices.extend(drop_analysis.replacement_choices);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
@@ -571,7 +566,6 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
-        #[cfg(test)]
         replacement_choices.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
@@ -592,7 +586,6 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
-        #[cfg(test)]
         replacement_choices,
         owned_conditional_aliases,
         nested_callable_choices,

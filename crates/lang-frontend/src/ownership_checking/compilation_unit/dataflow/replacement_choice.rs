@@ -10,30 +10,30 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Arm {
-    old_call: UnitExpressionId,
-    replacement: Identity,
-    result: UnitExpressionId,
-    transfer: Span,
-    local: UnitSymbolId,
+pub(super) struct Arm {
+    pub(super) old_call: UnitExpressionId,
+    pub(super) replacement: Identity,
+    pub(super) result: UnitExpressionId,
+    pub(super) transfer: Span,
+    pub(super) local: UnitSymbolId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Site {
-    statements: [StatementId; 3],
-    root: UnitSymbolId,
-    old: Identity,
-    assignment: UnitExpressionId,
-    rhs: UnitExpressionId,
-    arms: [Arm; 2],
-    final_call: UnitExpressionId,
+pub(super) struct Site {
+    pub(super) statements: [StatementId; 3],
+    pub(super) root: UnitSymbolId,
+    pub(super) old: Identity,
+    pub(super) assignment: UnitExpressionId,
+    pub(super) rhs: UnitExpressionId,
+    pub(super) arms: [Arm; 2],
+    pub(super) final_call: UnitExpressionId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Witness {
-    site: Site,
-    old_loan: ActiveLoan,
-    result_loans: [ActiveLoan; 2],
+    pub(super) site: Site,
+    pub(super) old_loan: ActiveLoan,
+    pub(super) result_loans: [ActiveLoan; 2],
 }
 
 #[derive(Default)]
@@ -469,7 +469,7 @@ mod tests {
     const ORIGINAL: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, own zs: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { val observed = f()\nval replacement: () -> Unit = { read(ys) }\nreplacement } else { val observed = f()\nval replacement: () -> Unit = { read(zs) }\nreplacement }\nval used = f() }";
     #[test]
     fn exact_replacement_choice_acquires_before_old_retirement_then_calls_new() {
-        use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+        use crate::ownership_checking::{UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget};
         for rooted in [false, true] {
             let fixture = Fixture::standard_source("replacement-choice.ko", ORIGINAL, rooted);
             let shared = fixture.shared();
@@ -480,12 +480,13 @@ mod tests {
             );
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty());
-            let [proof] = raw.replacement_choices.as_slice() else {
+            let [receipt] = raw.replacement_choices.as_slice() else {
                 panic!(
                     "exact RHS acquisitions and old/new call retirement, rooted={rooted}: {:?}",
                     raw.drops
                 );
             };
+            let proof = &receipt.witness;
             assert_eq!(fixture.sources.slice(proof.old_loan.origin), Ok("xs"));
             assert_eq!(proof.site.root, fixture.local(0, "f"));
             for (index, name) in ["ys", "zs"].into_iter().enumerate() {
@@ -524,6 +525,47 @@ mod tests {
                 rows(UnitDropPoint::CallReturn(proof.site.final_call)),
                 [UnitDropTarget::Named(proof.site.root)]
             );
+            for row in receipt
+                .old
+                .iter()
+                .chain(receipt.exits.iter().flatten())
+                .chain(std::iter::once(&receipt.final_environment))
+            {
+                assert_eq!(raw.drops.iter().filter(|other| *other == row).count(), 1);
+            }
+            for (index, actions) in receipt.scoped.iter().enumerate() {
+                use crate::ownership_checking::UnitIterationCleanupAction as Action;
+                let [
+                    Action::EndCaptureLoan { closure, source },
+                    Action::Drop(environment),
+                    Action::Drop(backing),
+                ] = actions
+                else {
+                    panic!("end precisely selected environment, then its original source");
+                };
+                let arm = &proof.site.arms[index];
+                assert_eq!(*closure, arm.replacement.formation);
+                assert_eq!(
+                    *source,
+                    UnitClosureCaptureSource::Symbol(arm.replacement.source)
+                );
+                assert_eq!(*environment, receipt.final_environment);
+                assert_eq!(
+                    backing.point(),
+                    UnitDropPoint::CallReturn(proof.site.final_call)
+                );
+                assert_eq!(
+                    backing.target(),
+                    UnitDropTarget::Named(arm.replacement.source)
+                );
+                assert!(!raw.drops.contains(backing));
+                assert!(
+                    receipt.exits[index]
+                        .iter()
+                        .any(|row| row.target() == backing.target()
+                            && row.value_origin() == backing.value_origin())
+                );
+            }
             for invalid in [
                 ORIGINAL.replace("read(zs)", "read(ys)"),
                 ORIGINAL.replace("if (flag)", "if (true)"),

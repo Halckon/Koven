@@ -129,6 +129,8 @@ impl DropPlanner<'_, '_> {
             point,
             shared_capture_end_action(capture.lambda(), capture.source()),
         ));
+        self.replacement_choice
+            .observe_old_end(point, value, capture);
         let environment = value.owner.as_ref();
         let source = capture.source();
         if !self.owner_observation_active() {

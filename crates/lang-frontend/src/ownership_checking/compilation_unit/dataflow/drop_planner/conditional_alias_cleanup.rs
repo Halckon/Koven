@@ -91,6 +91,7 @@ impl DropPlanner<'_, '_> {
         if !self.loop_boundaries.is_empty() {
             return;
         }
+        self.replacement_choice.begin(statement);
         self.alias_cleanup.nested.begin(statement);
         self.alias_cleanup.owning.begin(statement);
         let Some(witness) = self.alias_cleanup.sites.get(&statement.index()).copied() else {
@@ -127,6 +128,8 @@ impl DropPlanner<'_, '_> {
 
     pub(super) fn start_alias_arm(&mut self, split: ExpressionId, index: usize) -> Option<usize> {
         let id = self.checker.unit_expression(split);
+        self.replacement_choice
+            .start_arm(id, index, self.facts.len());
         self.alias_cleanup
             .owning
             .begin_arm(id, index, self.facts.len());
@@ -186,6 +189,8 @@ impl DropPlanner<'_, '_> {
         self.alias_cleanup
             .owning
             .end_arm(self.checker.unit_expression(split), index, &self.facts);
+        self.replacement_choice
+            .finish_arm(self.checker.unit_expression(split), index, &self.facts);
         let Some(base) = base else { return };
         let Some(current) = self.alias_cleanup.current.as_mut() else {
             return;
@@ -230,6 +235,7 @@ impl DropPlanner<'_, '_> {
         symbol: UnitSymbolId,
         state: &ValueState,
     ) {
+        self.replacement_choice.insert(statement, symbol, state);
         self.alias_cleanup.nested.insert(statement, symbol, state);
         self.alias_cleanup.owning.insert(statement, symbol, state);
         let Some(current) = self.alias_cleanup.current.as_mut() else {
@@ -316,6 +322,8 @@ impl DropPlanner<'_, '_> {
         value: &OwnedValue,
         before: usize,
     ) {
+        self.replacement_choice
+            .terminal(point, value, &self.facts[before..]);
         self.alias_cleanup
             .owning
             .call_drop(point, value, &self.facts[before..]);
