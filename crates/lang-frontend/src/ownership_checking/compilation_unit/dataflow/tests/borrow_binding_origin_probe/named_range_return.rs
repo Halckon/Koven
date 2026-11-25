@@ -163,3 +163,146 @@ fun main(): Unit {{ scan() }}
         }
     }
 }
+
+#[test]
+fn named_range_loop_block_return_preserves_exact_ownership() {
+    use crate::ownership_checking::{
+        UnitDropPoint as Point, UnitDropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind as Exit, UnitLoanTarget, UnitValueDeliveryKind,
+    };
+    let provider = include_str!("../../../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    let exact = format!(
+        r#"{provider}
+fun observe(part: View<Int>): Unit {{ if (part.size == 2) {{ println("view") }} }}
+fun consume(own xs: List<Int>): Unit {{ if (xs.size == 2) {{ println("owner") }} }}
+fun scan(): Unit {{
+    val xs = listOf(7,9)
+    borrow val part = take(xs,2)
+    for (item in part) {{
+        if (item == 7) {{ block {{ return }} }}
+    }}
+    observe(part)
+    consume(xs)
+}}
+fun main(): Unit {{ scan() }}
+"#
+    );
+    for rooted in [false, true] {
+        let f = Fixture::range_receiver_source("range-block-return.ko", &exact, rooted);
+        let (owned, events) = capture(|| f.shared());
+        assert!(
+            owned.diagnostics().is_empty() && owned.deferred().is_empty(),
+            "rooted={rooted}: {:?} {:?}",
+            owned.diagnostics(),
+            owned.deferred()
+        );
+        let [binding] = owned.borrow_results().bindings() else {
+            panic!("one actual descriptor")
+        };
+        let UnitLoanTarget::Place(root) = binding.origin() else {
+            panic!("original List")
+        };
+        let jump = UnitExpressionId::new(f.source(0), f.expression(0, "return"));
+        let early = Point::ControlTransfer(jump);
+        let plan = owned
+            .iterations()
+            .iter()
+            .find(|plan| {
+                matches!(plan.source(),
+            Some(UnitLoanTarget::Place(place)) if place.root() == binding.binding())
+            })
+            .unwrap();
+        let stmt = plan.descriptor().statement();
+        let [item] = plan.bindings() else {
+            panic!("one iteration item")
+        };
+        let returned = plan
+            .exits()
+            .iter()
+            .find(|exit| exit.kind() == Exit::Return(jump))
+            .unwrap();
+        assert_eq!(returned.point(), early);
+        let owner_drops: Vec<_> = owned
+            .drops()
+            .iter()
+            .filter(|drop| drop.target() == UnitDropTarget::Named(root.root()))
+            .collect();
+        let [original] = owner_drops.as_slice() else {
+            panic!("one actual owner drop, early only");
+        };
+        assert_eq!(original.point(), early);
+        assert!(matches!(returned.actions(),
+            [Action::EndBinding { statement, symbol }, Action::EndElement(element),
+             Action::FinishProvider(provider), Action::EndSource(source), Action::Drop(owner)]
+                if *statement == stmt && *symbol == item.symbol() && *element == stmt
+                    && *provider == stmt && *source == stmt && owner == *original));
+        let [early_end, normal_end] = owned.borrow_results().ends() else {
+            panic!("one actual end per edge");
+        };
+        assert_eq!(
+            (early_end.binding(), early_end.point()),
+            (binding.binding(), early)
+        );
+        assert_eq!(normal_end.binding(), binding.binding());
+        let Point::AfterStatement(observer) = normal_end.point() else {
+            panic!("normal Range end must follow its final observer");
+        };
+        let observed = f.expression(0, "observe(part)");
+        assert!(
+            matches!(f.parsed[0].ast().statements().get(observer.statement()).unwrap().payload(),
+            crate::parser::Statement::Expression { expression } if *expression == observed)
+        );
+        removal_index(&owned, &events, binding, normal_end);
+        let consume = UnitExpressionId::new(f.source(0), f.expression(0, "consume(xs)"));
+        assert!(owned.value_deliveries().iter().any(|delivery| {
+            delivery.call() == consume
+                && delivery.kind() == UnitValueDeliveryKind::Move
+                && delivery
+                    .place()
+                    .is_some_and(|place| place.is_root() && place.root() == root.root())
+        }));
+        let control = UnitExpressionId::new(
+            f.source(0),
+            f.expression(0, "if (item == 7) { block { return } }"),
+        );
+        assert_eq!(
+            owned
+                .named_range_loop_reuse_controls()
+                .get(&binding.binding()),
+            Some(&(
+                control,
+                Some(crate::ownership_checking::NamedRangeLoopTransfer::Return(
+                    jump
+                ))
+            ))
+        );
+        for blocked in [
+            exact.replace("block { return }", "block { println(\"extra\"); return }"),
+            exact.replace("block { return }", "block { block { return } }"),
+            exact.replace(
+                "    observe(part)\n    consume(xs)",
+                "    consume(xs)\n    observe(part)",
+            ),
+        ] {
+            let rejected =
+                Fixture::range_receiver_source("unsupported-block-return.ko", &blocked, rooted)
+                    .shared();
+            assert!(
+                rejected
+                    .diagnostics()
+                    .iter()
+                    .any(|diag| diag.code().to_string() == "L0135"),
+                "rooted={rooted}: {:?}",
+                rejected.diagnostics()
+            );
+            assert!(rejected.named_range_loop_reuse_controls().is_empty());
+        }
+        assert!(
+            plan.exits().iter().any(
+                |exit| exit.kind() == Exit::Exhaustion && exit.point() == Point::LoopExit(stmt)
+            )
+        );
+    }
+}

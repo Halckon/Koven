@@ -324,12 +324,12 @@ impl Checker<'_> {
             {
                 return None;
             }
-            let print = single(*then_branch)?;
             if self.named_range_loop_jump(control).is_some()
                 || self.named_range_loop_bare_return(control).is_some()
             {
                 return Some(control);
             }
+            let print = single(*then_branch)?;
             let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
             else {
                 return None;
@@ -353,7 +353,7 @@ impl Checker<'_> {
         &self,
         control: ExpressionId,
     ) -> Option<NamedRangeLoopTransfer<ExpressionId>> {
-        let expression = self.named_range_loop_transfer_expression(control)?;
+        let expression = self.named_range_loop_transfer_expression(control, false)?;
         let ast = self.parsed.ast();
         match ast.expressions().get(expression).ok()?.payload() {
             Expression::Break { .. } => Some(NamedRangeLoopTransfer::Break(expression)),
@@ -366,7 +366,7 @@ impl Checker<'_> {
         &self,
         control: ExpressionId,
     ) -> Option<ExpressionId> {
-        let expression = self.named_range_loop_transfer_expression(control)?;
+        let expression = self.named_range_loop_transfer_expression(control, true)?;
         matches!(
             self.parsed
                 .ast()
@@ -379,7 +379,11 @@ impl Checker<'_> {
         .then_some(expression)
     }
 
-    fn named_range_loop_transfer_expression(&self, control: ExpressionId) -> Option<ExpressionId> {
+    fn named_range_loop_transfer_expression(
+        &self,
+        control: ExpressionId,
+        allow_single_return_block: bool,
+    ) -> Option<ExpressionId> {
         let ast = self.parsed.ast();
         let Expression::If {
             then_branch,
@@ -397,8 +401,17 @@ impl Checker<'_> {
         let [only] = elements.as_slice() else {
             return None;
         };
-        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
-        else {
+        let node = ast.statements().get(*only).ok()?;
+        let node = match node.payload() {
+            Statement::Block { elements } if allow_single_return_block => {
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                ast.statements().get(*only).ok()?
+            }
+            _ => node,
+        };
+        let Statement::Expression { expression } = node.payload() else {
             return None;
         };
         Some(*expression)

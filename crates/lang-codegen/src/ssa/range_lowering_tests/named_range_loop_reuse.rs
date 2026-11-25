@@ -438,9 +438,18 @@ fn assert_conditional_jump_ssa(source: &str, verify_continue_backedge: bool) {
 
 #[test]
 fn named_range_loop_return_retires_provider_and_owner_only_on_early_ssa() {
+    assert_return_cleanup_ssa(&conditional_return_source());
+}
+
+#[test]
+fn named_range_loop_block_return_preserves_exact_ssa() {
+    let source = conditional_return_source().replace("{ return }", "{ block { return } }");
+    assert_return_cleanup_ssa(&source);
+}
+
+fn assert_return_cleanup_ssa(source: &str) {
     use super::{memory_unit_with_entry, unit_with_entry};
     use crate::ssa::{model::*, verify::verify_program};
-    let source = conditional_return_source();
     for rooted in [false, true] {
         let (program, entry) = if rooted {
             unit_with_entry(&format!(

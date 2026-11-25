@@ -17,7 +17,7 @@ mod range_prefix;
 
 pub(in crate::ssa) use entry_string::forwards_string_entry;
 use entry_string::string_entry_block_return;
-use local_range_binding::is_local_range_binding;
+use local_range_binding::{exact_range_loop_transfer_arm, is_local_range_binding};
 
 use crate::ssa::borrow_result_support::{CallAccess, local_if, ordinary_local};
 use crate::ssa::unit_lower::*;
@@ -954,47 +954,4 @@ pub(crate) fn validate_bindings(
         }
     }
     Ok(())
-}
-
-// The qualified authority is for this if's exact single transfer, not merely
-// any independently valid jump that happens to occur in the same source.
-fn exact_range_loop_transfer_arm(
-    file: &lang_frontend::parser::ParsedFile,
-    control: UnitExpressionId,
-    transfer: NamedRangeLoopTransfer<UnitExpressionId>,
-) -> bool {
-    let (NamedRangeLoopTransfer::Break(jump)
-    | NamedRangeLoopTransfer::Continue(jump)
-    | NamedRangeLoopTransfer::Return(jump)) = transfer;
-    if jump.source_unit() != control.source_unit() {
-        return false;
-    }
-    let ast = file.ast();
-    let Ok(control) = ast.expressions().get(control.expression()) else {
-        return false;
-    };
-    let Expression::If {
-        then_branch,
-        else_branch: None,
-        ..
-    } = control.payload()
-    else {
-        return false;
-    };
-    let Ok(arm) = ast.statements().get(*then_branch) else {
-        return false;
-    };
-    let Statement::ControlBody { elements } = arm.payload() else {
-        return false;
-    };
-    let [only] = elements.as_slice() else {
-        return false;
-    };
-    ast.statements().get(*only).is_ok_and(|node|
-        matches!(node.payload(), Statement::Expression { expression } if *expression == jump.expression()))
-        && ast.expressions().get(jump.expression()).is_ok_and(|node|
-            matches!((transfer, node.payload()),
-                (NamedRangeLoopTransfer::Break(_), Expression::Break { .. })
-                | (NamedRangeLoopTransfer::Continue(_), Expression::Continue { .. })
-                | (NamedRangeLoopTransfer::Return(_), Expression::Return { value: None, .. })))
 }
