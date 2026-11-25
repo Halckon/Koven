@@ -7,7 +7,19 @@ use super::{
 use crate::{
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource},
     parser::Expression,
+    source::Span,
 };
+
+enum OwnerTeardown {
+    Captured {
+        wrapper: ExpressionId,
+        source: UnitClosureCaptureSource,
+    },
+    Named {
+        symbol: UnitSymbolId,
+        _closure: Option<ExpressionId>,
+    },
+}
 
 impl DropPlanner<'_, '_> {
     pub(super) fn drop_named(
@@ -113,27 +125,14 @@ impl DropPlanner<'_, '_> {
                     && capture.effect() == ClosureCaptureEffect::Move
                 {
                     self.drop_capture_owner(point, value.owner.as_ref(), capture.source());
-                    let fact = PlannerDropFact::new(
+                    self.emit_owner_teardown(
                         point,
-                        PlannerDropTarget::Captured {
-                            closure,
+                        OwnerTeardown::Captured {
+                            wrapper: closure,
                             source: capture.source(),
                         },
                         capture.reference_span(),
-                    );
-                    #[cfg(test)]
-                    let previous = self.iteration_actions.len();
-                    self.push_fact(fact);
-                    #[cfg(test)]
-                    super::selected_capture_replay::cleanup(
-                        point,
-                        closure,
-                        capture.source(),
-                        self.iteration_actions.newly_recorded_drop(
-                            previous,
-                            point,
-                            fact.into_unit(self.checker.source_unit),
-                        ),
+                        None,
                     );
                 } else if capture.mode() == ClosureCaptureMode::Shared
                     && let UnitClosureCaptureSource::Symbol(source) = capture.source()
@@ -156,24 +155,15 @@ impl DropPlanner<'_, '_> {
             self.iteration_actions
                 .verify_removed_binding_owner(cause, &value)
         });
-        let fact =
-            PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin);
-        #[cfg(test)]
-        let previous = self.iteration_actions.len();
-        self.push_fact_with_binding_drop(fact, cause);
-        #[cfg(test)]
-        if let Some(wrapper) = closure {
-            super::selected_capture_replay::owner_cleanup(
-                point,
-                wrapper,
-                value.symbol,
-                self.iteration_actions.newly_recorded_drop(
-                    previous,
-                    point,
-                    fact.into_unit(self.checker.source_unit),
-                ),
-            );
-        }
+        self.emit_owner_teardown(
+            point,
+            OwnerTeardown::Named {
+                symbol: value.symbol,
+                _closure: closure,
+            },
+            value.origin,
+            cause,
+        );
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
         for source in shared_sources {
@@ -183,6 +173,48 @@ impl DropPlanner<'_, '_> {
                 && !self.live_after(point).contains(&source)
             {
                 self.drop_named_asap(point, source, state);
+            }
+        }
+    }
+
+    /// Emit the real teardown for an owner already removed from planner state.
+    /// The caller determines liveness and orders shared-loan ends separately.
+    fn emit_owner_teardown(
+        &mut self,
+        point: PlannerDropPoint,
+        target: OwnerTeardown,
+        origin: Span,
+        cause: Option<action_source::BindingDropCause>,
+    ) {
+        let drop_target = match target {
+            OwnerTeardown::Captured { wrapper, source } => PlannerDropTarget::Captured {
+                closure: wrapper,
+                source,
+            },
+            OwnerTeardown::Named { symbol, .. } => PlannerDropTarget::Named(symbol),
+        };
+        let fact = PlannerDropFact::new(point, drop_target, origin);
+        #[cfg(test)]
+        let previous = self.iteration_actions.len();
+        self.push_fact_with_binding_drop(fact, cause);
+        #[cfg(test)]
+        {
+            let recorded = self.iteration_actions.newly_recorded_drop(
+                previous,
+                point,
+                fact.into_unit(self.checker.source_unit),
+            );
+            match target {
+                OwnerTeardown::Captured { wrapper, source } => {
+                    super::selected_capture_replay::cleanup(point, wrapper, source, recorded);
+                }
+                OwnerTeardown::Named {
+                    symbol,
+                    _closure: Some(wrapper),
+                } => {
+                    super::selected_capture_replay::owner_cleanup(point, wrapper, symbol, recorded);
+                }
+                OwnerTeardown::Named { _closure: None, .. } => {}
             }
         }
     }
