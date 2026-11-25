@@ -787,35 +787,71 @@ mod tests {
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
-            let [witness] = raw.alias_when_witnesses.as_slice() else {
+            let [receipt] = raw.conditional_aliases.as_slice() else {
                 panic!(
-                    "actual when choices, move and terminal retirement, rooted={rooted}: {:?}",
+                    "scoped cleanup of both actual when entries, rooted={rooted}: {:?}",
                     raw.drops
                 );
             };
+            let witness = &receipt.witness;
             let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
             assert_eq!(witness.site.split, id(WHEN));
             assert_eq!(witness.site.when_condition, Some(id("flag")));
             assert_eq!(witness.site.call, id("chosen()"));
             assert!(witness.view.is_none());
-            assert!(raw.conditional_aliases.is_empty());
-            for (arm, (formation, root)) in witness
-                .site
-                .arms
-                .iter()
-                .zip([("{ read(xs) }", "xs"), ("{ read(ys) }", "ys")])
+            use crate::ownership_checking::{
+                UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            };
+            let returned = UnitDropPoint::CallReturn(witness.site.call);
+            assert_eq!(receipt.flat_chosen.point(), returned);
+            assert_eq!(
+                receipt.flat_chosen.target(),
+                UnitDropTarget::Named(witness.site.chosen)
+            );
+            assert_eq!(
+                raw.drops
+                    .iter()
+                    .filter(|row| **row == receipt.flat_chosen)
+                    .count(),
+                1
+            );
+            for (index, (formation, root)) in [("{ read(xs) }", "xs"), ("{ read(ys) }", "ys")]
+                .into_iter()
+                .enumerate()
             {
+                let arm = &witness.site.arms[index];
+                let skipped = &witness.site.arms[1 - index];
                 assert_eq!(arm.formation, id(formation));
                 assert_eq!(fixture.sources.slice(arm.origin), Ok(root));
-                let rows: Vec<_> = raw
-                    .drops
-                    .iter()
-                    .filter(|row| {
-                        row.target() == crate::ownership_checking::UnitDropTarget::Named(arm.source)
-                    })
-                    .map(|row| row.point())
-                    .collect();
-                eprintln!("when source={root} rooted={rooted}: {rows:?}");
+                let point = UnitDropPoint::BranchExit {
+                    control: witness.site.split,
+                    branch: index,
+                };
+                for source in [arm.source, skipped.source] {
+                    let rows = receipt.branch_exits[index]
+                        .iter()
+                        .filter(|row| row.target() == UnitDropTarget::Named(source))
+                        .collect::<Vec<_>>();
+                    let [row] = rows.as_slice() else {
+                        panic!("one flat row per origin");
+                    };
+                    assert_eq!(row.point(), point);
+                    assert_eq!(raw.drops.iter().filter(|flat| *flat == *row).count(), 1);
+                }
+                let [
+                    Action::EndCaptureLoan { closure, source },
+                    Action::Drop(environment),
+                    Action::Drop(backing),
+                ] = receipt.arms[index].as_slice()
+                else {
+                    panic!("selected when cleanup must own exactly three ordered actions");
+                };
+                assert_eq!(*closure, arm.formation);
+                assert_eq!(*source, UnitClosureCaptureSource::Symbol(arm.source));
+                assert_eq!(*environment, receipt.flat_chosen);
+                assert_eq!(backing.point(), returned);
+                assert_eq!(backing.target(), UnitDropTarget::Named(arm.source));
+                assert!(!raw.drops.contains(backing));
             }
             for invalid in [
                 text.replace("read(ys)", "read(xs)"),
@@ -832,7 +868,7 @@ mod tests {
                 );
                 let shared = fixture.shared();
                 let raw = fixture.dataflow(&fixture.parts(&shared));
-                assert!(raw.alias_when_witnesses.is_empty(), "{invalid}");
+                assert!(raw.conditional_aliases.is_empty(), "{invalid}");
             }
         }
     }
