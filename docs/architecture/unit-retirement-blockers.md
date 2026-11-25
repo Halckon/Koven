@@ -74,6 +74,14 @@ ControlTransfer；每条边先结束捕获、清理环境，再释放来源，�
 这不是临时 callee 或 E2 已交付借用实参的合同，不改变闭包 ABI。同一旧测试的第二种实参
 传递形式尚未满足验收，不能随第一种删除。
 
+第二种原样源码将 `if` 选出的新闭包作为普通声明 `invoke` 的 Borrow 实参。后续实参有
+提前 `return` 和正常求值两个原用例；两种 Unit 布局下四次前端检查均无诊断，普通 SSA 都在
+第一个实参拒绝，未生成 LLVM。拒绝点要求把两种具体闭包布局合为一个值，而不是现有
+`CallableView` 形参 ABI 不支持借用。前端已为第一个实参生成作用于条件临时值的 Shared
+借用事实，但普通清理尚未将它与实选闭包绑定：在正常 CallReturn 或提前 ControlTransfer
+只有条件临时值的一般 drop，不能证明选中环境与来源在该边结束。验收须用同一原源码核对
+实际视图、环境和来源的先后清理；只在正常边调用 `invoke`，并验证普通 SSA、LLVM 与 native。
+
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
 或 loan。其余五个前端已发布迭代事实，但经普通 MemoryDocument SSA 入口仍各自拒绝：
@@ -164,6 +172,13 @@ E2-01 的具名分支切片已进入本地候选 `1d71f538`。普通 Unit 只接
 macOS 原生执行各只释放一次原列表。提前移动、错根、分支内改写或提前退出不获准入；直接
 Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/16 个真实函数的用例验证
 各表访问量最多翻倍，无候选时不读事实表。
+
+直接 Range 循环的独立边界是 `for (item in take(id(xs), n)) { ...; if (stop) { continue } }`。
+它不能由具名 Range 已支持的 `continue` 推导：需在
+[前端 custody](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)
+和 [Refine 准入](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)
+明确区分本轮元素借用终止与上游 Range 继续持有，只有真实离开循环才结束 Range 并释放来源。
+当前不放宽该边界。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
