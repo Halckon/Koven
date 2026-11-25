@@ -21,6 +21,7 @@ mod flow;
 mod formed_publication;
 #[cfg(test)]
 mod formed_tests;
+mod guarded_capture_incoming;
 mod inline_range_custody;
 mod iteration;
 mod liveness;
@@ -88,6 +89,14 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "private incoming facts awaiting the guarded continuation consumer"
+        )
+    )]
+    pub(super) guarded_capture_inputs: Vec<guarded_capture_incoming::Pair>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -306,6 +315,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut guarded_capture_inputs = Vec::new();
     let mut drops = Vec::new();
     let mut iterations = Vec::new();
     let mut map_iterations = Vec::new();
@@ -436,6 +446,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        guarded_capture_inputs.extend(checker.guarded_capture_inputs.into_values().flatten());
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
         deferred.extend(checker.checker_deferred);
@@ -521,6 +532,7 @@ pub(super) fn analyze(
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
+        guarded_capture_inputs.clear();
         no_carry = Default::default();
     }
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
@@ -537,6 +549,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
         source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger::new(
             analysis_owner.clone(),
@@ -623,6 +636,8 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    guarded_capture_site: Option<guarded_capture_incoming::Site>,
+    guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     #[cfg(test)]
     last_use_binding_visits: std::cell::Cell<usize>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
@@ -855,6 +870,8 @@ impl<'a> Checker<'a> {
             #[cfg(test)]
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
+            guarded_capture_site: None,
+            guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
             direct_return_borrow_callers: std::cell::OnceCell::new(),
             return_borrow_candidates: BTreeMap::new(),

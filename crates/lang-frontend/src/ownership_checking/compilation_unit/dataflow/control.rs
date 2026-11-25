@@ -32,6 +32,11 @@ impl Checker<'_> {
         let (then_branch, else_branch) = arms;
         let (reaches_then, reaches_else) = self.ordinary_condition_outcomes(condition);
         unchanged &= reaches_then && reaches_else;
+        let selected_capture = self
+            .guarded_capture_site
+            .filter(|site| site.control == self.unit_expression(control));
+        let diagnostic_count = self.diagnostics.len();
+        let mut capture_arms = [None, None];
         if reaches_then {
             let mut then_state = base.clone();
             self.release_branch_captures(control, 0, &mut then_state);
@@ -39,6 +44,7 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            capture_arms[0] = selected_capture.and_then(|site| site.arm(0, &flows));
             #[cfg(test)]
             let selected = super::tests::selected_capture_probe::branch(
                 self.unit_expression(control),
@@ -61,6 +67,7 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            capture_arms[1] = selected_capture.and_then(|site| site.arm(1, &flows));
             #[cfg(test)]
             let selected = super::tests::selected_capture_probe::branch(
                 self.unit_expression(control),
@@ -72,6 +79,19 @@ impl Checker<'_> {
             if selected {
                 prefix.merge(flows);
             }
+        }
+        if let Some(site) = selected_capture {
+            let pair = (self.diagnostics.len() == diagnostic_count)
+                .then(|| site.pair(capture_arms))
+                .flatten();
+            self.guarded_capture_inputs
+                .entry(site.control)
+                .and_modify(|prior| {
+                    if *prior != pair {
+                        *prior = None;
+                    }
+                })
+                .or_insert(pair);
         }
         if unchanged && let (Some(plan), Some(entry)) = (candidate, original) {
             self.prefix_complete(plan, entry);
