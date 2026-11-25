@@ -10,6 +10,8 @@ mod marker_scope_work;
 mod named_range_tail;
 mod nullable_presence;
 #[cfg(test)]
+mod parsed_source_work;
+#[cfg(test)]
 mod prefix_scan_work;
 mod range_prefix;
 
@@ -817,6 +819,19 @@ impl UnitExpressionLowerer<'_> {
     }
 }
 
+fn binding_parsed_sources<'a>(
+    parsed: &[&'a ParsedFile],
+) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {
+    let mut by_source = std::collections::HashMap::with_capacity(parsed.len());
+    for &file in parsed {
+        #[cfg(test)]
+        parsed_source_work::visit(1);
+        // Preserve the previous first-match walk, including duplicate IDs.
+        by_source.entry(file.source_id()).or_insert(file);
+    }
+    by_source
+}
+
 pub(crate) fn validate_bindings(
     parsed: &[&lang_frontend::parser::ParsedFile],
     names: &ValidatedCompilationUnitNames,
@@ -824,21 +839,27 @@ pub(crate) fn validate_bindings(
     owned: &dyn UnitPreflightFacts,
     legacy_gate: bool,
 ) -> Result<(), LoweringError> {
+    let mut files_by_source = None;
     let bindings: Vec<_> = owned
         .borrow_results()
         .bindings()
         .iter()
         .map(|fact| {
-            let file = parsed
-                .iter()
-                .copied()
-                .find(|file| file.source_id() == fact.marker_span().source_id());
+            #[cfg(test)]
+            parsed_source_work::visit(0);
+            let file = files_by_source
+                .get_or_insert_with(|| binding_parsed_sources(parsed))
+                .get(&fact.marker_span().source_id())
+                .copied();
+            #[cfg(test)]
+            if file.is_some() {
+                parsed_source_work::visit(2);
+            }
             let policy = file.and_then(|file| ordinary_local::policy(file, typed, owned, fact));
             (fact, file, policy)
         })
         .collect();
-    // Each initializer keeps its own proof. A sibling may use it only through
-    // the ordinary lexical disjointness walk.
+    // Siblings may reuse initializer proof only through the lexical disjointness walk.
     let argument_controls = bindings
         .iter()
         .filter_map(|&(fact, file, policy)| {
