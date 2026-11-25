@@ -152,10 +152,10 @@ fn syntax_markers_receiver_recovery_and_absent_source_are_preserved() {
 fn typed_inout_borrow_return_keeps_p3_unsupported_flow_diagnostic() {
     use crate::{
         name_resolution::{
-            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
         },
-        ownership_checking::{check_compilation_unit_ownership, check_ownership},
-        type_checking::{check_compilation_unit_types, check_types, standard_environments},
+        ownership_checking::check_compilation_unit_ownership,
+        type_checking::{check_compilation_unit_types, standard_environments},
     };
     let text = "fun view(inout source: String): borrow String from source = source";
     let mut sources = SourceMap::new();
@@ -165,32 +165,31 @@ fn typed_inout_borrow_return_keeps_p3_unsupported_flow_diagnostic() {
     let parsed = parse_file(&sources, &lexed).unwrap();
     assert!(parsed.diagnostics().is_empty());
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let single = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let typed = typed.validate().unwrap();
-    let unit = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
     let marker_start = text.find("borrow").unwrap();
     let marker = sources
         .span(source, marker_start, marker_start + "borrow".len())
         .unwrap();
-    for diagnostics in [single.diagnostics(), unit.diagnostics()] {
-        let [diagnostic] = diagnostics else {
-            panic!("one unsupported flow: {diagnostics:?}")
+    for input in [
+        SourceUnitInput::memory_document(source, &parsed),
+        SourceUnitInput::new("root", "inout-source.ko", source, &parsed),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        let typed = typed.validate().unwrap();
+        let owned =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("one unsupported flow: {:?}", owned.diagnostics());
         };
         assert_eq!(diagnostic.code().to_string(), "L0164");
         assert_eq!(diagnostic.primary_span(), marker);
+        assert!(owned.borrow_return_origins().is_empty());
+        assert!(owned.validate().is_err());
     }
-    assert!(single.borrow_return_origins().is_empty());
-    assert!(unit.borrow_return_origins().is_empty());
 }
