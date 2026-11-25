@@ -55,3 +55,64 @@ fn duplicate_construction_descriptor_is_rejected_before_dataflow() {
         OwnershipCheckingError::InvalidUnitConstruction { .. }
     ));
 }
+
+thread_local! {
+    static ITERATION_ENTRIES: std::cell::RefCell<Option<Vec<crate::type_checking::UnitStatementId>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn record_iteration_entry(statement: crate::type_checking::UnitStatementId) {
+    ITERATION_ENTRIES.with_borrow_mut(|entries| {
+        if let Some(entries) = entries {
+            entries.push(statement);
+        }
+    });
+}
+
+#[test]
+fn original_nested_iteration_origins_visit_each_provider_once_in_unit() {
+    const DEPTH: usize = 12;
+    // Byte-identical to the old Single fixed-point work-bound fixture.
+    let text = format!(
+        "fun run(flags: List<Boolean>) {{ {} {} }}",
+        "for (_ in flags) { ".repeat(DEPTH),
+        "} ".repeat(DEPTH)
+    );
+    for rooted in [false, true] {
+        let fixture =
+            super::super::formed_tests::Fixture::standard_source("nested-origin.ko", &text, rooted);
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ITERATION_ENTRIES.with_borrow_mut(|entries| entries.take());
+            }
+        }
+        assert!(
+            ITERATION_ENTRIES
+                .with_borrow_mut(|entries| entries.replace(Vec::new()))
+                .is_none()
+        );
+        let _reset = Reset;
+        let owned = fixture.shared();
+        let entries = ITERATION_ENTRIES.with_borrow_mut(|entries| entries.take().unwrap());
+        assert!(owned.diagnostics().is_empty() && owned.deferred().is_empty());
+        let providers = owned
+            .iterations()
+            .iter()
+            .map(|plan| plan.descriptor().statement())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(providers.len(), DEPTH);
+        assert_eq!(
+            entries.len(),
+            DEPTH,
+            "reachable headers must not be revisited"
+        );
+        assert_eq!(
+            entries
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            providers
+        );
+        assert!(owned.validate().is_ok());
+    }
+}

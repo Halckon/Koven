@@ -11,6 +11,7 @@ use super::{
 };
 
 mod expression_ast;
+mod non_scope_statement;
 mod range_join;
 
 /// Collect declaration-owned permissions once; callers may project fields from any source.
@@ -274,116 +275,29 @@ impl Checker<'_> {
         self.prefix_init_before(id, &state);
         self.no_carry_update_before(id, &state);
         let statement = self.parsed.ast().statements().get(id)?.payload().clone();
-        let loop_exit = matches!(
-            statement,
-            Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
-        );
-        let checked: Result<Flows, OwnershipCheckingError> = match statement {
-            Statement::Error => Ok(Flows::next(state)),
+        // Nested providers recurse through two statement dispatches per
+        // source level. Keep large expression/loop arms off that stack path.
+        match statement {
             Statement::Block { elements }
             | Statement::LambdaBody { elements }
-            | Statement::ControlBody { elements } => self.check_borrow_scope(id, &elements, state),
-            Statement::LocalVariable { declaration } => {
-                if let Item::Variable {
-                    kind: super::VariableKind::BorrowVal(marker),
-                    name,
-                    initializer,
-                    ..
-                } = self.parsed.ast().items().get(declaration)?.payload()
-                {
-                    return self.check_borrow_binding(*name, *initializer, *marker, state);
-                }
-                let diagnostic_count = self.diagnostics.len();
-                let mut flows = self.check_item(declaration, state)?;
-                if flows.next.is_some()
-                    && self.diagnostics.len() == diagnostic_count
-                    && let Item::Variable {
-                        kind: super::VariableKind::Val | super::VariableKind::Var,
-                        name,
-                        ..
-                    } = self.parsed.ast().items().get(declaration)?.payload()
-                    && let Some(symbol) = self.marker_symbol(*name).copied()
-                {
-                    self.formed_owned_locals.push(symbol);
-                }
-                if let Item::Variable { name, .. } = self
-                    .parsed
-                    .ast()
-                    .items()
-                    .get(declaration)?
-                    .payload()
-                    .clone()
-                    && let Some(symbol) = self.marker_symbol(name).copied()
-                    && !self.statement_live_after[id.index()].contains(&symbol)
-                {
-                    for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                        .into_iter()
-                        .flatten()
-                    {
-                        self.release_closure(symbol, state);
-                    }
-                }
-                Ok(flows)
+            | Statement::ControlBody { elements } => {
+                let checked = self.check_borrow_scope(id, &elements, state)?;
+                self.finish_checked_statement(id, false, checked)
             }
-            Statement::LocalDestructuring { initializer, .. } => self.check_expression(
-                initializer,
-                state,
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                },
-            ),
-            Statement::While {
-                condition, body, ..
-            } => {
-                let errors = self.diagnostics.len();
-                let mut state = state;
-                state.origins.attach(&self.callable_sources.arena);
-                #[cfg(any(test, feature = "loan-observation-test-support"))]
-                let _zero = self.research_zero_header(id, body, &state);
-                let headers = state.origins.begin_loop();
-                let prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
-                let (can_enter, can_skip) = self.ordinary_condition_outcomes(condition);
-                if can_enter {
-                    let flows =
-                        self.check_maybe_loop(prefix, body, id, errors, &headers, can_skip)?;
-                    if !can_skip && flows.next.is_none() {
-                        self.non_fallthrough_whiles.insert(id.index());
-                    }
-                    Ok(flows)
-                } else {
-                    Ok(prefix)
-                }
+            Statement::For { source, body, .. } => {
+                let checked = self.check_iteration(id, source, body, state)?;
+                self.finish_checked_statement(id, true, checked)
             }
-            Statement::For { source, body, .. } => self.check_iteration(id, source, body, state),
-            Statement::Loop { body, .. } => {
-                let errors = self.diagnostics.len();
-                let body_id = body;
-                let mut state = state;
-                state.origins.attach(&self.callable_sources.arena);
-                let headers = state.origins.begin_loop();
-                let entry = state.clone();
-                let body = self.check_statement(body, state)?;
-                for state in [&body.next, &body.continues].into_iter().flatten() {
-                    state.origins.backedge(&headers);
-                }
-                if self.diagnostics.len() == errors {
-                    self.check_loop_backedge(body_id, body_id, &body)?;
-                    self.check_loop_capture_transport(id, body_id, &entry, &body)?;
-                }
-                // Preserve the analyzed successor, not the presence of a syntactic break.
-                self.loop_has_exit.insert(id.index(), body.breaks.is_some());
-                Ok(Flows {
-                    next: body.breaks,
-                    ..Flows::default()
-                })
-            }
-            Statement::Expression { expression } => {
-                let mut flows = self.check_expression(expression, state, ExpressionUse::Read)?;
-                self.release_last_closure_use(expression, &mut flows)?;
-                Ok(flows)
-            }
-        };
-        let mut flows = checked?;
+            other => self.check_non_scope_statement(id, other, state),
+        }
+    }
+
+    fn finish_checked_statement(
+        &mut self,
+        id: StatementId,
+        loop_exit: bool,
+        mut flows: Flows,
+    ) -> Result<Flows, OwnershipCheckingError> {
         self.no_carry_update_after(id, &flows);
         self.prefix_init_after(id, &flows);
         if loop_exit && let Some(state) = &mut flows.next {

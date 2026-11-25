@@ -25,6 +25,8 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let statement_id = UnitStatementId::new(self.source_unit, statement);
+        #[cfg(test)]
+        super::tests::record_iteration_entry(statement_id);
         if self
             .typed
             .diagnostic_iteration_header_rejected(statement_id)
