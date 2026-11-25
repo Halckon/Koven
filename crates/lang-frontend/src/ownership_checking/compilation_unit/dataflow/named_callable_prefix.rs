@@ -11,19 +11,19 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Arm {
-    pub(super) binding: UnitSymbolId,
-    pub(super) formation: UnitExpressionId,
-    pub(super) source: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) binding: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) formation: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) source: UnitSymbolId,
     pub(super) loan: ActiveLoan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Witness {
-    pub(super) call: UnitExpressionId,
-    pub(super) split: UnitExpressionId,
-    pub(super) argument: UnitExpressionId,
-    pub(super) exit: UnitExpressionId,
-    pub(super) arms: [Arm; 2],
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) argument: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) exit: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
 }
 
 pub(super) struct Scope {

@@ -1,6 +1,7 @@
 //! Subset rules for the closure family (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! Borrow function parameters are callable views, local callable bindings hold concrete
 //! function pointers or closures, and lambda bodies lower as thunks.
+mod conditional_target;
 mod joins;
 
 use lang_frontend::{
@@ -81,21 +82,7 @@ impl Checker<'_, '_> {
                 condition,
                 else_branch: Some(_),
                 ..
-            }) => self
-                .inputs
-                .owned
-                .computed_callee_cleanup(id)
-                .cloned()
-                .is_some_and(|receipt| {
-                    receipt.points() == (id, self.id(callee))
-                        && values.is_empty()
-                        && self.expression(*condition)
-                        && receipt.arms().iter().all(|arm| {
-                            let (formation, _) = arm.identities();
-                            formation.source_unit() == self.inputs.source_unit
-                                && self.callable_value_expr(formation.expression())
-                        })
-                }),
+            }) => self.conditional_callable_target(id, callee, *condition, values),
             // Other temporary callees lack the frontend cleanup facts a call needs.
             _ => false,
         };
@@ -264,26 +251,6 @@ impl Checker<'_, '_> {
         self.callables.insert(symbol);
         self.known.insert(symbol);
         supported
-    }
-
-    pub(super) fn shared_if_entry_drop(
-        &self,
-        control: UnitExpressionId,
-        branch: usize,
-        target: lang_frontend::ownership_checking::UnitDropTarget,
-    ) -> bool {
-        use lang_frontend::ownership_checking::UnitDropTarget;
-        control.source_unit() == self.inputs.source_unit
-            && branch < 2
-            && self
-                .inputs
-                .parsed
-                .ast()
-                .expressions()
-                .get(control.expression())
-                .is_ok_and(|node| matches!(node.payload(), Expression::If { .. }))
-            && matches!(target, UnitDropTarget::Named(symbol)
-                if self.shared_capture_bindings.contains(&symbol))
     }
 
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.

@@ -30,7 +30,7 @@ mod loop_capture;
 mod map;
 mod map_iteration_source;
 mod missing_name_receiver;
-mod named_callable_prefix;
+pub(super) mod named_callable_prefix;
 mod no_carry;
 mod no_carry_prefix;
 mod non_null_assertion;
@@ -91,13 +91,6 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "private scoped cleanups until lowering consumes them"
-        )
-    )]
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,

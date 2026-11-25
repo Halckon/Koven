@@ -35,7 +35,7 @@ mod loan_region;
 mod loop_invariant_capture;
 mod map;
 mod model;
-pub(super) mod named_callable_cleanup;
+pub(in crate::ownership_checking::compilation_unit) mod named_callable_cleanup;
 mod nested_forward_scope;
 pub(super) mod no_carry_exit;
 mod nullable_comparison;

@@ -30,15 +30,16 @@ pub(super) struct Incoming {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
-    pub(in super::super) witness: Witness,
-    pub(in super::super) arms: [Arm; 2],
+    pub(in crate::ownership_checking::compilation_unit) witness: Witness,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Arm {
-    pub(in super::super) stale_backing: UnitDropFact,
-    pub(in super::super) at_return: [UnitIterationCleanupAction; 3],
-    pub(in super::super) at_transfer: [UnitIterationCleanupAction; 3],
+    pub(in crate::ownership_checking::compilation_unit) stale_backing: UnitDropFact,
+    pub(in crate::ownership_checking::compilation_unit) at_return: [UnitIterationCleanupAction; 3],
+    pub(in crate::ownership_checking::compilation_unit) at_transfer:
+        [UnitIterationCleanupAction; 3],
 }
 
 impl DropPlanner<'_, '_> {
