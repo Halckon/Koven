@@ -151,3 +151,66 @@ impl UnitNestedCallableCleanup {
         &self.actions
     }
 }
+
+/// Sealed branch-local owned capture and the destination environment's sole teardown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitOwnedConditionalAliasCleanup {
+    scope: UnitStatementId,
+    statements: [UnitStatementId; 3],
+    split: UnitExpressionId,
+    call: UnitExpressionId,
+    initial: UnitSymbolId,
+    destination: UnitSymbolId,
+    captures: [(UnitExpressionId, usize, UnitSymbolId, crate::source::Span); 2],
+    skipped: [UnitDropFact; 2],
+    terminal: UnitDropFact,
+}
+
+impl UnitOwnedConditionalAliasCleanup {
+    pub(super) fn new(
+        receipt: super::dataflow::drop_planner::conditional_alias_cleanup::OwnedReceipt,
+    ) -> Self {
+        let site = receipt.witness.site;
+        let statement = |id| UnitStatementId::new(site.call.source_unit(), id);
+        Self {
+            scope: statement(site.scope),
+            statements: site.statements.map(statement),
+            split: site.split,
+            call: site.call,
+            initial: site.initial,
+            destination: site.chosen,
+            captures: receipt
+                .captures
+                .map(|slot| (slot.formation, slot.field, slot.source, slot.origin)),
+            skipped: receipt.skipped,
+            terminal: receipt.terminal,
+        }
+    }
+
+    /// The exact validated scope.
+    pub const fn scope(&self) -> UnitStatementId {
+        self.scope
+    }
+    /// The three real initializer, transfer and call declarations.
+    pub const fn statements(&self) -> [UnitStatementId; 3] {
+        self.statements
+    }
+    /// The source split and the direct destination call.
+    pub const fn points(&self) -> (UnitExpressionId, UnitExpressionId) {
+        (self.split, self.call)
+    }
+    /// The original binding and its actual move destination.
+    pub const fn bindings(&self) -> (UnitSymbolId, UnitSymbolId) {
+        (self.initial, self.destination)
+    }
+    /// The physical formation, capture ordinal, moved source and original root origin on each branch.
+    pub const fn captures(
+        &self,
+    ) -> [(UnitExpressionId, usize, UnitSymbolId, crate::source::Span); 2] {
+        self.captures
+    }
+    /// Each branch's original unselected drop and the sole destination drop.
+    pub const fn drops(&self) -> ([UnitDropFact; 2], UnitDropFact) {
+        (self.skipped, self.terminal)
+    }
+}

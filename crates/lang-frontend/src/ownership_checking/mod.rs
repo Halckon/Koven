@@ -129,7 +129,7 @@ pub use compilation_unit::{
 pub use compilation_unit::{
     UnitCallbackCleanup, UnitCallbackTerminal, UnitComputedCalleeArm, UnitComputedCalleeCleanup,
     UnitConditionalAliasCleanup, UnitGuardedCaptureLayout, UnitNamedCallableArm,
-    UnitNamedCallableCleanup, UnitNestedCallableCleanup,
+    UnitNamedCallableCleanup, UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

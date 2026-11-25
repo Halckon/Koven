@@ -93,11 +93,8 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "sealed lowering consumer is not yet connected")
-    )]
-    owned_conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
+    pub(super) owned_conditional_aliases:
+        Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,

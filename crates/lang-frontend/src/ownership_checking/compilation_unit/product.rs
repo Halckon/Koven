@@ -121,7 +121,20 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let owned_conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .owned_conditional_aliases
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitOwnedConditionalAliasCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         Self {
+            owned_conditional_alias_cleanups,
             nested_callable_cleanups,
             conditional_alias_views,
             conditional_alias_cleanups,

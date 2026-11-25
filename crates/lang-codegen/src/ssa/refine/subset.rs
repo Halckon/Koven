@@ -602,6 +602,14 @@ impl Checker<'_, '_> {
                 if self.inputs.owned.nested_callable_cleanup(scope).is_some() {
                     return self.nested_callable_scope(scope, &elements);
                 }
+                if self
+                    .inputs
+                    .owned
+                    .owned_conditional_alias_cleanup(scope)
+                    .is_some()
+                {
+                    return self.owned_conditional_alias_scope(scope, &elements);
+                }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
                     if !self.statement(element) {

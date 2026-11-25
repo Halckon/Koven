@@ -31,8 +31,8 @@ enum CapturePolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct OwnedWitness {
-    pub(super) site: Site,
+pub(in crate::ownership_checking::compilation_unit) struct OwnedWitness {
+    pub(in crate::ownership_checking::compilation_unit) site: Site,
     pub(super) moves: [Span; 2],
 }
 

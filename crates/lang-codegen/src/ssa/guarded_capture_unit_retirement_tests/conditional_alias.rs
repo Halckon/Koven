@@ -550,3 +550,118 @@ fn exact_nested_callable_native_observes_only_the_selected_leaf() {
         b"left\nright\nouter-false\nouter-false\n",
     );
 }
+
+const OWNED_ALIAS: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { var f: move () -> Unit = if (flag) (move { read(xs) }) else (move { read(ys) })\nval g = f\nval used = g() }";
+
+#[test]
+fn exact_owned_move_alias_invokes_and_drops_the_same_environment_in_both_layouts() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("owned-move-alias.ko", OWNED_ALIAS)
+        } else {
+            UnitSource::analyze("owned-move-alias.ko", OWNED_ALIAS)
+        }
+        .expect("strict original FE");
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary SSA");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let start = &run.blocks[0];
+        let [left, right, EntityId::Loan(flag)] = *start.parameters.as_slice() else {
+            panic!("real roots and flag");
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &start.terminator.as_ref().unwrap().kind
+        else {
+            panic!("one original selector");
+        };
+        let [read] = start.instructions.as_slice() else {
+            panic!("only one selector read");
+        };
+        let read = run.instruction(*read).unwrap();
+        assert_eq!(
+            read.operation,
+            Operation::Read {
+                source: PlaceAccess::Loan(flag)
+            }
+        );
+        assert_eq!(read.results, [EntityId::Value(*condition)]);
+
+        let mut concrete = Vec::new();
+        for (index, edge) in [when_true, when_false].into_iter().enumerate() {
+            let body = run.block(edge.target).unwrap();
+            let owners = [left, right].map(|param| {
+                let index = edge.arguments.iter().position(|id| *id == param).unwrap();
+                let EntityId::Value(owner) = body.parameters[index] else {
+                    panic!("original backing owner");
+                };
+                owner
+            });
+            let ops = body
+                .instructions
+                .iter()
+                .map(|id| run.instruction(*id).unwrap())
+                .collect::<Vec<_>>();
+            let [form, skipped, invoke, drop] = ops.as_slice() else {
+                panic!("no standalone selected drop or caller BorrowEnd: {ops:?}");
+            };
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &form.operation
+            else {
+                panic!("physical selected capture");
+            };
+            assert_eq!(captures, &[ClosureCaptureOperand::Owned(owners[index])]);
+            let [EntityId::Value(dest)] = form.results.as_slice() else {
+                panic!("actual destination environment");
+            };
+            assert_eq!(
+                skipped.operation,
+                Operation::Drop {
+                    owner: owners[1 - index]
+                }
+            );
+            assert_eq!(
+                invoke.operation,
+                Operation::CallableInvoke {
+                    callable: *dest,
+                    arguments: vec![]
+                }
+            );
+            assert_eq!(drop.operation, Operation::Drop { owner: *dest });
+            let TerminatorKind::Branch(join) = &body.terminator.as_ref().unwrap().kind else {
+                panic!("Unit merge");
+            };
+            assert!(join.arguments.is_empty());
+            concrete.push((*closure, *thunk, join.target));
+        }
+        assert_ne!(concrete[0].0, concrete[1].0);
+        assert_ne!(concrete[0].1, concrete[1].1);
+        assert_eq!(concrete[0].2, concrete[1].2);
+    }
+}
+
+#[test]
+fn exact_owned_move_alias_native_recursively_releases_the_selected_field_once() {
+    let text = OWNED_ALIAS.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"left\") } else { println(\"right\") } }",
+    );
+    let text = format!(
+        "{text}\nfun entry(): Unit {{ run(listOf(7), listOf(9), true); run(listOf(7), listOf(9), false) }}"
+    );
+    let ir =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("owned-move-alias-native.ko", &text);
+    let output =
+        crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&ir, &[1, 0, 2, 3]);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
+}

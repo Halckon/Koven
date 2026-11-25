@@ -6,19 +6,19 @@ use crate::ownership_checking::{
 use crate::source::Span;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::ownership_checking::compilation_unit::dataflow) struct Handoff {
-    pub(in crate::ownership_checking::compilation_unit::dataflow) formation: UnitExpressionId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow) field: usize,
-    pub(in crate::ownership_checking::compilation_unit::dataflow) source: UnitSymbolId,
-    pub(in crate::ownership_checking::compilation_unit::dataflow) origin: Span,
+pub(in crate::ownership_checking::compilation_unit) struct Handoff {
+    pub(in crate::ownership_checking::compilation_unit) formation: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) field: usize,
+    pub(in crate::ownership_checking::compilation_unit) source: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) origin: Span,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
-    pub(in crate::ownership_checking::compilation_unit::dataflow) witness: OwnedWitness,
-    pub(in crate::ownership_checking::compilation_unit::dataflow) captures: [Handoff; 2],
-    pub(in crate::ownership_checking::compilation_unit::dataflow) skipped: [UnitDropFact; 2],
-    pub(in crate::ownership_checking::compilation_unit::dataflow) terminal: UnitDropFact,
+    pub(in crate::ownership_checking::compilation_unit) witness: OwnedWitness,
+    pub(in crate::ownership_checking::compilation_unit) captures: [Handoff; 2],
+    pub(in crate::ownership_checking::compilation_unit) skipped: [UnitDropFact; 2],
+    pub(in crate::ownership_checking::compilation_unit) terminal: UnitDropFact,
 }
 
 pub(in super::super) struct Plans<'a> {

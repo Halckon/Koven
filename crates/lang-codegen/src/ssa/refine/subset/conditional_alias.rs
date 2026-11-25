@@ -89,4 +89,46 @@ impl Checker<'_, '_> {
         self.migrated |= ok;
         ok
     }
+    pub(super) fn owned_conditional_alias_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.owned_conditional_alias_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (split, call) = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(split.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        let ok = split.source_unit() == self.inputs.source_unit
+            && call.source_unit() == self.inputs.source_unit
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.call(call.expression(), &[])
+            && receipt
+                .captures()
+                .into_iter()
+                .all(|(formation, field, source, _)| {
+                    field == 0
+                        && formation.source_unit() == self.inputs.source_unit
+                        && self.known.contains(&source)
+                        && self.callable_value_expr(formation.expression())
+                });
+        self.migrated |= ok;
+        ok
+    }
 }

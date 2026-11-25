@@ -1,4 +1,6 @@
 //! Continue the one proven immutable alias and terminal call separately in each arm.
+mod owned;
+
 use super::super::conditional_alias::{alias_if, conditional_alias_split};
 use super::*;
 use crate::ssa::model::FunctionId;
@@ -442,6 +444,15 @@ impl Builder<'_, '_> {
         statement: StatementId,
         span: Span,
     ) -> Result<ExpressionId, LoweringError> {
+        self.alias_initializer_with_kind(statement, VariableKind::Val, span)
+    }
+
+    fn alias_initializer_with_kind(
+        &self,
+        statement: StatementId,
+        expected_kind: VariableKind,
+        span: Span,
+    ) -> Result<ExpressionId, LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
         let ast = self.inputs.parsed.ast();
         let Statement::LocalVariable { declaration } = ast
@@ -453,9 +464,7 @@ impl Builder<'_, '_> {
             return Err(missing());
         };
         let Item::Variable {
-            kind: VariableKind::Val,
-            initializer,
-            ..
+            kind, initializer, ..
         } = ast
             .items()
             .get(*declaration)
@@ -464,6 +473,9 @@ impl Builder<'_, '_> {
         else {
             return Err(missing());
         };
+        if *kind != expected_kind {
+            return Err(missing());
+        }
         self.ungrouped_expr(*initializer)
     }
 }
