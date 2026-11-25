@@ -91,13 +91,7 @@ impl Builder<'_, '_> {
                         return Err(missing());
                     }
                     retired[slot] = true;
-                    let idx = self
-                        .inputs
-                        .owned
-                        .drops()
-                        .iter()
-                        .position(|drop| drop == fact)
-                        .ok_or_else(missing)?;
+                    let idx = self.inputs.exact_drop_ordinal(fact).ok_or_else(missing)?;
                     if !self.consumed_drops.insert(idx) {
                         return Err(missing());
                     }

@@ -398,14 +398,18 @@ impl Checker<'_, '_> {
                 // Released by the drop glue of a closure formed in this function.
                 UnitDropTarget::Captured { closure, .. } => {
                     self.inputs.callables.contains_key(&closure)
-                        || self.inputs.guarded_captures.is_some_and(|plans| plans.values().any(|guarded| {
-                            closure == guarded.evidence.wrapper()
-                                && fact.point() == UnitDropPoint::ControlTransfer(guarded.evidence.points()[2])
-                                && fact.target() == UnitDropTarget::Captured {
-                                    closure,
-                                    source: lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(guarded.evidence.selected()),
-                                }
-                        }))
+                        || (self.inputs.guarded_captures.is_some()
+                            && self.inputs.owned.guarded_capture_layout(closure).is_some_and(|evidence| {
+                                #[cfg(test)]
+                                super::super::drop_index::guarded_capture_work::visit(|counts| counts.layout_candidates += 1);
+                                self.inputs.guarded_captures
+                                    .and_then(|plans| plans.get(&evidence.provider().0))
+                                    .is_some_and(|guarded| &guarded.evidence == evidence)
+                                    && fact.point() == UnitDropPoint::ControlTransfer(evidence.points()[2])
+                                    && fact.target() == UnitDropTarget::Captured {
+                                        closure, source: lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(evidence.selected()),
+                                    }
+                            }))
                         || matches!(
                             &self.inputs.body,
                             RefineBody::Lambda(thunk) if thunk.expression == closure

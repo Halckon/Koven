@@ -1,8 +1,10 @@
 //! Shared Refine handoff indices: subset scope, preparation, and exact emission point.
 #[cfg(test)]
+mod array_iteration_work;
+#[cfg(test)]
 mod construction_work;
 #[cfg(test)]
-mod array_iteration_work;
+pub(super) mod guarded_capture_work;
 #[cfg(test)]
 mod nullable_when_work;
 #[cfg(test)]
@@ -100,7 +102,9 @@ impl super::RefineInputs<'_> {
                 for (ordinal, plan) in rows.iter().enumerate() {
                     #[cfg(test)]
                     array_iteration_work::observe(|work| work.1 += 1);
-                    indexed.entry(plan.descriptor().statement()).or_insert(ordinal);
+                    indexed
+                        .entry(plan.descriptor().statement())
+                        .or_insert(ordinal);
                 }
                 indexed
             });
@@ -126,6 +130,24 @@ impl super::RefineInputs<'_> {
                 range_use_work::visit(|current| current.rows += 1);
                 role.matches(row, id)
             }),
+        }
+    }
+
+    /// Look up the unchanged publication ordinal of an exact cleanup action.
+    pub(super) fn exact_drop_ordinal(&self, expected: &UnitDropFact) -> Option<usize> {
+        let facts = self.owned.drops();
+        let matches = |candidate: &UnitDropFact| {
+            #[cfg(test)]
+            guarded_capture_work::visit(|counts| counts.exact_rows += 1);
+            candidate == expected
+        };
+        match self.drop_index {
+            Some(index) => index
+                .emission_rows(expected.point(), facts)
+                .iter()
+                .copied()
+                .find(|&row| facts.get(row).is_some_and(matches)),
+            None => facts.iter().position(matches),
         }
     }
 

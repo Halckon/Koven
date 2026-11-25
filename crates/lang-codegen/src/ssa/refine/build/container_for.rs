@@ -782,15 +782,9 @@ impl Builder<'_, '_> {
         for action in actions {
             match action {
                 Action::Drop(fact) => {
-                    let index = self
-                        .inputs
-                        .owned
-                        .drops()
-                        .iter()
-                        .position(|candidate| *candidate == fact)
-                        .ok_or_else(|| {
-                            error(LoweringErrorKind::MissingFact, fact.value_origin())
-                        })?;
+                    let index = self.inputs.exact_drop_ordinal(&fact).ok_or_else(|| {
+                        error(LoweringErrorKind::MissingFact, fact.value_origin())
+                    })?;
                     if self.guarded_flat_drop(point, fact.target())
                         && self.consumed_drops.contains(&index)
                     {
