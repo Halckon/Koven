@@ -63,15 +63,16 @@ D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_enviro
 凭据。这不是同轮迭代闭包的合同，也不改变 closure ABI。只删除对应一个 Single 测试，同文件
 其余 pending-callee 见证照常保留。
 
-下一项仍保留：
+旧测试仍保留：
 [`pending_conditional_closure_keeps_sources_until_call_or_argument_transfer`](../../crates/lang-frontend/tests/ownership_iteration/call_entry_and_pending.rs)。
 第一种原样源码先建立 `first` 与 `second`，再调用
-`(if (flag) first else second)(if (early) return else 0)`。严格前端在两种 Unit 布局下均接受；
-现有清理计划可在入臂时结束未选环境，却会在实参求值前安排释放选中环境的 backing owner，
-且正常 CallReturn 与提前 ControlTransfer 均缺少选中环境的对应清理。此项不沿用上述临时
-callee 或 E2「已完成借用实参」的见证。验收须证明选中环境及其来源跨实参求值存活，正常边只
-调用选中环境，提前边不调用，两边都在释放来源前清理该环境。本条只定位第一种原样源码；
-同一旧测试的第二种实参传递形式须独立验收，不能随第一种删除。
+`(if (flag) first else second)(if (early) return else 0)`。实现 `136cc791` 已进入本地整合，
+修复选中来源过早清理。严格前端在两种 Unit 布局下验证选中环境留到正常 CallReturn 或提前
+ControlTransfer；每条边先结束捕获、清理环境，再释放来源，未选环境仍保留原入臂清理。
+双布局原样源码通过普通 Refine、SSA 验证和 LLVM，正常仅调用选中环境，提前边不调用。
+附加观测的衍生 native 源覆盖选择条件与提前返回的四种组合，核对八次独立分配均唯一释放。
+这不是临时 callee 或 E2 已交付借用实参的合同，不改变闭包 ABI。同一旧测试的第二种实参
+传递形式尚未满足验收，不能随第一种删除。
 
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
