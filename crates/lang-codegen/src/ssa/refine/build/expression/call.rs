@@ -18,6 +18,9 @@ impl Builder<'_, '_> {
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        if let Some(receipt) = self.inputs.owned.callback_cleanup(call).cloned() {
+            return self.lower_callback_prefix(expression, &receipt, span);
+        }
         if let Some(receipt) = self.inputs.owned.named_callable_cleanup(call).cloned() {
             return self.lower_named_callable(expression, &receipt, span);
         }

@@ -246,7 +246,16 @@ impl Checker<'_, '_> {
                     .is_some_and(|descriptor| descriptor.target() == UnitCallTarget::FunctionValue);
                 let accepted = self.call(expression, &values)
                     && (!function_value || self.function_callee(expression, &values))
-                    && self.arguments(expression, &values);
+                    && if self
+                        .inputs
+                        .owned
+                        .callback_cleanup(self.id(expression))
+                        .is_some()
+                    {
+                        self.callback_prefix(expression, &values)
+                    } else {
+                        self.arguments(expression, &values)
+                    };
                 if accepted && let Some(proof) = self.whole_nominal_exit(expression, &values) {
                     self.whole_nominal_exit = Some(proof);
                 }

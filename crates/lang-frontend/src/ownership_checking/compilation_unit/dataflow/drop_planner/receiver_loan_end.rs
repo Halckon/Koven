@@ -277,6 +277,10 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    self.observe_callback_end(
+                        PlannerDropPoint::CallReturn(call.expression()),
+                        &loan,
+                    );
                     #[cfg(any(test, feature = "d10-catalog-experiment"))]
                     if let Some(probe) = &mut self.origin_probe {
                         probe.push(

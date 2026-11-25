@@ -4,6 +4,7 @@ mod aggregate_value;
 mod binding_consumer;
 mod borrow_binding;
 mod callable;
+mod callback_prefix;
 mod checked_edge_receipt;
 mod child_receipt;
 mod computed_callee;

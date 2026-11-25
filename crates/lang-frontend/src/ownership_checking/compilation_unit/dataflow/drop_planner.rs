@@ -11,6 +11,7 @@ mod borrow_transport;
 mod bounded_forward_plan;
 mod branch_forward_scope;
 mod call_loan_end;
+pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 mod control;
 mod expression;
@@ -77,6 +78,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
@@ -215,6 +217,7 @@ struct DropPlanner<'a, 'checker> {
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
+    callback_cleanup: callback_prefix_cleanup::Scope,
     named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
     guarded_teardown: guarded_teardown::Scope,
@@ -279,6 +282,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
+            callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),
             guarded_teardown: guarded_teardown::Scope::default(),

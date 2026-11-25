@@ -90,6 +90,7 @@ pub use loan::{
 
 mod analysis;
 mod binding;
+mod callback_prefix_cleanup;
 mod capture;
 mod computed_callee_cleanup;
 mod constant;
@@ -99,6 +100,7 @@ mod construction;
 pub(super) mod contracts;
 mod guarded_capture_layout;
 mod named_callable_cleanup;
+pub use callback_prefix_cleanup::{UnitCallbackCleanup, UnitCallbackTerminal};
 pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
 pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
 mod iteration;
@@ -456,6 +458,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
     pub(super) named_callable_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,
     pub(super) computed_callee_cleanups:

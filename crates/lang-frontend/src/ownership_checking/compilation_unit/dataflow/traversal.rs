@@ -558,6 +558,7 @@ impl Checker<'_> {
                 expression: id.index(),
             });
         }
+        let prior_callback = self.begin_callback_prefix(call, arguments);
         let prior_named = self.begin_named_callable_prefix(call, callee, arguments, &state);
         let mut receiver_expression = None;
         let consume = self.typed.map_consume(call).is_some();
@@ -812,6 +813,12 @@ impl Checker<'_> {
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let body_return = self.research_body_prepare_return(id, &flows);
         let no_carry_return = self.no_carry_prepare(id, &flows);
+        self.finish_callback_prefix(
+            call,
+            prior_callback,
+            &flows,
+            self.diagnostics.len() == diagnostic_count,
+        );
         // Only a completed call can deliver a borrowed result. Prefix jumps never
         // create that result, even when another branch of the same operand completes.
         for (flow, completes) in [

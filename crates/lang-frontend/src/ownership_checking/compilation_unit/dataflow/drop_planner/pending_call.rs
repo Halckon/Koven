@@ -47,6 +47,19 @@ impl PendingTemporary {
         .then(|| PlannerDropFact::new(point, PlannerDropTarget::Temporary(formation), self.origin))
     }
 
+    pub(super) fn scoped_callback_drop(
+        &self,
+        call: ExpressionId,
+        formation: ExpressionId,
+        point: PlannerDropPoint,
+    ) -> Option<PlannerDropFact> {
+        (self.holds_borrowed_temporary(call, formation)
+            && self.closure == Some(formation)
+            && self.rc_projection.is_none()
+            && self.iteration_scopes.is_empty())
+        .then(|| PlannerDropFact::new(point, PlannerDropTarget::Temporary(formation), self.origin))
+    }
+
     pub(super) fn holds_borrowed_temporary(
         &self,
         call: ExpressionId,
@@ -386,6 +399,7 @@ impl DropPlanner<'_, '_> {
     }
 
     fn push_pending_drop(&mut self, point: PlannerDropPoint, pending: PendingTemporary) {
+        let before = self.facts.len();
         if let Some(closure) = pending.closure {
             for capture in self
                 .checker
@@ -437,6 +451,7 @@ impl DropPlanner<'_, '_> {
                 fact.conditional_temporary =
                     pending.rc_projection == Some(RcProjectionLifetime::Conditional);
                 self.push_fact(fact);
+                self.observe_callback_temporary(point, &pending, before);
             }
             PendingOwner::This(receiver) => {
                 self.push_this_fact_in_iteration_scopes(point, receiver, &pending.iteration_scopes)

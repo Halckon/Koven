@@ -84,6 +84,7 @@ impl Checker<'_> {
                     && let Some(state) = &flows.next
                 {
                     self.named_callable_return(id, state);
+                    self.observe_callback_return(id, state);
                 }
                 flows.next = None;
                 Ok(flows)

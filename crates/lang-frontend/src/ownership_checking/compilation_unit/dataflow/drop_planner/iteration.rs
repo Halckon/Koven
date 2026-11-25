@@ -333,6 +333,9 @@ impl DropPlanner<'_, '_> {
         for index in (0..state.pending_loans.len()).rev() {
             if state.pending_loans[index].1 >= minimum_depth {
                 let super::model::PendingLoan(action, _, _) = state.pending_loans.remove(index);
+                if let Action::EndCallLoan(loan) = &action {
+                    self.observe_callback_end(point, loan);
+                }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Action::EndCallLoan(loan) = &action
                     && let Some(probe) = &mut self.origin_probe
