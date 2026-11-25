@@ -462,6 +462,9 @@ pub(super) fn analyze(
             .forwarded
             .extend(checker.borrow_results.forwarded);
         borrow_results.ends.extend(drop_analysis.no_carry.ends);
+        borrow_results
+            .closed_range_joins
+            .extend(checker.borrow_results.closed_range_joins);
         #[cfg(feature = "d10-catalog-experiment")]
         let loan_producers = checker.loan_producers.finish();
         #[cfg(feature = "d10-catalog-experiment")]

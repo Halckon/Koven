@@ -405,7 +405,7 @@ impl Checker<'_> {
             self.parsed,
             elements,
             |id| self.place(id).map(|place| place.map(|p| p.root())),
-            closed_if.map(|(choice, condition, observe, _, _)| (choice, condition, observe)),
+            closed_if.map(|(choice, condition, observe, _, _, _, _, _)| (choice, condition, observe)),
         )?;
         let mut scoped_rows = (uses.is_some() && inherited.is_empty()).then(|| {
             super::borrow_binding::LastUseBindingRows::new(self.borrow_results.bindings.len())
@@ -418,7 +418,7 @@ impl Checker<'_> {
             let mut checked = self.check_statement(element, next)?;
             // The typed candidate never manufactures a source receipt. Only a
             // published new Range descriptor for this exact local root can shorten.
-            let proved = closed_if.is_none_or(|(_, _, observe, binding, root)| {
+            let proved = closed_if.is_none_or(|(_, _, observe, binding, root, _, _, _)| {
                 element == observe
                     && self.borrow_results.bindings.iter().any(|fact| {
                         fact.binding() == binding
@@ -428,6 +428,7 @@ impl Checker<'_> {
                                 if place.is_root() && place.root() == root)
                     })
             });
+            let first_end = self.borrow_results.ends.len();
             self.end_last_borrow_uses(
                 element,
                 uses.as_ref().filter(|_| proved),
@@ -435,6 +436,22 @@ impl Checker<'_> {
                 scoped_rows.as_mut(),
                 &mut checked,
             );
+            if let Some((_, _, observe, binding, root, control, consume, moved)) = closed_if
+                && element == observe
+                && let [end] = &self.borrow_results.ends[first_end..]
+                && end.binding() == binding
+            {
+                self.borrow_results.closed_range_joins.push(
+                    crate::ownership_checking::borrow_result::ClosedRangeJoin {
+                        control: self.unit_expression(control),
+                        binding,
+                        root,
+                        end: end.point(),
+                        consume: self.unit_expression(consume),
+                        consumed_operand: self.unit_expression(moved),
+                    },
+                );
+            }
             flows.merge(checked);
         }
         Ok(flows)

@@ -902,14 +902,20 @@ pub(crate) fn validate_bindings(
                 && !has_dedicated_binding_path(file, names, typed, owned, fact)? =>
             {
                 let allowed = is_local_range_binding(file, names, typed, owned, fact).then(|| {
-                    ordinary_local::allowed_controls(
+                    let mut allowed = ordinary_local::allowed_controls(
                         file,
                         typed,
                         owned,
                         fact,
                         &argument_controls,
                         &Default::default(),
-                    )
+                    );
+                    if let Some(control) = owned.closed_range_join_control(fact.binding())
+                        && control.source_unit() == fact.binding().source_unit()
+                    {
+                        allowed.insert(control.expression().index());
+                    }
+                    allowed
                 });
                 validate_binding(
                     file,

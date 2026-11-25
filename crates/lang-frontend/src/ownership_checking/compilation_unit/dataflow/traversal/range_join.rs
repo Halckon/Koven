@@ -18,6 +18,9 @@ impl Checker<'_> {
         StatementId,
         crate::name_resolution::UnitSymbolId,
         crate::name_resolution::UnitSymbolId,
+        ExpressionId,
+        ExpressionId,
+        ExpressionId,
     )> {
         let [.., binding, choice, observe, consume] = elements else {
             return None;
@@ -117,19 +120,21 @@ impl Checker<'_> {
         {
             return None;
         }
-        let (moved, _) = single_arg(expr(*consume)?, ParameterMode::Value)?;
+        let consume = expr(*consume)?;
+        let (moved, _) = single_arg(consume, ParameterMode::Value)?;
         let moved_node = ast.expressions().get(moved).ok()?;
         if self.reference_symbol(moved_node.span()) != Some(root)
             || !matches!(moved_node.payload(), Expression::Name)
         {
             return None;
         }
+        let control = expr(*choice)?;
         let Expression::If {
             condition,
             then_branch,
             else_branch: Some(other),
             ..
-        } = ast.expressions().get(expr(*choice)?).ok()?.payload()
+        } = ast.expressions().get(control).ok()?.payload()
         else {
             return None;
         };
@@ -161,6 +166,8 @@ impl Checker<'_> {
                 return None;
             }
         }
-        Some((*choice, *condition, *observe, named, root))
+        Some((
+            *choice, *condition, *observe, named, root, control, consume, moved,
+        ))
     }
 }

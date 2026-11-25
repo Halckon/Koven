@@ -315,3 +315,59 @@ fn ordinary_app_named_std_range_scalar_tail_does_not_claim_computed_counts() {
         Ok("1 + 1" | "return sum_view(take(alias, 1 + 1), 7)")
     ));
 }
+
+#[test]
+fn named_range_join_ends_after_observe_before_moving_backing() {
+    let source = r#"package app
+        import koven.algorithms.take
+        fun mark(n: Int): Unit { if (n == 1) { println("left") } else { println("right") } }
+        fun observe(window: View<Int>): Unit { for (value in window) {
+            if (value == 7) { println("seven") } else { println("unexpected") }
+        } }
+        fun consume(own value: List<Int>): Unit { println("moved") }
+        fun run(flag: Boolean): Unit {
+            val backing = listOf(7, 9)
+            borrow val part = take(backing, 1)
+            if (flag) { mark(1) } else { mark(2) }
+            observe(part)
+            consume(backing)
+        }
+        fun main(): Unit { run(true); run(false) }"#;
+    for provider_first in [true, false] {
+        let (program, entry) = unit_with_provider_order(source, "", provider_first);
+        let module = program.module(entry.module()).unwrap();
+        let body = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains("run"))
+            .unwrap();
+        let actions: Vec<_> = body
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                let label = match &inst.operation {
+                    Operation::RangeEnd { .. } => "range",
+                    Operation::DirectCall { callee, .. }
+                        if module.function(*callee).unwrap().name.contains("observe") =>
+                    {
+                        "observe"
+                    }
+                    Operation::DirectCall { callee, .. }
+                        if module.function(*callee).unwrap().name.contains("consume") =>
+                    {
+                        "consume"
+                    }
+                    _ => return None,
+                };
+                Some((label, inst.block))
+            })
+            .collect();
+        let [("observe", common), ("range", end), ("consume", moved)] = actions.as_slice() else {
+            panic!("observed only once in the join before retirement and delivery: {actions:?}");
+        };
+        assert_eq!((common, common), (end, moved));
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
+        assert_success(&output, b"left\nseven\nmoved\nright\nseven\nmoved\n");
+    }
+}

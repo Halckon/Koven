@@ -259,7 +259,9 @@ fn original_named_range_receivers_preserve_each_semantic_loan_until_its_own_end(
 #[test]
 fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
     use crate::{
-        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitValueDeliveryKind},
+        ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitPreflightFacts, UnitValueDeliveryKind,
+        },
         parser::{Expression, Statement},
     };
 
@@ -329,6 +331,10 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
         let [binding] = owned.borrow_results().bindings() else {
             panic!("one real named Range")
         };
+        assert_eq!(
+            owned.closed_range_join_control(binding.binding()),
+            Some(control)
+        );
         let [end] = owned.borrow_results().ends() else {
             panic!("one real last use")
         };
@@ -411,6 +417,11 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
             assert_ne!(changed, text, "{label}");
             let altered = Fixture::range_receiver_source("ordinary.ko", &changed, rooted);
             let current = altered.shared();
+            assert_eq!(
+                current.closed_range_join_control(altered.symbol(0, "part")),
+                None,
+                "{label}"
+            );
             if let Some(expected) = expected {
                 assert!(
                     current

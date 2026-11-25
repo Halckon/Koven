@@ -27,6 +27,12 @@ pub trait UnitPreflightFacts: sealed::Sealed {
         None
     }
 
+    /// Confirm the original closed-branch witness using the ordinary owned
+    /// product's actual drop, source-loan, end and value-delivery records.
+    fn closed_range_join_control(&self, _binding: UnitSymbolId) -> Option<UnitExpressionId> {
+        None
+    }
+
     /// Original binding kind query; no fact reconstruction.
     fn binding_kind(&self, symbol: UnitSymbolId) -> Option<OwnershipBindingKind>;
     /// Original borrow call prefix ends query; no fact reconstruction.
@@ -86,6 +92,67 @@ pub trait UnitPreflightFacts: sealed::Sealed {
 
 impl sealed::Sealed for CompilationUnitOwnership {}
 impl UnitPreflightFacts for CompilationUnitOwnership {
+    fn closed_range_join_control(&self, binding: UnitSymbolId) -> Option<UnitExpressionId> {
+        let results = self.borrow_results();
+        let mut joins = results
+            .closed_range_joins
+            .iter()
+            .filter(|join| join.binding == binding);
+        let join = joins.next()?;
+        if joins.next().is_some()
+            || self
+                .drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(join.root))
+        {
+            return None;
+        }
+        let mut ends = results.ends().iter().filter(|end| end.binding() == binding);
+        if !matches!(ends.next(), Some(end) if end.point() == join.end
+            && matches!(end.point(), UnitDropPoint::AfterStatement(_)))
+            || ends.next().is_some()
+        {
+            return None;
+        }
+        let fact = results
+            .bindings()
+            .iter()
+            .find(|fact| fact.binding() == binding)?;
+        let source = fact.source_loan()?;
+        if fact.storage() != BorrowBindingStorage::NewRangeDescriptor
+            || !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()
+                && place.root() == join.root)
+            || self
+                .loans()
+                .iter()
+                .filter(|loan| {
+                    loan.call() == source.call()
+                        && loan.argument() == source.argument()
+                        && loan.target() == fact.origin()
+                        && loan.kind() == LoanKind::Shared
+                })
+                .count()
+                != 1
+        {
+            return None;
+        }
+        let mut moves = self.value_deliveries().iter().filter(|move_fact| {
+            move_fact.kind() == UnitValueDeliveryKind::Move
+                && move_fact
+                    .place()
+                    .is_some_and(|place| place.root() == join.root)
+        });
+        moves
+            .next()
+            .is_some_and(|delivery| {
+                delivery.call() == join.consume
+                    && delivery.argument() == join.consumed_operand
+                    && delivery.place().is_some_and(|place| place.is_root())
+            })
+            .then_some(())?;
+        moves.next().is_none().then_some(join.control)
+    }
+
     fn binding_kind(&self, symbol: UnitSymbolId) -> Option<OwnershipBindingKind> {
         CompilationUnitOwnership::binding_kind(self, symbol)
     }

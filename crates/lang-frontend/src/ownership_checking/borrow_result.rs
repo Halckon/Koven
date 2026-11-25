@@ -313,11 +313,23 @@ impl<E: Copy, S: Copy, T, P: Copy> BorrowCallUseFact<E, S, T, P> {
     }
 }
 
+// Original Unit checker witness, internal until confirmed by the owning product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoin<E, S, P> {
+    pub(crate) control: E,
+    pub(crate) binding: S,
+    pub(crate) root: S,
+    pub(crate) end: P,
+    pub(crate) consume: E,
+    pub(crate) consumed_operand: E,
+}
+
 /// 只读、原子发布的 caller continuation 与转发合同。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
+    pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
     pub(crate) forwarded: Vec<BorrowSourceLoan<E>>,
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
     pub(crate) range_uses: Vec<RangeUseFact<E, T>>,
@@ -328,6 +340,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
         Self {
             bindings: Vec::new(),
             ends: Vec::new(),
+            closed_range_joins: Vec::new(),
             forwarded: Vec::new(),
             range_returns: Vec::new(),
             range_uses: Vec::new(),
