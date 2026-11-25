@@ -19,18 +19,19 @@ fn fixture() -> CompilationUnitOwnership {
     owned
 }
 
+const EXACT_TEMPORARY_ARRAY: &str = "fun source(): Array<Int> = arrayOf(1, 2)
+fun scan(): Int { for (item in source()) { if (item == 1) { return item } }; return 0 }";
+
 #[test]
 fn exact_array_iteration_remains_unchanged_after_unit_validation() {
     use crate::type_checking::{IterationProvider, SequentialContainerKind};
 
     // Preserve the original Single acceptance and read-only contract, not its
     // independent malformed-product schema controls.
-    let source = "fun source(): Array<Int> = arrayOf(1, 2)
-fun scan(): Int { for (item in source()) { if (item == 1) { return item } }; return 0 }";
     for rooted in [false, true] {
         let fixture = super::formed_tests::Fixture::standard_source(
             "array-iteration-validator.ko",
-            source,
+            EXACT_TEMPORARY_ARRAY,
             rooted,
         );
         let raw = fixture.shared();
@@ -55,6 +56,61 @@ fun scan(): Int { for (item in source()) { if (item == 1) { return item } }; ret
         );
         let validated = raw.validate().expect("ordinary sealed Unit product");
         assert_eq!(validated.ownership().iterations(), before);
+    }
+}
+
+#[test]
+fn exact_temporary_array_source_cannot_be_substituted_by_a_literal() {
+    use crate::{
+        ownership_checking::{IterationSource, UnitLoanTarget},
+        parser::Expression,
+        type_checking::UnitExpressionId,
+    };
+
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            EXACT_TEMPORARY_ARRAY,
+            rooted,
+        );
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one actual temporary provider")
+        };
+        let call = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "source()"));
+        assert_eq!(plan.descriptor().source(), call);
+        assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(call)));
+
+        // Same first actual AST literal used by the original Single mutation.
+        let (literal, _) = fixture.parsed[0]
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| matches!(node.payload(), Expression::Literal(_)))
+            .unwrap();
+        let replacement = UnitExpressionId::new(fixture.source(0), literal);
+        assert_ne!(replacement, call);
+        let mut damaged = valid.clone();
+        damaged.iterations[0].source =
+            IterationSource::BorrowedSource(UnitLoanTarget::Temporary(replacement));
+        assert_eq!(damaged.iterations[0].descriptor(), plan.descriptor());
+        assert_eq!(damaged.iterations[0].exits(), plan.exits());
+        assert_eq!(damaged.iteration_templates, valid.iteration_templates);
+        assert_eq!(
+            damaged.iteration_required_exits,
+            valid.iteration_required_exits
+        );
+        assert!(damaged.diagnostics().is_empty() && damaged.deferred().is_empty());
+        assert!(damaged.is_compatible_with(&fixture.typed));
+        assert!(!damaged.iterations_are_valid());
+        let recovery = damaged
+            .clone()
+            .validate()
+            .expect_err("forged source root must not publish");
+        assert_eq!(*recovery, damaged);
+        assert!(valid.validate().is_ok());
     }
 }
 

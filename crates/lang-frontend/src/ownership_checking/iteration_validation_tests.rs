@@ -45,24 +45,6 @@ fn fixture_source_authority(
 }
 
 #[test]
-fn temporary_root_substitution_cannot_bypass_source_call() {
-    let (parsed, names, typed, mut owned) = fixture();
-    let replacement = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find(|(_, node)| matches!(node.payload(), crate::parser::Expression::Literal(_)))
-        .unwrap()
-        .0;
-    owned.iterations[0].source = crate::ownership_checking::IterationSource::BorrowedSource(
-        LoanTarget::Temporary(replacement),
-    );
-    let error = validate_iteration_facts(&parsed, &names, &typed, &owned).unwrap_err();
-    assert_eq!(error.reason(), "temporary root bypasses source evaluation");
-    assert!(error.span().is_some());
-}
-
-#[test]
 fn missing_return_descriptor_and_reordered_cleanup_are_rejected() {
     let (parsed, names, typed, original) = fixture();
     let mut missing = original.clone();
