@@ -11,6 +11,14 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+type ConsumerUse = crate::ownership_checking::BorrowCallUseFact<
+    UnitExpressionId,
+    crate::name_resolution::UnitSymbolId,
+    UnitLoanTarget,
+    crate::ownership_checking::UnitDropPoint,
+>;
+pub(super) type ConsumerUses<'a> = BTreeMap<UnitExpressionId, Vec<&'a ConsumerUse>>;
+
 #[derive(Clone, Debug)]
 pub(super) struct PendingTransport {
     consumer: UnitExpressionId,
@@ -60,17 +68,33 @@ impl DropPlanner<'_, '_> {
         {
             return;
         }
-        for use_fact in self
-            .checker
-            .borrow_results
-            .call_uses()
-            .iter()
-            .filter(|fact| fact.expression() == source_call)
-            .filter(|fact| {
-                fact.end_point()
-                    == crate::ownership_checking::UnitDropPoint::CallReturn(fact.call())
-            })
-        {
+        let checker = self.checker;
+        let uses = checker.borrow_results.call_uses();
+        if uses.is_empty() {
+            return;
+        }
+        let by_producer = self.borrow_consumer_uses.get_or_init(|| {
+            let mut index = ConsumerUses::new();
+            // Checker rollback is complete. Preserve the original order and all
+            // occurrences; the actual pending source still grants each transfer.
+            for fact in uses {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(3);
+                if fact.expression().source_unit() == checker.source_unit
+                    && fact.end_point()
+                        == crate::ownership_checking::UnitDropPoint::CallReturn(fact.call())
+                {
+                    index.entry(fact.expression()).or_default().push(fact);
+                }
+            }
+            index
+        });
+        let Some(uses) = by_producer.get(&source_call) else {
+            return;
+        };
+        for &use_fact in uses {
+            #[cfg(test)]
+            super::super::borrow_call_use::return_argument_probe::record_registration_work(3);
             let Some(consumer) = self.checker.typed.call(use_fact.call()) else {
                 continue;
             };

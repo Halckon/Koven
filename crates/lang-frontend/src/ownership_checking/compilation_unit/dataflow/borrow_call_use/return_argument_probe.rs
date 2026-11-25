@@ -400,7 +400,7 @@ fn adjacent_handoff_callers_keep_distinct_retirements() {
 }
 
 thread_local! {
-    static REGISTRATION_WORK: std::cell::Cell<Option<[usize; 3]>> = const { std::cell::Cell::new(None) };
+    static REGISTRATION_WORK: std::cell::Cell<Option<[usize; 4]>> = const { std::cell::Cell::new(None) };
 }
 
 /// Count both index construction and rows registered, not timing or just hits.
@@ -415,21 +415,21 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn record_registra
     });
 }
 
-fn measure_registration_work(run: impl FnOnce()) -> [usize; 3] {
+fn measure_registration_work(run: impl FnOnce()) -> [usize; 4] {
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
             REGISTRATION_WORK.with(|slot| slot.set(None));
         }
     }
-    REGISTRATION_WORK.with(|slot| assert!(slot.replace(Some([0; 3])).is_none()));
+    REGISTRATION_WORK.with(|slot| assert!(slot.replace(Some([0; 4])).is_none()));
     let _restore = Restore;
     run();
     REGISTRATION_WORK.with(|slot| slot.take().unwrap())
 }
 
 #[test]
-fn bounded_argument_and_receiver_registrations_visit_only_their_actual_rows() {
+fn bounded_argument_registrations_and_transports_visit_only_their_actual_rows() {
     fn source(package: &str, count: usize) -> String {
         let mut out = format!(
             r#"package {package}
@@ -504,9 +504,14 @@ fun method{i}(reader: Reader): Unit {{
     let eight = run(8);
     let sixteen = run(16);
     eprintln!(
-        "sites/source 0,8,16: [loan rows, receiver rows, exact checker source rows] {zero:?}, {eight:?}, {sixteen:?}"
+        "sites/source 0,8,16: [loan rows, receiver rows, exact checker source rows, consumer use rows] {zero:?}, {eight:?}, {sixteen:?}"
     );
-    assert_eq!(zero[1..], [0, 0]);
+    assert_eq!(zero[1..], [0, 0, 0]);
+    assert_eq!(
+        (eight[3], sixteen[3]),
+        (32, 64),
+        "one indexing and one lookup visit per actual use"
+    );
     for lane in 0..2 {
         assert!(eight[lane] > zero[lane] && sixteen[lane] > eight[lane]);
         assert_eq!(
