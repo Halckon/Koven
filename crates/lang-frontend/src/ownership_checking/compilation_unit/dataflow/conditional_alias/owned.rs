@@ -98,6 +98,19 @@ mod tests {
             assert_eq!(proof.site.call, id("g()"));
             assert_eq!(proof.site.initial, fixture.local(0, "f"));
             assert_eq!(proof.site.chosen, fixture.local(0, "g"));
+            assert_ne!(proof.site.initial, proof.site.chosen);
+            assert_eq!(fixture.sources.slice(proof.site.alias_use), Ok("f"));
+            assert_eq!(
+                proof.site.alias_use.start(),
+                OWNED_ALIAS.find("val g = f").unwrap() + "val g = ".len()
+            );
+            assert!(
+                !raw.drops
+                    .iter()
+                    .any(|row| { row.target() == UnitDropTarget::Named(proof.site.initial) }),
+                "the original f is taken by g, not destroyed separately"
+            );
+
             for (index, (name, lambda)) in
                 [("xs", "move { read(xs) }"), ("ys", "move { read(ys) }")]
                     .into_iter()
