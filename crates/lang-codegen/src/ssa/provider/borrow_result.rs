@@ -1,5 +1,6 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
 mod entry_string;
+mod named_range_tail;
 mod nullable_presence;
 
 pub(in crate::ssa) use entry_string::forwards_string_entry;
@@ -881,7 +882,7 @@ pub(crate) fn validate_bindings(
                     .take(file, names, typed, owned, fact)
                     .unwrap_or_default();
                 extend_observer_returns(file, owned, fact, &mut observers);
-                let allowed = ordinary_local::allowed_controls(
+                let mut allowed = ordinary_local::allowed_controls(
                     file,
                     typed,
                     owned,
@@ -889,6 +890,9 @@ pub(crate) fn validate_bindings(
                     &argument_controls,
                     &observers,
                 );
+                if let Some(tail) = named_range_tail::admitted(file, names, typed, owned, fact) {
+                    allowed.insert(tail.index());
+                }
                 validate_binding(file, names, typed, owned, fact, Some(allowed), &loops)?;
             }
             Some(ordinary_local::Policy::NarrowedWhen) => {

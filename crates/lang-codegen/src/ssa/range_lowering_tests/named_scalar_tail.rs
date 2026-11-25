@@ -1,0 +1,234 @@
+//! Ordinary Unit evidence for a previously verified trusted Range tail.
+use super::*;
+use crate::native_tests::boxed_enum_tests::{
+    assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+};
+
+const SOURCE: &str = r#"package p
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun sum_view(v: View<Int>, n: Int): Int {
+                var total = n
+                for (x in v) { total = total + x }
+                return total
+            }
+            fun probe(flag: Boolean): Int {
+                val xs = listOf(10, 20, 30, 40)
+                borrow val alias = id(xs)
+                return sum_view(rangeView(alias, 1, 3), 7)
+            }
+            fun entry(): Unit {
+                if (probe(false) == 57) {
+                    println("range checked")
+                } else {
+                    println("unexpected range result")
+                }
+            }"#;
+
+fn lower(text: &str) -> Result<(Program, FunctionId), (crate::ssa::LoweringErrorKind, String)> {
+    let mut sources = SourceMap::new();
+    let (id, file) = crate::ssa::unit_lower_test_support::parsed(&mut sources, "p/main.ko", text);
+    let inputs = [SourceUnitInput::new("root", "p/main.ko", id, &file)];
+    let (name_environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, id).unwrap();
+    let (names, typed, owned) =
+        crate::ssa::unit_lower_test_support::analyze(&sources, &inputs, &name_environment, &types);
+    let entry = crate::ssa::unit_lower_test_support::declaration(&names, "p", "entry");
+    crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+        &sources, &inputs, &names, &types, &typed, &owned, entry,
+    )
+    .map_err(|error| {
+        (
+            error.kind,
+            sources.slice(error.span.unwrap()).unwrap().to_string(),
+        )
+    })
+}
+
+#[test]
+fn original_authorized_named_range_scalar_tail() {
+    let (program, root) = lower(SOURCE).expect("the original authorized Range tail");
+    verify_program(&program).unwrap();
+    let module = program.module(root.module()).unwrap();
+    let probe = module
+        .functions
+        .iter()
+        .find(|body| body.name.starts_with("koven.p.probe."))
+        .unwrap();
+    assert_named_range_releases_before_the_backing_owner(&program, probe.id);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, root).unwrap();
+    assert_success(
+        &run_counted_allocations_in_order(&llvm, &[0]),
+        b"range checked\n",
+    );
+}
+
+#[test]
+fn original_authorized_named_range_scalar_tail_keeps_other_shapes_closed() {
+    use crate::native_tests::boxed_enum_tests::unit_source::SourceRejectionKind;
+    let rejected = UnitSource::analyze("unauthorized-app.ko", SOURCE)
+        .err()
+        .expect("an ordinary app cannot get permission for rangeView");
+    assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+    assert!(
+        rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+            let span = diagnostic.primary_span();
+            diagnostic.code().to_string() == "L0164"
+                && SOURCE[span.start()..span.end()].starts_with("rangeView")
+        }),
+        "{rejected:?}"
+    );
+
+    const HEAD: &str = "borrow val alias = id(xs)";
+    const TAIL: &str = "return sum_view(rangeView(alias, 1, 3), 7)";
+    for (text, expected) in [
+        (
+            SOURCE
+                .replacen(
+                    "probe(flag: Boolean)",
+                    "probe(flag: Boolean, other: List<Int>)",
+                    1,
+                )
+                .replacen("probe(false)", "probe(false, listOf(10, 20, 30, 40))", 1)
+                .replacen(TAIL, "return sum_view(rangeView(other, 1, 3), 7)", 1),
+            "return sum_view(rangeView(other, 1, 3), 7)",
+        ),
+        (
+            SOURCE
+                .replacen(
+                    HEAD,
+                    "borrow val alias = id(xs); borrow val sibling = alias",
+                    1,
+                )
+                .replacen(
+                    TAIL,
+                    "return sum_view(rangeView(alias, 1, 3), sibling.size)",
+                    1,
+                ),
+            "return sum_view(rangeView(alias, 1, 3), sibling.size)",
+        ),
+        (
+            SOURCE.replacen(
+                TAIL,
+                "return sum_view(rangeView(alias, 1, 3), if (flag) { return -1 } else { 7 })",
+                1,
+            ),
+            "return -1",
+        ),
+    ] {
+        let error = lower(&text)
+            .err()
+            .expect("the precise proof cannot be generalized");
+        assert_eq!(
+            error,
+            (
+                crate::ssa::LoweringErrorKind::UnsupportedNode,
+                expected.to_string()
+            ),
+            "{text}"
+        );
+    }
+}
+fn assert_named_range_releases_before_the_backing_owner(program: &Program, root: FunctionId) {
+    let module = &program.modules[0];
+    let entry = &module.functions[root.index()];
+    assert_eq!(entry.blocks.len(), 1);
+    let id = module
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.id."))
+        .unwrap()
+        .id;
+    let consumer = "koven.p.sum_view.";
+    let observe = module
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with(consumer))
+        .unwrap()
+        .id;
+    let one = |matches: &dyn Fn(&Operation) -> bool| {
+        let mut found = entry.instructions.iter().filter(|i| matches(&i.operation));
+        let instruction = found.next().expect("expected one matching operation");
+        assert!(found.next().is_none(), "an operation repeated");
+        instruction
+    };
+    let producer = one(&|op| matches!(op, Operation::BorrowCall { callee, .. } if *callee == id));
+    let Operation::BorrowCall {
+        source, arguments, ..
+    } = &producer.operation
+    else {
+        unreachable!()
+    };
+    assert_eq!(arguments, &[EntityId::Loan(*source)]);
+    let [EntityId::Loan(alias)] = producer.results.as_slice() else {
+        panic!("result loan");
+    };
+    let range =
+        one(&|op| matches!(op, Operation::RangeConstruct { source, .. } if source == alias));
+    let [EntityId::Value(view), EntityId::Loan(protection)] = range.results.as_slice() else {
+        panic!("Range descriptor and protection");
+    };
+    let dispatch =
+        one(&|op| matches!(op, Operation::DirectCall { callee, .. } if *callee == observe));
+    let Operation::DirectCall { arguments, .. } = &dispatch.operation else {
+        unreachable!()
+    };
+    let [EntityId::Loan(metadata), ..] = arguments.as_slice() else {
+        panic!("consumer must borrow the descriptor");
+    };
+    {
+        let [EntityId::Value(result)] = dispatch.results.as_slice() else {
+            panic!("tail consumer yields one owned scalar");
+        };
+        let TerminatorKind::Return { values } = &entry.blocks[0].terminator.as_ref().unwrap().kind
+        else {
+            panic!("tail returns its scalar");
+        };
+        assert_eq!(values, &[*result]);
+    }
+    let descriptor_place = one(&|op| matches!(op, Operation::RootPlace { owner } if owner == view));
+    let [EntityId::Place(view_place)] = descriptor_place.results.as_slice() else {
+        panic!("descriptor place");
+    };
+    assert!(entry.instructions.iter().any(
+        |i| matches!(i.operation, Operation::BorrowBegin { place, .. } if place == *view_place)
+            && i.results == [EntityId::Loan(*metadata)]
+    ));
+    let list = one(&|op| matches!(op, Operation::ContainerConstruct { .. }));
+    let [EntityId::Value(owner)] = list.results.as_slice() else {
+        panic!("backing owner");
+    };
+    let backing_place =
+        one(&|op| matches!(op, Operation::RootPlace { owner: actual } if actual == owner));
+    let [EntityId::Place(root_place)] = backing_place.results.as_slice() else {
+        panic!("backing place");
+    };
+    assert!(entry.instructions.iter().any(
+        |i| matches!(i.operation, Operation::BorrowBegin { place, .. } if place == *root_place)
+            && i.results == [EntityId::Loan(*source)]
+    ));
+    let [metadata_end, range_end, alias_end, source_end, owner_drop] = [
+        Operation::BorrowEnd { loan: *metadata },
+        Operation::RangeEnd {
+            view: *view,
+            source: *protection,
+        },
+        Operation::BorrowEnd { loan: *alias },
+        Operation::BorrowEnd { loan: *source },
+        Operation::Drop { owner: *owner },
+    ]
+    .map(|expected| one(&|op| *op == expected).id.index());
+    assert!(
+        [
+            producer.id.index(),
+            range.id.index(),
+            dispatch.id.index(),
+            metadata_end,
+            range_end,
+            alias_end,
+            source_end,
+            owner_drop
+        ]
+        .windows(2)
+        .all(|w| w[0] < w[1])
+    );
+}

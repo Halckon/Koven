@@ -221,3 +221,6 @@ fn nested_carrier_return_keeps_wrong_roots_cycles_and_early_moves_closed() {
         }), "{app}: {rejected:?}");
     }
 }
+
+#[path = "named_scalar_tail.rs"]
+mod named_scalar_tail;

@@ -92,3 +92,9 @@ local 和 Owned/Shared 参数走到达的别名 lowering，按实际结束点处
 verifier 检查跨块存活。直接子别名须匹配同源同类型的真实父绑定和同一根。
 符合 subset 的普通 Borrow 参数父子链由 Refine 消费，Map/MutableMap 保留对应兼容路由。
 借用返回调用、投影、carrier 与 Inout 根分别由各自入口处理。
+
+已授权的 Range 生产者所在源允许一个精确的标量尾返回：具名普通借用绑定源自该函数
+形成的 List 根，受权原语构造的 Range 交付给同步 Borrow 消费者并返回它的 Int 结果。
+普通 Unit 以同轮调用、来源 loan 和实际 Return 结束事实核对该尾部；SSA 先结束
+metadata 和 Range，再结束原返回借用与来源，最后释放 List 并返回原标量。此路径不启用
+封闭 Range 试验，不开放应用直接调用原语，也不覆盖其它根、额外活跃绑定或后续实参跳转。
