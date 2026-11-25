@@ -89,3 +89,65 @@ impl UnitConditionalAliasCleanup {
         (self.flat_chosen, &self.actions)
     }
 }
+
+/// Sealed exact two-level binary selection, with a terminal continuation on each leaf.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitNestedCallableCleanup {
+    scope: UnitStatementId,
+    statements: [UnitStatementId; 2],
+    controls: [UnitExpressionId; 2],
+    call: UnitExpressionId,
+    binding: UnitSymbolId,
+    formations: [(UnitExpressionId, UnitSymbolId); 3],
+    branch_exits: [[UnitDropFact; 3]; 3],
+    flat_binding: UnitDropFact,
+    actions: [[UnitIterationCleanupAction; 3]; 3],
+}
+
+impl UnitNestedCallableCleanup {
+    pub(super) fn new(
+        receipt: super::dataflow::drop_planner::conditional_alias_cleanup::NestedReceipt,
+    ) -> Self {
+        let site = receipt.witness.site;
+        let statement = |id| UnitStatementId::new(site.call.source_unit(), id);
+        Self {
+            scope: statement(site.scope),
+            statements: site.statements.map(statement),
+            controls: [site.outer, site.inner],
+            call: site.call,
+            binding: site.binding,
+            formations: site.leaves.map(|leaf| (leaf.formation, leaf.source)),
+            branch_exits: receipt.branch_exits,
+            flat_binding: receipt.flat_binding,
+            actions: receipt.leaves,
+        }
+    }
+    /// The original scope.
+    pub const fn scope(&self) -> UnitStatementId {
+        self.scope
+    }
+    /// The immutable initializer and the terminal statement.
+    pub const fn statements(&self) -> [UnitStatementId; 2] {
+        self.statements
+    }
+    /// Outer control first, then its true branch's inner control.
+    pub const fn controls(&self) -> [UnitExpressionId; 2] {
+        self.controls
+    }
+    /// The real named closure holding the leaf and its one synchronous call.
+    pub const fn terminal(&self) -> (UnitSymbolId, UnitExpressionId, UnitDropFact) {
+        (self.binding, self.call, self.flat_binding)
+    }
+    /// Leaves are inner-true, inner-false, outer-false.
+    pub const fn formations(&self) -> [(UnitExpressionId, UnitSymbolId); 3] {
+        self.formations
+    }
+    /// The original ordered origin drops of each leaf.
+    pub const fn branch_exits(&self) -> &[[UnitDropFact; 3]; 3] {
+        &self.branch_exits
+    }
+    /// The exact selected capture, closure, and source cleanup on each leaf.
+    pub const fn actions(&self) -> &[[UnitIterationCleanupAction; 3]; 3] {
+        &self.actions
+    }
+}

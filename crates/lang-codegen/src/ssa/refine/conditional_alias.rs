@@ -43,3 +43,16 @@ pub(super) fn conditional_alias_split(
         _ => None,
     }
 }
+
+pub(super) fn alias_if(expression: &Expression) -> Option<(ExpressionId, [StatementId; 2])> {
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch: Some(other),
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    Some((*condition, [*then_branch, *other]))
+}

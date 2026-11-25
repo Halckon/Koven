@@ -1,4 +1,4 @@
-use super::super::conditional_alias::conditional_alias_split;
+use super::super::conditional_alias::{alias_if, conditional_alias_split};
 use super::*;
 use lang_frontend::type_checking::UnitStatementId;
 
@@ -47,6 +47,45 @@ impl Checker<'_, '_> {
                     && self.known.contains(&source)
                     && self.callable_value_expr(formation.expression())
             });
+        self.migrated |= ok;
+        ok
+    }
+    pub(super) fn nested_callable_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.nested_callable_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (_, call, _) = receipt.terminal();
+        if call.source_unit() != self.inputs.source_unit || !self.call(call.expression(), &[]) {
+            return false;
+        }
+        let ok = receipt.controls().into_iter().all(|control| {
+            control.source_unit() == self.inputs.source_unit
+                && self
+                    .inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(control.expression())
+                    .ok()
+                    .and_then(|node| alias_if(node.payload()))
+                    .is_some_and(|(condition, _)| self.expression(condition))
+        }) && receipt.formations().into_iter().all(|(formation, source)| {
+            formation.source_unit() == self.inputs.source_unit
+                && self.known.contains(&source)
+                && self.callable_value_expr(formation.expression())
+        });
         self.migrated |= ok;
         ok
     }

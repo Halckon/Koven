@@ -109,7 +109,20 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let nested_callable_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .nested_callable_choices
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitNestedCallableCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         Self {
+            nested_callable_cleanups,
             conditional_alias_views,
             conditional_alias_cleanups,
             callback_cleanups: if successful && dataflow.deferred.is_empty() {

@@ -103,7 +103,7 @@ mod guarded_capture_layout;
 mod named_callable_cleanup;
 pub use callback_prefix_cleanup::{UnitCallbackCleanup, UnitCallbackTerminal};
 pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
-pub use conditional_alias_cleanup::UnitConditionalAliasCleanup;
+pub use conditional_alias_cleanup::{UnitConditionalAliasCleanup, UnitNestedCallableCleanup};
 pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
 mod iteration;
 mod iteration_validation;
@@ -462,6 +462,8 @@ struct UnitOwnershipProvenance {
 pub struct CompilationUnitOwnership {
     pub(super) conditional_alias_views:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
+    pub(super) nested_callable_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitNestedCallableCleanup>,
     pub(super) conditional_alias_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,

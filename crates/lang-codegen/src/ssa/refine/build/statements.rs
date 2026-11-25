@@ -21,6 +21,9 @@ impl Builder<'_, '_> {
                 if let Some(receipt) = self.inputs.owned.conditional_alias_cleanup(scope).cloned() {
                     return self.lower_conditional_alias(scope, &elements, &receipt, span);
                 }
+                if let Some(receipt) = self.inputs.owned.nested_callable_cleanup(scope).cloned() {
+                    return self.lower_nested_callable(scope, &elements, &receipt, span);
+                }
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {

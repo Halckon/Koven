@@ -1,14 +1,27 @@
 //! Continue the one proven immutable alias and terminal call separately in each arm.
-use super::super::conditional_alias::conditional_alias_split;
+use super::super::conditional_alias::{alias_if, conditional_alias_split};
 use super::*;
+use crate::ssa::model::FunctionId;
 use lang_frontend::{
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
-        UnitConditionalAliasCleanup, UnitIterationCleanupAction as Action, UnitLoanTarget,
+        UnitConditionalAliasCleanup, UnitDropFact, UnitIterationCleanupAction as Action,
+        UnitLoanTarget, UnitNestedCallableCleanup,
     },
     parser::{Item, VariableKind},
     type_checking::UnitCallTarget,
 };
+
+struct Leaf<'a> {
+    formation: UnitExpressionId,
+    source: UnitSymbolId,
+    exit: UnitDropPoint,
+    expected: &'a [UnitDropFact],
+    sources: &'a [UnitSymbolId],
+    actions: &'a [Action; 3],
+}
+
+type Borrowed = (FunctionId, SsaTypeId, Span);
 
 impl Builder<'_, '_> {
     pub(super) fn lower_conditional_alias(
@@ -129,6 +142,7 @@ impl Builder<'_, '_> {
         if arms[0].0 == arms[1].0 || arms[0].1 == arms[1].1 {
             return Err(missing());
         }
+        let sources = arms.map(|(_, source)| source);
         let branches = [self.body.block(), self.body.block()];
         let join = self.body.block();
         if receipt.when_condition().is_some() {
@@ -151,96 +165,269 @@ impl Builder<'_, '_> {
             {
                 return Err(missing());
             }
-            let instance = self.inputs.callables.get(&formation).ok_or_else(missing)?;
-            if !matches!(instance.captures.as_slice(), [capture]
-                if capture.mode == ClosureCaptureMode::Shared && capture.effect == ClosureCaptureEffect::Borrow && capture.symbol == source)
-            {
-                return Err(missing());
-            }
-            let physical = instance.callable;
-            let rows = self.collect_drops(exit);
-            let expected = &receipt.branch_exits()[index];
-            if rows.len() != 2
-                || !rows.iter().zip(expected).all(|((ordinal, _, _), row)| {
-                    self.inputs.exact_drop_ordinal(row) == Some(*ordinal)
-                })
-            {
-                return Err(missing());
-            }
-            let backing = *self.bindings.get(&source).ok_or_else(missing)?;
-            let source_row = expected
-                .iter()
-                .find(|row| row.target() == UnitDropTarget::Named(source))
-                .ok_or_else(missing)?;
-            let unselected = rows
-                .iter()
-                .copied()
-                .find(|(_, target, _)| *target == UnitDropTarget::Named(arms[1 - index].1))
-                .ok_or_else(missing)?;
-            let [
-                Action::EndCaptureLoan {
-                    closure,
-                    source: UnitClosureCaptureSource::Symbol(root),
+            self.lower_conditional_callable_leaf(
+                Leaf {
+                    formation,
+                    source,
+                    exit,
+                    expected: &receipt.branch_exits()[index],
+                    sources: &sources,
+                    actions: &actions[index],
                 },
-                Action::Drop(environment),
-                Action::Drop(backing_drop),
-            ] = &actions[index]
-            else {
-                return Err(missing());
-            };
-            if *closure != formation
-                || *root != source
-                || *environment != flat
-                || backing_drop.point() != point
-                || backing_drop.target() != source_row.target()
-                || backing_drop.value_origin() != source_row.value_origin()
-            {
-                return Err(missing());
-            }
+                flat,
+                borrowed,
+                call_span,
+            )?;
+            self.leave(mark, span)?;
+            self.goto(join, span)?;
+        }
+        let mark = self.enter(join);
+        self.leave_unclaimed(mark, span)?;
+        self.finish_drops(&terminal_rows);
+        Ok(Lowered::Unit)
+    }
 
-            // Formation is evaluated only on its original branch. The actual proved
-            // once-only move f -> chosen changes custody, not the physical instance.
-            let chosen_owner =
-                self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
-            self.emit_drops(&[unselected])?;
-            self.finish_drops(&rows);
-            if let Some((callee, view, chosen_span)) = borrowed {
-                let (lent, loan) =
-                    self.lend_callable_owner(chosen_owner, physical, view, chosen_span, call_span)?;
-                self.push(
-                    ROp::DirectCall {
-                        callee,
-                        receiver: None,
-                        arguments: vec![lent],
-                    },
-                    Vec::new(),
-                    call_span,
-                )?;
-                self.end_short_call_loan(lent, call_span)?;
-                self.end_short_call_loan(loan, call_span)?;
-            } else {
-                self.push(
-                    ROp::CallableInvoke {
-                        callable: chosen_owner,
-                        arguments: Vec::new(),
-                    },
-                    Vec::new(),
-                    call_span,
-                )?;
-            }
+    fn lower_conditional_callable_leaf(
+        &mut self,
+        leaf: Leaf<'_>,
+        flat: UnitDropFact,
+        borrowed: Option<Borrowed>,
+        call_span: Span,
+    ) -> Result<(), LoweringError> {
+        let Leaf {
+            formation,
+            source,
+            exit,
+            expected,
+            sources,
+            actions,
+        } = leaf;
+        let missing = || error(LoweringErrorKind::MissingFact, call_span);
+        let point = flat.point();
+        let instance = self.inputs.callables.get(&formation).ok_or_else(missing)?;
+        if !matches!(instance.captures.as_slice(), [capture]
+                if capture.mode == ClosureCaptureMode::Shared && capture.effect == ClosureCaptureEffect::Borrow && capture.symbol == source)
+        {
+            return Err(missing());
+        }
+        let physical = instance.callable;
+        let rows = self.collect_drops(exit);
+        if rows.len() != expected.len()
+            || !rows
+                .iter()
+                .zip(expected)
+                .all(|((ordinal, _, _), row)| self.inputs.exact_drop_ordinal(row) == Some(*ordinal))
+        {
+            return Err(missing());
+        }
+        let backing = *self.bindings.get(&source).ok_or_else(missing)?;
+        let source_row = expected
+            .iter()
+            .find(|row| row.target() == UnitDropTarget::Named(source))
+            .ok_or_else(missing)?;
+        let unselected = rows
+            .iter()
+            .copied()
+            .filter(|(_, target, _)| *target != UnitDropTarget::Named(source))
+            .collect::<Vec<_>>();
+        if sources.len() != rows.len()
+            || unselected.len() + 1 != rows.len()
+            || sources.iter().any(|source| {
+                rows.iter()
+                    .filter(|(_, target, _)| *target == UnitDropTarget::Named(*source))
+                    .count()
+                    != 1
+            })
+        {
+            return Err(missing());
+        }
+        let [
+            Action::EndCaptureLoan {
+                closure,
+                source: UnitClosureCaptureSource::Symbol(root),
+            },
+            Action::Drop(environment),
+            Action::Drop(backing_drop),
+        ] = actions
+        else {
+            return Err(missing());
+        };
+        if *closure != formation
+            || *root != source
+            || *environment != flat
+            || backing_drop.point() != point
+            || backing_drop.target() != source_row.target()
+            || backing_drop.value_origin() != source_row.value_origin()
+        {
+            return Err(missing());
+        }
+
+        // Formation stays on its original path; no concrete closure reaches the join.
+        let chosen_owner =
+            self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
+        self.emit_drops(&unselected)?;
+        self.finish_drops(&rows);
+        if let Some((callee, view, chosen_span)) = borrowed {
+            let (lent, loan) =
+                self.lend_callable_owner(chosen_owner, physical, view, chosen_span, call_span)?;
             self.push(
-                ROp::Drop {
-                    owner: chosen_owner,
+                ROp::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments: vec![lent],
                 },
                 Vec::new(),
                 call_span,
             )?;
-            self.temporaries.remove(&formation);
-            self.sync_dead();
-            if !self.dead.insert(source) {
+            self.end_short_call_loan(lent, call_span)?;
+            self.end_short_call_loan(loan, call_span)?;
+        } else {
+            self.push(
+                ROp::CallableInvoke {
+                    callable: chosen_owner,
+                    arguments: Vec::new(),
+                },
+                Vec::new(),
+                call_span,
+            )?;
+        }
+        self.push(
+            ROp::Drop {
+                owner: chosen_owner,
+            },
+            Vec::new(),
+            call_span,
+        )?;
+        self.temporaries.remove(&formation);
+        self.sync_dead();
+        if !self.dead.insert(source) {
+            return Err(missing());
+        }
+        self.push(ROp::Drop { owner: backing }, Vec::new(), call_span)?;
+        Ok(())
+    }
+
+    pub(super) fn lower_nested_callable(
+        &mut self,
+        scope: UnitStatementId,
+        statements: &[StatementId],
+        receipt: &UnitNestedCallableCleanup,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let [first, terminal] = *statements else {
+            return Err(missing());
+        };
+        let [outer, inner] = receipt.controls();
+        let (binding, call, flat) = receipt.terminal();
+        if receipt.scope() != scope
+            || receipt.statements()
+                != [first, terminal].map(|id| UnitStatementId::new(self.inputs.source_unit, id))
+            || [outer, inner, call]
+                .iter()
+                .any(|id| id.source_unit() != self.inputs.source_unit)
+            || self.unit(self.alias_initializer(first, span)?) != outer
+            || self.unit(self.alias_initializer(terminal, span)?) != call
+            || !self.loops.is_empty()
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+        {
+            return Err(missing());
+        }
+        let (
+            Expression::Call {
+                callee, arguments, ..
+            },
+            call_span,
+        ) = self.node(call.expression())?
+        else {
+            return Err(missing());
+        };
+        let (Expression::Name, binding_span) = self.node(self.ungrouped_expr(callee)?)? else {
+            return Err(missing());
+        };
+        let desc = self.inputs.typed.call(call).ok_or_else(missing)?;
+        if !arguments.is_empty()
+            || !desc.arguments().is_empty()
+            || self.reference(binding_span)? != binding
+            || desc.target() != UnitCallTarget::FunctionValue
+            || desc.aborts()
+            || desc.borrow_return().is_some()
+            || desc.receiver().is_some()
+            || !self.is_unit(self.expression_type(call.expression())?)
+        {
+            return Err(missing());
+        }
+        let (outer_expression, outer_span) = self.node(outer.expression())?;
+        let (inner_expression, inner_span) = self.node(inner.expression())?;
+        let (outer_condition, [outer_true, outer_false]) =
+            alias_if(&outer_expression).ok_or_else(missing)?;
+        let (inner_condition, [inner_true, inner_false]) =
+            alias_if(&inner_expression).ok_or_else(missing)?;
+        if self.unit(self.single_control_tail(outer_true, outer_span)?) != inner
+            || !self
+                .collect_drops(UnitDropPoint::BranchEntry {
+                    control: outer,
+                    branch: 0,
+                })
+                .is_empty()
+            || !self
+                .collect_drops(UnitDropPoint::BranchExit {
+                    control: outer,
+                    branch: 0,
+                })
+                .is_empty()
+        {
+            return Err(missing());
+        }
+        let point = UnitDropPoint::CallReturn(call);
+        let terminal_rows = self.collect_drops(point);
+        let ordinal = self.inputs.exact_drop_ordinal(&flat).ok_or_else(missing)?;
+        if flat.point() != point
+            || flat.target() != UnitDropTarget::Named(binding)
+            || !matches!(terminal_rows.as_slice(), [(index, _, _)] if *index == ordinal)
+        {
+            return Err(missing());
+        }
+
+        let inner_block = self.body.block();
+        let leaves = [self.body.block(), self.body.block(), self.body.block()];
+        let join = self.body.block();
+        self.condition_for_control(outer_condition, inner_block, leaves[2], outer_span)?;
+        let mark = self.enter(inner_block);
+        self.condition_for_control(inner_condition, leaves[0], leaves[1], inner_span)?;
+        self.leave(mark, inner_span)?;
+        let formations = receipt.formations();
+        let sources = formations.map(|(_, source)| source);
+        for (index, (formation, source)) in formations.into_iter().enumerate() {
+            let (control, branch) = if index < 2 {
+                (inner, index)
+            } else {
+                (outer, 1)
+            };
+            let body = [inner_true, inner_false, outer_false][index];
+            if self.unit(self.single_control_tail(body, span)?) != formation
+                || !self
+                    .collect_drops(UnitDropPoint::BranchEntry { control, branch })
+                    .is_empty()
+            {
                 return Err(missing());
             }
-            self.push(ROp::Drop { owner: backing }, Vec::new(), call_span)?;
+            let mark = self.enter(leaves[index]);
+            self.lower_conditional_callable_leaf(
+                Leaf {
+                    formation,
+                    source,
+                    exit: UnitDropPoint::BranchExit { control, branch },
+                    expected: &receipt.branch_exits()[index],
+                    sources: &sources,
+                    actions: &receipt.actions()[index],
+                },
+                flat,
+                None,
+                call_span,
+            )?;
             self.leave(mark, span)?;
             self.goto(join, span)?;
         }

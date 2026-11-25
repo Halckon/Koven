@@ -3,18 +3,19 @@ use super::*;
 use crate::ownership_checking::OwnershipCheckingError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in super::super) struct Site {
-    pub(in super::super) outer: UnitExpressionId,
-    pub(in super::super) inner: UnitExpressionId,
-    pub(in super::super) statements: [StatementId; 2],
-    pub(in super::super) binding: UnitSymbolId,
-    pub(in super::super) call: UnitExpressionId,
-    pub(in super::super) leaves: [Identity; 3],
+pub(in crate::ownership_checking::compilation_unit) struct Site {
+    pub(in crate::ownership_checking::compilation_unit) scope: StatementId,
+    pub(in crate::ownership_checking::compilation_unit) outer: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) inner: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 2],
+    pub(in crate::ownership_checking::compilation_unit) binding: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) leaves: [Identity; 3],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in super::super) struct NestedWitness {
-    pub(in super::super) site: Site,
+pub(in crate::ownership_checking::compilation_unit) struct NestedWitness {
+    pub(in crate::ownership_checking::compilation_unit) site: Site,
     loans: [ActiveLoan; 3],
 }
 
@@ -133,7 +134,7 @@ impl Scope {
 }
 
 impl Checker<'_> {
-    pub(in super::super) fn start_nested_choice_retirement(
+    pub(in crate::ownership_checking::compilation_unit) fn start_nested_choice_retirement(
         &self,
         call: UnitExpressionId,
         flows: &Flows,
@@ -161,7 +162,7 @@ impl Checker<'_> {
         })
     }
 
-    pub(in super::super) fn finish_nested_choice_retirement(
+    pub(in crate::ownership_checking::compilation_unit) fn finish_nested_choice_retirement(
         &mut self,
         call: UnitExpressionId,
         watch: Option<Retirement<3>>,
@@ -185,8 +186,12 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn enter_nested_callable_choice(&mut self, elements: &[StatementId]) -> bool {
-        let Some(site) = self.nested_choice_site(elements) else {
+    pub(super) fn enter_nested_callable_choice(
+        &mut self,
+        scope: StatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(site) = self.nested_choice_site(scope, elements) else {
             return false;
         };
         self.conditional_alias.nested.current = Some(Box::new(Scope {
@@ -239,11 +244,13 @@ impl Checker<'_> {
             .or_insert(witness);
     }
 
-    pub(in super::super) fn nested_choices(&self) -> impl Iterator<Item = &NestedWitness> {
+    pub(in crate::ownership_checking::compilation_unit) fn nested_choices(
+        &self,
+    ) -> impl Iterator<Item = &NestedWitness> {
         self.conditional_alias.nested.complete.values().flatten()
     }
 
-    fn nested_choice_site(&self, elements: &[StatementId]) -> Option<Site> {
+    fn nested_choice_site(&self, scope: StatementId, elements: &[StatementId]) -> Option<Site> {
         let [first, invoke] = *elements else {
             return None;
         };
@@ -358,6 +365,7 @@ impl Checker<'_> {
             return None;
         }
         Some(Site {
+            scope,
             outer: self.unit_expression(outer),
             inner: self.unit_expression(inner),
             statements: [first, invoke],

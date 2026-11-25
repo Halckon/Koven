@@ -356,3 +356,197 @@ fn original_conditional_alias_borrowed_extra_use_is_not_admitted() {
             .is_err()
     );
 }
+
+const NESTED: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, own zs: List<Int>, outer: Boolean, inner: Boolean) { val f: () -> Unit = if (outer) (if (inner) ({ read(xs) }) else ({ read(ys) })) else ({ read(zs) })\nval used = f() }";
+
+#[test]
+fn exact_nested_callable_lowers_original_three_leaves_in_both_layouts() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("nested-callable.ko", NESTED)
+        } else {
+            UnitSource::analyze("nested-callable.ko", NESTED)
+        }
+        .expect("strict Unit");
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary SSA");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let start = &run.blocks[0];
+        let [left, right, other, EntityId::Loan(outer), inner] = *start.parameters.as_slice()
+        else {
+            panic!("three owners and two real selectors");
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true: inner_edge,
+            when_false: other_edge,
+        } = &start.terminator.as_ref().unwrap().kind
+        else {
+            panic!("outer control");
+        };
+        let read = |block: &crate::ssa::model::Block, flag, result| {
+            assert_eq!(block.instructions.len(), 1, "one actual selector read");
+            let inst = run.instruction(block.instructions[0]).unwrap();
+            assert_eq!(
+                inst.operation,
+                Operation::Read {
+                    source: PlaceAccess::Loan(flag)
+                }
+            );
+            assert_eq!(inst.results, [EntityId::Value(result)]);
+        };
+        read(start, outer, *condition);
+        let middle = run.block(inner_edge.target).unwrap();
+        let EntityId::Loan(inner_flag) = middle.parameters[inner_edge
+            .arguments
+            .iter()
+            .position(|arg| *arg == inner)
+            .unwrap()]
+        else {
+            panic!("inner flag forwarded along only the outer true edge");
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &middle.terminator.as_ref().unwrap().kind
+        else {
+            panic!("inner control only reached by outer true");
+        };
+        read(middle, inner_flag, *condition);
+        let position = |arguments: &[EntityId], actual| {
+            arguments.iter().position(|arg| *arg == actual).unwrap()
+        };
+        let roots = [left, right, other];
+        let inner_roots =
+            roots.map(|root| middle.parameters[position(&inner_edge.arguments, root)]);
+        let mut concrete = Vec::new();
+        let mut join_target = None;
+        for (selected, (edge, inputs)) in [
+            (when_true, inner_roots),
+            (when_false, inner_roots),
+            (other_edge, roots),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let block = run.block(edge.target).unwrap();
+            let owners = inputs.map(|root| {
+                let EntityId::Value(value) = block.parameters[position(&edge.arguments, root)]
+                else {
+                    panic!("concrete backing owner");
+                };
+                value
+            });
+            let ops = block
+                .instructions
+                .iter()
+                .map(|id| run.instruction(*id).unwrap())
+                .collect::<Vec<_>>();
+            let [
+                place,
+                loan,
+                form,
+                skipped_first,
+                skipped_second,
+                call,
+                environment,
+                backing,
+            ] = ops.as_slice()
+            else {
+                panic!(
+                    "no selector re-read, one leaf invocation and three ordered owner drops: {ops:?}"
+                );
+            };
+            assert_eq!(
+                place.operation,
+                Operation::RootPlace {
+                    owner: owners[selected]
+                }
+            );
+            let [EntityId::Loan(capture)] = loan.results.as_slice() else {
+                panic!("real captured loan");
+            };
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &form.operation
+            else {
+                panic!("concrete selected closure");
+            };
+            assert_eq!(captures, &[ClosureCaptureOperand::Shared(*capture)]);
+            let [EntityId::Value(owner)] = form.results.as_slice() else {
+                panic!("one environment");
+            };
+            let skipped = (0..3)
+                .rev()
+                .filter(|idx| *idx != selected)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                skipped_first.operation,
+                Operation::Drop {
+                    owner: owners[skipped[0]]
+                }
+            );
+            assert_eq!(
+                skipped_second.operation,
+                Operation::Drop {
+                    owner: owners[skipped[1]]
+                }
+            );
+            assert_eq!(
+                call.operation,
+                Operation::CallableInvoke {
+                    callable: *owner,
+                    arguments: vec![]
+                }
+            );
+            assert_eq!(environment.operation, Operation::Drop { owner: *owner });
+            assert_eq!(
+                backing.operation,
+                Operation::Drop {
+                    owner: owners[selected]
+                }
+            );
+            let TerminatorKind::Branch(join) = &block.terminator.as_ref().unwrap().kind else {
+                panic!("only Unit joins");
+            };
+            assert!(join.arguments.is_empty());
+            assert!(join_target.is_none_or(|target| target == join.target));
+            join_target = Some(join.target);
+            assert!(
+                !concrete
+                    .iter()
+                    .any(|(ty, body)| *ty == *closure || *body == *thunk)
+            );
+            concrete.push((*closure, *thunk));
+        }
+    }
+}
+
+#[test]
+fn exact_nested_callable_native_observes_only_the_selected_leaf() {
+    let source = NESTED.replace("fun read(xs: List<Int>) {}", "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"left\") } else { if (xs[0] == 9) { println(\"right\") } else { println(\"outer-false\") } } }");
+    let source = format!(
+        "{source}\nfun entry(): Unit {{ run(listOf(7), listOf(9), listOf(11), true, true); run(listOf(7), listOf(9), listOf(11), true, false); run(listOf(7), listOf(9), listOf(11), false, true); run(listOf(7), listOf(9), listOf(11), false, false) }}"
+    );
+    let ir =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("nested-callable-native.ko", &source);
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+        &ir,
+        &[2, 1, 0, 5, 3, 4, 7, 6, 8, 10, 9, 11],
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"left\nright\nouter-false\nouter-false\n",
+    );
+}

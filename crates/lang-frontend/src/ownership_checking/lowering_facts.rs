@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Exact nested callable selection and its branch-local continuation.
+    fn nested_callable_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitNestedCallableCleanup> {
+        None
+    }
+
     /// Sealed scope of an immutable conditional formation followed by an alias and call.
     fn conditional_alias_cleanup(
         &self,
@@ -349,6 +357,13 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     ) -> Option<&UnitConditionalAliasCleanup> {
         self.conditional_alias_cleanups
             .get(self.conditional_alias_views.get(&call)?)
+    }
+
+    fn nested_callable_cleanup(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitNestedCallableCleanup> {
+        self.nested_callable_cleanups.get(&scope)
     }
 
     fn conditional_alias_cleanup(

@@ -1,6 +1,6 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
 mod nested_choice;
-pub(super) use nested_choice::NestedWitness;
+pub(in crate::ownership_checking::compilation_unit) use nested_choice::NestedWitness;
 
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
@@ -107,7 +107,7 @@ impl Checker<'_> {
             return false;
         }
         let Some(site) = self.conditional_alias_site(scope_id, elements) else {
-            return self.enter_nested_callable_choice(elements);
+            return self.enter_nested_callable_choice(scope_id, elements);
         };
         self.conditional_alias.current = Some(Box::new(Scope {
             site,

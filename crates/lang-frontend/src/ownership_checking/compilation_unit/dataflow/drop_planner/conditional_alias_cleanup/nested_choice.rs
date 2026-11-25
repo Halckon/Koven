@@ -7,7 +7,7 @@ use crate::source::Span;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
-    pub(in crate::ownership_checking::compilation_unit::dataflow) witness: NestedWitness,
+    pub(in crate::ownership_checking::compilation_unit) witness: NestedWitness,
     pub(in crate::ownership_checking::compilation_unit) branch_exits: [[UnitDropFact; 3]; 3],
     pub(in crate::ownership_checking::compilation_unit) flat_binding: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) leaves: [[Action; 3]; 3],

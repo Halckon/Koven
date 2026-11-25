@@ -93,11 +93,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "sealed scoped lowering is not yet connected")
-    )]
-    nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
+    pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
