@@ -17,15 +17,15 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 的同方法无实参双调用在本地已迁至 Refine；同一借用根的三次、异方法双调用与带标量实参双调用仍走 Compatibility。可空主值分支内先替换的固定普通 class + Map/Rc 混合源（具名同型替换及非泛型、非 Resource 的 `x = null` / 同型空主构造）已局部迁至 Refine，先读取旧 payload 的清空变体仍走 Compatibility；带显式 deinit 的同形变体前端仍 deferred。普通非 Resource class 固定的构造器实参混合 return/break 也已本地迁入 Refine；两臂都继续的近邻仍走 Compatibility。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
-helper 调用旧 `checked()` 的命名测试清点为 **53 项 / 14 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，该集成目标剩余 124 项测试全过。D10-01、D10-02 的
+helper 调用旧 `checked()` 的命名测试清点为 **51 项 / 14 个模块**。一个测试可包含多个原源码变体；
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，该集成目标剩余 122 项测试全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。
 
-D10-01 另核 `sibling_source_loans` 的两个原顺序：严格 MemoryDocument 与 Rooted 都在两处
-捕获 `xs` 上报 L0135，并共同标注循环体内原声明。旧合同要求两个动态环境各有借用槽，
-但根是同一轮次的 `xs`，须等最后调用才唯一释放。循环外先形成的单闭包对照不提供这些
-证明；不能把词法作用域拒绝当成旧正例已迁，也不在本批默认引入跨作用域延长。
+D10-01 的 `sibling_source_loans` 两个非法跨出用例已退役（`3d6aad67` / `3f520e57`）。严格 MemoryDocument 与 Rooted 都在两处
+捕获 `xs` 上报 L0135，并共同标注循环体内原声明。合法同轮闭包验证两个实际环境各自结束借用，
+两个调用顺序均只有第二次调用完成后唯一释放共同来源。
+同模块第三个用例仍保留；不延长局部借用的词法作用域。
 
 D10-03 更正：`118f74ba` 已把 `error_nodes_do_not_create_ownership_cascades` 迁到
 `analyze_unit_recovery`，MemoryDocument 与 Rooted 都复验通过。普通严格入口仍拒绝 malformed
