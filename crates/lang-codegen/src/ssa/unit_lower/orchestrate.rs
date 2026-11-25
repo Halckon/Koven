@@ -126,6 +126,7 @@ fn lower_unit_roots_impl(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -152,6 +153,7 @@ fn lower_unit_roots_impl(
     let known_functions = callable_abi.known_functions(&function_ids, &source_plan);
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed_by_source)?;
 
+    let guarded_captures = closure::guarded_layout::refine_captures(&guarded_plans)?;
     let body_context = super::planned_body::PlannedBodyContext {
         sources,
         parsed_by_source: &parsed_by_source,
@@ -171,12 +173,16 @@ fn lower_unit_roots_impl(
         source_plan: &source_plan,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
+        guarded_captures: &guarded_captures,
     };
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
     }
-
-    for plan in callable_plans.values() {
+    for (plan, guarded) in callable_plans
+        .values()
+        .map(|plan| (plan, false))
+        .chain(guarded_plans.values().map(|arm| (&arm.plan, true)))
+    {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
         let refine_callables = closure::refine_callables(&callable_plans, plan.thunk);
@@ -217,6 +223,7 @@ fn lower_unit_roots_impl(
             substitutions: &plan.substitutions,
             static_self: plan.static_self,
             callables: &refine_callables,
+            guarded_captures: None,
             views: callable_abi.views(),
             borrow_return: None,
             carrier_return: None,
@@ -241,7 +248,15 @@ fn lower_unit_roots_impl(
             nullable_maps: &module.nullable_maps,
             ssa_types: &module.types,
         };
-        crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types)?;
+        let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
+        if guarded && result.is_err() {
+            return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
+        }
+        result?;
+    }
+
+    for arm in guarded_plans.values() {
+        arm.verify_body(module)?;
     }
 
     #[cfg(test)]

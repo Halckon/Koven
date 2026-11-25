@@ -119,6 +119,7 @@ pub(in crate::ssa) fn publish<'a>(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -137,6 +138,9 @@ pub(in crate::ssa) fn publish<'a>(
         return None;
     }
     let known_functions = callable_abi.known_functions(&function_ids, &source_plan);
+    if !guarded_plans.is_empty() {
+        return None;
+    }
     let scopes: Vec<crate::ssa::refine::WhileScopes> =
         (0..parsed.len()).map(|_| Default::default()).collect();
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed).ok()?;
@@ -159,6 +163,7 @@ pub(in crate::ssa) fn publish<'a>(
         source_plan: &source_plan,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
+        guarded_captures: &Default::default(),
     };
     let mut functions = Vec::new();
     for body in plans {

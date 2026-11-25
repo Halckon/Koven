@@ -55,6 +55,7 @@ pub use cleanup_condition::{
     CleanupOwnerValue, CleanupOwnerValueId, CleanupSelection, CleanupSelector, CleanupSelectorCopy,
     CleanupSelectorId, CleanupSelectorSource,
 };
+pub use compilation_unit::UnitGuardedCaptureLayout;
 pub use compilation_unit::loop_no_carry::{
     UnitLoopBreakBranchNoCarryFact, UnitLoopBreakPrefixFact, UnitLoopCounterBranchNoCarryFact,
     UnitLoopCounterBreakBranchNoCarryFact, UnitLoopNoCarryExitKind, UnitLoopPrefixCounterBreakFact,

@@ -504,7 +504,16 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
-        let reached = self.statement(loop_body)? != Lowered::Diverged;
+        let guarded = self
+            .inputs
+            .guarded_captures
+            .and_then(|plans| plans.get(&statement_id))
+            .cloned();
+        let reached = if let Some(guarded) = guarded {
+            self.guarded_capture_loop_body(&guarded, loop_body)? != Lowered::Diverged
+        } else {
+            self.statement(loop_body)? != Lowered::Diverged
+        };
         self.leave(mark, span)?;
         if reached {
             let next = self.value(
@@ -782,6 +791,11 @@ impl Builder<'_, '_> {
                         .ok_or_else(|| {
                             error(LoweringErrorKind::MissingFact, fact.value_origin())
                         })?;
+                    if self.guarded_flat_drop(point, fact.target())
+                        && self.consumed_drops.contains(&index)
+                    {
+                        continue;
+                    }
                     let item = [(index, fact.target(), fact.value_origin())];
                     self.emit_drops(&item)?;
                     if is_control_transfer {

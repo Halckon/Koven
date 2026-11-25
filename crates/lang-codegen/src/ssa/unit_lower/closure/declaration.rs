@@ -1,0 +1,81 @@
+//! Shared concrete callable and thunk declaration, without body or routing authority.
+use super::*;
+use crate::ssa::model::CallableSignature;
+
+pub(super) fn environment(
+    module: &mut Module,
+    identity: &str,
+    signature: CallableSignature,
+    mut parameters: Vec<EntityType>,
+    fields: Vec<SsaTypeId>,
+    captures: Vec<ClosureCaptureType>,
+    span: Span,
+) -> Result<(SsaTypeId, SsaTypeId, Vec<EntityType>), LoweringError> {
+    let environment = module
+        .add_aggregate_type(format!("{identity}.environment"), fields)
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+    let callable = module
+        .add_concrete_closure_signature(
+            format!("{identity}.closure"),
+            signature,
+            environment,
+            captures,
+        )
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+    parameters.insert(
+        0,
+        EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: environment,
+        },
+    );
+    Ok((callable, environment, parameters))
+}
+
+pub(super) fn thunk(
+    module: &mut Module,
+    identity: &str,
+    callable: SsaTypeId,
+    returns: Vec<SsaTypeId>,
+    parameters: Vec<EntityType>,
+    span: Span,
+) -> Result<FunctionId, LoweringError> {
+    let signature = module
+        .callable_signature(callable)
+        .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+    let never_returns = signature.never_returns;
+    let thunk = module
+        .add_function(format!("{identity}.thunk"), returns, Origin::Source(span))
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+    let function = module
+        .function_mut(thunk)
+        .ok_or_else(|| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+    function.never_returns = never_returns;
+    function
+        .add_block(parameters, Origin::Source(span))
+        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+    Ok(thunk)
+}
+
+/// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
+pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
+    crate::ssa::refine::RefineThunk {
+        expression: plan.expression,
+        enclosing: plan.enclosing,
+        body: plan.body,
+        result: plan.result_expression,
+        environment: plan.environment,
+        captures: plan
+            .captures
+            .iter()
+            .map(|capture| crate::ssa::refine::RefineThunkCapture {
+                symbol: capture.symbol,
+                ty: capture.unit_ty,
+                storage: capture.storage,
+                callable_view: capture.callable_view,
+                mode: capture.mode,
+                span: capture.span,
+            })
+            .collect(),
+    }
+}

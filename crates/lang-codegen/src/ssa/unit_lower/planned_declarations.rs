@@ -9,6 +9,7 @@ pub(super) struct DeclaredUnit {
     pub(super) plans: Vec<FunctionPlan>,
     pub(super) source_plan: crate::ssa::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: callable_abi::CallableAbi,
+    pub(super) guarded_plans: closure::guarded_layout::GuardedPlans,
     pub(super) callable_plans: BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 // A module ABI prepared by the declaration/type phase, not body authority.
@@ -66,6 +67,7 @@ pub(super) fn declare(
     let mut callable_returns = BTreeMap::new();
     let mut plans = Vec::new();
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
+    let mut guarded_plans = closure::guarded_layout::GuardedPlans::new();
     let callable_layouts = closure::layout::declare(
         module,
         parsed_by_source,
@@ -74,6 +76,7 @@ pub(super) fn declare(
         typed,
         owned,
         &mut types,
+        &mut guarded_plans,
     )?;
     let mut callable_abi = callable_abi::CallableAbi::declare(
         module,
@@ -390,6 +393,17 @@ pub(super) fn declare(
             &mut types,
         )?;
     }
+    if !guarded_plans.is_empty() {
+        let callers = plans
+            .iter()
+            .map(|plan| (plan.instance.source_token(), plan.id))
+            .collect::<BTreeMap<_, _>>();
+        for arm in guarded_plans.values_mut() {
+            arm.plan.scope = *callers
+                .get(&arm.plan.source_token)
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
+        }
+    }
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
     for plan in callable_plans.values() {
         type_plan::intern_lambda_formed_nullable_map_types(
@@ -429,6 +443,7 @@ pub(super) fn declare(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
         callable_plans,
     })
 }

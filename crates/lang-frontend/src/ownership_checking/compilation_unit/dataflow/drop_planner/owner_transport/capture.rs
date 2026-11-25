@@ -62,6 +62,7 @@ impl DropPlanner<'_, '_> {
                         self.checker.captures_of(child.lambda),
                     );
                 }
+                self.guard_capture_move(expression, symbol, value.as_ref());
                 if self.owner_observation_active() {
                     if let Some(owner) = value.and_then(|value| value.owner) {
                         inputs.push((symbol, owner));

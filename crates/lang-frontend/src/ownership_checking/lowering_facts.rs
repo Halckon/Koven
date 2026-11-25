@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Inputs to layout preflight from a complete guarded teardown; not routing authority.
+    fn guarded_capture_layout(
+        &self,
+        _wrapper: UnitExpressionId,
+    ) -> Option<&UnitGuardedCaptureLayout> {
+        None
+    }
+
     /// Read-only bounded original-run linkage, not ownership or admission authority.
     /// Experimental/other providers remain unsupported unless explicitly implemented.
     #[cfg(feature = "d10-catalog-experiment")]
@@ -301,6 +309,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn guarded_capture_layout(
+        &self,
+        wrapper: UnitExpressionId,
+    ) -> Option<&UnitGuardedCaptureLayout> {
+        self.guarded_capture_layouts.get(&wrapper)
+    }
+
     #[cfg(feature = "d10-catalog-experiment")]
     fn d10_arm_loop_prefix_link(
         &self,

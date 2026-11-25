@@ -106,7 +106,27 @@ pub(super) fn plan_with_observations(
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
+    let guarded_capture_inputs = planner
+        .guarded_teardown
+        .complete
+        .into_iter()
+        .filter_map(|(control, plan)| {
+            let plan = plan?;
+            let pair = checker.guarded_capture_inputs.get(&control)?.as_ref()?;
+            (plan.control == pair.site.control
+                && plan.arms[0].formation != plan.arms[1].formation
+                && plan.arms[0].drops == plan.arms[1].drops
+                && plan.arms[0].retirement.as_ref() == pair.retirement.as_ref()
+                && plan.arms[0].retirement.is_some()
+                && plan.arms[1].retirement.is_none())
+            .then(|| guarded_teardown::Receipt {
+                pair: pair.clone(),
+                plan,
+            })
+        })
+        .collect();
     Ok(Analysis {
+        guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
         drop_traversals: planner.drop_traversals,
         #[cfg(feature = "d10-catalog-experiment")]

@@ -18,6 +18,7 @@ mod element_swap;
 mod entry_lifecycle;
 mod expression;
 mod field_assignment;
+mod guarded_capture;
 mod receiver_field_replace;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded

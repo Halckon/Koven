@@ -684,6 +684,7 @@ mod result_tests {
                 typed,
                 owned,
                 &mut abi_types,
+                &mut Default::default(),
             )
             .unwrap();
             let callable_abi = callable_abi::CallableAbi::declare(

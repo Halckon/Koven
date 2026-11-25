@@ -491,14 +491,20 @@ impl Checker<'_> {
         };
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let checkpoint = (self.borrow_results.ends.len(), self.diagnostics.len());
-        #[cfg(not(any(test, feature = "loan-observation-test-support")))]
-        let _ = scope;
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let body_ticket = self.research_zero_body_enter(scope, &state);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let consumer_body = self.research_body_enter(scope, &state);
         let no_carry_scope = self.no_carry_claim(scope, &state);
-        let mut flows = self.check_elements(elements, state)?;
+        let site = self.guarded_capture_site(scope, elements, &state);
+        let previous = self.guarded_capture_site;
+        if site.is_some() {
+            self.guarded_capture_site = site;
+        }
+        let checked = self.check_elements(elements, state);
+        self.guarded_capture_site = previous;
+        self.finish_guarded_capture_scope(site, &checked);
+        let mut flows = checked?;
         self.no_carry_close(scope, no_carry_scope, &flows)?;
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         self.research_zero_body_close(body_ticket, &flows);

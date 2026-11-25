@@ -310,6 +310,7 @@ impl DropPlanner<'_, '_> {
             &branch_states,
             state,
         );
+        self.begin_guarded_teardown(id, &branch_states);
         #[cfg(test)]
         super::super::selected_capture_replay::select(id, &mut branch_states);
         *state = self.merge_resource_states(id, branch_states);

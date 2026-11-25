@@ -398,6 +398,14 @@ impl Checker<'_, '_> {
                 // Released by the drop glue of a closure formed in this function.
                 UnitDropTarget::Captured { closure, .. } => {
                     self.inputs.callables.contains_key(&closure)
+                        || self.inputs.guarded_captures.is_some_and(|plans| plans.values().any(|guarded| {
+                            closure == guarded.evidence.wrapper()
+                                && fact.point() == UnitDropPoint::ControlTransfer(guarded.evidence.points()[2])
+                                && fact.target() == UnitDropTarget::Captured {
+                                    closure,
+                                    source: lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(guarded.evidence.selected()),
+                                }
+                        }))
                         || matches!(
                             &self.inputs.body,
                             RefineBody::Lambda(thunk) if thunk.expression == closure

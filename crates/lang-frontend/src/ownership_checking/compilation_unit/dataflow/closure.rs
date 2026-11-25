@@ -574,6 +574,16 @@ impl Checker<'_> {
         retained: &BTreeSet<UnitExpressionId>,
         state: &mut State,
     ) {
+        self.release_unheld_closure_with(closure, retained, state, |_| {});
+    }
+
+    fn release_unheld_closure_with(
+        &self,
+        closure: UnitExpressionId,
+        retained: &BTreeSet<UnitExpressionId>,
+        state: &mut State,
+        mut removed: impl FnMut(&ActiveLoan),
+    ) {
         let mut pending = vec![closure];
         let mut seen = std::collections::BTreeSet::new();
         while let Some(current) = pending.pop() {
@@ -594,8 +604,9 @@ impl Checker<'_> {
             }
             state.loans.retain(|loan| {
                 let keep = loan.owner != ActiveLoanOwner::Closure(current);
-                #[cfg(test)]
                 if !keep {
+                    removed(loan);
+                    #[cfg(test)]
                     super::tests::selected_capture_probe::removed(loan);
                 }
                 keep
@@ -685,16 +696,37 @@ impl Checker<'_> {
         Ok(())
     }
 
-    pub(super) fn finish_call_closures(&self, call: UnitExpressionId, flows: &mut Flows) {
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-            .into_iter()
-            .flatten()
-        {
+    pub(super) fn finish_call_closures(&mut self, call: UnitExpressionId, flows: &mut Flows) {
+        let control = self
+            .guarded_capture_site
+            .filter(|site| site.call == call)
+            .map(|site| site.control);
+        let mut watch = control.and_then(|control| {
+            self.guarded_capture_inputs
+                .get(&control)?
+                .as_ref()?
+                .watch(flow_normal(flows)?, call)
+        });
+        for (state, normal) in [
+            (&mut flows.next, true),
+            (&mut flows.breaks, false),
+            (&mut flows.continues, false),
+        ] {
+            let Some(state) = state else { continue };
             if let Some(origins) = state.pending_closure_calls.remove(&call) {
                 for origin in origins {
-                    self.release_unheld_closure(origin, &BTreeSet::new(), state);
+                    self.release_unheld_closure_with(origin, &BTreeSet::new(), state, |loan| {
+                        if normal && let Some(watch) = &mut watch {
+                            watch.removed(loan);
+                        }
+                    });
                 }
             }
+        }
+        if let Some(control) = control
+            && let Some(Some(pair)) = self.guarded_capture_inputs.get_mut(&control)
+        {
+            pair.retirement = watch.and_then(|watch| pair.finish(watch, flow_normal(flows)?));
         }
     }
 
@@ -1004,4 +1036,11 @@ impl Checker<'_> {
             .for_lambda(self.unit_expression(lambda))
             .map(|(_, capture)| *capture)
     }
+}
+
+fn flow_normal(flows: &Flows) -> Option<&State> {
+    if flows.breaks.is_some() || flows.continues.is_some() {
+        return None;
+    }
+    flows.next.as_ref()
 }

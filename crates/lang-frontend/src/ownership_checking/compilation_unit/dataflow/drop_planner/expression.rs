@@ -605,6 +605,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 let mut copied_drop = None;
                 for root in borrowed_roots {
                     if !self.liveness.expression_after[id.index()].contains(&root) {
+                        self.guard_capture_call_return(id, root, state);
                         if let Some(copy) = copied_source.filter(|(source, _)| *source == root) {
                             copied_drop = Some(copy);
                         } else {
