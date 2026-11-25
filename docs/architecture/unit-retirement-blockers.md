@@ -179,7 +179,7 @@ E2-01 的具名分支切片已进入本地候选 `1d71f538`。普通 Unit 只接
 原列表。实际 SSA 顺序为 `observe → EndRange → Move`；标准库和应用交换输入顺序的两次
 macOS 原生执行各只释放一次原列表。提前移动、错根、分支内改写或提前退出不获准入；直接
 Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/16 个真实函数的用例验证
-各表访问量最多翻倍，无候选时不读事实表。
+各表访问量最多翻倍，无候选时不读事实表。一个分支裸 `return`、另一个继续到最后一次 `observe` 再移动原列表的切片已在本地隔离试验验证（`d113bb6a` 的前端原型和已撤回的临时后端桥）；提前路径不调用 consumer 并唯一释放列表，正常路径交给 consumer 唯一释放；SSA/LLVM 与 macOS native 通过，同根提前移动仍报 L0135。普通准入未变。
 
 直接 Range 循环的独立边界是 `for (item in take(id(xs), n)) { ...; if (stop) { continue } }`。
 它不能由具名 Range 已支持的 `continue` 推导：需在
