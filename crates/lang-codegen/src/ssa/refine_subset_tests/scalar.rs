@@ -881,3 +881,42 @@ mod owned_string_return;
 mod string_concat_return;
 
 mod string_borrow_binary;
+
+#[test]
+fn ordinary_borrowed_class_scalar_field_uses_the_entry_loan_without_an_anchor() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for body in ["{ val anchor: Int? = null; return tag.n }", "= tag.n"] {
+        let source = format!("class Tag(val n: Int)\nfun f(tag: Tag): Int {body}");
+        let (result, routed) = super::route(&source);
+        let program = result.expect("ordinary Unit field read lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(routed, "borrowed scalar field should refine: {source}");
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let [EntityId::Loan(input)] = function
+            .block(function.entry_block().unwrap())
+            .unwrap()
+            .parameters
+            .as_slice()
+        else {
+            panic!("original borrowed parameter")
+        };
+        let operations: Vec<_> = function
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction.operation {
+                Operation::HeapFieldRead { receiver, field } => Some((receiver, field)),
+                Operation::BorrowBegin { .. }
+                | Operation::BorrowEnd { .. }
+                | Operation::Drop { .. } => panic!("local lifetime action on borrowed parameter"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(operations, [(*input, 0)]);
+    }
+}

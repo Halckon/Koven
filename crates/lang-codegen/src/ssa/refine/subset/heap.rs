@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::{ConstructionRootKind, NonNullAssertionTransferKind},
+    ownership_checking::{
+        ConstructionRootKind, NonNullAssertionTransferKind, OwnershipBindingKind,
+    },
     parser::Expression,
     type_checking::{
         Copyability, IntrinsicTypeConstructor, NullableWhenSubjectCategory, ParameterMode,
@@ -453,6 +455,12 @@ impl Checker<'_, '_> {
             .is_some_and(|(_, arguments)| !arguments.is_empty())
             || self.class_has_non_scalar_field(owner)
             || !self.scalar(self.c(projection.ty()))
+            || self.direct_borrowed_scalar_field(
+                expression,
+                projection.receiver(),
+                owner,
+                self.c(projection.ty()),
+            )
         {
             self.migrated = true;
         }
@@ -460,6 +468,43 @@ impl Checker<'_, '_> {
     }
 
     /// `field` is a field of the plain class `owner`.
+    /// An ordinary scalar getter can read directly through its sole imported loan.
+    /// The usual projection check still validates the field and receiver layout.
+    fn direct_borrowed_scalar_field(
+        &self,
+        expression: ExpressionId,
+        receiver: UnitAggregateProjectionReceiver,
+        owner: UnitTypeId,
+        field: UnitTypeId,
+    ) -> bool {
+        let inputs = self.inputs;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
+            return false;
+        };
+        let [parameter] = inputs.parameters.as_slice() else {
+            return false;
+        };
+        inputs.function_item.is_some()
+            && inputs.receiver.is_none()
+            && inputs.static_self.is_none()
+            && inputs.borrow_return.is_none()
+            && inputs.carrier_return.is_none()
+            && inputs.substitutions.is_empty()
+            && matches!(inputs.body, super::RefineBody::Expression(body) if body == expression)
+            && inputs.modes.as_slice() == [ParameterMode::Borrow]
+            && inputs.owned.binding_kind(*parameter) == Some(OwnershipBindingKind::Shared)
+            && receiver.source_unit() == inputs.source_unit
+            && self.reference(self.ungrouped(receiver.expression())) == Some(*parameter)
+            && self.symbol_type(*parameter) == Some(owner)
+            && inputs.typed.is_resource_type(owner) == Some(false)
+            && matches!(
+                self.kind(owner),
+                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+            )
+            && self.scalar(field)
+            && inputs.return_type == field
+    }
+
     pub(super) fn class_field(
         &self,
         owner: lang_frontend::type_checking::UnitTypeId,
