@@ -875,3 +875,5 @@ mod owned_generic;
 mod bare_loop;
 
 mod local_compound;
+
+mod owned_string_return;

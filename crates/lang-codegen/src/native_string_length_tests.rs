@@ -401,9 +401,14 @@ fun entry(): Unit {
         )
         .expect("original source must pass strict Unit admission");
         analysis.assert_frontend_clean();
-        let (program, entry) = analysis
-            .lower_entry(analysis.declaration("entry", SymbolKind::Function))
-            .expect("constant owner source must verify");
+        let (result, routes) = crate::ssa::observe_routing(|| {
+            analysis.lower_entry(analysis.declaration("entry", SymbolKind::Function))
+        });
+        let (program, entry) = result.expect("constant owner source must verify");
+        assert!(
+            routes.iter().any(|name| name.contains(".take.d")),
+            "real dynamic String owner transfer now routes through Refine: {routes:?}"
+        );
         let string = program.modules[0]
             .types
             .iter()

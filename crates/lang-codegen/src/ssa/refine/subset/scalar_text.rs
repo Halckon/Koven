@@ -38,9 +38,9 @@ impl Checker<'_, '_> {
             }
     }
 
-    /// Direct generic owner transfer requires no ambient route trigger. The
+    /// Direct owner transfer requires no ambient route trigger. The
     /// ordinary body/signature and drop checks remain authoritative.
-    pub(super) fn direct_owned_generic_identity(&self) -> bool {
+    pub(super) fn direct_owned_parameter_identity(&self) -> bool {
         use lang_frontend::{
             ownership_checking::OwnershipBindingKind, type_checking::ExpressionCategory,
         };
@@ -58,7 +58,6 @@ impl Checker<'_, '_> {
             || inputs.borrow_return.is_some()
             || inputs.carrier_return.is_some()
             || inputs.modes.as_slice() != [ParameterMode::Value]
-            || inputs.substitutions.len() != 1
             || inputs.owned.binding_kind(*parameter) != Some(OwnershipBindingKind::Owned)
             || self.reference(expression) != Some(*parameter)
             || inputs.typed.expression_category(self.id(expression))
@@ -76,17 +75,24 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let Some(generic) = inputs.typed.symbol_type(*parameter) else {
-            return false;
-        };
-        let Some(UnitTypeKind::TypeParameter(type_parameter)) = inputs.typed.types().get(generic)
-        else {
+        let Some(original) = inputs.typed.symbol_type(*parameter) else {
             return false;
         };
         let concrete = inputs.return_type;
-        inputs.substitutions.get(type_parameter) == Some(&concrete)
-            && inputs.typed.expression_type(self.id(expression)) == Some(generic)
-            && self.symbol_type(*parameter) == Some(concrete)
+        if inputs.typed.expression_type(self.id(expression)) != Some(original)
+            || self.symbol_type(*parameter) != Some(concrete)
+        {
+            return false;
+        }
+        if inputs.substitutions.is_empty() {
+            return original == concrete && self.string(concrete);
+        }
+        let Some(UnitTypeKind::TypeParameter(type_parameter)) = inputs.typed.types().get(original)
+        else {
+            return false;
+        };
+        inputs.substitutions.len() == 1
+            && inputs.substitutions.get(type_parameter) == Some(&concrete)
             && self.class(concrete)
             && inputs.typed.is_resource_type(concrete) == Some(false)
             && matches!(inputs.typed.types().get(concrete),
