@@ -19,6 +19,31 @@ use super::{
 };
 
 impl Checker<'_> {
+    pub(super) fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
+        if !matches!(
+            self.symbol_kind(symbol),
+            Some(
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
+            )
+        ) {
+            return false;
+        }
+        if self
+            .bindings
+            .get(&symbol)
+            .is_some_and(|binding| binding.kind() != OwnershipBindingKind::Owned)
+        {
+            return false;
+        }
+        self.typed
+            .symbol_type(symbol)
+            .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+    }
+
     pub(super) fn symbol_kind(&self, symbol: UnitSymbolId) -> Option<SymbolKind> {
         self.names
             .source_units()

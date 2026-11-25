@@ -93,6 +93,8 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[cfg(test)]
+    alias_view_witnesses: Vec<conditional_alias::Witness>,
     pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
@@ -316,6 +318,8 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    #[cfg(test)]
+    let mut alias_view_witnesses = Vec::new();
     let mut conditional_aliases = Vec::new();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
@@ -451,6 +455,16 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        #[cfg(test)]
+        alias_view_witnesses.extend(
+            checker
+                .conditional_alias
+                .complete
+                .values()
+                .flatten()
+                .filter(|witness| witness.view.is_some())
+                .cloned(),
+        );
         conditional_aliases.extend(drop_analysis.conditional_aliases);
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
@@ -550,6 +564,8 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        #[cfg(test)]
+        alias_view_witnesses.clear();
         conditional_aliases.clear();
         callback_prefixes.clear();
     }
@@ -567,6 +583,8 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        #[cfg(test)]
+        alias_view_witnesses,
         conditional_aliases,
         callback_prefixes,
         named_callable_prefixes,
@@ -937,31 +955,6 @@ impl<'a> Checker<'a> {
             checker_deferred: Vec::new(),
             nullable_whens: Default::default(),
         })
-    }
-
-    fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
-        if !matches!(
-            self.symbol_kind(symbol),
-            Some(
-                SymbolKind::Variable
-                    | SymbolKind::ValueParameter
-                    | SymbolKind::LambdaParameter
-                    | SymbolKind::ForBinding
-                    | SymbolKind::DestructuringBinding
-            )
-        ) {
-            return false;
-        }
-        if self
-            .bindings
-            .get(&symbol)
-            .is_some_and(|binding| binding.kind() != OwnershipBindingKind::Owned)
-        {
-            return false;
-        }
-        self.typed
-            .symbol_type(symbol)
-            .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
     }
 
     const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {

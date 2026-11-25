@@ -828,6 +828,9 @@ impl Checker<'_> {
             (&mut flows.continues, false),
         ] {
             if let Some(state) = flow {
+                let alias_view = completes
+                    .then(|| self.alias_view_at_dispatch(call, state))
+                    .flatten();
                 #[cfg(test)]
                 let before = super::tests::borrow_binding_origin_probe::before(
                     &state.loans,
@@ -839,6 +842,9 @@ impl Checker<'_> {
                             && (source_origin == Some(loan.origin)
                                 || inline_upstream == Some(loan.origin))
                 });
+                if completes {
+                    self.close_alias_view(call, alias_view, state);
+                }
                 #[cfg(test)]
                 if completes {
                     super::tests::borrow_binding_origin_probe::after_call(before, &state.loans);

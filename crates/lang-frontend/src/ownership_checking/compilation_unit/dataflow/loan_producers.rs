@@ -5,6 +5,7 @@ impl Checker<'_> {
         #[cfg(feature = "d10-catalog-experiment")]
         self.loan_producers.append();
         self.observe_callback_operand_loan(&loan);
+        self.observe_alias_view_fact(&loan);
         self.loans.push(loan);
     }
 }

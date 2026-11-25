@@ -3,10 +3,10 @@ use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State
 use crate::{
     ast::StatementId,
     name_resolution::{SymbolKind, UnitSymbolId},
-    ownership_checking::{LoanKind, UnitClosureCaptureSource},
+    ownership_checking::{LoanKind, UnitClosureCaptureSource, UnitLoanFact, UnitLoanTarget},
     parser::{Expression, Item, Statement, VariableKind},
     source::Span,
-    type_checking::{BuiltinType, UnitCallTarget, UnitExpressionId, UnitTypeKind},
+    type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeKind},
 };
 use std::collections::BTreeMap;
 
@@ -23,6 +23,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
     pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(super) view_operand: Option<UnitExpressionId>,
     pub(in crate::ownership_checking::compilation_unit) alias_use: Span,
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) chosen: UnitSymbolId,
@@ -33,6 +34,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
 pub(in crate::ownership_checking::compilation_unit) struct Witness {
     pub(in crate::ownership_checking::compilation_unit) site: Site,
     pub(super) loans: [ActiveLoan; 2],
+    pub(super) view: Option<UnitLoanFact>,
 }
 
 pub(super) struct Scope {
@@ -42,6 +44,8 @@ pub(super) struct Scope {
     retired: bool,
     invalid: bool,
     diagnostics: usize,
+    view: Option<UnitLoanFact>,
+    view_ended: bool,
 }
 
 #[derive(Default)]
@@ -106,6 +110,8 @@ impl Checker<'_> {
             retired: false,
             invalid: false,
             diagnostics: self.diagnostics.len(),
+            view: None,
+            view_ended: false,
         }));
         true
     }
@@ -128,6 +134,8 @@ impl Checker<'_> {
             retired,
             invalid,
             diagnostics,
+            view,
+            view_ended,
         } = *scope;
         let witness = (|| {
             let flows = checked.as_ref().ok()?;
@@ -136,6 +144,7 @@ impl Checker<'_> {
             };
             (!invalid
                 && retired
+                && site.view_operand.is_some() == view_ended
                 && diagnostics == self.diagnostics.len()
                 && observed_statements == 3
                 && flows.next.is_some()
@@ -144,6 +153,7 @@ impl Checker<'_> {
             .then(|| Witness {
                 site: site.clone(),
                 loans: [left, right],
+                view,
             })
         })();
         self.conditional_alias
@@ -232,6 +242,62 @@ impl Checker<'_> {
         };
         scope.invalid |= !accepted || flows.breaks.is_some() || flows.continues.is_some();
         scope.observed_statements += 1;
+    }
+
+    pub(super) fn observe_alias_view_fact(&mut self, loan: &UnitLoanFact) {
+        let Some(scope) = self.conditional_alias.current.as_mut() else {
+            return;
+        };
+        if scope.site.call == loan.call() && scope.site.view_operand == Some(loan.argument()) {
+            if loan.kind() != LoanKind::Shared
+                || !matches!(loan.target(), UnitLoanTarget::Place(place)
+                    if place.is_root() && place.root() == scope.site.chosen)
+            {
+                scope.invalid = true;
+            } else {
+                scope.invalid |= scope.view.replace(loan.clone()).is_some();
+            }
+        }
+    }
+
+    pub(super) fn alias_view_at_dispatch(
+        &self,
+        call: UnitExpressionId,
+        state: &State,
+    ) -> Option<ActiveLoan> {
+        let scope = self.conditional_alias.current.as_ref()?;
+        let fact = scope.view.as_ref()?;
+        if scope.site.call != call
+            || scope.invalid
+            || scope.observed_statements != 2
+            || !scope.binding_is_pair(state, scope.site.chosen)
+            || scope.live_pair(state).is_none()
+        {
+            return None;
+        }
+        let mut exact = state.loans.iter().filter(|loan| loan.owner == ActiveLoanOwner::Call(call)
+            && !loan.reserved && loan.kind == LoanKind::Shared && loan.origin == fact.begin_span()
+            && matches!((&loan.target, fact.target()), (ActiveLoanTarget::Place(place), UnitLoanTarget::Place(actual)) if place == actual));
+        let active = exact.next()?;
+        exact.next().is_none().then(|| active.clone())
+    }
+
+    pub(super) fn close_alias_view(
+        &mut self,
+        call: UnitExpressionId,
+        before: Option<ActiveLoan>,
+        state: &State,
+    ) {
+        let Some(scope) = self
+            .conditional_alias
+            .current
+            .as_mut()
+            .filter(|scope| scope.site.call == call && scope.site.view_operand.is_some())
+        else {
+            return;
+        };
+        scope.invalid |= scope.view_ended;
+        scope.view_ended = before.is_some_and(|actual| !state.loans.contains(&actual));
     }
 
     pub(super) fn start_conditional_alias_retirement(
@@ -344,14 +410,11 @@ impl Checker<'_> {
         else {
             return None;
         };
-        if !arguments.is_empty() || reference(ungroup(*callee)?)?.0 != chosen {
-            return None;
-        }
         let call = self.unit_expression(call);
         let typed = self.typed.call(call)?;
-        if typed.target() != UnitCallTarget::FunctionValue
-            || typed.aborts()
+        if typed.aborts()
             || typed.receiver().is_some()
+            || typed.borrow_return().is_some()
             || !matches!(
                 self.typed.types().get(typed.return_type()),
                 Some(UnitTypeKind::Builtin(BuiltinType::Unit))
@@ -359,6 +422,26 @@ impl Checker<'_> {
         {
             return None;
         }
+        let view_operand = match (typed.target(), arguments.as_slice(), typed.arguments()) {
+            (UnitCallTarget::FunctionValue, [], [])
+                if reference(ungroup(*callee)?)?.0 == chosen =>
+            {
+                None
+            }
+            (UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_), [one], [parameter])
+                if parameter.mode() == ParameterMode::Borrow
+                    && parameter.argument_index() == 0
+                    && parameter.parameter_index() == 0
+                    && reference(ungroup(one.value)?)?.0 == chosen
+                    && matches!(self.typed.types().get(parameter.parameter_type()),
+                        Some(UnitTypeKind::Function { parameters, return_type, .. })
+                        if parameters.is_empty() && matches!(self.typed.types().get(*return_type),
+                            Some(UnitTypeKind::Builtin(BuiltinType::Unit)))) =>
+            {
+                Some(self.unit_expression(one.value))
+            }
+            _ => return None,
+        };
         let Expression::If {
             condition,
             then_branch,
@@ -415,6 +498,7 @@ impl Checker<'_> {
             statements: [first, alias, invoke],
             split: self.unit_expression(split),
             call,
+            view_operand,
             alias_use,
             initial,
             chosen,
@@ -546,6 +630,71 @@ mod tests {
                 let shared = fixture.shared();
                 let raw = fixture.dataflow(&fixture.parts(&shared));
                 assert!(raw.conditional_aliases.is_empty(), "{invalid}");
+            }
+        }
+    }
+    #[test]
+    fn original_conditional_alias_borrow_view_retires_before_the_selected_capture() {
+        let text = ORIGINAL.replace("val used = chosen()", "val used = invoke(chosen)");
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("conditional-alias-view.ko", &text, rooted);
+            let shared = fixture.shared();
+            assert!(shared.clone().validate().is_ok());
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            assert!(raw.deferred.is_empty());
+            let [witness] = raw.alias_view_witnesses.as_slice() else {
+                panic!(
+                    "actual chosen view and retirement, rooted={rooted}: {:?}",
+                    raw.drops
+                );
+            };
+            assert!(
+                raw.conditional_aliases.is_empty(),
+                "borrowed witness cannot enter the old direct-invoke route"
+            );
+            let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+            assert_eq!(witness.site.call, id("invoke(chosen)"));
+            assert_eq!(witness.site.view_operand, Some(id("chosen")));
+            let fact = witness.view.as_ref().unwrap();
+            assert_eq!(fact.kind(), LoanKind::Shared);
+            assert_eq!(fact.call(), witness.site.call);
+            assert_eq!(Some(fact.argument()), witness.site.view_operand);
+            assert_eq!(raw.loans.iter().filter(|row| *row == fact).count(), 1);
+            assert!(
+                matches!(fact.target(), UnitLoanTarget::Place(place) if place.root() == witness.site.chosen && place.is_root())
+            );
+            assert_eq!(
+                witness
+                    .loans
+                    .each_ref()
+                    .map(|loan| fixture.sources.slice(loan.origin).unwrap()),
+                ["xs", "ys"]
+            );
+            use crate::ownership_checking::UnitDropTarget;
+            let chosen = raw
+                .drops
+                .iter()
+                .filter(|row| row.target() == UnitDropTarget::Named(witness.site.chosen))
+                .map(|row| row.point())
+                .collect::<Vec<_>>();
+            eprintln!("rooted={rooted} chosen cleanup points={chosen:?}");
+            assert!(!chosen.is_empty());
+            for invalid in [
+                text.replace("read(ys)", "read(xs)"),
+                text.replace(
+                    "val used = invoke(chosen)",
+                    "val used = invoke(chosen)\nval again = invoke(chosen)",
+                ),
+                text.replace("val chosen = f", "var chosen = f"),
+            ] {
+                let fixture = Fixture::standard_source(
+                    "conditional-alias-view-negative.ko",
+                    &invalid,
+                    rooted,
+                );
+                let shared = fixture.shared();
+                let raw = fixture.dataflow(&fixture.parts(&shared));
+                assert!(raw.alias_view_witnesses.is_empty());
             }
         }
     }

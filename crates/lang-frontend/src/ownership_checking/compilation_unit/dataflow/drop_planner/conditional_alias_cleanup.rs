@@ -50,6 +50,7 @@ impl<'a> Plans<'a> {
                 .complete
                 .values()
                 .flatten()
+                .filter(|witness| witness.view.is_none())
                 .map(|witness| (witness.site.statements[0].index(), witness))
                 .collect(),
             current: None,
