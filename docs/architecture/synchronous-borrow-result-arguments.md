@@ -91,7 +91,7 @@ child、结束 source、释放 owner，不调 consumer。正常边仍调用 cons
 ## 保持的边界
 
 outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout来源、间接/内建特殊
-调用、跨线程、上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。后序错误调用/return
+调用、跨线程、上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。非 Range 的同源 `Int?` 分支（非空经 `view((source))` 转发、其余直接返回 `source`）已在两种 Unit 布局通过前端并发布真实转发与同步消费事实；普通入口在 `wrap` 的借用返回声明仍报 UnsupportedNode，未达 SSA/LLVM。改为从另一参数返回的一臂仍报 L0162。后序错误调用/return
 不能发布一个并不存在的outer正常Return终止。owned参数（含Int）、普通val、owned返回
 继续拒绝直接借用结果；显式borrow val的Copyable读取仍按已有独立规则处理。
 引入[内联 Range 合同](#本地候选range-的内联借用来源)前，普通 Unit 的
