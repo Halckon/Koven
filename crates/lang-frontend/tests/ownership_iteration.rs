@@ -80,8 +80,6 @@ mod nested_instance_replay;
 mod phi_edges;
 #[path = "ownership_iteration/phi_layout.rs"]
 mod phi_layout;
-#[path = "ownership_iteration/phi_source_replay.rs"]
-mod phi_source_replay;
 #[path = "ownership_iteration/prior_owned_instances.rs"]
 mod prior_owned_instances;
 #[path = "ownership_iteration/recursive_capture_graph.rs"]
