@@ -549,9 +549,8 @@ fn branch_retirement_authenticates_edge_and_keeps_other_loans_live() {
     }
 }
 
-// Exact source previously classified as unsupported by the Owned-only boundary test.
-pub(in crate::ownership_checking::compilation_unit) const REPLACED_SHARED_SOURCE: &str =
-    "fun run(): Unit { var a = \"old\"; val old = replace(&a, \"new\"); val callback = { a } }";
+// Use a Copyable result so the closure reads, rather than tries to return, the borrowed String.
+pub(in crate::ownership_checking::compilation_unit) const REPLACED_SHARED_SOURCE: &str = r#"fun run(): Unit { var a = "old"; val old = replace(&a, "new"); val callback = { a == "matches" } }"#;
 
 #[test]
 fn shared_replaced_source_keeps_real_owner_and_ordered_retirement() {
@@ -581,7 +580,10 @@ fn shared_replaced_source_keeps_real_owner_and_ordered_retirement() {
     };
     assert_eq!(
         **expression,
-        UnitExpressionId::new(fixture.source(0), fixture.expression(0, "{ a }"))
+        UnitExpressionId::new(
+            fixture.source(0),
+            fixture.expression(0, r#"{ a == "matches" }"#)
+        )
     );
     assert_eq!(
         observation

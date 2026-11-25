@@ -151,11 +151,30 @@ val callback = move { a + b }
 }
 
 #[test]
+fn shared_capture_cannot_implicitly_return_a_replaced_borrowed_string() {
+    for tail in ["a", "n; a"] {
+        let prefix = if tail == "a" { "" } else { "val n = 1; " };
+        let text = format!(
+            r#"fun run(): Unit {{ var a = "old"; val old = replace(&a, "new"); {prefix}val callback = {{ {tail} }} }}"#
+        );
+        let fixture = Fixture::new(&[("root.ko", &text)]);
+        let owned = fixture.shared();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("one borrowed move for {tail}: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0133");
+        let span = diagnostic.primary_span();
+        assert_eq!(span.start(), text.rfind('a').unwrap());
+        assert_eq!(fixture.sources.slice(span), Ok("a"));
+        assert!(owned.validate().is_err());
+    }
+}
+
+#[test]
 fn capture_boundaries_discard_the_entire_observation_without_language_errors() {
+    const MIXED_SUFFIX: &str = r#"val n = 1; val callback = { n == 1 && a == "new" }"#;
     for suffix in [
-        // Pure Shared String is now admitted; its exact former source is retained
-        // by shared_replaced_source_keeps_real_owner_and_ordered_retirement.
-        "val n = 1; val callback = { n; a }",
+        MIXED_SUFFIX,
         "val n = 1; val callback = move { n; a }",
         "val inner = move { a }; val outer = move { inner }",
         "move { a }",
@@ -167,6 +186,23 @@ fn capture_boundaries_discard_the_entire_observation_without_language_errors() {
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok(), "{suffix}");
+        if suffix == MIXED_SUFFIX {
+            use crate::ownership_checking::UnitClosureCaptureSource;
+            let lambda = UnitExpressionId::new(
+                fixture.source(0),
+                fixture.expression(0, r#"{ n == 1 && a == "new" }"#),
+            );
+            let captured = owned
+                .captures_of(lambda)
+                .map(|fact| fact.source())
+                .collect::<Vec<_>>();
+            assert_eq!(captured.len(), 2);
+            for name in ["n", "a"] {
+                assert!(
+                    captured.contains(&UnitClosureCaptureSource::Symbol(fixture.symbol(0, name)))
+                );
+            }
+        }
         let observation = function(&owned);
         assert!(
             matches!(

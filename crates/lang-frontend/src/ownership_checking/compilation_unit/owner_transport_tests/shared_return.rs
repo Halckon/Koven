@@ -49,6 +49,42 @@ pub(super) fn paths(events: &[UnitOwnerTransportEvent]) -> Vec<Vec<&UnitOwnerTra
     result
 }
 
+// Derive the nearest real if arm containing this return, rather than accepting
+// any branch entry emitted on the flattened event path.
+fn return_arm(fixture: &Fixture, jump: UnitExpressionId) -> UnitDropPoint {
+    use crate::parser::Expression;
+
+    let ast = fixture.parsed[0].ast();
+    let return_span = ast.expressions().get(jump.expression()).unwrap().span();
+    let (control, branch, _) = ast
+        .expressions()
+        .iter()
+        .filter_map(|(id, node)| {
+            let Expression::If {
+                then_branch,
+                else_branch,
+                ..
+            } = node.payload()
+            else {
+                return None;
+            };
+            [Some(*then_branch), *else_branch]
+                .into_iter()
+                .enumerate()
+                .filter_map(|(arm, stmt)| Some((arm, ast.statements().get(stmt?).ok()?.span())))
+                .find(|(_, span)| {
+                    span.start() <= return_span.start() && return_span.end() <= span.end()
+                })
+                .map(|(arm, span)| (id, arm, span.end() - span.start()))
+        })
+        .min_by_key(|(_, _, width)| *width)
+        .expect("return has a real nearest if arm");
+    UnitDropPoint::BranchEntry {
+        control: UnitExpressionId::new(jump.source_unit(), control),
+        branch,
+    }
+}
+
 #[test]
 fn shared_capture_unit_return_edge_does_not_retire_the_continuation() {
     for text in SOURCES {
@@ -80,6 +116,10 @@ fn shared_capture_unit_return_edge_does_not_retire_the_continuation() {
             Some(UnitOwnerTransportEvent::UnitReturn { .. })
         )));
         for path in alternatives {
+            let terminal = matches!(
+                path.last(),
+                Some(UnitOwnerTransportEvent::UnitReturn { .. })
+            );
             for event in &path {
                 let UnitOwnerTransportEvent::SharedCapture {
                     environment,
@@ -108,6 +148,15 @@ fn shared_capture_unit_return_edge_does_not_retire_the_continuation() {
                 }
                 assert!(ends.windows(2).all(|pair| pair[0].0 + 1 == pair[1].0));
                 let end = ends.last().unwrap();
+                if !terminal {
+                    let moved = path.iter().position(|event| matches!(
+                        event, UnitOwnerTransportEvent::Move { owner, .. } if owner == environment
+                    )).expect("continuation must forward this very environment");
+                    assert!(
+                        moved < ends[0].0,
+                        "capture must remain live until forwarded"
+                    );
+                }
                 assert!(
                     matches!(path[end.0 + 1], UnitOwnerTransportEvent::Drop { owner, point, .. } if owner == environment && point == end.3)
                 );
@@ -120,11 +169,16 @@ fn shared_capture_unit_return_edge_does_not_retire_the_continuation() {
                 let expected =
                     UnitExpressionId::new(fixture.source(0), fixture.expression(0, "return"));
                 assert_eq!(*expression, expected);
+                let terminal_arm = return_arm(&fixture, expected);
                 for event in &path {
                     match event {
                         UnitOwnerTransportEvent::SharedCaptureEnd { point, .. }
                         | UnitOwnerTransportEvent::Drop { point, .. } => {
-                            assert_eq!(*point, UnitDropPoint::ControlTransfer(expected))
+                            assert!(
+                                *point == UnitDropPoint::ControlTransfer(expected)
+                                    || *point == terminal_arm,
+                                "cleanup must be on the actual terminal arm: {point:?}"
+                            );
                         }
                         _ => {}
                     }
