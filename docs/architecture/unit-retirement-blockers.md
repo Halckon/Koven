@@ -17,8 +17,8 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 的同方法无实参双调用在本地已迁至 Refine；同一借用根的三次、异方法双调用与带标量实参双调用仍走 Compatibility。可空主值分支内先替换的固定普通 class + Map/Rc 混合源（具名同型替换及非泛型、非 Resource 的 `x = null` / 同型空主构造）已局部迁至 Refine，先读取旧 payload 的清空变体仍走 Compatibility；带显式 deinit 的同形变体前端仍 deferred。普通非 Resource class 固定的构造器实参混合 return/break 也已本地迁入 Refine；两臂都继续的近邻仍走 Compatibility。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
-helper 调用旧 `checked()` 的命名测试清点为 **61 项 / 15 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、下述同轮条件及立即调用原例后，该集成目标剩余 132 项测试全过。D10-01、D10-02 的
+helper 调用旧 `checked()` 的命名测试清点为 **60 项 / 15 个模块**。一个测试可包含多个原源码变体；
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用和下述闭包实参前缀原例后，该集成目标剩余 131 项测试全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。
 
@@ -63,16 +63,18 @@ D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_enviro
 凭据。这不是同轮迭代闭包的合同，也不改变 closure ABI。只删除对应一个 Single 测试，同文件
 其余 pending-callee 见证照常保留。
 
-旧测试仍保留：
-[`pending_conditional_closure_keeps_sources_until_call_or_argument_transfer`](../../crates/lang-frontend/tests/ownership_iteration/call_entry_and_pending.rs)。
+已迁移旧 `pending_conditional_closure_keeps_sources_until_call_or_argument_transfer`；
+对应 Single 测试仅移除此一项，见 `e15446e4`。
 第一种原样源码先建立 `first` 与 `second`，再调用
 `(if (flag) first else second)(if (early) return else 0)`。实现 `136cc791` 已进入本地整合，
 修复选中来源过早清理。严格前端在两种 Unit 布局下验证选中环境留到正常 CallReturn 或提前
 ControlTransfer；每条边先结束捕获、清理环境，再释放来源，未选环境仍保留原入臂清理。
 双布局原样源码通过普通 Refine、SSA 验证和 LLVM，正常仅调用选中环境，提前边不调用。
 附加观测的衍生 native 源覆盖选择条件与提前返回的四种组合，核对八次独立分配均唯一释放。
-这不是临时 callee 或 E2 已交付借用实参的合同，不改变闭包 ABI。同一旧测试的第二种实参
-传递形式现也已验证；第一种不提前返回的标量变体仍保留旧见证，不能按已迁三个变体销账。
+这不是临时 callee 或 E2 已交付借用实参的合同，不改变闭包 ABI。第一种的后续实参
+若两臂均继续，原样源码也在两种布局通过；没有凭空生成提前出口，衍生 native 四组独立验证
+左／右闭包各实际收到 1 或 0，8 次独立分配各释放一次。旧源码的 2×2 四组与新 FE/SSA
+测试逐字相同，条件见证由真实互斥路径替代。
 
 第二种原样源码将 `if` 选出的新闭包作为普通声明 `invoke` 的 Borrow 实参。实现 `8e326c2c`
 将前端真实分支上的闭包与实参临时值的 Shared 借用绑定，实例规划保留两种具体调用方环境，
