@@ -2,6 +2,9 @@
 mod entry_string;
 mod named_range_tail;
 mod nullable_presence;
+#[cfg(test)]
+mod prefix_scan_work;
+mod range_prefix;
 
 pub(in crate::ssa) use entry_string::forwards_string_entry;
 use entry_string::string_entry_block_return;
@@ -388,14 +391,15 @@ fn scope_has_binding(
     })
 }
 
-fn validate_binding(
+fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
+    owned: &'facts dyn UnitPreflightFacts,
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
     mut allowed_controls: Option<std::collections::BTreeSet<usize>>,
     observer_whiles: &std::collections::BTreeSet<usize>,
+    prefix_index: Option<&std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>>,
 ) -> Result<(), LoweringError> {
     if file.source_id() != fact.marker_span().source_id() {
         return Err(lowering_error(
@@ -403,25 +407,26 @@ fn validate_binding(
             fact.marker_span(),
         ));
     }
-    let prefixes = owned
-        .borrow_results()
-        .range_uses()
+    #[cfg(test)]
+    prefix_scan_work::visit(0);
+    let rows = owned.borrow_results().range_uses();
+    let standalone;
+    let calls = if let Some(index) = prefix_index {
+        index
+            .get_or_init(|| range_prefix::CallPrefixes::build(rows))
+            .matching(fact.binding().source_unit(), fact.origin())
+    } else {
+        standalone = range_prefix::walk_matching(rows, fact.binding().source_unit(), fact.origin());
+        &standalone
+    };
+    let prefixes = calls
         .iter()
-        .filter_map(|use_fact| {
-            let lang_frontend::ownership_checking::RangeUseSite::Call(call) = use_fact.site()
-            else {
-                return None;
-            };
-            (use_fact.origin() == fact.origin()
-                && call.source_unit() == fact.binding().source_unit())
-            .then(|| {
-                file.ast()
-                    .expressions()
-                    .get(call.expression())
-                    .ok()
-                    .map(|node| node.span())
-            })
-            .flatten()
+        .filter_map(|call| {
+            file.ast()
+                .expressions()
+                .get(call.expression())
+                .ok()
+                .map(|node| node.span())
         })
         .collect::<Vec<_>>();
     let bindings = owned.borrow_results().bindings();
@@ -765,6 +770,7 @@ impl UnitExpressionLowerer<'_> {
                     fact,
                     None,
                     &Default::default(),
+                    None,
                 )?;
                 return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
             }
@@ -875,6 +881,7 @@ pub(crate) fn validate_bindings(
     let closed_range_joins = owned.closed_range_join_controls();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
+    let prefix_index = std::cell::OnceCell::new();
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
@@ -895,7 +902,16 @@ pub(crate) fn validate_bindings(
                 if let Some(tail) = named_range_tail::admitted(file, names, typed, owned, fact) {
                     allowed.insert(tail.index());
                 }
-                validate_binding(file, names, typed, owned, fact, Some(allowed), &loops)?;
+                validate_binding(
+                    file,
+                    names,
+                    typed,
+                    owned,
+                    fact,
+                    Some(allowed),
+                    &loops,
+                    Some(&prefix_index),
+                )?;
             }
             Some(ordinary_local::Policy::NarrowedWhen) => {
                 ordinary_local::validate_narrowed_when_initializer(file, typed, owned, fact)?;
@@ -939,6 +955,7 @@ pub(crate) fn validate_bindings(
                     fact,
                     allowed,
                     &Default::default(),
+                    Some(&prefix_index),
                 )?;
             }
             _ => {}
