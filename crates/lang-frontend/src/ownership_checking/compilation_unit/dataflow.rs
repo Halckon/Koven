@@ -623,6 +623,8 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    #[cfg(test)]
+    last_use_binding_visits: std::cell::Cell<usize>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
     loop_spans: loop_spans::LoopSpans,
@@ -850,6 +852,8 @@ impl<'a> Checker<'a> {
             no_carry_prefix: Default::default(),
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
+            #[cfg(test)]
+            last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
             direct_return_borrow_callers: std::cell::OnceCell::new(),

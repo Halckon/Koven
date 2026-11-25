@@ -42,6 +42,7 @@ mod origin_probe;
 mod parameter_open_loop;
 mod range_prefix_trace;
 mod return_origin_lookup;
+mod straight_line_binding_work;
 
 use super::super::super::*;
 use super::super::plan_with_owner_observation;

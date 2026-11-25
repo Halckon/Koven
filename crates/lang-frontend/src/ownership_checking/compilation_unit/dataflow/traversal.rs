@@ -394,19 +394,29 @@ impl Checker<'_> {
         prefix_len: usize,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let inherited = state.borrow_bindings.keys().copied().collect();
+        let inherited: std::collections::BTreeSet<_> =
+            state.borrow_bindings.keys().copied().collect();
         let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build(
             self.parsed,
             elements,
             |id| self.place(id).map(|place| place.map(|p| p.root())),
         )?;
+        let mut scoped_rows = (uses.is_some() && inherited.is_empty()).then(|| {
+            super::borrow_binding::LastUseBindingRows::new(self.borrow_results.bindings.len())
+        });
         let mut flows = Flows::next(state);
         for &element in &elements[..prefix_len] {
             let Some(next) = flows.next.take() else {
                 break;
             };
             let mut checked = self.check_statement(element, next)?;
-            self.end_last_borrow_uses(element, uses.as_ref(), &inherited, &mut checked);
+            self.end_last_borrow_uses(
+                element,
+                uses.as_ref(),
+                &inherited,
+                scoped_rows.as_mut(),
+                &mut checked,
+            );
             flows.merge(checked);
         }
         Ok(flows)

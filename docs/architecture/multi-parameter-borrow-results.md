@@ -34,6 +34,10 @@ foreign/temporary 来源拒绝、借用存活期间禁止 source move，以及�
 实际来源数量、未证明路径与错误交付的原子拒绝、精确 primary/来源 label 断言。
 `ownership_borrow_last_use` 全八项原测试覆盖双入口，保留父子逆序/独立结果的精确
 source-qualified endpoint、未来使用/Map失效冲突、call-return 边界与保守 scope endpoint。
+普通 Unit 的直线、无继承借用 scope 只索引本次新发布的 binding 行，并逐一核对当前活跃
+symbol 的实际位置；缺失、缩短或不匹配时仍用原查询。结束顺序仍从原发布次序反向读取，
+不会用 symbol 排序代替 child → parent。8/16 个真实普通函数的该阶段行访问从 536/2096
+降为 80/160；这是 last-use 查询工作量，不是编译耗时。借用期间的失败赋值仍不发布计划。
 `ownership_borrow_continuation` 的 capture/conditional/nested-call/temporary/loop 五项拒绝
 消费者也覆盖双入口，错误时 bindings/ends 不发布；独立 Single loan-end witnesses 保留。
 

@@ -13,6 +13,39 @@ use crate::{
     source::Span,
 };
 
+/// Scope-local positions into the checker's append-only publication. The
+/// movement/borrow state is still authoritative and every active row must match.
+pub(super) struct LastUseBindingRows {
+    cursor: usize,
+    positions: std::collections::BTreeMap<super::UnitSymbolId, usize>,
+}
+
+impl LastUseBindingRows {
+    pub(super) fn new(cursor: usize) -> Self {
+        Self {
+            cursor,
+            positions: Default::default(),
+        }
+    }
+
+    fn refresh(&mut self, checker: &Checker<'_>) -> bool {
+        let facts = &checker.borrow_results.bindings;
+        let Some(added) = facts.get(self.cursor..) else {
+            self.positions.clear();
+            self.cursor = facts.len();
+            return false;
+        };
+        for (offset, fact) in added.iter().enumerate() {
+            checker.observe_last_use_binding_row();
+            self.positions
+                .entry(fact.binding)
+                .or_insert(self.cursor + offset);
+        }
+        self.cursor = facts.len();
+        true
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn borrow_result_call(&self, expression: ExpressionId) -> Option<ExpressionId> {
         crate::ownership_checking::borrow_result::borrow_result_call(
@@ -295,6 +328,13 @@ impl Checker<'_> {
         Ok(flows)
     }
 
+    #[inline]
+    fn observe_last_use_binding_row(&self) {
+        #[cfg(test)]
+        self.last_use_binding_visits
+            .set(self.last_use_binding_visits.get() + 1);
+    }
+
     pub(super) fn end_last_borrow_uses(
         &mut self,
         statement: StatementId,
@@ -304,6 +344,7 @@ impl Checker<'_> {
             >,
         >,
         inherited: &std::collections::BTreeSet<crate::name_resolution::UnitSymbolId>,
+        scoped_rows: Option<&mut LastUseBindingRows>,
         flows: &mut Flows,
     ) {
         let Some(future) = uses.and_then(|uses| uses.after(statement)) else {
@@ -312,28 +353,58 @@ impl Checker<'_> {
         let Some(state) = flows.next.as_mut() else {
             return;
         };
-        let active = state.borrow_bindings.keys().copied().collect();
+        let active: std::collections::BTreeSet<_> = state.borrow_bindings.keys().copied().collect();
+        let facts = &self.borrow_results.bindings;
+        // Rows are appended only once per symbol when the binding is formed.
+        // Assignment rollback modifies call/range-use tables, not this table;
+        // Unit publication sorting occurs after the checker finishes.
+        let scoped = scoped_rows.and_then(|rows| {
+            let complete = rows.refresh(self)
+                && active.iter().all(|symbol| {
+                    rows.positions.get(symbol).is_some_and(|&position| {
+                        self.observe_last_use_binding_row();
+                        facts
+                            .get(position)
+                            .is_some_and(|fact| fact.binding == *symbol)
+                    })
+                });
+            complete.then_some(rows)
+        });
         let dead = crate::ownership_checking::borrow_last_use::dead_bindings(
             &active,
             inherited,
             future,
             |symbol| {
-                self.borrow_results
-                    .bindings
-                    .iter()
-                    .find(|fact| fact.binding == symbol)
-                    .and_then(|fact| fact.parent)
+                if let Some(rows) = &scoped {
+                    self.observe_last_use_binding_row();
+                    facts[*rows.positions.get(&symbol)?].parent
+                } else {
+                    facts
+                        .iter()
+                        .find(|fact| {
+                            self.observe_last_use_binding_row();
+                            fact.binding == symbol
+                        })
+                        .and_then(|fact| fact.parent)
+                }
             },
         );
         // Creation order is a topological order: every parent preceded its child.
-        let ended = self
-            .borrow_results
-            .bindings
-            .iter()
-            .rev()
-            .filter(|fact| dead.contains(&fact.binding))
-            .map(|fact| fact.binding)
-            .collect::<Vec<_>>();
+        let ended = if let Some(rows) = scoped {
+            let mut ended = dead.into_iter().collect::<Vec<_>>();
+            ended.sort_unstable_by_key(|binding| std::cmp::Reverse(rows.positions[binding]));
+            ended
+        } else {
+            facts
+                .iter()
+                .rev()
+                .filter(|fact| {
+                    self.observe_last_use_binding_row();
+                    dead.contains(&fact.binding)
+                })
+                .map(|fact| fact.binding)
+                .collect()
+        };
         for binding in ended {
             let no_carry_end = self.no_carry_removing(binding, statement, state);
             #[cfg(any(test, feature = "loan-observation-test-support"))]
