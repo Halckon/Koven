@@ -266,6 +266,14 @@ impl DropPlanner<'_, '_> {
                         .insert(symbol, closure_asap == Some(true));
                 }
             }
+            self.common_backing.begin(
+                assignment,
+                assignment_value,
+                symbol,
+                old.as_ref(),
+                old_closure,
+                state,
+            );
             // The replacement can borrow the same source as the old environment.
             // Bind it before old-capture cleanup considers that source's last use.
             let before = self.facts.len();

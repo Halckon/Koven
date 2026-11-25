@@ -9,8 +9,8 @@ use super::super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Flows, State};
 use crate::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        LoanKind, UnitDropPoint, UnitIterationCleanupAction as Action, UnitIterationExitKind,
-        compilation_unit::formed_tests::Fixture,
+        LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind, compilation_unit::formed_tests::Fixture,
     },
     parser::Expression,
     type_checking::UnitExpressionId,
@@ -39,6 +39,7 @@ enum Event {
     Formation(UnitExpressionId, Snapshot),
     CallReturn(UnitExpressionId, Snapshot, Snapshot, Vec<ActiveLoan>),
     Removed(ActiveLoan),
+    PassiveBacking(super::super::replacement_choice::Witness),
     Break(UnitExpressionId, Snapshot),
 }
 
@@ -253,7 +254,7 @@ fn branch_capture_enters_wrapper_and_leaves_checker_at_call_return_before_break(
                 Event::Formation(at, ..) => *at == wrapper,
                 Event::CallReturn(at, ..) => *at == call,
                 Event::Break(at, ..) => *at == jump,
-                Event::Removed(_) => false,
+                Event::Removed(_) | Event::PassiveBacking(..) => false,
             })
             .collect::<Vec<_>>();
         let [
@@ -325,5 +326,327 @@ fn branch_capture_enters_wrapper_and_leaves_checker_at_call_return_before_break(
             .expect("a real break exit");
         assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(jump));
         assert!(exit.actions().contains(&Action::EndElement(statement)));
+    }
+}
+
+const FRESH_BEFORE_OLD_CALL_RHS: &str = "if (flag) {
+        val left: () -> Unit = { read( xs ) }
+        val prior = f()
+        left
+    } else {
+        val right: () -> Unit = { read(  xs  ) }
+        val prior = f( )
+        right
+    }";
+#[test]
+fn conditional_replacement_forms_new_lease_before_calling_the_old_value() {
+    let rhs = FRESH_BEFORE_OLD_CALL_RHS;
+    let text = format!(
+        "fun read(items: List<Int>) {{}}\nfun run(own xs: List<Int>, flag: Boolean) {{
+    var f: () -> Unit = {{ read(xs) }}
+    f = {rhs}
+    val used = f(  )
+}}"
+    );
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("coexisting-list-captures.ko", &text, rooted);
+        let id = |text: &str| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let old = id("{ read(xs) }");
+        let split = id(rhs);
+        let f = fixture.local(0, "f");
+        let xs = fixture.symbol(0, "xs");
+        let [(left, left_call), (right, right_call)] = [
+            (id("{ read( xs ) }"), id("f()")),
+            (id("{ read(  xs  ) }"), id("f( )")),
+        ];
+        let last = id("f(  )");
+        let (facts, events) = capture(|| fixture.shared());
+        for (arm, (fresh, call)) in [(left, left_call), (right, right_call)]
+            .into_iter()
+            .enumerate()
+        {
+            let relevant = events
+                .iter()
+                .filter(|event| match event {
+                    Event::Formation(at, _) => *at == fresh,
+                    Event::CallReturn(at, ..) => *at == call,
+                    Event::Branch(at, index, _) => *at == split && *index == arm,
+                    _ => false,
+                })
+                .collect::<Vec<_>>();
+            let [
+                Event::Formation(_, formed),
+                Event::CallReturn(_, call_entry, call_return, retired),
+                Event::Branch(_, _, delivered),
+            ] = relevant[..]
+            else {
+                panic!(
+                    "rooted={rooted} arm={arm}: missing formation→old call→normal tail; events={}, diagnostics={:?}, deferred={:?}",
+                    relevant.len(),
+                    facts.diagnostics(),
+                    facts.deferred()
+                );
+            };
+            let lease = |state: &Snapshot, formation, point| {
+                let loans = state
+                    .loans
+                    .iter()
+                    .filter(|loan| loan.owner == ActiveLoanOwner::Closure(formation))
+                    .collect::<Vec<_>>();
+                let [loan] = loans[..] else {
+                    panic!(
+                        "rooted={rooted} arm={arm} {point}: expected one lease for {formation:?}; actual loans={:?}, closures={:?}",
+                        state.loans, state.closures
+                    );
+                };
+                assert_eq!(loan.kind, LoanKind::Shared);
+                assert!(!loan.reserved);
+                assert!(
+                    matches!(&loan.target, ActiveLoanTarget::Place(place) if place.is_root() && place.root() == xs)
+                );
+                loan.clone()
+            };
+            assert_eq!(formed.closures.get(&f), Some(&BTreeSet::from([old])));
+            let old_lease = lease(formed, old, "fresh formation");
+            let new_lease = lease(formed, fresh, "fresh formation");
+            assert_ne!(old_lease, new_lease);
+            assert_eq!(
+                call_entry.pending_closure_calls.get(&call),
+                Some(&BTreeSet::from([old])),
+                "rooted={rooted} arm={arm}: old call must dispatch original held closure"
+            );
+            assert_eq!(lease(call_entry, old, "old call entry"), old_lease);
+            assert_eq!(lease(call_entry, fresh, "old call entry"), new_lease);
+            assert!(!retired.contains(&new_lease));
+            assert_eq!(lease(call_return, fresh, "old call return"), new_lease);
+            assert_eq!(lease(delivered, fresh, "selected normal tail"), new_lease);
+        }
+        assert!(
+            facts.diagnostics().is_empty() && facts.deferred().is_empty(),
+            "rooted={rooted}: {:?}, {:?}",
+            facts.diagnostics(),
+            facts.deferred()
+        );
+        let relevant = facts.drops().iter().filter(|drop| {
+            matches!(drop.target(), UnitDropTarget::Named(name) if name == f || name == xs)
+        }).map(|drop| (drop.target(), drop.point())).collect::<Vec<_>>();
+        assert_eq!(
+            relevant,
+            [
+                (
+                    UnitDropTarget::Named(f),
+                    UnitDropPoint::AfterExpression(split)
+                ),
+                (UnitDropTarget::Named(f), UnitDropPoint::CallReturn(last)),
+                (UnitDropTarget::Named(xs), UnitDropPoint::CallReturn(last)),
+            ]
+        );
+        assert!(facts.validate().is_ok());
+    }
+}
+
+pub(in super::super) fn passive_backing_witness(
+    witness: &super::super::replacement_choice::Witness,
+) {
+    record(|| Event::PassiveBacking(witness.clone()));
+}
+
+#[test]
+fn common_backing_witness_is_limited_to_the_same_original_source() {
+    use crate::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoweringFacts},
+        type_checking::UnitStatementId,
+    };
+    for same_root in [true, false] {
+        let rhs = if same_root {
+            FRESH_BEFORE_OLD_CALL_RHS.to_owned()
+        } else {
+            FRESH_BEFORE_OLD_CALL_RHS.replace("read(  xs  )", "read(  ys  )")
+        };
+        let text = format!("fun read(items: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {{
+    var f: () -> Unit = {{ read(xs) }}
+    f = {rhs}
+    val used = f(  )
+}}");
+        for rooted in [false, true] {
+            let (fixture, source_index) = if rooted {
+                (
+                    Fixture::new(&[
+                        ("a-prior.ko", "fun prior(own input: String): Unit {}"),
+                        ("b-common-backing.ko", &text),
+                    ]),
+                    1,
+                )
+            } else {
+                (
+                    Fixture::standard_source("b-common-backing.ko", &text, false),
+                    0,
+                )
+            };
+            let source = fixture.source(source_index);
+            let xs = fixture.symbol(source_index, "xs");
+            let f = fixture.local(source_index, "f");
+            let id =
+                |text: &str| UnitExpressionId::new(source, fixture.expression(source_index, text));
+            let (owned, events) = capture(|| fixture.shared());
+            assert!(
+                owned.diagnostics().is_empty() && owned.deferred().is_empty(),
+                "rooted={rooted}, same_root={same_root}: {:?}, {:?}",
+                owned.diagnostics(),
+                owned.deferred()
+            );
+            let candidates = events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::PassiveBacking(witness) => Some(witness),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if same_root {
+                let [witness] = candidates[..] else {
+                    panic!(
+                        "rooted={rooted}: one actual checker witness, got {}",
+                        candidates.len()
+                    );
+                };
+                assert_eq!(witness.site.rhs, id(&rhs));
+                assert_eq!(witness.site.final_call, id("f(  )"));
+                assert_eq!(witness.site.root, f);
+                let scope = UnitStatementId::new(source, witness.site.scope);
+                let projected = UnitLoweringFacts::common_backing_cleanup(&owned, scope)
+                    .expect("validated read-only common backing projector");
+                assert!(UnitLoweringFacts::replacement_choice_cleanup(&owned, scope).is_none());
+                assert_eq!(projected.owners(), (f, xs));
+                assert_eq!(projected.earlier(), witness.site.old.formation);
+                assert_eq!(
+                    projected.branches(),
+                    witness.site.arms.each_ref().map(|arm| [
+                        arm.replacement.formation,
+                        arm.old_call,
+                        arm.result,
+                    ])
+                );
+                let rows = projected.rows();
+                assert!(rows[0].0 < rows[1].0 && rows[1].0 < rows[2].0);
+                if rooted {
+                    let prior_input = fixture.symbol(0, "input");
+                    let prior = owned
+                        .drops()
+                        .iter()
+                        .position(|row| row.target() == UnitDropTarget::Named(prior_input))
+                        .expect("earlier source emits a real drop");
+                    assert!(prior < rows[0].0, "proof must use unit-wide drop ordinals");
+                }
+                for (ordinal, row) in rows {
+                    assert_eq!(owned.drops().get(*ordinal), Some(row));
+                }
+                assert_eq!(
+                    rows.map(|(_, row)| row.target()),
+                    [
+                        UnitDropTarget::Named(f),
+                        UnitDropTarget::Named(f),
+                        UnitDropTarget::Named(xs),
+                    ]
+                );
+                let [left, right] = &witness.result_loans;
+                assert_ne!(left, right);
+                assert_ne!(&witness.old_loan, left);
+                assert_ne!(&witness.old_loan, right);
+                for (arm, loan) in witness.site.arms.iter().zip(&witness.result_loans) {
+                    assert_eq!(arm.replacement.source, xs);
+                    assert_eq!(
+                        loan.owner,
+                        ActiveLoanOwner::Closure(arm.replacement.formation)
+                    );
+                    assert_eq!(loan.kind, LoanKind::Shared);
+                    assert!(!loan.reserved);
+                    assert!(
+                        matches!(&loan.target, ActiveLoanTarget::Place(place) if place.is_root() && place.root() == xs)
+                    );
+                }
+                let drops = owned
+                    .drops()
+                    .iter()
+                    .filter(|row| row.target() == UnitDropTarget::Named(xs))
+                    .collect::<Vec<_>>();
+                let [drop] = drops[..] else {
+                    panic!("one actual xs drop: {drops:?}");
+                };
+                assert_eq!(
+                    drop.point(),
+                    UnitDropPoint::CallReturn(witness.site.final_call),
+                    "backing survives the complete selected holder use"
+                );
+            } else {
+                assert!(owned.common_backing_cleanups.is_empty());
+                assert!(
+                    candidates.is_empty(),
+                    "different backing cannot authorize common custody"
+                );
+            }
+            assert!(owned.validate().is_ok());
+        }
+    }
+}
+
+#[test]
+fn common_backing_is_not_retired_by_a_nested_explicit_block() {
+    use crate::ownership_checking::UnitLoweringFacts;
+    let rhs = FRESH_BEFORE_OLD_CALL_RHS;
+    let text = format!(
+        "fun read(items: List<Int>) {{}}
+fun run(own xs: List<Int>, flag: Boolean) {{
+    block {{
+        var f: () -> Unit = {{ read(xs) }}
+        f = {rhs}
+        val used = f(  )
+    }}
+    read(   xs   )
+}}"
+    );
+    let layouts = [false, true].map(|rooted| {
+        let fixture = Fixture::standard_source("nested-backing-stays-live.ko", &text, rooted);
+        let id = |text: &str| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let backing = fixture.symbol(0, "xs");
+        let (owned, events) = capture(|| fixture.shared());
+        let witnessed = events
+            .iter()
+            .any(|event| matches!(event, Event::PassiveBacking(_)));
+        let projected = events.iter().any(|event| {
+            if let Event::PassiveBacking(witness) = event {
+                let scope = crate::type_checking::UnitStatementId::new(
+                    fixture.source(0),
+                    witness.site.scope,
+                );
+                owned.common_backing_cleanup(scope).is_some()
+            } else {
+                false
+            }
+        });
+        let points = owned
+            .drops()
+            .iter()
+            .filter(|row| row.target() == UnitDropTarget::Named(backing))
+            .map(|row| row.point())
+            .collect::<Vec<_>>();
+        (
+            rooted,
+            witnessed,
+            projected,
+            points,
+            id("f(  )"),
+            id("read(   xs   )"),
+            owned.validate().is_ok(),
+        )
+    });
+    for (rooted, witnessed, projected, points, final_holder, outer_read, validated) in &layouts {
+        assert!(
+            *validated
+                && !witnessed
+                && !projected
+                && !points.contains(&UnitDropPoint::CallReturn(*final_holder))
+                && points.as_slice() == [UnitDropPoint::CallReturn(*outer_read)],
+            "rooted={rooted}: no early backing teardown, exactly one release at the enclosing read: {layouts:?}",
+        );
     }
 }

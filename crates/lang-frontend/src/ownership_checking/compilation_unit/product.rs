@@ -133,6 +133,23 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let common_backing_cleanups = if successful && dataflow.deferred.is_empty() {
+            let mut cleanups = std::collections::BTreeMap::new();
+            for receipt in dataflow.common_backing_choices {
+                let Some(cleanup) = UnitCommonBackingCleanup::project(receipt, &dataflow.drops)
+                else {
+                    cleanups.clear();
+                    break;
+                };
+                if cleanups.insert(cleanup.scope(), cleanup).is_some() {
+                    cleanups.clear();
+                    break;
+                }
+            }
+            cleanups
+        } else {
+            Default::default()
+        };
         let replacement_choice_cleanups = if successful && dataflow.deferred.is_empty() {
             dataflow
                 .replacement_choices
@@ -146,6 +163,7 @@ impl CompilationUnitOwnership {
             Default::default()
         };
         Self {
+            common_backing_cleanups,
             replacement_choice_cleanups,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,

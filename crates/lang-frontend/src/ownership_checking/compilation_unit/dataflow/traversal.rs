@@ -223,7 +223,7 @@ impl Checker<'_> {
         match form {
             FunctionForm::ImplicitUnitAbsent => {}
             FunctionForm::ImplicitUnitBlock(body) => {
-                self.check_statement(body, state)?;
+                self.check_function_block(body, state)?;
             }
             FunctionForm::Explicit { body, .. } => match body {
                 FunctionBody::Absent => {
@@ -248,11 +248,22 @@ impl Checker<'_> {
                     )?;
                 }
                 FunctionBody::Block(body) => {
-                    self.check_statement(body, state)?;
+                    self.check_function_block(body, state)?;
                 }
             },
         }
         Ok(())
+    }
+
+    fn check_function_block(
+        &mut self,
+        body: StatementId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let previous = self.replacement_choice.function_body.replace(body);
+        let result = self.check_statement(body, state);
+        self.replacement_choice.function_body = previous;
+        result
     }
 
     pub(super) fn check_statement(

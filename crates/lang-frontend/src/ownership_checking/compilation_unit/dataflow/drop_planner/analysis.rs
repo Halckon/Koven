@@ -27,6 +27,16 @@ pub(super) fn plan_with_observations(
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
     let planner = planner.run()?;
+    if let Some(assignment) = planner.common_backing.failure() {
+        deferred.push(UnitOwnershipDeferredFact::new(
+            assignment,
+            OwnershipDeferredReason::AmbiguousClosureInstanceTransport,
+        ));
+        return Ok(Analysis {
+            deferred,
+            ..Analysis::default()
+        });
+    }
     let iterations = planner.iteration_plans()?;
     let map_iterations = planner.map_iteration_plans()?;
     let mut iteration_owner_scopes: Vec<_> = planner
@@ -126,6 +136,7 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        common_backing_choices: planner.common_backing.into_receipts(),
         replacement_choices: planner
             .replacement_choice
             .complete

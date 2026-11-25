@@ -618,6 +618,11 @@ impl Checker<'_, '_> {
                 {
                     return self.replacement_choice_scope(scope, &elements);
                 }
+                if super::common_backing_preflight::outer_scope(self.inputs) == Some(scope)
+                    && self.inputs.owned.common_backing_cleanup(scope).is_some()
+                {
+                    return self.common_backing_replacement_scope(scope, &elements);
+                }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
                     if !self.statement(element) {

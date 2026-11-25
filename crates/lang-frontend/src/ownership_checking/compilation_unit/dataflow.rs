@@ -94,6 +94,8 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    pub(super) common_backing_choices:
+        Vec<drop_planner::replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
     pub(super) owned_conditional_aliases:
         Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
@@ -321,6 +323,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
@@ -411,6 +414,14 @@ pub(super) fn analyze(
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
 
+        common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
+            |mut receipt| {
+                for (ordinal, _) in &mut receipt.rows {
+                    *ordinal += drops.len();
+                }
+                receipt
+            },
+        ));
         replacement_choices.extend(drop_analysis.replacement_choices);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
@@ -562,6 +573,7 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        common_backing_choices.clear();
         replacement_choices.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
@@ -582,6 +594,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        common_backing_choices,
         replacement_choices,
         owned_conditional_aliases,
         nested_callable_choices,

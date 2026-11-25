@@ -1,10 +1,12 @@
 //! Own the ordinary planner's real replacement anchors without publishing unguarded edits.
 use super::super::replacement_choice::Witness;
 use super::*;
+pub(in crate::ownership_checking::compilation_unit) mod common_backing;
 use crate::ownership_checking::{
     UnitClosureCaptureSource, UnitDropFact, UnitDropTarget, UnitIterationCleanupAction as Action,
 };
 use crate::source::Span;
+pub(super) use common_backing::CommonPlans;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
@@ -44,6 +46,9 @@ impl<'a> Plans<'a> {
                 .complete
                 .values()
                 .flatten()
+                // Same-source witnesses prove custody only; they cannot authorize
+                // the existing distinct-source planner transaction.
+                .filter(|w| !w.is_passive_backing())
                 .map(|w| (w.site.statements[0].index(), w))
                 .collect(),
             current: None,

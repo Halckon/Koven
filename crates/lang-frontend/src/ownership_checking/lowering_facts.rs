@@ -27,6 +27,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact common backing release, without authority to merge concrete closures.
+    fn common_backing_cleanup(&self, _scope: UnitStatementId) -> Option<&UnitCommonBackingCleanup> {
+        None
+    }
+
     /// Exact branched replacement acquisition and cleanup.
     fn replacement_choice_cleanup(
         &self,
@@ -380,6 +385,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&UnitOwnedConditionalAliasCleanup> {
         self.owned_conditional_alias_cleanups.get(&scope)
+    }
+
+    fn common_backing_cleanup(&self, scope: UnitStatementId) -> Option<&UnitCommonBackingCleanup> {
+        self.common_backing_cleanups.get(&scope)
     }
 
     fn replacement_choice_cleanup(

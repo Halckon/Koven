@@ -178,4 +178,44 @@ impl Checker<'_, '_> {
         self.migrated |= ok;
         ok
     }
+    pub(super) fn common_backing_replacement_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.common_backing_cleanup(scope) else {
+            return false;
+        };
+        let Some(plan) = super::super::common_backing_preflight::inspect(self.inputs) else {
+            return false;
+        };
+        let (_, backing) = receipt.owners();
+        let [_, rhs, _] = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(rhs.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(selector, _)| selector);
+        let ok = elements
+            .iter()
+            .copied()
+            .eq(receipt.statements().map(UnitStatementId::statement))
+            && self.known.contains(&backing)
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.call(plan.final_call.expression(), &[])
+            && receipt
+                .branches()
+                .iter()
+                .all(|[_, call, _]| self.call(call.expression(), &[]))
+            && plan
+                .formations
+                .into_iter()
+                .all(|(id, _, _)| self.callable_value_expr(id.expression()));
+        self.migrated |= ok;
+        ok
+    }
 }

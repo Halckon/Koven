@@ -51,6 +51,12 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
         cause: Option<action_source::BindingDropCause>,
     ) {
+        if self
+            .common_backing
+            .protects(symbol, point.into_unit(self.checker.source_unit))
+        {
+            return;
+        }
         if self.call_return_copy_source == Some(symbol)
             || self.borrow_source_protected(symbol, state)
             || state.capture_borrow_protects(symbol)
@@ -169,6 +175,7 @@ impl DropPlanner<'_, '_> {
                 .verify_removed_binding_owner(cause, &value)
         });
         let before = self.facts.len();
+        let old_actions = self.iteration_actions.len();
         self.emit_owner_teardown(
             point,
             OwnerTeardown::Named {
@@ -178,6 +185,44 @@ impl DropPlanner<'_, '_> {
             value.origin,
             cause,
         );
+        if self.common_backing.tracks_holder(value.symbol) {
+            let expected =
+                PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin)
+                    .into_unit(self.checker.source_unit);
+            let actual = self
+                .iteration_actions
+                .newly_recorded_drop(old_actions, point, expected)
+                .map(|_| (before, expected));
+            if let Some(terminal) = self.common_backing.finish(
+                &value,
+                point.into_unit(self.checker.source_unit),
+                actual,
+                state,
+            ) {
+                let backing = terminal.backing();
+                if self.live_after(point).contains(&backing.symbol) {
+                    self.common_backing.fail(terminal.assignment());
+                } else {
+                    let flat_ordinal = self.facts.len();
+                    let old_actions = self.iteration_actions.len();
+                    self.drop_named_asap(point, backing.symbol, state);
+                    let expected = PlannerDropFact::new(
+                        point,
+                        PlannerDropTarget::Named(backing.symbol),
+                        backing.origin,
+                    )
+                    .into_unit(self.checker.source_unit);
+                    let actual = if state.position(backing.symbol).is_none() {
+                        self.iteration_actions
+                            .newly_recorded_drop(old_actions, point, expected)
+                            .map(|_| (flat_ordinal, expected))
+                    } else {
+                        None
+                    };
+                    self.common_backing.finish_backing(terminal, actual);
+                }
+            }
+        }
         self.observe_alias_call_drop(point, &value, before);
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);

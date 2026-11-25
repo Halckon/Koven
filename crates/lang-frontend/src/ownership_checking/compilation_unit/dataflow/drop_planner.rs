@@ -80,6 +80,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
     pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
@@ -225,6 +226,7 @@ struct DropPlanner<'a, 'checker> {
     rc_projection_scope: Option<ExpressionId>,
     alias_cleanup: conditional_alias_cleanup::Plans<'a>,
     replacement_choice: replacement_choice::Plans<'a>,
+    common_backing: replacement_choice::CommonPlans<'a>,
     callback_cleanup: callback_prefix_cleanup::Scope,
     named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
@@ -292,6 +294,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             rc_projection_scope: None,
             alias_cleanup: conditional_alias_cleanup::Plans::new(checker),
             replacement_choice: replacement_choice::Plans::new(checker),
+            common_backing: replacement_choice::CommonPlans::new(checker),
             callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),

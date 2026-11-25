@@ -92,6 +92,7 @@ mod analysis;
 mod binding;
 mod callback_prefix_cleanup;
 mod capture;
+mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
 mod constant;
@@ -103,6 +104,7 @@ mod guarded_capture_layout;
 mod named_callable_cleanup;
 mod replacement_choice_cleanup;
 pub use callback_prefix_cleanup::{UnitCallbackCleanup, UnitCallbackTerminal};
+pub use common_backing_cleanup::UnitCommonBackingCleanup;
 pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
 pub use conditional_alias_cleanup::{
     UnitConditionalAliasCleanup, UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup,
@@ -468,6 +470,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
     pub(super) owned_conditional_alias_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitOwnedConditionalAliasCleanup>,
+    pub(super) common_backing_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitCommonBackingCleanup>,
     pub(super) replacement_choice_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitReplacementChoiceCleanup>,
     pub(super) nested_callable_cleanups:

@@ -36,6 +36,13 @@ impl Builder<'_, '_> {
                 {
                     return self.lower_replacement_choice(scope, &elements, &receipt, span);
                 }
+                if super::super::common_backing_preflight::outer_scope(self.inputs) == Some(scope)
+                    && self.inputs.owned.common_backing_cleanup(scope).is_some()
+                {
+                    let plan = super::super::common_backing_preflight::inspect(self.inputs)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    return self.lower_common_backing(scope, &elements, plan, span);
+                }
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {

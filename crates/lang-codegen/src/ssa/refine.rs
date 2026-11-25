@@ -10,6 +10,7 @@ mod body;
 pub(in crate::ssa) mod build;
 mod callable_rebinding;
 mod child_cycle_receipt;
+mod common_backing_preflight;
 mod conditional_alias;
 mod control_bridge_receipt;
 #[cfg(test)]

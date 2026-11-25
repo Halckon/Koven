@@ -1,4 +1,5 @@
 //! An exact replacement continuation: acquire new before destroying old.
+mod common_backing;
 use super::*;
 use lang_frontend::{ownership_checking::UnitReplacementChoiceCleanup, parser::AssignmentOperator};
 

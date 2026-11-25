@@ -6,7 +6,7 @@ use super::{
 use crate::{
     ast::StatementId,
     parser::{AssignmentOperator, Expression, Item, Statement, VariableKind},
-    type_checking::{BuiltinType, UnitCallTarget, UnitTypeKind},
+    type_checking::{BuiltinType, IntrinsicTypeConstructor, UnitCallTarget, UnitTypeKind},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) rhs: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
     pub(in crate::ownership_checking::compilation_unit) final_call: UnitExpressionId,
+    // Shared across the two alternatives, not the identity of either environment.
+    common_backing: Option<UnitSymbolId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +39,21 @@ pub(in crate::ownership_checking::compilation_unit) struct Witness {
     pub(super) result_loans: [ActiveLoan; 2],
 }
 
+impl Witness {
+    pub(super) fn is_passive_backing(&self) -> bool {
+        self.common_backing().is_some()
+    }
+
+    pub(in crate::ownership_checking::compilation_unit) fn common_backing(
+        &self,
+    ) -> Option<UnitSymbolId> {
+        self.site.common_backing
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Observations {
+    pub(super) function_body: Option<StatementId>,
     current: Option<Box<Pending>>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
 }
@@ -50,6 +65,7 @@ struct Pending {
     old: Option<ActiveLoan>,
     arms: [Option<ActiveLoan>; 2],
     old_entered: [bool; 2],
+    formed_before_call: [Option<ActiveLoan>; 2],
     old_called: [bool; 2],
     acquired: bool,
     committed: bool,
@@ -146,6 +162,8 @@ impl Observations {
             || s.moved.get(&arm.local) != Some(&arm.transfer)
             || capture(s, &other.replacement).is_some()
             || found.is_none()
+            || (p.site.common_backing.is_some()
+                && found.as_ref() != p.formed_before_call[index].as_ref())
             || p.arms[index].is_some()
         {
             p.invalid = true;
@@ -196,12 +214,19 @@ impl Observations {
         let p = self.current.as_mut()?;
         let s = normal(flows)?;
         if let Some(index) = p.site.arms.iter().position(|arm| arm.old_call == call) {
+            let before_call = if p.site.common_backing.is_some() {
+                capture(s, &p.site.arms[index].replacement).cloned()
+            } else {
+                None
+            };
             let ok = p.seen == 1
+                && (p.site.common_backing.is_none() || before_call.is_some())
                 && p.old_live(s)
                 && s.replacements.contains(&p.site.root)
                 && set_contains(s.pending_closure_calls.get(&call), &[p.site.old.formation]);
             p.invalid |= !ok || p.old_entered[index];
             p.old_entered[index] = ok;
+            p.formed_before_call[index] = before_call;
             return None;
         }
         let [Some(left), Some(right)] = &p.arms else {
@@ -274,6 +299,7 @@ impl Checker<'_> {
             old: None,
             arms: [None, None],
             old_entered: [false; 2],
+            formed_before_call: [None, None],
             old_called: [false; 2],
             acquired: false,
             committed: false,
@@ -309,6 +335,13 @@ impl Checker<'_> {
             }),
             _ => None,
         };
+        #[cfg(test)]
+        if let Some(witness) = proof
+            .as_ref()
+            .filter(|witness| witness.is_passive_backing())
+        {
+            super::tests::selected_capture_probe::passive_backing_witness(witness);
+        }
         self.replacement_choice
             .complete
             .entry(call)
@@ -422,14 +455,19 @@ impl Checker<'_> {
         if self.symbol_kind(reference(*condition)?.0) != Some(SymbolKind::ValueParameter) {
             return None;
         }
-        let arm = |body| {
+        let arm = |body, fresh_first| {
             let (Statement::ControlBody { elements } | Statement::Block { elements }) =
                 stmt(body)?.payload()
             else {
                 return None;
             };
-            let [observe, formation, tail] = elements.as_slice() else {
+            let [first, second, tail] = elements.as_slice() else {
                 return None;
+            };
+            let (observe, formation) = if fresh_first {
+                (second, first)
+            } else {
+                (first, second)
             };
             let (_, callee) = decl(*observe, VariableKind::Val)?;
             let old_call = call_of(callee, root)?;
@@ -450,15 +488,47 @@ impl Checker<'_> {
                 local,
             })
         };
-        let arms = [arm(*then_branch)?, arm(*other)?];
-        if arms[0].replacement.source == arms[1].replacement.source
-            || arms
-                .iter()
-                .any(|arm| arm.replacement.source == root || arm.replacement.source == old.source)
-            || old.source == root
-        {
+        if old.source == root {
             return None;
         }
+        let legacy = || {
+            let arms = [arm(*then_branch, false)?, arm(*other, false)?];
+            (arms[0].replacement.source != arms[1].replacement.source
+                && arms.iter().all(|arm| {
+                    arm.replacement.source != root && arm.replacement.source != old.source
+                }))
+            .then_some(arms)
+        };
+        let passive_backing = || {
+            // The matching backend continuation owns a complete function body, not
+            // a nested scope that can return to another use of the same parameter.
+            if self.replacement_choice.function_body != Some(scope)
+                || self.current_receiver.is_some()
+                || self.expression_live_after[final_call.expression().index()].contains(&old.source)
+            {
+                return None;
+            }
+            let arms = [arm(*then_branch, true)?, arm(*other, true)?];
+            (arms.iter().all(|arm| arm.replacement.source == old.source)
+                && self.symbol_kind(old.source) == Some(SymbolKind::ValueParameter)
+                && self
+                    .bindings
+                    .get(&old.source)
+                    .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Owned)
+                && matches!(
+                    self.typed
+                        .symbol_type(old.source)
+                        .and_then(|ty| self.typed.types().get(ty)),
+                    Some(UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::List,
+                        ..
+                    })
+                ))
+            .then_some(arms)
+        };
+        let (arms, common_backing) = legacy()
+            .map(|arms| (arms, None))
+            .or_else(|| Some((passive_backing()?, Some(old.source))))?;
         Some(Site {
             scope,
             statements: [first, update, end],
@@ -468,6 +538,7 @@ impl Checker<'_> {
             rhs: self.unit_expression(rhs),
             arms,
             final_call,
+            common_backing,
         })
     }
 }
