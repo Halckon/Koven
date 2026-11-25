@@ -570,3 +570,72 @@ fn temporary_range_unit_schema_requires_the_actual_source_loan_continuation() {
         assert!(wrong.validate().is_err());
     }
 }
+
+#[test]
+fn exact_temporary_range_requires_shared_source_loan_and_continuation_in_both_layouts() {
+    use crate::{
+        ownership_checking::{LoanKind, UnitLoanTarget},
+        type_checking::UnitExpressionId,
+    };
+
+    const SOURCE: &str = "fun run():Unit{for(item in rangeView(listOf(\"a\"),0,1)){println(item)}}";
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::range_prefix_source("range.ko", SOURCE, rooted);
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one real Range provider")
+        };
+        let [continuation] = valid.borrow_results.range_uses.as_slice() else {
+            panic!("one actual source continuation")
+        };
+        let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let call = id("rangeView(listOf(\"a\"),0,1)");
+        let storage = id("listOf(\"a\")");
+        assert_eq!(plan.range_source_call, Some(call));
+        assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(storage)));
+        let source = continuation.source_loan();
+        assert_eq!((source.call(), source.argument()), (call, storage));
+        let matching = |loan: &super::UnitLoanFact| {
+            loan.call() == source.call() && loan.argument() == source.argument()
+        };
+        let authoritative = valid
+            .loans
+            .iter()
+            .filter(|loan| matching(loan))
+            .collect::<Vec<_>>();
+        let [loan] = authoritative.as_slice() else {
+            panic!("one authoritative loan")
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+
+        let mut missing = valid.clone();
+        missing.borrow_results.range_uses.clear();
+        let mut missing_loan = valid.clone();
+        missing_loan.loans.retain(|loan| !matching(loan));
+        assert_eq!(missing_loan.loans.len() + 1, valid.loans.len());
+        let mut wrong_origin = valid.clone();
+        wrong_origin.borrow_results.range_uses[0].origin = UnitLoanTarget::Temporary(call);
+        assert_ne!(wrong_origin.borrow_results.range_uses[0], *continuation);
+
+        for (damage, case) in [
+            (missing, "missing Range continuation"),
+            (missing_loan, "missing authoritative Shared loan"),
+            (wrong_origin, "Range result substituted for backing origin"),
+        ] {
+            assert_eq!(damage.iterations(), valid.iterations());
+            assert_eq!(damage.iteration_templates, valid.iteration_templates);
+            assert_eq!(
+                damage.iteration_required_exits,
+                valid.iteration_required_exits
+            );
+            assert!(damage.diagnostics().is_empty() && damage.deferred().is_empty());
+            assert!(damage.is_compatible_with(&fixture.typed));
+            assert!(!damage.iterations_are_valid(), "{case}, rooted={rooted}");
+            let recovery = damage.clone().validate().expect_err(case);
+            assert_eq!(*recovery, damage);
+        }
+        assert!(valid.validate().is_ok());
+    }
+}
