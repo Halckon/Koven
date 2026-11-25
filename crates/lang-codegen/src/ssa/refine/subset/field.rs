@@ -373,11 +373,11 @@ impl Checker<'_, '_> {
                     self.element_replacements.contains(&assignment)
                         && fact.target() == UnitDropTarget::ReplacedElement(assignment)
                 }
-                // A jump out of a call argument drops the earlier MoveOnly arguments it
-                // abandons; temporaries holding loans stay outside.
+                // A jump may abandon a proven caller-held temporary.
                 UnitDropPoint::ControlTransfer(transfer) => match fact.target() {
                     UnitDropTarget::Temporary(expression) => {
-                        self.pending_owner(expression, transfer)
+                        self.scoped_temporary_transfer(fact, expression, transfer)
+                            || self.pending_owner(expression, transfer)
                     }
                     _ => true,
                 },

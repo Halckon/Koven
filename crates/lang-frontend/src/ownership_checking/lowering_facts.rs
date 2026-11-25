@@ -19,6 +19,11 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Scoped borrowed conditional callback retirement in a direct declaration call.
+    fn callback_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
+        None
+    }
+
     /// Scoped named-callee cleanup on both actual argument exits of ordinary Unit.
     fn named_callable_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitNamedCallableCleanup> {
         None
@@ -322,6 +327,10 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn callback_cleanup(&self, call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
+        self.callback_cleanups.get(&call)
+    }
+
     fn named_callable_cleanup(&self, call: UnitExpressionId) -> Option<&UnitNamedCallableCleanup> {
         self.named_callable_cleanups.get(&call)
     }

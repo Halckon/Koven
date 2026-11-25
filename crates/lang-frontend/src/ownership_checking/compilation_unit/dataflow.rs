@@ -7,7 +7,7 @@ mod borrow_call_use;
 mod borrow_result;
 mod call_contract;
 mod callable_provenance;
-mod callback_prefix;
+pub(super) mod callback_prefix;
 mod closure;
 mod construction;
 mod loan_producers;
@@ -92,11 +92,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[allow(
-        dead_code,
-        reason = "private witnessed prefix until planner consumes it"
-    )]
-    callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
+    pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,

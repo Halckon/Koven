@@ -127,8 +127,8 @@ pub use compilation_unit::{
     check_compilation_unit_constant_ownership, check_compilation_unit_ownership,
 };
 pub use compilation_unit::{
-    UnitComputedCalleeArm, UnitComputedCalleeCleanup, UnitGuardedCaptureLayout,
-    UnitNamedCallableArm, UnitNamedCallableCleanup,
+    UnitCallbackCleanup, UnitCallbackTerminal, UnitComputedCalleeArm, UnitComputedCalleeCleanup,
+    UnitGuardedCaptureLayout, UnitNamedCallableArm, UnitNamedCallableCleanup,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

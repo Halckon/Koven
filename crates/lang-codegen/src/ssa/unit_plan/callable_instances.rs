@@ -426,6 +426,39 @@ impl<'a> CallablePlanner<'a> {
                     .entry(expected)
                     .or_insert(operand_span);
             }
+            if let Some(receipt) = self.owned.callback_cleanup(call.expression()) {
+                let (site, _, first, _, _) = receipt.points();
+                if expression == first {
+                    if site != call.expression() || mapping.parameter_index() != 0 {
+                        return Err(lowering_error(LoweringErrorKind::MissingFact, operand_span));
+                    }
+                    // The proven caller branches form two distinct concrete lambdas;
+                    // the original callee still receives the one view ABI. Never
+                    // intern a concrete token for the conditional expression itself.
+                    for (formation, _) in receipt.arms() {
+                        if formation.source_unit() != expression.source_unit()
+                            || !matches!(self.owned.callable_origin(formation).map(|fact| fact.origin()),
+                                Some(UnitCallableOrigin::Lambda(actual)) if actual == formation)
+                        {
+                            return Err(lowering_error(
+                                LoweringErrorKind::MissingFact,
+                                operand_span,
+                            ));
+                        }
+                        let token = self
+                            .origin(caller, substitutions, formation, pending, operand_span)?
+                            .ok_or_else(|| {
+                                lowering_error(LoweringErrorKind::MissingFact, operand_span)
+                            })?;
+                        self.plan
+                            .borrowed_arguments
+                            .entry(caller)
+                            .or_default()
+                            .insert(formation, token);
+                    }
+                    continue;
+                }
+            }
             // ADR-0034: the callee receives a view; the concrete callable is the caller's.
             if self.owned.callable_origin(expression).is_none()
                 && self.is_direct_factory_join(parsed, expression, operand_span)?

@@ -10,20 +10,20 @@ use crate::{
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Witness {
-    pub(super) call: UnitExpressionId,
-    pub(super) split: UnitExpressionId,
-    pub(super) first: UnitExpressionId,
-    pub(super) scalar: UnitExpressionId,
-    pub(super) exit: Option<UnitExpressionId>,
-    pub(super) arms: [Arm; 2],
-    pub(super) loan: UnitLoanFact,
+pub(in crate::ownership_checking::compilation_unit) struct Witness {
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) first: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) scalar: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) exit: Option<UnitExpressionId>,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
+    pub(in crate::ownership_checking::compilation_unit) loan: UnitLoanFact,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Arm {
-    pub(super) formation: UnitExpressionId,
-    pub(super) source: UnitSymbolId,
+pub(in crate::ownership_checking::compilation_unit) struct Arm {
+    pub(in crate::ownership_checking::compilation_unit) formation: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) source: UnitSymbolId,
     pub(super) capture: ActiveLoan,
 }
 

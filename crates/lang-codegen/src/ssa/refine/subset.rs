@@ -2,6 +2,7 @@
 //! ownership facts plus AST construct kinds; it never runs lowering. Anything outside
 //! the subset keeps the existing per-family path.
 mod callable;
+mod callback_prefix;
 mod container;
 #[cfg(test)]
 mod drop_scan_scope_probe;
@@ -53,6 +54,10 @@ struct Checker<'i, 'a> {
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
     shared_capture_bindings: BTreeSet<UnitSymbolId>,
+    callback_transfer_drops: BTreeMap<
+        (UnitExpressionId, UnitExpressionId),
+        lang_frontend::ownership_checking::UnitDropFact,
+    >,
     named_callable_backings: BTreeMap<UnitExpressionId, [UnitSymbolId; 2]>,
     /// Concrete SSA type of each local callable binding.
     callable_ssa_types: BTreeMap<UnitSymbolId, crate::ssa::model::SsaTypeId>,
@@ -103,6 +108,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeSet::new(),
+        callback_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
@@ -302,6 +308,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeSet::new(),
+        callback_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),

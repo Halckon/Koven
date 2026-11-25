@@ -68,8 +68,8 @@ impl Builder<'_, '_> {
         else {
             return Err(missing());
         };
-        let return_expr = self.named_callable_leaf(returning, span)?;
-        let normal_expr = self.named_callable_leaf(normal, span)?;
+        let return_expr = self.single_control_tail(returning, span)?;
+        let normal_expr = self.single_control_tail(normal, span)?;
         if self.unit(return_expr) != exit
             || !matches!(
                 self.node(return_expr)?.0,
@@ -128,7 +128,7 @@ impl Builder<'_, '_> {
             let mark = self.enter(branch);
             let (binding, formation, source) = arm.identities();
             let (skipped, _, skipped_source) = receipt.arms()[1 - index].identities();
-            let selected_leaf = self.named_callable_leaf(statement, span)?;
+            let selected_leaf = self.single_control_tail(statement, span)?;
             let (Expression::Name, leaf_span) = self.node(selected_leaf)? else {
                 return Err(missing());
             };
@@ -234,7 +234,7 @@ impl Builder<'_, '_> {
         self.push(ROp::Drop { owner: backing }, Vec::new(), span)
     }
 
-    fn named_callable_leaf(
+    pub(super) fn single_control_tail(
         &self,
         statement: StatementId,
         span: Span,

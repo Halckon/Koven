@@ -36,17 +36,17 @@ struct PendingArm {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in super::super) struct Receipt {
-    pub(in super::super) witness: Witness,
-    pub(in super::super) branch_exits: [[UnitDropFact; 2]; 2],
-    pub(in super::super) normal: Terminal,
-    pub(in super::super) early: Option<Terminal>,
+pub(in crate::ownership_checking::compilation_unit) struct Receipt {
+    pub(in crate::ownership_checking::compilation_unit) witness: Witness,
+    pub(in crate::ownership_checking::compilation_unit) branch_exits: [[UnitDropFact; 2]; 2],
+    pub(in crate::ownership_checking::compilation_unit) normal: Terminal,
+    pub(in crate::ownership_checking::compilation_unit) early: Option<Terminal>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in super::super) struct Terminal {
-    pub(in super::super) flat_temporary: UnitDropFact,
-    pub(in super::super) arms: [[Action; 4]; 2],
+pub(in crate::ownership_checking::compilation_unit) struct Terminal {
+    pub(in crate::ownership_checking::compilation_unit) flat_temporary: UnitDropFact,
+    pub(in crate::ownership_checking::compilation_unit) arms: [[Action; 4]; 2],
 }
 
 impl DropPlanner<'_, '_> {
