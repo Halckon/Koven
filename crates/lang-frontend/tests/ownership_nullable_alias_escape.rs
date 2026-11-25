@@ -83,3 +83,44 @@ fn existing_nonnullable_constant_branch_keeps_its_conservative_rejection() {
         );
     }
 }
+
+#[test]
+fn nullable_callable_snapshot_keeps_its_escape_proof_until_owned_return() {
+    for borrowed in [true, false] {
+        let capture = if borrowed {
+            "{ read(xs) }"
+        } else {
+            "move { read(xs) }"
+        };
+        let exact_source = format!(
+            "fun read(xs: List<Int>) {{}}
+fun run(own xs: List<Int>, flag: Boolean): () -> Unit {{ val f: () -> Unit = {capture}; val optional = if (flag) f else null; val extracted = optional!!; return extracted }}"
+        );
+        for rooted in [false, true] {
+            let (sources, owned) = borrow_rejection_unit::checked(
+                &exact_source,
+                "snapshot-escape.ko",
+                rooted,
+                standard_environments(),
+            );
+            if borrowed {
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!("{exact_source}/{rooted}: {:?}", owned.diagnostics());
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0137", "{rooted}");
+                assert_eq!(sources.slice(diagnostic.primary_span()), Ok("extracted"));
+                assert!(owned.non_null_assertions().is_empty());
+                assert!(owned.loans().is_empty());
+                assert!(owned.drops().is_empty());
+                assert!(owned.validate().is_err());
+            } else {
+                assert!(
+                    owned.diagnostics().is_empty(),
+                    "{rooted}: {:?}",
+                    owned.diagnostics()
+                );
+                assert!(owned.validate().is_ok());
+            }
+        }
+    }
+}

@@ -61,7 +61,15 @@ impl Checker<'_> {
         };
         Ok(
             match self.parsed.ast().expressions().get(expression)?.payload() {
-                Expression::Group { expression } => result(*expression),
+                Expression::Group { expression }
+                | Expression::NonNullAssert {
+                    operand: expression,
+                    ..
+                } => {
+                    // Only the successful operand can reach the enclosing
+                    // expression's finish step; the null Abort publishes no witness.
+                    result(*expression)
+                }
                 Expression::If {
                     then_branch,
                     else_branch,
