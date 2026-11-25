@@ -84,10 +84,15 @@ Borrow 元素变体不在此前端拒绝之列，却在内层替换的 `{ read(n
 
 D10-02 中两个只有一个静态候选的原例见
 [enclosing_owned_captures.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_owned_captures.rs)：
-用于只读 `read(xs)` 与消费 `take(xs)` 的叶子各跑一次，普通 MemoryDocument 入口均通过前端，
-并在 enclosing thunk 的 `move { base() }` 报 SSA `UnsupportedNode`。此差距不依赖
-多布局合流，不能用同一只读 reborrow 正例代替两个原例；需要分别保全捕获槽的 owner 和释放
-身份，消费场景另验证调用后不重复释放。这五个原 Single 见证均继续保留，未达到 LLVM 或 native。
+只读 `read(xs)` 和消费 `take(xs)` 的两个源均通过普通 MemoryDocument 前端，在 enclosing thunk 的
+`move { base() }` 报 SSA `UnsupportedNode`，尚无 LLVM/native。旧只读测试仍要求实际的
+owned descendant 清理具备捕获槽和实例地址。它不是目前允许的「从外层已拥有的 List 槽重借」：
+[嵌套布局预检](../../crates/lang-codegen/src/ssa/unit_lower/closure/nested.rs) 只接受内层
+`Shared/Borrow` 的同一个 List 来源，原例的内层是 `Owned/Move`，捕获的是 `base` 闭包本身。
+即便放宽预检，[Refine thunk](../../crates/lang-codegen/src/ssa/refine/build/callable.rs) 对拥有捕获槽也只形成
+shared field loan，而新闭包的 owning 捕获需要实际的 owned SSA 实体；不能从该共享权限移出 owner。
+把只读变体改成 shared reborrow 会让 `base` 及其拥有的 `xs` 留在 `outer`，无法证明原来移入
+`f` 的 owner 身份及其清理时机。两项旧见证保留，不能用近邻只读重借或放宽消费变体来销账。
 
 D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_capture_can_finish_in_the_same_body`。
 [同源 Unit 测试](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)
