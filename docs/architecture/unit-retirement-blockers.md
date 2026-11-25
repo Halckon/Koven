@@ -48,12 +48,20 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 分支两边都将该实体传到合流参数，实际调用与唯一后续 drop 使用同一合流参数。不以该邻近
 正例替代两个旧 owning 源的断言。
 
-D10-02 的另一个独立见证是旧 `pending_temporary_capture_loan_end_names_its_created_environment`。
+D10-02 的另一个独立见证是旧
+[`pending_temporary_capture_loan_end_names_its_created_environment`](../../crates/lang-frontend/tests/ownership_iteration/call_entry_and_pending.rs)。
 对原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()`，两个严格 Unit 输入的 ownership
 均无诊断且识别两处捕获，但 planner 把两个来源的清理排在条件分支出口，未发布外层调用的
-逐环境捕获结束证据。当前普通 Refine 不准入这种 computed callee，未发现可执行错误。
-在迁移旧测试前，需要保留实际选中环境直到调用点，证明其各自的来源及清理，不可把
-条件分支的两个不同布局合流为一个无来源的环境。原 Single 见证仍保留。
+逐环境捕获结束证据。旧测试要求两个静态备选的结束各自指向同一实际形成环境，而不是运行时同时结束两份借用。
+
+当前 [pending-callee 规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/expression.rs)
+先求值整个 callee，之后只为可归到单个 lambda 的结果登记一个临时 owner。`if` 返回的两个不同
+环境已在此之前合流；把两条清理平移到同一个无守卫 `CallReturn` 错误地结束未选环境。
+[普通 Refine 准入](../../crates/lang-codegen/src/ssa/refine/subset/callable.rs) 只接受已知具名 callable
+或字面 lambda，computed callee 的后端表示也不能只取一个臂的具体类型。
+这个形态不需要从 owning 槽取值或扩大 ABI，但须有独立的、逐臂完成的调用与清理：原条件只执行一次，
+保留实际捕获的 `xs` 或 `ys` 到原调用返回，只结束该臂的 loan 和 owner，再合流 Unit。
+同轮迭代闭包的专用凭据不能代替这一合同。旧 Single 见证保留，当前未发现可执行错误。
 
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
