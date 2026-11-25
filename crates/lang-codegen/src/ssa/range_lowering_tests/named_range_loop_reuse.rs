@@ -18,6 +18,18 @@ fun main(): Unit {
 
 #[test]
 fn named_range_loop_reuse_native_keeps_backing_live_until_owner_consumer() {
+    assert_native_backing_lifetime(SOURCE, "element\nstill live\nconsume entered\n");
+}
+
+#[test]
+fn named_range_loop_reuse_native_zero_iterations_keeps_backing_live() {
+    let source = SOURCE
+        .replace("take(xs, 1)", "take(xs, 0)")
+        .replace("part.size == 1", "part.size == 0");
+    assert_native_backing_lifetime(&source, "still live\nconsume entered\n");
+}
+
+fn assert_native_backing_lifetime(source: &str, live_prefix: &str) {
     use super::{memory_unit_with_entry, unit_with_entry};
     use crate::native_tests::{
         TestDirectory,
@@ -27,7 +39,7 @@ fn named_range_loop_reuse_native_keeps_backing_live_until_owner_consumer() {
 
     // Leave the exact caller unchanged; the consumer announces entry while
     // the real read of xs.size is still ahead. Its final print may follow drop.
-    let source = SOURCE.replace(
+    let source = source.replace(
         "fun consume(own xs: List<Int>): Unit {",
         "fun consume(own xs: List<Int>): Unit { println(\"consume entered\")",
     );
@@ -64,7 +76,7 @@ fn named_range_loop_reuse_native_keeps_backing_live_until_owner_consumer() {
 static size_t observable_bytes;
 ssize_t counted_write(int fd, const void *bytes, size_t size) {
     if (fd == STDOUT_FILENO && size) {
-        if (observable_bytes < sizeof("element\nstill live\nconsume entered\n") - 1) {
+        if (observable_bytes < EXPECTED_LIVE_PREFIX) {
             assert(allocations == 1);
             assert(releases == 0);
             assert(live[0]);
@@ -79,12 +91,13 @@ ssize_t counted_write(int fd, const void *bytes, size_t size) {
         let linked = Command::new(crate::test_support::ir_clang())
             .arg(ir)
             .arg(counter)
+            .arg(format!("-DEXPECTED_LIVE_PREFIX={}", live_prefix.len()))
             .arg("-o")
             .arg(&executable)
             .output()
             .unwrap();
         assert!(linked.status.success(), "{linked:?}");
         let run = Command::new(executable).output().unwrap();
-        assert_success(&run, b"element\nstill live\nconsume entered\nowner\n");
+        assert_success(&run, format!("{live_prefix}owner\n").as_bytes());
     }
 }
