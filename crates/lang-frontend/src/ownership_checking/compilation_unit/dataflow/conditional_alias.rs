@@ -11,27 +11,27 @@ use crate::{
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Identity {
-    formation: UnitExpressionId,
-    source: UnitSymbolId,
-    origin: Span,
+pub(super) struct Identity {
+    pub(super) formation: UnitExpressionId,
+    pub(super) source: UnitSymbolId,
+    pub(super) origin: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Site {
-    statements: [StatementId; 3],
-    split: UnitExpressionId,
-    call: UnitExpressionId,
-    alias_use: Span,
-    initial: UnitSymbolId,
-    chosen: UnitSymbolId,
-    arms: [Identity; 2],
+pub(super) struct Site {
+    pub(super) statements: [StatementId; 3],
+    pub(super) split: UnitExpressionId,
+    pub(super) call: UnitExpressionId,
+    pub(super) alias_use: Span,
+    pub(super) initial: UnitSymbolId,
+    pub(super) chosen: UnitSymbolId,
+    pub(super) arms: [Identity; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Witness {
-    site: Site,
-    loans: [ActiveLoan; 2],
+    pub(super) site: Site,
+    pub(super) loans: [ActiveLoan; 2],
 }
 
 pub(super) struct Scope {
@@ -432,9 +432,13 @@ mod tests {
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
-            let [witness] = raw.conditional_aliases.as_slice() else {
-                panic!("actual formation, move, and terminal retirement expected, rooted={rooted}");
+            let [receipt] = raw.conditional_aliases.as_slice() else {
+                panic!(
+                    "actual formation, move, and terminal retirement expected, rooted={rooted}; raw drops={:?}",
+                    raw.drops
+                );
             };
+            let witness = &receipt.witness;
             let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
             assert_eq!(
                 witness.site.split,
@@ -467,6 +471,60 @@ mod tests {
                 assert!(
                     matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == arm.source)
                 );
+            }
+            use crate::ownership_checking::{
+                UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            };
+            let returned = UnitDropPoint::CallReturn(witness.site.call);
+            assert_eq!(receipt.flat_chosen.point(), returned);
+            assert_eq!(
+                receipt.flat_chosen.target(),
+                UnitDropTarget::Named(witness.site.chosen)
+            );
+            assert_eq!(
+                raw.drops
+                    .iter()
+                    .filter(|row| **row == receipt.flat_chosen)
+                    .count(),
+                1
+            );
+            for (index, ((rows, actions), (selected, capture))) in receipt
+                .branch_exits
+                .iter()
+                .zip(&receipt.arms)
+                .zip(witness.site.arms.iter().zip(&witness.loans))
+                .enumerate()
+            {
+                let skipped = &witness.site.arms[1 - index];
+                for arm in [selected, skipped] {
+                    let row = rows
+                        .iter()
+                        .find(|row| row.target() == UnitDropTarget::Named(arm.source))
+                        .unwrap();
+                    assert_eq!(
+                        row.point(),
+                        UnitDropPoint::BranchExit {
+                            control: witness.site.split,
+                            branch: index
+                        }
+                    );
+                    assert_eq!(raw.drops.iter().filter(|fact| *fact == row).count(), 1);
+                }
+                let [
+                    Action::EndCaptureLoan { closure, source },
+                    Action::Drop(environment),
+                    Action::Drop(backing),
+                ] = actions
+                else {
+                    panic!("selected capture closes before the two scoped drops");
+                };
+                assert_eq!(*closure, selected.formation);
+                assert_eq!(*source, UnitClosureCaptureSource::Symbol(selected.source));
+                assert_eq!(capture.owner, ActiveLoanOwner::Closure(*closure));
+                assert_eq!(*environment, receipt.flat_chosen);
+                assert_eq!(backing.point(), returned);
+                assert_eq!(backing.target(), UnitDropTarget::Named(selected.source));
+                assert!(!raw.drops.contains(backing));
             }
             for invalid in [
                 ORIGINAL.replace("read(ys)", "read(xs)"),

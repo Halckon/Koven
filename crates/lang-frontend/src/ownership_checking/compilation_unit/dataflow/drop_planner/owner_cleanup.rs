@@ -168,6 +168,7 @@ impl DropPlanner<'_, '_> {
             self.iteration_actions
                 .verify_removed_binding_owner(cause, &value)
         });
+        let before = self.facts.len();
         self.emit_owner_teardown(
             point,
             OwnerTeardown::Named {
@@ -177,6 +178,7 @@ impl DropPlanner<'_, '_> {
             value.origin,
             cause,
         );
+        self.observe_alias_call_drop(point, &value, before);
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
         for source in shared_sources {

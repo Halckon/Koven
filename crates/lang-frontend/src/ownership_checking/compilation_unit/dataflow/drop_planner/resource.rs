@@ -137,7 +137,9 @@ impl DropPlanner<'_, '_> {
         {
             self.defer_resource(expression);
         }
-        state.take(symbol)
+        let value = state.take(symbol);
+        self.observe_alias_take(expression, value.as_ref());
+        value
     }
 
     pub(super) fn merge_resource_states(

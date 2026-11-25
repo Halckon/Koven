@@ -176,6 +176,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 *owner_result = self.form_capture_owner(id, usage, state);
                 self.computed_callee_formation(id, state)?;
                 self.observe_callback_formation(id, state)?;
+                self.observe_alias_formation(id, state);
                 Ok(true)
             }
             Expression::Name => {

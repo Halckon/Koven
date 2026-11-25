@@ -13,6 +13,7 @@ mod branch_forward_scope;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
+pub(super) mod conditional_alias_cleanup;
 mod control;
 mod expression;
 mod field_read;
@@ -78,6 +79,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
@@ -217,6 +219,7 @@ struct DropPlanner<'a, 'checker> {
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
+    alias_cleanup: conditional_alias_cleanup::Plans<'a>,
     callback_cleanup: callback_prefix_cleanup::Scope,
     named_callable_cleanup: named_callable_cleanup::Scope,
     computed_callee: computed_callee_cleanup::Scope,
@@ -282,6 +285,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
+            alias_cleanup: conditional_alias_cleanup::Plans::new(checker),
             callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),

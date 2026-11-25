@@ -97,7 +97,7 @@ pub(super) struct Analysis {
         dead_code,
         reason = "private frontend proof until the scoped planner consumes it"
     )]
-    conditional_aliases: Vec<conditional_alias::Witness>,
+    conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
@@ -455,7 +455,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
-        conditional_aliases.extend(checker.conditional_alias.complete.into_values().flatten());
+        conditional_aliases.extend(drop_analysis.conditional_aliases);
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);

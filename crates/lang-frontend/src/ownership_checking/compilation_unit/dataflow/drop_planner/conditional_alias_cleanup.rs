@@ -1,0 +1,302 @@
+//! Scoped plans for the exact immutable formation, one take, and terminal named call.
+use super::super::{Checker, conditional_alias::Witness};
+use super::{
+    DropPlanner, ExpressionId, OwnedValue, PlannerDropFact, PlannerDropPoint, PlannerDropTarget,
+    StatementId, UnitSymbolId, ValueState, owner_cleanup::OwnerTeardown,
+};
+use crate::{
+    ownership_checking::{
+        UnitClosureCaptureSource, UnitDropFact, UnitIterationCleanupAction as Action,
+    },
+    type_checking::UnitExpressionId,
+};
+use std::collections::BTreeMap;
+
+pub(super) struct Plans<'a> {
+    sites: BTreeMap<usize, &'a Witness>,
+    current: Option<Box<Current<'a>>>,
+    pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
+}
+
+struct Current<'a> {
+    witness: &'a Witness,
+    armed: Option<usize>,
+    arms: [Option<Formation>; 2],
+    first: Option<OwnedValue>,
+    taken: bool,
+    chosen: Option<OwnedValue>,
+    invalid: bool,
+}
+
+struct Formation {
+    identity: UnitExpressionId,
+    origins: [crate::source::Span; 2],
+    rows: Option<[UnitDropFact; 2]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super) struct Receipt {
+    pub(in super::super) witness: Witness,
+    pub(in super::super) branch_exits: [[UnitDropFact; 2]; 2],
+    pub(in super::super) flat_chosen: UnitDropFact,
+    pub(in super::super) arms: [[Action; 3]; 2],
+}
+
+impl<'a> Plans<'a> {
+    pub(super) fn new(checker: &'a Checker<'_>) -> Self {
+        Self {
+            sites: checker
+                .conditional_alias
+                .complete
+                .values()
+                .flatten()
+                .map(|witness| (witness.site.statements[0].index(), witness))
+                .collect(),
+            current: None,
+            complete: BTreeMap::new(),
+        }
+    }
+}
+
+impl DropPlanner<'_, '_> {
+    pub(super) fn begin_alias_binding(&mut self, statement: StatementId) {
+        if !self.loop_boundaries.is_empty() {
+            return;
+        }
+        let Some(witness) = self.alias_cleanup.sites.get(&statement.index()).copied() else {
+            return;
+        };
+        let duplicate = self
+            .alias_cleanup
+            .complete
+            .insert(witness.site.call, None)
+            .is_some();
+        if let Some(current) = self.alias_cleanup.current.as_mut() {
+            current.invalid = true;
+        } else if !duplicate {
+            self.alias_cleanup.current = Some(Box::new(Current {
+                witness,
+                armed: None,
+                arms: [None, None],
+                first: None,
+                taken: false,
+                chosen: None,
+                invalid: false,
+            }));
+        }
+    }
+
+    pub(super) fn start_alias_arm(&mut self, split: ExpressionId, index: usize) -> Option<usize> {
+        let id = self.checker.unit_expression(split);
+        let current = self
+            .alias_cleanup
+            .current
+            .as_mut()
+            .filter(|current| current.witness.site.split == id)?;
+        if current.armed.replace(index).is_some() {
+            current.invalid = true;
+            return None;
+        }
+        Some(self.facts.len())
+    }
+
+    pub(super) fn observe_alias_formation(&mut self, expression: ExpressionId, state: &ValueState) {
+        let Some(current) = self.alias_cleanup.current.as_mut() else {
+            return;
+        };
+        let Some(index) = current.armed else { return };
+        let ids = &current.witness.site.arms;
+        let formation = self.checker.unit_expression(expression);
+        if ids[index].formation != formation {
+            return;
+        }
+        let origins = ids.each_ref().map(|arm| {
+            state
+                .position(arm.source)
+                .map(|slot| state.values[slot].origin)
+        });
+        let [Some(left), Some(right)] = origins else {
+            return;
+        };
+        current.invalid |= current.arms[index]
+            .replace(Formation {
+                identity: formation,
+                origins: [left, right],
+                rows: None,
+            })
+            .is_some();
+    }
+
+    pub(super) fn finish_alias_arm(
+        &mut self,
+        split: ExpressionId,
+        index: usize,
+        base: Option<usize>,
+    ) {
+        let Some(base) = base else { return };
+        let Some(current) = self.alias_cleanup.current.as_mut() else {
+            return;
+        };
+        if current.armed.take() != Some(index) {
+            current.invalid = true;
+            return;
+        }
+        let Some(arm) = current.arms[index].as_mut() else {
+            current.invalid = true;
+            return;
+        };
+        let point = PlannerDropPoint::BranchExit {
+            control: split,
+            branch: index,
+        };
+        let mut rows = self.facts[base..]
+            .iter()
+            .filter(|row| row.point() == point)
+            .map(|row| row.into_unit(self.checker.source_unit));
+        let (Some(a), Some(b), None) = (rows.next(), rows.next(), rows.next()) else {
+            return;
+        };
+        let sources = current.witness.site.arms.each_ref().map(|arm| arm.source);
+        let expected = |index| {
+            (
+                crate::ownership_checking::UnitDropTarget::Named(sources[index]),
+                arm.origins[index],
+            )
+        };
+        let actual = |row: UnitDropFact| (row.target(), row.value_origin());
+        if [actual(a), actual(b)] == [expected(0), expected(1)]
+            || [actual(a), actual(b)] == [expected(1), expected(0)]
+        {
+            arm.rows = Some([a, b]);
+        }
+    }
+
+    pub(super) fn observe_alias_insert(
+        &mut self,
+        statement: StatementId,
+        symbol: UnitSymbolId,
+        state: &ValueState,
+    ) {
+        let Some(current) = self.alias_cleanup.current.as_mut() else {
+            return;
+        };
+        let site = &current.witness.site;
+        if statement == site.statements[0] && symbol == site.initial {
+            current.first = state
+                .position(symbol)
+                .map(|slot| state.values[slot].clone());
+        } else if statement == site.statements[1]
+            && symbol == site.chosen
+            && current.taken
+            && state.position(site.initial).is_none()
+        {
+            current.chosen = state
+                .position(symbol)
+                .map(|slot| state.values[slot].clone());
+        }
+    }
+
+    pub(super) fn observe_alias_take(
+        &mut self,
+        expression: ExpressionId,
+        value: Option<&OwnedValue>,
+    ) {
+        let Some(current) = self.alias_cleanup.current.as_mut() else {
+            return;
+        };
+        let Some(value) = value else { return };
+        let Some(original) = &current.first else {
+            return;
+        };
+        if value.symbol == original.symbol {
+            let exact = self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .is_ok_and(|node| node.span() == current.witness.site.alias_use);
+            current.invalid |=
+                !exact || value != original || std::mem::replace(&mut current.taken, true);
+        }
+    }
+
+    pub(super) fn observe_alias_call_drop(
+        &mut self,
+        point: PlannerDropPoint,
+        value: &OwnedValue,
+        before: usize,
+    ) {
+        let Some(current) = self.alias_cleanup.current.as_ref() else {
+            return;
+        };
+        let witness = current.witness;
+        if point != PlannerDropPoint::CallReturn(witness.site.call.expression())
+            || value.symbol != witness.site.chosen
+        {
+            return;
+        }
+        let Some(current) = self.alias_cleanup.current.take() else {
+            return;
+        };
+        if current.invalid
+            || current.armed.is_some()
+            || !current.taken
+            || current.chosen.as_ref() != Some(value)
+        {
+            return;
+        }
+        let [row] = &self.facts[before..] else { return };
+        let flat = row.into_unit(self.checker.source_unit);
+        if row.point() != point
+            || row.target() != PlannerDropTarget::Named(value.symbol)
+            || flat.value_origin() != value.origin
+        {
+            return;
+        }
+        let [Some(left), Some(right)] = current.arms else {
+            return;
+        };
+        let build = |index: usize, plan: Formation| {
+            let site = &witness.site.arms[index];
+            if plan.identity != site.formation {
+                return None;
+            }
+            let source = site.source;
+            let row = OwnerTeardown::Named {
+                symbol: value.symbol,
+                _closure: Some(plan.identity.expression()),
+            }
+            .fact(point, value.origin)
+            .into_unit(self.checker.source_unit);
+            let backing =
+                PlannerDropFact::new(point, PlannerDropTarget::Named(source), plan.origins[index])
+                    .into_unit(self.checker.source_unit);
+            Some((
+                plan.rows?,
+                [
+                    super::owner_transport::capture::shared_capture_end_action(
+                        plan.identity,
+                        UnitClosureCaptureSource::Symbol(source),
+                    ),
+                    Action::Drop(row),
+                    Action::Drop(backing),
+                ],
+            ))
+        };
+        let (Some((left_rows, left)), Some((right_rows, right))) =
+            (build(0, left), build(1, right))
+        else {
+            return;
+        };
+        self.alias_cleanup.complete.insert(
+            witness.site.call,
+            Some(Receipt {
+                witness: witness.clone(),
+                branch_exits: [left_rows, right_rows],
+                flat_chosen: flat,
+                arms: [left, right],
+            }),
+        );
+    }
+}
