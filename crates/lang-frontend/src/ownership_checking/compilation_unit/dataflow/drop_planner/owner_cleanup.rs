@@ -113,16 +113,28 @@ impl DropPlanner<'_, '_> {
                     && capture.effect() == ClosureCaptureEffect::Move
                 {
                     self.drop_capture_owner(point, value.owner.as_ref(), capture.source());
-                    #[cfg(test)]
-                    super::selected_capture_replay::cleanup(point, closure, capture.source());
-                    self.push_fact(PlannerDropFact::new(
+                    let fact = PlannerDropFact::new(
                         point,
                         PlannerDropTarget::Captured {
                             closure,
                             source: capture.source(),
                         },
                         capture.reference_span(),
-                    ));
+                    );
+                    #[cfg(test)]
+                    let previous = self.iteration_actions.len();
+                    self.push_fact(fact);
+                    #[cfg(test)]
+                    super::selected_capture_replay::cleanup(
+                        point,
+                        closure,
+                        capture.source(),
+                        self.iteration_actions.newly_recorded_drop(
+                            previous,
+                            point,
+                            fact.into_unit(self.checker.source_unit),
+                        ),
+                    );
                 } else if capture.mode() == ClosureCaptureMode::Shared
                     && let UnitClosureCaptureSource::Symbol(source) = capture.source()
                 {
@@ -144,10 +156,24 @@ impl DropPlanner<'_, '_> {
             self.iteration_actions
                 .verify_removed_binding_owner(cause, &value)
         });
-        self.push_fact_with_binding_drop(
-            PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin),
-            cause,
-        );
+        let fact =
+            PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin);
+        #[cfg(test)]
+        let previous = self.iteration_actions.len();
+        self.push_fact_with_binding_drop(fact, cause);
+        #[cfg(test)]
+        if let Some(wrapper) = closure {
+            super::selected_capture_replay::owner_cleanup(
+                point,
+                wrapper,
+                value.symbol,
+                self.iteration_actions.newly_recorded_drop(
+                    previous,
+                    point,
+                    fact.into_unit(self.checker.source_unit),
+                ),
+            );
+        }
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
         for source in shared_sources {

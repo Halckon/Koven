@@ -445,6 +445,36 @@ impl ActionSource {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn newly_recorded_drop(
+        &self,
+        previous_cleanups: usize,
+        point: PlannerDropPoint,
+        expected: crate::ownership_checking::UnitDropFact,
+    ) -> Option<(usize, ActionHandle)> {
+        if self.cleanups != previous_cleanups + 1 {
+            return None;
+        }
+        let (index, cleanup) =
+            self.records
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, record)| match record {
+                    Record::Cleanup(cleanup) => Some((index, cleanup)),
+                    _ => None,
+                })?;
+        (*cleanup == (point, UnitIterationCleanupAction::Drop(expected))).then(|| {
+            (
+                previous_cleanups,
+                ActionHandle {
+                    identity: self.identity.clone(),
+                    index,
+                },
+            )
+        })
+    }
+
     pub(super) fn len(&self) -> usize {
         self.cleanups
     }

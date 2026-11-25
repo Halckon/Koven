@@ -3,7 +3,10 @@
 //! can recover it. It does not claim a child EndCaptureLoan was emitted.
 use std::cell::RefCell;
 
-use super::{ExpressionId, PlannerDropPoint, UnitStatementId, UnitSymbolId, ValueState};
+use super::{
+    ExpressionId, PlannerDropPoint, UnitStatementId, UnitSymbolId, ValueState,
+    action_source::ActionHandle,
+};
 use crate::{
     ownership_checking::{
         LoanKind, UnitClosureCaptureDescriptor, UnitClosureCaptureSource as Source, UnitDropPoint,
@@ -11,6 +14,7 @@ use crate::{
         compilation_unit::formed_tests::Fixture,
     },
     parser::Expression,
+    source::Span,
     type_checking::UnitExpressionId,
 };
 
@@ -19,6 +23,7 @@ struct Selection {
     control: ExpressionId,
     arm: usize,
     g: UnitSymbolId,
+    f: UnitSymbolId,
     wrapper: ExpressionId,
 }
 
@@ -28,19 +33,22 @@ pub(super) struct Child {
     provider: UnitStatementId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct SlotCleanup {
     arm: usize,
     child: ExpressionId,
     provider: UnitStatementId,
     borrow: Vec<Source>,
+    origin: Span,
+    captured_drop: (usize, ActionHandle),
+    owner_drop: Option<(usize, ActionHandle)>,
     point: PlannerDropPoint,
 }
 
 struct Replay {
     selection: Selection,
     incoming: Option<[ExpressionId; 2]>,
-    saved: Option<(Child, Vec<Source>)>,
+    saved: Option<(Child, Span, Vec<Source>)>,
     slot_cleanup: Option<SlotCleanup>,
 }
 
@@ -104,18 +112,27 @@ pub(super) fn before_move(
     })
 }
 
-pub(super) fn moved(child: Child, captures: impl Iterator<Item = UnitClosureCaptureDescriptor>) {
+pub(super) fn moved(
+    child: Child,
+    origin: Span,
+    captures: impl Iterator<Item = UnitClosureCaptureDescriptor>,
+) {
     REPLAY.with_borrow_mut(|replay| {
         let replay = replay.as_mut().unwrap();
         let borrowed = captures
             .filter(|capture| capture.borrow_kind() == Some(LoanKind::Shared))
             .map(|capture| capture.source())
             .collect();
-        assert!(replay.saved.replace((child, borrowed)).is_none());
+        assert!(replay.saved.replace((child, origin, borrowed)).is_none());
     });
 }
 
-pub(super) fn cleanup(point: PlannerDropPoint, wrapper: ExpressionId, source: Source) {
+pub(super) fn cleanup(
+    point: PlannerDropPoint,
+    wrapper: ExpressionId,
+    source: Source,
+    captured_drop: Option<(usize, ActionHandle)>,
+) {
     REPLAY.with_borrow_mut(|replay| {
         let Some(replay) = replay
             .as_mut()
@@ -123,7 +140,7 @@ pub(super) fn cleanup(point: PlannerDropPoint, wrapper: ExpressionId, source: So
         else {
             return;
         };
-        let (child, borrow) = replay
+        let (child, origin, borrow) = replay
             .saved
             .take()
             .expect("actual captured child still belongs to the wrapper");
@@ -135,10 +152,36 @@ pub(super) fn cleanup(point: PlannerDropPoint, wrapper: ExpressionId, source: So
                     child: child.lambda,
                     provider: child.provider,
                     borrow,
+                    origin,
+                    captured_drop: captured_drop.expect("a real captured-slot action"),
+                    owner_drop: None,
                     point,
                 })
                 .is_none()
         );
+    });
+}
+
+pub(super) fn owner_cleanup(
+    point: PlannerDropPoint,
+    wrapper: ExpressionId,
+    symbol: UnitSymbolId,
+    owner_drop: Option<(usize, ActionHandle)>,
+) {
+    REPLAY.with_borrow_mut(|replay| {
+        let Some(replay) = replay
+            .as_mut()
+            .filter(|r| r.selection.wrapper == wrapper && r.selection.f == symbol)
+        else {
+            return;
+        };
+        let evidence = replay
+            .slot_cleanup
+            .as_mut()
+            .expect("wrapper drop follows the captured slot");
+        assert_eq!(evidence.point, point);
+        let owner_drop = owner_drop.expect("a real named-owner action");
+        assert!(evidence.owner_drop.replace(owner_drop).is_none());
     });
 }
 
@@ -149,11 +192,19 @@ fn verifies(
     provider: UnitStatementId,
     element: UnitSymbolId,
     call: ExpressionId,
+    origin: Span,
 ) -> bool {
     evidence.arm == arm
         && evidence.child == incoming[arm]
         && evidence.provider == provider
         && evidence.point == PlannerDropPoint::CallReturn(call)
+        && evidence.origin == origin
+        && evidence
+            .owner_drop
+            .as_ref()
+            .is_some_and(|(ordinal, owner)| {
+                evidence.captured_drop.0 + 1 == *ordinal && evidence.captured_drop.1.precedes(owner)
+            })
         && if arm == 0 {
             evidence.borrow == [Source::Symbol(element)]
         } else {
@@ -193,6 +244,7 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
                     control,
                     arm,
                     g,
+                    f,
                     wrapper,
                 },
                 || fixture.shared(),
@@ -211,10 +263,53 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
             };
             let element = binding.symbol();
             assert_eq!(fixture.sources.slice(binding.declaration_span()), Ok("n"));
-            assert!(verifies(&evidence, arm, incoming, statement, element, call));
+            let assignment = expr(if arm == 0 {
+                "g = ({ read(n) })"
+            } else {
+                "g = ({})"
+            });
+            let origin = fixture.parsed[0]
+                .ast()
+                .expressions()
+                .get(assignment)
+                .unwrap()
+                .span();
+            assert!(verifies(
+                &evidence, arm, incoming, statement, element, call, origin
+            ));
+            let wrong_provider = fixture.parsed[0]
+                .ast()
+                .statements()
+                .iter()
+                .map(|(id, _)| UnitStatementId::new(unit, id))
+                .find(|id| *id != statement)
+                .unwrap();
+            assert!(!verifies(
+                &evidence,
+                arm,
+                incoming,
+                wrong_provider,
+                element,
+                call,
+                origin
+            ));
             for bad in [
                 SlotCleanup {
                     arm: 1 - arm,
+                    ..evidence.clone()
+                },
+                SlotCleanup {
+                    owner_drop: Some((
+                        evidence.captured_drop.0 + 1,
+                        evidence.captured_drop.1.clone(),
+                    )),
+                    ..evidence.clone()
+                },
+                SlotCleanup {
+                    owner_drop: evidence
+                        .owner_drop
+                        .clone()
+                        .map(|(ordinal, handle)| (ordinal + 1, handle)),
                     ..evidence.clone()
                 },
                 SlotCleanup {
@@ -234,7 +329,9 @@ fn actual_planner_consumes_each_arm_and_reads_child_at_outer_slot_cleanup() {
                     ..evidence.clone()
                 },
             ] {
-                assert!(!verifies(&bad, arm, incoming, statement, element, call));
+                assert!(!verifies(
+                    &bad, arm, incoming, statement, element, call, origin
+                ));
             }
             let jump = UnitExpressionId::new(unit, jump);
             let exit = provider

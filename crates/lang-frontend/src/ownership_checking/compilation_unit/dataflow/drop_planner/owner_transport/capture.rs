@@ -53,11 +53,12 @@ impl DropPlanner<'_, '_> {
                 let value = self.take_named(expression, symbol, state);
                 #[cfg(test)]
                 if let Some(child) = child
-                    && value.is_some()
+                    && let Some(value) = value.as_ref()
                     && !state.closures.contains_key(&symbol)
                 {
                     super::super::selected_capture_replay::moved(
                         child,
+                        value.origin,
                         self.checker.captures_of(child.lambda),
                     );
                 }
