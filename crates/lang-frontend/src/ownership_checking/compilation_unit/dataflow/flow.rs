@@ -52,6 +52,7 @@ pub(super) struct CaptureRestriction {
     pub(super) origin: Span,
     pub(super) exclusive_assignment: Option<Span>,
     pub(super) write_allowed: bool,
+    pub(super) owned_environment: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

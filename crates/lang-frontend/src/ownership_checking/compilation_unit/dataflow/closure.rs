@@ -212,6 +212,26 @@ impl Checker<'_> {
                     ClosureCaptureEffect::Move,
                 ) => {
                     let binding = self.symbol_span(symbol)?;
+                    if state
+                        .immutable_captures
+                        .get(&symbol)
+                        .is_some_and(|capture| capture.owned_environment)
+                    {
+                        let mut diagnostic = Diagnostic::new(
+                            self.sources,
+                            Severity::Error,
+                            self.codes.illegal_owned_capture,
+                            "cannot move a capture out of a read-only closure environment",
+                            capture.reference_span(),
+                        )?;
+                        diagnostic.add_label(
+                            self.sources,
+                            binding,
+                            "this binding is now owned by the enclosing closure",
+                        )?;
+                        self.diagnostics.push(diagnostic);
+                        continue;
+                    }
                     if self
                         .bindings
                         .get(&symbol)
@@ -297,6 +317,7 @@ impl Checker<'_> {
                         symbol,
                         CaptureRestriction {
                             origin: capture.reference_span(),
+                            owned_environment: capture.mode() == ClosureCaptureMode::Owned,
                             exclusive_assignment: capture.exclusive_assignment(),
                             write_allowed: capture.borrow_kind() == Some(LoanKind::Exclusive)
                                 && self.supports_capture_write(symbol),
