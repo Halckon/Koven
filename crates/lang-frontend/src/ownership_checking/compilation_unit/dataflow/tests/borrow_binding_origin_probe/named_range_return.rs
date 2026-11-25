@@ -166,6 +166,28 @@ fun main(): Unit {{ scan() }}
 
 #[test]
 fn named_range_loop_block_return_preserves_exact_ownership() {
+    assert_exact_named_range_return_arm(
+        "block { return }",
+        &[
+            "block { println(\"extra\"); return }",
+            "block { block { return } }",
+        ],
+    );
+}
+
+#[test]
+fn named_range_loop_print_return_preserves_exact_ownership() {
+    assert_exact_named_range_return_arm(
+        r#"println("logged"); return"#,
+        &[
+            "observe(part); return",
+            r#"println("logged"); println("extra"); return"#,
+            r#"println("value=${item}"); return"#,
+        ],
+    );
+}
+
+fn assert_exact_named_range_return_arm(arm: &str, blocked_arms: &[&str]) {
     use crate::ownership_checking::{
         UnitDropPoint as Point, UnitDropTarget, UnitIterationCleanupAction as Action,
         UnitIterationExitKind as Exit, UnitLoanTarget, UnitValueDeliveryKind,
@@ -181,7 +203,7 @@ fun scan(): Unit {{
     val xs = listOf(7,9)
     borrow val part = take(xs,2)
     for (item in part) {{
-        if (item == 7) {{ block {{ return }} }}
+        if (item == 7) {{ {arm} }}
     }}
     observe(part)
     consume(xs)
@@ -265,7 +287,7 @@ fun main(): Unit {{ scan() }}
         }));
         let control = UnitExpressionId::new(
             f.source(0),
-            f.expression(0, "if (item == 7) { block { return } }"),
+            f.expression(0, &format!("if (item == 7) {{ {arm} }}")),
         );
         assert_eq!(
             owned
@@ -278,14 +300,15 @@ fun main(): Unit {{ scan() }}
                 ))
             ))
         );
-        for blocked in [
-            exact.replace("block { return }", "block { println(\"extra\"); return }"),
-            exact.replace("block { return }", "block { block { return } }"),
-            exact.replace(
-                "    observe(part)\n    consume(xs)",
-                "    consume(xs)\n    observe(part)",
-            ),
-        ] {
+        let early_move = exact.replace(
+            "    observe(part)\n    consume(xs)",
+            "    consume(xs)\n    observe(part)",
+        );
+        for blocked in blocked_arms
+            .iter()
+            .map(|blocked| exact.replace(arm, blocked))
+            .chain(std::iter::once(early_move))
+        {
             let rejected =
                 Fixture::range_receiver_source("unsupported-block-return.ko", &blocked, rooted)
                     .shared();

@@ -459,6 +459,13 @@ fn named_range_loop_block_return_preserves_exact_ssa() {
     assert_return_cleanup_ssa(&conditional_block_return_source());
 }
 
+#[test]
+fn named_range_loop_print_return_preserves_exact_ssa() {
+    let source =
+        conditional_return_source().replace("{ return }", r#"{ println("logged"); return }"#);
+    assert_return_cleanup_ssa(&source);
+}
+
 fn assert_return_cleanup_ssa(source: &str) {
     use super::{memory_unit_with_entry, unit_with_entry};
     use crate::ssa::{model::*, verify::verify_program};
@@ -504,7 +511,7 @@ fn assert_return_cleanup_ssa(source: &str) {
             .expect("early descriptor retirement");
         let early_drop = early_ops
             .iter()
-            .position(|op| matches!(op, Operation::Drop { .. }))
+            .rposition(|op| matches!(op, Operation::Drop { .. }))
             .expect("early original owner");
         assert!(early_end >= 2);
         assert!(
@@ -520,14 +527,38 @@ fn assert_return_cleanup_ssa(source: &str) {
             ),
             "exact early element/provider/descriptor/source/owner order: {early_ops:?}"
         );
-        assert_eq!(
-            early_ops
+        if source.contains(r#"println("logged")"#) {
+            let prints: Vec<_> = early_ops
                 .iter()
-                .filter(|op| matches!(op, Operation::Drop { .. }))
-                .count(),
-            1,
-            "the iteration and Unit records denote one physical owner retirement",
-        );
+                .enumerate()
+                .filter(|(_, op)| {
+                    matches!(
+                        op,
+                        Operation::PrintString { .. } | Operation::PrintLiteral { .. }
+                    )
+                })
+                .collect();
+            let [(printed, op)] = prints.as_slice() else {
+                panic!("exact one prefix print: {early_ops:?}");
+            };
+            assert!(*printed < early_end - 2);
+            if let Operation::PrintString { value } = **op {
+                assert!(
+                    early_ops[*printed + 1..early_end - 2]
+                        .iter()
+                        .any(|op| matches!(op, Operation::BorrowEnd { loan } if loan == value))
+                );
+            }
+        } else {
+            assert_eq!(
+                early_ops
+                    .iter()
+                    .filter(|op| matches!(op, Operation::Drop { .. }))
+                    .count(),
+                1,
+                "the iteration and Unit records denote one physical owner retirement",
+            );
+        }
         let call_named = |op: &Operation, name| {
             matches!(op, Operation::DirectCall { callee, .. }
             if module.function(*callee).unwrap().name.contains(name))

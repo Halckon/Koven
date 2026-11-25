@@ -929,7 +929,7 @@ pub(crate) fn validate_bindings(
                         range_loop_reuses.get(&fact.binding()).copied()
                         && control.source_unit() == fact.binding().source_unit()
                         && transfer.is_none_or(|transfer| {
-                            exact_range_loop_transfer_arm(file, control, transfer)
+                            exact_range_loop_transfer_arm(file, typed, control, transfer)
                         })
                     {
                         allowed.insert(control.expression().index());

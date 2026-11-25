@@ -276,7 +276,7 @@ impl Checker<'_> {
         body: StatementId,
         item: crate::name_resolution::UnitSymbolId,
     ) -> Option<ExpressionId> {
-        use crate::parser::{BinaryOperator, IntegerLiteralKind, LiteralKind, StringPart};
+        use crate::parser::{BinaryOperator, IntegerLiteralKind, LiteralKind};
         let ast = self.parsed.ast();
         let classify = || -> Option<ExpressionId> {
             let single = |id| {
@@ -329,23 +329,34 @@ impl Checker<'_> {
             {
                 return Some(control);
             }
-            let print = single(*then_branch)?;
-            let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
-            else {
-                return None;
-            };
-            let [literal] = arguments.as_slice() else {
-                return None;
-            };
-            let Expression::String { parts } = ast.expressions().get(literal.value).ok()?.payload()
-            else {
-                return None;
-            };
-            (self.typed.call(self.unit_expression(print))?.prints_line()
-                && parts.iter().all(|part| matches!(part, StringPart::Text(_))))
-            .then_some(control)
+            self.named_range_loop_literal_print(single(*then_branch)?)
+                .then_some(control)
         };
         classify()
+    }
+
+    fn named_range_loop_literal_print(&self, print: ExpressionId) -> bool {
+        use crate::parser::StringPart;
+        let ast = self.parsed.ast();
+        let Ok(call) = ast.expressions().get(print) else {
+            return false;
+        };
+        let Expression::Call { arguments, .. } = call.payload() else {
+            return false;
+        };
+        let [literal] = arguments.as_slice() else {
+            return false;
+        };
+        let Ok(argument) = ast.expressions().get(literal.value) else {
+            return false;
+        };
+        let Expression::String { parts } = argument.payload() else {
+            return false;
+        };
+        self.typed
+            .call(self.unit_expression(print))
+            .is_some_and(|call| call.prints_line())
+            && parts.iter().all(|part| matches!(part, StringPart::Text(_)))
     }
 
     /// This exact otherwise-empty loop arm has one explicit transfer.
@@ -382,7 +393,7 @@ impl Checker<'_> {
     fn named_range_loop_transfer_expression(
         &self,
         control: ExpressionId,
-        allow_single_return_block: bool,
+        allow_return_forms: bool,
     ) -> Option<ExpressionId> {
         let ast = self.parsed.ast();
         let Expression::If {
@@ -398,12 +409,30 @@ impl Checker<'_> {
         else {
             return None;
         };
+        if let [prefix, terminal] = elements.as_slice()
+            && allow_return_forms
+        {
+            let Statement::Expression { expression: prefix } =
+                ast.statements().get(*prefix).ok()?.payload()
+            else {
+                return None;
+            };
+            if !self.named_range_loop_literal_print(*prefix) {
+                return None;
+            }
+            let Statement::Expression { expression } =
+                ast.statements().get(*terminal).ok()?.payload()
+            else {
+                return None;
+            };
+            return Some(*expression);
+        }
         let [only] = elements.as_slice() else {
             return None;
         };
         let node = ast.statements().get(*only).ok()?;
         let node = match node.payload() {
-            Statement::Block { elements } if allow_single_return_block => {
+            Statement::Block { elements } if allow_return_forms => {
                 let [only] = elements.as_slice() else {
                     return None;
                 };

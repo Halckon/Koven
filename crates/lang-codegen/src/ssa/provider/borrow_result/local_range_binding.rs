@@ -76,6 +76,7 @@ pub(super) fn is_local_range_binding(
 // any independently valid jump that happens to occur in the same source.
 pub(super) fn exact_range_loop_transfer_arm(
     file: &lang_frontend::parser::ParsedFile,
+    typed: &CompilationUnitTypes,
     control: UnitExpressionId,
     transfer: NamedRangeLoopTransfer<UnitExpressionId>,
 ) -> bool {
@@ -103,6 +104,37 @@ pub(super) fn exact_range_loop_transfer_arm(
     let Statement::ControlBody { elements } = arm.payload() else {
         return false;
     };
+    if let [prefix, terminal] = elements.as_slice()
+        && matches!(transfer, NamedRangeLoopTransfer::Return(_))
+    {
+        let Ok(prefix) = ast.statements().get(*prefix) else {
+            return false;
+        };
+        let Statement::Expression { expression: print } = prefix.payload() else {
+            return false;
+        };
+        let Ok(call) = ast.expressions().get(*print) else {
+            return false;
+        };
+        let Expression::Call { arguments, .. } = call.payload() else {
+            return false;
+        };
+        let [literal] = arguments.as_slice() else {
+            return false;
+        };
+        let Ok(argument) = ast.expressions().get(literal.value) else {
+            return false;
+        };
+        let Expression::String { parts } = argument.payload() else {
+            return false;
+        };
+        return typed.call(UnitExpressionId::new(jump.source_unit(), *print)).is_some_and(|call| call.prints_line())
+            && parts.iter().all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_)))
+            && ast.statements().get(*terminal).is_ok_and(|node|
+                matches!(node.payload(), Statement::Expression { expression } if *expression == jump.expression()))
+            && ast.expressions().get(jump.expression()).is_ok_and(|node|
+                matches!(node.payload(), Expression::Return { value: None, .. }));
+    }
     let [only] = elements.as_slice() else {
         return false;
     };
