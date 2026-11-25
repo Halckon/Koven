@@ -1,5 +1,5 @@
 //! Pair of actual continuing inputs for a terminal, same-round capture choice.
-//! It does not describe a closure move, a retirement, or lowering admission.
+//! The sole child retirement is recorded only from the actual normal-call removal.
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
     ast::StatementId,
@@ -32,6 +32,92 @@ pub(in super::super) struct Pair {
     pub(super) site: Site,
     provider_loan: ActiveLoan,
     capture: ActiveLoan,
+    pub(super) retirement: Option<Retirement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Retirement {
+    pub(super) call: UnitExpressionId,
+    pub(super) provider: UnitStatementId,
+    pub(super) closure: UnitExpressionId,
+    pub(super) element: UnitSymbolId,
+    pub(super) origin: Span,
+}
+
+impl Retirement {
+    pub(super) fn verifies(&self, pair: &Pair, arm: usize, call: UnitExpressionId) -> bool {
+        arm == 0
+            && self.call == call
+            && call == pair.site.call
+            && self.provider == pair.site.provider
+            && self.closure == pair.site.formations[arm]
+            && self.element == pair.site.element
+            && self.origin == pair.capture.origin
+    }
+}
+
+pub(super) struct Watch {
+    total: usize,
+    removed: Option<ActiveLoan>,
+}
+
+impl Watch {
+    pub(super) fn removed(&mut self, loan: &ActiveLoan) {
+        self.total += 1;
+        if self.total == 1 {
+            self.removed = Some(loan.clone());
+        }
+    }
+
+    fn uniquely_removed(&self, expected: &ActiveLoan) -> bool {
+        self.total == 1 && self.removed.as_ref() == Some(expected)
+    }
+}
+
+impl Pair {
+    pub(super) fn watch(&self, state: &State, call: UnitExpressionId) -> Option<Watch> {
+        let site = self.site;
+        let held = state.pending_closure_calls.get(&call)?;
+        let children = state.closure_captures.get(&site.wrapper)?;
+        (call == site.call
+            && self.retirement.is_none()
+            && held.len() == 1
+            && held.contains(&site.wrapper)
+            && children.len() == 2
+            && site.formations.iter().all(|child| children.contains(child))
+            && state
+                .loans
+                .iter()
+                .filter(|loan| matches!(loan.owner, ActiveLoanOwner::Closure(_)))
+                .eq([&self.capture])
+            && site.active_element(state) == Some(&self.provider_loan))
+        .then_some(Watch {
+            total: 0,
+            removed: None,
+        })
+    }
+
+    pub(super) fn finish(&self, watch: Watch, state: &State) -> Option<Retirement> {
+        let site = self.site;
+        if !watch.uniquely_removed(&self.capture)
+            || site.active_element(state) != Some(&self.provider_loan)
+            || state.pending_closure_calls.contains_key(&site.call)
+            || state.closure_captures.contains_key(&site.wrapper)
+            || state
+                .loans
+                .iter()
+                .any(|loan| matches!(loan.owner, ActiveLoanOwner::Closure(_)))
+        {
+            return None;
+        }
+        Some(Retirement {
+            call: site.call,
+            provider: site.provider,
+            closure: site.formations[0],
+            element: site.element,
+            origin: self.capture.origin,
+        })
+    }
 }
 
 pub(super) struct Incoming {
@@ -96,6 +182,7 @@ impl Site {
             site: self,
             provider_loan: left.provider,
             capture: left.child?,
+            retirement: None,
         })
     }
 }
@@ -107,9 +194,14 @@ impl Checker<'_> {
         checked: &Result<Flows, crate::ownership_checking::OwnershipCheckingError>,
     ) {
         if let Some(site) = site
-            && (!checked.as_ref().is_ok_and(|flow| {
-                flow.next.is_none() && flow.breaks.is_some() && flow.continues.is_none()
-            }) || self.call_dispatch.get(&site.call) != Some(&true))
+            && (!self
+                .guarded_capture_inputs
+                .get(&site.control)
+                .is_some_and(|pair| pair.as_ref().is_some_and(|pair| pair.retirement.is_some()))
+                || !checked.as_ref().is_ok_and(|flow| {
+                    flow.next.is_none() && flow.breaks.is_some() && flow.continues.is_none()
+                })
+                || self.call_dispatch.get(&site.call) != Some(&true))
         {
             self.guarded_capture_inputs.insert(site.control, None);
         }
@@ -356,6 +448,46 @@ break } }";
             assert_eq!(pair.site.call, expr("f()"));
             assert_eq!(pair.site.jump, expr("break"));
             assert_eq!(receipt.plan.control, pair.site.control);
+            let end = pair
+                .retirement
+                .as_ref()
+                .expect("real checker removed the sole loan");
+            assert_eq!(receipt.plan.arms[0].retirement.as_ref(), Some(end));
+            assert!(receipt.plan.arms[1].retirement.is_none());
+            let mut removals = Watch {
+                total: 0,
+                removed: None,
+            };
+            assert!(!removals.uniquely_removed(&pair.capture));
+            removals.removed(&pair.capture);
+            assert!(removals.uniquely_removed(&pair.capture));
+            assert!(!removals.uniquely_removed(&pair.provider_loan));
+            removals.removed(&pair.capture);
+            assert!(!removals.uniquely_removed(&pair.capture));
+            assert!(end.verifies(pair, 0, pair.site.call));
+            assert!(!end.verifies(pair, 1, pair.site.call));
+            assert!(!end.verifies(pair, 0, pair.site.jump));
+            assert!(
+                !Retirement {
+                    closure: pair.site.formations[1],
+                    ..end.clone()
+                }
+                .verifies(pair, 0, pair.site.call)
+            );
+            assert!(
+                !Retirement {
+                    element: pair.site.selected,
+                    ..end.clone()
+                }
+                .verifies(pair, 0, pair.site.call)
+            );
+            assert!(
+                !Retirement {
+                    call: pair.site.wrapper,
+                    ..end.clone()
+                }
+                .verifies(pair, 0, pair.site.call)
+            );
             for (arm, formation) in receipt.plan.arms.iter().zip(pair.site.formations) {
                 assert_eq!(arm.formation, formation);
                 let [captured, named] = &arm.drops;

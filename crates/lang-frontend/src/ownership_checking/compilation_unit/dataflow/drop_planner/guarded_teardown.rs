@@ -1,6 +1,6 @@
 //! Isolated teardown plans for two continuing concrete environments.
-//! No child retirement, normal cleanup replacement or lowering admission.
-use super::super::guarded_capture_incoming::Site;
+//! Records the actual guarded checker retirement; no flat cleanup replacement.
+use super::super::guarded_capture_incoming::{Retirement, Site};
 use super::{DropPlanner, ExpressionId, OwnedValue, PlannerDropPoint, UnitSymbolId, ValueState};
 use super::{action_source::ActionSource, owner_cleanup::OwnerTeardown};
 use crate::ownership_checking::{
@@ -37,6 +37,7 @@ pub(in super::super) struct Plan {
 pub(in super::super) struct Arm {
     pub(in super::super) formation: crate::type_checking::UnitExpressionId,
     pub(in super::super) drops: [UnitDropFact; 2],
+    pub(in super::super) retirement: Option<Retirement>,
 }
 
 impl DropPlanner<'_, '_> {
@@ -158,52 +159,61 @@ impl DropPlanner<'_, '_> {
             {
                 return None;
             }
+            let pair = self
+                .checker
+                .guarded_capture_inputs
+                .get(&site.control)?
+                .as_ref()?;
+            let retirement = pair.retirement.as_ref()?;
+            if !retirement.verifies(pair, 0, self.checker.unit_expression(call)) {
+                return None;
+            }
             let removed = state.clone().take(owner)?;
             let point = PlannerDropPoint::CallReturn(call);
-            let scope = |formation, child: OwnedValue| {
+            let scope = |arm, formation, child: OwnedValue| {
                 if child.symbol != site.selected || child.scope_depth != removed.scope_depth {
                     return None;
                 }
                 let mut actions = ActionSource::default();
-                for (target, origin) in [
-                    (
-                        OwnerTeardown::Captured {
-                            wrapper: site.wrapper.expression(),
-                            source: moved.source(),
-                        },
-                        moved.reference_span(),
-                    ),
-                    (
-                        OwnerTeardown::Named {
-                            symbol: owner,
-                            _closure: Some(site.wrapper.expression()),
-                        },
-                        removed.origin,
-                    ),
-                ] {
+                let mut emit = |target: OwnerTeardown, origin| {
                     let drop = target
                         .fact(point, origin)
                         .into_unit(self.checker.source_unit);
+                    let before = actions.len();
                     actions.push((point, UnitIterationCleanupAction::Drop(drop)));
+                    let (ordinal, handle) = actions.newly_recorded_drop(before, point, drop)?;
+                    Some((drop, ordinal, handle))
+                };
+                let (captured, first, handle) = emit(
+                    OwnerTeardown::Captured {
+                        wrapper: site.wrapper.expression(),
+                        source: moved.source(),
+                    },
+                    moved.reference_span(),
+                )?;
+                let (named, next, owner_handle) = emit(
+                    OwnerTeardown::Named {
+                        symbol: owner,
+                        _closure: Some(site.wrapper.expression()),
+                    },
+                    removed.origin,
+                )?;
+                if actions.len() != 2 || first + 1 != next || !handle.precedes(&owner_handle) {
+                    return None;
                 }
-                let mut issued = actions.iter();
-                let (_, UnitIterationCleanupAction::Drop(captured)) = issued.next()? else {
-                    return None;
-                };
-                let (_, UnitIterationCleanupAction::Drop(named)) = issued.next()? else {
-                    return None;
-                };
                 Some(Arm {
                     formation,
-                    drops: [captured.clone(), named.clone()],
+                    drops: [captured, named],
+                    retirement: (arm == 0 && formation == retirement.closure)
+                        .then(|| retirement.clone()),
                 })
             };
             let [left, right] = pending.moved_children;
             Some(Plan {
                 control: site.control,
                 arms: [
-                    scope(site.formations[0], left)?,
-                    scope(site.formations[1], right)?,
+                    scope(0, site.formations[0], left)?,
+                    scope(1, site.formations[1], right)?,
                 ],
             })
         })();

@@ -445,7 +445,6 @@ impl ActionSource {
             .collect()
     }
 
-    #[cfg(test)]
     pub(super) fn newly_recorded_drop(
         &self,
         previous_cleanups: usize,

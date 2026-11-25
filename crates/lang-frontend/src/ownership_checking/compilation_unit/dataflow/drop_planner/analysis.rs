@@ -115,11 +115,14 @@ pub(super) fn plan_with_observations(
             let pair = checker.guarded_capture_inputs.get(&control)?.as_ref()?;
             (plan.control == pair.site.control
                 && plan.arms[0].formation != plan.arms[1].formation
-                && plan.arms[0].drops == plan.arms[1].drops)
-                .then(|| guarded_teardown::Receipt {
-                    pair: pair.clone(),
-                    plan,
-                })
+                && plan.arms[0].drops == plan.arms[1].drops
+                && plan.arms[0].retirement.as_ref() == pair.retirement.as_ref()
+                && plan.arms[0].retirement.is_some()
+                && plan.arms[1].retirement.is_none())
+            .then(|| guarded_teardown::Receipt {
+                pair: pair.clone(),
+                plan,
+            })
         })
         .collect();
     Ok(Analysis {
