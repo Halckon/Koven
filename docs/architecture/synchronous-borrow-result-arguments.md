@@ -190,7 +190,7 @@ initializer 把已验证的两条真实来源 loan 交给同一个 `part`；绑�
 同一原列表还可同时支持两条独立的内联绑定，例如第一条 `take(id(xs), 1)`、第二条
 `drop(id(xs), 1)`。真实标准库 SSA 核对各自的原始和返回 loan：第一条使用结束后仅清理
 第一条链，第二条仍可读原列表的另一段；第二条清理后才移交 owner。Mac native 确认两个
-切片依次读取不同元素、同一原列表只释放一次。一个同步 Unit 消费者可以接收两个来自不同已形成列表的匿名 Range，两个独立来源都保持到实际消费结束；同根与更高实参数不纳入该路径。同步 `observe(drop(take(id(xs), n), 1))` 也可让匿名父 Range 先结束、子 Range 继续保护同一列表；只限两层已证明的声明型来源。若把子 Range 绑定为 `borrow val child = drop(take(id(xs), n), 1)`，同一列表仍受保护，直到该绑定的最后一次读取。
+切片依次读取不同元素、同一原列表只释放一次。一个同步 Unit 消费者可以接收两个来自不同已形成列表的匿名 Range，两个独立来源都保持到实际消费结束；同根与更高实参数不纳入该路径。同根匿名双实参已隔离验证：`take(id(xs), n)` 与 `drop(id(xs), n)` 的两个 Range 和来源链独立，实际 `compare` 返回后按反序结束两链，再唯一释放共同列表。双 Unit 布局、镜像实参顺序均过 SSA/LLVM 和 macOS native；输出随实参顺序反转。默认仍报 L0164，隔离试验内保有同根借用时提前 move 仍报 L0135。临时补丁已撤回，不是生产准入。同步 `observe(drop(take(id(xs), n), 1))` 也可让匿名父 Range 先结束、子 Range 继续保护同一列表；只限两层已证明的声明型来源。若把子 Range 绑定为 `borrow val child = drop(take(id(xs), n), 1)`，同一列表仍受保护，直到该绑定的最后一次读取。
 
 直接迭代 `for (item in take(id(xs), n)) { observe(item) }` 只支持固定直线函数的单个循环、同步 Borrow 元素的 Unit 消费者，不借用绑定路径。
 count 在 `take` 返回后先结束，每轮先结束元素；实际 exhaustion 与唯一受限的 `if (stop) { break }` 各自结束 provider、Range、两层来源，最后释放原列表，共享出口不重复清理。不开放其他跳转或循环形状。
