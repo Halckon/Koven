@@ -1,0 +1,160 @@
+//! The owned alias records a move and terminal retirement, not a capture loan.
+use super::*;
+
+impl Scope {
+    pub(super) fn owned_arm(&mut self, index: usize, flows: &Flows, state: &State) {
+        let arm = &self.site.arms[index];
+        let other = &self.site.arms[1 - index];
+        let accepted = flows.breaks.is_none()
+            && flows.continues.is_none()
+            && state.moved.get(&arm.source) == Some(&arm.origin)
+            && !state.moved.contains_key(&other.source)
+            && state
+                .closure_captures
+                .get(&arm.formation)
+                .is_some_and(|children| children.is_empty())
+            && !state.closure_captures.contains_key(&other.formation)
+            && state
+                .loans
+                .iter()
+                .all(|loan| loan.owner != ActiveLoanOwner::Closure(arm.formation));
+        self.invalid |= !accepted || self.moves[index].replace(arm.origin).is_some();
+    }
+
+    pub(super) fn retains_arms(&self, state: &State) -> bool {
+        match self.site.capture {
+            CapturePolicy::Shared => self.live_pair(state).is_some(),
+            CapturePolicy::Owned => self.site.arms.iter().zip(self.moves).all(|(arm, origin)| {
+                origin == Some(arm.origin)
+                    && state.moved.get(&arm.source) == Some(&arm.origin)
+                    && state
+                        .closure_captures
+                        .get(&arm.formation)
+                        .is_some_and(|children| children.is_empty())
+                    && state
+                        .loans
+                        .iter()
+                        .all(|loan| loan.owner != ActiveLoanOwner::Closure(arm.formation))
+            }),
+        }
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn finish_owned_alias(
+        &mut self,
+        site: Site,
+        moves: [Option<Span>; 2],
+        checked: &Result<Flows, super::super::OwnershipCheckingError>,
+        valid: bool,
+    ) {
+        let witness = (|| {
+            let flows = checked.as_ref().ok()?;
+            let [Some(left), Some(right)] = moves else {
+                return None;
+            };
+            (valid && flows.next.is_some() && flows.breaks.is_none() && flows.continues.is_none())
+                .then(|| OwnedWitness {
+                    site: site.clone(),
+                    moves: [left, right],
+                })
+        })();
+        self.conditional_alias
+            .owned_complete
+            .entry(site.call)
+            .and_modify(|prior| {
+                if prior.as_ref() != witness.as_ref() {
+                    *prior = None;
+                }
+            })
+            .or_insert(witness);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    const OWNED_ALIAS: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { var f: move () -> Unit = if (flag) (move { read(xs) }) else (move { read(ys) })\nval g = f\nval used = g() }";
+
+    #[test]
+    fn original_owned_move_alias_observes_distinct_true_moves_and_direct_retirement() {
+        use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("owned-move-alias.ko", OWNED_ALIAS, rooted);
+            let shared = fixture.shared();
+            assert!(shared.clone().validate().is_ok());
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            assert!(raw.deferred.is_empty());
+            let [proof] = raw.owned_conditional_aliases.as_slice() else {
+                panic!(
+                    "exact per-arm semantic move/transfer/call proof; {:?}",
+                    raw.drops
+                );
+            };
+            let id = |s| UnitExpressionId::new(fixture.source(0), fixture.expression(0, s));
+            assert_eq!(proof.site.call, id("g()"));
+            assert_eq!(proof.site.initial, fixture.local(0, "f"));
+            assert_eq!(proof.site.chosen, fixture.local(0, "g"));
+            for (index, (name, lambda)) in
+                [("xs", "move { read(xs) }"), ("ys", "move { read(ys) }")]
+                    .into_iter()
+                    .enumerate()
+            {
+                let identity = &proof.site.arms[index];
+                assert_eq!(identity.formation, id(lambda));
+                assert_eq!(fixture.sources.slice(proof.moves[index]), Ok(name));
+                assert_eq!(identity.origin, proof.moves[index]);
+                let roots = raw
+                    .drops
+                    .iter()
+                    .filter(|fact| fact.target() == UnitDropTarget::Named(identity.source))
+                    .collect::<Vec<_>>();
+                let [root] = roots.as_slice() else {
+                    panic!("one independent drop, only on the opposite arm");
+                };
+                assert_eq!(
+                    root.point(),
+                    UnitDropPoint::BranchExit {
+                        control: proof.site.split,
+                        branch: 1 - index
+                    }
+                );
+            }
+            assert!(
+                raw.conditional_aliases.is_empty(),
+                "no Shared receipt/child End"
+            );
+            let terminal = raw
+                .drops
+                .iter()
+                .filter(|row| row.point() == UnitDropPoint::CallReturn(proof.site.call))
+                .collect::<Vec<_>>();
+            let [environment] = terminal.as_slice() else {
+                panic!("only g's terminal drop");
+            };
+            assert_eq!(
+                environment.target(),
+                UnitDropTarget::Named(proof.site.chosen)
+            );
+            for invalid in [
+                OWNED_ALIAS.replace("move { read(ys) }", "move { read(xs) }"),
+                OWNED_ALIAS.replace("if (flag)", "if (true)"),
+                OWNED_ALIAS.replace("val g = f", "f = move {}\nval g = f"),
+                OWNED_ALIAS.replace("val used = g()", "val used = g()\nval repeated = g()"),
+            ] {
+                let fixture =
+                    Fixture::standard_source("owned-move-alias-negative.ko", &invalid, rooted);
+                let shared = fixture.shared();
+                assert!(
+                    fixture
+                        .dataflow(&fixture.parts(&shared))
+                        .owned_conditional_aliases
+                        .is_empty(),
+                    "{invalid}"
+                );
+            }
+        }
+    }
+}

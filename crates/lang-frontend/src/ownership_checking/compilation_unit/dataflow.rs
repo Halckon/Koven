@@ -93,6 +93,8 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[cfg(test)]
+    owned_conditional_aliases: Vec<conditional_alias::OwnedWitness>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
@@ -317,6 +319,8 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    #[cfg(test)]
+    let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
     let mut callback_prefixes = Vec::new();
@@ -404,6 +408,15 @@ pub(super) fn analyze(
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
+        #[cfg(test)]
+        owned_conditional_aliases.extend(
+            checker
+                .conditional_alias
+                .owned_complete
+                .values()
+                .flatten()
+                .cloned(),
+        );
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
         #[cfg(feature = "d10-catalog-experiment")]
@@ -553,6 +566,8 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        #[cfg(test)]
+        owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
         callback_prefixes.clear();
@@ -571,6 +586,8 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        #[cfg(test)]
+        owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
         callback_prefixes,

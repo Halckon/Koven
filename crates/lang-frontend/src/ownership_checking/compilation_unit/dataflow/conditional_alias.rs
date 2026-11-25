@@ -1,12 +1,16 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
 mod nested_choice;
+mod owned;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::NestedWitness;
 
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
-    ownership_checking::{LoanKind, UnitClosureCaptureSource, UnitLoanFact, UnitLoanTarget},
+    ownership_checking::{
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource, UnitLoanFact,
+        UnitLoanTarget,
+    },
     parser::{Expression, Item, Statement, VariableKind, WhenCondition},
     source::Span,
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeKind},
@@ -18,6 +22,18 @@ pub(in crate::ownership_checking::compilation_unit) struct Identity {
     pub(in crate::ownership_checking::compilation_unit) formation: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) source: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) origin: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CapturePolicy {
+    Shared,
+    Owned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OwnedWitness {
+    site: Site,
+    moves: [Span; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +48,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) chosen: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) arms: [Identity; 2],
+    capture: CapturePolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +61,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Witness {
 pub(super) struct Scope {
     site: Site,
     incoming: [Option<ActiveLoan>; 2],
+    moves: [Option<Span>; 2],
     observed_statements: usize,
     when_split_seen: bool,
     retired: bool,
@@ -58,6 +76,7 @@ pub(super) struct Observations {
     current: Option<Box<Scope>>,
     nested: nested_choice::Observations,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
+    pub(super) owned_complete: BTreeMap<UnitExpressionId, Option<OwnedWitness>>,
 }
 
 pub(super) struct Retirement<const N: usize> {
@@ -70,6 +89,20 @@ impl<const N: usize> Retirement<N> {
     pub(super) fn removed(&mut self, loan: &ActiveLoan) {
         if let Some(index) = self.loans.iter().position(|expected| expected == loan) {
             self.invalid |= std::mem::replace(&mut self.removed[index], true);
+        }
+    }
+}
+
+pub(super) enum AliasRetirement {
+    Shared(Retirement<2>),
+    Owned { unexpected_loan: bool },
+}
+
+impl AliasRetirement {
+    pub(super) fn removed(&mut self, loan: &ActiveLoan) {
+        match self {
+            Self::Shared(watch) => watch.removed(loan),
+            Self::Owned { unexpected_loan } => *unexpected_loan = true,
         }
     }
 }
@@ -112,6 +145,7 @@ impl Checker<'_> {
         self.conditional_alias.current = Some(Box::new(Scope {
             site,
             incoming: [None, None],
+            moves: [None, None],
             observed_statements: 0,
             when_split_seen: false,
             retired: false,
@@ -138,6 +172,7 @@ impl Checker<'_> {
         let Scope {
             site,
             incoming,
+            moves,
             observed_statements,
             when_split_seen,
             retired,
@@ -146,6 +181,18 @@ impl Checker<'_> {
             view,
             view_ended,
         } = *scope;
+        if site.capture == CapturePolicy::Owned {
+            self.finish_owned_alias(
+                site,
+                moves,
+                checked,
+                !invalid
+                    && retired
+                    && diagnostics == self.diagnostics.len()
+                    && observed_statements == 3,
+            );
+            return;
+        }
         let witness = (|| {
             let flows = checked.as_ref().ok()?;
             let [Some(left), Some(right)] = incoming else {
@@ -212,6 +259,10 @@ impl Checker<'_> {
         let Some(state) = &flows.next else { return };
         let arm = &scope.site.arms[index];
         let other = &scope.site.arms[1 - index];
+        if scope.site.capture == CapturePolicy::Owned {
+            scope.owned_arm(index, flows, state);
+            return;
+        }
         let mut loans = state
             .loans
             .iter()
@@ -256,12 +307,12 @@ impl Checker<'_> {
         };
         let accepted = match index {
             0 => {
-                scope.live_pair(state).is_some()
+                scope.retains_arms(state)
                     && !state.moved.contains_key(&scope.site.initial)
                     && scope.binding_is_pair(state, scope.site.initial)
             }
             1 => {
-                scope.live_pair(state).is_some()
+                scope.retains_arms(state)
                     && !state.closures.contains_key(&scope.site.initial)
                     && state.moved.get(&scope.site.initial) == Some(&scope.site.alias_use)
                     && !state.moved.contains_key(&scope.site.chosen)
@@ -333,7 +384,7 @@ impl Checker<'_> {
         &self,
         call: UnitExpressionId,
         flows: &Flows,
-    ) -> Option<Retirement<2>> {
+    ) -> Option<AliasRetirement> {
         let scope = self.conditional_alias.current.as_ref()?;
         if scope.invalid
             || scope.retired
@@ -354,17 +405,40 @@ impl Checker<'_> {
         {
             return None;
         }
-        Some(Retirement {
+        if scope.site.capture == CapturePolicy::Owned {
+            let has_other = state
+                .closures
+                .values()
+                .chain(
+                    state
+                        .pending_closure_calls
+                        .iter()
+                        .filter(|(id, _)| **id != call)
+                        .map(|(_, origins)| origins),
+                )
+                .any(|origins| {
+                    let held = state.closure_tree(origins.iter().copied());
+                    scope
+                        .site
+                        .arms
+                        .iter()
+                        .any(|arm| held.contains(&arm.formation))
+                });
+            return (!has_other && scope.retains_arms(state)).then_some(AliasRetirement::Owned {
+                unexpected_loan: false,
+            });
+        }
+        Some(AliasRetirement::Shared(Retirement {
             loans: scope.live_pair(state)?,
             removed: [false; 2],
             invalid: false,
-        })
+        }))
     }
 
     pub(super) fn finish_conditional_alias_retirement(
         &mut self,
         call: UnitExpressionId,
-        watch: Option<Retirement<2>>,
+        watch: Option<AliasRetirement>,
         flows: &Flows,
     ) {
         if let Some(scope) = self
@@ -374,17 +448,35 @@ impl Checker<'_> {
             .filter(|scope| scope.site.call == call)
         {
             scope.retired = watch.is_some_and(|watch| {
-                !watch.invalid
-                    && watch.removed == [true; 2]
-                    && flows.next.as_ref().is_some_and(|state| {
-                        !state.pending_closure_calls.contains_key(&call)
-                            && watch.loans.iter().all(|loan| !state.loans.contains(loan))
-                    })
+                flows.next.as_ref().is_some_and(|state| {
+                    !state.pending_closure_calls.contains_key(&call)
+                        && match watch {
+                            AliasRetirement::Shared(watch) => {
+                                !watch.invalid
+                                    && watch.removed == [true; 2]
+                                    && watch.loans.iter().all(|loan| !state.loans.contains(loan))
+                            }
+                            AliasRetirement::Owned { unexpected_loan } => {
+                                !unexpected_loan
+                                    && scope.site.arms.iter().all(|arm| {
+                                        !state.closure_captures.contains_key(&arm.formation)
+                                    })
+                            }
+                        }
+                })
             });
         }
     }
 
     fn conditional_capture_identity(&self, lambda: ExpressionId) -> Option<Identity> {
+        self.conditional_capture_for(lambda, CapturePolicy::Shared)
+    }
+
+    fn conditional_capture_for(
+        &self,
+        lambda: ExpressionId,
+        policy: CapturePolicy,
+    ) -> Option<Identity> {
         if !matches!(
             self.parsed.ast().expressions().get(lambda).ok()?.payload(),
             Expression::Lambda { .. }
@@ -397,7 +489,13 @@ impl Checker<'_> {
             return None;
         };
         if captures.next().is_some()
-            || capture.borrow_kind() != Some(LoanKind::Shared)
+            || match policy {
+                CapturePolicy::Shared => capture.borrow_kind() != Some(LoanKind::Shared),
+                CapturePolicy::Owned => {
+                    capture.mode() != ClosureCaptureMode::Owned
+                        || capture.effect() != ClosureCaptureEffect::Move
+                }
+            }
             || !self.is_move_only_variable(source)
         {
             return None;
@@ -428,7 +526,7 @@ impl Checker<'_> {
                 return None;
             };
             let Item::Variable {
-                kind: VariableKind::Val,
+                kind,
                 name,
                 initializer,
                 ..
@@ -436,7 +534,7 @@ impl Checker<'_> {
             else {
                 return None;
             };
-            Some((*self.marker_symbol(*name)?, ungroup(*initializer)?))
+            Some((*kind, *self.marker_symbol(*name)?, ungroup(*initializer)?))
         };
         let reference = |expression| {
             let node = ast.expressions().get(expression).ok()?;
@@ -445,9 +543,18 @@ impl Checker<'_> {
             }
             Some((self.reference_symbol(node.span())?, node.span()))
         };
-        let (initial, split) = declaration(first)?;
-        let (chosen, alias_rhs) = declaration(alias)?;
-        let (_, call) = declaration(invoke)?;
+        let (first_kind, initial, split) = declaration(first)?;
+        let (VariableKind::Val, chosen, alias_rhs) = declaration(alias)? else {
+            return None;
+        };
+        let (VariableKind::Val, _, call) = declaration(invoke)? else {
+            return None;
+        };
+        let capture = match first_kind {
+            VariableKind::Val => CapturePolicy::Shared,
+            VariableKind::Var => CapturePolicy::Owned,
+            VariableKind::BorrowVal(_) => return None,
+        };
         let (alias_binding, alias_use) = reference(alias_rhs)?;
         if initial != alias_binding
             || initial == chosen
@@ -496,6 +603,9 @@ impl Checker<'_> {
             }
             _ => return None,
         };
+        if capture == CapturePolicy::Owned && view_operand.is_some() {
+            return None;
+        }
         let (condition, then_branch, other, when_condition) = match payload(split)? {
             Expression::If {
                 condition,
@@ -507,7 +617,7 @@ impl Checker<'_> {
                 subject: None,
                 entries,
                 ..
-            } if view_operand.is_none() => {
+            } if view_operand.is_none() && capture == CapturePolicy::Shared => {
                 let [first, otherwise] = entries.as_slice() else {
                     return None;
                 };
@@ -547,7 +657,7 @@ impl Checker<'_> {
                 return None;
             };
             let lambda = ungroup(*expression)?;
-            self.conditional_capture_identity(lambda)
+            self.conditional_capture_for(lambda, capture)
         };
         let arms = [arm(then_branch)?, arm(other)?];
         if arms[0].formation == arms[1].formation || arms[0].source == arms[1].source {
@@ -564,6 +674,7 @@ impl Checker<'_> {
             initial,
             chosen,
             arms,
+            capture,
         })
     }
 }
