@@ -323,6 +323,9 @@ impl Checker<'_> {
                 return None;
             }
             let print = single(*then_branch)?;
+            if self.named_range_loop_break(control).is_some() {
+                return Some(control);
+            }
             let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
             else {
                 return None;
@@ -339,5 +342,37 @@ impl Checker<'_> {
             .then_some(control)
         };
         classify()
+    }
+
+    /// This exact otherwise-empty loop arm has one explicit exit. The
+    /// frontend can finish the named loan after the join, but codegen still
+    /// needs separate sealed authority for this exit.
+    pub(super) fn named_range_loop_break(&self, control: ExpressionId) -> Option<ExpressionId> {
+        let ast = self.parsed.ast();
+        let Expression::If {
+            then_branch,
+            else_branch: None,
+            ..
+        } = ast.expressions().get(control).ok()?.payload()
+        else {
+            return None;
+        };
+        let Statement::ControlBody { elements } =
+            ast.statements().get(*then_branch).ok()?.payload()
+        else {
+            return None;
+        };
+        let [only] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
+        else {
+            return None;
+        };
+        matches!(
+            ast.expressions().get(*expression).ok()?.payload(),
+            Expression::Break { .. }
+        )
+        .then_some(*expression)
     }
 }

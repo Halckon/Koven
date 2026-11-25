@@ -36,7 +36,9 @@ pub trait UnitPreflightFacts: sealed::Sealed {
 
     /// Confirm the exact Range loop-body control against actual iteration,
     /// last-use and owner-delivery records.
-    fn named_range_loop_reuse_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
+    fn named_range_loop_reuse_controls(
+        &self,
+    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
         HashMap::new()
     }
 
@@ -216,7 +218,9 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         self.index_closed_range_join_controls(|_| {})
     }
 
-    fn named_range_loop_reuse_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
+    fn named_range_loop_reuse_controls(
+        &self,
+    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
         CompilationUnitOwnership::named_range_loop_reuse_controls(self)
     }
 
@@ -306,7 +310,7 @@ impl CompilationUnitOwnership {
     /// Passive validation for the bounded named-Range loop use.
     pub(super) fn named_range_loop_reuse_controls(
         &self,
-    ) -> HashMap<UnitSymbolId, UnitExpressionId> {
+    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
         use UnitIterationCleanupAction as Action;
         use UnitIterationExitKind as Exit;
         let results = self.borrow_results();
@@ -375,6 +379,10 @@ impl CompilationUnitOwnership {
                 || [row.source, row.body_control, row.observer, row.consume, row.consumed_operand]
                     .iter().any(|id| id.source_unit() != source_unit)
                 || row.body_control == row.source || row.observer == row.consume
+                || row.break_transfer.is_some_and(|jump|
+                    jump.source_unit() != source_unit
+                    || [row.body_control, row.source, row.observer, row.consume, row.consumed_operand]
+                        .contains(&jump))
                 || drops.contains(&row.root)
                 || ends.get(&symbol).copied().flatten() != Some(row.end)
             { return None; }
@@ -396,6 +404,7 @@ impl CompilationUnitOwnership {
             { return None; }
             let mut fallthrough = false;
             let mut exhaustion = false;
+            let mut explicit_break = false;
             for exit in plan.exits() {
                 match exit.kind() {
                     Exit::Fallthrough if !fallthrough => {
@@ -413,15 +422,30 @@ impl CompilationUnitOwnership {
                         { return None; }
                         exhaustion = true;
                     }
+                    Exit::Break(jump)
+                        if !explicit_break
+                            && row.break_transfer == Some(jump)
+                            && exit.point() == UnitDropPoint::ControlTransfer(jump) =>
+                    {
+                        if !matches!(exit.actions(), [
+                            Action::EndBinding { statement: owner, symbol: ended },
+                            Action::EndElement(id),
+                            Action::FinishProvider(finish),
+                            Action::EndSource(source),
+                        ] if *owner == statement && *ended == element.symbol()
+                            && *id == statement && *finish == statement && *source == statement)
+                        { return None; }
+                        explicit_break = true;
+                    }
                     _ => return None,
                 }
             }
             let moved = (*moves.get(&row.root)?)?;
-            (fallthrough && exhaustion
+            (fallthrough && exhaustion && explicit_break == row.break_transfer.is_some()
                 && moved.call() == row.consume
                 && moved.argument() == row.consumed_operand
                 && moved.place().is_some_and(|place| place.is_root()))
-            .then_some((symbol, row.body_control))
+            .then_some((symbol, (row.body_control, row.break_transfer)))
         }).collect()
     }
 }

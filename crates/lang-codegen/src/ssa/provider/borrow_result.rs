@@ -917,8 +917,13 @@ pub(crate) fn validate_bindings(
                     {
                         allowed.insert(control.expression().index());
                     }
-                    if let Some(control) = range_loop_reuses.get(&fact.binding()).copied()
+                    if let Some((control, break_transfer)) =
+                        range_loop_reuses.get(&fact.binding()).copied()
                         && control.source_unit() == fact.binding().source_unit()
+                        && break_transfer.is_none_or(|jump| {
+                            jump.source_unit() == fact.binding().source_unit()
+                                && exact_range_loop_break_arm(file, control, jump)
+                        })
                     {
                         allowed.insert(control.expression().index());
                     }
@@ -938,4 +943,38 @@ pub(crate) fn validate_bindings(
         }
     }
     Ok(())
+}
+
+// The qualified authority is for this if's exact single break, not merely
+// any independently valid break that happens to occur in the same source.
+fn exact_range_loop_break_arm(
+    file: &lang_frontend::parser::ParsedFile,
+    control: UnitExpressionId,
+    jump: UnitExpressionId,
+) -> bool {
+    let ast = file.ast();
+    let Ok(control) = ast.expressions().get(control.expression()) else {
+        return false;
+    };
+    let Expression::If {
+        then_branch,
+        else_branch: None,
+        ..
+    } = control.payload()
+    else {
+        return false;
+    };
+    let Ok(arm) = ast.statements().get(*then_branch) else {
+        return false;
+    };
+    let Statement::ControlBody { elements } = arm.payload() else {
+        return false;
+    };
+    let [only] = elements.as_slice() else {
+        return false;
+    };
+    ast.statements().get(*only).is_ok_and(|node|
+        matches!(node.payload(), Statement::Expression { expression } if *expression == jump.expression()))
+        && ast.expressions().get(jump.expression()).is_ok_and(|node|
+            matches!(node.payload(), Expression::Break { .. }))
 }

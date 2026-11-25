@@ -508,6 +508,9 @@ impl Checker<'_> {
                         loop_exit,
                         source: self.unit_expression(source),
                         body_control: self.unit_expression(body_control),
+                        break_transfer: self
+                            .named_range_loop_break(body_control)
+                            .map(|jump| self.unit_expression(jump)),
                         binding,
                         root,
                         observer: self.unit_expression(*observer),

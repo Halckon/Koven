@@ -331,6 +331,7 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
     pub(crate) loop_exit: P,
     pub(crate) source: E,
     pub(crate) body_control: E,
+    pub(crate) break_transfer: Option<E>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) observer: E,

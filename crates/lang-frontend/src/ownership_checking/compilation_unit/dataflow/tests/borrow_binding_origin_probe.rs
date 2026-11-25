@@ -627,7 +627,7 @@ fun main(): Unit {{
             owned
                 .named_range_loop_reuse_controls()
                 .get(&binding.binding()),
-            Some(&witness.body_control)
+            Some(&(witness.body_control, None))
         );
         let mut missing_provider = owned.clone();
         missing_provider
@@ -698,6 +698,177 @@ fun main(): Unit {{
                 "{:?}",
                 rejected.diagnostics()
             );
+        }
+    }
+}
+
+#[test]
+fn named_range_loop_reuse_conditional_break_retires_provider_then_keeps_descriptor_through_observer() {
+    use crate::ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+        UnitIterationExitKind as Exit, UnitLoanTarget, UnitValueDeliveryKind,
+    };
+    let provider = include_str!("../../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    let source = format!(
+        r#"{provider}
+fun observe(part: View<Int>): Unit {{
+    if (part.size == 2) {{ println("view") }}
+}}
+fun consume(own xs: List<Int>): Unit {{
+    if (xs.size == 2) {{ println("owner") }}
+}}
+fun main(): Unit {{
+    val xs = listOf(7, 9)
+    borrow val part = take(xs, 2)
+    for (item in part) {{
+        if (item == 7) {{ break }}
+    }}
+    observe(part)
+    consume(xs)
+}}
+"#
+    );
+    for rooted in [false, true] {
+        let f = Fixture::range_receiver_source("named-range-break.ko", &source, rooted);
+        let (owned, events) = capture(|| f.shared());
+        assert!(
+            owned.diagnostics().is_empty() && owned.deferred().is_empty(),
+            "rooted={rooted}: {:?} {:?}",
+            owned.diagnostics(),
+            owned.deferred()
+        );
+        let ids = |spelling| UnitExpressionId::new(f.source(0), f.expression(0, spelling));
+        let [binding] = owned.borrow_results().bindings() else {
+            panic!("one real Range descriptor: {:?}", owned.diagnostics())
+        };
+        let UnitLoanTarget::Place(original) = binding.origin() else {
+            panic!("original list root")
+        };
+        let matching = owned.iterations().iter().find(|plan| {
+            matches!(plan.source(), Some(UnitLoanTarget::Place(place))
+                if place.root() == binding.binding())
+        });
+        let break_id = ids("break");
+        let control = ids("if (item == 7) { break }");
+        assert_eq!(
+            owned
+                .named_range_loop_reuse_controls()
+                .get(&binding.binding()),
+            Some(&(control, Some(break_id))),
+        );
+        let mut missing_break = owned.clone();
+        for plan in &mut missing_break.iterations {
+            plan.exits
+                .retain(|exit| exit.point() != UnitDropPoint::ControlTransfer(break_id));
+        }
+        assert!(missing_break.named_range_loop_reuse_controls().is_empty());
+        let mut unqualified = owned.clone();
+        unqualified.borrow_results.named_range_loop_reuses[0].break_transfer = None;
+        assert!(unqualified.named_range_loop_reuse_controls().is_empty());
+        let mut wrong_point = owned.clone();
+        for plan in &mut wrong_point.iterations {
+            for exit in &mut plan.exits {
+                if exit.point() == UnitDropPoint::ControlTransfer(break_id) {
+                    exit.point = UnitDropPoint::ControlTransfer(control);
+                }
+            }
+        }
+        assert!(wrong_point.named_range_loop_reuse_controls().is_empty());
+        let mut wrong_owner = owned.clone();
+        for plan in &mut wrong_owner.iterations {
+            for exit in &mut plan.exits {
+                if exit.point() == UnitDropPoint::ControlTransfer(break_id)
+                    && let Action::EndBinding { symbol, .. } = &mut exit.actions[0]
+                {
+                    *symbol = binding.binding();
+                }
+            }
+        }
+        assert!(wrong_owner.named_range_loop_reuse_controls().is_empty());
+        let plan = matching.expect("actual original-Range iteration");
+        let provider = plan.descriptor().statement();
+        let exit = plan
+            .exits()
+            .iter()
+            .find(|exit| {
+                matches!(exit.kind(), Exit::Break(id)
+            if id == break_id)
+            })
+            .expect("exact explicit break exit");
+        assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(break_id));
+        let [element] = plan.bindings() else {
+            panic!("one loop item")
+        };
+        assert!(matches!(exit.actions(),
+            [Action::EndBinding { statement, symbol }, Action::EndElement(end),
+             Action::FinishProvider(finish), Action::EndSource(source)]
+            if *statement == provider && *symbol == element.symbol()
+                && *end == provider && *finish == provider && *source == provider));
+        assert!(!exit.actions().iter().any(|action| matches!(action,
+            Action::Drop(drop) if drop.target() == UnitDropTarget::Named(original.root()))));
+        let exhaustion = plan
+            .exits()
+            .iter()
+            .find(|exit| matches!(exit.kind(), Exit::Exhaustion))
+            .expect("separate exhaustion");
+        assert_eq!(exhaustion.point(), UnitDropPoint::LoopExit(provider));
+        assert!(
+            matches!(exhaustion.actions(), [Action::FinishProvider(finish), Action::EndSource(source)]
+            if *finish == provider && *source == provider)
+        );
+        let [end] = owned.borrow_results().ends() else {
+            panic!("one descriptor end")
+        };
+        assert_eq!(end.binding(), binding.binding());
+        let UnitDropPoint::AfterStatement(observer) = end.point() else {
+            panic!("descriptor must not retire at either loop exit")
+        };
+        assert!(
+            matches!(f.parsed[0].ast().statements().get(observer.statement()).unwrap().payload(),
+            crate::parser::Statement::Expression { expression } if *expression == ids("observe(part)").expression())
+        );
+        assert_eq!(binding.source_loan().unwrap().call(), ids("take(xs, 2)"));
+        removal_index(&owned, &events, binding, end);
+        let consume = ids("consume(xs)");
+        assert!(owned.value_deliveries().iter().any(|delivery| {
+            delivery.call() == consume
+                && delivery.kind() == UnitValueDeliveryKind::Move
+                && delivery
+                    .place()
+                    .is_some_and(|place| place.is_root() && place.root() == original.root())
+        }));
+        assert!(
+            !owned
+                .drops()
+                .iter()
+                .any(|row| row.target() == UnitDropTarget::Named(original.root()))
+        );
+        for negative in [
+            source.replace(
+                "    observe(part)\n    consume(xs)",
+                "    consume(xs)\n    observe(part)",
+            ),
+            source.replace("if (item == 7) { break }", "if (item == 7) { continue }"),
+            source.replace(
+                "if (item == 7) { break }",
+                "if (item == 7) { break }; println(\"other\")",
+            ),
+        ] {
+            assert_ne!(negative, source);
+            let blocked =
+                Fixture::range_receiver_source("blocked-range-break.ko", &negative, rooted)
+                    .shared();
+            assert!(
+                blocked
+                    .diagnostics()
+                    .iter()
+                    .any(|diag| diag.code().to_string() == "L0135"),
+                "{:?}",
+                blocked.diagnostics()
+            );
+            assert!(blocked.named_range_loop_reuse_controls().is_empty());
         }
     }
 }
