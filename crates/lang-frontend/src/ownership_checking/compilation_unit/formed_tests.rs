@@ -441,3 +441,5 @@ fn formed_history_final_gate_preserves_source_identity_and_clears_incomplete_res
     assert!(raw.deferred.is_empty());
     assert!(shared.formed_owned_locals().is_empty());
 }
+
+mod branch_local_closure;
