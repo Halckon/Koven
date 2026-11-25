@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Sealed scope of an immutable conditional formation followed by an alias and call.
+    fn conditional_alias_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        None
+    }
+
     /// Scoped borrowed conditional callback retirement in a direct declaration call.
     fn callback_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
         None
@@ -327,6 +335,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn conditional_alias_cleanup(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        self.conditional_alias_cleanups.get(&scope)
+    }
+
     fn callback_cleanup(&self, call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
         self.callback_cleanups.get(&call)
     }

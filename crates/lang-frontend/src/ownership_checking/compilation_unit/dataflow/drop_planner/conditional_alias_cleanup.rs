@@ -35,11 +35,11 @@ struct Formation {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in super::super) struct Receipt {
-    pub(in super::super) witness: Witness,
-    pub(in super::super) branch_exits: [[UnitDropFact; 2]; 2],
-    pub(in super::super) flat_chosen: UnitDropFact,
-    pub(in super::super) arms: [[Action; 3]; 2],
+pub(in crate::ownership_checking::compilation_unit) struct Receipt {
+    pub(in crate::ownership_checking::compilation_unit) witness: Witness,
+    pub(in crate::ownership_checking::compilation_unit) branch_exits: [[UnitDropFact; 2]; 2],
+    pub(in crate::ownership_checking::compilation_unit) flat_chosen: UnitDropFact,
+    pub(in crate::ownership_checking::compilation_unit) arms: [[Action; 3]; 2],
 }
 
 impl<'a> Plans<'a> {

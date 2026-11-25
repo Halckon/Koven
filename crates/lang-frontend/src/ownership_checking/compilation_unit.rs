@@ -93,6 +93,7 @@ mod binding;
 mod callback_prefix_cleanup;
 mod capture;
 mod computed_callee_cleanup;
+mod conditional_alias_cleanup;
 mod constant;
 #[cfg(test)]
 mod constants_tests;
@@ -102,6 +103,7 @@ mod guarded_capture_layout;
 mod named_callable_cleanup;
 pub use callback_prefix_cleanup::{UnitCallbackCleanup, UnitCallbackTerminal};
 pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
+pub use conditional_alias_cleanup::UnitConditionalAliasCleanup;
 pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
 mod iteration;
 mod iteration_validation;
@@ -458,6 +460,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) conditional_alias_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
     pub(super) named_callable_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,

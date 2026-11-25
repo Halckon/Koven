@@ -94,6 +94,18 @@ impl CompilationUnitOwnership {
             Vec::new()
         };
         Self {
+            conditional_alias_cleanups: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .conditional_aliases
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = UnitConditionalAliasCleanup::new(receipt);
+                        (cleanup.scope(), cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
             callback_cleanups: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .callback_prefixes

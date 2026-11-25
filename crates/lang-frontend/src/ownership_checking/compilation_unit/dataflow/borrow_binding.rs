@@ -501,7 +501,7 @@ impl Checker<'_> {
         if site.is_some() {
             self.guarded_capture_site = site;
         }
-        let alias = self.enter_conditional_alias(elements);
+        let alias = self.enter_conditional_alias(scope, elements);
         let checked = self.check_elements(elements, state);
         self.finish_conditional_alias(alias, &checked);
         self.guarded_capture_site = previous;

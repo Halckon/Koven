@@ -5,6 +5,8 @@ mod callable_slots;
 mod callback_prefix;
 #[path = "guarded_capture_unit_retirement_tests/computed_callee.rs"]
 mod computed_callee;
+#[path = "guarded_capture_unit_retirement_tests/conditional_alias.rs"]
+mod conditional_alias;
 #[path = "guarded_capture_unit_retirement_tests/conditional_reselect.rs"]
 mod conditional_reselect;
 #[path = "guarded_capture_unit_retirement_tests/held_owner.rs"]

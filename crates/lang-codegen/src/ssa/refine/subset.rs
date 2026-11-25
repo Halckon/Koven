@@ -3,6 +3,7 @@
 //! the subset keeps the existing per-family path.
 mod callable;
 mod callback_prefix;
+mod conditional_alias;
 mod container;
 #[cfg(test)]
 mod drop_scan_scope_probe;
@@ -591,6 +592,13 @@ impl Checker<'_, '_> {
             Statement::Block { elements }
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
+                let scope = lang_frontend::type_checking::UnitStatementId::new(
+                    self.inputs.source_unit,
+                    statement,
+                );
+                if self.inputs.owned.conditional_alias_cleanup(scope).is_some() {
+                    return self.conditional_alias_scope(scope, &elements);
+                }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
                     if !self.statement(element) {

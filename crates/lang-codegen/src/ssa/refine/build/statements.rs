@@ -17,6 +17,10 @@ impl Builder<'_, '_> {
             Statement::Block { elements }
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
+                let scope = UnitStatementId::new(self.inputs.source_unit, statement);
+                if let Some(receipt) = self.inputs.owned.conditional_alias_cleanup(scope).cloned() {
+                    return self.lower_conditional_alias(scope, &elements, &receipt, span);
+                }
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {

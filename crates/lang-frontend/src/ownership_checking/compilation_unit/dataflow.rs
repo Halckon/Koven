@@ -14,7 +14,7 @@ mod loan_producers;
 mod loop_spans;
 use construction::collect_construction_descriptors;
 mod computed_callee;
-mod conditional_alias;
+pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
@@ -93,11 +93,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[allow(
-        dead_code,
-        reason = "private frontend proof until the scoped planner consumes it"
-    )]
-    conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
+    pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,

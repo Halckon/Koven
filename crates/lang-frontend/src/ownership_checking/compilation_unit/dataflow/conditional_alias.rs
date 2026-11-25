@@ -11,26 +11,27 @@ use crate::{
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Identity {
-    pub(super) formation: UnitExpressionId,
-    pub(super) source: UnitSymbolId,
-    pub(super) origin: Span,
+pub(in crate::ownership_checking::compilation_unit) struct Identity {
+    pub(in crate::ownership_checking::compilation_unit) formation: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) source: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) origin: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Site {
-    pub(super) statements: [StatementId; 3],
-    pub(super) split: UnitExpressionId,
-    pub(super) call: UnitExpressionId,
-    pub(super) alias_use: Span,
-    pub(super) initial: UnitSymbolId,
-    pub(super) chosen: UnitSymbolId,
-    pub(super) arms: [Identity; 2],
+pub(in crate::ownership_checking::compilation_unit) struct Site {
+    pub(in crate::ownership_checking::compilation_unit) scope: StatementId,
+    pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
+    pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) alias_use: Span,
+    pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) chosen: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Identity; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Witness {
-    pub(super) site: Site,
+pub(in crate::ownership_checking::compilation_unit) struct Witness {
+    pub(in crate::ownership_checking::compilation_unit) site: Site,
     pub(super) loans: [ActiveLoan; 2],
 }
 
@@ -87,11 +88,15 @@ impl Scope {
 }
 
 impl Checker<'_> {
-    pub(super) fn enter_conditional_alias(&mut self, elements: &[StatementId]) -> bool {
+    pub(super) fn enter_conditional_alias(
+        &mut self,
+        scope_id: StatementId,
+        elements: &[StatementId],
+    ) -> bool {
         if self.conditional_alias.current.is_some() {
             return false;
         }
-        let Some(site) = self.conditional_alias_site(elements) else {
+        let Some(site) = self.conditional_alias_site(scope_id, elements) else {
             return false;
         };
         self.conditional_alias.current = Some(Box::new(Scope {
@@ -284,7 +289,7 @@ impl Checker<'_> {
         }
     }
 
-    fn conditional_alias_site(&self, elements: &[StatementId]) -> Option<Site> {
+    fn conditional_alias_site(&self, scope: StatementId, elements: &[StatementId]) -> Option<Site> {
         let [first, alias, invoke] = *elements else {
             return None;
         };
@@ -406,6 +411,7 @@ impl Checker<'_> {
             return None;
         }
         Some(Site {
+            scope,
             statements: [first, alias, invoke],
             split: self.unit_expression(split),
             call,

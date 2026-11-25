@@ -9,6 +9,7 @@ mod checked_edge_receipt;
 mod child_receipt;
 mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
+mod conditional_alias;
 mod container;
 mod container_for;
 mod control_bridge;

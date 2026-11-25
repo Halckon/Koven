@@ -13,7 +13,7 @@ mod branch_forward_scope;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
-pub(super) mod conditional_alias_cleanup;
+pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
 mod expression;
 mod field_read;

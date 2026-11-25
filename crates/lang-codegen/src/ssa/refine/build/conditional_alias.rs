@@ -1,0 +1,225 @@
+//! Continue the one proven immutable alias and terminal call separately in each arm.
+use super::*;
+use lang_frontend::{
+    ownership_checking::{
+        ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
+        UnitConditionalAliasCleanup, UnitIterationCleanupAction as Action,
+    },
+    parser::{Item, VariableKind},
+    type_checking::UnitCallTarget,
+};
+
+impl Builder<'_, '_> {
+    pub(super) fn lower_conditional_alias(
+        &mut self,
+        scope: UnitStatementId,
+        statements: &[StatementId],
+        receipt: &UnitConditionalAliasCleanup,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let [first, alias, invoke] = *statements else {
+            return Err(missing());
+        };
+        let (split, call) = receipt.points();
+        let (initial, chosen) = receipt.bindings();
+        if receipt.scope() != scope
+            || receipt.statements()
+                != [first, alias, invoke]
+                    .map(|id| UnitStatementId::new(self.inputs.source_unit, id))
+            || initial == chosen
+            || !self.loops.is_empty()
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+        {
+            return Err(missing());
+        }
+        let first_leaf = self.alias_initializer(first, span)?;
+        let alias_leaf = self.alias_initializer(alias, span)?;
+        let call_leaf = self.alias_initializer(invoke, span)?;
+        let (Expression::Name, alias_span) = self.node(alias_leaf)? else {
+            return Err(missing());
+        };
+        let (
+            Expression::Call {
+                arguments, callee, ..
+            },
+            call_span,
+        ) = self.node(call_leaf)?
+        else {
+            return Err(missing());
+        };
+        let (Expression::Name, callee_span) = self.node(self.ungrouped_expr(callee)?)? else {
+            return Err(missing());
+        };
+        let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
+        if self.unit(first_leaf) != split
+            || self.unit(call_leaf) != call
+            || self.reference(alias_span)? != initial
+            || self.reference(callee_span)? != chosen
+            || !arguments.is_empty()
+            || descriptor.target() != UnitCallTarget::FunctionValue
+            || descriptor.receiver().is_some()
+            || descriptor.aborts()
+            || !self.is_unit(self.expression_type(call_leaf)?)
+        {
+            return Err(missing());
+        }
+
+        let (
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            },
+            split_span,
+        ) = self.node(split.expression())?
+        else {
+            return Err(missing());
+        };
+        let (flat, actions) = receipt.terminal();
+        let point = UnitDropPoint::CallReturn(call);
+        let terminal_rows = self.collect_drops(point);
+        let terminal = self.inputs.exact_drop_ordinal(&flat).ok_or_else(missing)?;
+        if flat.point() != point
+            || flat.target() != UnitDropTarget::Named(chosen)
+            || !matches!(terminal_rows.as_slice(), [(ordinal, _, _)] if *ordinal == terminal)
+        {
+            return Err(missing());
+        }
+        let arms = receipt.arms();
+        if arms[0].0 == arms[1].0 || arms[0].1 == arms[1].1 {
+            return Err(missing());
+        }
+        let branches = [self.body.block(), self.body.block()];
+        let join = self.body.block();
+        self.condition_for_control(condition, branches[0], branches[1], split_span)?;
+        for (index, ((formation, source), branch)) in arms.into_iter().zip(branches).enumerate() {
+            let mark = self.enter(branch);
+            let enter = UnitDropPoint::BranchEntry {
+                control: split,
+                branch: index,
+            };
+            let exit = UnitDropPoint::BranchExit {
+                control: split,
+                branch: index,
+            };
+            if self.unit(self.single_control_tail([then_branch, other][index], span)?) != formation
+                || !self.collect_drops(enter).is_empty()
+            {
+                return Err(missing());
+            }
+            let instance = self.inputs.callables.get(&formation).ok_or_else(missing)?;
+            if !matches!(instance.captures.as_slice(), [capture]
+                if capture.mode == ClosureCaptureMode::Shared && capture.effect == ClosureCaptureEffect::Borrow && capture.symbol == source)
+            {
+                return Err(missing());
+            }
+            let rows = self.collect_drops(exit);
+            let expected = &receipt.branch_exits()[index];
+            if rows.len() != 2
+                || !rows.iter().zip(expected).all(|((ordinal, _, _), row)| {
+                    self.inputs.exact_drop_ordinal(row) == Some(*ordinal)
+                })
+            {
+                return Err(missing());
+            }
+            let backing = *self.bindings.get(&source).ok_or_else(missing)?;
+            let source_row = expected
+                .iter()
+                .find(|row| row.target() == UnitDropTarget::Named(source))
+                .ok_or_else(missing)?;
+            let unselected = rows
+                .iter()
+                .copied()
+                .find(|(_, target, _)| *target == UnitDropTarget::Named(arms[1 - index].1))
+                .ok_or_else(missing)?;
+            let [
+                Action::EndCaptureLoan {
+                    closure,
+                    source: UnitClosureCaptureSource::Symbol(root),
+                },
+                Action::Drop(environment),
+                Action::Drop(backing_drop),
+            ] = &actions[index]
+            else {
+                return Err(missing());
+            };
+            if *closure != formation
+                || *root != source
+                || *environment != flat
+                || backing_drop.point() != point
+                || backing_drop.target() != source_row.target()
+                || backing_drop.value_origin() != source_row.value_origin()
+            {
+                return Err(missing());
+            }
+
+            // Formation is evaluated only on its original branch. The actual proved
+            // once-only move f -> chosen changes custody, not the physical instance.
+            let chosen_owner =
+                self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
+            self.emit_drops(&[unselected])?;
+            self.finish_drops(&rows);
+            self.push(
+                ROp::CallableInvoke {
+                    callable: chosen_owner,
+                    arguments: Vec::new(),
+                },
+                Vec::new(),
+                call_span,
+            )?;
+            self.push(
+                ROp::Drop {
+                    owner: chosen_owner,
+                },
+                Vec::new(),
+                call_span,
+            )?;
+            self.temporaries.remove(&formation);
+            self.sync_dead();
+            if !self.dead.insert(source) {
+                return Err(missing());
+            }
+            self.push(ROp::Drop { owner: backing }, Vec::new(), call_span)?;
+            self.leave(mark, span)?;
+            self.goto(join, span)?;
+        }
+        let mark = self.enter(join);
+        self.leave_unclaimed(mark, span)?;
+        self.finish_drops(&terminal_rows);
+        Ok(Lowered::Unit)
+    }
+
+    fn alias_initializer(
+        &self,
+        statement: StatementId,
+        span: Span,
+    ) -> Result<ExpressionId, LoweringError> {
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let ast = self.inputs.parsed.ast();
+        let Statement::LocalVariable { declaration } = ast
+            .statements()
+            .get(statement)
+            .map_err(|_| missing())?
+            .payload()
+        else {
+            return Err(missing());
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            initializer,
+            ..
+        } = ast
+            .items()
+            .get(*declaration)
+            .map_err(|_| missing())?
+            .payload()
+        else {
+            return Err(missing());
+        };
+        self.ungrouped_expr(*initializer)
+    }
+}
