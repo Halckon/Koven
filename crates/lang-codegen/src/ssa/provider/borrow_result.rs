@@ -1,5 +1,8 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
 mod entry_string;
+mod lexical_end;
+#[cfg(test)]
+mod lexical_end_work;
 mod named_range_tail;
 mod nullable_presence;
 #[cfg(test)]
@@ -391,6 +394,12 @@ fn scope_has_binding(
     })
 }
 
+#[derive(Default)]
+struct ScopeIndexes<'facts> {
+    prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
+    ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
+}
+
 fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
@@ -399,7 +408,7 @@ fn validate_binding<'facts>(
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
     mut allowed_controls: Option<std::collections::BTreeSet<usize>>,
     observer_whiles: &std::collections::BTreeSet<usize>,
-    prefix_index: Option<&std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>>,
+    scope_indexes: Option<&ScopeIndexes<'facts>>,
 ) -> Result<(), LoweringError> {
     if file.source_id() != fact.marker_span().source_id() {
         return Err(lowering_error(
@@ -411,8 +420,9 @@ fn validate_binding<'facts>(
     prefix_scan_work::visit(0);
     let rows = owned.borrow_results().range_uses();
     let standalone;
-    let calls = if let Some(index) = prefix_index {
-        index
+    let calls = if let Some(indexes) = scope_indexes {
+        indexes
+            .prefixes
             .get_or_init(|| range_prefix::CallPrefixes::build(rows))
             .matching(fact.binding().source_unit(), fact.origin())
     } else {
@@ -431,14 +441,24 @@ fn validate_binding<'facts>(
         .collect::<Vec<_>>();
     let bindings = owned.borrow_results().bindings();
     let ends_at = |binding: UnitSymbolId, scope| {
+        #[cfg(test)]
+        lexical_end_work::visit(0);
         let expected_end =
             UnitDropPoint::AfterStatement(UnitStatementId::new(binding.source_unit(), scope));
-        let mut ends = owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|end| end.binding() == binding);
-        ends.next().is_some_and(|end| end.point() == expected_end) && ends.next().is_none()
+        let ends = owned.borrow_results().ends();
+        let matches = if let Some(indexes) = scope_indexes {
+            indexes
+                .ends
+                .get_or_init(|| lexical_end::LexicalEnds::build(ends))
+                .ends_at(binding, expected_end)
+        } else {
+            lexical_end::walk_ends_at(ends, binding, expected_end)
+        };
+        #[cfg(test)]
+        if matches {
+            lexical_end_work::visit(2);
+        }
+        matches
     };
     let scope_member = |marker, scope, metadata| {
         let Some(other) = bindings.iter().find(|other| other.marker_span() == marker) else {
@@ -881,7 +901,7 @@ pub(crate) fn validate_bindings(
     let closed_range_joins = owned.closed_range_join_controls();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
-    let prefix_index = std::cell::OnceCell::new();
+    let scope_indexes = ScopeIndexes::default();
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
@@ -910,7 +930,7 @@ pub(crate) fn validate_bindings(
                     fact,
                     Some(allowed),
                     &loops,
-                    Some(&prefix_index),
+                    Some(&scope_indexes),
                 )?;
             }
             Some(ordinary_local::Policy::NarrowedWhen) => {
@@ -955,7 +975,7 @@ pub(crate) fn validate_bindings(
                     fact,
                     allowed,
                     &Default::default(),
-                    Some(&prefix_index),
+                    Some(&scope_indexes),
                 )?;
             }
             _ => {}
