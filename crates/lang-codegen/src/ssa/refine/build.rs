@@ -6,6 +6,7 @@ mod borrow_binding;
 mod callable;
 mod checked_edge_receipt;
 mod child_receipt;
+mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
 mod container;
 mod container_for;

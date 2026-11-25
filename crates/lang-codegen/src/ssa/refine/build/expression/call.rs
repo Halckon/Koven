@@ -18,6 +18,9 @@ impl Builder<'_, '_> {
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        if let Some(receipt) = self.inputs.owned.computed_callee_cleanup(call).cloned() {
+            return self.lower_computed_callee(expression, &receipt, span);
+        }
         if let Some(receiver) =
             crate::ssa::lowering_support::non_completing_call_receiver(self.inputs.typed, call)
         {

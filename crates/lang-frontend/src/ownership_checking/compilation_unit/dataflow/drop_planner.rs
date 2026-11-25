@@ -11,7 +11,7 @@ mod borrow_transport;
 mod bounded_forward_plan;
 mod branch_forward_scope;
 mod call_loan_end;
-pub(super) mod computed_callee_cleanup;
+pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 mod control;
 mod expression;
 mod field_read;

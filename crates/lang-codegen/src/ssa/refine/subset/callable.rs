@@ -77,6 +77,25 @@ impl Checker<'_, '_> {
                                 && capture.callable_view.is_some())))
             }),
             Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
+            Ok(Expression::If {
+                condition,
+                else_branch: Some(_),
+                ..
+            }) => self
+                .inputs
+                .owned
+                .computed_callee_cleanup(id)
+                .cloned()
+                .is_some_and(|receipt| {
+                    receipt.points() == (id, self.id(callee))
+                        && values.is_empty()
+                        && self.expression(*condition)
+                        && receipt.arms().iter().all(|arm| {
+                            let (formation, _) = arm.identities();
+                            formation.source_unit() == self.inputs.source_unit
+                                && self.callable_value_expr(formation.expression())
+                        })
+                }),
             // Other temporary callees lack the frontend cleanup facts a call needs.
             _ => false,
         };

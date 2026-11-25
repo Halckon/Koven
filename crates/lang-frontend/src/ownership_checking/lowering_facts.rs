@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Scoped physical call cleanup from the successful ordinary Unit only.
+    fn computed_callee_cleanup(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitComputedCalleeCleanup> {
+        None
+    }
+
     /// Inputs to layout preflight from a complete guarded teardown; not routing authority.
     fn guarded_capture_layout(
         &self,
@@ -309,6 +317,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn computed_callee_cleanup(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<&UnitComputedCalleeCleanup> {
+        self.computed_callee_cleanups.get(&call)
+    }
+
     fn guarded_capture_layout(
         &self,
         wrapper: UnitExpressionId,

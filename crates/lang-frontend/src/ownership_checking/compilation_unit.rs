@@ -91,12 +91,14 @@ pub use loan::{
 mod analysis;
 mod binding;
 mod capture;
+mod computed_callee_cleanup;
 mod constant;
 #[cfg(test)]
 mod constants_tests;
 mod construction;
 pub(super) mod contracts;
 mod guarded_capture_layout;
+pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
 mod iteration;
 mod iteration_validation;
 mod map_iteration;
@@ -452,6 +454,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) computed_callee_cleanups:
+        std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     #[cfg(feature = "d10-catalog-experiment")]

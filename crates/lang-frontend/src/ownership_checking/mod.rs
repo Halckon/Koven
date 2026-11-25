@@ -55,7 +55,6 @@ pub use cleanup_condition::{
     CleanupOwnerValue, CleanupOwnerValueId, CleanupSelection, CleanupSelector, CleanupSelectorCopy,
     CleanupSelectorId, CleanupSelectorSource,
 };
-pub use compilation_unit::UnitGuardedCaptureLayout;
 pub use compilation_unit::loop_no_carry::{
     UnitLoopBreakBranchNoCarryFact, UnitLoopBreakPrefixFact, UnitLoopCounterBranchNoCarryFact,
     UnitLoopCounterBreakBranchNoCarryFact, UnitLoopNoCarryExitKind, UnitLoopPrefixCounterBreakFact,
@@ -126,6 +125,9 @@ pub use compilation_unit::{
     UnitShortCircuitPlan, UnitShortCircuitRhs, UnitValueDeliveryFact, UnitValueDeliveryKind,
     UnitValueDeliverySource, ValidatedCompilationUnitOwnership,
     check_compilation_unit_constant_ownership, check_compilation_unit_ownership,
+};
+pub use compilation_unit::{
+    UnitComputedCalleeArm, UnitComputedCalleeCleanup, UnitGuardedCaptureLayout,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

@@ -34,14 +34,14 @@ struct PendingArm {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
-    pub(in super::super) retirement: Retirement,
-    pub(in super::super) arms: [Arm; 2],
+    pub(in crate::ownership_checking::compilation_unit) retirement: Retirement,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in super::super) struct Arm {
-    pub(in super::super) early: UnitDropFact,
-    pub(in super::super) at_return: UnitDropFact,
+pub(in crate::ownership_checking::compilation_unit) struct Arm {
+    pub(in crate::ownership_checking::compilation_unit) early: UnitDropFact,
+    pub(in crate::ownership_checking::compilation_unit) at_return: UnitDropFact,
 }
 
 impl DropPlanner<'_, '_> {

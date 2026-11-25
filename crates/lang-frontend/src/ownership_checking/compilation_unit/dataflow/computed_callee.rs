@@ -20,10 +20,10 @@ pub(super) struct Site {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Retirement {
-    pub(super) call: UnitExpressionId,
-    pub(super) split: UnitExpressionId,
-    pub(super) arms: [(UnitExpressionId, UnitSymbolId); 2],
-    pub(super) origins: [crate::source::Span; 2],
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) arms: [(UnitExpressionId, UnitSymbolId); 2],
+    pub(in crate::ownership_checking::compilation_unit) origins: [crate::source::Span; 2],
 }
 
 impl Site {

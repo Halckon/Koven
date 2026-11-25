@@ -15,7 +15,7 @@ use construction::collect_construction_descriptors;
 mod computed_callee;
 mod container;
 mod control;
-mod drop_planner;
+pub(super) mod drop_planner;
 mod elvis;
 mod escape_witness;
 mod flow;
@@ -90,10 +90,6 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "frontend receipt awaits the branch-local planner")
-    )]
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
