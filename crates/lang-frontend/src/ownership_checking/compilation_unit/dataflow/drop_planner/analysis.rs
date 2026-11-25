@@ -126,6 +126,13 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        nested_callable_choices: planner
+            .alias_cleanup
+            .nested
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
         conditional_aliases: planner
             .alias_cleanup
             .complete

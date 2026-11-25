@@ -1,6 +1,5 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
 mod nested_choice;
-#[cfg(test)]
 pub(super) use nested_choice::NestedWitness;
 
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};

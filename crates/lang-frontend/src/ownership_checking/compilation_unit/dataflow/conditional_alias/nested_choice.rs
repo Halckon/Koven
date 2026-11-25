@@ -3,18 +3,18 @@ use super::*;
 use crate::ownership_checking::OwnershipCheckingError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Site {
-    outer: UnitExpressionId,
-    inner: UnitExpressionId,
-    statements: [StatementId; 2],
-    binding: UnitSymbolId,
-    call: UnitExpressionId,
-    leaves: [Identity; 3],
+pub(in super::super) struct Site {
+    pub(in super::super) outer: UnitExpressionId,
+    pub(in super::super) inner: UnitExpressionId,
+    pub(in super::super) statements: [StatementId; 2],
+    pub(in super::super) binding: UnitSymbolId,
+    pub(in super::super) call: UnitExpressionId,
+    pub(in super::super) leaves: [Identity; 3],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct NestedWitness {
-    site: Site,
+    pub(in super::super) site: Site,
     loans: [ActiveLoan; 3],
 }
 
@@ -239,7 +239,6 @@ impl Checker<'_> {
             .or_insert(witness);
     }
 
-    #[cfg(test)]
     pub(in super::super) fn nested_choices(&self) -> impl Iterator<Item = &NestedWitness> {
         self.conditional_alias.nested.complete.values().flatten()
     }
@@ -384,12 +383,84 @@ mod tests {
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
-            let [witness] = raw.nested_callable_choices.as_slice() else {
+            let [receipt] = raw.nested_callable_choices.as_slice() else {
                 panic!(
                     "actual inner branches and outer false only: {:?}",
                     raw.drops
                 );
             };
+            let witness = &receipt.witness;
+            use crate::ownership_checking::{
+                UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            };
+            let point = UnitDropPoint::CallReturn(witness.site.call);
+            assert_eq!(receipt.flat_binding.point(), point);
+            assert_eq!(
+                receipt.flat_binding.target(),
+                UnitDropTarget::Named(witness.site.binding)
+            );
+            assert_eq!(
+                raw.drops
+                    .iter()
+                    .filter(|row| **row == receipt.flat_binding)
+                    .count(),
+                1
+            );
+            for (index, selected) in witness.site.leaves.iter().enumerate() {
+                let branch = if index < 2 {
+                    UnitDropPoint::BranchExit {
+                        control: witness.site.inner,
+                        branch: index,
+                    }
+                } else {
+                    UnitDropPoint::BranchExit {
+                        control: witness.site.outer,
+                        branch: 1,
+                    }
+                };
+                let rows = &receipt.branch_exits[index];
+                assert!(rows.iter().all(|row| {
+                    row.point() == branch
+                        && raw
+                            .drops
+                            .iter()
+                            .filter(|candidate| *candidate == row)
+                            .count()
+                            == 1
+                }));
+                let [
+                    Action::EndCaptureLoan { closure, source },
+                    Action::Drop(environment),
+                    Action::Drop(backing),
+                ] = &receipt.leaves[index]
+                else {
+                    panic!("each leaf has one actual capture End and the ordered owner drops");
+                };
+                assert_eq!(*closure, selected.formation);
+                assert_eq!(*source, UnitClosureCaptureSource::Symbol(selected.source));
+                assert_eq!(*environment, receipt.flat_binding);
+                assert_eq!(backing.target(), UnitDropTarget::Named(selected.source));
+                assert_eq!(backing.point(), point);
+                assert!(!raw.drops.contains(backing));
+                for owner in &witness.site.leaves {
+                    let target = UnitDropTarget::Named(owner.source);
+                    let [row] = rows
+                        .iter()
+                        .filter(|row| row.target() == target)
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("exactly one original drop per owner and edge");
+                    };
+                    if target == backing.target() {
+                        assert_eq!(row.value_origin(), backing.value_origin());
+                    }
+                }
+            }
+            assert!(!raw.drops.iter().any(|row| row.point()
+                == UnitDropPoint::BranchExit {
+                    control: witness.site.outer,
+                    branch: 0
+                }));
             let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
             assert_eq!(
                 witness.site.outer,

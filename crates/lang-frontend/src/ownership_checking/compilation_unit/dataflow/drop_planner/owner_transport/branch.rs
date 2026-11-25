@@ -94,6 +94,7 @@ impl DropPlanner<'_, '_> {
             self.enter_forward_arm(id, true, &mut then_state);
             self.enter_nested_forward_arm(id, true, &mut then_state);
             self.enter_bounded_arm(id, true, &mut then_state);
+            self.start_nested_choice_arm(id, 0);
             self.drop_branch_entry(id, 0, &[], &mut then_state);
             self.begin_owner_loop_arm(id, 0, then_branch, &then_state);
             self.conditional_break_arm_enter(id, then_branch, &then_state);
@@ -145,6 +146,7 @@ impl DropPlanner<'_, '_> {
                 self.enter_forward_arm(id, false, &mut else_state);
                 self.enter_nested_forward_arm(id, false, &mut else_state);
                 self.enter_bounded_arm(id, false, &mut else_state);
+                self.start_nested_choice_arm(id, 1);
                 self.drop_branch_entry(id, 1, &[], &mut else_state);
                 self.begin_owner_loop_arm(id, 1, else_branch, &else_state);
                 self.enter_root_branch_arm(id, 1);
