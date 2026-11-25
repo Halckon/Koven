@@ -54,7 +54,7 @@ fn original_authorized_named_range_scalar_tail() {
         .iter()
         .find(|body| body.name.starts_with("koven.p.probe."))
         .unwrap();
-    assert_named_range_releases_before_the_backing_owner(&program, probe.id);
+    assert_named_range_releases_before_the_backing_owner(&program, probe.id, "p", None);
     let llvm = crate::llvm::render_verified_program_with_entry(&program, root).unwrap();
     assert_success(
         &run_counted_allocations_in_order(&llvm, &[0]),
@@ -128,21 +128,26 @@ fn original_authorized_named_range_scalar_tail_keeps_other_shapes_closed() {
         );
     }
 }
-fn assert_named_range_releases_before_the_backing_owner(program: &Program, root: FunctionId) {
+fn assert_named_range_releases_before_the_backing_owner(
+    program: &Program,
+    root: FunctionId,
+    package: &str,
+    provider: Option<&str>,
+) {
     let module = &program.modules[0];
     let entry = &module.functions[root.index()];
     assert_eq!(entry.blocks.len(), 1);
     let id = module
         .functions
         .iter()
-        .find(|f| f.name.starts_with("koven.p.id."))
+        .find(|f| f.name.starts_with(&format!("koven.{package}.id.")))
         .unwrap()
         .id;
-    let consumer = "koven.p.sum_view.";
+    let consumer = format!("koven.{package}.sum_view.");
     let observe = module
         .functions
         .iter()
-        .find(|f| f.name.starts_with(consumer))
+        .find(|f| f.name.starts_with(&consumer))
         .unwrap()
         .id;
     let one = |matches: &dyn Fn(&Operation) -> bool| {
@@ -162,8 +167,16 @@ fn assert_named_range_releases_before_the_backing_owner(program: &Program, root:
     let [EntityId::Loan(alias)] = producer.results.as_slice() else {
         panic!("result loan");
     };
-    let range =
-        one(&|op| matches!(op, Operation::RangeConstruct { source, .. } if source == alias));
+    let range = one(&|op| match op {
+        Operation::RangeConstruct { source, .. } => provider.is_none() && source == alias,
+        Operation::RangeCall { callee, source, .. } => {
+            source == alias
+                && provider.is_some_and(|expected| {
+                    module.function(*callee).unwrap().name.starts_with(expected)
+                })
+        }
+        _ => false,
+    });
     let [EntityId::Value(view), EntityId::Loan(protection)] = range.results.as_slice() else {
         panic!("Range descriptor and protection");
     };
@@ -231,4 +244,74 @@ fn assert_named_range_releases_before_the_backing_owner(program: &Program, root:
         .windows(2)
         .all(|w| w[0] < w[1])
     );
+}
+
+fn std_consumer() -> String {
+    SOURCE
+        .replacen("package p", "package app\nimport koven.algorithms.take", 1)
+        .replacen("rangeView(alias, 1, 3)", "take(alias, 2)", 1)
+        .replacen("fun entry()", "fun main()", 1)
+        .replacen("probe(false) == 57", "probe(false) == 37", 1)
+}
+
+#[test]
+fn ordinary_app_named_std_range_scalar_tail() {
+    let consumer = std_consumer();
+    for reverse in [false, true] {
+        let (program, root) = unit_with_provider_order(&consumer, "", reverse);
+        verify_program(&program).unwrap();
+        let module = program.module(root.module()).unwrap();
+        let probe = module
+            .functions
+            .iter()
+            .find(|body| body.name.starts_with("koven.app.probe."))
+            .unwrap();
+        assert_named_range_releases_before_the_backing_owner(
+            &program,
+            probe.id,
+            "app",
+            Some("koven.koven.algorithms.take."),
+        );
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, root).unwrap();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0]),
+            b"range checked\n",
+        );
+    }
+}
+
+#[test]
+fn ordinary_app_named_std_range_scalar_tail_does_not_claim_computed_counts() {
+    let mut sources = SourceMap::new();
+    let provider = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
+    let consumer = std_consumer().replace("take(alias, 2)", "take(alias, 1 + 1)");
+    let (p, std_file) =
+        crate::ssa::unit_lower_test_support::parsed(&mut sources, "ranges.ko", provider);
+    let (q, app) = crate::ssa::unit_lower_test_support::parsed(&mut sources, "main.ko", &consumer);
+    let inputs = [
+        SourceUnitInput::new("std", "koven/algorithms/ranges.ko", p, &std_file),
+        SourceUnitInput::new("app", "app/main.ko", q, &app),
+    ];
+    let (environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, p).unwrap();
+    types.authorize_range_extension_source(&sources, p).unwrap();
+    let (names, typed, owned) =
+        crate::ssa::unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+    let result = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        crate::ssa::unit_lower_test_support::declaration(&names, "app", "main"),
+    );
+    let err = result
+        .err()
+        .expect("the fixed scalar tail does not prove arbitrary count evaluation");
+    assert_eq!(err.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    assert!(matches!(
+        sources.slice(err.span.unwrap()),
+        Ok("1 + 1" | "return sum_view(take(alias, 1 + 1), 7)")
+    ));
 }

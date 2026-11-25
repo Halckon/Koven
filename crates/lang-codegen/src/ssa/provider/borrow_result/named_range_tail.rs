@@ -1,4 +1,4 @@
-//! Terminal scalar consumption of one authorized Range borrowing a named ordinary result.
+//! Terminal scalar consumption of a proven Range borrowing a named ordinary result.
 use super::*;
 use lang_frontend::{
     ast::ExpressionId,
@@ -133,13 +133,24 @@ pub(super) fn admitted(
     }
     let range_id = id(view.value);
     let range = typed.call(range_id)?;
-    if !matches!(range.target(), UnitCallTarget::External(_))
-        || !matches!(range.result_source(), CallableResultSource::Carrier(_))
-    {
-        return None;
-    }
-    let range = range.range_construction()?;
-    let source = range.source();
+    let source = match range.target() {
+        UnitCallTarget::External(_) => {
+            if !matches!(range.result_source(), CallableResultSource::Carrier(_)) {
+                return None;
+            }
+            let construction = range.range_construction()?;
+            if !literal(construction.begin().expression())
+                || !literal(construction.end().expression())
+            {
+                return None;
+            }
+            construction.source()
+        }
+        UnitCallTarget::Declaration(target) => {
+            declared_range_source(file, typed, owned, range, target, &literal)?
+        }
+        _ => return None,
+    };
     let Some(UnitTypeKind::Intrinsic {
         constructor: IntrinsicTypeConstructor::List,
         arguments,
@@ -151,8 +162,6 @@ pub(super) fn admitted(
     };
     if !matches!(arguments.as_slice(), [element] if int(*element))
         || !reference(source.expression(), binding.binding())
-        || !literal(range.begin().expression())
-        || !literal(range.end().expression())
         || !shared_loan(range_id, source)
     {
         return None;
@@ -178,4 +187,85 @@ pub(super) fn admitted(
         .filter(|end| end.binding() == binding.binding());
     (ends.next()?.point() == UnitDropPoint::ControlTransfer(id(*tail)) && ends.next().is_none())
         .then_some(*tail)
+}
+
+/// Check the selected provider and the actual return issuer's formal loan,
+/// independently of its name or the caller's authority for the primitive.
+fn declared_range_source(
+    file: &ParsedFile,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitPreflightFacts,
+    call: &UnitCallDescriptor,
+    declaration: lang_frontend::name_resolution::DeclarationId,
+    literal: &impl Fn(ExpressionId) -> bool,
+) -> Option<UnitExpressionId> {
+    let CallableResultSource::Carrier(contract) = call.result_source() else {
+        return None;
+    };
+    if call.receiver().is_some()
+        || call.aborts()
+        || contract.origin() != BorrowReturnOrigin::Parameter(0)
+    {
+        return None;
+    }
+    let from = contract.from_span()?;
+    let signature = typed.signatures().declaration(declaration)?.callable()?;
+    if signature.receiver().is_some() || signature.result_source() != call.result_source() {
+        return None;
+    }
+    let [formal, count] = signature.parameters() else {
+        return None;
+    };
+    let formal_id = formal.symbol()?;
+    if formal.mode() != ParameterMode::Borrow || count.mode() != ParameterMode::Borrow {
+        return None;
+    }
+    let mut issuers = owned
+        .borrow_results()
+        .range_return_origins()
+        .iter()
+        .filter(|fact| fact.declaration_span() == from);
+    let issuer = issuers.next()?;
+    if issuers.next().is_some()
+        || issuer.expression().source_unit() != formal_id.source_unit()
+        || !matches!(issuer.origin(), UnitLoanTarget::Place(root)
+            if root.is_root() && root.root() == formal_id)
+    {
+        return None;
+    }
+    let Expression::Call { arguments, .. } = file
+        .ast()
+        .expressions()
+        .get(call.expression().expression())
+        .ok()?
+        .payload()
+    else {
+        return None;
+    };
+    let [source_arg, count_arg] = arguments.as_slice() else {
+        return None;
+    };
+    if !literal(count_arg.value) || call.arguments().len() != arguments.len() {
+        return None;
+    }
+    for (i, arg) in arguments.iter().enumerate() {
+        let mapping = call
+            .arguments()
+            .iter()
+            .find(|mapping| mapping.parameter_index() == i)?;
+        let id = UnitExpressionId::new(call.expression().source_unit(), arg.value);
+        if arg.named_prefix.is_some()
+            || arg.mode_marker.is_some()
+            || mapping.argument_index() != i
+            || mapping.mode() != ParameterMode::Borrow
+            || mapping.crosses_thread()
+            || typed.expression_type(id) != Some(mapping.parameter_type())
+        {
+            return None;
+        }
+    }
+    Some(UnitExpressionId::new(
+        call.expression().source_unit(),
+        source_arg.value,
+    ))
 }
