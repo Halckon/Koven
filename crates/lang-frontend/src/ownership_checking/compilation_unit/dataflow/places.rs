@@ -3,7 +3,7 @@
 use crate::{
     ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, Severity},
-    name_resolution::UnitSymbolId,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{UnitValueDeliveryKind, UnitValueDeliverySource},
     parser::{Expression, Item, NameMarker, VariableKind},
     source::Span,
@@ -19,6 +19,26 @@ use super::{
 };
 
 impl Checker<'_> {
+    pub(super) fn symbol_kind(&self, symbol: UnitSymbolId) -> Option<SymbolKind> {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.kind())
+    }
+
+    pub(super) fn symbol_span(&self, symbol: UnitSymbolId) -> Result<Span, OwnershipCheckingError> {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.span())
+            .ok_or(OwnershipCheckingError::InvalidUnitSymbol {
+                source_unit: symbol.source_unit().index(),
+                symbol: symbol.symbol().index(),
+            })
+    }
+
     pub(super) fn mark_available(&self, marker: NameMarker, state: &mut State) {
         if let Some(symbol) = self.marker_symbol(marker) {
             state.moved.remove(symbol);

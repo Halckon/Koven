@@ -7,6 +7,7 @@ mod borrow_call_use;
 mod borrow_result;
 mod call_contract;
 mod callable_provenance;
+mod callback_prefix;
 mod closure;
 mod construction;
 mod loan_producers;
@@ -91,6 +92,11 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[allow(
+        dead_code,
+        reason = "private witnessed prefix until planner consumes it"
+    )]
+    callback_prefixes: Vec<callback_prefix::Witness>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
@@ -312,6 +318,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
     let mut guarded_capture_inputs = Vec::new();
@@ -445,6 +452,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        callback_prefixes.extend(checker.callback_prefix.complete.into_values().flatten());
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
@@ -541,6 +549,9 @@ pub(super) fn analyze(
         guarded_capture_inputs.clear();
         no_carry = Default::default();
     }
+    if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        callback_prefixes.clear();
+    }
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
     // projection, but no sealed loop/B capability may survive global rejection.
     owner_observations = super::owner_transport::publish_observations(
@@ -555,6 +566,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,
         guarded_capture_inputs,
@@ -644,6 +656,7 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    callback_prefix: callback_prefix::Observations,
     named_callable_prefix: Option<named_callable_prefix::Scope>,
     named_callable_prefixes: BTreeMap<UnitExpressionId, Option<named_callable_prefix::Witness>>,
     computed_callee_site: Option<computed_callee::Site>,
@@ -882,6 +895,7 @@ impl<'a> Checker<'a> {
             #[cfg(test)]
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
+            callback_prefix: Default::default(),
             named_callable_prefix: None,
             named_callable_prefixes: BTreeMap::new(),
             computed_callee_site: None,
@@ -944,26 +958,6 @@ impl<'a> Checker<'a> {
         self.typed
             .symbol_type(symbol)
             .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
-    }
-
-    fn symbol_kind(&self, symbol: UnitSymbolId) -> Option<SymbolKind> {
-        self.names
-            .source_units()
-            .get(symbol.source_unit().index())
-            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
-            .map(|symbol| symbol.kind())
-    }
-
-    fn symbol_span(&self, symbol: UnitSymbolId) -> Result<Span, OwnershipCheckingError> {
-        self.names
-            .source_units()
-            .get(symbol.source_unit().index())
-            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
-            .map(|symbol| symbol.span())
-            .ok_or(OwnershipCheckingError::InvalidUnitSymbol {
-                source_unit: symbol.source_unit().index(),
-                symbol: symbol.symbol().index(),
-            })
     }
 
     const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {
