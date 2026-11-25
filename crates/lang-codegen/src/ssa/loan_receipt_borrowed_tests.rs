@@ -33,6 +33,16 @@ fn repeated_borrowed_receiver_refines_without_reborrowing_the_imported_loan() {
 }
 
 #[test]
+fn independently_anchored_three_shared_calls_forward_the_same_entry_loan() {
+    let anchored = SOURCE.replace(
+        "{ node.touch() }",
+        "{ val anchor: Int? = null; node.touch(); node.touch(); node.touch() }",
+    );
+    assert_ne!(anchored, SOURCE);
+    verify_borrowed_receiver(&anchored, &[("touch", ""); 3], true);
+}
+
+#[test]
 fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
     let text = "class Node { fun touch(own x: Int): Int = x }\nfun run(node: Node): Unit { node.touch(7); node.touch(9) }";
     verify_borrowed_receiver(text, &[("touch", "7"), ("touch", "9")], false);
