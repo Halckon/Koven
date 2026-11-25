@@ -11,6 +11,7 @@ use super::{
 };
 
 mod expression_ast;
+mod range_join;
 
 /// Collect declaration-owned permissions once; callers may project fields from any source.
 pub(super) fn collect_field_mutability(
@@ -396,10 +397,15 @@ impl Checker<'_> {
     ) -> Result<Flows, OwnershipCheckingError> {
         let inherited: std::collections::BTreeSet<_> =
             state.borrow_bindings.keys().copied().collect();
-        let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build(
+        let closed_if = inherited
+            .is_empty()
+            .then(|| self.closed_range_join(elements))
+            .flatten();
+        let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_closed_if(
             self.parsed,
             elements,
             |id| self.place(id).map(|place| place.map(|p| p.root())),
+            closed_if.map(|(choice, condition, observe, _, _)| (choice, condition, observe)),
         )?;
         let mut scoped_rows = (uses.is_some() && inherited.is_empty()).then(|| {
             super::borrow_binding::LastUseBindingRows::new(self.borrow_results.bindings.len())
@@ -410,9 +416,21 @@ impl Checker<'_> {
                 break;
             };
             let mut checked = self.check_statement(element, next)?;
+            // The typed candidate never manufactures a source receipt. Only a
+            // published new Range descriptor for this exact local root can shorten.
+            let proved = closed_if.is_none_or(|(_, _, observe, binding, root)| {
+                element == observe
+                    && self.borrow_results.bindings.iter().any(|fact| {
+                        fact.binding() == binding
+                            && fact.storage() == crate::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
+                            && fact.source_loan().is_some()
+                            && matches!(fact.origin(), crate::ownership_checking::UnitLoanTarget::Place(place)
+                                if place.is_root() && place.root() == root)
+                    })
+            });
             self.end_last_borrow_uses(
                 element,
-                uses.as_ref(),
+                uses.as_ref().filter(|_| proved),
                 &inherited,
                 scoped_rows.as_mut(),
                 &mut checked,

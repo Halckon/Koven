@@ -18,7 +18,16 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
     pub(crate) fn build(
         parsed: &ParsedFile,
         elements: &[StatementId],
+        root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
+    ) -> Result<Option<Self>, OwnershipCheckingError> {
+        Self::build_with_closed_if(parsed, elements, root, None)
+    }
+
+    pub(crate) fn build_with_closed_if(
+        parsed: &ParsedFile,
+        elements: &[StatementId],
         mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
+        closed_if: Option<(StatementId, ExpressionId, StatementId)>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
         let mut declares_borrow = false;
         for &statement in elements {
@@ -54,7 +63,13 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                 }
                 _ => return Ok(None),
             };
-            after.insert(statement.index(), future.clone());
+            if closed_if.is_none_or(|(_, _, last_read)| statement == last_read) {
+                after.insert(statement.index(), future.clone());
+            }
+            let expression = match closed_if {
+                Some((choice, condition, _)) if choice == statement => condition,
+                _ => expression,
+            };
             let Some(uses) = expression_uses(parsed, expression, &mut root)? else {
                 return Ok(None);
             };

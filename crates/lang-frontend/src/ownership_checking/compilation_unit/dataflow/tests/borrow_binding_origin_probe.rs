@@ -255,3 +255,184 @@ fn original_named_range_receivers_preserve_each_semantic_loan_until_its_own_end(
         }
     }
 }
+
+#[test]
+fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
+    use crate::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget, UnitValueDeliveryKind},
+        parser::{Expression, Statement},
+    };
+
+    let provider = include_str!("../../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    let text = format!(
+        "{provider}
+        fun mark(n: Int): Unit {{}}
+        fun observe(window: View<Int>): Unit {{}}
+        fun consume(own value: List<Int>): Unit {{}}
+        fun run(flag: Boolean): Unit {{
+            val backing = listOf(7, 9)
+            borrow val part = take(backing, 1)
+            if (flag) {{ mark(1) }} else {{ mark(2) }}
+            observe(part)
+            consume(backing)
+        }}"
+    );
+    for rooted in [false, true] {
+        let fixture = Fixture::range_receiver_source("ordinary.ko", &text, rooted);
+        let (owned, events) = capture(|| fixture.shared());
+        assert!(
+            owned.clone().validate().is_ok(),
+            "{:?} {:?}",
+            owned.diagnostics(),
+            owned.deferred()
+        );
+        let source_unit = fixture.source(0);
+        let eid = |source| UnitExpressionId::new(source_unit, fixture.expression(0, source));
+        let observe = eid("observe(part)");
+        let consume = eid("consume(backing)");
+        let control = eid("if (flag) { mark(1) } else { mark(2) }");
+        let types = fixture.typed.types();
+        let ast = fixture.parsed[0].ast();
+        let Expression::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } = ast
+            .expressions()
+            .get(control.expression())
+            .unwrap()
+            .payload()
+        else {
+            panic!("two genuine arms")
+        };
+        for (arm, expected) in [
+            (*then_branch, eid("mark(1)")),
+            (*else_branch, eid("mark(2)")),
+        ] {
+            let Statement::ControlBody { elements } = ast.statements().get(arm).unwrap().payload()
+            else {
+                panic!("actual braced arm")
+            };
+            let [call] = elements.as_slice() else {
+                panic!("only one evaluation per arm")
+            };
+            assert!(matches!(
+                ast.statements().get(*call).unwrap().payload(),
+                Statement::Expression { expression } if *expression == expected.expression()
+            ));
+            let typed = types.call(expected).expect("typed mark call");
+            assert!(!typed.aborts());
+            assert!(typed.arguments().iter().all(|arg| !arg.crosses_thread()));
+        }
+        let [binding] = owned.borrow_results().bindings() else {
+            panic!("one real named Range")
+        };
+        let [end] = owned.borrow_results().ends() else {
+            panic!("one real last use")
+        };
+        let root = fixture.symbol(0, "backing");
+        let loan = binding.source_loan().expect("actual provider source loan");
+        assert_eq!(loan.call(), eid("take(backing, 1)"));
+        assert_eq!(binding.binding(), fixture.symbol(0, "part"));
+        let UnitDropPoint::AfterStatement(point) = end.point() else {
+            panic!("last use must not be a lexical or control boundary")
+        };
+        assert!(matches!(
+            ast.statements().get(point.statement()).unwrap().payload(),
+            Statement::Expression { expression } if *expression == observe.expression()
+        ));
+        removal_index(&owned, &events, binding, end);
+        let moves: Vec<_> = owned
+            .value_deliveries()
+            .iter()
+            .filter(|delivery| {
+                delivery.kind() == UnitValueDeliveryKind::Move
+                    && delivery
+                        .place()
+                        .is_some_and(|place| place.is_root() && place.root() == root)
+            })
+            .collect();
+        let [moved] = moves.as_slice() else {
+            panic!("one actual backing move")
+        };
+        assert_eq!(moved.call(), consume);
+        assert!(
+            owned
+                .drops()
+                .iter()
+                .all(|fact| fact.target() != UnitDropTarget::Named(root))
+        );
+        assert!(
+            ast.expressions()
+                .get(observe.expression())
+                .unwrap()
+                .span()
+                .end()
+                < ast
+                    .expressions()
+                    .get(consume.expression())
+                    .unwrap()
+                    .span()
+                    .start()
+        );
+
+        for (label, changed, expected) in [
+            (
+                "early move",
+                text.replace(
+                    "observe(part)\n            consume(backing)",
+                    "consume(backing)\n            observe(part)",
+                ),
+                Some("L0135"),
+            ),
+            (
+                "arm writes the original owner",
+                text.replace("val backing =", "var backing =")
+                    .replace("mark(1)", "backing = listOf(1)"),
+                Some("L0135"),
+            ),
+            (
+                "noncontinuing arm",
+                text.replace("mark(1)", "return"),
+                Some("L0135"),
+            ),
+            (
+                "different moved owner",
+                text.replace(
+                    "val backing =",
+                    "val other = listOf(4)\n            val backing =",
+                )
+                .replace("consume(backing)", "consume(other)"),
+                None,
+            ),
+        ] {
+            assert_ne!(changed, text, "{label}");
+            let altered = Fixture::range_receiver_source("ordinary.ko", &changed, rooted);
+            let current = altered.shared();
+            if let Some(expected) = expected {
+                assert!(
+                    current
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.code().to_string() == expected),
+                    "{label}: {:?}",
+                    current.diagnostics()
+                );
+            } else {
+                assert!(
+                    current.clone().validate().is_ok(),
+                    "{label}: {:?}",
+                    current.diagnostics()
+                );
+                let read = altered.expression(0, "observe(part)");
+                assert!(current.borrow_results().ends().iter().all(|end| {
+                    !matches!(end.point(), UnitDropPoint::AfterStatement(point)
+                        if matches!(altered.parsed[0].ast().statements().get(point.statement()).unwrap().payload(),
+                            Statement::Expression { expression } if *expression == read))
+                }), "wrong root cannot qualify for the narrow last-use proof");
+            }
+        }
+    }
+}
