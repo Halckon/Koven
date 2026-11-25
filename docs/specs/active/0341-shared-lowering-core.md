@@ -22178,7 +22178,7 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 | 待退役合同 | 已证明 | 退役验收 |
 | --- | --- | --- |
 | 循环回边上带实际借用的闭包替换（`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins`） | 隔离验证有第一轮两种捕获来源，以及验证器层的同布局闭包与 loan 配对；原程序普通 Unit 仍被 L0164 拒绝。 | 用原源码证明第二轮及其退出携带当前实例的实际 loan，旧实例被结束且不会与同一形成点的新实例混用。 |
-| 混合具名捕获与工厂返回值（`non_loop_enclosing_capture_keeps_known_and_opaque_drops`） | 两种 Unit 布局分别看到真实本地 Lambda 与工厂来源，内层确实捕获 `base`；但 `base()` 不再有已选来源，也没有旧用例所需的按臂捕获槽清理。普通 lowering 在 `move { base() }` 拒绝。 | 证明合法的第二次 owner 移交，或证明消去不逃逸包装后仍保持原所有权身份和清理顺序；不把只读环境 loan 当 owner 或合流不同物理布局。 |
+| 混合具名捕获与工厂返回值（`non_loop_enclosing_capture_keeps_known_and_opaque_drops`） | 原样普通 lowering 曾在内层 `move { base() }` 拒绝。按 [ADR-0009](../../adr/accepted/0009-concrete-closure-internal-abi.md)，普通调用不消费 callable，环境只读；本地 Unit 改为在原二次移动处报告 L0138。双布局验证原样及 thin/重复调用负对照、合法连续只读调用和调用体自己的局部 owner 移交。 | 以现行只读调用合同取代旧正例前，保留合法的分臂来源和清理验证并确认其他旧被测形状；不凭以往 lowering 拒绝、单次调用或可达性推断启用一次性闭包。一般 consume/return 尚未更改。 |
 | 实参在交付前提前退出（`pending_owned_closure_drops_slots_only_before_value_delivery`） | 测试观测确认同一待交付值带两臂真实捕获到达早退和正常交付，仅有整体临时值清理，未认证逐槽清理；未启用拥有型 callable 实参 ABI。 | 真实早退和正常边使用同一交付身份。早退只清理当前已选并形成的槽一次，正常边只移交且不由调用方提前清理。 |
 | 带闭包替换的逗号 `when` 短路（`when_first_alternative_does_not_read_a_skipped_later_alternative`） | Unit 的逗号短路和条件闭包近邻各有测试，但没有覆盖同一源码的可变闭包替换与释放。 | 首条件命中时不能求值后一 selector；所有路径在真实 `g()` CallReturn 只清理所选捕获，不清理另一臂。 |
 | 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 原源码 Unit 前端通过；当前 SSA 先在内层拥有型实参拒绝，未核外层 CallEntry 交付。 | 用直接或条件消费原源码证明外层不会传递已消费 owner，尚存路径仍保持正确身份；若新合同要求更早拒绝，须核精确所有权诊断且无可执行产物。 |
