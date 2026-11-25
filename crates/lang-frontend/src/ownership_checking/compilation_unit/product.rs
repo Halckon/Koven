@@ -133,7 +133,20 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let replacement_choice_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .replacement_choices
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitReplacementChoiceCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         Self {
+            replacement_choice_cleanups,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,
             conditional_alias_views,

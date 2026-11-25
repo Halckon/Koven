@@ -45,7 +45,7 @@ mod owner_cleanup;
 mod owner_transport;
 mod pending_call;
 mod receiver_loan_end;
-pub(super) mod replacement_choice;
+pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
 mod resource;
 mod root_traversal;
 #[cfg(test)]

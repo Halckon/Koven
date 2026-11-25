@@ -137,13 +137,16 @@ impl DropPlanner<'_, '_> {
         {
             self.defer_resource(expression);
         }
-        let selected = state.closures.get(&symbol).copied();
+        let qualified = self.checker.unit_expression(expression);
+        let watches = self.replacement_choice.watches_take(qualified);
+        let selected = watches
+            .then(|| state.closures.get(&symbol).copied())
+            .flatten();
         let value = state.take(symbol);
-        self.replacement_choice.take(
-            self.checker.unit_expression(expression),
-            selected,
-            value.as_ref(),
-        );
+        if watches {
+            self.replacement_choice
+                .take(qualified, selected, value.as_ref());
+        }
         self.observe_alias_take(expression, value.as_ref());
         value
     }

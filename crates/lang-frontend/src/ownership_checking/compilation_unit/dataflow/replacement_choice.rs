@@ -10,28 +10,29 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Arm {
-    pub(super) old_call: UnitExpressionId,
-    pub(super) replacement: Identity,
-    pub(super) result: UnitExpressionId,
-    pub(super) transfer: Span,
-    pub(super) local: UnitSymbolId,
+pub(in crate::ownership_checking::compilation_unit) struct Arm {
+    pub(in crate::ownership_checking::compilation_unit) old_call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) replacement: Identity,
+    pub(in crate::ownership_checking::compilation_unit) result: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) transfer: Span,
+    pub(in crate::ownership_checking::compilation_unit) local: UnitSymbolId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Site {
-    pub(super) statements: [StatementId; 3],
-    pub(super) root: UnitSymbolId,
-    pub(super) old: Identity,
-    pub(super) assignment: UnitExpressionId,
-    pub(super) rhs: UnitExpressionId,
-    pub(super) arms: [Arm; 2],
-    pub(super) final_call: UnitExpressionId,
+pub(in crate::ownership_checking::compilation_unit) struct Site {
+    pub(in crate::ownership_checking::compilation_unit) scope: StatementId,
+    pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
+    pub(in crate::ownership_checking::compilation_unit) root: UnitSymbolId,
+    pub(in crate::ownership_checking::compilation_unit) old: Identity,
+    pub(in crate::ownership_checking::compilation_unit) assignment: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) rhs: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
+    pub(in crate::ownership_checking::compilation_unit) final_call: UnitExpressionId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Witness {
-    pub(super) site: Site,
+pub(in crate::ownership_checking::compilation_unit) struct Witness {
+    pub(in crate::ownership_checking::compilation_unit) site: Site,
     pub(super) old_loan: ActiveLoan,
     pub(super) result_loans: [ActiveLoan; 2],
 }
@@ -255,11 +256,15 @@ impl Observations {
 use std::collections::BTreeSet;
 
 impl Checker<'_> {
-    pub(super) fn enter_replacement_choice(&mut self, elements: &[StatementId]) -> bool {
+    pub(super) fn enter_replacement_choice(
+        &mut self,
+        scope: StatementId,
+        elements: &[StatementId],
+    ) -> bool {
         if self.replacement_choice.current.is_some() {
             return false;
         }
-        let Some(site) = self.replacement_choice_site(elements) else {
+        let Some(site) = self.replacement_choice_site(scope, elements) else {
             return false;
         };
         self.replacement_choice.current = Some(Box::new(Pending {
@@ -315,7 +320,11 @@ impl Checker<'_> {
             .or_insert(proof);
     }
 
-    fn replacement_choice_site(&self, statements: &[StatementId]) -> Option<Site> {
+    fn replacement_choice_site(
+        &self,
+        scope: StatementId,
+        statements: &[StatementId],
+    ) -> Option<Site> {
         let [first, update, end] = *statements else {
             return None;
         };
@@ -451,6 +460,7 @@ impl Checker<'_> {
             return None;
         }
         Some(Site {
+            scope,
             statements: [first, update, end],
             root,
             old,

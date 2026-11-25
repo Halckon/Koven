@@ -131,4 +131,51 @@ impl Checker<'_, '_> {
         self.migrated |= ok;
         ok
     }
+    pub(super) fn replacement_choice_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.replacement_choice_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (_, _, rhs, final_call) = receipt.points();
+        let (old, root) = receipt.old_formation();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(rhs.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        let ok = [old, rhs, final_call]
+            .iter()
+            .all(|id| id.source_unit() == self.inputs.source_unit)
+            && self.known.contains(&root)
+            && self.callable_value_expr(old.expression())
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.call(final_call.expression(), &[])
+            && receipt
+                .branches()
+                .into_iter()
+                .all(|(call, _, formation, source)| {
+                    call.source_unit() == self.inputs.source_unit
+                        && formation.source_unit() == self.inputs.source_unit
+                        && self.known.contains(&source)
+                        && self.call(call.expression(), &[])
+                        && self.callable_value_expr(formation.expression())
+                });
+        self.migrated |= ok;
+        ok
+    }
 }

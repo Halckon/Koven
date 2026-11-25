@@ -502,7 +502,7 @@ impl Checker<'_> {
             self.guarded_capture_site = site;
         }
         let alias = self.enter_conditional_alias(scope, elements);
-        let choice = self.enter_replacement_choice(elements);
+        let choice = self.enter_replacement_choice(scope, elements);
         let checked = self.check_elements(elements, state);
         self.finish_conditional_alias(alias, &checked);
         self.finish_replacement_choice(choice, &checked);

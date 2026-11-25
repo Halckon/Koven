@@ -12,7 +12,7 @@ mod closure;
 mod construction;
 mod loan_producers;
 mod loop_spans;
-mod replacement_choice;
+pub(super) mod replacement_choice;
 use construction::collect_construction_descriptors;
 mod computed_callee;
 pub(super) mod conditional_alias;
@@ -94,11 +94,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "sealed lowering consumer is not yet connected")
-    )]
-    replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
+    pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
     pub(super) owned_conditional_aliases:
         Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,

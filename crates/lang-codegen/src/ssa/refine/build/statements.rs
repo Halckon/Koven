@@ -32,6 +32,10 @@ impl Builder<'_, '_> {
                 {
                     return self.lower_owned_alias(scope, &elements, &receipt, span);
                 }
+                if let Some(receipt) = self.inputs.owned.replacement_choice_cleanup(scope).cloned()
+                {
+                    return self.lower_replacement_choice(scope, &elements, &receipt, span);
+                }
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {

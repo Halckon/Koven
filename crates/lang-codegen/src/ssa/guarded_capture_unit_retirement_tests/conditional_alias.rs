@@ -665,3 +665,189 @@ fn exact_owned_move_alias_native_recursively_releases_the_selected_field_once() 
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&ir, &[1, 0, 2, 3]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
 }
+
+const REPLACEMENT_CHOICE: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, own zs: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { val observed = f()\nval replacement: () -> Unit = { read(ys) }\nreplacement } else { val observed = f()\nval replacement: () -> Unit = { read(zs) }\nreplacement }\nval used = f() }";
+
+#[test]
+fn exact_replacement_choice_lowers_the_original_acquisition_before_old_destruction() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("replacement-choice.ko", REPLACEMENT_CHOICE)
+        } else {
+            UnitSource::analyze("replacement-choice.ko", REPLACEMENT_CHOICE)
+        }
+        .expect("strict Unit");
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary SSA");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let start = &run.blocks[0];
+        let [xs, ys, zs, EntityId::Loan(flag)] = *start.parameters.as_slice() else {
+            panic!("actual inputs");
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &start.terminator.as_ref().unwrap().kind
+        else {
+            panic!("one conditional evaluating original flag");
+        };
+        let ops = start
+            .instructions
+            .iter()
+            .map(|id| run.instruction(*id).unwrap())
+            .collect::<Vec<_>>();
+        let [place, loan, old, read] = ops.as_slice() else {
+            panic!("old concrete environment formed before branch");
+        };
+        let EntityId::Value(x) = xs else {
+            panic!("root owner");
+        };
+        assert_eq!(place.operation, Operation::RootPlace { owner: x });
+        let [EntityId::Loan(old_loan)] = loan.results.as_slice() else {
+            panic!("actual old capture");
+        };
+        let Operation::ClosureConstruct {
+            closure: old_type,
+            thunk: old_thunk,
+            captures,
+        } = &old.operation
+        else {
+            panic!("old closure");
+        };
+        assert_eq!(captures, &[ClosureCaptureOperand::Shared(*old_loan)]);
+        let [old_owner] = old.results.as_slice() else {
+            panic!("sole old env");
+        };
+        assert_eq!(
+            read.operation,
+            Operation::Read {
+                source: PlaceAccess::Loan(flag)
+            }
+        );
+        assert_eq!(read.results, [EntityId::Value(*condition)]);
+        let mut physical = vec![(*old_type, *old_thunk)];
+        let mut join_at = None;
+        for (index, edge) in [when_true, when_false].into_iter().enumerate() {
+            let body = run.block(edge.target).unwrap();
+            let forwarded = |param| {
+                let index = edge.arguments.iter().position(|id| *id == param).unwrap();
+                let EntityId::Value(value) = body.parameters[index] else {
+                    panic!("actual input");
+                };
+                value
+            };
+            let old = forwarded(*old_owner);
+            let old_root = forwarded(xs);
+            let roots = [ys, zs].map(forwarded);
+            let ops = body
+                .instructions
+                .iter()
+                .map(|id| run.instruction(*id).unwrap())
+                .collect::<Vec<_>>();
+            let [
+                call_old,
+                place,
+                new_loan,
+                formation,
+                skipped,
+                drop_old,
+                drop_old_source,
+                call_new,
+                drop_new,
+                drop_new_source,
+            ] = ops.as_slice()
+            else {
+                panic!("precise acquisition, retirement, commit and final call order: {ops:?}");
+            };
+            assert_eq!(
+                call_old.operation,
+                Operation::CallableInvoke {
+                    callable: old,
+                    arguments: vec![]
+                }
+            );
+            assert_eq!(
+                place.operation,
+                Operation::RootPlace {
+                    owner: roots[index]
+                }
+            );
+            let [EntityId::Loan(capture)] = new_loan.results.as_slice() else {
+                panic!("actual replacement capture");
+            };
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &formation.operation
+            else {
+                panic!("real new environment");
+            };
+            assert_eq!(captures, &[ClosureCaptureOperand::Shared(*capture)]);
+            let [EntityId::Value(new)] = formation.results.as_slice() else {
+                panic!("same acquired new owner");
+            };
+            assert_eq!(
+                skipped.operation,
+                Operation::Drop {
+                    owner: roots[1 - index]
+                }
+            );
+            assert_eq!(drop_old.operation, Operation::Drop { owner: old });
+            assert_eq!(
+                drop_old_source.operation,
+                Operation::Drop { owner: old_root }
+            );
+            assert_eq!(
+                call_new.operation,
+                Operation::CallableInvoke {
+                    callable: *new,
+                    arguments: vec![]
+                }
+            );
+            assert_eq!(drop_new.operation, Operation::Drop { owner: *new });
+            assert_eq!(
+                drop_new_source.operation,
+                Operation::Drop {
+                    owner: roots[index]
+                }
+            );
+            assert!(
+                physical
+                    .iter()
+                    .all(|(ty, body)| *ty != *closure && *body != *thunk)
+            );
+            physical.push((*closure, *thunk));
+            let TerminatorKind::Branch(join) = &body.terminator.as_ref().unwrap().kind else {
+                panic!("Unit join");
+            };
+            assert!(join.arguments.is_empty());
+            assert!(join_at.is_none_or(|current| current == join.target));
+            join_at = Some(join.target);
+        }
+    }
+}
+
+#[test]
+fn exact_replacement_choice_native_calls_old_then_selected_and_releases_each_once() {
+    let source=REPLACEMENT_CHOICE.replace("fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"old\") } else { if (xs[0] == 9) { println(\"left\") } else { println(\"right\") } } }");
+    let source = format!(
+        "{source}\nfun entry(): Unit {{ run(listOf(7), listOf(9), listOf(11), true); run(listOf(7), listOf(9), listOf(11), false) }}"
+    );
+    let ir = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "replacement-choice-native.ko",
+        &source,
+    );
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+        &ir,
+        &[2, 0, 1, 4, 3, 5],
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"old\nleft\nold\nright\n");
+}

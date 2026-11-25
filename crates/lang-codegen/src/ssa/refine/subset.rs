@@ -610,6 +610,14 @@ impl Checker<'_, '_> {
                 {
                     return self.owned_conditional_alias_scope(scope, &elements);
                 }
+                if self
+                    .inputs
+                    .owned
+                    .replacement_choice_cleanup(scope)
+                    .is_some()
+                {
+                    return self.replacement_choice_scope(scope, &elements);
+                }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
                     if !self.statement(element) {

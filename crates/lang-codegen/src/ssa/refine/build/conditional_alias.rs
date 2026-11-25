@@ -1,5 +1,6 @@
 //! Continue the one proven immutable alias and terminal call separately in each arm.
 mod owned;
+mod replacement;
 
 use super::super::conditional_alias::{alias_if, conditional_alias_split};
 use super::*;

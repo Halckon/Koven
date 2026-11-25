@@ -8,7 +8,7 @@ use crate::source::Span;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
-    pub(in crate::ownership_checking::compilation_unit::dataflow) witness: Witness,
+    pub(in crate::ownership_checking::compilation_unit) witness: Witness,
     pub(in crate::ownership_checking::compilation_unit) old: [UnitDropFact; 2],
     pub(in crate::ownership_checking::compilation_unit) exits: [[UnitDropFact; 2]; 2],
     pub(in crate::ownership_checking::compilation_unit) final_environment: UnitDropFact,
@@ -141,6 +141,14 @@ impl<'a> Plans<'a> {
             c.invalid |= c.sources[index].is_none() || c.formed[index].replace(value).is_some();
         }
     }
+    pub(super) fn watches_take(&self, id: UnitExpressionId) -> bool {
+        self.current.as_ref().and_then(|current| {
+            current
+                .active
+                .map(|(arm, _)| current.witness.site.arms[arm].result)
+        }) == Some(id)
+    }
+
     pub(super) fn take(
         &mut self,
         id: UnitExpressionId,

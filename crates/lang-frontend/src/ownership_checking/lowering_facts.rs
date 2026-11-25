@@ -27,6 +27,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact branched replacement acquisition and cleanup.
+    fn replacement_choice_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitReplacementChoiceCleanup> {
+        None
+    }
+
     /// Exact nested callable selection and its branch-local continuation.
     fn nested_callable_cleanup(
         &self,
@@ -372,6 +380,13 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&UnitOwnedConditionalAliasCleanup> {
         self.owned_conditional_alias_cleanups.get(&scope)
+    }
+
+    fn replacement_choice_cleanup(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitReplacementChoiceCleanup> {
+        self.replacement_choice_cleanups.get(&scope)
     }
 
     fn nested_callable_cleanup(
