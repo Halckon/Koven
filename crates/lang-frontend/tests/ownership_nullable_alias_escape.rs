@@ -124,3 +124,65 @@ fun run(own xs: List<Int>, flag: Boolean): () -> Unit {{ val f: () -> Unit = {ca
         }
     }
 }
+
+#[test]
+fn extracted_callable_can_be_borrowed_but_cannot_escape_through_an_owned_argument() {
+    for (owned_argument, borrowed_capture) in [(true, true), (true, false), (false, true)] {
+        let mode = if owned_argument { "own " } else { "" };
+        let capture = if borrowed_capture {
+            "{ read(xs) }"
+        } else {
+            "move { read(xs) }"
+        };
+        let text = format!(
+            "fun read(xs: List<Int>) {{}}\nfun deliver({mode}cb: () -> Unit): Unit {{ cb() }}\nfun run(own xs: List<Int>, flag: Boolean) {{ val f: () -> Unit = {capture}; val optional = if (flag) f else null; val extracted = optional!!; deliver(extracted) }}"
+        );
+        for rooted in [false, true] {
+            let (sources, owned) = borrow_rejection_unit::checked(
+                &text,
+                "extracted-call.ko",
+                rooted,
+                standard_environments(),
+            );
+            if owned_argument && borrowed_capture {
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!("{text}/{rooted}: {:?}", owned.diagnostics());
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0137");
+                assert_eq!(sources.slice(diagnostic.primary_span()), Ok("extracted"));
+                assert!(owned.non_null_assertions().is_empty());
+                assert!(owned.loans().is_empty());
+                assert!(owned.drops().is_empty());
+                assert!(owned.validate().is_err());
+            } else {
+                assert!(
+                    owned.diagnostics().is_empty(),
+                    "{text}/{rooted}: {:?}",
+                    owned.diagnostics()
+                );
+                assert!(owned.validate().is_ok());
+            }
+        }
+    }
+}
+
+#[test]
+fn extracted_callable_owned_call_keeps_use_after_move_diagnostic_priority() {
+    let text = "fun read(xs: List<Int>) {}
+fun deliver(own cb: () -> Unit): Unit { cb() }
+fun run(own xs: List<Int>, flag: Boolean) { val f: () -> Unit = { read(xs) }; val optional = if (flag) f else null; val extracted = optional!!; val moved = extracted; deliver(extracted) }";
+    for rooted in [false, true] {
+        let (sources, owned) = borrow_rejection_unit::checked(
+            text,
+            "moved-extracted-call.ko",
+            rooted,
+            standard_environments(),
+        );
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("{rooted}: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0131");
+        assert_eq!(sources.slice(diagnostic.primary_span()), Ok("extracted"));
+        assert!(owned.validate().is_err());
+    }
+}

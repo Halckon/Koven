@@ -243,7 +243,7 @@ impl Checker<'_> {
             Expression::NonNullAssert { .. } => {
                 self.check_expression_with_escape(expression, state, usage, true)
             }
-            other => {
+            _ => {
                 let diagnostics = self.diagnostics.len();
                 self.reject_borrowed_closure_escape(expression, &state)?;
                 // Keep traversing an already-rejected value for diagnostics, but
@@ -256,19 +256,10 @@ impl Checker<'_> {
                     usage
                 };
                 let flows = self.check_expression(expression, state, usage)?;
-                // A successful immutable callable extraction may have no
-                // remaining holder. Diagnose only the actual escaping result,
-                // and leave earlier use-after-move/type diagnostics alone.
-                if matches!(other, Expression::Name)
-                    && self.diagnostics.len() == diagnostics
+                if self.diagnostics.len() == diagnostics
                     && let Some(next) = &flows.next
-                    && let Some(witnesses) = next
-                        .escape_witnesses
-                        .results
-                        .get(&self.unit_expression(expression))
-                    && !witnesses.is_empty()
                 {
-                    self.reject_borrowed_closure_roots(expression, next, witnesses.clone())?;
+                    self.reject_named_result_escape_witness(expression, next)?;
                 }
                 Ok(flows)
             }

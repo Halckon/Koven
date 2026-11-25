@@ -721,6 +721,9 @@ impl Checker<'_> {
                     self.check_cross_thread_delivery(argument.value, next)?;
                 } else if escaping {
                     self.reject_borrowed_closure_escape(argument.value, next)?;
+                    if self.diagnostics.len() == diagnostic_count {
+                        self.reject_named_result_escape_witness(argument.value, next)?;
+                    }
                 }
                 if self.diagnostics.len() == diagnostic_count {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]

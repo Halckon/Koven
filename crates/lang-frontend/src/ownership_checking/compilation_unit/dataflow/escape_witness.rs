@@ -45,6 +45,26 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// Check a successfully evaluated named transfer, after the ordinary
+    /// availability / ownership checks. A frozen witness need not still have
+    /// a holder and never serves as a runtime ownership fact.
+    pub(super) fn reject_named_result_escape_witness(
+        &mut self,
+        expression: crate::ast::ExpressionId,
+        state: &State,
+    ) -> Result<(), super::OwnershipCheckingError> {
+        if let Some(witnesses) = state
+            .escape_witnesses
+            .results
+            .get(&self.unit_expression(expression))
+            && !witnesses.is_empty()
+            && self.expression_root_symbol(expression)?.is_some()
+        {
+            self.reject_borrowed_closure_roots(expression, state, witnesses.clone())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn escape_result_witnesses(
         &self,
         expression: crate::ast::ExpressionId,
