@@ -11,6 +11,7 @@ mod borrow_transport;
 mod bounded_forward_plan;
 mod branch_forward_scope;
 mod call_loan_end;
+pub(super) mod computed_callee_cleanup;
 mod control;
 mod expression;
 mod field_read;
@@ -75,6 +76,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) drop_traversals: super::super::d10_catalog_experiment::DropCollections,
@@ -211,6 +213,7 @@ struct DropPlanner<'a, 'checker> {
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
+    computed_callee: computed_callee_cleanup::Scope,
     guarded_teardown: guarded_teardown::Scope,
     checker: &'a Checker<'checker>,
     return_reads: BTreeSet<UnitExpressionId>,
@@ -273,6 +276,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
+            computed_callee: computed_callee_cleanup::Scope::default(),
             guarded_teardown: guarded_teardown::Scope::default(),
             checker,
             // Both origin tables were sealed by the checker before planning.

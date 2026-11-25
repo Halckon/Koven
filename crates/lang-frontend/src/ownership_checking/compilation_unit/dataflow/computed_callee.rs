@@ -242,9 +242,10 @@ mod tests {
                 shared.diagnostics()
             );
             let raw = fixture.dataflow(&fixture.parts(&shared));
-            let [receipt] = raw.computed_callee_retirements.as_slice() else {
-                panic!("one complete receipt, rooted={rooted}");
+            let [planned] = raw.computed_callee_retirements.as_slice() else {
+                panic!("one complete receipt, rooted={rooted}: {:?}", raw.drops);
             };
+            let receipt = &planned.retirement;
             let source = fixture.source(0);
             let id = |text| UnitExpressionId::new(source, fixture.expression(0, text));
             assert_eq!(
@@ -273,6 +274,26 @@ mod tests {
                     (id("{ read(ys) }"), source_symbol("ys")),
                 ]
             );
+            for (branch, (arm, &(formation, symbol))) in
+                planned.arms.iter().zip(&receipt.arms).enumerate()
+            {
+                use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+                assert_eq!(
+                    arm.at_return.point(),
+                    UnitDropPoint::CallReturn(receipt.call)
+                );
+                assert_eq!(arm.at_return.target(), UnitDropTarget::Temporary(formation));
+                assert_eq!(arm.early.target(), UnitDropTarget::Named(symbol));
+                assert_eq!(
+                    arm.early.point(),
+                    UnitDropPoint::BranchExit {
+                        control: receipt.split,
+                        branch
+                    }
+                );
+                assert!(raw.drops.contains(&arm.early));
+                assert!(!raw.drops.contains(&arm.at_return));
+            }
             assert_eq!(
                 receipt
                     .origins

@@ -174,6 +174,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Expression::Lambda { .. } => {
                 *owner_result = self.form_capture_owner(id, usage, state);
+                self.computed_callee_formation(id, state)?;
                 Ok(true)
             }
             Expression::Name => {
@@ -467,6 +468,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         self.hold_pending_capture_borrows(id, callee, Some(place.root()), state);
                     }
                 } else {
+                    self.begin_computed_callee(id);
                     if !self.expression(callee, DropExpressionUse::Read, state)? {
                         return Ok(false);
                     }
@@ -602,6 +604,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 // Closure cleanup can recursively try to drop the borrowed source.
                 self.call_return_copy_source = copied_source.map(|(root, _)| root);
                 self.finish_pending_temporaries(id, PlannerDropPoint::CallReturn(id), state);
+                self.finish_computed_callee(id);
                 let mut copied_drop = None;
                 for root in borrowed_roots {
                     if !self.liveness.expression_after[id.index()].contains(&root) {

@@ -100,12 +100,14 @@ impl DropPlanner<'_, '_> {
             self.conditional_return_arm_enter(id, then_branch, &then_state);
             self.enter_root_branch_arm(id, 0);
             self.scalar_entry_boundary(id, 2, true, &then_state);
+            let computed = self.computed_callee_arm_start(id, 0, &then_state);
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
             then_terminated = !then_result.continues;
             if then_result.continues {
                 self.drop_branch_exit(id, 0, &mut then_state);
+                self.computed_callee_arm_finish(id, 0, then_tail, computed);
             }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_branch(
@@ -141,6 +143,7 @@ impl DropPlanner<'_, '_> {
                 self.begin_owner_loop_arm(id, 1, else_branch, &else_state);
                 self.enter_root_branch_arm(id, 1);
                 self.scalar_entry_boundary(id, 5, true, &else_state);
+                let computed = self.computed_callee_arm_start(id, 1, &else_state);
                 let evaluated =
                     self.evaluate_control_body(else_branch, branch_usage, &mut else_state);
                 self.leave_root_branch_arm(id, 1);
@@ -148,6 +151,7 @@ impl DropPlanner<'_, '_> {
                 else_terminated = !else_result.continues;
                 if else_result.continues {
                     self.drop_branch_exit(id, 1, &mut else_state);
+                    self.computed_callee_arm_finish(id, 1, else_tail, computed);
                 }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 self.origin_branch(

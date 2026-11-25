@@ -126,6 +126,12 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        computed_callee_retirements: planner
+            .computed_callee
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
         guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
         drop_traversals: planner.drop_traversals,

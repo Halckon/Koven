@@ -94,7 +94,7 @@ pub(super) struct Analysis {
         not(test),
         allow(dead_code, reason = "frontend receipt awaits the branch-local planner")
     )]
-    pub(super) computed_callee_retirements: Vec<computed_callee::Retirement>,
+    pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,
@@ -446,8 +446,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
-        computed_callee_retirements
-            .extend(checker.computed_callee_retirements.into_values().flatten());
+        computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);

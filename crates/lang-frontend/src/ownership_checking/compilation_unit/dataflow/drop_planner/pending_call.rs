@@ -34,6 +34,19 @@ pub(super) struct PendingTemporary {
 }
 
 impl PendingTemporary {
+    pub(super) fn scoped_callable_drop(
+        &self,
+        call: ExpressionId,
+        formation: ExpressionId,
+        point: PlannerDropPoint,
+    ) -> Option<PlannerDropFact> {
+        (self.holds_borrowed_temporary(call, formation)
+            && self.closure == Some(formation)
+            && self.rc_projection.is_none()
+            && point == PlannerDropPoint::CallReturn(call))
+        .then(|| PlannerDropFact::new(point, PlannerDropTarget::Temporary(formation), self.origin))
+    }
+
     pub(super) fn holds_borrowed_temporary(
         &self,
         call: ExpressionId,
@@ -294,16 +307,29 @@ impl DropPlanner<'_, '_> {
         transfers_at_call: bool,
         state: &mut ValueState,
     ) -> Result<(), OwnershipCheckingError> {
+        let pending =
+            self.make_pending_temporary(control, expression, origin, transfers_at_call, state)?;
+        state.pending_temporaries.push(pending);
+        Ok(())
+    }
+
+    pub(super) fn make_pending_temporary(
+        &self,
+        control: ExpressionId,
+        expression: ExpressionId,
+        origin: Span,
+        transfers_at_call: bool,
+        state: &ValueState,
+    ) -> Result<PendingTemporary, OwnershipCheckingError> {
         let closure = self.closure_origin(expression, state)?;
-        self.register_pending_owner(
+        Ok(self.pending_owner(
             control,
             PendingOwner::Temporary(expression),
             origin,
             transfers_at_call,
             closure,
             state,
-        );
-        Ok(())
+        ))
     }
 
     pub(super) fn register_rc_projection_temporary(
@@ -427,7 +453,21 @@ impl DropPlanner<'_, '_> {
         closure: Option<ExpressionId>,
         state: &mut ValueState,
     ) {
-        state.pending_temporaries.push(PendingTemporary {
+        let pending =
+            self.pending_owner(control, target, origin, transfers_at_call, closure, state);
+        state.pending_temporaries.push(pending);
+    }
+
+    fn pending_owner(
+        &self,
+        control: ExpressionId,
+        target: PendingOwner,
+        origin: Span,
+        transfers_at_call: bool,
+        closure: Option<ExpressionId>,
+        state: &ValueState,
+    ) -> PendingTemporary {
+        PendingTemporary {
             owner: None,
             replace_call_consumer: None,
             control,
@@ -443,7 +483,7 @@ impl DropPlanner<'_, '_> {
                 .iter()
                 .map(|frame| frame.statement)
                 .collect(),
-        });
+        }
     }
 
     pub(super) fn finish_pending_temporaries(
