@@ -5,6 +5,8 @@ use lang_frontend::{
     name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
 };
 
+mod named_range_loop_reuse;
+
 mod temporary {
     //! Healthy trusted std take sources; allocator identities observe normal releases.
     use super::*;
@@ -997,4 +999,93 @@ pub(in crate::ssa) fn abort_predecessor_range_end_source_loan_then_both_abort() 
             .any(|i| matches!(i.operation, Operation::RangeEnd { .. }))
     }));
     crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
+fn named_range_loop_reuse_survives_provider_exhaustion_for_a_second_consumer() {
+    let source = named_range_loop_reuse::SOURCE;
+    let mut failures = Vec::new();
+    for rooted in [false, true] {
+        let result = std::panic::catch_unwind(|| {
+            if rooted {
+                unit_with_entry(&format!(
+                    "package app\nimport koven.algorithms.take\n{source}"
+                ))
+            } else {
+                memory_unit_with_entry(source)
+            }
+        });
+        let (program, entry) = match result {
+            Ok(product) => product,
+            Err(_) => {
+                failures.push(rooted);
+                continue;
+            }
+        };
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let main = module.function(entry).unwrap();
+        let call = |name| {
+            main.instructions
+                .iter()
+                .find_map(|i| match &i.operation {
+                    Operation::DirectCall {
+                        callee, arguments, ..
+                    } if module.function(*callee).unwrap().name.contains(name) => {
+                        Some((i.id, arguments.as_slice()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (observe, [EntityId::Loan(observer)]) = call("observe") else {
+            panic!("observer must receive a loan")
+        };
+        let (consume, [EntityId::Value(_)]) = call("consume") else {
+            panic!("consumer must receive an owned value")
+        };
+        let range_ends: Vec<_> = main
+            .instructions
+            .iter()
+            .filter_map(|i| match i.operation {
+                Operation::RangeEnd { view, source } => Some((i.id, view, source)),
+                _ => None,
+            })
+            .collect();
+        let [(end_range, _, range_source)] = range_ends.as_slice() else {
+            panic!("expected one descriptor retirement")
+        };
+        let block = main
+            .blocks
+            .iter()
+            .find(|b| b.instructions.contains(&observe))
+            .unwrap();
+        let position = |id| {
+            block
+                .instructions
+                .iter()
+                .position(|&actual| actual == id)
+                .unwrap()
+        };
+        let end_observer = main
+            .instructions
+            .iter()
+            .find(|i| matches!(i.operation, Operation::BorrowEnd { loan } if loan == *observer))
+            .unwrap()
+            .id;
+        assert!(position(observe) < position(end_observer));
+        assert!(position(end_observer) < position(*end_range));
+        assert!(position(*end_range) < position(consume));
+        assert_ne!(observer, range_source);
+        assert!(
+            main.instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::RangeElementPlace { .. }))
+        );
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+    assert!(
+        failures.is_empty(),
+        "ordinary Unit lowering failed: rooted={failures:?}"
+    );
 }

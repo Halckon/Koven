@@ -504,6 +504,9 @@ pub(super) fn analyze(
         borrow_results
             .closed_range_joins
             .extend(checker.borrow_results.closed_range_joins);
+        borrow_results
+            .named_range_loop_reuses
+            .extend(checker.borrow_results.named_range_loop_reuses);
         #[cfg(feature = "d10-catalog-experiment")]
         let loan_producers = checker.loan_producers.finish();
         #[cfg(feature = "d10-catalog-experiment")]

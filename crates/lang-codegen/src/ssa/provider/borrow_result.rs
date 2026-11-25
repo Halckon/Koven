@@ -873,6 +873,7 @@ pub(crate) fn validate_bindings(
         })
         .collect();
     let closed_range_joins = owned.closed_range_join_controls();
+    let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
     for (fact, file, policy) in bindings {
         let file =
@@ -912,6 +913,11 @@ pub(crate) fn validate_bindings(
                         &Default::default(),
                     );
                     if let Some(control) = closed_range_joins.get(&fact.binding()).copied()
+                        && control.source_unit() == fact.binding().source_unit()
+                    {
+                        allowed.insert(control.expression().index());
+                    }
+                    if let Some(control) = range_loop_reuses.get(&fact.binding()).copied()
                         && control.source_unit() == fact.binding().source_unit()
                     {
                         allowed.insert(control.expression().index());

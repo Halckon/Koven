@@ -412,12 +412,18 @@ impl Checker<'_> {
             .is_empty()
             .then(|| self.closed_range_join(elements))
             .flatten();
-        let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_closed_if(
+        let closed_for = inherited
+            .is_empty()
+            .then(|| self.closed_range_for_reuse(elements))
+            .flatten();
+        let closed = closed_if.or(closed_for);
+        let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_closed_control(
             self.parsed,
             elements,
             |id| self.place(id).map(|place| place.map(|p| p.root())),
-            closed_if.map(|(choice, condition, observe, _, _, _, _, _)| (choice, condition, observe)),
+            closed.map(|(choice, condition, observe, _, _, _, _, _)| (choice, condition, observe)),
         )?;
+        let first_binding = self.borrow_results.bindings.len();
         let mut scoped_rows = (uses.is_some() && inherited.is_empty()).then(|| {
             super::borrow_binding::LastUseBindingRows::new(self.borrow_results.bindings.len())
         });
@@ -431,15 +437,35 @@ impl Checker<'_> {
             self.replacement_choice.observe_statement(element, &checked);
             // The typed candidate never manufactures a source receipt. Only a
             // published new Range descriptor for this exact local root can shorten.
-            let proved = closed_if.is_none_or(|(_, _, observe, binding, root, _, _, _)| {
+            let proved = closed.is_none_or(|(_, _, observe, binding, root, _, _, _)| {
                 element == observe
-                    && self.borrow_results.bindings.iter().any(|fact| {
-                        fact.binding() == binding
-                            && fact.storage() == crate::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
-                            && fact.source_loan().is_some()
-                            && matches!(fact.origin(), crate::ownership_checking::UnitLoanTarget::Place(place)
-                                if place.is_root() && place.root() == root)
-                    })
+                    && self.borrow_results.bindings
+                        .get(first_binding..)
+                        .is_some_and(|local| {
+                            let mut matching = local.iter().filter(|fact| fact.binding() == binding);
+                            matching.next().is_some_and(|fact| {
+                                fact.storage() == crate::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
+                                    && fact.source_loan().is_some()
+                                    && matches!(fact.origin(), crate::ownership_checking::UnitLoanTarget::Place(place)
+                                        if place.is_root() && place.root() == root)
+                            }) && matching.next().is_none()
+                        })
+            });
+            let proved = proved && closed_for.is_none_or(|(loop_statement, source, _, binding, root, _, _, _)| {
+                let loop_id = crate::type_checking::UnitStatementId::new(self.source_unit, loop_statement);
+                let Some(plan) = self.iterations.get(&loop_id) else { return false; };
+                let Some(state) = checked.next.as_ref() else { return false; };
+                plan.descriptor().source() == self.unit_expression(source)
+                    && matches!(plan.source(), Some(crate::ownership_checking::UnitLoanTarget::Place(place))
+                        if place.is_root() && place.root() == binding)
+                    && state.borrow_bindings.contains_key(&binding)
+                    && state.loans.iter().any(|loan|
+                        loan.owner == super::ActiveLoanOwner::BorrowBinding(binding)
+                            && matches!(&loan.target, super::ActiveLoanTarget::Place(place)
+                                if place.is_root() && place.root() == root))
+                    && !state.loans.iter().any(|loan| matches!(loan.owner,
+                        super::ActiveLoanOwner::IterationSource(id) | super::ActiveLoanOwner::IterationElement(id)
+                            if id == loop_id))
             });
             let first_end = self.borrow_results.ends.len();
             self.end_last_borrow_uses(
@@ -459,6 +485,32 @@ impl Checker<'_> {
                         control: self.unit_expression(control),
                         binding,
                         root,
+                        end: end.point(),
+                        consume: self.unit_expression(consume),
+                        consumed_operand: self.unit_expression(moved),
+                    },
+                );
+            }
+            if let Some((provider, source, observe, binding, root, body_control, consume, moved)) =
+                closed_for
+                && element == observe
+                && let [end] = &self.borrow_results.ends[first_end..]
+                && end.binding() == binding
+                && let Statement::Expression {
+                    expression: observer,
+                } = self.parsed.ast().statements().get(observe)?.payload()
+            {
+                let loop_exit = crate::ownership_checking::UnitDropPoint::LoopExit(
+                    crate::type_checking::UnitStatementId::new(self.source_unit, provider),
+                );
+                self.borrow_results.named_range_loop_reuses.push(
+                    crate::ownership_checking::borrow_result::NamedRangeLoopReuse {
+                        loop_exit,
+                        source: self.unit_expression(source),
+                        body_control: self.unit_expression(body_control),
+                        binding,
+                        root,
+                        observer: self.unit_expression(*observer),
                         end: end.point(),
                         consume: self.unit_expression(consume),
                         consumed_operand: self.unit_expression(moved),

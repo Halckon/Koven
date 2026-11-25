@@ -20,14 +20,14 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
         elements: &[StatementId],
         root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
-        Self::build_with_closed_if(parsed, elements, root, None)
+        Self::build_with_closed_control(parsed, elements, root, None)
     }
 
-    pub(crate) fn build_with_closed_if(
+    pub(crate) fn build_with_closed_control(
         parsed: &ParsedFile,
         elements: &[StatementId],
         mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
-        closed_if: Option<(StatementId, ExpressionId, StatementId)>,
+        closed_control: Option<(StatementId, ExpressionId, StatementId)>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
         let mut declares_borrow = false;
         for &statement in elements {
@@ -61,12 +61,19 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                     };
                     *initializer
                 }
+                Statement::For { source, .. }
+                    if closed_control.is_some_and(|(control, source_operand, _)| {
+                        control == statement && source_operand == *source
+                    }) =>
+                {
+                    *source
+                }
                 _ => return Ok(None),
             };
-            if closed_if.is_none_or(|(_, _, last_read)| statement == last_read) {
+            if closed_control.is_none_or(|(_, _, last_read)| statement == last_read) {
                 after.insert(statement.index(), future.clone());
             }
-            let expression = match closed_if {
+            let expression = match closed_control {
                 Some((choice, condition, _)) if choice == statement => condition,
                 _ => expression,
             };

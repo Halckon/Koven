@@ -324,12 +324,28 @@ pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) consumed_operand: E,
 }
 
+/// A candidate to verify against actual provider exit/end and value delivery.
+/// Kept distinct from a closed if or a declaration-scope lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NamedRangeLoopReuse<E, S, P> {
+    pub(crate) loop_exit: P,
+    pub(crate) source: E,
+    pub(crate) body_control: E,
+    pub(crate) binding: S,
+    pub(crate) root: S,
+    pub(crate) observer: E,
+    pub(crate) end: P,
+    pub(crate) consume: E,
+    pub(crate) consumed_operand: E,
+}
+
 /// 只读、原子发布的 caller continuation 与转发合同。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
     pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
+    pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
     pub(crate) forwarded: Vec<BorrowSourceLoan<E>>,
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
     pub(crate) range_uses: Vec<RangeUseFact<E, T>>,
@@ -341,6 +357,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             bindings: Vec::new(),
             ends: Vec::new(),
             closed_range_joins: Vec::new(),
+            named_range_loop_reuses: Vec::new(),
             forwarded: Vec::new(),
             range_returns: Vec::new(),
             range_uses: Vec::new(),

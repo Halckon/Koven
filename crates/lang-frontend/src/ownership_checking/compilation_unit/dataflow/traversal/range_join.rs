@@ -22,6 +22,39 @@ impl Checker<'_> {
         ExpressionId,
         ExpressionId,
     )> {
+        self.closed_range_control(elements, false)
+    }
+
+    pub(super) fn closed_range_for_reuse(
+        &self,
+        elements: &[StatementId],
+    ) -> Option<(
+        StatementId,
+        ExpressionId,
+        StatementId,
+        crate::name_resolution::UnitSymbolId,
+        crate::name_resolution::UnitSymbolId,
+        ExpressionId,
+        ExpressionId,
+        ExpressionId,
+    )> {
+        self.closed_range_control(elements, true)
+    }
+
+    fn closed_range_control(
+        &self,
+        elements: &[StatementId],
+        for_reuse: bool,
+    ) -> Option<(
+        StatementId,
+        ExpressionId,
+        StatementId,
+        crate::name_resolution::UnitSymbolId,
+        crate::name_resolution::UnitSymbolId,
+        ExpressionId,
+        ExpressionId,
+        ExpressionId,
+    )> {
         let [.., binding, choice, observe, consume] = elements else {
             return None;
         };
@@ -128,6 +161,71 @@ impl Checker<'_> {
         {
             return None;
         }
+        if for_reuse {
+            use crate::parser::{IntegerLiteralKind, LiteralKind};
+            let [_, count] = arguments.as_slice() else {
+                return None;
+            };
+            if !matches!(
+                ast.expressions().get(count.value).ok()?.payload(),
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            ) {
+                return None;
+            }
+            let [owner, _, _, _, _] = elements else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer: owner_init,
+                ..
+            } = declaration(*owner)?.payload()
+            else {
+                return None;
+            };
+            if self.marker_symbol(*name).copied() != Some(root)
+                || self
+                    .typed
+                    .container_construction(self.unit_expression(*owner_init))
+                    .is_none()
+            {
+                return None;
+            }
+            let Statement::For { source, body, .. } = ast.statements().get(*choice).ok()?.payload()
+            else {
+                return None;
+            };
+            let source_node = ast.expressions().get(*source).ok()?;
+            if !matches!(source_node.payload(), Expression::Name)
+                || self.reference_symbol(source_node.span()) != Some(named)
+            {
+                return None;
+            }
+            let statement = crate::type_checking::UnitStatementId::new(self.source_unit, *choice);
+            let typed = self.typed.sequential_iteration(statement)?;
+            let crate::type_checking::UnitSequentialIterationBinding::Name(item) = typed.binding()
+            else {
+                return None;
+            };
+            if typed.source() != self.unit_expression(*source)
+                || typed.provider() != crate::type_checking::IterationProvider::RangeView
+                || !builtin(typed.element_type(), BuiltinType::Int)
+            {
+                return None;
+            }
+            let body_control = self.closed_range_for_body(*body, *item)?;
+            return Some((
+                *choice,
+                *source,
+                *observe,
+                named,
+                root,
+                body_control,
+                consume,
+                moved,
+            ));
+        }
         let control = expr(*choice)?;
         let Expression::If {
             condition,
@@ -169,5 +267,77 @@ impl Checker<'_> {
         Some((
             *choice, *condition, *observe, named, root, control, consume, moved,
         ))
+    }
+
+    fn closed_range_for_body(
+        &self,
+        body: StatementId,
+        item: crate::name_resolution::UnitSymbolId,
+    ) -> Option<ExpressionId> {
+        use crate::parser::{BinaryOperator, IntegerLiteralKind, LiteralKind, StringPart};
+        let ast = self.parsed.ast();
+        let classify = || -> Option<ExpressionId> {
+            let single = |id| {
+                let (Statement::Block { elements } | Statement::ControlBody { elements }) =
+                    ast.statements().get(id).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [statement] = elements.as_slice() else {
+                    return None;
+                };
+                let Statement::Expression { expression } =
+                    ast.statements().get(*statement).ok()?.payload()
+                else {
+                    return None;
+                };
+                Some(*expression)
+            };
+            let control = single(body)?;
+            let Expression::If {
+                condition,
+                then_branch,
+                else_branch: None,
+                ..
+            } = ast.expressions().get(control).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Binary {
+                left,
+                right,
+                operator: BinaryOperator::Equal,
+                ..
+            } = ast.expressions().get(*condition).ok()?.payload()
+            else {
+                return None;
+            };
+            let lhs = ast.expressions().get(*left).ok()?;
+            if !matches!(lhs.payload(), Expression::Name)
+                || self.reference_symbol(lhs.span()) != Some(item)
+                || !matches!(
+                    ast.expressions().get(*right).ok()?.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                )
+            {
+                return None;
+            }
+            let print = single(*then_branch)?;
+            let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
+            else {
+                return None;
+            };
+            let [literal] = arguments.as_slice() else {
+                return None;
+            };
+            let Expression::String { parts } = ast.expressions().get(literal.value).ok()?.payload()
+            else {
+                return None;
+            };
+            (self.typed.call(self.unit_expression(print))?.prints_line()
+                && parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+            .then_some(control)
+        };
+        classify()
     }
 }
