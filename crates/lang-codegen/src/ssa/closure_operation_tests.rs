@@ -3,6 +3,7 @@ use lang_frontend::source::SourceMap;
 
 mod capture_loan_tests;
 mod escape_tests;
+mod steady_capture_tests;
 
 use super::{
     model::{
