@@ -10,7 +10,7 @@ use crate::{
     source::Span,
 };
 
-enum OwnerTeardown {
+pub(super) enum OwnerTeardown {
     Captured {
         wrapper: ExpressionId,
         source: UnitClosureCaptureSource,
@@ -19,6 +19,19 @@ enum OwnerTeardown {
         symbol: UnitSymbolId,
         _closure: Option<ExpressionId>,
     },
+}
+
+impl OwnerTeardown {
+    pub(super) fn fact(&self, point: PlannerDropPoint, origin: Span) -> PlannerDropFact {
+        let target = match *self {
+            Self::Captured { wrapper, source } => PlannerDropTarget::Captured {
+                closure: wrapper,
+                source,
+            },
+            Self::Named { symbol, .. } => PlannerDropTarget::Named(symbol),
+        };
+        PlannerDropFact::new(point, target, origin)
+    }
 }
 
 impl DropPlanner<'_, '_> {
@@ -186,14 +199,7 @@ impl DropPlanner<'_, '_> {
         origin: Span,
         cause: Option<action_source::BindingDropCause>,
     ) {
-        let drop_target = match target {
-            OwnerTeardown::Captured { wrapper, source } => PlannerDropTarget::Captured {
-                closure: wrapper,
-                source,
-            },
-            OwnerTeardown::Named { symbol, .. } => PlannerDropTarget::Named(symbol),
-        };
-        let fact = PlannerDropFact::new(point, drop_target, origin);
+        let fact = target.fact(point, origin);
         #[cfg(test)]
         let previous = self.iteration_actions.len();
         self.push_fact_with_binding_drop(fact, cause);

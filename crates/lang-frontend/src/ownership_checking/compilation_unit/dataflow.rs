@@ -67,8 +67,8 @@ use crate::{
     parser::{NameMarker, ParsedFile, VariableKind},
     source::{SourceMap, Span},
     type_checking::{
-        CompilationUnitTypes, Copyability, ExpressionCategory, UnitCallableTarget,
-        UnitConstructionDescriptor, UnitExpressionId, UnitTypeId,
+        CompilationUnitTypes, Copyability, ExpressionCategory, UnitConstructionDescriptor,
+        UnitExpressionId, UnitTypeId,
     },
 };
 use std::collections::BTreeMap;
@@ -96,7 +96,7 @@ pub(super) struct Analysis {
             reason = "private incoming facts awaiting the guarded continuation consumer"
         )
     )]
-    pub(super) guarded_capture_inputs: Vec<guarded_capture_incoming::Pair>,
+    pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -446,7 +446,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
-        guarded_capture_inputs.extend(checker.guarded_capture_inputs.into_values().flatten());
+        guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
         deferred.extend(checker.checker_deferred);
@@ -903,28 +903,6 @@ impl<'a> Checker<'a> {
             checker_deferred: Vec::new(),
             nullable_whens: Default::default(),
         })
-    }
-
-    fn receiver_context(&self, name: NameMarker) -> Option<ReceiverContext> {
-        let symbol = self.marker_symbol(name).copied()?;
-        self.typed
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|declaration| declaration.nominal())
-            .find_map(|nominal| {
-                nominal.members().iter().find_map(|callable| {
-                    (callable.target() == UnitCallableTarget::Symbol(symbol))
-                        .then(|| callable.receiver())
-                        .flatten()
-                        .map(|receiver| ReceiverContext {
-                            owner: nominal.declaration(),
-                            mode: receiver.mode(),
-                            ty: receiver.ty(),
-                            declaration_span: receiver.declaration_span(),
-                        })
-                })
-            })
     }
 
     fn chain_expression(

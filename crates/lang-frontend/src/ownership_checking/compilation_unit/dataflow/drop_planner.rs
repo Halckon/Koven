@@ -14,6 +14,7 @@ mod call_loan_end;
 mod control;
 mod expression;
 mod field_read;
+pub(super) mod guarded_teardown;
 mod item_traversal;
 mod iteration;
 mod lambda;
@@ -74,6 +75,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) guarded_capture_inputs: Vec<guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) drop_traversals: super::super::d10_catalog_experiment::DropCollections,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -209,6 +211,7 @@ struct DropPlanner<'a, 'checker> {
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
+    guarded_teardown: guarded_teardown::Scope,
     checker: &'a Checker<'checker>,
     return_reads: BTreeSet<UnitExpressionId>,
     range_use_index: borrow_result::RangeUseIndex<'a>,
@@ -270,6 +273,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
+            guarded_teardown: guarded_teardown::Scope::default(),
             checker,
             // Both origin tables were sealed by the checker before planning.
             // Read is selected by exact source-qualified expression, not span

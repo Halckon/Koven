@@ -16,19 +16,20 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Site {
     pub(super) control: UnitExpressionId,
-    provider: UnitStatementId,
+    pub(super) provider: UnitStatementId,
     element: UnitSymbolId,
-    selected: UnitSymbolId,
-    wrapper: UnitExpressionId,
-    call: UnitExpressionId,
+    pub(super) selected: UnitSymbolId,
+    pub(super) wrapper: UnitExpressionId,
+    pub(super) owner: UnitSymbolId,
+    pub(super) call: UnitExpressionId,
     jump: UnitExpressionId,
-    formations: [UnitExpressionId; 2],
+    pub(super) formations: [UnitExpressionId; 2],
     capture_origin: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Pair {
-    site: Site,
+    pub(super) site: Site,
     provider_loan: ActiveLoan,
     capture: ActiveLoan,
 }
@@ -295,6 +296,7 @@ impl Checker<'_> {
             element: *element,
             selected,
             wrapper: self.unit_expression(wrapper),
+            owner: f,
             call: self.unit_expression(call),
             jump: self.unit_expression(jump),
             formations: [self.unit_expression(left), self.unit_expression(right)],
@@ -331,9 +333,10 @@ break } }";
                 shared.diagnostics()
             );
             let raw = fixture.dataflow(&fixture.parts(&shared));
-            let [pair] = raw.guarded_capture_inputs.as_slice() else {
+            let [receipt] = raw.guarded_capture_inputs.as_slice() else {
                 panic!("one complete pair from real default checker arms");
             };
+            let pair = &receipt.pair;
             let source = fixture.source(0);
             let expr = |text| UnitExpressionId::new(source, fixture.expression(0, text));
             let selected = fixture.local(0, "g");
@@ -352,6 +355,26 @@ break } }";
             assert_eq!(pair.site.wrapper, expr("move { g() }"));
             assert_eq!(pair.site.call, expr("f()"));
             assert_eq!(pair.site.jump, expr("break"));
+            assert_eq!(receipt.plan.control, pair.site.control);
+            for (arm, formation) in receipt.plan.arms.iter().zip(pair.site.formations) {
+                assert_eq!(arm.formation, formation);
+                let [captured, named] = &arm.drops;
+                use crate::ownership_checking::{
+                    UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget,
+                };
+                assert_eq!(captured.point(), UnitDropPoint::CallReturn(pair.site.call));
+                assert_eq!(named.point(), captured.point());
+                assert_eq!(
+                    captured.target(),
+                    UnitDropTarget::Captured {
+                        closure: pair.site.wrapper,
+                        source: UnitClosureCaptureSource::Symbol(selected),
+                    }
+                );
+                assert_eq!(named.target(), UnitDropTarget::Named(pair.site.owner));
+                assert!(!raw.drops.contains(captured));
+                assert!(!raw.drops.contains(named));
+            }
             assert_eq!(
                 pair.provider_loan.owner,
                 ActiveLoanOwner::IterationElement(pair.site.provider)
