@@ -1,4 +1,8 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
+mod nested_choice;
+#[cfg(test)]
+pub(super) use nested_choice::NestedWitness;
+
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
     ast::{ExpressionId, StatementId},
@@ -53,16 +57,17 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct Observations {
     current: Option<Box<Scope>>,
+    nested: nested_choice::Observations,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
 }
 
-pub(super) struct Retirement {
-    loans: [ActiveLoan; 2],
-    removed: [bool; 2],
+pub(super) struct Retirement<const N: usize> {
+    loans: [ActiveLoan; N],
+    removed: [bool; N],
     invalid: bool,
 }
 
-impl Retirement {
+impl<const N: usize> Retirement<N> {
     pub(super) fn removed(&mut self, loan: &ActiveLoan) {
         if let Some(index) = self.loans.iter().position(|expected| expected == loan) {
             self.invalid |= std::mem::replace(&mut self.removed[index], true);
@@ -99,11 +104,11 @@ impl Checker<'_> {
         scope_id: StatementId,
         elements: &[StatementId],
     ) -> bool {
-        if self.conditional_alias.current.is_some() {
+        if self.conditional_alias.current.is_some() || self.conditional_alias.nested.active() {
             return false;
         }
         let Some(site) = self.conditional_alias_site(scope_id, elements) else {
-            return false;
+            return self.enter_nested_callable_choice(elements);
         };
         self.conditional_alias.current = Some(Box::new(Scope {
             site,
@@ -128,6 +133,7 @@ impl Checker<'_> {
             return;
         }
         let Some(scope) = self.conditional_alias.current.take() else {
+            self.finish_nested_callable_choice(checked);
             return;
         };
         let Scope {
@@ -195,6 +201,7 @@ impl Checker<'_> {
         index: usize,
         flows: &Flows,
     ) {
+        self.conditional_alias.nested.arm(split, index, flows);
         let Some(scope) = self
             .conditional_alias
             .current
@@ -228,6 +235,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn conditional_alias_statement(&mut self, statement: StatementId, flows: &Flows) {
+        self.conditional_alias.nested.statement(statement, flows);
         let Some(scope) = self.conditional_alias.current.as_mut() else {
             return;
         };
@@ -326,7 +334,7 @@ impl Checker<'_> {
         &self,
         call: UnitExpressionId,
         flows: &Flows,
-    ) -> Option<Retirement> {
+    ) -> Option<Retirement<2>> {
         let scope = self.conditional_alias.current.as_ref()?;
         if scope.invalid
             || scope.retired
@@ -357,7 +365,7 @@ impl Checker<'_> {
     pub(super) fn finish_conditional_alias_retirement(
         &mut self,
         call: UnitExpressionId,
-        watch: Option<Retirement>,
+        watch: Option<Retirement<2>>,
         flows: &Flows,
     ) {
         if let Some(scope) = self
@@ -375,6 +383,31 @@ impl Checker<'_> {
                     })
             });
         }
+    }
+
+    fn conditional_capture_identity(&self, lambda: ExpressionId) -> Option<Identity> {
+        if !matches!(
+            self.parsed.ast().expressions().get(lambda).ok()?.payload(),
+            Expression::Lambda { .. }
+        ) {
+            return None;
+        }
+        let mut captures = self.captures_of(lambda);
+        let capture = captures.next()?;
+        let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+            return None;
+        };
+        if captures.next().is_some()
+            || capture.borrow_kind() != Some(LoanKind::Shared)
+            || !self.is_move_only_variable(source)
+        {
+            return None;
+        }
+        Some(Identity {
+            formation: self.unit_expression(lambda),
+            source,
+            origin: capture.reference_span(),
+        })
     }
 
     fn conditional_alias_site(&self, scope: StatementId, elements: &[StatementId]) -> Option<Site> {
@@ -515,25 +548,7 @@ impl Checker<'_> {
                 return None;
             };
             let lambda = ungroup(*expression)?;
-            if !matches!(payload(lambda)?, Expression::Lambda { .. }) {
-                return None;
-            }
-            let mut captures = self.captures_of(lambda);
-            let capture = captures.next()?;
-            let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
-                return None;
-            };
-            if captures.next().is_some()
-                || capture.borrow_kind() != Some(LoanKind::Shared)
-                || !self.is_move_only_variable(source)
-            {
-                return None;
-            }
-            Some(Identity {
-                formation: self.unit_expression(lambda),
-                source,
-                origin: capture.reference_span(),
-            })
+            self.conditional_capture_identity(lambda)
         };
         let arms = [arm(then_branch)?, arm(other)?];
         if arms[0].formation == arms[1].formation || arms[0].source == arms[1].source {

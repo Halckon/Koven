@@ -18,6 +18,7 @@ impl Checker<'_> {
                 .as_ref()?
                 .watch(flow_normal(flows)?, call)
         });
+        let mut nested_watch = self.start_nested_choice_retirement(call, flows);
         let mut alias_watch = self.start_conditional_alias_retirement(call, flows);
         let mut computed_watch = computed.and_then(|site| site.watch(flow_normal(flows)?));
         for (state, normal) in [
@@ -29,6 +30,9 @@ impl Checker<'_> {
             if let Some(origins) = state.pending_closure_calls.remove(&call) {
                 for origin in origins {
                     self.release_unheld_closure_with(origin, &BTreeSet::new(), state, |loan| {
+                        if normal && let Some(watch) = &mut nested_watch {
+                            watch.removed(loan);
+                        }
                         if normal && let Some(watch) = &mut alias_watch {
                             watch.removed(loan);
                         }
@@ -42,6 +46,7 @@ impl Checker<'_> {
                 }
             }
         }
+        self.finish_nested_choice_retirement(call, nested_watch, flows);
         self.finish_conditional_alias_retirement(call, alias_watch, flows);
         if let Some(site) = computed {
             let retirement =
