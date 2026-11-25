@@ -96,7 +96,7 @@ pub(super) struct Analysis {
         dead_code,
         reason = "private witnessed prefix until planner consumes it"
     )]
-    callback_prefixes: Vec<callback_prefix::Witness>,
+    callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
@@ -452,7 +452,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
-        callback_prefixes.extend(checker.callback_prefix.complete.into_values().flatten());
+        callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);

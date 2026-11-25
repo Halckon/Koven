@@ -11,20 +11,20 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Witness {
-    call: UnitExpressionId,
-    split: UnitExpressionId,
-    first: UnitExpressionId,
-    scalar: UnitExpressionId,
-    exit: Option<UnitExpressionId>,
-    arms: [Arm; 2],
-    loan: UnitLoanFact,
+    pub(super) call: UnitExpressionId,
+    pub(super) split: UnitExpressionId,
+    pub(super) first: UnitExpressionId,
+    pub(super) scalar: UnitExpressionId,
+    pub(super) exit: Option<UnitExpressionId>,
+    pub(super) arms: [Arm; 2],
+    pub(super) loan: UnitLoanFact,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Arm {
-    formation: UnitExpressionId,
-    source: UnitSymbolId,
-    capture: ActiveLoan,
+pub(super) struct Arm {
+    pub(super) formation: UnitExpressionId,
+    pub(super) source: UnitSymbolId,
+    pub(super) capture: ActiveLoan,
 }
 
 pub(super) struct Scope {
@@ -352,9 +352,10 @@ mod tests {
                 assert!(shared.clone().validate().is_ok());
                 let raw = fixture.dataflow(&fixture.parts(&shared));
                 assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
-                let [fact] = raw.callback_prefixes.as_slice() else {
+                let [receipt] = raw.callback_prefixes.as_slice() else {
                     panic!("missing actual callback custody: rooted={rooted} returns={returns}");
                 };
+                let fact = &receipt.witness;
                 let id = |text: &str| {
                     UnitExpressionId::new(fixture.source(0), fixture.expression(0, text))
                 };
@@ -396,6 +397,74 @@ mod tests {
                     assert!(
                         matches!(&arm.capture.target, ActiveLoanTarget::Place(place) if place.root() == arm.source && place.is_root())
                     );
+                }
+                use crate::ownership_checking::{
+                    UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+                };
+                for (index, rows) in receipt.branch_exits.iter().enumerate() {
+                    for (row, arm) in rows.iter().zip(fact.arms.iter().rev()) {
+                        assert_eq!(
+                            row.point(),
+                            UnitDropPoint::BranchExit {
+                                control: fact.split,
+                                branch: index
+                            }
+                        );
+                        assert_eq!(row.target(), UnitDropTarget::Named(arm.source));
+                        assert_eq!(raw.drops.iter().filter(|actual| *actual == row).count(), 1);
+                    }
+                }
+                assert_eq!(receipt.early.is_some(), returns);
+                for (terminal, point) in [
+                    (Some(&receipt.normal), UnitDropPoint::CallReturn(fact.call)),
+                    (
+                        receipt.early.as_ref(),
+                        fact.exit.map_or(
+                            UnitDropPoint::CallReturn(fact.call),
+                            UnitDropPoint::ControlTransfer,
+                        ),
+                    ),
+                ] {
+                    let Some(terminal) = terminal else { continue };
+                    assert_eq!(terminal.flat_temporary.point(), point);
+                    assert_eq!(
+                        terminal.flat_temporary.target(),
+                        UnitDropTarget::Temporary(fact.first)
+                    );
+                    assert_eq!(
+                        raw.drops
+                            .iter()
+                            .filter(|row| row.point() == point)
+                            .collect::<Vec<_>>(),
+                        [&terminal.flat_temporary]
+                    );
+                    for (index, (actions, arm)) in terminal.arms.iter().zip(&fact.arms).enumerate()
+                    {
+                        let [
+                            Action::EndCallLoan(view),
+                            Action::EndCaptureLoan { closure, source },
+                            Action::Drop(environment),
+                            Action::Drop(backing),
+                        ] = actions
+                        else {
+                            panic!("actual end before both scoped drops");
+                        };
+                        assert_eq!(view, &fact.loan);
+                        assert_eq!(*closure, arm.formation);
+                        assert_eq!(*source, UnitClosureCaptureSource::Symbol(arm.source));
+                        assert_eq!(environment.point(), point);
+                        assert_eq!(
+                            environment.target(),
+                            UnitDropTarget::Temporary(arm.formation)
+                        );
+                        assert_eq!(backing.point(), point);
+                        assert_eq!(backing.target(), UnitDropTarget::Named(arm.source));
+                        let stale = receipt.branch_exits[index]
+                            .iter()
+                            .find(|row| row.target() == backing.target())
+                            .unwrap();
+                        assert_eq!(backing.value_origin(), stale.value_origin());
+                    }
                 }
             }
             for source in [

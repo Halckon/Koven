@@ -175,6 +175,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             Expression::Lambda { .. } => {
                 *owner_result = self.form_capture_owner(id, usage, state);
                 self.computed_callee_formation(id, state)?;
+                self.observe_callback_formation(id, state)?;
                 Ok(true)
             }
             Expression::Name => {
@@ -486,6 +487,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         )?;
                     }
                 }
+                self.begin_callback_cleanup(id);
                 for (index, argument) in arguments.into_iter().enumerate() {
                     let kind = contracts
                         .and_then(|contracts| contracts.get(index))
