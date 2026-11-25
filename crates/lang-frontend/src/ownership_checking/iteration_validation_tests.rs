@@ -62,14 +62,6 @@ fn a_loop_inside_a_lambda_still_requires_its_return_descriptor() {
 }
 
 #[test]
-fn real_products_validate_without_changing_facts() {
-    let (parsed, names, typed, owned) = fixture();
-    let before = owned.iterations().to_vec();
-    validate_iteration_facts(&parsed, &names, &typed, &owned).unwrap();
-    assert_eq!(owned.iterations(), before);
-}
-
-#[test]
 fn temporary_root_substitution_cannot_bypass_source_call() {
     let (parsed, names, typed, mut owned) = fixture();
     let replacement = parsed

@@ -19,6 +19,45 @@ fn fixture() -> CompilationUnitOwnership {
     owned
 }
 
+#[test]
+fn exact_array_iteration_remains_unchanged_after_unit_validation() {
+    use crate::type_checking::{IterationProvider, SequentialContainerKind};
+
+    // Preserve the original Single acceptance and read-only contract, not its
+    // independent malformed-product schema controls.
+    let source = "fun source(): Array<Int> = arrayOf(1, 2)
+fun scan(): Int { for (item in source()) { if (item == 1) { return item } }; return 0 }";
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            source,
+            rooted,
+        );
+        let raw = fixture.shared();
+        assert!(raw.diagnostics().is_empty() && raw.deferred().is_empty());
+        let before = raw.iterations().to_vec();
+        let [plan] = before.as_slice() else {
+            panic!("one actual Array provider")
+        };
+        assert_eq!(
+            plan.descriptor().provider(),
+            IterationProvider::Sequential(SequentialContainerKind::Array)
+        );
+        assert!(
+            plan.exits()
+                .iter()
+                .any(|exit| matches!(exit.kind(), Exit::Return(_)))
+        );
+        assert!(
+            plan.exits()
+                .iter()
+                .any(|exit| matches!(exit.kind(), Exit::Exhaustion))
+        );
+        let validated = raw.validate().expect("ordinary sealed Unit product");
+        assert_eq!(validated.ownership().iterations(), before);
+    }
+}
+
 fn return_point(owned: &CompilationUnitOwnership) -> UnitDropPoint {
     owned
         .iterations()
