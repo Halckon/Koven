@@ -36,6 +36,12 @@ impl Checker<'_> {
             .guarded_capture_site
             .filter(|site| site.control == self.unit_expression(control));
         let diagnostic_count = self.diagnostics.len();
+        let computed = self
+            .computed_callee_site
+            .as_ref()
+            .filter(|site| site.split == self.unit_expression(control))
+            .cloned();
+        let mut computed_arms = [None, None];
         let mut capture_arms = [None, None];
         if reaches_then {
             let mut then_state = base.clone();
@@ -44,6 +50,7 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            computed_arms[0] = computed.as_ref().and_then(|site| site.arm(0, &flows));
             capture_arms[0] = selected_capture.and_then(|site| site.arm(0, &flows));
             #[cfg(test)]
             let selected = super::tests::selected_capture_probe::branch(
@@ -67,6 +74,7 @@ impl Checker<'_> {
             if let Some(entry) = &original {
                 unchanged &= self.prefix_unchanged(entry, &flows);
             }
+            computed_arms[1] = computed.as_ref().and_then(|site| site.arm(1, &flows));
             capture_arms[1] = selected_capture.and_then(|site| site.arm(1, &flows));
             #[cfg(test)]
             let selected = super::tests::selected_capture_probe::branch(
@@ -79,6 +87,11 @@ impl Checker<'_> {
             if selected {
                 prefix.merge(flows);
             }
+        }
+        if computed.is_some()
+            && let Some(site) = &mut self.computed_callee_site
+        {
+            site.observe(computed_arms);
         }
         if let Some(site) = selected_capture {
             let pair = (self.diagnostics.len() == diagnostic_count)

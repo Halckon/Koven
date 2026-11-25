@@ -12,6 +12,7 @@ mod construction;
 mod loan_producers;
 mod loop_spans;
 use construction::collect_construction_descriptors;
+mod computed_callee;
 mod container;
 mod control;
 mod drop_planner;
@@ -89,6 +90,11 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "frontend receipt awaits the branch-local planner")
+    )]
+    pub(super) computed_callee_retirements: Vec<computed_callee::Retirement>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
     pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,
@@ -308,6 +314,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut computed_callee_retirements = Vec::new();
     let mut guarded_capture_inputs = Vec::new();
     let mut drops = Vec::new();
     let mut iterations = Vec::new();
@@ -439,6 +446,8 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        computed_callee_retirements
+            .extend(checker.computed_callee_retirements.into_values().flatten());
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
@@ -528,6 +537,7 @@ pub(super) fn analyze(
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
+        computed_callee_retirements.clear();
         guarded_capture_inputs.clear();
         no_carry = Default::default();
     }
@@ -545,6 +555,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        computed_callee_retirements,
         guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
         source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger::new(
@@ -632,6 +643,8 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    computed_callee_site: Option<computed_callee::Site>,
+    computed_callee_retirements: BTreeMap<UnitExpressionId, Option<computed_callee::Retirement>>,
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     #[cfg(test)]
@@ -866,6 +879,8 @@ impl<'a> Checker<'a> {
             #[cfg(test)]
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
+            computed_callee_site: None,
+            computed_callee_retirements: BTreeMap::new(),
             guarded_capture_site: None,
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
@@ -899,32 +914,6 @@ impl<'a> Checker<'a> {
             checker_deferred: Vec::new(),
             nullable_whens: Default::default(),
         })
-    }
-
-    fn chain_expression(
-        &mut self,
-        mut flows: Flows,
-        id: ExpressionId,
-        usage: ExpressionUse,
-    ) -> Result<Flows, OwnershipCheckingError> {
-        if let Some(next) = flows.next.take() {
-            flows.merge(self.check_expression(id, next, usage)?);
-        }
-        Ok(flows)
-    }
-
-    fn is_place_symbol(&self, symbol: UnitSymbolId) -> bool {
-        matches!(
-            self.symbol_kind(symbol),
-            Some(
-                SymbolKind::Variable
-                    | SymbolKind::Field
-                    | SymbolKind::ValueParameter
-                    | SymbolKind::LambdaParameter
-                    | SymbolKind::ForBinding
-                    | SymbolKind::DestructuringBinding
-            )
-        )
     }
 
     fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {

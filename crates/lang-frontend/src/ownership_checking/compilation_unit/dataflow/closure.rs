@@ -696,7 +696,12 @@ impl Checker<'_> {
         Ok(())
     }
 
-    pub(super) fn finish_call_closures(&mut self, call: UnitExpressionId, flows: &mut Flows) {
+    pub(super) fn finish_call_closures(
+        &mut self,
+        call: UnitExpressionId,
+        flows: &mut Flows,
+        computed: Option<&super::computed_callee::Site>,
+    ) {
         let control = self
             .guarded_capture_site
             .filter(|site| site.call == call)
@@ -707,6 +712,7 @@ impl Checker<'_> {
                 .as_ref()?
                 .watch(flow_normal(flows)?, call)
         });
+        let mut computed_watch = computed.and_then(|site| site.watch(flow_normal(flows)?));
         for (state, normal) in [
             (&mut flows.next, true),
             (&mut flows.breaks, false),
@@ -716,12 +722,27 @@ impl Checker<'_> {
             if let Some(origins) = state.pending_closure_calls.remove(&call) {
                 for origin in origins {
                     self.release_unheld_closure_with(origin, &BTreeSet::new(), state, |loan| {
+                        if normal && let Some(watch) = &mut computed_watch {
+                            watch.removed(loan);
+                        }
                         if normal && let Some(watch) = &mut watch {
                             watch.removed(loan);
                         }
                     });
                 }
             }
+        }
+        if let Some(site) = computed {
+            let retirement =
+                computed_watch.and_then(|watch| site.finish(watch, flow_normal(flows)?));
+            self.computed_callee_retirements
+                .entry(call)
+                .and_modify(|previous| {
+                    if previous.as_ref() != retirement.as_ref() {
+                        *previous = None;
+                    }
+                })
+                .or_insert(retirement);
         }
         if let Some(control) = control
             && let Some(Some(pair)) = self.guarded_capture_inputs.get_mut(&control)

@@ -561,6 +561,7 @@ impl Checker<'_> {
         let mut receiver_expression = None;
         let consume = self.typed.map_consume(call).is_some();
         let mut receiver_admitted = true;
+        let mut computed = None;
         let mut flows = if let Some(contract) = receiver_contract {
             match contract.source() {
                 crate::type_checking::UnitCallReceiverOrigin::Expression(receiver) => {
@@ -628,7 +629,13 @@ impl Checker<'_> {
                 crate::type_checking::UnitCallReceiverOrigin::ImplicitThis(_) => Flows::next(state),
             }
         } else {
-            self.check_expression(callee, state, ExpressionUse::Read)?
+            let site = arguments
+                .is_empty()
+                .then(|| self.computed_call_site(call, callee))
+                .flatten();
+            let (flows, site) = self.check_computed_callee(site, callee, state)?;
+            computed = site;
+            flows
         };
         if receiver_admitted
             && self.diagnostics.len() == diagnostic_count
@@ -843,7 +850,8 @@ impl Checker<'_> {
         }
         #[cfg(test)]
         let before = super::tests::selected_capture_probe::call_input(&flows);
-        self.finish_call_closures(call, &mut flows);
+        let computed = computed.filter(|_| self.diagnostics.len() == diagnostic_count);
+        self.finish_call_closures(call, &mut flows, computed.as_ref());
         #[cfg(test)]
         super::tests::selected_capture_probe::call_return(call, before, &flows);
         // The callee may itself return Nothing. Only the operand prefix controls entry.
@@ -857,5 +865,33 @@ impl Checker<'_> {
         self.research_body_complete_return(body_return, &flows);
         self.no_carry_complete(no_carry_return, &flows);
         Ok(flows)
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn chain_expression(
+        &mut self,
+        mut flows: Flows,
+        id: ExpressionId,
+        usage: ExpressionUse,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(next) = flows.next.take() {
+            flows.merge(self.check_expression(id, next, usage)?);
+        }
+        Ok(flows)
+    }
+
+    pub(super) fn is_place_symbol(&self, symbol: crate::name_resolution::UnitSymbolId) -> bool {
+        matches!(
+            self.symbol_kind(symbol),
+            Some(
+                crate::name_resolution::SymbolKind::Variable
+                    | crate::name_resolution::SymbolKind::Field
+                    | crate::name_resolution::SymbolKind::ValueParameter
+                    | crate::name_resolution::SymbolKind::LambdaParameter
+                    | crate::name_resolution::SymbolKind::ForBinding
+                    | crate::name_resolution::SymbolKind::DestructuringBinding
+            )
+        )
     }
 }
