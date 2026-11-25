@@ -22169,3 +22169,18 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - Range 的旧 API 拒绝断言改用两布局，保留固定诊断和零事实。运行时 `Any` 保留两布局实际 L0084 原始诊断，不冻结旧路径多出的 L0165。原可空借用与 `inout` 冲突测试保留原源码、完整 L0135 两个有序标签及无可执行事实；独立 last-use 和递归捕获清理用例不动。
 - 全局字段替换的原 `val` / `var` 源码仍在两布局测试。Unit 在类型阶段报告 L0122，不产生 primitive 事实，最终类型和基础验证均拒绝；不以旧路径进入 ownership 但未生成事实作为要求。
 - 以上为局部 Mac 定向验证，不代表旧公开入口已退役。其他仓内消费者继续按实际源码、诊断和生命周期合同迁移；不改实验 CLI 或 Unit Compatibility。
+
+### D10：旧所有权用例退役的独立阻塞清单（2026-11-26）
+
+下面列的是尚未取得等价 Unit 证据的用例，不是所有旧入口的消费者总数。
+下游拒绝、测试专用观测和第一轮成功都不能替代原合同。原测试在对应验收通过前保留。
+
+| 待退役合同 | 已证明 | 退役验收 |
+| --- | --- | --- |
+| 循环回边上带实际借用的闭包替换（`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins`） | 隔离验证有第一轮两种捕获来源，以及验证器层的同布局闭包与 loan 配对；原程序普通 Unit 仍被 L0164 拒绝。 | 用原源码证明第二轮及其退出携带当前实例的实际 loan，旧实例被结束且不会与同一形成点的新实例混用。 |
+| 混合具名捕获与工厂返回值（`non_loop_enclosing_capture_keeps_known_and_opaque_drops`） | 两种 Unit 布局分别看到真实本地 Lambda 与工厂来源，内层确实捕获 `base`；但 `base()` 不再有已选来源，也没有旧用例所需的按臂捕获槽清理。普通 lowering 在 `move { base() }` 拒绝。 | 证明合法的第二次 owner 移交，或证明消去不逃逸包装后仍保持原所有权身份和清理顺序；不把只读环境 loan 当 owner 或合流不同物理布局。 |
+| 实参在交付前提前退出（`pending_owned_closure_drops_slots_only_before_value_delivery`） | 测试观测确认同一待交付值带两臂真实捕获到达早退和正常交付，仅有整体临时值清理，未认证逐槽清理；未启用拥有型 callable 实参 ABI。 | 真实早退和正常边使用同一交付身份。早退只清理当前已选并形成的槽一次，正常边只移交且不由调用方提前清理。 |
+| 带闭包替换的逗号 `when` 短路（`when_first_alternative_does_not_read_a_skipped_later_alternative`） | Unit 的逗号短路和条件闭包近邻各有测试，但没有覆盖同一源码的可变闭包替换与释放。 | 首条件命中时不能求值后一 selector；所有路径在真实 `g()` CallReturn 只清理所选捕获，不清理另一臂。 |
+| 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 原源码 Unit 前端通过；当前 SSA 先在内层拥有型实参拒绝，未核外层 CallEntry 交付。 | 用直接或条件消费原源码证明外层不会传递已消费 owner，尚存路径仍保持正确身份；若新合同要求更早拒绝，须核精确所有权诊断且无可执行产物。 |
+
+普通 Unit 生产路径目前未直接调用剩余 Single `check_types` / `check_ownership`，但测试仍保有上述未替代的生命周期合同。公开入口暂不移除。本清单不改变实验 CLI、Unit Compatibility 或 ABI。
