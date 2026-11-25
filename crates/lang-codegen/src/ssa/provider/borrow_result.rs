@@ -872,6 +872,7 @@ pub(crate) fn validate_bindings(
             Some((fact.initializer(), controls))
         })
         .collect();
+    let closed_range_joins = owned.closed_range_join_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
     for (fact, file, policy) in bindings {
         let file =
@@ -910,7 +911,7 @@ pub(crate) fn validate_bindings(
                         &argument_controls,
                         &Default::default(),
                     );
-                    if let Some(control) = owned.closed_range_join_control(fact.binding())
+                    if let Some(control) = closed_range_joins.get(&fact.binding()).copied()
                         && control.source_unit() == fact.binding().source_unit()
                     {
                         allowed.insert(control.expression().index());

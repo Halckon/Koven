@@ -332,7 +332,10 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
             panic!("one real named Range")
         };
         assert_eq!(
-            owned.closed_range_join_control(binding.binding()),
+            owned
+                .closed_range_join_controls()
+                .get(&binding.binding())
+                .copied(),
             Some(control)
         );
         let [end] = owned.borrow_results().ends() else {
@@ -418,7 +421,10 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
             let altered = Fixture::range_receiver_source("ordinary.ko", &changed, rooted);
             let current = altered.shared();
             assert_eq!(
-                current.closed_range_join_control(altered.symbol(0, "part")),
+                current
+                    .closed_range_join_controls()
+                    .get(&altered.symbol(0, "part"))
+                    .copied(),
                 None,
                 "{label}"
             );
@@ -445,5 +451,73 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
                 }), "wrong root cannot qualify for the narrow last-use proof");
             }
         }
+    }
+}
+
+#[test]
+fn closed_range_join_preflight_visits_each_actual_fact_once() {
+    let measure = |n| {
+        let provider = include_str!("../../../../../../lang-std/koven/algorithms/ranges.ko")
+            .strip_prefix("package koven.algorithms\n")
+            .unwrap();
+        let mut text = format!(
+            "{provider}
+            fun mark(n: Int): Unit {{}}
+            fun observe(window: View<Int>): Unit {{}}
+            fun consume(own value: List<Int>): Unit {{}}"
+        );
+        for i in 0..n {
+            use std::fmt::Write;
+            writeln!(
+                text,
+                "\nfun sample{i}(flag: Boolean): Unit {{
+                    val backing = listOf(7)
+                    borrow val part = take(backing, 1)
+                    if (flag) {{ mark(1) }} else {{ mark(2) }}
+                    observe(part)
+                    consume(backing)
+                }}"
+            )
+            .unwrap();
+        }
+        let fixture = Fixture::range_receiver_source("scale.ko", &text, true);
+        let owned = fixture.shared();
+        assert!(owned.clone().validate().is_ok());
+        let mut visits = [0; 7];
+        let indexed = owned.index_closed_range_join_controls(|table| visits[table] += 1);
+        assert_eq!(indexed.len(), n);
+        assert_eq!(
+            visits,
+            [
+                n,
+                owned.drops().len(),
+                owned.borrow_results().ends().len(),
+                owned.borrow_results().bindings().len(),
+                owned.loans().len(),
+                owned.value_deliveries().len(),
+                n
+            ]
+        );
+
+        // An ambiguous source-qualified key must not return a receipt even
+        // when a duplicate row has exactly the same payload.
+        let mut invalid = owned.clone();
+        let duplicate = invalid.borrow_results.closed_range_joins[0];
+        invalid.borrow_results.closed_range_joins.push(duplicate);
+        let ambiguous = invalid.index_closed_range_join_controls(|_| {});
+        assert!(!ambiguous.contains_key(&duplicate.binding));
+        assert_eq!(ambiguous.len(), n - 1);
+        invalid.borrow_results.closed_range_joins.clear();
+        assert!(
+            invalid
+                .index_closed_range_join_controls(|_| panic!("no rows read without candidates"))
+                .is_empty(),
+        );
+        visits
+    };
+    let small = measure(8);
+    let large = measure(16);
+    for (small, large) in small.into_iter().zip(large) {
+        assert!(large <= 2 * small, "{small} rows grew to {large}");
     }
 }
