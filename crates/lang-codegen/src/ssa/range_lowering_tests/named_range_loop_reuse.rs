@@ -67,8 +67,17 @@ fn named_range_loop_reuse_conditional_continue_native_revisits_original_backing(
 
 #[test]
 fn named_range_loop_return_native_distinguishes_early_drop_from_normal_transfer() {
+    assert_return_cleanup_native(&conditional_return_source());
+}
+
+#[test]
+fn named_range_loop_block_return_native_preserves_physical_release() {
+    assert_return_cleanup_native(&conditional_block_return_source());
+}
+
+fn assert_return_cleanup_native(source: &str) {
     for (list, returns) in [("7, 9", true), ("8, 9", false)] {
-        let source = conditional_return_source().replace("7, 9", list);
+        let source = source.replace("7, 9", list);
         assert_native_backing_lifetime(
             &source,
             if returns {
@@ -224,6 +233,10 @@ fn conditional_return_source() -> String {
         .replace("break", "return")
         .replace("fun main(): Unit {", "fun scan(): Unit {")
         + "\nfun main(): Unit { scan() }\n"
+}
+
+fn conditional_block_return_source() -> String {
+    conditional_return_source().replace("{ return }", "{ block { return } }")
 }
 
 // Add an observation only on the emitted edge whose ordinary SSA terminator
@@ -443,8 +456,7 @@ fn named_range_loop_return_retires_provider_and_owner_only_on_early_ssa() {
 
 #[test]
 fn named_range_loop_block_return_preserves_exact_ssa() {
-    let source = conditional_return_source().replace("{ return }", "{ block { return } }");
-    assert_return_cleanup_ssa(&source);
+    assert_return_cleanup_ssa(&conditional_block_return_source());
 }
 
 fn assert_return_cleanup_ssa(source: &str) {
