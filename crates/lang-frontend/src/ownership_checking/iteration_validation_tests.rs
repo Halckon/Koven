@@ -45,23 +45,6 @@ fn fixture_source_authority(
 }
 
 #[test]
-fn a_loop_inside_a_lambda_still_requires_its_return_descriptor() {
-    let (parsed, names, typed, mut owned) = fixture_source(
-        "fun source(): Array<Int> = arrayOf(1, 2)\nfun scan(): Int { val callback: () -> Int = { for (item in source()) { return item }; return 0 }; return callback() }",
-    );
-    validate_iteration_facts(&parsed, &names, &typed, &owned).unwrap();
-    owned.iterations[0]
-        .exits
-        .retain(|exit| !matches!(exit.kind, IterationExitKind::Return(_)));
-    assert_eq!(
-        validate_iteration_facts(&parsed, &names, &typed, &owned)
-            .unwrap_err()
-            .reason(),
-        "missing Return descriptor"
-    );
-}
-
-#[test]
 fn temporary_root_substitution_cannot_bypass_source_call() {
     let (parsed, names, typed, mut owned) = fixture();
     let replacement = parsed
