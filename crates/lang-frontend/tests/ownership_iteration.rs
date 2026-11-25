@@ -60,8 +60,6 @@ fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
 
 #[path = "ownership_iteration/call_entry_and_pending.rs"]
 mod call_entry_and_pending;
-#[path = "ownership_iteration/capture_escape.rs"]
-mod capture_escape;
 #[path = "ownership_iteration/capture_owner_identity.rs"]
 mod capture_owner_identity;
 #[path = "ownership_iteration/conditional_cleanup.rs"]

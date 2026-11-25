@@ -3,7 +3,7 @@
 > **性质**：本地实现差距与暂留清单，非规范 · **状态**：current · **读取时机**：评估 D10/E2/E3 收口或删除旧入口前 · **唯一真源**：本页列出的源码见证、测试与 Git 快照
 
 2026-11-24 对照本地三线集成候选，包含 D10 闭包槽迁移 `7ac2ff75` / `97bfb279`、
-E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44b`。
+E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44b`；同轮条件闭包补齐以 `e798be13` 为基线。
 这是本地账本，不是 main 的交付或远端 CI 结论。只登记已经确认的阻塞，
 不把未重核的旧用例全称为缺陷，不把设计未授权的能力当成待放行。
 
@@ -17,8 +17,8 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 的同方法无实参双调用在本地已迁至 Refine；同一借用根的三次、异方法双调用与带标量实参双调用仍走 Compatibility。可空主值分支内先替换的固定普通 class + Map/Rc 混合源（具名同型替换及非泛型、非 Resource 的 `x = null` / 同型空主构造）已局部迁至 Refine，先读取旧 payload 的清空变体仍走 Compatibility；带显式 deinit 的同形变体前端仍 deferred。普通非 Resource class 固定的构造器实参混合 return/break 也已本地迁入 Refine；两臂都继续的近邻仍走 Compatibility。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
-helper 调用旧 `checked()` 的命名测试清点为 **63 项 / 16 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线原例后，剩余 134 项前端测试全过。D10-01、D10-02 的
+helper 调用旧 `checked()` 的命名测试清点为 **62 项 / 15 个模块**。一个测试可包含多个原源码变体；
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线及下述同轮条件原例后，该集成目标剩余 133 项测试全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。
 
@@ -96,34 +96,19 @@ D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_captur
 零轮、非空两条原生路径验证未凭空创建环境、分配只释放一次。不放开 `continue`、后续使用或条件布局。
 旧 Single 对应直线测试已删除，50 项定向后端及 134 项前端测试通过。
 
-[条件原例](../../crates/lang-frontend/tests/ownership_iteration/capture_escape.rs) 两种 Unit 布局
-均通过前端，但到 `break` 才列出内层捕获 drop，未证明「仅选中捕获分支时在 `f()` 返回结束
-元素 loan」。普通 MemoryDocument SSA 仍在 `g` 报 `UnsupportedNode`，未到 LLVM/native。
-条件版旧断言保留：不能用静态捕获和 drop 位置代替选中环境的实际借用结束。
+D10-02 已迁移同轮条件原例 `nested_iteration_capture_cleanup_keeps_the_selected_branch_guard`。
+旧 Single 源码与[严格 Unit 所有权测试](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/guarded_capture_incoming.rs)
+及[默认 Unit 后端结构测试](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)
+逐字节一致。MemoryDocument 与 Rooted 的严格 Unit 均验证：只有选中的捕获臂持有当前元素 `n` 的
+共享子借用，只在正常 `f()` CallReturn 唯一结束；空臂不产生子借用，`break` 不会重复结束它。
+守卫凭据来自真实入边、checker 删除动作及 planner 的分支清理，不把可能活跃的合流借用当成无条件结束。
 
-[Unit checker 观察](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/tests/selected_capture_probe.rs)
-区分赋值后两个实际臂的 lambda ID：只有捕获臂形成 `n` 的共享 loan。汇合状态中 `f` 保留两种可能的
-内层来源，正常 `f()` CallReturn 移除 checker 的捕获 loan，而 `break` 进入时当前元素权限仍活跃，
-由该退出边结束。这不构成逐路径的后端清理凭据：合流时 loan 只保留“可能活跃”，未保留可消费的
-分支条件；不能凭该集合发布无守卫的结束事件。
-
-最小待定接口在 Unit 前端的 drop planner 内部。语义 checker 的合流状态只是活跃借用的并集；
-`merge_value_states` 又以最后到达的臂为基底，仅当来源一致时保留 `closure_asap`，
-不能把基底里的单一 `closures[g]` 当作真实选中环境。现有 `SharedCaptureEnd` 用具名源
-owner 描述捕获结束，也不适合表示仅借用的迭代元素。两者均不能用作这条路径的守卫证据。
-
-首个可验收形态只接受同一轮内的双臂分支：一个真实 `if/else` 两臂各提交对同一局部
-`g` 的一次替换；后续唯一的外层 `f` 形成并直接调用，再执行同轮无条件 `break`。
-在两个臂各自的实际提交后保留独立 continuation，身份由控制表达式、真实入边、当前 provider、
-`g` 的不同具体环境及其当前捕获给出。捕获臂传递已建立的元素子借用，空臂不得凭并集产生
-子借用；两臂都将当次选中的环境交给各自的 `f`，分别在正常 `f()` 返回时仅清理一次，
-然后沿 `break` 结束元素和 provider。只有两臂都不再持有该环境或子借用时才合流。
-该证据可先仅供前端判定使用，不改公开类型或旧入口，也不授权 SSA 准入。
-
-前端验收需要拒绝交换臂、替换环境身份、对空臂伪造结束、把结束从 `CallReturn` 移到
-`break`、添加第二次赋值或可跨回边的用途；并检查零轮不形成环境、不调用且没有捕获
-结束。后端实现应另行验证两臂的实际 CFG、SSA/LLVM 及运行输出；不能重新求值条件或按
-逻辑函数类型合并不同具体布局来满足这组用例。
+两种布局均已走默认 Refine、完整 SSA 验证和 LLVM 生成。原条件只求值一次；两臂使用各自的具体闭包和
+同源 thunk，调用后各清理一次，合流不携带 callable 或子借用，再依次结束当前元素及 provider。
+补充输出观测的衍生 native 源通过零轮、空捕获臂、捕获臂；两次非空列表分配各释放一次。
+native 源不是逐字旧源码，逐字等价由双布局的前端及 SSA/LLVM 对照验证。
+额外调用、`continue` 和非当前元素的捕获均未获得该凭据；不扩大到跨轮或活跃闭包合流，也不改 closure ABI。
+旧 Single 对应测试模块已删除，其他条件、嵌套或退役阻塞见证继续保留。
 
 同片直线近邻 `var f = {}; f = ({ read(xs) }); f()` 已走默认 Refine；
 [原借用 List 的释放与旧薄指针身份](borrowed-closure-escape.md#单轮迭代中替换闭包)有实际 SSA/native 证据，
