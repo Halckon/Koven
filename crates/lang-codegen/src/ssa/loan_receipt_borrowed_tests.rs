@@ -45,7 +45,14 @@ fn independently_anchored_three_shared_calls_forward_the_same_entry_loan() {
 #[test]
 fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
     let text = "class Node { fun touch(own x: Int): Int = x }\nfun run(node: Node): Unit { node.touch(7); node.touch(9) }";
-    verify_borrowed_receiver(text, &[("touch", "7"), ("touch", "9")], false);
+    let expected = &[("touch", "7"), ("touch", "9")];
+    verify_borrowed_receiver(text, expected, false);
+    let anchored = text.replace(
+        "{ node.touch(7);",
+        "{ val anchor: Int? = null; node.touch(7);",
+    );
+    assert_ne!(anchored, text);
+    verify_borrowed_receiver(&anchored, expected, true);
 }
 
 #[test]
@@ -186,8 +193,11 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
         let forwards = run_block
             .instructions
             .iter()
-            .map(|id| run.instruction(*id).unwrap())
-            .filter(|instruction| matches!(instruction.operation, Operation::DirectCall { .. }))
+            .enumerate()
+            .map(|(index, id)| (index, run.instruction(*id).unwrap()))
+            .filter(|(_, instruction)| {
+                matches!(instruction.operation, Operation::DirectCall { .. })
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             forwards.len(),
@@ -195,7 +205,8 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
             "exact forwarding call count"
         );
         let mut previous = None;
-        for (forward, (name, expected)) in forwards.into_iter().zip(expected_calls.iter().copied())
+        for ((call_index, forward), (name, expected)) in
+            forwards.into_iter().zip(expected_calls.iter().copied())
         {
             let Operation::DirectCall {
                 callee: method,
@@ -212,11 +223,14 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
                 let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
                     panic!("one actual scalar argument entity");
                 };
-                let definition = run
+                let (definition_index, definition) = run_block
                     .instructions
                     .iter()
-                    .find(|instruction| instruction.results.as_slice() == [*argument])
+                    .enumerate()
+                    .map(|(index, id)| (index, run.instruction(*id).unwrap()))
+                    .find(|(_, instruction)| instruction.results.as_slice() == [*argument])
                     .expect("actual call operand definition");
+                assert!(definition_index < call_index);
                 assert_eq!(
                     definition.operation,
                     Operation::Constant(ScalarConstant::Integer(expected.parse().unwrap()))
