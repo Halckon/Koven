@@ -1,4 +1,5 @@
 //! Continue the one proven immutable alias and terminal call separately in each arm.
+use super::super::conditional_alias::conditional_alias_split;
 use super::*;
 use lang_frontend::{
     ownership_checking::{
@@ -111,18 +112,9 @@ impl Builder<'_, '_> {
             None
         };
 
-        let (
-            Expression::If {
-                condition,
-                then_branch,
-                else_branch: Some(other),
-                ..
-            },
-            split_span,
-        ) = self.node(split.expression())?
-        else {
-            return Err(missing());
-        };
+        let (split_expression, split_span) = self.node(split.expression())?;
+        let (condition, bodies) =
+            conditional_alias_split(receipt, &split_expression).ok_or_else(missing)?;
         let (flat, actions) = receipt.terminal();
         let point = UnitDropPoint::CallReturn(call);
         let terminal_rows = self.collect_drops(point);
@@ -139,7 +131,11 @@ impl Builder<'_, '_> {
         }
         let branches = [self.body.block(), self.body.block()];
         let join = self.body.block();
-        self.condition_for_control(condition, branches[0], branches[1], split_span)?;
+        if receipt.when_condition().is_some() {
+            self.condition_for_selector(condition, branches[0], branches[1])?;
+        } else {
+            self.condition_for_control(condition, branches[0], branches[1], split_span)?;
+        }
         for (index, ((formation, source), branch)) in arms.into_iter().zip(branches).enumerate() {
             let mark = self.enter(branch);
             let enter = UnitDropPoint::BranchEntry {
@@ -150,7 +146,7 @@ impl Builder<'_, '_> {
                 control: split,
                 branch: index,
             };
-            if self.unit(self.single_control_tail([then_branch, other][index], span)?) != formation
+            if self.unit(self.single_control_tail(bodies[index], span)?) != formation
                 || !self.collect_drops(enter).is_empty()
             {
                 return Err(missing());

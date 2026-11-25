@@ -12,6 +12,7 @@ pub struct UnitConditionalAliasCleanup {
     scope: UnitStatementId,
     statements: [UnitStatementId; 3],
     split: UnitExpressionId,
+    when_condition: Option<UnitExpressionId>,
     call: UnitExpressionId,
     initial: UnitSymbolId,
     chosen: UnitSymbolId,
@@ -31,6 +32,7 @@ impl UnitConditionalAliasCleanup {
             scope: statement(site.scope),
             statements: site.statements.map(statement),
             split: site.split,
+            when_condition: site.when_condition,
             call: site.call,
             initial: site.initial,
             chosen: site.chosen,
@@ -55,6 +57,11 @@ impl UnitConditionalAliasCleanup {
     /// Selecting conditional and terminal chosen call respectively.
     pub const fn points(&self) -> (UnitExpressionId, UnitExpressionId) {
         (self.split, self.call)
+    }
+
+    /// Actual selector observed for the two-entry subjectless `when` continuation.
+    pub const fn when_condition(&self) -> Option<UnitExpressionId> {
+        self.when_condition
     }
 
     /// Actual original and moved-to callable names.

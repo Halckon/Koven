@@ -10,6 +10,7 @@ mod body;
 pub(in crate::ssa) mod build;
 mod callable_rebinding;
 mod child_cycle_receipt;
+mod conditional_alias;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;

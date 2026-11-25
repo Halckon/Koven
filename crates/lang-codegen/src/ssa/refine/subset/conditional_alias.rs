@@ -1,3 +1,4 @@
+use super::super::conditional_alias::conditional_alias_split;
 use super::*;
 use lang_frontend::type_checking::UnitStatementId;
 
@@ -37,10 +38,10 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        let Expression::If { condition, .. } = node.payload() else {
+        let Some((condition, _)) = conditional_alias_split(receipt, node.payload()) else {
             return false;
         };
-        let ok = self.expression(*condition)
+        let ok = self.expression(condition)
             && arms.into_iter().all(|(formation, source)| {
                 formation.source_unit() == self.inputs.source_unit
                     && self.known.contains(&source)

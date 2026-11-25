@@ -23,7 +23,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
     pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
-    pub(super) when_condition: Option<UnitExpressionId>,
+    pub(in crate::ownership_checking::compilation_unit) when_condition: Option<UnitExpressionId>,
     pub(super) view_operand: Option<UnitExpressionId>,
     pub(in crate::ownership_checking::compilation_unit) alias_use: Span,
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,

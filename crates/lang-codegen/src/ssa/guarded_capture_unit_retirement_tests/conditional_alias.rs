@@ -5,11 +5,27 @@ const ORIGINAL: &str = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit) { 
 
 #[test]
 fn original_conditional_alias_lowers_per_arm_in_both_unit_layouts() {
+    assert_alias_lowering(ORIGINAL);
+}
+
+#[test]
+fn original_conditional_alias_when_lowers_per_arm_in_both_layouts() {
+    assert_alias_lowering(&original_when());
+}
+
+fn original_when() -> String {
+    ORIGINAL.replace(
+        "if (flag) ({ read(xs) }) else ({ read(ys) })",
+        "when { flag -> ({ read(xs) })\nelse -> ({ read(ys) }) }",
+    )
+}
+
+fn assert_alias_lowering(text: &str) {
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("conditional-alias.ko", ORIGINAL)
+            UnitSource::analyze_rooted("conditional-alias.ko", text)
         } else {
-            UnitSource::analyze("conditional-alias.ko", ORIGINAL)
+            UnitSource::analyze("conditional-alias.ko", text)
         }
         .expect("strict Unit");
         unit.assert_frontend_clean();
@@ -127,7 +143,16 @@ fn original_conditional_alias_lowers_per_arm_in_both_unit_layouts() {
 
 #[test]
 fn original_conditional_alias_native_dispatches_once_and_releases_selected_last() {
-    let source = ORIGINAL.replace("fun read(xs: List<Int>) {}",
+    assert_alias_native(ORIGINAL);
+}
+
+#[test]
+fn original_conditional_alias_when_native_dispatches_once_on_each_entry() {
+    assert_alias_native(&original_when());
+}
+
+fn assert_alias_native(text: &str) {
+    let source = text.replace("fun read(xs: List<Int>) {}",
         "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"left\") } else { println(\"right\") } }");
     let source = format!(
         "{source}\nfun entry(): Unit {{ run(listOf(7), listOf(9), true); run(listOf(7), listOf(9), false) }}"
