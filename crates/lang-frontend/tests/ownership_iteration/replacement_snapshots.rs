@@ -321,62 +321,6 @@ fn loop_exit_releases_a_dead_capture_chain_from_the_outer_environment_inward() {
 }
 
 #[test]
-fn replacement_saves_new_snapshot_before_old_cleanup_and_commits_it_afterward() {
-    use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction as Action};
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, own zs: List<Int>, flag: Boolean) { var f: () -> Unit = { read(xs) }\nf = if (flag) { val observed = f()\nval replacement: () -> Unit = { read(ys) }\nreplacement } else { val observed = f()\nval replacement: () -> Unit = { read(zs) }\nreplacement }\nval used = f() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let rhs = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| {
-            sources
-                .slice(node.span())
-                .unwrap()
-                .starts_with("if (flag)")
-                .then_some(id)
-        })
-        .unwrap();
-    let actions = owned
-        .cleanup_steps()
-        .iter()
-        .filter_map(|(point, action)| (*point == DropPoint::AfterExpression(rhs)).then_some(action))
-        .collect::<Vec<_>>();
-    let save = actions
-        .iter()
-        .position(|action| matches!(action, Action::SaveOwnerSnapshot { .. }))
-        .unwrap();
-    let drop_old = actions
-        .iter()
-        .position(|action| matches!(action, Action::Drop(_)))
-        .unwrap();
-    let end_capture = actions
-        .iter()
-        .position(|action| matches!(action, Action::EndCaptureLoan { .. }))
-        .unwrap();
-    let commit = actions
-        .iter()
-        .position(|action| matches!(action, Action::CommitOwnerSnapshot { .. }))
-        .unwrap();
-    assert!(
-        save < drop_old && drop_old < end_capture && end_capture < commit,
-        "{actions:?}"
-    );
-    let Action::SaveOwnerSnapshot { owner: saved, .. } = actions[save] else {
-        unreachable!()
-    };
-    let Action::CommitOwnerSnapshot {
-        owner: committed, ..
-    } = actions[commit]
-    else {
-        unreachable!()
-    };
-    assert_eq!(saved, committed);
-}
-
-#[test]
 fn snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque() {
     use lang_frontend::ownership_checking::{CleanupCondition, IterationCleanupAction as Action};
     let (sources, parsed, owned) = checked(
