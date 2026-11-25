@@ -1,7 +1,9 @@
 //! Mixed structural termination preserves the continuing constructor branch.
 use super::{TERMINATING_CONSTRUCTOR_PREFIX, route};
 use crate::ssa::{
-    model::{Operation, TerminatorKind},
+    model::{
+        BlockId, Edge, EntityId, Function, Operation, ScalarConstant, TerminatorKind, ValueId,
+    },
     unit_lower_test_support::{analyze, parsed},
 };
 use lang_frontend::{
@@ -14,12 +16,12 @@ use std::process::Command;
 
 #[test]
 fn mixed_structural_loop_constructor_only_allocates_on_continuing_arm() {
-    check_mixed_constructor(false);
+    check_constructor(false, false);
 }
 
 #[test]
 fn independently_anchored_mixed_constructor_preserves_both_native_edges_on_refine() {
-    check_mixed_constructor(true);
+    check_constructor(true, false);
 }
 
 #[test]
@@ -37,7 +39,12 @@ fn ordinary_if_with_two_locally_completing_loops_keeps_compatibility() {
     crate::llvm::render_verified_program(&program).unwrap();
 }
 
-fn check_mixed_constructor(anchored: bool) {
+#[test]
+fn independently_anchored_two_continuing_constructor_arms_feed_same_owner() {
+    check_constructor(true, true);
+}
+
+fn check_constructor(anchored: bool, both_continue: bool) {
     assert_eq!(
         TERMINATING_CONSTRUCTOR_PREFIX
             .matches("while (true) { return }")
@@ -45,13 +52,26 @@ fn check_mixed_constructor(anchored: bool) {
         2
     );
     let original = TERMINATING_CONSTRUCTOR_PREFIX
-        .replacen("while (true) { return }", "loop { return }", 1)
+        .replacen(
+            "while (true) { return }",
+            if both_continue {
+                "loop { break }"
+            } else {
+                "loop { return }"
+            },
+            1,
+        )
         .replacen("while (true) { return }", "loop { break }", 1)
         .replace(
             "            })\n        }",
             "            })\n            println(\"constructed\")\n        }",
         );
     assert_eq!(original.matches("println(\"constructed\")").count(), 1);
+    if both_continue {
+        let (raw, refined) = route(&original);
+        assert!(!refined, "the suffix does not enable Refine");
+        raw.expect("ordinary unanchored construction lowers on Compatibility");
+    }
     let original = if anchored {
         let marked = original.replacen(
             "fun f(flag: Boolean): Unit {",
@@ -94,7 +114,7 @@ fn check_mixed_constructor(anchored: bool) {
             .iter()
             .map(|&stmt| facts.loop_falls_through(stmt))
             .collect();
-        assert_eq!(completion, [Some(false), Some(true)]);
+        assert_eq!(completion, [Some(both_continue), Some(true)]);
         let constructors = file
             .ast()
             .expressions()
@@ -181,6 +201,24 @@ fn check_mixed_constructor(anchored: bool) {
         let [crate::ssa::model::EntityId::Value(owner)] = allocation.results.as_slice() else {
             panic!("actual constructor owner");
         };
+        let first_call = callable.instructions.iter().find(|i| matches!(
+            i.operation, Operation::DirectCall { callee, .. } if callee == prefix_function.id
+        )).unwrap();
+        if both_continue {
+            check_two_continuing_values(callable, first_call, allocation, *owner);
+            crate::ssa::verify::verify_program(&program).unwrap();
+            let llvm =
+                crate::llvm::render_verified_program_with_entry(&program, entry_function).unwrap();
+            let run = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+                &llvm,
+                &[0, 1],
+            );
+            crate::native_tests::boxed_enum_tests::assert_success(
+                &run,
+                b"first argument\nconstructed\nfirst argument\nconstructed\n",
+            );
+            continue;
+        }
         let mut drops = callable.instructions.iter().filter(|i| {
             matches!(
                 i.operation, Operation::Drop { owner: actual } if actual == *owner
@@ -199,9 +237,6 @@ fn check_mixed_constructor(anchored: bool) {
         };
         assert!(position(allocation.id) < position(drop.id));
 
-        let first_call = callable.instructions.iter().find(|i| matches!(
-            i.operation, Operation::DirectCall { callee, .. } if callee == prefix_function.id
-        )).unwrap();
         let TerminatorKind::Conditional {
             when_true,
             when_false,
@@ -279,4 +314,178 @@ fn reaches(
         }
     }
     false
+}
+
+fn check_two_continuing_values(
+    f: &Function,
+    prefix: &crate::ssa::model::Instruction,
+    allocation: &crate::ssa::model::Instruction,
+    owner: ValueId,
+) {
+    let [EntityId::Value(prefix_value)] = prefix.results.as_slice() else {
+        panic!("prefix result")
+    };
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &f
+        .block(prefix.block)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap()
+        .kind
+    else {
+        panic!("one prefix call precedes the first split")
+    };
+    let Operation::HeapAllocate { payload, .. } = allocation.operation else {
+        unreachable!()
+    };
+    let construct = f
+        .instructions
+        .iter()
+        .find(|i| i.results.as_slice() == [EntityId::Value(payload)])
+        .unwrap();
+    let Operation::AggregateConstruct { fields, .. } = &construct.operation else {
+        panic!("payload operand")
+    };
+    let [first, second] = fields.as_slice() else {
+        panic!("two delivered fields")
+    };
+    assert_eq!(value_origins(f, *first), [*prefix_value].into());
+    let join = f.block(construct.block).unwrap();
+    assert_eq!(allocation.block, join.id);
+    let slot = join
+        .parameters
+        .iter()
+        .position(|value| *value == EntityId::Value(*second))
+        .expect("second field is the joined argument");
+    for (arm, other, expected) in [(when_true, when_false, 1), (when_false, when_true, 2)] {
+        let mut incoming = f.blocks.iter().filter_map(|block| {
+            let TerminatorKind::Branch(edge) = &block.terminator.as_ref()?.kind else {
+                return None;
+            };
+            (edge.target == join.id && reaches(f, arm.target, block.id)).then_some((block.id, edge))
+        });
+        let (predecessor, edge) = incoming
+            .next()
+            .expect("each actual arm supplies one argument");
+        assert!(incoming.next().is_none() && !reaches(f, other.target, predecessor));
+        let EntityId::Value(argument) = edge.arguments[slot] else {
+            panic!("scalar branch operand")
+        };
+        let origins = value_origins(f, argument);
+        assert_eq!(origins.len(), 1);
+        let producer = f
+            .instructions
+            .iter()
+            .find(|i| i.results.as_slice() == [EntityId::Value(*origins.first().unwrap())])
+            .unwrap();
+        assert_eq!(
+            producer.operation,
+            Operation::Constant(ScalarConstant::Integer(expected))
+        );
+        assert!(reaches(f, arm.target, producer.block));
+    }
+
+    // Count only releases of this allocation along each path from its actual block.
+    let mut pending = vec![(join.id, 0)];
+    let mut seen = std::collections::BTreeSet::<(BlockId, usize)>::new();
+    let mut exits = 0;
+    while let Some((block, mut releases)) = pending.pop() {
+        if !seen.insert((block, releases)) {
+            continue;
+        }
+        let block = f.block(block).unwrap();
+        for id in &block.instructions {
+            if let Operation::Drop { owner: dropped } = f.instruction(*id).unwrap().operation
+                && value_origins(f, dropped).contains(&owner)
+            {
+                assert_eq!(value_origins(f, dropped), [owner].into());
+                if block.id == join.id {
+                    let position = |id| {
+                        block
+                            .instructions
+                            .iter()
+                            .position(|actual| *actual == id)
+                            .unwrap()
+                    };
+                    assert!(position(allocation.id) < position(*id));
+                }
+                releases += 1;
+            }
+        }
+        assert!(releases <= 1, "the same constructor was released twice");
+        let terminator = &block.terminator.as_ref().unwrap().kind;
+        if matches!(terminator, TerminatorKind::Return { .. }) {
+            exits += 1;
+            assert_eq!(
+                releases, 1,
+                "the constructor must be released on every normal path"
+            );
+        }
+        pending.extend(
+            terminator
+                .targets()
+                .into_iter()
+                .map(|next| (next, releases)),
+        );
+    }
+    assert!(exits > 0);
+}
+
+fn value_origins(f: &Function, value: ValueId) -> std::collections::BTreeSet<ValueId> {
+    let mut pending = vec![value];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut origins = std::collections::BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        if !seen.insert(value) {
+            continue;
+        }
+        let entity = EntityId::Value(value);
+        if let Some(i) = f.instructions.iter().find(|i| i.results.contains(&entity)) {
+            if let Operation::Copy { source } = i.operation {
+                pending.push(source);
+            } else {
+                origins.insert(value);
+            }
+            continue;
+        }
+        let (target, slot) = f
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .parameters
+                    .iter()
+                    .position(|&p| p == entity)
+                    .map(|slot| (block.id, slot))
+            })
+            .expect("defined SSA value");
+        let mut incoming = false;
+        for block in &f.blocks {
+            let edges: [Option<&Edge>; 2] = match &block.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Branch(edge) => [Some(edge), None],
+                TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => [Some(when_true), Some(when_false)],
+                _ => [None, None],
+            };
+            for edge in edges.into_iter().flatten().filter(|e| e.target == target) {
+                let EntityId::Value(value) = edge.arguments[slot] else {
+                    panic!("checked value parameter")
+                };
+                pending.push(value);
+                incoming = true;
+            }
+        }
+        if !incoming {
+            assert_eq!(target, f.blocks[0].id);
+            origins.insert(value);
+        }
+    }
+    origins
 }
