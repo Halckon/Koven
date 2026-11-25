@@ -38,7 +38,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     /// last-use and owner-delivery records.
     fn named_range_loop_reuse_controls(
         &self,
-    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
+    ) -> HashMap<
+        UnitSymbolId,
+        (
+            UnitExpressionId,
+            Option<NamedRangeLoopTransfer<UnitExpressionId>>,
+        ),
+    > {
         HashMap::new()
     }
 
@@ -220,7 +226,13 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
 
     fn named_range_loop_reuse_controls(
         &self,
-    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
+    ) -> HashMap<
+        UnitSymbolId,
+        (
+            UnitExpressionId,
+            Option<NamedRangeLoopTransfer<UnitExpressionId>>,
+        ),
+    > {
         CompilationUnitOwnership::named_range_loop_reuse_controls(self)
     }
 
@@ -310,7 +322,13 @@ impl CompilationUnitOwnership {
     /// Passive validation for the bounded named-Range loop use.
     pub(super) fn named_range_loop_reuse_controls(
         &self,
-    ) -> HashMap<UnitSymbolId, (UnitExpressionId, Option<UnitExpressionId>)> {
+    ) -> HashMap<
+        UnitSymbolId,
+        (
+            UnitExpressionId,
+            Option<NamedRangeLoopTransfer<UnitExpressionId>>,
+        ),
+    > {
         use UnitIterationCleanupAction as Action;
         use UnitIterationExitKind as Exit;
         let results = self.borrow_results();
@@ -379,10 +397,12 @@ impl CompilationUnitOwnership {
                 || [row.source, row.body_control, row.observer, row.consume, row.consumed_operand]
                     .iter().any(|id| id.source_unit() != source_unit)
                 || row.body_control == row.source || row.observer == row.consume
-                || row.break_transfer.is_some_and(|jump|
+                || row.transfer.is_some_and(|transfer| {
+                    let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump)) = transfer;
                     jump.source_unit() != source_unit
                     || [row.body_control, row.source, row.observer, row.consume, row.consumed_operand]
-                        .contains(&jump))
+                        .contains(&jump)
+                })
                 || drops.contains(&row.root)
                 || ends.get(&symbol).copied().flatten() != Some(row.end)
             { return None; }
@@ -404,7 +424,7 @@ impl CompilationUnitOwnership {
             { return None; }
             let mut fallthrough = false;
             let mut exhaustion = false;
-            let mut explicit_break = false;
+            let mut explicit_transfer = None;
             for exit in plan.exits() {
                 match exit.kind() {
                     Exit::Fallthrough if !fallthrough => {
@@ -423,8 +443,8 @@ impl CompilationUnitOwnership {
                         exhaustion = true;
                     }
                     Exit::Break(jump)
-                        if !explicit_break
-                            && row.break_transfer == Some(jump)
+                        if explicit_transfer.is_none()
+                            && row.transfer == Some(NamedRangeLoopTransfer::Break(jump))
                             && exit.point() == UnitDropPoint::ControlTransfer(jump) =>
                     {
                         if !matches!(exit.actions(), [
@@ -435,17 +455,29 @@ impl CompilationUnitOwnership {
                         ] if *owner == statement && *ended == element.symbol()
                             && *id == statement && *finish == statement && *source == statement)
                         { return None; }
-                        explicit_break = true;
+                        explicit_transfer = Some(NamedRangeLoopTransfer::Break(jump));
+                    }
+                    Exit::Continue(jump)
+                        if explicit_transfer.is_none()
+                            && row.transfer == Some(NamedRangeLoopTransfer::Continue(jump))
+                            && exit.point() == UnitDropPoint::ControlTransfer(jump) =>
+                    {
+                        if !matches!(exit.actions(), [
+                            Action::EndBinding { statement: owner, symbol: ended },
+                            Action::EndElement(id),
+                        ] if *owner == statement && *ended == element.symbol() && *id == statement)
+                        { return None; }
+                        explicit_transfer = Some(NamedRangeLoopTransfer::Continue(jump));
                     }
                     _ => return None,
                 }
             }
             let moved = (*moves.get(&row.root)?)?;
-            (fallthrough && exhaustion && explicit_break == row.break_transfer.is_some()
+            (fallthrough && exhaustion && explicit_transfer == row.transfer
                 && moved.call() == row.consume
                 && moved.argument() == row.consumed_operand
                 && moved.place().is_some_and(|place| place.is_root()))
-            .then_some((symbol, (row.body_control, row.break_transfer)))
+            .then_some((symbol, (row.body_control, row.transfer)))
         }).collect()
     }
 }

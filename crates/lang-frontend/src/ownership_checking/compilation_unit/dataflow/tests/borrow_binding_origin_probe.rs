@@ -703,7 +703,8 @@ fun main(): Unit {{
 }
 
 #[test]
-fn named_range_loop_reuse_conditional_break_retires_provider_then_keeps_descriptor_through_observer() {
+fn named_range_loop_reuse_conditional_break_retires_provider_then_keeps_descriptor_through_observer()
+ {
     use crate::ownership_checking::{
         UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
         UnitIterationExitKind as Exit, UnitLoanTarget, UnitValueDeliveryKind,
@@ -756,7 +757,12 @@ fun main(): Unit {{
             owned
                 .named_range_loop_reuse_controls()
                 .get(&binding.binding()),
-            Some(&(control, Some(break_id))),
+            Some(&(
+                control,
+                Some(crate::ownership_checking::NamedRangeLoopTransfer::Break(
+                    break_id
+                ))
+            )),
         );
         let mut missing_break = owned.clone();
         for plan in &mut missing_break.iterations {
@@ -765,7 +771,7 @@ fun main(): Unit {{
         }
         assert!(missing_break.named_range_loop_reuse_controls().is_empty());
         let mut unqualified = owned.clone();
-        unqualified.borrow_results.named_range_loop_reuses[0].break_transfer = None;
+        unqualified.borrow_results.named_range_loop_reuses[0].transfer = None;
         assert!(unqualified.named_range_loop_reuse_controls().is_empty());
         let mut wrong_point = owned.clone();
         for plan in &mut wrong_point.iterations {
@@ -850,7 +856,7 @@ fun main(): Unit {{
                 "    observe(part)\n    consume(xs)",
                 "    consume(xs)\n    observe(part)",
             ),
-            source.replace("if (item == 7) { break }", "if (item == 7) { continue }"),
+            source.replace("if (item == 7) { break }", "if (item == 7) { return }"),
             source.replace(
                 "if (item == 7) { break }",
                 "if (item == 7) { break }; println(\"other\")",
@@ -872,3 +878,5 @@ fun main(): Unit {{
         }
     }
 }
+
+mod named_range_continue;

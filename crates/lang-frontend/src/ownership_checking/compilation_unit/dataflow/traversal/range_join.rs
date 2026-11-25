@@ -8,6 +8,8 @@ use crate::{
     },
 };
 
+use crate::ownership_checking::NamedRangeLoopTransfer;
+
 impl Checker<'_> {
     pub(super) fn closed_range_join(
         &self,
@@ -323,7 +325,7 @@ impl Checker<'_> {
                 return None;
             }
             let print = single(*then_branch)?;
-            if self.named_range_loop_break(control).is_some() {
+            if self.named_range_loop_jump(control).is_some() {
                 return Some(control);
             }
             let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
@@ -344,10 +346,11 @@ impl Checker<'_> {
         classify()
     }
 
-    /// This exact otherwise-empty loop arm has one explicit exit. The
-    /// frontend can finish the named loan after the join, but codegen still
-    /// needs separate sealed authority for this exit.
-    pub(super) fn named_range_loop_break(&self, control: ExpressionId) -> Option<ExpressionId> {
+    /// This exact otherwise-empty loop arm has one explicit transfer.
+    pub(super) fn named_range_loop_jump(
+        &self,
+        control: ExpressionId,
+    ) -> Option<NamedRangeLoopTransfer<ExpressionId>> {
         let ast = self.parsed.ast();
         let Expression::If {
             then_branch,
@@ -369,10 +372,10 @@ impl Checker<'_> {
         else {
             return None;
         };
-        matches!(
-            ast.expressions().get(*expression).ok()?.payload(),
-            Expression::Break { .. }
-        )
-        .then_some(*expression)
+        match ast.expressions().get(*expression).ok()?.payload() {
+            Expression::Break { .. } => Some(NamedRangeLoopTransfer::Break(*expression)),
+            Expression::Continue { .. } => Some(NamedRangeLoopTransfer::Continue(*expression)),
+            _ => None,
+        }
     }
 }

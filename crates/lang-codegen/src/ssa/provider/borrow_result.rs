@@ -11,8 +11,8 @@ use crate::ssa::unit_lower::*;
 use lang_frontend::ownership_checking::UnitPreflightFacts;
 use lang_frontend::{
     ownership_checking::{
-        BorrowBindingFact, BorrowBindingStorage, BorrowSourceLoan, OwnershipBindingKind,
-        UnitLoanTarget,
+        BorrowBindingFact, BorrowBindingStorage, BorrowSourceLoan, NamedRangeLoopTransfer,
+        OwnershipBindingKind, UnitLoanTarget,
     },
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, IntrinsicTypeConstructor,
@@ -917,12 +917,11 @@ pub(crate) fn validate_bindings(
                     {
                         allowed.insert(control.expression().index());
                     }
-                    if let Some((control, break_transfer)) =
+                    if let Some((control, transfer)) =
                         range_loop_reuses.get(&fact.binding()).copied()
                         && control.source_unit() == fact.binding().source_unit()
-                        && break_transfer.is_none_or(|jump| {
-                            jump.source_unit() == fact.binding().source_unit()
-                                && exact_range_loop_break_arm(file, control, jump)
+                        && transfer.is_none_or(|transfer| {
+                            exact_range_loop_transfer_arm(file, control, transfer)
                         })
                     {
                         allowed.insert(control.expression().index());
@@ -945,13 +944,17 @@ pub(crate) fn validate_bindings(
     Ok(())
 }
 
-// The qualified authority is for this if's exact single break, not merely
-// any independently valid break that happens to occur in the same source.
-fn exact_range_loop_break_arm(
+// The qualified authority is for this if's exact single transfer, not merely
+// any independently valid jump that happens to occur in the same source.
+fn exact_range_loop_transfer_arm(
     file: &lang_frontend::parser::ParsedFile,
     control: UnitExpressionId,
-    jump: UnitExpressionId,
+    transfer: NamedRangeLoopTransfer<UnitExpressionId>,
 ) -> bool {
+    let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump)) = transfer;
+    if jump.source_unit() != control.source_unit() {
+        return false;
+    }
     let ast = file.ast();
     let Ok(control) = ast.expressions().get(control.expression()) else {
         return false;
@@ -976,5 +979,7 @@ fn exact_range_loop_break_arm(
     ast.statements().get(*only).is_ok_and(|node|
         matches!(node.payload(), Statement::Expression { expression } if *expression == jump.expression()))
         && ast.expressions().get(jump.expression()).is_ok_and(|node|
-            matches!(node.payload(), Expression::Break { .. }))
+            matches!((transfer, node.payload()),
+                (NamedRangeLoopTransfer::Break(_), Expression::Break { .. })
+                | (NamedRangeLoopTransfer::Continue(_), Expression::Continue { .. })))
 }

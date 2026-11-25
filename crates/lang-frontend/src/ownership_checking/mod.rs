@@ -40,8 +40,8 @@ use crate::{
 
 pub use borrow_result::{
     BorrowBindingEndFact, BorrowBindingFact, BorrowBindingStorage, BorrowCallUseFact,
-    BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan, RangeReturnOriginFact,
-    RangeUseFact, RangeUseSite,
+    BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan, NamedRangeLoopTransfer,
+    RangeReturnOriginFact, RangeUseFact, RangeUseSite,
 };
 pub use callable_provenance::{
     CallableOrigin, CallableOriginFact, PointerCallableReturnOrigin, PointerCallableReturnSummary,

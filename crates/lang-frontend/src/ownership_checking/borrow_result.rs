@@ -324,6 +324,16 @@ pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) consumed_operand: E,
 }
 
+/// Distinct checked transfer roles for a named Range loop. A continue cannot
+/// consume the provider/source retirement assigned to a break.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NamedRangeLoopTransfer<E> {
+    /// Leaves this loop and retires its provider.
+    Break(E),
+    /// Returns to this loop's header, retaining its provider.
+    Continue(E),
+}
+
 /// A candidate to verify against actual provider exit/end and value delivery.
 /// Kept distinct from a closed if or a declaration-scope lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,7 +341,7 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
     pub(crate) loop_exit: P,
     pub(crate) source: E,
     pub(crate) body_control: E,
-    pub(crate) break_transfer: Option<E>,
+    pub(crate) transfer: Option<NamedRangeLoopTransfer<E>>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) observer: E,
