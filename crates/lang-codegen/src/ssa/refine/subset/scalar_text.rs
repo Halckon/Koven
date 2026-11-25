@@ -39,6 +39,60 @@ impl Checker<'_, '_> {
             }
     }
 
+    /// An empty ordinary sink needs only the already checked entry drop.
+    pub(super) fn empty_owned_class_sink(&self) -> bool {
+        use lang_frontend::{
+            ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitDropTarget},
+            type_checking::UnitItemId,
+        };
+
+        let inputs = self.inputs;
+        let (RefineBody::Block(body), Some(item), [parameter]) = (
+            &inputs.body,
+            inputs.function_item,
+            inputs.parameters.as_slice(),
+        ) else {
+            return false;
+        };
+        if inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.substitutions.is_empty()
+            || inputs.modes.as_slice() != [ParameterMode::Value]
+            || !self.unit(inputs.return_type)
+            || inputs.owned.binding_kind(*parameter) != Some(OwnershipBindingKind::Owned)
+            || !inputs.parsed.ast().statements().get(*body).is_ok_and(|node| {
+                matches!(node.payload(), Statement::Block { elements } if elements.is_empty())
+            })
+        {
+            return false;
+        }
+        let Some(ty) = self.symbol_type(*parameter) else {
+            return false;
+        };
+        if !self.class(ty)
+            || inputs.typed.is_resource_type(ty) != Some(false)
+            || !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
+        {
+            return false;
+        }
+        let point = UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item));
+        let facts = inputs.owned.drops();
+        let (rows, fallback) = match inputs.drop_index {
+            Some(index) => (index.emission_rows(point, facts), &[][..]),
+            None => (&[][..], facts),
+        };
+        let mut entry = rows
+            .iter()
+            .filter_map(|&row| facts.get(row))
+            .chain(fallback)
+            .filter(|fact| fact.point() == point);
+        entry.next().is_some_and(|drop| {
+            drop.target() == UnitDropTarget::Named(*parameter) && !drop.is_conditional_temporary()
+        }) && entry.next().is_none()
+    }
+
     /// Direct owner transfer requires no ambient route trigger. The
     /// ordinary body/signature and drop checks remain authoritative.
     pub(super) fn direct_owned_parameter_identity(&self) -> bool {

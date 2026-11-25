@@ -920,3 +920,40 @@ fn ordinary_borrowed_class_scalar_field_uses_the_entry_loan_without_an_anchor() 
         assert_eq!(operations, [(*input, 0)]);
     }
 }
+
+#[test]
+fn empty_owned_packet_sink_refines_and_drops_the_entry_owner_once() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for body in ["{ val anchor: Int? = null }", "{}"] {
+        let source =
+            format!("class Packet(val text: String)\nfun f(own item: Packet): Unit {body}");
+        let (result, routed) = super::route(&source);
+        let program = result.expect("ordinary Unit empty sink lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(routed, "actual owned sink should refine: {source}");
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let block = f.block(f.entry_block().unwrap()).unwrap();
+        let [EntityId::Value(owner)] = block.parameters.as_slice() else {
+            panic!("one original owner")
+        };
+        let drops: Vec<_> = f
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::Drop { .. }))
+            .collect();
+        let [drop] = drops.as_slice() else {
+            panic!("one actual Drop")
+        };
+        assert_eq!(drop.operation, Operation::Drop { owner: *owner });
+        assert_eq!(
+            drop.block, block.id,
+            "the frontend entry obligation is applied at entry"
+        );
+    }
+}
