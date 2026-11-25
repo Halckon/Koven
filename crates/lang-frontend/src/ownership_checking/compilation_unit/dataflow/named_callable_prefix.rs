@@ -1,4 +1,4 @@
-//! Selected named environment at the two real exits of one scalar call prefix.
+//! Selected named environment at the actual exits of one scalar call prefix.
 //! These are liveness witnesses, not permission to emit Drop or a flat End.
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
@@ -22,7 +22,7 @@ pub(in super::super) struct Witness {
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) argument: UnitExpressionId,
-    pub(in crate::ownership_checking::compilation_unit) exit: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) exit: Option<UnitExpressionId>,
     pub(in crate::ownership_checking::compilation_unit) arms: [Arm; 2],
 }
 
@@ -80,7 +80,7 @@ impl Checker<'_> {
         if let Some(scope) = self
             .named_callable_prefix
             .as_mut()
-            .filter(|scope| scope.witness.exit == id)
+            .filter(|scope| scope.witness.exit == Some(id))
         {
             scope.early = scope.observation(state);
         }
@@ -98,7 +98,7 @@ impl Checker<'_> {
             return;
         };
         let witness = (clean
-            && scope.early
+            && scope.witness.exit.is_some() == scope.early
             && self.completed_arguments.contains(&scope.witness.argument)
             && flows.breaks.is_none()
             && flows.continues.is_none()
@@ -198,13 +198,16 @@ impl Checker<'_> {
         if selector == parameter(*condition)? {
             return None;
         }
-        let exit = only(*returning)?;
-        if !matches!(payload(exit)?, Expression::Return { value: None, .. })
-            || !matches!(
-                payload(only(*normal)?)?,
-                Expression::Literal(LiteralKind::Integer(_))
-            )
-        {
+        let yes = only(*returning)?;
+        let exit = match payload(yes)? {
+            Expression::Return { value: None, .. } => Some(self.unit_expression(yes)),
+            Expression::Literal(LiteralKind::Integer(_)) => None,
+            _ => return None,
+        };
+        if !matches!(
+            payload(only(*normal)?)?,
+            Expression::Literal(LiteralKind::Integer(_))
+        ) {
             return None;
         }
         let arm = |body| {
@@ -248,7 +251,7 @@ impl Checker<'_> {
                 call,
                 split: self.unit_expression(split),
                 argument: self.unit_expression(argument.value),
-                exit: self.unit_expression(exit),
+                exit,
                 arms: [left, right],
             },
             actual_arms: [false; 2],
@@ -282,7 +285,7 @@ mod tests {
                 id("(if (flag) first else second)(if (early) return else 0)")
             );
             assert_eq!(witness.argument, id("if (early) return else 0"));
-            assert_eq!(witness.exit, id("return"));
+            assert_eq!(witness.exit, Some(id("return")));
             assert_eq!(witness.split, id("if (flag) first else second"));
             for (arm, (name, source, formation)) in witness.arms.iter().zip([
                 ("first", "xs", "{ n -> read(xs) }"),
@@ -329,8 +332,8 @@ mod tests {
                 for (actions, point) in [
                     (&plan.at_return, UnitDropPoint::CallReturn(witness.call)),
                     (
-                        &plan.at_transfer,
-                        UnitDropPoint::ControlTransfer(witness.exit),
+                        plan.at_transfer.as_ref().unwrap(),
+                        UnitDropPoint::ControlTransfer(witness.exit.unwrap()),
                     ),
                 ] {
                     let [end, Action::Drop(environment), Action::Drop(backing)] = actions else {
@@ -357,7 +360,7 @@ mod tests {
             }
             for invalid in [
                 ORIGINAL.replace("read(ys)", "read(xs)"),
-                ORIGINAL.replace("if (early) return else 0", "if (early) 1 else 0"),
+                ORIGINAL.replace("if (early)", "if (flag)"),
                 ORIGINAL.replace("if (flag)", "if (true)"),
             ] {
                 let fixture = Fixture::standard_source("named-prefix.ko", &invalid, rooted);

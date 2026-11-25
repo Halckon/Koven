@@ -199,7 +199,7 @@ fn original_named_callable_argument_return_native_executes_four_paths() {
 fn original_named_callable_argument_without_receipt_is_not_admitted() {
     for text in [
         ORIGINAL.replace("read(ys)", "read(xs)"),
-        ORIGINAL.replace("if (early) return else 0", "if (early) 1 else 0"),
+        ORIGINAL.replace("if (early)", "if (flag)"),
     ] {
         let unit = UnitSource::analyze("no-named-callable.ko", &text).unwrap();
         assert!(
@@ -207,4 +207,107 @@ fn original_named_callable_argument_without_receipt_is_not_admitted() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn original_named_callable_scalar_argument_lowers_in_both_unit_layouts() {
+    let original = ORIGINAL.replace("if (early) return else 0", "if (early) 1 else 0");
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("named-scalar.ko", &original)
+        } else {
+            UnitSource::analyze("named-scalar.ko", &original)
+        }
+        .expect("original strict Unit");
+        unit.assert_frontend_clean();
+        let source_unit = unit.names().names().index().source_units()[0].id();
+        let call = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                (unit.sources().slice(node.span())
+                    == Ok("(if (flag) first else second)(if (early) 1 else 0)"))
+                .then_some(UnitExpressionId::new(source_unit, id))
+            })
+            .unwrap();
+        let proof = unit.ownership().named_callable_cleanup(call).unwrap();
+        assert!(proof.points().3.is_none());
+        assert!(proof.arms().iter().all(|arm| arm.actions().1.is_none()));
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary Unit");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert_eq!(
+            function
+                .blocks
+                .iter()
+                .filter(|block| matches!(
+                    block.terminator.as_ref().unwrap().kind,
+                    TerminatorKind::Return { .. }
+                ))
+                .count(),
+            1
+        );
+        for n in [0, 1] {
+            assert_eq!(
+                function
+                    .instructions
+                    .iter()
+                    .filter(|inst| {
+                        inst.operation
+                            == Operation::Constant(crate::ssa::model::ScalarConstant::Integer(n))
+                    })
+                    .count(),
+                2,
+                "both continuations evaluate the actual scalar branches"
+            );
+        }
+        let invokes: Vec<_> = function
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                let Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } = &inst.operation
+                else {
+                    return None;
+                };
+                assert!(matches!(arguments.as_slice(), [EntityId::Loan(_)]));
+                Some(*callable)
+            })
+            .collect();
+        assert_eq!(invokes.len(), 2);
+        assert_ne!(invokes[0], invokes[1]);
+    }
+}
+
+#[test]
+fn original_named_callable_scalar_argument_native_observes_both_values_and_selected_root() {
+    let original = ORIGINAL.replace("if (early) return else 0", "if (early) 1 else 0");
+    let visible = original.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>, n: Int) { if (xs[0] == 7) { println(\"left\") } else { println(\"right\") }; if (n == 1) { println(\"one\") } else { println(\"zero\") } }",
+    ).replace("read(xs) }", "read(xs, n) }").replace("read(ys) }", "read(ys, n) }");
+    let text = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7), listOf(9), true, true); run(listOf(7), listOf(9), true, false); run(listOf(7), listOf(9), false, true); run(listOf(7), listOf(9), false, false) }}"
+    );
+    let llvm =
+        crate::native_tests::boxed_enum_tests::lower_to_llvm("named-scalar-native.ko", &text);
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(
+        &llvm,
+        &[1, 0, 3, 2, 4, 5, 6, 7],
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"left\none\nleft\nzero\nright\none\nright\nzero\n",
+    );
 }

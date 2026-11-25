@@ -70,12 +70,17 @@ impl Builder<'_, '_> {
         };
         let return_expr = self.single_control_tail(returning, span)?;
         let normal_expr = self.single_control_tail(normal, span)?;
-        if self.unit(return_expr) != exit
-            || !matches!(
-                self.node(return_expr)?.0,
-                Expression::Return { value: None, .. }
-            )
-            || !matches!(self.node(normal_expr)?.0, Expression::Literal(_))
+        if !matches!(self.node(normal_expr)?.0, Expression::Literal(_))
+            || match exit {
+                Some(exit) => {
+                    self.unit(return_expr) != exit
+                        || !matches!(
+                            self.node(return_expr)?.0,
+                            Expression::Return { value: None, .. }
+                        )
+                }
+                None => !matches!(self.node(return_expr)?.0, Expression::Literal(_)),
+            }
         {
             return Err(missing());
         }
@@ -85,18 +90,22 @@ impl Builder<'_, '_> {
         let entry = |control, branch| UnitDropPoint::BranchEntry { control, branch };
         let leave = |control, branch| UnitDropPoint::BranchExit { control, branch };
         let normal_point = UnitDropPoint::CallReturn(call);
-        let return_point = UnitDropPoint::ControlTransfer(exit);
+        let return_point = exit.map(UnitDropPoint::ControlTransfer);
         let arg_control = self.unit(arg_id);
         for point in [
             normal_point,
-            return_point,
             UnitDropPoint::AfterExpression(self.unit(early)),
             UnitDropPoint::AfterExpression(self.unit(normal_expr)),
+            UnitDropPoint::AfterExpression(self.unit(return_expr)),
+            UnitDropPoint::AfterExpression(argument),
             entry(arg_control, 0),
             entry(arg_control, 1),
             leave(arg_control, 0),
             leave(arg_control, 1),
-        ] {
+        ]
+        .into_iter()
+        .chain(return_point)
+        {
             if !self.collect_drops(point).is_empty() {
                 return Err(missing());
             }
@@ -155,25 +164,35 @@ impl Builder<'_, '_> {
                 || !matches!(enter_rows.as_slice(), [(_, a, _), (_, b, _)]
                     if (*a, *b) == (UnitDropTarget::Named(skipped), UnitDropTarget::Named(skipped_source)))
                 || !named_actions_match(normal_actions, normal_point, binding, formation, flat)
-                || !named_actions_match(early_actions, return_point, binding, formation, flat)
-                || !matches!(normal_actions[1], Action::Drop(drop)
-                    if matches!(early_actions[1], Action::Drop(early_drop)
-                        if early_drop.value_origin() == drop.value_origin()))
+                || match (early_actions, return_point) {
+                    (None, None) => false,
+                    (Some(early_actions), Some(return_point)) => {
+                        !named_actions_match(early_actions, return_point, binding, formation, flat)
+                            || !matches!(normal_actions[1], Action::Drop(drop)
+                            if matches!(early_actions[1], Action::Drop(early_drop)
+                                if early_drop.value_origin() == drop.value_origin()))
+                    }
+                    _ => true,
+                }
             {
                 return Err(missing());
             }
             self.drops(entry(split, index))?;
-            let transfer_block = self.body.block();
-            let dispatch_block = self.body.block();
-            self.condition_for_control(early, transfer_block, dispatch_block, arg_span)?;
+            let (operand_expr, dispatch_mark) = if exit.is_some() {
+                let transfer_block = self.body.block();
+                let dispatch_block = self.body.block();
+                self.condition_for_control(early, transfer_block, dispatch_block, arg_span)?;
 
-            let transfer_mark = self.enter(transfer_block);
-            self.retire_named_callable(binding, owner, source, backing, span)?;
-            self.leave(transfer_mark, span)?;
-            self.return_expression(return_expr, None, self.span(return_expr))?;
+                let transfer_mark = self.enter(transfer_block);
+                self.retire_named_callable(binding, owner, source, backing, span)?;
+                self.leave(transfer_mark, span)?;
+                self.return_expression(return_expr, None, self.span(return_expr))?;
 
-            let dispatch_mark = self.enter(dispatch_block);
-            let Some(value) = self.required(normal_expr)? else {
+                (normal_expr, Some(self.enter(dispatch_block)))
+            } else {
+                (argument.expression(), None)
+            };
+            let Some(value) = self.required(operand_expr)? else {
                 return Err(missing());
             };
             let (operand, loan) = match mode {
@@ -189,7 +208,7 @@ impl Builder<'_, '_> {
                     (loan, Some(loan))
                 }
                 ParameterMode::Value => (
-                    self.adapt(value, normal_expr, self.c(parameter_type))?,
+                    self.adapt(value, operand_expr, self.c(parameter_type))?,
                     None,
                 ),
                 ParameterMode::Inout => return Err(missing()),
@@ -207,7 +226,9 @@ impl Builder<'_, '_> {
             }
             self.retire_named_callable(binding, owner, source, backing, span)?;
             self.finish_drops(&exit_rows);
-            self.leave(dispatch_mark, span)?;
+            if let Some(dispatch_mark) = dispatch_mark {
+                self.leave(dispatch_mark, span)?;
+            }
             self.leave(mark, span)?;
             self.goto(join, span)?;
         }

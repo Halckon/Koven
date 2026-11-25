@@ -39,7 +39,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Arm {
     pub(in crate::ownership_checking::compilation_unit) stale_backing: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) at_return: [UnitIterationCleanupAction; 3],
     pub(in crate::ownership_checking::compilation_unit) at_transfer:
-        [UnitIterationCleanupAction; 3],
+        Option<[UnitIterationCleanupAction; 3]>,
 }
 
 impl DropPlanner<'_, '_> {
@@ -167,7 +167,7 @@ impl DropPlanner<'_, '_> {
 
     pub(super) fn observe_named_callable_transfer(&mut self, exit: ExpressionId) {
         if let Some(pending) = self.named_callable_cleanup.pending.as_deref_mut()
-            && pending.witness.exit == self.checker.unit_expression(exit)
+            && pending.witness.exit == Some(self.checker.unit_expression(exit))
         {
             if pending.early.is_some() {
                 self.named_callable_cleanup.pending = None;
@@ -196,10 +196,15 @@ impl DropPlanner<'_, '_> {
         let Pending {
             witness,
             arms: [Some(left), Some(right)],
-            early: Some([Some(left_transfer), Some(right_transfer)]),
+            early,
         } = *pending
         else {
             return;
+        };
+        let [left_transfer, right_transfer] = match (witness.exit, early) {
+            (None, None) => [None, None],
+            (Some(_), Some([left @ Some(_), right @ Some(_)])) => [left, right],
+            _ => return,
         };
         let point = PlannerDropPoint::CallReturn(call.expression());
         let complete = |selected: Selected, at_transfer| {

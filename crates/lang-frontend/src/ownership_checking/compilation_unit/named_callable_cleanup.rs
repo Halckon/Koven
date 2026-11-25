@@ -6,17 +6,17 @@ use crate::{
     type_checking::UnitExpressionId,
 };
 
-/// A named conditional callee whose only operand can return before dispatch.
+/// A named conditional callee with one conditional scalar operand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitNamedCallableCleanup {
     call: UnitExpressionId,
     split: UnitExpressionId,
     argument: UnitExpressionId,
-    exit: UnitExpressionId,
+    exit: Option<UnitExpressionId>,
     arms: [UnitNamedCallableArm; 2],
 }
 
-/// One selected environment, its backing, and cleanup on both terminal edges.
+/// One selected environment, its backing, and cleanup on the actual terminal edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitNamedCallableArm {
     binding: UnitSymbolId,
@@ -24,7 +24,7 @@ pub struct UnitNamedCallableArm {
     source: UnitSymbolId,
     stale_backing: UnitDropFact,
     normal: [UnitIterationCleanupAction; 3],
-    transfer: [UnitIterationCleanupAction; 3],
+    transfer: Option<[UnitIterationCleanupAction; 3]>,
 }
 
 impl UnitNamedCallableCleanup {
@@ -51,14 +51,14 @@ impl UnitNamedCallableCleanup {
         }
     }
 
-    /// Call, selecting conditional, argument, and exact bare return respectively.
+    /// Call, selecting conditional, argument, and optional bare return respectively.
     pub const fn points(
         &self,
     ) -> (
         UnitExpressionId,
         UnitExpressionId,
         UnitExpressionId,
-        UnitExpressionId,
+        Option<UnitExpressionId>,
     ) {
         (self.call, self.split, self.argument, self.exit)
     }
@@ -75,18 +75,18 @@ impl UnitNamedCallableArm {
         (self.binding, self.formation, self.source)
     }
 
-    /// Exact flat backing row replaced by both disjoint exit-local drops.
+    /// Exact flat backing row replaced by the actual exit-local drops.
     pub const fn stale_backing(&self) -> UnitDropFact {
         self.stale_backing
     }
 
-    /// End and drops at normal return and control transfer, respectively.
+    /// End and drops at normal return and optional control transfer, respectively.
     pub const fn actions(
         &self,
     ) -> (
         &[UnitIterationCleanupAction; 3],
-        &[UnitIterationCleanupAction; 3],
+        Option<&[UnitIterationCleanupAction; 3]>,
     ) {
-        (&self.normal, &self.transfer)
+        (&self.normal, self.transfer.as_ref())
     }
 }
