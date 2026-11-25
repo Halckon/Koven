@@ -80,9 +80,9 @@ pub(super) struct Observations {
 }
 
 pub(super) struct Retirement<const N: usize> {
-    loans: [ActiveLoan; N],
-    removed: [bool; N],
-    invalid: bool,
+    pub(super) loans: [ActiveLoan; N],
+    pub(super) removed: [bool; N],
+    pub(super) invalid: bool,
 }
 
 impl<const N: usize> Retirement<N> {
@@ -468,7 +468,7 @@ impl Checker<'_> {
         }
     }
 
-    fn conditional_capture_identity(&self, lambda: ExpressionId) -> Option<Identity> {
+    pub(super) fn conditional_capture_identity(&self, lambda: ExpressionId) -> Option<Identity> {
         self.conditional_capture_for(lambda, CapturePolicy::Shared)
     }
 

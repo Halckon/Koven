@@ -12,6 +12,7 @@ mod closure;
 mod construction;
 mod loan_producers;
 mod loop_spans;
+mod replacement_choice;
 use construction::collect_construction_descriptors;
 mod computed_callee;
 pub(super) mod conditional_alias;
@@ -93,6 +94,8 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[cfg(test)]
+    replacement_choices: Vec<replacement_choice::Witness>,
     pub(super) owned_conditional_aliases:
         Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
@@ -319,6 +322,8 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    #[cfg(test)]
+    let mut replacement_choices = Vec::new();
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
@@ -407,6 +412,15 @@ pub(super) fn analyze(
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
+        #[cfg(test)]
+        replacement_choices.extend(
+            checker
+                .replacement_choice
+                .complete
+                .values()
+                .flatten()
+                .cloned(),
+        );
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
@@ -557,6 +571,8 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        #[cfg(test)]
+        replacement_choices.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
@@ -576,6 +592,8 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        #[cfg(test)]
+        replacement_choices,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
@@ -670,6 +688,7 @@ struct Codes {
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
     conditional_alias: conditional_alias::Observations,
+    replacement_choice: replacement_choice::Observations,
     callback_prefix: callback_prefix::Observations,
     named_callable_prefix: Option<named_callable_prefix::Scope>,
     named_callable_prefixes: BTreeMap<UnitExpressionId, Option<named_callable_prefix::Witness>>,
@@ -910,6 +929,7 @@ impl<'a> Checker<'a> {
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
+            replacement_choice: Default::default(),
             callback_prefix: Default::default(),
             named_callable_prefix: None,
             named_callable_prefixes: BTreeMap::new(),

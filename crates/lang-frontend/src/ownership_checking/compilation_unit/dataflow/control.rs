@@ -56,6 +56,7 @@ impl Checker<'_> {
             }
             self.observe_callback_arm(split, 0, &flows);
             self.conditional_alias_arm(split, 0, &flows);
+            self.replacement_choice.observe_arm(split, 0, &flows);
             computed_arms[0] = computed.as_ref().and_then(|site| site.arm(0, &flows));
             capture_arms[0] = selected_capture.and_then(|site| site.arm(0, &flows));
             #[cfg(test)]
@@ -86,6 +87,7 @@ impl Checker<'_> {
             }
             self.observe_callback_arm(split, 1, &flows);
             self.conditional_alias_arm(split, 1, &flows);
+            self.replacement_choice.observe_arm(split, 1, &flows);
             computed_arms[1] = computed.as_ref().and_then(|site| site.arm(1, &flows));
             capture_arms[1] = selected_capture.and_then(|site| site.arm(1, &flows));
             #[cfg(test)]

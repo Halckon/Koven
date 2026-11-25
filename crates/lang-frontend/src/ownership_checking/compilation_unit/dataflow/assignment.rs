@@ -176,6 +176,9 @@ impl Checker<'_> {
                 let root = place.root();
                 if place.is_root() {
                     // Explicit replacement commits even inside an enclosing RHS for this root.
+                    let assignment = self.unit_expression(assignment);
+                    self.replacement_choice
+                        .before_commit(assignment, root, &closure, state);
                     self.release_closure_except(root, &closure, state);
                     if let Some(source) = source {
                         state.closures.remove(&source);
@@ -183,6 +186,8 @@ impl Checker<'_> {
                     if !closure.is_empty() {
                         state.closures.insert(root, closure);
                     }
+                    self.replacement_choice
+                        .after_commit(assignment, root, state);
                 }
                 self.bind_callable_symbol(root, state);
                 state.moved.remove(&root);
