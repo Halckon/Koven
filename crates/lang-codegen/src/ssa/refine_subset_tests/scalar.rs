@@ -879,3 +879,5 @@ mod local_compound;
 mod owned_string_return;
 
 mod string_concat_return;
+
+mod string_borrow_binary;

@@ -101,9 +101,11 @@ impl Checker<'_, '_> {
             )
     }
 
-    /// The closed literal producer uses the existing String concat emitter.
-    /// It has no parameter loan or owner that could need a new contract.
-    pub(super) fn literal_string_concat_return(&self) -> bool {
+    /// Use the ordinary String binary emitter without an unrelated route trigger.
+    /// Imported operands are only shared reads, and each declared input participates.
+    pub(super) fn closed_string_binary_return(&self) -> bool {
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
+
         let inputs = self.inputs;
         let RefineBody::Expression(expression) = inputs.body else {
             return false;
@@ -113,9 +115,17 @@ impl Checker<'_, '_> {
             || inputs.static_self.is_some()
             || inputs.borrow_return.is_some()
             || inputs.carrier_return.is_some()
-            || !inputs.parameters.is_empty()
             || !inputs.substitutions.is_empty()
-            || !self.string(inputs.return_type)
+            || inputs.parameters.len() > 2
+            || inputs.parameters.len() != inputs.modes.len()
+            || !inputs
+                .modes
+                .iter()
+                .all(|mode| *mode == ParameterMode::Borrow)
+            || !inputs.parameters.iter().all(|symbol| {
+                self.symbol_type(*symbol).is_some_and(|ty| self.string(ty))
+                    && inputs.owned.binding_kind(*symbol) == Some(OwnershipBindingKind::Shared)
+            })
             || self.expression_type(expression) != Some(inputs.return_type)
         {
             return false;
@@ -126,23 +136,57 @@ impl Checker<'_, '_> {
         };
         let Expression::Binary {
             left,
-            operator: BinaryOperator::Add,
+            operator,
             right,
             ..
         } = node.payload()
         else {
             return false;
         };
-        [*left, *right].into_iter().all(|operand| {
-            self.expression_type(operand) == Some(inputs.return_type)
-                && expressions.get(operand).is_ok_and(|node| {
-                    matches!(
-                        node.payload(),
-                        Expression::String { parts, .. }
-                            if parts.iter().all(|part| matches!(part, StringPart::Text(_)))
-                    )
+        let borrowed = !inputs.parameters.is_empty();
+        let result_ok = match operator {
+            BinaryOperator::Add => self.string(inputs.return_type),
+            BinaryOperator::Equal | BinaryOperator::NotEqual if borrowed => matches!(
+                self.kind(inputs.return_type),
+                Some(UnitTypeKind::Builtin(BuiltinType::Boolean))
+            ),
+            _ => false,
+        };
+        let mut used = [None, None];
+        result_ok
+            && [*left, *right]
+                .into_iter()
+                .enumerate()
+                .all(|(index, operand)| {
+                    if self
+                        .expression_type(operand)
+                        .is_none_or(|ty| !self.string(ty))
+                    {
+                        return false;
+                    }
+                    let source = if borrowed {
+                        self.ungrouped(operand)
+                    } else {
+                        operand
+                    };
+                    expressions
+                        .get(source)
+                        .is_ok_and(|node| match node.payload() {
+                            Expression::String { parts, .. } => {
+                                parts.iter().all(|part| matches!(part, StringPart::Text(_)))
+                            }
+                            Expression::Name if borrowed => {
+                                used[index] = self.reference(source);
+                                used[index]
+                                    .is_some_and(|symbol| inputs.parameters.contains(&symbol))
+                            }
+                            _ => false,
+                        })
                 })
-        })
+            && inputs
+                .parameters
+                .iter()
+                .all(|symbol| used.contains(&Some(*symbol)))
     }
 
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.

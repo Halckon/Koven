@@ -260,7 +260,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || checker.bounded_temporary_call().is_some()
             || checker.linear_scalar_body()
             || checker.direct_owned_parameter_identity()
-            || checker.literal_string_concat_return());
+            || checker.closed_string_binary_return());
     (accepted, signature && checker.loop_route_retry)
 }
 
