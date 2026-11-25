@@ -325,7 +325,9 @@ impl Checker<'_> {
                 return None;
             }
             let print = single(*then_branch)?;
-            if self.named_range_loop_jump(control).is_some() {
+            if self.named_range_loop_jump(control).is_some()
+                || self.named_range_loop_bare_return(control).is_some()
+            {
                 return Some(control);
             }
             let Expression::Call { arguments, .. } = ast.expressions().get(print).ok()?.payload()
@@ -351,6 +353,33 @@ impl Checker<'_> {
         &self,
         control: ExpressionId,
     ) -> Option<NamedRangeLoopTransfer<ExpressionId>> {
+        let expression = self.named_range_loop_transfer_expression(control)?;
+        let ast = self.parsed.ast();
+        match ast.expressions().get(expression).ok()?.payload() {
+            Expression::Break { .. } => Some(NamedRangeLoopTransfer::Break(expression)),
+            Expression::Continue { .. } => Some(NamedRangeLoopTransfer::Continue(expression)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn named_range_loop_bare_return(
+        &self,
+        control: ExpressionId,
+    ) -> Option<ExpressionId> {
+        let expression = self.named_range_loop_transfer_expression(control)?;
+        matches!(
+            self.parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .ok()?
+                .payload(),
+            Expression::Return { value: None, .. },
+        )
+        .then_some(expression)
+    }
+
+    fn named_range_loop_transfer_expression(&self, control: ExpressionId) -> Option<ExpressionId> {
         let ast = self.parsed.ast();
         let Expression::If {
             then_branch,
@@ -372,10 +401,6 @@ impl Checker<'_> {
         else {
             return None;
         };
-        match ast.expressions().get(*expression).ok()?.payload() {
-            Expression::Break { .. } => Some(NamedRangeLoopTransfer::Break(*expression)),
-            Expression::Continue { .. } => Some(NamedRangeLoopTransfer::Continue(*expression)),
-            _ => None,
-        }
+        Some(*expression)
     }
 }

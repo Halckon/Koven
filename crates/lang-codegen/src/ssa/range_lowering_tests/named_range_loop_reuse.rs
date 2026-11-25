@@ -65,6 +65,26 @@ fn named_range_loop_reuse_conditional_continue_native_revisits_original_backing(
     }
 }
 
+#[test]
+fn named_range_loop_return_native_distinguishes_early_drop_from_normal_transfer() {
+    for (list, returns) in [("7, 9", true), ("8, 9", false)] {
+        let source = conditional_return_source().replace("7, 9", list);
+        assert_native_backing_lifetime(
+            &source,
+            if returns {
+                ""
+            } else {
+                "still live\nconsume entered\n"
+            },
+            Some(NativeLoopWatch {
+                token: "return",
+                transfers: usize::from(returns),
+                elements: Some(if returns { 1 } else { 2 }),
+            }),
+        );
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NativeLoopWatch {
     token: &'static str,
@@ -96,12 +116,17 @@ fn assert_native_backing_lifetime(source: &str, live_prefix: &str, watch: Option
         };
         let mut llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         if let Some(watch) = watch {
-            let main = program
-                .module(entry.module())
-                .unwrap()
-                .function(entry)
-                .unwrap();
-            add_native_transfer_observation(&mut llvm, main, &source, watch);
+            let module = program.module(entry.module()).unwrap();
+            let function = if watch.token == "return" {
+                module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.contains("scan"))
+                    .unwrap()
+            } else {
+                module.function(entry).unwrap()
+            };
+            add_native_transfer_observation(&mut llvm, function, &source, watch);
         }
         let directory = TestDirectory::create();
         let ir = directory.join("range-reuse.ll");
@@ -127,7 +152,9 @@ fn assert_native_backing_lifetime(source: &str, live_prefix: &str, watch: Option
 static size_t observable_bytes;
 static int transfer_visits, element_visits;
 void observe_native_transfer(void) {
-    assert(allocations == 1 && releases == 0 && live[0]);
+    assert(allocations == 1);
+    if (TRANSFER_IS_RETURN) assert(releases == 1 && !live[0]);
+    else assert(releases == 0 && live[0]);
     ++transfer_visits;
 }
 void observe_native_element(void) {
@@ -166,13 +193,22 @@ ssize_t counted_write(int fd, const void *bytes, size_t size) {
                     .and_then(|watch| watch.elements)
                     .map_or(-1, |count| count as i32)
             ))
+            .arg(format!(
+                "-DTRANSFER_IS_RETURN={}",
+                u8::from(watch.is_some_and(|w| w.token == "return"))
+            ))
             .arg("-o")
             .arg(&executable)
             .output()
             .unwrap();
         assert!(linked.status.success(), "{linked:?}");
         let run = Command::new(executable).output().unwrap();
-        assert_success(&run, format!("{live_prefix}owner\n").as_bytes());
+        let owner = if watch.is_some_and(|watch| watch.token == "return" && watch.transfers == 1) {
+            ""
+        } else {
+            "owner\n"
+        };
+        assert_success(&run, format!("{live_prefix}{owner}").as_bytes());
     }
 }
 
@@ -181,6 +217,13 @@ fn conditional_break_source() -> String {
         .replace("take(xs, 1)", "take(xs, 2)")
         .replace("part.size == 1", "part.size == 2")
         .replace(r#"println("element")"#, "break")
+}
+
+fn conditional_return_source() -> String {
+    conditional_break_source()
+        .replace("break", "return")
+        .replace("fun main(): Unit {", "fun scan(): Unit {")
+        + "\nfun main(): Unit { scan() }\n"
 }
 
 // Add an observation only on the emitted edge whose ordinary SSA terminator
@@ -192,7 +235,9 @@ fn add_native_transfer_observation(
     watch: NativeLoopWatch,
 ) {
     use crate::ssa::model::{Operation, TerminatorKind};
-    let expected_offset = source.find(watch.token).unwrap() - source.find("fun main").unwrap();
+    let returning = watch.token == "return";
+    let caller = if returning { "fun scan" } else { "fun main" };
+    let expected_offset = source.find(watch.token).unwrap() - source.find(caller).unwrap();
     let matching = function
         .blocks
         .iter()
@@ -201,8 +246,11 @@ fn add_native_transfer_observation(
                 return false;
             };
             let span = term.origin.span();
-            matches!(term.kind, TerminatorKind::Branch(_))
-                && span.end() - span.start() == watch.token.len()
+            (if returning {
+                matches!(term.kind, TerminatorKind::Return { .. })
+            } else {
+                matches!(term.kind, TerminatorKind::Branch(_))
+            }) && span.end() - span.start() == watch.token.len()
                 && span.start().checked_sub(function.origin.span().start()) == Some(expected_offset)
         })
         .collect::<Vec<_>>();
@@ -214,6 +262,7 @@ fn add_native_transfer_observation(
         function,
         transfer.id.index(),
         "observe_native_transfer",
+        if returning { "\n  ret " } else { "\n  br " },
     );
     if watch.elements.is_some() {
         let element_blocks = function
@@ -237,6 +286,7 @@ fn add_native_transfer_observation(
             function,
             elements.id.index(),
             "observe_native_element",
+            "\n  br ",
         );
     }
 }
@@ -246,6 +296,7 @@ fn add_native_loop_callback(
     function: &crate::ssa::model::Function,
     block: usize,
     callback: &str,
+    terminator: &str,
 ) {
     let symbol = format!("f{}.{}", function.id.index(), function.name);
     let definition = llvm
@@ -267,7 +318,7 @@ fn add_native_loop_callback(
         .find("\nbb")
         .map_or(end, |i| selected + 1 + i);
     let block_text = &llvm[selected..next_block];
-    let statement = block_text.find("\n  br ").expect("real native branch");
+    let statement = block_text.find(terminator).expect("real native terminator");
     // Observe after transported LLVM phi values and the real edge cleanup.
     llvm.insert_str(
         selected + statement + 1,
@@ -381,6 +432,114 @@ fn assert_conditional_jump_ssa(source: &str, verify_continue_backedge: bool) {
         };
         assert!(position(observe) < position(range_end.id));
         assert!(position(range_end.id) < position(consume));
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[test]
+fn named_range_loop_return_retires_provider_and_owner_only_on_early_ssa() {
+    use super::{memory_unit_with_entry, unit_with_entry};
+    use crate::ssa::{model::*, verify::verify_program};
+    let source = conditional_return_source();
+    for rooted in [false, true] {
+        let (program, entry) = if rooted {
+            unit_with_entry(&format!(
+                "package app\nimport koven.algorithms.take\n{source}"
+            ))
+        } else {
+            memory_unit_with_entry(&source)
+        };
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let scan = module
+            .functions
+            .iter()
+            .find(|fun| fun.name.contains("scan"))
+            .unwrap();
+        let span_offset = source.find("return").unwrap() - source.find("fun scan").unwrap();
+        let early = scan
+            .blocks
+            .iter()
+            .find(|block| {
+                block.terminator.as_ref().is_some_and(|term| {
+                    let span = term.origin.span();
+                    matches!(term.kind, TerminatorKind::Return { .. })
+                        && span.end() - span.start() == "return".len()
+                        && span.start().checked_sub(scan.origin.span().start()) == Some(span_offset)
+                })
+            })
+            .expect("actual function return, not loop transfer");
+        let ops = |block: &Block| {
+            block
+                .instructions
+                .iter()
+                .map(|id| &scan.instructions[id.index()].operation)
+                .collect::<Vec<_>>()
+        };
+        let early_ops = ops(early);
+        let early_end = early_ops
+            .iter()
+            .position(|op| matches!(op, Operation::RangeEnd { .. }))
+            .expect("early descriptor retirement");
+        let early_drop = early_ops
+            .iter()
+            .position(|op| matches!(op, Operation::Drop { .. }))
+            .expect("early original owner");
+        assert!(early_end >= 2);
+        assert!(
+            matches!(
+                early_ops.get(early_end - 2..=early_drop).unwrap(),
+                [Operation::BorrowEnd { loan: element },
+                 Operation::BorrowEnd { loan: provider },
+                 Operation::RangeEnd { source: descriptor, .. },
+                 Operation::BorrowEnd { loan: original_source },
+                 Operation::Drop { .. }]
+                    if [element, provider, descriptor, original_source].into_iter()
+                        .collect::<std::collections::HashSet<_>>().len() == 4
+            ),
+            "exact early element/provider/descriptor/source/owner order: {early_ops:?}"
+        );
+        assert_eq!(
+            early_ops
+                .iter()
+                .filter(|op| matches!(op, Operation::Drop { .. }))
+                .count(),
+            1,
+            "the iteration and Unit records denote one physical owner retirement",
+        );
+        let call_named = |op: &Operation, name| {
+            matches!(op, Operation::DirectCall { callee, .. }
+            if module.function(*callee).unwrap().name.contains(name))
+        };
+        assert!(
+            !early_ops
+                .iter()
+                .any(|op| call_named(op, "observe") || call_named(op, "consume"))
+        );
+        let observer = scan
+            .blocks
+            .iter()
+            .find(|block| ops(block).iter().any(|op| call_named(op, "observe")))
+            .unwrap();
+        let normal = ops(observer);
+        let observe = normal
+            .iter()
+            .position(|op| call_named(op, "observe"))
+            .unwrap();
+        let end = normal
+            .iter()
+            .position(|op| matches!(op, Operation::RangeEnd { .. }))
+            .unwrap();
+        let consume = normal
+            .iter()
+            .position(|op| call_named(op, "consume"))
+            .unwrap();
+        assert!(observe < end && end < consume);
+        assert!(
+            normal
+                .iter()
+                .all(|op| !matches!(op, Operation::Drop { .. }))
+        );
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
 }

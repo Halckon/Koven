@@ -447,6 +447,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         // End pending calls and lexical child loans before their nullable views.
         self.end_pending_call_loans(span)?;
+        if self.named_range_return_cleanup(point, span)? {
+            return Ok(());
+        }
         self.end_result_bindings(point)?;
         self.end_all_views(span)?;
         self.drops_after_result_bindings(point)

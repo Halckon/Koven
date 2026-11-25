@@ -345,9 +345,20 @@ impl CompilationUnitOwnership {
         let mut ends = HashMap::new();
         let mut bindings = HashMap::new();
         let mut sources = HashSet::new();
+        let mut unexpected_ends = HashSet::new();
         for end in results.ends() {
-            if witnesses.contains_key(&end.binding()) {
-                insert_unique(&mut ends, end.binding(), end.point());
+            if let Some(Some(row)) = witnesses.get(&end.binding()) {
+                let early = match row.transfer {
+                    Some(NamedRangeLoopTransfer::Return(jump)) => {
+                        Some(UnitDropPoint::ControlTransfer(jump))
+                    }
+                    _ => None,
+                };
+                if end.point() == row.end || Some(end.point()) == early {
+                    insert_unique(&mut ends, (end.binding(), end.point()), ());
+                } else {
+                    unexpected_ends.insert(end.binding());
+                }
             }
         }
         for binding in results.bindings() {
@@ -362,7 +373,7 @@ impl CompilationUnitOwnership {
         let mut plans = HashMap::new();
         let mut loans = HashMap::new();
         let mut moves = HashMap::new();
-        let mut drops = HashSet::new();
+        let mut drops = HashMap::new();
         for plan in self.iterations() {
             insert_unique(&mut plans, plan.descriptor().statement(), plan);
         }
@@ -384,7 +395,7 @@ impl CompilationUnitOwnership {
             if let UnitDropTarget::Named(root) = drop.target()
                 && roots.contains(&root)
             {
-                drops.insert(root);
+                insert_unique(&mut drops, root, drop);
             }
         }
         witnesses.into_iter().filter_map(|(symbol, row)| {
@@ -398,14 +409,25 @@ impl CompilationUnitOwnership {
                     .iter().any(|id| id.source_unit() != source_unit)
                 || row.body_control == row.source || row.observer == row.consume
                 || row.transfer.is_some_and(|transfer| {
-                    let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump)) = transfer;
+                    let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump) | NamedRangeLoopTransfer::Return(jump)) = transfer;
                     jump.source_unit() != source_unit
                     || [row.body_control, row.source, row.observer, row.consume, row.consumed_operand]
                         .contains(&jump)
                 })
-                || drops.contains(&row.root)
-                || ends.get(&symbol).copied().flatten() != Some(row.end)
+                || unexpected_ends.contains(&symbol)
+                || ends.get(&(symbol, row.end)).copied().flatten().is_none()
             { return None; }
+            let early_drop = match row.transfer {
+                Some(NamedRangeLoopTransfer::Return(jump)) => {
+                    let early = UnitDropPoint::ControlTransfer(jump);
+                    ends.get(&(symbol, early)).copied().flatten()?;
+                    let drop = (*drops.get(&row.root)?)?;
+                    if drop.point() != early || drop.is_conditional_temporary() { return None; }
+                    Some(drop)
+                }
+                _ if drops.contains_key(&row.root) => return None,
+                _ => None,
+            };
             let binding = (*bindings.get(&symbol)?)?;
             let original = binding.source_loan()?;
             let loan = (*loans.get(&(original.call(), original.argument()))?)?;
@@ -468,6 +490,23 @@ impl CompilationUnitOwnership {
                         ] if *owner == statement && *ended == element.symbol() && *id == statement)
                         { return None; }
                         explicit_transfer = Some(NamedRangeLoopTransfer::Continue(jump));
+                    }
+                    Exit::Return(jump)
+                        if explicit_transfer.is_none()
+                            && row.transfer == Some(NamedRangeLoopTransfer::Return(jump))
+                            && exit.point() == UnitDropPoint::ControlTransfer(jump) =>
+                    {
+                        if !matches!(exit.actions(), [
+                            Action::EndBinding { statement: owner, symbol: ended },
+                            Action::EndElement(id),
+                            Action::FinishProvider(finish),
+                            Action::EndSource(source),
+                            Action::Drop(drop),
+                        ] if *owner == statement && *ended == element.symbol()
+                            && *id == statement && *finish == statement && *source == statement
+                            && Some(drop) == early_drop)
+                        { return None; }
+                        explicit_transfer = Some(NamedRangeLoopTransfer::Return(jump));
                     }
                     _ => return None,
                 }

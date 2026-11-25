@@ -172,7 +172,10 @@ fun main(): Unit {{
                 "if (item == 7) { continue }",
                 "if (item == 7) { continue }; println(\"other\")",
             ),
-            source.replace("if (item == 7) { continue }", "if (item == 7) { return }"),
+            source.replace(
+                "if (item == 7) { continue }",
+                "if (item == 7) { return println(\"outside\") }",
+            ),
         ] {
             assert_ne!(negative, source);
             let blocked =

@@ -408,7 +408,10 @@ impl Checker<'_> {
             if let Some((provider, source, observe, binding, root, body_control, consume, moved)) =
                 closed_for
                 && element == observe
-                && let jump = self.named_range_loop_jump(body_control)
+                && let jump = self.named_range_loop_jump(body_control).or_else(|| {
+                    self.named_range_loop_bare_return(body_control)
+                        .map(crate::ownership_checking::NamedRangeLoopTransfer::Return)
+                })
                 && let [end] = &self.borrow_results.ends[first_end..]
                 && end.binding() == binding
                 && let Statement::Expression {
@@ -425,11 +428,12 @@ impl Checker<'_> {
                         body_control: self.unit_expression(body_control),
                         transfer: jump.map(|jump| {
                             use crate::ownership_checking::NamedRangeLoopTransfer::{
-                                Break, Continue,
+                                Break, Continue, Return,
                             };
                             match jump {
                                 Break(id) => Break(self.unit_expression(id)),
                                 Continue(id) => Continue(self.unit_expression(id)),
+                                Return(id) => Return(self.unit_expression(id)),
                             }
                         }),
                         binding,

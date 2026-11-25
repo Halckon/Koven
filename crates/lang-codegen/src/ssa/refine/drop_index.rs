@@ -12,9 +12,9 @@ mod range_use_work;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, RangeUseFact, RangeUseSite,
-        UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan, UnitDropFact,
-        UnitDropPoint, UnitDropTarget, UnitIterationOwnershipPlan, UnitLoanTarget,
+        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, NamedRangeLoopTransfer,
+        RangeUseFact, RangeUseSite, UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan,
+        UnitDropFact, UnitDropPoint, UnitDropTarget, UnitIterationOwnershipPlan, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
@@ -52,6 +52,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,
     range_uses: OnceCell<RangeUseRows>,
+    named_range_returns: OnceCell<HashMap<UnitExpressionId, Option<UnitSymbolId>>>,
     nullable_when_descriptors: OnceCell<HashMap<UnitExpressionId, usize>>,
     nullable_when_uses: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
@@ -87,6 +88,31 @@ impl RangeRole {
 }
 
 impl super::RefineInputs<'_> {
+    pub(super) fn sealed_named_range_return(&self, jump: UnitExpressionId) -> Option<UnitSymbolId> {
+        let index = self.drop_index?;
+        index
+            .named_range_returns
+            .get_or_init(|| {
+                let mut returns = HashMap::new();
+                for (binding, (_, transfer)) in self.owned.named_range_loop_reuse_controls() {
+                    if let Some(NamedRangeLoopTransfer::Return(point)) = transfer {
+                        match returns.entry(point) {
+                            std::collections::hash_map::Entry::Vacant(row) => {
+                                row.insert(Some(binding));
+                            }
+                            std::collections::hash_map::Entry::Occupied(mut row) => {
+                                row.insert(None);
+                            }
+                        }
+                    }
+                }
+                returns
+            })
+            .get(&jump)
+            .copied()
+            .flatten()
+    }
+
     pub(super) fn ordinary_iteration(
         &self,
         statement: UnitStatementId,

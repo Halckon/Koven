@@ -925,6 +925,9 @@ pub(crate) fn validate_bindings(
                         })
                     {
                         allowed.insert(control.expression().index());
+                        if let Some(NamedRangeLoopTransfer::Return(jump)) = transfer {
+                            allowed.insert(jump.expression().index());
+                        }
                     }
                     allowed
                 });
@@ -951,7 +954,9 @@ fn exact_range_loop_transfer_arm(
     control: UnitExpressionId,
     transfer: NamedRangeLoopTransfer<UnitExpressionId>,
 ) -> bool {
-    let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump)) = transfer;
+    let (NamedRangeLoopTransfer::Break(jump)
+    | NamedRangeLoopTransfer::Continue(jump)
+    | NamedRangeLoopTransfer::Return(jump)) = transfer;
     if jump.source_unit() != control.source_unit() {
         return false;
     }
@@ -981,5 +986,6 @@ fn exact_range_loop_transfer_arm(
         && ast.expressions().get(jump.expression()).is_ok_and(|node|
             matches!((transfer, node.payload()),
                 (NamedRangeLoopTransfer::Break(_), Expression::Break { .. })
-                | (NamedRangeLoopTransfer::Continue(_), Expression::Continue { .. })))
+                | (NamedRangeLoopTransfer::Continue(_), Expression::Continue { .. })
+                | (NamedRangeLoopTransfer::Return(_), Expression::Return { value: None, .. })))
 }

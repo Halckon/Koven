@@ -332,6 +332,8 @@ pub enum NamedRangeLoopTransfer<E> {
     Break(E),
     /// Returns to this loop's header, retaining its provider.
     Continue(E),
+    /// Leaves the function and retires this provider and its original owner.
+    Return(E),
 }
 
 /// A candidate to verify against actual provider exit/end and value delivery.

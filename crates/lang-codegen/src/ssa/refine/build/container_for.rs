@@ -778,6 +778,94 @@ impl Builder<'_, '_> {
         else {
             return Ok(false);
         };
+        self.emit_iteration_cleanup_actions(point, actions)?;
+        Ok(true)
+    }
+
+    pub(super) fn named_range_return_cleanup(
+        &mut self,
+        point: UnitDropPoint,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        let UnitDropPoint::ControlTransfer(jump) = point else {
+            return Ok(false);
+        };
+        let [frame] = self.loops.as_slice() else {
+            return Ok(false);
+        };
+        let Some(seq) = frame.seq_for else {
+            return Ok(false);
+        };
+        // Only the ordinary exact named Range return has two independent ends
+        // and a sealed drop. Keep every other return on the generic route.
+        let Some(binding) = self.inputs.sealed_named_range_return(jump) else {
+            return Ok(false);
+        };
+        let invalid = || error(LoweringErrorKind::MissingFact, span);
+        let statement = frame.statement;
+        let plan = self
+            .inputs
+            .ordinary_iteration(statement)
+            .ok_or_else(invalid)?;
+        let is_actual_descriptor = self
+            .borrowed
+            .get(&binding)
+            .is_some_and(|loan| *loan != seq.source_loan && *loan != seq.elem_loan)
+            && self.range_views.contains_key(&binding)
+            && self
+                .result_source_loans
+                .get(&binding)
+                .is_some_and(|sources| !sources.is_empty());
+        if !is_actual_descriptor
+            || !matches!(plan.source(), Some(lang_frontend::ownership_checking::UnitLoanTarget::Place(place))
+                if place.is_root() && place.root() == binding)
+            || plan.descriptor().provider()
+                != lang_frontend::type_checking::IterationProvider::RangeView
+        {
+            return Err(invalid());
+        }
+        let mut actions = self
+            .inputs
+            .owned
+            .iteration_cleanup_at(point)
+            .ok_or_else(invalid)?
+            .to_vec();
+        let actual = plan
+            .exits()
+            .iter()
+            .find(|exit| {
+                exit.point() == point
+                    && exit.kind()
+                        == lang_frontend::ownership_checking::UnitIterationExitKind::Return(jump)
+            })
+            .ok_or_else(invalid)?;
+        if actions != actual.actions()
+            || !matches!(actions.as_slice(), [
+            Action::EndBinding { statement: owner, .. },
+            Action::EndElement(element),
+            Action::FinishProvider(provider),
+            Action::EndSource(source),
+            Action::Drop(_),
+        ] if *owner == statement && *element == statement && *provider == statement && *source == statement)
+        {
+            return Err(invalid());
+        }
+
+        // The provider's child loans must be gone before RangeEnd. The very
+        // same owner drop in the iteration and Unit tables follows RangeEnd.
+        let root_drop = actions.split_off(4);
+        self.emit_iteration_cleanup_actions(point, actions)?;
+        self.end_result_bindings(point)?;
+        self.end_all_views(span)?;
+        self.emit_iteration_cleanup_actions(point, root_drop)?;
+        Ok(true)
+    }
+
+    fn emit_iteration_cleanup_actions(
+        &mut self,
+        point: UnitDropPoint,
+        actions: Vec<Action>,
+    ) -> Result<(), LoweringError> {
         let is_control_transfer = matches!(point, UnitDropPoint::ControlTransfer(_));
         for action in actions {
             match action {
@@ -879,7 +967,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     fn seq_for_frame(&self, statement: UnitStatementId) -> Option<SeqForFrame> {

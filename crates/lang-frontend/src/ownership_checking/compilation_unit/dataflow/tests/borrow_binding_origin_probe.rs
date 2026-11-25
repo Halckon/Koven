@@ -856,7 +856,10 @@ fun main(): Unit {{
                 "    observe(part)\n    consume(xs)",
                 "    consume(xs)\n    observe(part)",
             ),
-            source.replace("if (item == 7) { break }", "if (item == 7) { return }"),
+            source.replace(
+                "if (item == 7) { break }",
+                "if (item == 7) { return println(\"outside\") }",
+            ),
             source.replace(
                 "if (item == 7) { break }",
                 "if (item == 7) { break }; println(\"other\")",
@@ -880,3 +883,5 @@ fun main(): Unit {{
 }
 
 mod named_range_continue;
+
+mod named_range_return;
