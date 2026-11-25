@@ -3,9 +3,8 @@ use crate::{
     lexer::lex,
     name_resolution::{NameResolution, resolve_names},
     ownership_checking::{
-        IterationCleanupAction as Action, IterationExitKind as Exit, IterationSource, LoanTarget,
-        OwnershipBindingDescriptor, OwnershipBindingKind, OwnershipCheckedFile, check_ownership,
-        validate_iteration_facts,
+        IterationCleanupAction as Action, IterationExitKind as Exit, IterationSource,
+        OwnershipBindingKind, OwnershipCheckedFile, check_ownership, validate_iteration_facts,
     },
     parser::{ParsedFile, parse_file},
     source::SourceMap,
@@ -68,54 +67,6 @@ fn exit_name(exit: Exit) -> &'static str {
         Exit::Break(_) => "break",
         Exit::Return(_) => "return",
         Exit::Exhaustion => "exhaustion",
-    }
-}
-
-#[test]
-fn numeric_snapshot_source_and_binding_mutations_are_rejected() {
-    for (range, endpoint) in [
-        ("IntRange", BuiltinType::Int),
-        ("LongRange", BuiltinType::Long),
-    ] {
-        let (parsed, names, typed, valid) = ordinary(&format!(
-            "fun run(input: {range}, other: {range}): Unit {{ for (item in input) {{ val copy = item }}; for (other_item in other) {{}} }}"
-        ));
-        assert_eq!(valid.iterations().len(), 2);
-        assert_numeric(&valid, endpoint);
-        let source = valid.iterations()[0].descriptor().source();
-        let replacement = valid.iterations()[1].descriptor().source();
-        assert_ne!(source, replacement);
-
-        let mut wrong_identity = valid.clone();
-        wrong_identity.iterations[0].source = IterationSource::OwnedSnapshot(replacement);
-        assert_eq!(
-            validate_iteration_facts(&parsed, &names, &typed, &wrong_identity)
-                .unwrap_err()
-                .reason(),
-            "invalid owned snapshot identity"
-        );
-
-        let mut borrowed = valid.clone();
-        borrowed.iterations[0].source =
-            IterationSource::BorrowedSource(LoanTarget::Temporary(source));
-        assert_eq!(
-            validate_iteration_facts(&parsed, &names, &typed, &borrowed)
-                .unwrap_err()
-                .reason(),
-            "provider source capability mismatch"
-        );
-
-        let mut shared = valid.clone();
-        let symbol = shared.iterations[0].bindings[0].symbol();
-        shared.iterations[0].bindings[0] =
-            OwnershipBindingDescriptor::new(symbol, OwnershipBindingKind::Shared);
-        assert_eq!(
-            validate_iteration_facts(&parsed, &names, &typed, &shared)
-                .unwrap_err()
-                .reason(),
-            "element bindings must preserve typed shared delivery"
-        );
-        validate_iteration_facts(&parsed, &names, &typed, &valid).unwrap();
     }
 }
 

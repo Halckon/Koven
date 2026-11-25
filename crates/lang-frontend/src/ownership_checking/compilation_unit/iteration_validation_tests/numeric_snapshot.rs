@@ -116,48 +116,68 @@ fn numeric_snapshot_source_access_and_binding_mutations_are_rejected() {
         ("IntRange", BuiltinType::Int),
         ("LongRange", BuiltinType::Long),
     ] {
-        let valid = ordinary(&format!(
+        let text = format!(
             "fun run(input: {range}, other: {range}): Unit {{ for (item in input) {{ val copy = item }}; for (other_item in other) {{}} }}"
-        ));
-        assert_eq!(valid.iterations().len(), 2);
-        assert_numeric(&valid, endpoint);
-        let source = valid.iterations()[0].descriptor().source();
-        let replacement = valid.iterations()[1].descriptor().source();
-        assert_ne!(source, replacement);
-
-        let mut wrong_identity = valid.clone();
-        mutate_contract(&mut wrong_identity, |plan| {
-            plan.source = IterationSource::OwnedSnapshot(replacement)
-        });
-        assert_rejected(wrong_identity, "snapshot identity");
-
-        let mut borrowed = valid.clone();
-        mutate_contract(&mut borrowed, |plan| {
-            plan.source = IterationSource::BorrowedSource(UnitLoanTarget::Temporary(source))
-        });
-        assert_rejected(borrowed, "borrowed numeric source");
-
-        for access in [
-            UnitIterationSourceAccess::Shared,
-            UnitIterationSourceAccess::Exclusive,
-            UnitIterationSourceAccess::Temporary,
-        ] {
-            let mut wrong_access = valid.clone();
-            mutate_contract(&mut wrong_access, |plan| plan.source_access = access);
-            assert_rejected(wrong_access, &format!("{range} source access {access:?}"));
-        }
-
-        let mut shared = valid.clone();
-        mutate_contract(&mut shared, |plan| {
-            let binding = plan.bindings[0];
-            plan.bindings[0] = UnitOwnershipBindingDescriptor::new(
-                binding.symbol(),
-                OwnershipBindingKind::Shared,
-                binding.declaration_span(),
+        );
+        for rooted in [false, true] {
+            let fixture = super::super::formed_tests::Fixture::standard_source(
+                "numeric_snapshot.ko",
+                &text,
+                rooted,
             );
-        });
-        assert_rejected(shared, "shared numeric binding");
-        valid.validate().unwrap();
+            let valid = fixture.shared();
+            assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+            assert!(valid.clone().validate().is_ok());
+            let assert_rejected = |owned: CompilationUnitOwnership, case: &str| {
+                assert!(owned.diagnostics().is_empty() && owned.deferred().is_empty());
+                assert!(owned.is_compatible_with(&fixture.typed));
+                assert!(
+                    !owned.iterations_are_valid(),
+                    "{range}, rooted={rooted}, {case}"
+                );
+                let recovery = owned.clone().validate().expect_err(case);
+                assert_eq!(*recovery, owned);
+            };
+            assert_eq!(valid.iterations().len(), 2);
+            assert_numeric(&valid, endpoint);
+            let source = valid.iterations()[0].descriptor().source();
+            let replacement = valid.iterations()[1].descriptor().source();
+            assert_ne!(source, replacement);
+
+            let mut wrong_identity = valid.clone();
+            mutate_contract(&mut wrong_identity, |plan| {
+                plan.source = IterationSource::OwnedSnapshot(replacement)
+            });
+            assert_rejected(wrong_identity, "snapshot identity");
+
+            let mut borrowed = valid.clone();
+            mutate_contract(&mut borrowed, |plan| {
+                plan.source = IterationSource::BorrowedSource(UnitLoanTarget::Temporary(source))
+            });
+            assert_rejected(borrowed, "borrowed numeric source");
+
+            for access in [
+                UnitIterationSourceAccess::Shared,
+                UnitIterationSourceAccess::Exclusive,
+                UnitIterationSourceAccess::Temporary,
+            ] {
+                let mut wrong_access = valid.clone();
+                mutate_contract(&mut wrong_access, |plan| plan.source_access = access);
+                assert_rejected(wrong_access, &format!("{range} source access {access:?}"));
+            }
+
+            let mut shared = valid.clone();
+            mutate_contract(&mut shared, |plan| {
+                let binding = plan.bindings[0];
+                plan.bindings[0] = UnitOwnershipBindingDescriptor::new(
+                    binding.symbol(),
+                    OwnershipBindingKind::Shared,
+                    binding.declaration_span(),
+                );
+            });
+            assert_rejected(shared, "shared numeric binding");
+            valid.validate().unwrap();
+        }
     }
 }
 
