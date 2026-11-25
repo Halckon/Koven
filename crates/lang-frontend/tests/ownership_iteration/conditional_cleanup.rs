@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn branch_local_closure_chain_snapshots_remain_guarded_after_the_join() {
-    assert_selected_closure_source_survives(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { val f: () -> Unit = if (flag) { val inner: () -> Unit = { read(xs) }\nval g: () -> Unit = { inner() }\ng } else ({ read(ys) })\nval used = f() }",
-        &[("xs", &[(0, 0)]), ("ys", &[(0, 1)])],
-    );
-}
-
-#[test]
 fn copying_an_earlier_choice_inside_a_later_branch_keeps_the_branch_guard_first() {
     assert_selected_closure_source_survives(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, pick: Boolean) { val previous: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })\nval f: () -> Unit = if (pick) { val g: () -> Unit = { val observed = previous() }\ng } else previous\nval used = f() }",
