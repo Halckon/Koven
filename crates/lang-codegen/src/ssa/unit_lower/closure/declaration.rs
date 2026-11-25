@@ -56,3 +56,26 @@ pub(super) fn thunk(
         .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
     Ok(thunk)
 }
+
+/// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
+pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
+    crate::ssa::refine::RefineThunk {
+        expression: plan.expression,
+        enclosing: plan.enclosing,
+        body: plan.body,
+        result: plan.result_expression,
+        environment: plan.environment,
+        captures: plan
+            .captures
+            .iter()
+            .map(|capture| crate::ssa::refine::RefineThunkCapture {
+                symbol: capture.symbol,
+                ty: capture.unit_ty,
+                storage: capture.storage,
+                callable_view: capture.callable_view,
+                mode: capture.mode,
+                span: capture.span,
+            })
+            .collect(),
+    }
+}

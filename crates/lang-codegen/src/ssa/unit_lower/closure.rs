@@ -2,7 +2,8 @@
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod capture_layout;
 mod declaration;
-mod guarded_layout;
+pub(super) use declaration::refine_thunk;
+pub(super) mod guarded_layout;
 mod nested;
 
 use std::collections::BTreeMap;
@@ -124,29 +125,6 @@ pub(super) fn refine_callables(
             )
         })
         .collect()
-}
-
-/// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
-pub(super) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
-    crate::ssa::refine::RefineThunk {
-        expression: plan.expression,
-        enclosing: plan.enclosing,
-        body: plan.body,
-        result: plan.result_expression,
-        environment: plan.environment,
-        captures: plan
-            .captures
-            .iter()
-            .map(|capture| crate::ssa::refine::RefineThunkCapture {
-                symbol: capture.symbol,
-                ty: capture.unit_ty,
-                storage: capture.storage,
-                callable_view: capture.callable_view,
-                mode: capture.mode,
-                span: capture.span,
-            })
-            .collect(),
-    }
 }
 
 pub(in crate::ssa) fn declare(
@@ -424,6 +402,7 @@ pub(in crate::ssa) mod layout {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::ssa) fn declare(
         module: &mut Module,
         parsed_by_source: &[&lang_frontend::parser::ParsedFile],
@@ -432,6 +411,7 @@ pub(in crate::ssa) mod layout {
         typed: &lang_frontend::type_checking::CompilationUnitTypes,
         owned: &dyn UnitLoweringFacts,
         types: &mut UnitTypeLowering,
+        guarded: &mut guarded_layout::GuardedPlans,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
@@ -646,7 +626,7 @@ pub(in crate::ssa) mod layout {
                 let capture_facts = owned.captures_of(id).collect::<Vec<_>>();
 
                 if let Some(evidence) = owned.guarded_capture_layout(id) {
-                    guarded_layout::declare_then_reject(
+                    guarded_layout::declare(
                         module,
                         (&closures, instance.source_token()),
                         typed,
@@ -660,7 +640,28 @@ pub(in crate::ssa) mod layout {
                             returns: callable_returns.clone(),
                             never_returns,
                         },
+                        |callable, environment, thunk, capture| CallablePlan {
+                            scope: thunk,
+                            enclosing,
+                            source_token: instance.source_token(),
+                            source_unit: instance.source_unit(),
+                            expression: id,
+                            callable,
+                            environment: Some(environment),
+                            thunk,
+                            body: *body,
+                            span,
+                            parameter_symbols: parameter_symbols.clone(),
+                            parameter_modes: parameter_modes.clone(),
+                            return_type,
+                            result_expression,
+                            captures: vec![capture],
+                            substitutions: instance.substitutions().clone(),
+                            static_self: instance.key().static_self(),
+                        },
+                        guarded,
                     )?;
+                    continue;
                 }
                 for capture in capture_facts {
                     if capture.borrow_kind()

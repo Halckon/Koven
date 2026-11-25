@@ -126,6 +126,7 @@ fn lower_unit_roots_impl(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -172,11 +173,18 @@ fn lower_unit_roots_impl(
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
     };
-    for plan in plans {
-        body_context.emit(module, &mut types, plan)?;
+    if guarded_plans.is_empty() {
+        for plan in plans {
+            body_context.emit(module, &mut types, plan)?;
+        }
     }
-
-    for plan in callable_plans.values() {
+    let guarded = guarded_plans.values().map(|arm| &arm.plan);
+    let ordinary = callable_plans.values().take(if guarded_plans.is_empty() {
+        usize::MAX
+    } else {
+        0
+    });
+    for plan in ordinary.chain(guarded) {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
         let refine_callables = closure::refine_callables(&callable_plans, plan.thunk);
@@ -241,7 +249,21 @@ fn lower_unit_roots_impl(
             nullable_maps: &module.nullable_maps,
             ssa_types: &module.types,
         };
-        crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types)?;
+        let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
+        if !guarded_plans.is_empty() && result.is_err() {
+            return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
+        }
+        result?;
+    }
+
+    if let Some(arm) = guarded_plans.values().next() {
+        for arm in guarded_plans.values() {
+            arm.verify_body(module)?;
+        }
+        return Err(lowering_error(
+            LoweringErrorKind::UnsupportedNode,
+            arm.reject_at,
+        ));
     }
 
     #[cfg(test)]

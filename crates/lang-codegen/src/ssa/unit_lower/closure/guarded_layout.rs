@@ -7,17 +7,21 @@ use lang_frontend::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Key(SourceToken, UnitExpressionId, u8);
+pub(in crate::ssa) struct Key(SourceToken, UnitExpressionId, u8);
 
-struct ArmDeclaration {
+pub(in crate::ssa) type GuardedPlans = BTreeMap<Key, ArmDeclaration>;
+
+pub(in crate::ssa) struct ArmDeclaration {
     child: UnitExpressionId,
     environment: SsaTypeId,
     callable: SsaTypeId,
     thunk: FunctionId,
+    pub(in crate::ssa) plan: CallablePlan,
+    pub(in crate::ssa) reject_at: Span,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn declare_then_reject(
+pub(super) fn declare(
     module: &mut Module,
     (layouts, token): (&CallableLayouts, SourceToken),
     typed: &CompilationUnitTypes,
@@ -27,6 +31,8 @@ pub(super) fn declare_then_reject(
     wrapper_span: Span,
     captures: &[&UnitClosureCaptureDescriptor],
     signature: CallableSignature,
+    mut make_plan: impl FnMut(SsaTypeId, SsaTypeId, FunctionId, CapturePlan) -> CallablePlan,
+    plans: &mut GuardedPlans,
 ) -> Result<(), LoweringError> {
     let [capture] = captures else {
         return Err(lowering_error(LoweringErrorKind::MissingFact, wrapper_span));
@@ -95,6 +101,24 @@ pub(super) fn declare_then_reject(
             parameters,
             wrapper_span,
         )?;
+        let view = module
+            .add_callable_view_type(signature.clone())
+            .map_err(|_| invalid())?;
+        let plan = make_plan(
+            callable,
+            environment,
+            thunk,
+            CapturePlan {
+                symbol: evidence.selected(),
+                unit_ty: capture.ty(),
+                ty: layout.callable,
+                storage: layout.callable,
+                callable_view: Some(view),
+                mode: ClosureCaptureMode::Owned,
+                effect: ClosureCaptureEffect::Move,
+                span,
+            },
+        );
         if arms
             .insert(
                 Key(token, wrapper, arm as u8),
@@ -103,6 +127,8 @@ pub(super) fn declare_then_reject(
                     environment,
                     callable,
                     thunk,
+                    plan,
+                    reject_at: span,
                 },
             )
             .is_some()
@@ -146,7 +172,55 @@ pub(super) fn declare_then_reject(
             return Err(invalid());
         }
     }
-    // Declarations are real but no per-arm wrapper body/CFG is emitted yet.
-    // Never return a partial module or rewrite the ordinary fallback.
-    Err(lowering_error(LoweringErrorKind::UnsupportedNode, span))
+    for (key, arm) in arms {
+        if plans.insert(key, arm).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+impl ArmDeclaration {
+    /// Check the actual Refine body before the caller-CFG fallback rejects the unit.
+    pub(in crate::ssa) fn verify_body(&self, module: &Module) -> Result<(), LoweringError> {
+        use crate::ssa::model::{EntityId, TerminatorKind};
+        let invalid = || lowering_error(LoweringErrorKind::InvalidModel, self.reject_at);
+        let function = module.function(self.thunk).ok_or_else(invalid)?;
+        let [body] = function.blocks.as_slice() else {
+            return Err(invalid());
+        };
+        let [EntityId::Loan(env)] = body.parameters.as_slice() else {
+            return Err(invalid());
+        };
+        let [field, opened, call, close_view, close_field] = function.instructions.as_slice()
+        else {
+            return Err(invalid());
+        };
+        let ([EntityId::Loan(slot)], [EntityId::Loan(view)]) =
+            (field.results.as_slice(), opened.results.as_slice())
+        else {
+            return Err(invalid());
+        };
+        if !matches!(field.operation, Operation::SharedFieldLoan { base, field: 0 } if base == *env)
+            || !matches!(opened.operation, Operation::CallableViewOf { source } if source == *slot)
+            || !matches!(&call.operation, Operation::CallableInvokeView { view: invoked, arguments }
+                if invoked == view && arguments.is_empty())
+            || !matches!(close_view.operation, Operation::BorrowEnd { loan } if loan == *view)
+            || !matches!(close_field.operation, Operation::BorrowEnd { loan } if loan == *slot)
+            || !matches!(body.terminator.as_ref().map(|term| &term.kind),
+                Some(TerminatorKind::Return { values }) if values.is_empty())
+        {
+            return Err(invalid());
+        }
+        let mut errors = Vec::new();
+        crate::ssa::verify::verify_function_structure(module, function, &mut errors);
+        if errors.is_empty() {
+            crate::ssa::verify::verify_cfg_types(module, function, &mut errors);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
 }
