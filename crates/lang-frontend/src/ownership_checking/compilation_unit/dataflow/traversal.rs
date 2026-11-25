@@ -558,6 +558,7 @@ impl Checker<'_> {
                 expression: id.index(),
             });
         }
+        let prior_named = self.begin_named_callable_prefix(call, callee, arguments, &state);
         let mut receiver_expression = None;
         let consume = self.typed.map_consume(call).is_some();
         let mut receiver_admitted = true;
@@ -850,6 +851,12 @@ impl Checker<'_> {
         }
         #[cfg(test)]
         let before = super::tests::selected_capture_probe::call_input(&flows);
+        self.finish_named_callable_prefix(
+            call,
+            prior_named,
+            &flows,
+            self.diagnostics.len() == diagnostic_count,
+        );
         let computed = computed.filter(|_| self.diagnostics.len() == diagnostic_count);
         self.finish_call_closures(call, &mut flows, computed.as_ref());
         #[cfg(test)]

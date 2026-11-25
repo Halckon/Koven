@@ -80,6 +80,11 @@ impl Checker<'_> {
                 } else {
                     Flows::next(state)
                 };
+                if value.is_none()
+                    && let Some(state) = &flows.next
+                {
+                    self.named_callable_return(id, state);
+                }
                 flows.next = None;
                 Ok(flows)
             }

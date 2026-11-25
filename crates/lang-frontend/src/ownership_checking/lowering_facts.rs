@@ -19,6 +19,11 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Scoped named-callee cleanup on both actual argument exits of ordinary Unit.
+    fn named_callable_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitNamedCallableCleanup> {
+        None
+    }
+
     /// Scoped physical call cleanup from the successful ordinary Unit only.
     fn computed_callee_cleanup(
         &self,
@@ -317,6 +322,10 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn named_callable_cleanup(&self, call: UnitExpressionId) -> Option<&UnitNamedCallableCleanup> {
+        self.named_callable_cleanups.get(&call)
+    }
+
     fn computed_callee_cleanup(
         &self,
         call: UnitExpressionId,

@@ -30,6 +30,7 @@ mod loop_capture;
 mod map;
 mod map_iteration_source;
 mod missing_name_receiver;
+pub(super) mod named_callable_prefix;
 mod no_carry;
 mod no_carry_prefix;
 mod non_null_assertion;
@@ -90,6 +91,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
     pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
     #[cfg(feature = "d10-catalog-experiment")]
@@ -310,6 +312,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
     let mut guarded_capture_inputs = Vec::new();
     let mut drops = Vec::new();
@@ -442,6 +445,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
@@ -532,6 +536,7 @@ pub(super) fn analyze(
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
+        named_callable_prefixes.clear();
         computed_callee_retirements.clear();
         guarded_capture_inputs.clear();
         no_carry = Default::default();
@@ -550,6 +555,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        named_callable_prefixes,
         computed_callee_retirements,
         guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
@@ -638,6 +644,8 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    named_callable_prefix: Option<named_callable_prefix::Scope>,
+    named_callable_prefixes: BTreeMap<UnitExpressionId, Option<named_callable_prefix::Witness>>,
     computed_callee_site: Option<computed_callee::Site>,
     computed_callee_retirements: BTreeMap<UnitExpressionId, Option<computed_callee::Retirement>>,
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
@@ -874,6 +882,8 @@ impl<'a> Checker<'a> {
             #[cfg(test)]
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
+            named_callable_prefix: None,
+            named_callable_prefixes: BTreeMap::new(),
             computed_callee_site: None,
             computed_callee_retirements: BTreeMap::new(),
             guarded_capture_site: None,
@@ -954,23 +964,6 @@ impl<'a> Checker<'a> {
                 source_unit: symbol.source_unit().index(),
                 symbol: symbol.symbol().index(),
             })
-    }
-
-    fn mark_available(&self, marker: NameMarker, state: &mut State) {
-        if let Some(symbol) = self.marker_symbol(marker) {
-            state.moved.remove(symbol);
-        }
-    }
-
-    fn marker_symbol(&self, marker: NameMarker) -> Option<&UnitSymbolId> {
-        let NameMarker::Present(span) = marker else {
-            return None;
-        };
-        self.symbols_by_span.get(&span_key(span))
-    }
-
-    fn reference_symbol(&self, span: Span) -> Option<UnitSymbolId> {
-        self.references_by_span.get(&span_key(span)).copied()
     }
 
     const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {

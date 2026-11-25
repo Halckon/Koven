@@ -94,6 +94,18 @@ impl CompilationUnitOwnership {
             Vec::new()
         };
         Self {
+            named_callable_cleanups: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .named_callable_prefixes
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = UnitNamedCallableCleanup::new(receipt);
+                        (cleanup.points().0, cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
             computed_callee_cleanups: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .computed_callee_retirements

@@ -3,8 +3,10 @@
 use crate::{
     ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, Severity},
+    name_resolution::UnitSymbolId,
     ownership_checking::{UnitValueDeliveryKind, UnitValueDeliverySource},
-    parser::{Expression, Item, VariableKind},
+    parser::{Expression, Item, NameMarker, VariableKind},
+    source::Span,
     type_checking::{
         Copyability, ExpressionCategory, NominalKind, RcOperationKind, UnitAggregateProjectionKind,
         UnitExpressionId, UnitTypeKind,
@@ -13,10 +15,27 @@ use crate::{
 
 use super::{
     AccessKind, Checker, OwnershipBindingKind, OwnershipCheckingError, State,
-    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label,
+    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label, span_key,
 };
 
 impl Checker<'_> {
+    pub(super) fn mark_available(&self, marker: NameMarker, state: &mut State) {
+        if let Some(symbol) = self.marker_symbol(marker) {
+            state.moved.remove(symbol);
+        }
+    }
+
+    pub(super) fn marker_symbol(&self, marker: NameMarker) -> Option<&UnitSymbolId> {
+        let NameMarker::Present(span) = marker else {
+            return None;
+        };
+        self.symbols_by_span.get(&span_key(span))
+    }
+
+    pub(super) fn reference_symbol(&self, span: Span) -> Option<UnitSymbolId> {
+        self.references_by_span.get(&span_key(span)).copied()
+    }
+
     pub(super) fn collect_mutability(&mut self, id: ItemId) -> Result<(), OwnershipCheckingError> {
         match self.parsed.ast().items().get(id)?.payload().clone() {
             Item::Error | Item::Constant { .. } | Item::Function { .. } | Item::Deinit { .. } => {}

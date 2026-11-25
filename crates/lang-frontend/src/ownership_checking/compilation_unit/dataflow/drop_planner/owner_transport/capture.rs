@@ -120,10 +120,7 @@ impl DropPlanner<'_, '_> {
         // unsupported captures. Its exact position and payload are unchanged.
         self.iteration_actions.push((
             point,
-            crate::ownership_checking::UnitIterationCleanupAction::EndCaptureLoan {
-                closure: capture.lambda(),
-                source: capture.source(),
-            },
+            shared_capture_end_action(capture.lambda(), capture.source()),
         ));
         let environment = value.owner.as_ref();
         let source = capture.source();
@@ -200,4 +197,11 @@ impl DropPlanner<'_, '_> {
             owner,
         });
     }
+}
+
+pub(in super::super) fn shared_capture_end_action(
+    closure: crate::type_checking::UnitExpressionId,
+    source: UnitClosureCaptureSource,
+) -> crate::ownership_checking::UnitIterationCleanupAction {
+    crate::ownership_checking::UnitIterationCleanupAction::EndCaptureLoan { closure, source }
 }
