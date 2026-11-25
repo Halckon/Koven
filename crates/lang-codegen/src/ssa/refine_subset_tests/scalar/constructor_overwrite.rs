@@ -173,16 +173,233 @@ fun main(): Unit { f(Node()); f(null) }
             "fun make(): Node { println(\"rhs\"); return Node() }\nfun observe",
         )
         .replace("x = Node()", "x = make()");
-    let (retained, routes) = super::super::routing::routes_from_entry(&effectful, "main");
-    let retained = retained.expect("ordinary nonconstructor call remains legal");
-    let caller = retained.modules[0]
+    assert_effectful_overwrite(&effectful);
+}
+
+fn assert_effectful_overwrite(source: &str) {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::{EntityId, Operation, TerminatorKind},
+    };
+    use lang_frontend::{
+        name_resolution::SymbolKind,
+        ownership_checking::{ConstructionRootKind, UnitDropPoint, UnitDropTarget},
+        type_checking::{CallableResultSource, UnitCallTarget, UnitExpressionId},
+    };
+    let unit = UnitSource::analyze("effectful-overwrite.ko", source).unwrap();
+    let (typed, owned) = (unit.types(), unit.ownership());
+    let [when] = owned.nullable_whens() else {
+        panic!("one real nullable When")
+    };
+    let descriptor = when.descriptor();
+    let root = descriptor.stable_symbol().unwrap();
+    let ast = unit.parsed().ast();
+    let span = |expression: UnitExpressionId| {
+        ast.expressions()
+            .get(expression.expression())
+            .unwrap()
+            .span()
+    };
+    let source_text = |id| unit.sources().slice(span(id)).unwrap();
+    let assignment = typed
+        .assignments()
+        .iter()
+        .find(|assignment| source_text(assignment.expression()) == "x = make()")
+        .unwrap();
+    let rhs = assignment.value();
+    assert!(assignment.falls_through());
+    assert_eq!(assignment.target_type(), descriptor.nullable_type());
+    assert_eq!(source_text(rhs), "make()");
+    let witness = typed.nullable_when_use(assignment.target()).unwrap();
+    assert_eq!(witness.symbol(), root);
+    assert_eq!(witness.control(), descriptor.expression());
+    assert_eq!(witness.entry_index(), 1);
+    assert_eq!(
+        Some(witness.source_generation()),
+        descriptor.source_generation()
+    );
+    let factory = unit.declaration("make", SymbolKind::Function);
+    let call = typed.call(rhs).unwrap();
+    assert_eq!(call.target(), UnitCallTarget::Declaration(factory));
+    assert_eq!(call.result_source(), CallableResultSource::Owned);
+    assert_eq!(call.return_type(), descriptor.inner_type());
+    assert!(call.receiver().is_none() && call.arguments().is_empty() && !call.aborts());
+    let factory_span = unit.declaration_span(factory);
+    let construction = owned
+        .construction_plans()
+        .iter()
+        .find(|plan| {
+            let constructor_span = span(plan.construction());
+            factory_span.start() <= constructor_span.start()
+                && constructor_span.end() <= factory_span.end()
+                && source_text(plan.construction()) == "Node()"
+        })
+        .unwrap();
+    assert_eq!(
+        construction.root_obligation().unwrap().kind(),
+        ConstructionRootKind::HeapOwner
+    );
+    assert!(construction.terminating_operand().is_none() && construction.deliveries().is_empty());
+
+    // The Guide's RHS-first replacement applies only if the old value was not
+    // already retired by the checked ASAP rule at the original When subject.
+    let old_drops = owned
+        .drops()
+        .iter()
+        .filter(|drop| {
+            drop.target() == UnitDropTarget::Named(root)
+                && drop.value_origin().start() < span(rhs).start()
+        })
+        .collect::<Vec<_>>();
+    let non_null_drops = old_drops
+        .iter()
+        .filter_map(|drop| {
+            let point = drop.point();
+            if point == UnitDropPoint::AfterExpression(descriptor.subject())
+                || point
+                    == (UnitDropPoint::BranchEntry {
+                        control: descriptor.expression(),
+                        branch: 1,
+                    })
+            {
+                Some(true)
+            } else if point == UnitDropPoint::CallReturn(rhs)
+                || point == UnitDropPoint::AfterExpression(rhs)
+            {
+                Some(false)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let [old_drop_precedes_factory] = non_null_drops.as_slice() else {
+        panic!("one source-authorized old release on the non-null path: {old_drops:?}")
+    };
+
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (retained, routes) = observe_routing(|| unit.lower_entry(main));
+    let (program, entry) = retained.expect("ordinary nonconstructor call remains legal");
+    let [module] = program.modules.as_slice() else {
+        panic!("one module")
+    };
+    let f = module
         .functions
         .iter()
         .find(|f| f.name.contains(".f.d"))
         .unwrap();
-    assert!(!routes.contains(&caller.name), "{routes:?}");
-    crate::ssa::verify::verify_program(&retained).unwrap();
-    let output =
-        crate::native_tests::emit_link_and_run("effectful-overwrite.ko", &effectful, "main");
-    assert_success(&output, b"rhs\nfresh\nskip\n");
+    assert!(!routes.contains(&f.name), "{routes:?}");
+    let factory = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".make.d"))
+        .unwrap();
+    assert_eq!(factory.origin.span(), factory_span);
+    let rhs_calls = f
+        .instructions
+        .iter()
+        .filter(
+            |i| matches!(i.operation, Operation::DirectCall { callee, .. } if callee == factory.id),
+        )
+        .collect::<Vec<_>>();
+    let [rhs_call] = rhs_calls.as_slice() else {
+        panic!("one actual factory call")
+    };
+    assert_eq!(rhs_call.origin.span(), span(rhs));
+    let [EntityId::Value(fresh)] = rhs_call.results.as_slice() else {
+        panic!("actual produced owner")
+    };
+    let selects = f
+        .blocks
+        .iter()
+        .filter_map(|block| {
+            let term = block.terminator.as_ref()?;
+            let TerminatorKind::NullableBranch {
+                owner,
+                when_null,
+                when_non_null,
+                ..
+            } = &term.kind
+            else {
+                return None;
+            };
+            (term.origin.span() == span(descriptor.expression())).then_some((
+                *owner,
+                when_null,
+                when_non_null,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let [(source_owner, null_edge, present_edge)] = selects.as_slice() else {
+        panic!("original When with actual owner")
+    };
+    let reaches = |start, target| {
+        let mut pending = vec![start];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(block) = pending.pop() {
+            if block == target {
+                return true;
+            }
+            if seen.insert(block) {
+                pending.extend(
+                    f.block(block)
+                        .unwrap()
+                        .terminator
+                        .as_ref()
+                        .unwrap()
+                        .kind
+                        .targets(),
+                );
+            }
+        }
+        false
+    };
+    assert!(!reaches(null_edge.target, rhs_call.block));
+    assert!(reaches(present_edge.target, rhs_call.block));
+
+    // Carry only the actual old wrapper along the straight-line present arm.
+    let mut old = EntityId::Value(*source_owner);
+    let (mut edge, mut seen_rhs, mut seen_drop) = (*present_edge, false, false);
+    let mut seen_blocks = std::collections::BTreeSet::new();
+    loop {
+        assert!(seen_blocks.insert(edge.target));
+        let block = f.block(edge.target).unwrap();
+        if let Some(slot) = edge.arguments.iter().position(|&argument| argument == old) {
+            old = block.parameters[slot];
+        }
+        for id in &block.instructions {
+            let instruction = f.instruction(*id).unwrap();
+            if instruction.id == rhs_call.id {
+                assert_eq!(
+                    seen_drop, *old_drop_precedes_factory,
+                    "actual old Drop vs actual factory call"
+                );
+                seen_rhs = true;
+            }
+            if matches!(instruction.operation, Operation::Drop { owner } if EntityId::Value(owner) == old)
+            {
+                assert!(!seen_drop, "old owner must not be released twice");
+                seen_drop = true;
+            }
+        }
+        if seen_rhs && seen_drop {
+            break;
+        }
+        let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+            panic!("present-arm cleanup and factory must precede its next conditional")
+        };
+        edge = next;
+    }
+    assert!(
+        f.instructions.iter().any(
+            |i| matches!(i.operation, Operation::NullableWrap { owner, .. } if owner == *fresh)
+        )
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    assert_success(
+        &run_counted_allocations_in_order(&llvm, &[0, 1]),
+        b"rhs\nfresh\nskip\n",
+    );
 }
