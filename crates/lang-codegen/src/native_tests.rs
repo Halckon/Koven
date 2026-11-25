@@ -189,9 +189,10 @@ fn standard_println_links_and_writes_exact_utf8_stdout() {
 
 #[test]
 fn dynamic_strings_cross_borrow_value_and_return_boundaries_with_exact_bytes() {
-    let run = emit_link_and_run(
-        "dynamic-string.ko",
-        r#"fun borrowLine(text: String): Unit { println(text) }
+    let (run, routes) = crate::ssa::observe_routing(|| {
+        emit_link_and_run(
+            "dynamic-string.ko",
+            r#"fun borrowLine(text: String): Unit { println(text) }
         fun takeAndReturn(own text: String): String = text
         fun makeDynamic(): String = "前\0" + "后"
         fun stringEntry(): Unit {
@@ -206,7 +207,12 @@ fn dynamic_strings_cross_borrow_value_and_return_boundaries_with_exact_bytes() {
             val dynamicOutput = println(makeDynamic())
             val leftOutput = println(left)
         }"#,
-        "stringEntry",
+            "stringEntry",
+        )
+    });
+    assert!(
+        routes.iter().any(|name| name.contains(".makeDynamic.d")),
+        "{routes:?}"
     );
 
     assert!(run.status.success(), "{run:?}");

@@ -3,7 +3,8 @@
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{
-        AssignmentOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind,
+        AssignmentOperator, BinaryOperator, Expression, Item, LiteralKind, PrefixOperator,
+        Statement, StringPart, VariableKind,
     },
     type_checking::{
         BuiltinType, IntegerOperationKind, ParameterMode, StringOperationKind, UnitExpressionId,
@@ -98,6 +99,50 @@ impl Checker<'_, '_> {
             && matches!(inputs.typed.types().get(concrete),
                 Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
             )
+    }
+
+    /// The closed literal producer uses the existing String concat emitter.
+    /// It has no parameter loan or owner that could need a new contract.
+    pub(super) fn literal_string_concat_return(&self) -> bool {
+        let inputs = self.inputs;
+        let RefineBody::Expression(expression) = inputs.body else {
+            return false;
+        };
+        if inputs.function_item.is_none()
+            || inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.parameters.is_empty()
+            || !inputs.substitutions.is_empty()
+            || !self.string(inputs.return_type)
+            || self.expression_type(expression) != Some(inputs.return_type)
+        {
+            return false;
+        }
+        let expressions = inputs.parsed.ast().expressions();
+        let Ok(node) = expressions.get(expression) else {
+            return false;
+        };
+        let Expression::Binary {
+            left,
+            operator: BinaryOperator::Add,
+            right,
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        [*left, *right].into_iter().all(|operand| {
+            self.expression_type(operand) == Some(inputs.return_type)
+                && expressions.get(operand).is_ok_and(|node| {
+                    matches!(
+                        node.payload(),
+                        Expression::String { parts, .. }
+                            if parts.iter().all(|part| matches!(part, StringPart::Text(_)))
+                    )
+                })
+        })
     }
 
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.
