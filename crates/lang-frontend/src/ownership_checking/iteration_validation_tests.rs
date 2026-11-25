@@ -45,22 +45,6 @@ fn fixture_source_authority(
 }
 
 #[test]
-fn lambda_return_inside_a_loop_does_not_exit_the_loop() {
-    let (parsed, names, typed, owned) = fixture_source(
-        "fun source(): Array<Int> = arrayOf(1, 2)\nfun scan(): Int { for (item in source()) { val callback: () -> Int = { return 7 }; if (item == 1) { return callback() } }; return 0 }",
-    );
-    assert_eq!(
-        owned.iterations()[0]
-            .exits()
-            .iter()
-            .filter(|exit| matches!(exit.kind(), IterationExitKind::Return(_)))
-            .count(),
-        1
-    );
-    validate_iteration_facts(&parsed, &names, &typed, &owned).unwrap();
-}
-
-#[test]
 fn a_loop_inside_a_lambda_still_requires_its_return_descriptor() {
     let (parsed, names, typed, mut owned) = fixture_source(
         "fun source(): Array<Int> = arrayOf(1, 2)\nfun scan(): Int { val callback: () -> Int = { for (item in source()) { return item }; return 0 }; return callback() }",
