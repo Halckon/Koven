@@ -642,6 +642,9 @@ fn mixed_nullable_null_literal_overwrite_refines_with_map_rc_and_size() {
     );
 }
 
+#[path = "scalar/read_then_clear.rs"]
+mod read_then_clear;
+
 #[test]
 fn nullable_literal_overwrite_keeps_old_owner_drop_and_actual_null_edge() {
     use crate::{
@@ -712,6 +715,7 @@ fun main(): Unit { f(Node()); f(null) }
         "            x = null",
         "            observe(x)\n            x = null",
     );
+    read_then_clear::check_read_then_clear_frontend_facts(&payload_first);
     let (result, routes) = super::routing::routes_from_entry(&payload_first, "main");
     let program = result.expect("payload-read neighbor still lowers");
     let function = program.modules[0]
