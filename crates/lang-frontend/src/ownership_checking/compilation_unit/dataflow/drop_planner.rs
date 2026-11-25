@@ -79,6 +79,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,

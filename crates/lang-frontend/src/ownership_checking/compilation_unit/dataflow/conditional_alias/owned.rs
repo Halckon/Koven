@@ -87,12 +87,13 @@ mod tests {
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty());
-            let [proof] = raw.owned_conditional_aliases.as_slice() else {
+            let [receipt] = raw.owned_conditional_aliases.as_slice() else {
                 panic!(
                     "exact per-arm semantic move/transfer/call proof; {:?}",
                     raw.drops
                 );
             };
+            let proof = &receipt.witness;
             let id = |s| UnitExpressionId::new(fixture.source(0), fixture.expression(0, s));
             assert_eq!(proof.site.call, id("g()"));
             assert_eq!(proof.site.initial, fixture.local(0, "f"));
@@ -137,6 +138,31 @@ mod tests {
             assert_eq!(
                 environment.target(),
                 UnitDropTarget::Named(proof.site.chosen)
+            );
+            assert_eq!(receipt.terminal, **environment);
+            for index in 0..2 {
+                let handoff = &receipt.captures[index];
+                let identity = &proof.site.arms[index];
+                assert_eq!(handoff.formation, identity.formation);
+                assert_eq!(handoff.field, 0);
+                assert_eq!(handoff.source, identity.source);
+                assert_eq!(handoff.origin, receipt.skipped[1 - index].value_origin());
+                assert_eq!(
+                    receipt.skipped[index].target(),
+                    UnitDropTarget::Named(proof.site.arms[1 - index].source)
+                );
+                assert_eq!(
+                    raw.drops
+                        .iter()
+                        .filter(|row| **row == receipt.skipped[index])
+                        .count(),
+                    1
+                );
+            }
+            assert!(
+                !raw.drops
+                    .iter()
+                    .any(|row| matches!(row.target(), UnitDropTarget::Captured { .. }))
             );
             for invalid in [
                 OWNED_ALIAS.replace("move { read(ys) }", "move { read(xs) }"),

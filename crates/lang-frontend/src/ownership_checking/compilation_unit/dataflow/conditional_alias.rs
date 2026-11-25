@@ -32,8 +32,8 @@ enum CapturePolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwnedWitness {
-    site: Site,
-    moves: [Span; 2],
+    pub(super) site: Site,
+    pub(super) moves: [Span; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

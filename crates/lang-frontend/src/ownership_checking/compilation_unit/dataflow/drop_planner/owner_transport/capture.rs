@@ -41,7 +41,7 @@ impl DropPlanner<'_, '_> {
         let shared = captures
             .first()
             .is_some_and(|capture| capture.borrow_kind() == Some(LoanKind::Shared));
-        for capture in captures {
+        for (position, capture) in captures.into_iter().enumerate() {
             if capture.mode() == ClosureCaptureMode::Owned
                 && capture.effect() == ClosureCaptureEffect::Move
                 && let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
@@ -63,6 +63,13 @@ impl DropPlanner<'_, '_> {
                     );
                 }
                 self.guard_capture_move(expression, symbol, value.as_ref());
+                self.observe_owned_alias_capture(
+                    expression,
+                    position,
+                    capture.reference_span(),
+                    value.as_ref(),
+                    state,
+                );
                 if self.owner_observation_active() {
                     if let Some(owner) = value.and_then(|value| value.owner) {
                         inputs.push((symbol, owner));

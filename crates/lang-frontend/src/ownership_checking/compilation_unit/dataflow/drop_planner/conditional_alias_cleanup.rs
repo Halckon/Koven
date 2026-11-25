@@ -1,6 +1,8 @@
 //! Scoped plans for the exact immutable formation, one take, and terminal named call.
 mod nested_choice;
+mod owned;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::Receipt as NestedReceipt;
+pub(in crate::ownership_checking::compilation_unit) use owned::Receipt as OwnedReceipt;
 
 use super::super::{Checker, conditional_alias::Witness};
 use super::{
@@ -19,6 +21,7 @@ pub(super) struct Plans<'a> {
     sites: BTreeMap<usize, &'a Witness>,
     current: Option<Box<Current<'a>>>,
     pub(super) nested: nested_choice::Plans<'a>,
+    pub(super) owning: owned::Plans<'a>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
 }
 
@@ -60,17 +63,36 @@ impl<'a> Plans<'a> {
                 .collect(),
             current: None,
             nested: nested_choice::Plans::new(checker),
+            owning: owned::Plans::new(checker),
             complete: BTreeMap::new(),
         }
     }
 }
 
 impl DropPlanner<'_, '_> {
+    pub(in super::super) fn observe_owned_alias_capture(
+        &mut self,
+        expression: ExpressionId,
+        position: usize,
+        span: crate::source::Span,
+        value: Option<&OwnedValue>,
+        state: &ValueState,
+    ) {
+        self.alias_cleanup.owning.capture(
+            self.checker.unit_expression(expression),
+            position,
+            span,
+            value,
+            state,
+        );
+    }
+
     pub(super) fn begin_alias_binding(&mut self, statement: StatementId) {
         if !self.loop_boundaries.is_empty() {
             return;
         }
         self.alias_cleanup.nested.begin(statement);
+        self.alias_cleanup.owning.begin(statement);
         let Some(witness) = self.alias_cleanup.sites.get(&statement.index()).copied() else {
             return;
         };
@@ -105,6 +127,9 @@ impl DropPlanner<'_, '_> {
 
     pub(super) fn start_alias_arm(&mut self, split: ExpressionId, index: usize) -> Option<usize> {
         let id = self.checker.unit_expression(split);
+        self.alias_cleanup
+            .owning
+            .begin_arm(id, index, self.facts.len());
         let current = self
             .alias_cleanup
             .current
@@ -158,6 +183,9 @@ impl DropPlanner<'_, '_> {
             index,
             &self.facts,
         );
+        self.alias_cleanup
+            .owning
+            .end_arm(self.checker.unit_expression(split), index, &self.facts);
         let Some(base) = base else { return };
         let Some(current) = self.alias_cleanup.current.as_mut() else {
             return;
@@ -203,6 +231,7 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) {
         self.alias_cleanup.nested.insert(statement, symbol, state);
+        self.alias_cleanup.owning.insert(statement, symbol, state);
         let Some(current) = self.alias_cleanup.current.as_mut() else {
             return;
         };
@@ -227,6 +256,17 @@ impl DropPlanner<'_, '_> {
         expression: ExpressionId,
         value: Option<&OwnedValue>,
     ) {
+        if self.alias_cleanup.owning.active() {
+            let span = self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .ok()
+                .map(|node| node.span());
+            self.alias_cleanup.owning.take(span, value);
+        }
         let Some(current) = self.alias_cleanup.current.as_mut() else {
             return;
         };
@@ -276,6 +316,9 @@ impl DropPlanner<'_, '_> {
         value: &OwnedValue,
         before: usize,
     ) {
+        self.alias_cleanup
+            .owning
+            .call_drop(point, value, &self.facts[before..]);
         self.alias_cleanup
             .nested
             .call_drop(point, value, &self.facts[before..]);
