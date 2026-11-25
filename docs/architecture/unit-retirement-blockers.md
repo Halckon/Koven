@@ -111,8 +111,8 @@ D10-01 进一步区分了两个没有条件 RHS 的替换原例：
 [phi_edges.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 中的
 `loop_phi_entry_writes_actual_owner_and_initializes_absent_origins` 与
 `skipped_outer_branch_does_not_read_uninitialized_loop_phi_selectors` 均在普通 MemoryDocument
-前端对循环中的新共享捕获 `ys` 报 L0164。即使每次都赋同一个 lambda，原闭包与替换闭包
-仍需分别覆盖零轮、至少一轮和外层跳过循环；跳过分支不得读未初始化的循环选择状态。
+前端对循环中的新共享捕获 `ys` 报 L0164。第一原样（230 B）的隔离观测 `72ab1e25` 在两布局只证明首次转移：entry 的 `xs` 环境可用，新 `ys` 借用在旧借用结束前形成，正常回边提交的 `f` 保留新环境及原 provider。[迭代检查](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/iteration.rs)只执行一次静态 body 转移，[捕获门禁](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/loop_capture.rs)先于入口／回边合并；steady 需要将同一 formation 产生的前一环境／借用和本轮新对区别开，并把新对一起改绑到下一轮。零轮只运输 `xs`，非零 exhaustion 只运输最后的 `ys`；外层跳过循环时不得读取未初始化的选择状态。
+独立验收接缝（未实现）：[SSA 既有 verifier](../../crates/lang-codegen/src/ssa/verify_ownership/closure.rs)逐边校验显式 Loan 参数与 owner 是实际同一对；[Refine 活跃 slot](../../crates/lang-codegen/src/ssa/refine/emit.rs)须显式保活只在闭包构造时使用、在 drop 时隐式释放的借用。先验证仅同一布局的 steady 边成对传递、错配拒绝，不用 raw-place 合流、语法 ID 或复跑 checker 代替；这不会证明完整旧原样，也不解除 L0164。
 [phi_layout.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs) 原样的外层
 Borrow 元素变体不在此前端拒绝之列，却在内层替换的 `{ read(n) }` 处报 SSA
 `UnsupportedNode`；必须证明两层迭代的原元素借用与内层替换清理，而不是把元素变为拥有值。
