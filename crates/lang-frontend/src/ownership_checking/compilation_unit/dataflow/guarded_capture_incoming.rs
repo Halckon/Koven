@@ -17,7 +17,7 @@ use crate::{
 pub(super) struct Site {
     pub(super) control: UnitExpressionId,
     pub(super) provider: UnitStatementId,
-    element: UnitSymbolId,
+    pub(super) element: UnitSymbolId,
     pub(super) selected: UnitSymbolId,
     pub(super) wrapper: UnitExpressionId,
     pub(super) owner: UnitSymbolId,

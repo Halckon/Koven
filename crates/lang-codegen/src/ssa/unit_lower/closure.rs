@@ -1,6 +1,8 @@
 //! compilation-unit lambda 的 function pointer/concrete closure、thunk 与调用 lowering。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod capture_layout;
+mod declaration;
+mod guarded_layout;
 mod nested;
 
 use std::collections::BTreeMap;
@@ -161,24 +163,14 @@ pub(in crate::ssa) fn declare(
         let scope = *owners
             .get(&source)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, layout.span))?;
-        let never_returns = module
-            .callable_signature(layout.callable)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, layout.span))?
-            .never_returns;
-        let thunk = module
-            .add_function(
-                format!("{}.thunk", layout.identity),
-                layout.returns,
-                Origin::Source(layout.span),
-            )
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        let function = module
-            .function_mut(thunk)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        function.never_returns = never_returns;
-        function
-            .add_block(layout.parameters, Origin::Source(layout.span))
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
+        let thunk = declaration::thunk(
+            module,
+            &layout.identity,
+            layout.callable,
+            layout.returns,
+            layout.parameters,
+            layout.span,
+        )?;
         staged.insert(
             (source, expression),
             (
@@ -653,12 +645,23 @@ pub(in crate::ssa) mod layout {
                 let mut capture_types = Vec::new();
                 let capture_facts = owned.captures_of(id).collect::<Vec<_>>();
 
-                capture_layout::reject_unimplemented_guarded_layout(
-                    (&closures, instance.source_token()),
-                    owned,
-                    id,
-                    &capture_facts,
-                )?;
+                if let Some(evidence) = owned.guarded_capture_layout(id) {
+                    guarded_layout::declare_then_reject(
+                        module,
+                        (&closures, instance.source_token()),
+                        typed,
+                        evidence,
+                        id,
+                        ordinal,
+                        span,
+                        &capture_facts,
+                        crate::ssa::model::CallableSignature {
+                            parameters: callable_parameter_types.clone(),
+                            returns: callable_returns.clone(),
+                            never_returns,
+                        },
+                    )?;
+                }
                 for capture in capture_facts {
                     if capture.borrow_kind()
                         == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
@@ -830,23 +833,16 @@ pub(in crate::ssa) mod layout {
                         .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
                     (callable, None, callable_parameter_types)
                 } else {
-                    let environment = module
-                        .add_aggregate_type(format!("{identity}.environment"), environment_fields)
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    let callable = module
-                        .add_concrete_closure_signature(
-                            format!("{identity}.closure"),
-                            signature,
-                            environment,
-                            capture_types,
-                        )
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    let mut thunk_parameters = vec![EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target: environment,
-                    }];
-                    thunk_parameters.extend(callable_parameter_types);
-                    (callable, Some(environment), thunk_parameters)
+                    let (callable, environment, params) = declaration::environment(
+                        module,
+                        &identity,
+                        signature,
+                        callable_parameter_types,
+                        environment_fields,
+                        capture_types,
+                        span,
+                    )?;
+                    (callable, Some(environment), params)
                 };
                 if closures
                     .insert(
