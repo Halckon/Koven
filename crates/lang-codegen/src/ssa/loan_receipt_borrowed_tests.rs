@@ -58,6 +58,12 @@ fn other_borrowed_receiver_sequences_keep_compatibility() {
     let distinct = "class Node { fun touch(): Int = 1; fun other(): Int = 2 }
 fun run(node: Node): Unit { node.touch(); node.other() }";
     verify_borrowed_receiver(distinct, &[("touch", ""), ("other", "")], false);
+    let anchored = distinct.replace(
+        "{ node.touch(); node.other() }",
+        "{ val anchor: Int? = null; node.touch(); node.other() }",
+    );
+    assert_ne!(anchored, distinct);
+    verify_borrowed_receiver(&anchored, &[("touch", ""), ("other", "")], true);
 }
 
 fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], refine: bool) {
@@ -227,6 +233,15 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
             }
             previous = Some((*method, name, span.end()));
             let method = module.function(*method).unwrap();
+            let source_name = format!("fun {name}(");
+            assert!(
+                sources
+                    .slice(method.origin.span())
+                    .unwrap()
+                    .starts_with(&source_name),
+                "dispatch must target the original named method {name}: {:?}",
+                method.origin
+            );
             assert!(
                 method
                     .instructions
