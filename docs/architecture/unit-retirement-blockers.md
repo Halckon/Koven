@@ -17,8 +17,8 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | E3-01 | 普通 Unit Compatibility 函数体仍有生产消费者 | [E3 对账](ownership-refinement-status.md)：原样借用 receiver 的同方法无实参双调用在本地已迁至 Refine；同一借用根的三次、异方法双调用与带标量实参双调用仍走 Compatibility。可空主值分支内先替换的固定普通 class + Map/Rc 混合源（具名同型替换及非泛型、非 Resource 的 `x = null` / 同型空主构造）已局部迁至 Refine，先读取旧 payload 的清空变体仍走 Compatibility；带显式 deinit 的同形变体前端仍 deferred。普通非 Resource class 固定的构造器实参混合 return/break 也已本地迁入 Refine；两臂都继续的近邻仍走 Compatibility。固定样例通过不代表整个兼容家族已无消费者。 | 无强制路由地对比原始混合源码的路由、SSA/LLVM 及必要的 native 行为；只有证明对应消费者消失才能删除旧函数体路径。共享类型、闭包、常量设施另行区分。 |
 
 D10 本次按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
-helper 调用旧 `checked()` 的命名测试清点为 **62 项 / 15 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线及下述同轮条件原例后，该集成目标剩余 133 项测试全过。D10-01、D10-02 的
+helper 调用旧 `checked()` 的命名测试清点为 **61 项 / 15 个模块**。一个测试可包含多个原源码变体；
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、下述同轮条件及立即调用原例后，该集成目标剩余 132 项测试全过。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。
 
@@ -48,20 +48,20 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 分支两边都将该实体传到合流参数，实际调用与唯一后续 drop 使用同一合流参数。不以该邻近
 正例替代两个旧 owning 源的断言。
 
-D10-02 的另一个独立见证是旧
-[`pending_temporary_capture_loan_end_names_its_created_environment`](../../crates/lang-frontend/tests/ownership_iteration/call_entry_and_pending.rs)。
-对原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()`，两个严格 Unit 输入的 ownership
-均无诊断且识别两处捕获，但 planner 把两个来源的清理排在条件分支出口，未发布外层调用的
-逐环境捕获结束证据。旧测试要求两个静态备选的结束各自指向同一实际形成环境，而不是运行时同时结束两份借用。
+D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_environment`。
+原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()` 在
+[严格 Unit 前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/computed_callee.rs)
+及[默认 Unit 后端](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/computed_callee.rs)
+的测试与旧源码逐字节一致。前端在 MemoryDocument、Rooted 各验证两条真实入边：分别从 `xs`
+和 `ys` 形成不同临时环境，正常 `CallReturn` 时各臂只记录自己的真实借用结束与一次 scoped
+`Temporary(formation)` drop，并绑定原清理点的来源 owner。未向平面加入无守卫的结束动作。
 
-当前 [pending-callee 规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/expression.rs)
-先求值整个 callee，之后只为可归到单个 lambda 的结果登记一个临时 owner。`if` 返回的两个不同
-环境已在此之前合流；把两条清理平移到同一个无守卫 `CallReturn` 错误地结束未选环境。
-[普通 Refine 准入](../../crates/lang-codegen/src/ssa/refine/subset/callable.rs) 只接受已知具名 callable
-或字面 lambda，computed callee 的后端表示也不能只取一个臂的具体类型。
-这个形态不需要从 owning 槽取值或扩大 ABI，但须有独立的、逐臂完成的调用与清理：原条件只执行一次，
-保留实际捕获的 `xs` 或 `ys` 到原调用返回，只结束该臂的 loan 和 owner，再合流 Unit。
-同轮迭代闭包的专用凭据不能代替这一合同。旧 Single 见证保留，当前未发现可执行错误。
+双布局原样源码已通过默认 Refine、完整 SSA 验证和 LLVM 生成。原条件只求值一次；每个臂
+实际形成并调用自己的环境，只析构该次形成的同一个值，随后按原顺序释放两个 backing owners，
+合流只传递 Unit，不携带 callable 或仍活跃的捕获借用。附加输出观测的衍生 native 源验证了真、假
+两臂各读对来源，四次分配各释放一次。一般 computed callee 未放开；同根或常量条件不取得此
+凭据。这不是同轮迭代闭包的合同，也不改变 closure ABI。只删除对应一个 Single 测试，同文件
+其余 pending-callee 见证照常保留。
 
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop

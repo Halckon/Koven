@@ -201,23 +201,3 @@ fn pending_owned_closure_drops_slots_only_before_value_delivery() {
         );
     }
 }
-
-#[test]
-fn pending_temporary_capture_loan_end_names_its_created_environment() {
-    use lang_frontend::ownership_checking::{CleanupOwnerValue, IterationCleanupAction as Action};
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { val used = (if (flag) ({ read(xs) }) else ({ read(ys) }))() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let mut count = 0;
-    for (_, action) in owned.cleanup_steps() {
-        if let Action::EndCaptureLoan { owner, closure, .. } = action {
-            assert!(
-                matches!(owned.cleanup_conditions().owner_value(*owner), Some(CleanupOwnerValue::Closure { expression, .. }) if expression == closure)
-            );
-            assert!(owned.cleanup_steps().iter().any(|(_, action)| matches!(action, Action::CreateClosureOwner { owner: created, closure: expression } if created == owner && expression == closure)));
-            count += 1;
-        }
-    }
-    assert_eq!(count, 2);
-}
