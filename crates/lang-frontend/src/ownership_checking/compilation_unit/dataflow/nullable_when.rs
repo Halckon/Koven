@@ -156,6 +156,7 @@ impl Checker<'_> {
         self.release_branch_captures(control, index, &mut state);
         let flows = self.check_control_body(body, state, usage, escaping)?;
         let control = self.unit_expression(control);
+        self.conditional_alias_arm(control, index, &flows);
         if let Some(plan) = self.nullable_whens.plans.get_mut(&control) {
             let body = UnitStatementId::new(control.source_unit(), body);
             if plan

@@ -1,10 +1,10 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
 use crate::{
-    ast::StatementId,
+    ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{LoanKind, UnitClosureCaptureSource, UnitLoanFact, UnitLoanTarget},
-    parser::{Expression, Item, Statement, VariableKind},
+    parser::{Expression, Item, Statement, VariableKind, WhenCondition},
     source::Span,
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeKind},
 };
@@ -23,6 +23,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
     pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(super) when_condition: Option<UnitExpressionId>,
     pub(super) view_operand: Option<UnitExpressionId>,
     pub(in crate::ownership_checking::compilation_unit) alias_use: Span,
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
@@ -41,6 +42,7 @@ pub(super) struct Scope {
     site: Site,
     incoming: [Option<ActiveLoan>; 2],
     observed_statements: usize,
+    when_split_seen: bool,
     retired: bool,
     invalid: bool,
     diagnostics: usize,
@@ -107,6 +109,7 @@ impl Checker<'_> {
             site,
             incoming: [None, None],
             observed_statements: 0,
+            when_split_seen: false,
             retired: false,
             invalid: false,
             diagnostics: self.diagnostics.len(),
@@ -131,6 +134,7 @@ impl Checker<'_> {
             site,
             incoming,
             observed_statements,
+            when_split_seen,
             retired,
             invalid,
             diagnostics,
@@ -144,6 +148,7 @@ impl Checker<'_> {
             };
             (!invalid
                 && retired
+                && site.when_condition.is_some() == when_split_seen
                 && site.view_operand.is_some() == view_ended
                 && diagnostics == self.diagnostics.len()
                 && observed_statements == 3
@@ -165,6 +170,23 @@ impl Checker<'_> {
                 }
             })
             .or_insert(witness);
+    }
+
+    pub(super) fn observe_alias_when_selector(
+        &mut self,
+        split: UnitExpressionId,
+        condition: ExpressionId,
+        outcomes: (bool, bool),
+        continues: bool,
+    ) {
+        let condition = self.unit_expression(condition);
+        let Some(scope) = self.conditional_alias.current.as_mut().filter(|scope| {
+            scope.site.split == split && scope.site.when_condition == Some(condition)
+        }) else {
+            return;
+        };
+        scope.invalid |= scope.when_split_seen || outcomes != (true, true) || !continues;
+        scope.when_split_seen = true;
     }
 
     pub(super) fn conditional_alias_arm(
@@ -442,16 +464,40 @@ impl Checker<'_> {
             }
             _ => return None,
         };
-        let Expression::If {
-            condition,
-            then_branch,
-            else_branch: Some(other),
-            ..
-        } = payload(split)?
-        else {
-            return None;
+        let (condition, then_branch, other, when_condition) = match payload(split)? {
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            } => (*condition, *then_branch, *other, None),
+            Expression::When {
+                subject: None,
+                entries,
+                ..
+            } if view_operand.is_none() => {
+                let [first, otherwise] = entries.as_slice() else {
+                    return None;
+                };
+                let [WhenCondition::Expression(condition)] = first.conditions.as_slice() else {
+                    return None;
+                };
+                if first.else_span.is_some()
+                    || otherwise.else_span.is_none()
+                    || !otherwise.conditions.is_empty()
+                {
+                    return None;
+                }
+                (
+                    *condition,
+                    first.body,
+                    otherwise.body,
+                    Some(self.unit_expression(*condition)),
+                )
+            }
+            _ => return None,
         };
-        if self.symbol_kind(reference(*condition)?.0) != Some(SymbolKind::ValueParameter) {
+        if self.symbol_kind(reference(condition)?.0) != Some(SymbolKind::ValueParameter) {
             return None;
         }
         let arm = |body| {
@@ -489,7 +535,7 @@ impl Checker<'_> {
                 origin: capture.reference_span(),
             })
         };
-        let arms = [arm(*then_branch)?, arm(*other)?];
+        let arms = [arm(then_branch)?, arm(other)?];
         if arms[0].formation == arms[1].formation || arms[0].source == arms[1].source {
             return None;
         }
@@ -498,6 +544,7 @@ impl Checker<'_> {
             statements: [first, alias, invoke],
             split: self.unit_expression(split),
             call,
+            when_condition,
             view_operand,
             alias_use,
             initial,
@@ -726,6 +773,66 @@ mod tests {
                 let shared = fixture.shared();
                 let raw = fixture.dataflow(&fixture.parts(&shared));
                 assert!(raw.conditional_aliases.is_empty());
+            }
+        }
+    }
+    #[test]
+    fn original_conditional_alias_when_observes_its_two_actual_entries() {
+        const IF: &str = "if (flag) ({ read(xs) }) else ({ read(ys) })";
+        const WHEN: &str = "when { flag -> ({ read(xs) })\nelse -> ({ read(ys) }) }";
+        let text = ORIGINAL.replace(IF, WHEN);
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("conditional-alias-when.ko", &text, rooted);
+            let shared = fixture.shared();
+            assert!(shared.clone().validate().is_ok());
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
+            let [witness] = raw.alias_when_witnesses.as_slice() else {
+                panic!(
+                    "actual when choices, move and terminal retirement, rooted={rooted}: {:?}",
+                    raw.drops
+                );
+            };
+            let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+            assert_eq!(witness.site.split, id(WHEN));
+            assert_eq!(witness.site.when_condition, Some(id("flag")));
+            assert_eq!(witness.site.call, id("chosen()"));
+            assert!(witness.view.is_none());
+            assert!(raw.conditional_aliases.is_empty());
+            for (arm, (formation, root)) in witness
+                .site
+                .arms
+                .iter()
+                .zip([("{ read(xs) }", "xs"), ("{ read(ys) }", "ys")])
+            {
+                assert_eq!(arm.formation, id(formation));
+                assert_eq!(fixture.sources.slice(arm.origin), Ok(root));
+                let rows: Vec<_> = raw
+                    .drops
+                    .iter()
+                    .filter(|row| {
+                        row.target() == crate::ownership_checking::UnitDropTarget::Named(arm.source)
+                    })
+                    .map(|row| row.point())
+                    .collect();
+                eprintln!("when source={root} rooted={rooted}: {rows:?}");
+            }
+            for invalid in [
+                text.replace("read(ys)", "read(xs)"),
+                text.replace("val used = chosen()", "val used = invoke(chosen)"),
+                text.replace("flag ->", "true ->"),
+                text.replace("flag ->", "flag, true ->"),
+                text.replace("when { flag ->", "when (flag) { true ->"),
+                text.replace("else ->", "false -> ({ read(ys) })\nelse ->"),
+            ] {
+                let fixture = Fixture::standard_source(
+                    "conditional-alias-when-negative.ko",
+                    &invalid,
+                    rooted,
+                );
+                let shared = fixture.shared();
+                let raw = fixture.dataflow(&fixture.parts(&shared));
+                assert!(raw.alias_when_witnesses.is_empty(), "{invalid}");
             }
         }
     }

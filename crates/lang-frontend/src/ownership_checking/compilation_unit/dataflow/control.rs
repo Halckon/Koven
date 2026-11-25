@@ -184,6 +184,12 @@ impl Checker<'_> {
                     } else {
                         (true, true)
                     };
+                    self.observe_alias_when_selector(
+                        control_id,
+                        expression,
+                        (can_match, can_miss),
+                        flows.next.is_some(),
+                    );
                     let next = flows.next.take();
                     if can_match {
                         merge_optional_state(&mut body_state, next.clone());
