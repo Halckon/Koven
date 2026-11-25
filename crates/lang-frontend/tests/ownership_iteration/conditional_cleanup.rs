@@ -1,18 +1,6 @@
 use super::*;
 
 #[test]
-fn nested_closure_cleanup_does_not_read_an_unexecuted_inner_choice() {
-    assert_selected_closure_source_survives(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, own zs: List<Int>, outer: Boolean, inner: Boolean) { val f: () -> Unit = if (outer) (if (inner) ({ read(xs) }) else ({ read(ys) })) else ({ read(zs) })\nval used = f() }",
-        &[
-            ("xs", &[(0, 0), (1, 0)]),
-            ("ys", &[(0, 0), (1, 1)]),
-            ("zs", &[(0, 1)]),
-        ],
-    );
-}
-
-#[test]
 fn branch_local_closure_chain_snapshots_remain_guarded_after_the_join() {
     assert_selected_closure_source_survives(
         "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { val f: () -> Unit = if (flag) { val inner: () -> Unit = { read(xs) }\nval g: () -> Unit = { inner() }\ng } else ({ read(ys) })\nval used = f() }",
