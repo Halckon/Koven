@@ -13,7 +13,7 @@ static NEXT_SOURCE_MAP_ID: AtomicU64 = AtomicU64::new(1);
 /// ID 只在分配它的 source map 内有意义；内部 owner identity 会拒绝来自其他 map 的同下标
 /// ID，并从稳定 `Debug` 表示中隐藏。ID 不等同于文件系统路径，也不能作为稳定输出的排序
 /// 依据。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SourceId {
     map_id: u64,
     index: usize,
@@ -32,7 +32,7 @@ impl fmt::Debug for SourceId {
 /// 关联源码的半开字节范围 `[start, end)`。
 ///
 /// 行列位置不存储在 span 中，而是由 [`SourceMap::position`] 在展示边界统一计算。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
     source_id: SourceId,
     start: usize,

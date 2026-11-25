@@ -13,7 +13,7 @@ pub(super) fn visit(column: usize) {
     });
 }
 
-fn measure(scopes: usize) -> [usize; 3] {
+pub(super) fn ordinary_lexical_range_unit(scopes: usize) -> UnitSource {
     let mut source = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
         .strip_prefix("package koven.algorithms\n")
         .unwrap()
@@ -55,6 +55,11 @@ fun scan{i}(flag:Boolean):Unit {{
     .unwrap();
     unit.assert_frontend_clean();
     assert_eq!(unit.ownership().borrow_results().ends().len(), scopes * 2);
+    unit
+}
+
+fn measure(scopes: usize) -> [usize; 3] {
+    let unit = ordinary_lexical_range_unit(scopes);
     let entry = unit.declaration("main", SymbolKind::Function);
     assert!(VISITS.with(|slot| slot.replace(Some([0; 3]))).is_none());
     let lowered = unit.lower_entry(entry);
