@@ -162,6 +162,7 @@ impl DropPlanner<'_, '_> {
             let super::model::PendingLoan(action, _, acquisition) =
                 state.pending_loans.remove(index);
             if let Action::EndCallLoan(loan) = &action {
+                self.observe_alias_view_end(PlannerDropPoint::CallReturn(call), loan);
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Some(probe) = &mut self.origin_probe {
                     probe.push(

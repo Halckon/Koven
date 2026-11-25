@@ -277,6 +277,10 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    self.observe_alias_view_end(
+                        PlannerDropPoint::CallReturn(call.expression()),
+                        &loan,
+                    );
                     self.observe_callback_end(
                         PlannerDropPoint::CallReturn(call.expression()),
                         &loan,

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ownership_checking::{
-        UnitClosureCaptureSource, UnitDropFact, UnitIterationCleanupAction as Action,
+        UnitClosureCaptureSource, UnitDropFact, UnitIterationCleanupAction as Action, UnitLoanFact,
     },
     type_checking::UnitExpressionId,
 };
@@ -25,6 +25,7 @@ struct Current<'a> {
     first: Option<OwnedValue>,
     taken: bool,
     chosen: Option<OwnedValue>,
+    view_end: Option<UnitLoanFact>,
     invalid: bool,
 }
 
@@ -38,6 +39,7 @@ struct Formation {
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
     pub(in crate::ownership_checking::compilation_unit) witness: Witness,
     pub(in crate::ownership_checking::compilation_unit) branch_exits: [[UnitDropFact; 2]; 2],
+    pub(in crate::ownership_checking::compilation_unit) view_end: Option<UnitLoanFact>,
     pub(in crate::ownership_checking::compilation_unit) flat_chosen: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) arms: [[Action; 3]; 2],
 }
@@ -50,7 +52,6 @@ impl<'a> Plans<'a> {
                 .complete
                 .values()
                 .flatten()
-                .filter(|witness| witness.view.is_none())
                 .map(|witness| (witness.site.statements[0].index(), witness))
                 .collect(),
             current: None,
@@ -82,6 +83,7 @@ impl DropPlanner<'_, '_> {
                 first: None,
                 taken: false,
                 chosen: None,
+                view_end: None,
                 invalid: false,
             }));
         }
@@ -222,6 +224,29 @@ impl DropPlanner<'_, '_> {
         }
     }
 
+    pub(super) fn observe_alias_view_end(&mut self, point: PlannerDropPoint, loan: &UnitLoanFact) {
+        let Some(current) = self.alias_cleanup.current.as_mut() else {
+            return;
+        };
+        let witness = current.witness;
+        if witness.site.call != loan.call() {
+            return;
+        }
+        if let Some(expected) = &witness.view {
+            if loan.argument() != expected.argument() {
+                return;
+            }
+            if expected != loan
+                || point != PlannerDropPoint::CallReturn(witness.site.call.expression())
+                || current.chosen.is_none()
+            {
+                current.invalid = true;
+                return;
+            }
+            current.invalid |= current.view_end.replace(loan.clone()).is_some();
+        }
+    }
+
     pub(super) fn observe_alias_call_drop(
         &mut self,
         point: PlannerDropPoint,
@@ -244,6 +269,7 @@ impl DropPlanner<'_, '_> {
             || current.armed.is_some()
             || !current.taken
             || current.chosen.as_ref() != Some(value)
+            || current.view_end.as_ref() != witness.view.as_ref()
         {
             return;
         }
@@ -295,6 +321,7 @@ impl DropPlanner<'_, '_> {
             Some(Receipt {
                 witness: witness.clone(),
                 branch_exits: [left_rows, right_rows],
+                view_end: current.view_end,
                 flat_chosen: flat,
                 arms: [left, right],
             }),

@@ -98,6 +98,8 @@ impl CompilationUnitOwnership {
                 dataflow
                     .conditional_aliases
                     .into_iter()
+                    // The existing consumer supports only a direct invocation.
+                    .filter(|receipt| receipt.view_end.is_none())
                     .map(|receipt| {
                         let cleanup = UnitConditionalAliasCleanup::new(receipt);
                         (cleanup.scope(), cleanup)

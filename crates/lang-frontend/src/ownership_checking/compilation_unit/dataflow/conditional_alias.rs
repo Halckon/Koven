@@ -642,16 +642,14 @@ mod tests {
             assert!(shared.clone().validate().is_ok());
             let raw = fixture.dataflow(&fixture.parts(&shared));
             assert!(raw.deferred.is_empty());
-            let [witness] = raw.alias_view_witnesses.as_slice() else {
+            let [receipt] = raw.conditional_aliases.as_slice() else {
                 panic!(
                     "actual chosen view and retirement, rooted={rooted}: {:?}",
                     raw.drops
                 );
             };
-            assert!(
-                raw.conditional_aliases.is_empty(),
-                "borrowed witness cannot enter the old direct-invoke route"
-            );
+            let witness = &receipt.witness;
+            assert_eq!(receipt.view_end.as_ref(), witness.view.as_ref());
             let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
             assert_eq!(witness.site.call, id("invoke(chosen)"));
             assert_eq!(witness.site.view_operand, Some(id("chosen")));
@@ -670,15 +668,48 @@ mod tests {
                     .map(|loan| fixture.sources.slice(loan.origin).unwrap()),
                 ["xs", "ys"]
             );
-            use crate::ownership_checking::UnitDropTarget;
-            let chosen = raw
-                .drops
-                .iter()
-                .filter(|row| row.target() == UnitDropTarget::Named(witness.site.chosen))
-                .map(|row| row.point())
-                .collect::<Vec<_>>();
-            eprintln!("rooted={rooted} chosen cleanup points={chosen:?}");
-            assert!(!chosen.is_empty());
+            use crate::ownership_checking::{
+                UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            };
+            let point = UnitDropPoint::CallReturn(witness.site.call);
+            assert_eq!(receipt.flat_chosen.point(), point);
+            assert_eq!(
+                receipt.flat_chosen.target(),
+                UnitDropTarget::Named(witness.site.chosen)
+            );
+            assert_eq!(
+                raw.drops
+                    .iter()
+                    .filter(|row| **row == receipt.flat_chosen)
+                    .count(),
+                1
+            );
+            for (index, (arm, plan)) in witness.site.arms.iter().zip(&receipt.arms).enumerate() {
+                let [
+                    Action::EndCaptureLoan { closure, source },
+                    Action::Drop(chosen),
+                    Action::Drop(backing),
+                ] = plan
+                else {
+                    panic!("expected exact capture teardown after the real view end");
+                };
+                assert_eq!(*closure, arm.formation);
+                assert_eq!(*source, UnitClosureCaptureSource::Symbol(arm.source));
+                assert_eq!(*chosen, receipt.flat_chosen);
+                assert_eq!(backing.point(), point);
+                assert_eq!(backing.target(), UnitDropTarget::Named(arm.source));
+                assert!(!raw.drops.contains(backing));
+                let unselected = witness.site.arms[1 - index].source;
+                assert!(receipt.branch_exits[index].iter().any(|row| {
+                    row.target() == UnitDropTarget::Named(unselected)
+                        && row.point()
+                            == UnitDropPoint::BranchExit {
+                                control: witness.site.split,
+                                branch: index,
+                            }
+                        && raw.drops.contains(row)
+                }));
+            }
             for invalid in [
                 text.replace("read(ys)", "read(xs)"),
                 text.replace(
@@ -694,7 +725,7 @@ mod tests {
                 );
                 let shared = fixture.shared();
                 let raw = fixture.dataflow(&fixture.parts(&shared));
-                assert!(raw.alias_view_witnesses.is_empty());
+                assert!(raw.conditional_aliases.is_empty());
             }
         }
     }
