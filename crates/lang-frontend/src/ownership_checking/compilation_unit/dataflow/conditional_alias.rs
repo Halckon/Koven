@@ -1,0 +1,488 @@
+//! Prove one adjacent immutable if-formation, alias move, and terminal call.
+use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
+use crate::{
+    ast::StatementId,
+    name_resolution::{SymbolKind, UnitSymbolId},
+    ownership_checking::{LoanKind, UnitClosureCaptureSource},
+    parser::{Expression, Item, Statement, VariableKind},
+    source::Span,
+    type_checking::{BuiltinType, UnitCallTarget, UnitExpressionId, UnitTypeKind},
+};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Identity {
+    formation: UnitExpressionId,
+    source: UnitSymbolId,
+    origin: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Site {
+    statements: [StatementId; 3],
+    split: UnitExpressionId,
+    call: UnitExpressionId,
+    alias_use: Span,
+    initial: UnitSymbolId,
+    chosen: UnitSymbolId,
+    arms: [Identity; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Witness {
+    site: Site,
+    loans: [ActiveLoan; 2],
+}
+
+pub(super) struct Scope {
+    site: Site,
+    incoming: [Option<ActiveLoan>; 2],
+    observed_statements: usize,
+    retired: bool,
+    invalid: bool,
+    diagnostics: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Observations {
+    current: Option<Box<Scope>>,
+    pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
+}
+
+pub(super) struct Retirement {
+    loans: [ActiveLoan; 2],
+    removed: [bool; 2],
+    invalid: bool,
+}
+
+impl Retirement {
+    pub(super) fn removed(&mut self, loan: &ActiveLoan) {
+        if let Some(index) = self.loans.iter().position(|expected| expected == loan) {
+            self.invalid |= std::mem::replace(&mut self.removed[index], true);
+        }
+    }
+}
+
+impl Scope {
+    fn live_pair(&self, state: &State) -> Option<[ActiveLoan; 2]> {
+        let [Some(left), Some(right)] = &self.incoming else {
+            return None;
+        };
+        [left, right]
+            .into_iter()
+            .all(|expected| state.loans.iter().filter(|loan| *loan == expected).count() == 1)
+            .then(|| [left.clone(), right.clone()])
+    }
+
+    fn binding_is_pair(&self, state: &State, binding: UnitSymbolId) -> bool {
+        state.closures.get(&binding).is_some_and(|formations| {
+            formations.len() == 2
+                && self
+                    .site
+                    .arms
+                    .iter()
+                    .all(|arm| formations.contains(&arm.formation))
+        })
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn enter_conditional_alias(&mut self, elements: &[StatementId]) -> bool {
+        if self.conditional_alias.current.is_some() {
+            return false;
+        }
+        let Some(site) = self.conditional_alias_site(elements) else {
+            return false;
+        };
+        self.conditional_alias.current = Some(Box::new(Scope {
+            site,
+            incoming: [None, None],
+            observed_statements: 0,
+            retired: false,
+            invalid: false,
+            diagnostics: self.diagnostics.len(),
+        }));
+        true
+    }
+
+    pub(super) fn finish_conditional_alias(
+        &mut self,
+        active: bool,
+        checked: &Result<Flows, super::OwnershipCheckingError>,
+    ) {
+        if !active {
+            return;
+        }
+        let Some(scope) = self.conditional_alias.current.take() else {
+            return;
+        };
+        let Scope {
+            site,
+            incoming,
+            observed_statements,
+            retired,
+            invalid,
+            diagnostics,
+        } = *scope;
+        let witness = (|| {
+            let flows = checked.as_ref().ok()?;
+            let [Some(left), Some(right)] = incoming else {
+                return None;
+            };
+            (!invalid
+                && retired
+                && diagnostics == self.diagnostics.len()
+                && observed_statements == 3
+                && flows.next.is_some()
+                && flows.breaks.is_none()
+                && flows.continues.is_none())
+            .then(|| Witness {
+                site: site.clone(),
+                loans: [left, right],
+            })
+        })();
+        self.conditional_alias
+            .complete
+            .entry(site.call)
+            .and_modify(|previous| {
+                if previous.as_ref() != witness.as_ref() {
+                    *previous = None;
+                }
+            })
+            .or_insert(witness);
+    }
+
+    pub(super) fn conditional_alias_arm(
+        &mut self,
+        split: UnitExpressionId,
+        index: usize,
+        flows: &Flows,
+    ) {
+        let Some(scope) = self
+            .conditional_alias
+            .current
+            .as_mut()
+            .filter(|scope| scope.site.split == split)
+        else {
+            return;
+        };
+        let Some(state) = &flows.next else { return };
+        let arm = &scope.site.arms[index];
+        let other = &scope.site.arms[1 - index];
+        let mut loans = state
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::Closure(arm.formation));
+        let Some(loan) = loans.next() else { return };
+        if loans.next().is_none()
+            && flows.breaks.is_none()
+            && flows.continues.is_none()
+            && !state
+                .loans
+                .iter()
+                .any(|loan| loan.owner == ActiveLoanOwner::Closure(other.formation))
+            && loan.kind == LoanKind::Shared
+            && !loan.reserved
+            && loan.origin == arm.origin
+            && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == arm.source && place.is_root())
+        {
+            scope.invalid |= scope.incoming[index].replace(loan.clone()).is_some();
+        }
+    }
+
+    pub(super) fn conditional_alias_statement(&mut self, statement: StatementId, flows: &Flows) {
+        let Some(scope) = self.conditional_alias.current.as_mut() else {
+            return;
+        };
+        let Some(index) = scope
+            .site
+            .statements
+            .iter()
+            .position(|item| *item == statement)
+        else {
+            return;
+        };
+        if scope.observed_statements != index {
+            scope.invalid = true;
+            return;
+        }
+        let Some(state) = &flows.next else {
+            scope.invalid = true;
+            return;
+        };
+        let accepted = match index {
+            0 => {
+                scope.live_pair(state).is_some()
+                    && !state.moved.contains_key(&scope.site.initial)
+                    && scope.binding_is_pair(state, scope.site.initial)
+            }
+            1 => {
+                scope.live_pair(state).is_some()
+                    && !state.closures.contains_key(&scope.site.initial)
+                    && state.moved.get(&scope.site.initial) == Some(&scope.site.alias_use)
+                    && !state.moved.contains_key(&scope.site.chosen)
+                    && scope.binding_is_pair(state, scope.site.chosen)
+            }
+            _ => scope.retired && !state.closures.contains_key(&scope.site.chosen),
+        };
+        scope.invalid |= !accepted || flows.breaks.is_some() || flows.continues.is_some();
+        scope.observed_statements += 1;
+    }
+
+    pub(super) fn start_conditional_alias_retirement(
+        &self,
+        call: UnitExpressionId,
+        flows: &Flows,
+    ) -> Option<Retirement> {
+        let scope = self.conditional_alias.current.as_ref()?;
+        if scope.invalid
+            || scope.retired
+            || scope.site.call != call
+            || scope.observed_statements != 2
+        {
+            return None;
+        }
+        let state = flows.next.as_ref()?;
+        let held = state.pending_closure_calls.get(&call)?;
+        if held.len() != 2
+            || !scope
+                .site
+                .arms
+                .iter()
+                .all(|arm| held.contains(&arm.formation))
+            || state.closures.contains_key(&scope.site.chosen)
+        {
+            return None;
+        }
+        Some(Retirement {
+            loans: scope.live_pair(state)?,
+            removed: [false; 2],
+            invalid: false,
+        })
+    }
+
+    pub(super) fn finish_conditional_alias_retirement(
+        &mut self,
+        call: UnitExpressionId,
+        watch: Option<Retirement>,
+        flows: &Flows,
+    ) {
+        if let Some(scope) = self
+            .conditional_alias
+            .current
+            .as_mut()
+            .filter(|scope| scope.site.call == call)
+        {
+            scope.retired = watch.is_some_and(|watch| {
+                !watch.invalid
+                    && watch.removed == [true; 2]
+                    && flows.next.as_ref().is_some_and(|state| {
+                        !state.pending_closure_calls.contains_key(&call)
+                            && watch.loans.iter().all(|loan| !state.loans.contains(loan))
+                    })
+            });
+        }
+    }
+
+    fn conditional_alias_site(&self, elements: &[StatementId]) -> Option<Site> {
+        let [first, alias, invoke] = *elements else {
+            return None;
+        };
+        let ast = self.parsed.ast();
+        let payload = |id| ast.expressions().get(id).ok().map(|node| node.payload());
+        let ungroup = |mut id| {
+            while let Expression::Group { expression } = payload(id)? {
+                id = *expression;
+            }
+            Some(id)
+        };
+        let declaration = |statement| {
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            Some((*self.marker_symbol(*name)?, ungroup(*initializer)?))
+        };
+        let reference = |expression| {
+            let node = ast.expressions().get(expression).ok()?;
+            if !matches!(node.payload(), Expression::Name) {
+                return None;
+            }
+            Some((self.reference_symbol(node.span())?, node.span()))
+        };
+        let (initial, split) = declaration(first)?;
+        let (chosen, alias_rhs) = declaration(alias)?;
+        let (_, call) = declaration(invoke)?;
+        let (alias_binding, alias_use) = reference(alias_rhs)?;
+        if initial != alias_binding
+            || initial == chosen
+            || !self.is_move_only_variable(initial)
+            || !self.is_move_only_variable(chosen)
+            || self.statement_live_after[alias.index()].contains(&initial)
+            || self.statement_live_after[invoke.index()].contains(&chosen)
+        {
+            return None;
+        }
+        let Expression::Call {
+            callee, arguments, ..
+        } = payload(call)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty() || reference(ungroup(*callee)?)?.0 != chosen {
+            return None;
+        }
+        let call = self.unit_expression(call);
+        let typed = self.typed.call(call)?;
+        if typed.target() != UnitCallTarget::FunctionValue
+            || typed.aborts()
+            || typed.receiver().is_some()
+            || !matches!(
+                self.typed.types().get(typed.return_type()),
+                Some(UnitTypeKind::Builtin(BuiltinType::Unit))
+            )
+        {
+            return None;
+        }
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } = payload(split)?
+        else {
+            return None;
+        };
+        if self.symbol_kind(reference(*condition)?.0) != Some(SymbolKind::ValueParameter) {
+            return None;
+        }
+        let arm = |body| {
+            let node = ast.statements().get(body).ok()?;
+            let node = match node.payload() {
+                Statement::ControlBody { elements } => {
+                    let [statement] = elements.as_slice() else {
+                        return None;
+                    };
+                    ast.statements().get(*statement).ok()?
+                }
+                _ => node,
+            };
+            let Statement::Expression { expression } = node.payload() else {
+                return None;
+            };
+            let lambda = ungroup(*expression)?;
+            if !matches!(payload(lambda)?, Expression::Lambda { .. }) {
+                return None;
+            }
+            let mut captures = self.captures_of(lambda);
+            let capture = captures.next()?;
+            let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+                return None;
+            };
+            if captures.next().is_some()
+                || capture.borrow_kind() != Some(LoanKind::Shared)
+                || !self.is_move_only_variable(source)
+            {
+                return None;
+            }
+            Some(Identity {
+                formation: self.unit_expression(lambda),
+                source,
+                origin: capture.reference_span(),
+            })
+        };
+        let arms = [arm(*then_branch)?, arm(*other)?];
+        if arms[0].formation == arms[1].formation || arms[0].source == arms[1].source {
+            return None;
+        }
+        Some(Site {
+            statements: [first, alias, invoke],
+            split: self.unit_expression(split),
+            call,
+            alias_use,
+            initial,
+            chosen,
+            arms,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    const ORIGINAL: &str = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit) { val used = f() }\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) { val f: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })\nval chosen = f\nval used = chosen() }";
+
+    #[test]
+    fn original_conditional_alias_retires_the_actual_moved_lineage() {
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("conditional-alias.ko", ORIGINAL, rooted);
+            let shared = fixture.shared();
+            assert!(shared.clone().validate().is_ok());
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            assert!(raw.deferred.is_empty(), "{:?}", raw.deferred);
+            let [witness] = raw.conditional_aliases.as_slice() else {
+                panic!("actual formation, move, and terminal retirement expected, rooted={rooted}");
+            };
+            let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+            assert_eq!(
+                witness.site.split,
+                id("if (flag) ({ read(xs) }) else ({ read(ys) })")
+            );
+            assert_eq!(witness.site.call, id("chosen()"));
+            let source = fixture.source(0);
+            let resolution = fixture.names.names().source_units()[source.index()].resolution();
+            let original_binding = resolution
+                .symbols()
+                .iter()
+                .find(|symbol| symbol.name() == "f" && symbol.kind() == SymbolKind::Variable)
+                .unwrap();
+            assert_eq!(
+                witness.site.initial,
+                UnitSymbolId::new(source, original_binding.id())
+            );
+            assert_eq!(witness.site.chosen, fixture.local(0, "chosen"));
+            assert_eq!(fixture.sources.slice(witness.site.alias_use), Ok("f"));
+            for ((arm, loan), (expression, source)) in witness
+                .site
+                .arms
+                .iter()
+                .zip(&witness.loans)
+                .zip([("{ read(xs) }", "xs"), ("{ read(ys) }", "ys")])
+            {
+                assert_eq!(arm.formation, id(expression));
+                assert_eq!(loan.owner, ActiveLoanOwner::Closure(arm.formation));
+                assert_eq!(fixture.sources.slice(loan.origin), Ok(source));
+                assert!(
+                    matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == arm.source)
+                );
+            }
+            for invalid in [
+                ORIGINAL.replace("read(ys)", "read(xs)"),
+                ORIGINAL.replace("val chosen = f", "var chosen = f"),
+                ORIGINAL.replace(
+                    "val used = chosen()",
+                    "val used = chosen()\nval again = chosen()",
+                ),
+                ORIGINAL.replace("val chosen = f", "val spare = 0\nval chosen = f"),
+            ] {
+                let fixture =
+                    Fixture::standard_source("conditional-alias-negative.ko", &invalid, rooted);
+                let shared = fixture.shared();
+                let raw = fixture.dataflow(&fixture.parts(&shared));
+                assert!(raw.conditional_aliases.is_empty(), "{invalid}");
+            }
+        }
+    }
+}

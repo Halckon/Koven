@@ -14,6 +14,7 @@ mod loan_producers;
 mod loop_spans;
 use construction::collect_construction_descriptors;
 mod computed_callee;
+mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
@@ -92,6 +93,11 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    #[allow(
+        dead_code,
+        reason = "private frontend proof until the scoped planner consumes it"
+    )]
+    conditional_aliases: Vec<conditional_alias::Witness>,
     pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
@@ -314,6 +320,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut conditional_aliases = Vec::new();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
@@ -448,6 +455,7 @@ pub(super) fn analyze(
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
         drops.extend(drop_analysis.drops);
+        conditional_aliases.extend(checker.conditional_alias.complete.into_values().flatten());
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
@@ -546,6 +554,7 @@ pub(super) fn analyze(
         no_carry = Default::default();
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+        conditional_aliases.clear();
         callback_prefixes.clear();
     }
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
@@ -562,6 +571,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        conditional_aliases,
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,
@@ -652,6 +662,7 @@ struct Codes {
 
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
+    conditional_alias: conditional_alias::Observations,
     callback_prefix: callback_prefix::Observations,
     named_callable_prefix: Option<named_callable_prefix::Scope>,
     named_callable_prefixes: BTreeMap<UnitExpressionId, Option<named_callable_prefix::Witness>>,
@@ -891,6 +902,7 @@ impl<'a> Checker<'a> {
             #[cfg(test)]
             last_use_binding_visits: Default::default(),
             range_use_slots: BTreeMap::new(),
+            conditional_alias: Default::default(),
             callback_prefix: Default::default(),
             named_callable_prefix: None,
             named_callable_prefixes: BTreeMap::new(),

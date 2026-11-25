@@ -416,6 +416,7 @@ impl Checker<'_> {
                 break;
             };
             let mut checked = self.check_statement(element, next)?;
+            self.conditional_alias_statement(element, &checked);
             // The typed candidate never manufactures a source receipt. Only a
             // published new Range descriptor for this exact local root can shorten.
             let proved = closed_if.is_none_or(|(_, _, observe, binding, root, _, _, _)| {
