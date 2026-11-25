@@ -22,7 +22,7 @@ pub(super) struct Site {
     pub(super) wrapper: UnitExpressionId,
     pub(super) owner: UnitSymbolId,
     pub(super) call: UnitExpressionId,
-    jump: UnitExpressionId,
+    pub(super) jump: UnitExpressionId,
     pub(super) formations: [UnitExpressionId; 2],
     capture_origin: Span,
 }

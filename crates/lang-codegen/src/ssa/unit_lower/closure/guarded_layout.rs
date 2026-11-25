@@ -18,6 +18,8 @@ pub(in crate::ssa) struct ArmDeclaration {
     thunk: FunctionId,
     pub(in crate::ssa) plan: CallablePlan,
     pub(in crate::ssa) reject_at: Span,
+    evidence: UnitGuardedCaptureLayout,
+    index: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -129,6 +131,8 @@ pub(super) fn declare(
                     thunk,
                     plan,
                     reject_at: span,
+                    evidence: evidence.clone(),
+                    index: arm,
                 },
             )
             .is_some()
@@ -223,4 +227,58 @@ impl ArmDeclaration {
             Err(invalid())
         }
     }
+}
+
+pub(in crate::ssa) fn refine_captures(
+    guarded: &GuardedPlans,
+    scope: FunctionId,
+) -> Result<
+    BTreeMap<
+        lang_frontend::type_checking::UnitStatementId,
+        crate::ssa::refine::RefineGuardedCapture,
+    >,
+    LoweringError,
+> {
+    use crate::ssa::refine::{GuardedWrapper, RefineGuardedCapture};
+    let mut pending = BTreeMap::new();
+    for arm in guarded.values().filter(|arm| arm.plan.scope == scope) {
+        let [left, right] = pending
+            .entry(arm.evidence.provider().0)
+            .or_insert([None, None]);
+        let slot = if arm.index == 0 { left } else { right };
+        if slot.replace(arm).is_some() {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                arm.reject_at,
+            ));
+        }
+    }
+    pending
+        .into_iter()
+        .map(|(provider, arms)| {
+            let [Some(left), Some(right)] = arms else {
+                return Err(LoweringError {
+                    kind: LoweringErrorKind::MissingFact,
+                    span: None,
+                });
+            };
+            if left.evidence != right.evidence {
+                return Err(lowering_error(
+                    LoweringErrorKind::InvalidModel,
+                    left.reject_at,
+                ));
+            }
+            let wrapper = |arm: &ArmDeclaration| GuardedWrapper {
+                callable: arm.callable,
+                thunk: arm.thunk,
+            };
+            Ok((
+                provider,
+                RefineGuardedCapture {
+                    evidence: left.evidence.clone(),
+                    wrappers: [wrapper(left), wrapper(right)],
+                },
+            ))
+        })
+        .collect()
 }

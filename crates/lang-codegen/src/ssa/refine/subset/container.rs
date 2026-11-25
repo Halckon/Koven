@@ -864,10 +864,32 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let ok = self.loop_body(body);
-        self.has_temporary_for_requiring_anchor |= ok
-            && is_temporary
-            && !self.standalone_scalar_array_for(statement, plan, element_ty);
+        let ok = if let Some(guarded) = self
+            .inputs
+            .guarded_captures
+            .and_then(|plans| plans.get(&statement_id))
+        {
+            let [split, _, _] = guarded.evidence.points();
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(split.expression())
+                .ok()
+                .and_then(|node| match node.payload() {
+                    Expression::If {
+                        condition,
+                        else_branch: Some(_),
+                        ..
+                    } => Some(*condition),
+                    _ => None,
+                })
+                .is_some_and(|condition| self.expression(condition))
+        } else {
+            self.loop_body(body)
+        };
+        self.has_temporary_for_requiring_anchor |=
+            ok && is_temporary && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }

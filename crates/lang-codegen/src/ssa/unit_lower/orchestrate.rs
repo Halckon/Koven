@@ -172,19 +172,15 @@ fn lower_unit_roots_impl(
         source_plan: &source_plan,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
+        guarded_plans: &guarded_plans,
     };
-    if guarded_plans.is_empty() {
-        for plan in plans {
-            body_context.emit(module, &mut types, plan)?;
-        }
+    for plan in plans {
+        body_context.emit(module, &mut types, plan)?;
     }
-    let guarded = guarded_plans.values().map(|arm| &arm.plan);
-    let ordinary = callable_plans.values().take(if guarded_plans.is_empty() {
-        usize::MAX
-    } else {
-        0
-    });
-    for plan in ordinary.chain(guarded) {
+    for plan in callable_plans
+        .values()
+        .chain(guarded_plans.values().map(|arm| &arm.plan))
+    {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
         let refine_callables = closure::refine_callables(&callable_plans, plan.thunk);
@@ -225,6 +221,7 @@ fn lower_unit_roots_impl(
             substitutions: &plan.substitutions,
             static_self: plan.static_self,
             callables: &refine_callables,
+            guarded_captures: None,
             views: callable_abi.views(),
             borrow_return: None,
             carrier_return: None,
@@ -256,14 +253,8 @@ fn lower_unit_roots_impl(
         result?;
     }
 
-    if let Some(arm) = guarded_plans.values().next() {
-        for arm in guarded_plans.values() {
-            arm.verify_body(module)?;
-        }
-        return Err(lowering_error(
-            LoweringErrorKind::UnsupportedNode,
-            arm.reject_at,
-        ));
+    for arm in guarded_plans.values() {
+        arm.verify_body(module)?;
     }
 
     #[cfg(test)]

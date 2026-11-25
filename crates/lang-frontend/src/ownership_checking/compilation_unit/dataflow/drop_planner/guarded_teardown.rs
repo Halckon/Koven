@@ -46,7 +46,7 @@ impl Receipt {
     ) -> crate::ownership_checking::UnitGuardedCaptureLayout {
         let site = self.pair.site;
         crate::ownership_checking::compilation_unit::guarded_capture_layout::UnitGuardedCaptureLayout::new(
-            site.wrapper, site.selected, (site.provider, site.element), [self.plan.arms[0].formation, self.plan.arms[1].formation],
+            site.wrapper, site.selected, site.owner, [site.control, site.call, site.jump], (site.provider, site.element), [self.plan.arms[0].formation, self.plan.arms[1].formation],
         )
     }
 }

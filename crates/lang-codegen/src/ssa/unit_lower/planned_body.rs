@@ -22,6 +22,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
+    pub(super) guarded_plans: &'a closure::guarded_layout::GuardedPlans,
     pub(super) callable_plans: &'a BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 impl PlannedBodyContext<'_> {
@@ -87,6 +88,8 @@ impl PlannedBodyContext<'_> {
             })
         };
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
+        let guarded_captures =
+            closure::guarded_layout::refine_captures(self.guarded_plans, plan.id)?;
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -132,12 +135,19 @@ impl PlannedBodyContext<'_> {
                 substitutions: plan.instance.substitutions(),
                 static_self: plan.instance.key().static_self(),
                 callables: &refine_callables,
+                guarded_captures: Some(&guarded_captures),
                 views: callable_abi.views(),
                 borrow_return,
                 carrier_return,
             };
             let route = crate::ssa::refine::route(&inputs);
             compatibility = matches!(route, CallableRoute::Compatibility);
+            if compatibility && !guarded_captures.is_empty() {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             #[cfg(test)]
             if compatibility && crate::ssa::refine::initializer_probe::requested(inputs.span) {
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;

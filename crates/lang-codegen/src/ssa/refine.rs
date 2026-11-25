@@ -132,6 +132,19 @@ pub(in crate::ssa) struct RefineCallable {
     pub(in crate::ssa) captures: Vec<RefineCapture>,
 }
 
+/// Physical wrapper choices local to a source-qualified terminal loop.
+#[derive(Clone, Debug)]
+pub(in crate::ssa) struct RefineGuardedCapture {
+    pub(in crate::ssa) evidence: lang_frontend::ownership_checking::UnitGuardedCaptureLayout,
+    pub(in crate::ssa) wrappers: [GuardedWrapper; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ssa) struct GuardedWrapper {
+    pub(in crate::ssa) callable: SsaTypeId,
+    pub(in crate::ssa) thunk: FunctionId,
+}
+
 /// Source-local lexical while facts, built at most once when an iteration route needs them.
 #[derive(Default)]
 pub(in crate::ssa) struct WhileScopes(
@@ -174,6 +187,12 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     /// This instance's lambdas, by lambda expression (ADR-0034).
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
+    pub(in crate::ssa) guarded_captures: Option<
+        &'a std::collections::BTreeMap<
+            lang_frontend::type_checking::UnitStatementId,
+            RefineGuardedCapture,
+        >,
+    >,
     /// Callable view targets of Borrow function types, by concrete function type.
     pub(in crate::ssa) views: &'a BTreeMap<UnitTypeId, SsaTypeId>,
     /// Concrete callable return types of planned functions that return a callable.
