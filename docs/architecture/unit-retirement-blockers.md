@@ -10,7 +10,7 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 | ID | 暂留或尚缺 | 精确源码与实测边界 | 销账所需的证据 |
 |---|---|---|---|
 | D10-01 | 循环上不同闭包环境及其借用来源的运输 | [phi_edges.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 的 `loop_phi_completed_body_edges_use_the_replacement_environment`：fallthrough / continue / break 在 Unit 所有权阶段均为 L0164。 [phi_source_replay.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_source_replay.rs) 的两路在轮次局部来源上报 L0135。两类不可混为一项简单放行。 | 分别确定合法范围。对合法原源，验证实际边上的环境与来源身份、被替换值的终止和清理；不能把原正例仅改成负例。 |
-| D10-02 | 分支闭包合流、嵌套环境、借用 callable 实参 | [conditional_cleanup.rs](../../crates/lang-frontend/tests/ownership_iteration/conditional_cleanup.rs)：原样 `if` → `val f` → `val chosen = f` → `chosen()` 已本地验证；同测试的 `invoke(chosen)` 与 `when` 变体以及内层条件或 `previous` 快照变体通过前端、SSA 拒绝；branch-local closure chain 在前端报 L0135。 [enclosing_leaf_snapshots.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_leaf_snapshots.rs) 另保留嵌套 callable 环境见证。 | 对照原闭包、实际捕获来源、未选分支不读取的条件、终止及析构顺序。不同环境布局不能仅靠放宽同型合流条件。 |
+| D10-02 | 分支闭包合流、嵌套环境、借用 callable 实参 | [conditional_cleanup.rs](../../crates/lang-frontend/tests/ownership_iteration/conditional_cleanup.rs)：原样 `if` → `val f` → `val chosen = f` → `chosen()` 已本地验证；同测试的 `invoke(chosen)` 也已本地验证；`when` 变体以及内层条件或 `previous` 快照变体通过前端、SSA 拒绝；branch-local closure chain 在前端报 L0135。 [enclosing_leaf_snapshots.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_leaf_snapshots.rs) 另保留嵌套 callable 环境见证。 | 对照原闭包、实际捕获来源、未选分支不读取的条件、终止及析构顺序。不同环境布局不能仅靠放宽同型合流条件。 |
 | D10-03 | 旧前端公开入口及实例级清理见证暂留 | `check_types`、`check_ownership` 未退役。单文件公开 `resolve_names`、最终类型准入 `complete_file_types` 与其返回类型已退出候选的生产公开面；Unit 仍复用 crate 内逐文件名称解析。旧实例地址／槽位断言仍由 [crate 单测](../../crates/lang-frontend/src/ownership_checking/legacy_map_replacement_tests.rs) 独立覆盖；共享闭包测试 harness 与 [Map 集成矩阵](../../crates/lang-frontend/tests/map_closure_lifetime_matrix.rs) 使用 Unit。恢复 AST 不再是旧 API 阻塞，见表下注。 | 保留原用例的实际动态环境之 formation／slot／end 身份，不用仅有清理顺序的 Unit 断言代替。删公开入口前复查全仓消费者，共用实现另保留。 |
 | E2-01 | 普通借用来源进入 Range carrier | 本地已打通固定直线的短期消费与显式 `borrow val`：普通应用可写 `observe(take(id(xs), 1))`，也可把同样的 `take` 结果绑定后使用。真实 `id` 的两级来源持续到消费或绑定结束；提前移动原 owner 仍拒绝。见 [内联 Range](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。 | 两个仅含无接收者的同步标量借用调用、均正常到达合流的臂也已本地验收；仍需分别验证会改写或退出的分支、循环、返回 Range 和更多来源，不视为远端验收。 |
 | E2-02 | 后序实参提前终止时的借用交接 | [List handoff 定向回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/range_custody_leaf_reference.rs)：直线 `observe(id(xs)); consume(xs)` 可执行；精确形态的后序实参裸 `return` 已进入本地候选，其余形态未放宽。 | 对新形态独立验证真实提前出口的借用、owner 及正常边身份；不能套用单一调用原型的证明。 |
@@ -83,12 +83,10 @@ ControlTransfer；每条边先结束捕获、清理环境，再释放来源，�
 原样后续实参提前返回／正常求值各跑两种 Unit 布局，全部通过实际 SSA 验证及 LLVM。
 附加观测的衍生 macOS native 覆盖早退版四路和正常版两路，12 次真实分配各释放一次。
 
-另一旧测试
-[`conditional_closure_drops_only_the_selected_source_after_call`](../../crates/lang-frontend/tests/ownership_iteration/conditional_cleanup.rs)
-的第一种 `chosen()` 已在 `5422fce2` 实测：原始 236 字节源码在两 Unit 布局下通过
-普通 SSA 验证与 LLVM，衍生 native 两路分别调用实际选中的环境，先释放未选来源，结束调用
-后再释放选中环境及来源。仅接相邻三个不可变声明、单次零实参调用；不合并两种环境布局、
-不推广一般别名。原测试另有 `invoke(chosen)` 和 `when` 两个变体，目前继续保留。
+另一旧测试 [`conditional_closure_drops_only_the_selected_source_after_call`](../../crates/lang-frontend/tests/ownership_iteration/conditional_cleanup.rs)
+的前两种原样均已通过两种 Unit 布局的普通 SSA 验证与 LLVM。直接调用 `chosen()`（236 字节，`5422fce2`）仅接相邻三个不可变声明、单次零实参调用；
+`invoke(chosen)`（242 字节，`32f68722`）分别借用实际选中环境，走同一声明既有 `CallableView` ABI，先结束视图及环境借用再释放环境及其来源。
+两个衍生 native 用例各覆盖真假两路、先释放未选来源且各自四次分配均唯一释放。第三种 `when` 尚未迁移，保留旧测试；不推广一般别名。
 
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
