@@ -305,6 +305,7 @@ enum OwnedProducts {
 
 /// Own actual phase products, never an input slice or a sealed view borrowing this struct.
 pub(crate) struct UnitSource {
+    logical_path: Option<String>,
     sources: SourceMap,
     parsed: ParsedFile,
     names: ValidatedCompilationUnitNames,
@@ -318,10 +319,35 @@ impl UnitSource {
         Self::analyze_with_type_environment(name, text, |_, _, _| {})
     }
 
+    pub(crate) fn analyze_rooted(name: &str, text: &str) -> Result<Self, SourceRejection> {
+        Self::analyze_with_layout(name, text, true, |_, _, _| {})
+    }
+
+    fn input<'a>(
+        path: Option<&'a str>,
+        source: SourceId,
+        parsed: &'a ParsedFile,
+    ) -> SourceUnitInput<'a> {
+        if let Some(path) = path {
+            SourceUnitInput::new("codegen-guarded-root", path, source, parsed)
+        } else {
+            SourceUnitInput::memory_document(source, parsed)
+        }
+    }
+
     /// Original-source diagnostics may reproduce an existing trusted environment only.
     pub(crate) fn analyze_with_type_environment(
         name: &str,
         text: &str,
+        configure: impl FnOnce(&SourceMap, SourceId, &mut TypeEnvironment),
+    ) -> Result<Self, SourceRejection> {
+        Self::analyze_with_layout(name, text, false, configure)
+    }
+
+    fn analyze_with_layout(
+        name: &str,
+        text: &str,
+        rooted: bool,
         configure: impl FnOnce(&SourceMap, SourceId, &mut TypeEnvironment),
     ) -> Result<Self, SourceRejection> {
         let mut sources = SourceMap::new();
@@ -338,7 +364,8 @@ impl UnitSource {
                 kind: SourceRejectionKind::Diagnostics,
             });
         }
-        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let logical_path = rooted.then(|| name.to_owned());
+        let inputs = [Self::input(logical_path.as_deref(), source, &parsed)];
         let (name_environment, mut environment) = standard_environments();
         configure(&sources, source, &mut environment);
         let index = index_compilation_unit(&sources, &inputs).expect("internal index failure");
@@ -452,6 +479,7 @@ impl UnitSource {
             }
         };
         Ok(Self {
+            logical_path,
             sources,
             parsed,
             names,
@@ -471,7 +499,10 @@ impl UnitSource {
             panic!("expected exactly one original memory document");
         };
         assert_eq!(source.source_id(), self.parsed.source_id());
-        assert_eq!(source.key(), &SourceUnitKey::MemoryDocument);
+        assert_eq!(
+            matches!(source.key(), SourceUnitKey::Rooted { .. }),
+            self.logical_path.is_some()
+        );
         let entries = index
             .declarations()
             .iter()
@@ -538,7 +569,10 @@ impl UnitSource {
             panic!("expected exactly one original memory document");
         };
         assert_eq!(source.source_id(), self.parsed.source_id());
-        assert_eq!(source.key(), &SourceUnitKey::MemoryDocument);
+        assert_eq!(
+            matches!(source.key(), SourceUnitKey::Rooted { .. }),
+            self.logical_path.is_some()
+        );
         assert_eq!(declaration.source_unit(), source.id());
         assert_eq!(declaration.package(), source.package());
         assert_eq!(declaration.name_span().source_id(), self.parsed.source_id());
@@ -563,7 +597,8 @@ impl UnitSource {
         &self,
         entry: DeclarationId,
     ) -> Result<(Program, FunctionId), LoweringError> {
-        let inputs = [SourceUnitInput::memory_document(
+        let inputs = [Self::input(
+            self.logical_path.as_deref(),
             self.parsed.source_id(),
             &self.parsed,
         )];
@@ -609,7 +644,8 @@ impl UnitSource {
         entry: impl Into<crate::NativeUnitEntry>,
         output: &std::path::Path,
     ) -> Result<(), crate::NativeObjectError> {
-        let inputs = [SourceUnitInput::memory_document(
+        let inputs = [Self::input(
+            self.logical_path.as_deref(),
             self.parsed.source_id(),
             &self.parsed,
         )];
@@ -648,7 +684,8 @@ impl UnitSource {
         entry: DeclarationId,
         output: &std::path::Path,
     ) -> Result<(), crate::NativeObjectError> {
-        let inputs = [SourceUnitInput::memory_document(
+        let inputs = [Self::input(
+            self.logical_path.as_deref(),
             self.parsed.source_id(),
             &self.parsed,
         )];
@@ -686,7 +723,8 @@ impl UnitSource {
         entry: DeclarationId,
         output: &std::path::Path,
     ) -> Result<(), crate::NativeObjectError> {
-        let inputs = [SourceUnitInput::memory_document(
+        let inputs = [Self::input(
+            self.logical_path.as_deref(),
             self.parsed.source_id(),
             &self.parsed,
         )];

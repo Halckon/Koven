@@ -112,7 +112,9 @@ impl Builder<'_, '_> {
                 {
                     seen_source = true;
                 }
-                UnitIterationCleanupAction::EndCaptureLoan { .. } => return Err(missing()),
+                UnitIterationCleanupAction::EndCaptureLoan { .. }
+                | UnitIterationCleanupAction::EndElement(_)
+                | UnitIterationCleanupAction::EndSource(_) => return Err(missing()),
                 _ => {}
             }
         }

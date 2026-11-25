@@ -393,12 +393,16 @@ pub(super) fn declare(
             &mut types,
         )?;
     }
-    for arm in guarded_plans.values_mut() {
-        let plan = plans
+    if !guarded_plans.is_empty() {
+        let callers = plans
             .iter()
-            .find(|caller| caller.instance.source_token() == arm.plan.source_token)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
-        arm.plan.scope = plan.id;
+            .map(|plan| (plan.instance.source_token(), plan.id))
+            .collect::<BTreeMap<_, _>>();
+        for arm in guarded_plans.values_mut() {
+            arm.plan.scope = *callers
+                .get(&arm.plan.source_token)
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
+        }
     }
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
     for plan in callable_plans.values() {

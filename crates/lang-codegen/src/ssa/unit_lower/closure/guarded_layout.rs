@@ -229,21 +229,22 @@ impl ArmDeclaration {
     }
 }
 
-pub(in crate::ssa) fn refine_captures(
-    guarded: &GuardedPlans,
-    scope: FunctionId,
-) -> Result<
+pub(in crate::ssa) type RefineGuardedIndex = BTreeMap<
+    FunctionId,
     BTreeMap<
         lang_frontend::type_checking::UnitStatementId,
         crate::ssa::refine::RefineGuardedCapture,
     >,
-    LoweringError,
-> {
+>;
+
+pub(in crate::ssa) fn refine_captures(
+    guarded: &GuardedPlans,
+) -> Result<RefineGuardedIndex, LoweringError> {
     use crate::ssa::refine::{GuardedWrapper, RefineGuardedCapture};
     let mut pending = BTreeMap::new();
-    for arm in guarded.values().filter(|arm| arm.plan.scope == scope) {
+    for arm in guarded.values() {
         let [left, right] = pending
-            .entry(arm.evidence.provider().0)
+            .entry((arm.plan.scope, arm.evidence.provider().0))
             .or_insert([None, None]);
         let slot = if arm.index == 0 { left } else { right };
         if slot.replace(arm).is_some() {
@@ -253,32 +254,31 @@ pub(in crate::ssa) fn refine_captures(
             ));
         }
     }
-    pending
-        .into_iter()
-        .map(|(provider, arms)| {
-            let [Some(left), Some(right)] = arms else {
-                return Err(LoweringError {
-                    kind: LoweringErrorKind::MissingFact,
-                    span: None,
-                });
-            };
-            if left.evidence != right.evidence {
-                return Err(lowering_error(
-                    LoweringErrorKind::InvalidModel,
-                    left.reject_at,
-                ));
-            }
-            let wrapper = |arm: &ArmDeclaration| GuardedWrapper {
-                callable: arm.callable,
-                thunk: arm.thunk,
-            };
-            Ok((
-                provider,
-                RefineGuardedCapture {
-                    evidence: left.evidence.clone(),
-                    wrappers: [wrapper(left), wrapper(right)],
-                },
-            ))
-        })
-        .collect()
+    let mut result = RefineGuardedIndex::new();
+    for ((scope, provider), arms) in pending {
+        let [Some(left), Some(right)] = arms else {
+            return Err(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            });
+        };
+        if left.evidence != right.evidence {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                left.reject_at,
+            ));
+        }
+        let wrapper = |arm: &ArmDeclaration| GuardedWrapper {
+            callable: arm.callable,
+            thunk: arm.thunk,
+        };
+        result.entry(scope).or_default().insert(
+            provider,
+            RefineGuardedCapture {
+                evidence: left.evidence.clone(),
+                wrappers: [wrapper(left), wrapper(right)],
+            },
+        );
+    }
+    Ok(result)
 }

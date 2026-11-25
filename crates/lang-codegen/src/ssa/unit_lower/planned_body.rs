@@ -22,7 +22,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
-    pub(super) guarded_plans: &'a closure::guarded_layout::GuardedPlans,
+    pub(super) guarded_captures: &'a closure::guarded_layout::RefineGuardedIndex,
     pub(super) callable_plans: &'a BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 impl PlannedBodyContext<'_> {
@@ -88,8 +88,13 @@ impl PlannedBodyContext<'_> {
             })
         };
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
-        let guarded_captures =
-            closure::guarded_layout::refine_captures(self.guarded_plans, plan.id)?;
+        let guarded_captures = self.guarded_captures.get(&plan.id);
+        if guarded_captures.is_some() && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -135,14 +140,14 @@ impl PlannedBodyContext<'_> {
                 substitutions: plan.instance.substitutions(),
                 static_self: plan.instance.key().static_self(),
                 callables: &refine_callables,
-                guarded_captures: Some(&guarded_captures),
+                guarded_captures,
                 views: callable_abi.views(),
                 borrow_return,
                 carrier_return,
             };
             let route = crate::ssa::refine::route(&inputs);
             compatibility = matches!(route, CallableRoute::Compatibility);
-            if compatibility && !guarded_captures.is_empty() {
+            if compatibility && guarded_captures.is_some() {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
                     inputs.span,

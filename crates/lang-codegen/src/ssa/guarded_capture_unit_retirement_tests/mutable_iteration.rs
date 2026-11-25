@@ -13,12 +13,11 @@ fn mutable_iteration_capture_distinguishes_layout_and_slot_transport() {
             "val f: move () -> Unit = (move { g() })",
         );
     let local = immutable_f.replace("var g:", "val g:");
-    let branch = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
     for (name, text, rejected_at) in [
         ("immutable-g", immutable_g.as_str(), None),
         ("immutable-f", immutable_f.as_str(), None),
         ("both-local-immutable", local.as_str(), None),
-        ("conditional-layout", branch, None),
+        ("conditional-layout", GUARDED, None),
     ] {
         let unit = UnitSource::analyze("mutable-iteration-capture.ko", text).unwrap();
         unit.assert_frontend_clean();
@@ -140,6 +139,8 @@ fn mutable_callable_slot_distinguishes_pointer_from_environment() {
         }
     }
 }
+
+const GUARDED: &str = "fun read(n: Int) {}\nfun run(xs: List<Int>, flag: Boolean) { for (n in xs) {\nvar g: () -> Unit = {}\nif (flag) { g = ({ read(n) }) } else { g = ({}) }\nval f: move () -> Unit = move { g() }\nval used = f()\nbreak } }";
 
 const ORIGINAL: &str = "fun read(n: Int) {}
 fun run(xs: List<Int>) { var f: move () -> Unit = move {}
@@ -522,5 +523,350 @@ fn borrowed_rebinding_does_not_extend_to_early_observations_or_another_replaceme
             .err()
             .expect("unproven physical rebindings are not admitted");
         assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    }
+}
+
+// SSA threads loop-invariant values and loans through explicit block parameters.
+// Follow only normal two-edge/one-edge forwarding in this exact one-shot CFG.
+fn forwards_guarded_entity(
+    function: &crate::ssa::model::Function,
+    current: EntityId,
+    original: EntityId,
+    budget: usize,
+) -> bool {
+    use crate::ssa::model::{Definition, PlaceAccess, TerminatorKind};
+    if current == original {
+        return true;
+    }
+    if budget == 0 {
+        return false;
+    }
+    let next = |from| forwards_guarded_entity(function, from, original, budget - 1);
+    match function.entity(current).map(|entity| entity.definition) {
+        Some(Definition::InstructionResult { instruction, .. }) => function
+            .instruction(instruction)
+            .is_some_and(|instruction| match instruction.operation {
+                Operation::Copy { source } => next(EntityId::Value(source)),
+                Operation::Read {
+                    source: PlaceAccess::Loan(source),
+                } => next(EntityId::Loan(source)),
+
+                _ => false,
+            }),
+        Some(Definition::BlockParameter { block, index }) => {
+            let mut incoming = function
+                .blocks
+                .iter()
+                .flat_map(|predecessor| {
+                    match predecessor.terminator.as_ref().map(|term| &term.kind) {
+                        Some(TerminatorKind::Branch(edge)) => [Some(edge), None],
+                        Some(TerminatorKind::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        }) => [Some(when_true), Some(when_false)],
+                        _ => [None, None],
+                    }
+                    .into_iter()
+                    .flatten()
+                })
+                .filter(|edge| edge.target == block)
+                .filter_map(|edge| edge.arguments.get(index).copied())
+                .peekable();
+            incoming.peek().is_some() && incoming.all(next)
+        }
+        None => false,
+    }
+}
+
+#[test]
+fn guarded_original_uses_the_same_single_split_and_child_lifetime_in_both_layouts() {
+    use crate::ssa::model::{EntityType, TerminatorKind};
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("guarded.ko", GUARDED)
+        } else {
+            UnitSource::analyze("guarded.ko", GUARDED)
+        }
+        .expect("admit the original source analysis");
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("original source has ordinary guarded lowering");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let evidence = unit
+            .ownership()
+            .closures()
+            .iter()
+            .find_map(|closure| {
+                unit.ownership()
+                    .guarded_capture_layout(closure.expression())
+            })
+            .expect("one issued guard receipt");
+        let split = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(evidence.points()[0].expression())
+            .unwrap();
+        let lang_frontend::parser::Expression::If { condition, .. } = split.payload() else {
+            unreachable!()
+        };
+        let condition_span = unit
+            .parsed()
+            .ast()
+            .expressions()
+            .get(*condition)
+            .unwrap()
+            .span();
+        let splits: Vec<_> = run
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let term = block.terminator.as_ref()?;
+                match &term.kind {
+                    TerminatorKind::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } if matches!(term.origin, crate::ssa::model::Origin::Source(span)
+                    if span == split.span() || span == condition_span) =>
+                    {
+                        Some([when_true, when_false])
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        let [edges] = splits.as_slice() else {
+            panic!(
+                "exactly one source-qualified condition, rooted={rooted}: {:?}",
+                run.blocks
+            );
+        };
+        let original_flag = run.blocks[0].parameters[1];
+        let flag_splits: Vec<_> = run
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } = &block.terminator.as_ref()?.kind
+                else {
+                    return None;
+                };
+                forwards_guarded_entity(
+                    run,
+                    EntityId::Value(*condition),
+                    original_flag,
+                    run.blocks.len(),
+                )
+                .then_some([when_true, when_false])
+            })
+            .collect();
+        assert_eq!(
+            flag_splits,
+            [*edges],
+            "split uses the entry flag once through real SSA arguments: {}",
+            crate::ssa::render::render_program(&program)
+        );
+
+        let (element_place, provider_at_use) = run
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::ContainerElementPlace { owner, .. }, [EntityId::Place(place)]) => {
+                    Some((*place, *owner))
+                }
+                _ => None,
+            })
+            .expect("one actual sequential provider element");
+        let element_owner = run
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::BorrowBegin { place, .. }, [EntityId::Loan(loan)])
+                    if *place == element_place =>
+                {
+                    Some(*loan)
+                }
+                _ => None,
+            })
+            .expect("live element loan");
+        let provider_owner = run
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::SharedReborrow { source }, [EntityId::Loan(loan)])
+                    if forwards_guarded_entity(
+                        run,
+                        provider_at_use,
+                        EntityId::Loan(*loan),
+                        run.blocks.len(),
+                    ) && forwards_guarded_entity(
+                        run,
+                        EntityId::Loan(*source),
+                        run.blocks[0].parameters[0],
+                        run.blocks.len(),
+                    ) =>
+                {
+                    Some(*loan)
+                }
+                _ => None,
+            })
+            .expect("actual source provider loan");
+        let mut wrappers = Vec::new();
+        let mut join = None;
+
+        for (index, arm) in edges.iter().enumerate() {
+            let block = run.block(arm.target).unwrap();
+            let peak: Vec<_> = block
+                .instructions
+                .iter()
+                .map(|id| run.instruction(*id).unwrap())
+                .collect();
+            let formed = peak
+                .iter()
+                .copied()
+                .filter(|inst| {
+                    matches!(
+                        inst.operation, Operation::ClosureConstruct { thunk, .. }
+                            if module.function(thunk).unwrap().name.contains(".guard")
+                    )
+                })
+                .collect::<Vec<_>>();
+            let [wrapper] = formed.as_slice() else {
+                panic!("one physical wrapper")
+            };
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &wrapper.operation
+            else {
+                unreachable!()
+            };
+            let [ClosureCaptureOperand::Owned(child)] = captures.as_slice() else {
+                panic!("one moved child")
+            };
+            let [EntityId::Value(owner)] = wrapper.results.as_slice() else {
+                panic!("one wrapper value")
+            };
+            let definition = peak
+                .iter()
+                .find(|inst| inst.results == [EntityId::Value(*child)])
+                .expect("arm-local child");
+            let child_loan = if index == 0 {
+                let Operation::ClosureConstruct { captures, .. } = &definition.operation else {
+                    panic!("capturing child")
+                };
+                let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+                    panic!("one live child loan")
+                };
+                let input = peak.iter().find_map(|inst| match inst.operation {
+                    Operation::SharedReborrow { source }
+                        if inst.results == [EntityId::Loan(*loan)] =>
+                    {
+                        Some(source)
+                    }
+                    _ => None,
+                });
+                assert!(input.is_some_and(|input| forwards_guarded_entity(
+                    run,
+                    EntityId::Loan(input),
+                    EntityId::Loan(element_owner),
+                    run.blocks.len()
+                )));
+                Some(*loan)
+            } else {
+                assert!(matches!(
+                    definition.operation,
+                    Operation::FunctionAddress { .. }
+                ));
+                assert!(
+                    !peak
+                        .iter()
+                        .any(|inst| matches!(inst.operation, Operation::SharedReborrow { .. }))
+                );
+                None
+            };
+            assert!(matches!(
+                peak.iter().skip_while(|inst| inst.id != wrapper.id).skip(1).map(|inst| &inst.operation).collect::<Vec<_>>().as_slice(),
+                [Operation::CallableInvoke { callable, .. }, Operation::Drop { owner: retired }] if callable == owner && retired == owner
+            ));
+            let TerminatorKind::Branch(edge) = &block.terminator.as_ref().unwrap().kind else {
+                panic!("guarded child is dead before join")
+            };
+            assert!(
+                !edge
+                    .arguments
+                    .iter()
+                    .any(|entity| matches!(run.entity(*entity).unwrap().ty,
+                        EntityType::Value(ty) if module.callable_signature(ty).is_some()
+                    ))
+            );
+            assert!(
+                child_loan.is_none_or(|loan| !edge.arguments.iter().any(|argument| {
+                    forwards_guarded_entity(run, *argument, EntityId::Loan(loan), run.blocks.len())
+                }))
+            );
+            assert!(join.is_none_or(|other| other == edge.target));
+            join = Some(edge.target);
+            wrappers.push((*closure, *thunk));
+        }
+        assert_ne!(wrappers[0].0, wrappers[1].0);
+        assert_ne!(wrappers[0].1, wrappers[1].1);
+        assert_eq!(
+            module.function(wrappers[0].1).unwrap().origin,
+            module.function(wrappers[1].1).unwrap().origin
+        );
+        let joins: Vec<_> = run
+            .block(join.unwrap())
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|id| &run.instruction(*id).unwrap().operation)
+            .collect();
+        assert!(
+            matches!(joins.as_slice(), [Operation::BorrowEnd { loan }, Operation::BorrowEnd { loan: provider }, ..] if forwards_guarded_entity(run, EntityId::Loan(*loan), EntityId::Loan(element_owner), run.blocks.len()) && forwards_guarded_entity(run, EntityId::Loan(*provider), EntityId::Loan(provider_owner), run.blocks.len())),
+            "{joins:?}"
+        );
+    }
+}
+
+#[test]
+fn guarded_original_without_exact_call_return_receipt_stays_closed() {
+    for text in [
+        GUARDED.replace("val used = f()", "val used = f()\nval repeated = f()"),
+        GUARDED.replace("break", "continue"),
+        GUARDED
+            .replace("{ for (n in xs)", "{ val other = 99; for (n in xs)")
+            .replace("read(n)", "read(other)"),
+    ] {
+        match UnitSource::analyze("guarded-boundary.ko", &text) {
+            Ok(unit) => {
+                assert!(unit.ownership().closures().iter().all(|closure| {
+                    unit.ownership()
+                        .guarded_capture_layout(closure.expression())
+                        .is_none()
+                }));
+                assert!(
+                    unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+                        .is_err()
+                );
+            }
+            Err(rejected) => assert!(
+                rejected
+                    .report
+                    .stages
+                    .iter()
+                    .all(|(stage, count)| *stage == "ownership" || *count == 0)
+            ),
+        }
     }
 }

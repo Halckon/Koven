@@ -153,6 +153,7 @@ fn lower_unit_roots_impl(
     let known_functions = callable_abi.known_functions(&function_ids, &source_plan);
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed_by_source)?;
 
+    let guarded_captures = closure::guarded_layout::refine_captures(&guarded_plans)?;
     let body_context = super::planned_body::PlannedBodyContext {
         sources,
         parsed_by_source: &parsed_by_source,
@@ -172,14 +173,15 @@ fn lower_unit_roots_impl(
         source_plan: &source_plan,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
-        guarded_plans: &guarded_plans,
+        guarded_captures: &guarded_captures,
     };
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
     }
-    for plan in callable_plans
+    for (plan, guarded) in callable_plans
         .values()
-        .chain(guarded_plans.values().map(|arm| &arm.plan))
+        .map(|plan| (plan, false))
+        .chain(guarded_plans.values().map(|arm| (&arm.plan, true)))
     {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
@@ -247,7 +249,7 @@ fn lower_unit_roots_impl(
             ssa_types: &module.types,
         };
         let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
-        if !guarded_plans.is_empty() && result.is_err() {
+        if guarded && result.is_err() {
             return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
         }
         result?;
