@@ -114,6 +114,73 @@ fn exact_temporary_array_source_cannot_be_substituted_by_a_literal() {
     }
 }
 
+#[test]
+fn exact_temporary_array_requires_return_and_ordered_exhaustion() {
+    use crate::type_checking::UnitExpressionId;
+
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            EXACT_TEMPORARY_ARRAY,
+            rooted,
+        );
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one actual Array provider")
+        };
+        let returned =
+            UnitExpressionId::new(fixture.source(0), fixture.expression(0, "return item"));
+        let required = plan
+            .exits()
+            .iter()
+            .filter(|exit| matches!(exit.kind(), Exit::Return(_)))
+            .map(|exit| exit.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(required, [Exit::Return(returned)]);
+
+        let mut missing = valid.clone();
+        missing.iterations[0]
+            .exits
+            .retain(|exit| exit.kind() != Exit::Return(returned));
+        assert_eq!(missing.iterations[0].exits.len() + 1, plan.exits().len());
+
+        let mut reordered = valid.clone();
+        let mut exhaustions = reordered.iterations[0]
+            .exits
+            .iter_mut()
+            .filter(|exit| exit.kind() == Exit::Exhaustion);
+        let exhaustion = exhaustions.next().expect("one actual exhaustion");
+        assert!(exhaustions.next().is_none());
+        let prior = exhaustion.actions.clone();
+        exhaustion.actions.reverse();
+        assert_ne!(
+            prior, exhaustion.actions,
+            "the reversal must actually change cleanup order"
+        );
+
+        for (damage, label) in [
+            (missing, "missing actual Return"),
+            (reordered, "reversed Exhaustion actions"),
+        ] {
+            assert_eq!(damage.iterations[0].descriptor(), plan.descriptor());
+            assert_eq!(damage.iterations[0].source_kind(), plan.source_kind());
+            assert_eq!(damage.iteration_templates, valid.iteration_templates);
+            assert_eq!(
+                damage.iteration_required_exits,
+                valid.iteration_required_exits
+            );
+            assert!(damage.diagnostics().is_empty() && damage.deferred().is_empty());
+            assert!(damage.is_compatible_with(&fixture.typed));
+            assert!(!damage.iterations_are_valid(), "{label}, rooted={rooted}");
+            let recovery = damage.clone().validate().expect_err(label);
+            assert_eq!(*recovery, damage);
+        }
+        assert!(valid.validate().is_ok());
+    }
+}
+
 fn return_point(owned: &CompilationUnitOwnership) -> UnitDropPoint {
     owned
         .iterations()

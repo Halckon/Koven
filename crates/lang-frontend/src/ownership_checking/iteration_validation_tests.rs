@@ -4,7 +4,7 @@ mod map_ci;
 #[path = "iteration_validation_tests/numeric_snapshot.rs"]
 mod numeric_snapshot;
 
-use super::super::{IterationExitKind, LoanTarget, check_ownership, validate_iteration_facts};
+use super::super::{LoanTarget, check_ownership, validate_iteration_facts};
 use super::*;
 use crate::{
     lexer::lex,
@@ -42,34 +42,6 @@ fn fixture_source_authority(
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     assert_eq!(owned.iterations().len(), 1);
     (parsed, names, typed, owned)
-}
-
-#[test]
-fn missing_return_descriptor_and_reordered_cleanup_are_rejected() {
-    let (parsed, names, typed, original) = fixture();
-    let mut missing = original.clone();
-    missing.iterations[0]
-        .exits
-        .retain(|exit| !matches!(exit.kind, IterationExitKind::Return(_)));
-    assert_eq!(
-        validate_iteration_facts(&parsed, &names, &typed, &missing)
-            .unwrap_err()
-            .reason(),
-        "missing Return descriptor"
-    );
-    let mut reordered = original;
-    let exit = reordered.iterations[0]
-        .exits
-        .iter_mut()
-        .find(|exit| exit.kind == IterationExitKind::Exhaustion)
-        .unwrap();
-    exit.actions.reverse();
-    assert_eq!(
-        validate_iteration_facts(&parsed, &names, &typed, &reordered)
-            .unwrap_err()
-            .reason(),
-        "element/provider/source cleanup order"
-    );
 }
 
 #[test]
