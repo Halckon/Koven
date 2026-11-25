@@ -94,6 +94,30 @@ fn assert_return_cleanup_native(source: &str) {
     }
 }
 
+#[test]
+fn named_range_loop_print_return_native_observes_live_list_at_stdout() {
+    let source = conditional_print_return_source().replace(
+        "fun main(): Unit { scan() }",
+        r#"fun main(): Unit { scan(); println("returned") }"#,
+    );
+    for (list, live_prefix, expected) in [
+        ("7, 9", "logged\n", "logged\nreturned\n"),
+        (
+            "8, 9",
+            "still live\nconsume entered\n",
+            "still live\nconsume entered\nowner\nreturned\n",
+        ),
+    ] {
+        assert_native_backing_lifetime_with_stdout(
+            &source.replace("7, 9", list),
+            live_prefix,
+            expected,
+            None,
+            true,
+        );
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NativeLoopWatch {
     token: &'static str,
@@ -102,6 +126,27 @@ struct NativeLoopWatch {
 }
 
 fn assert_native_backing_lifetime(source: &str, live_prefix: &str, watch: Option<NativeLoopWatch>) {
+    let owner = if watch.is_some_and(|watch| watch.token == "return" && watch.transfers == 1) {
+        ""
+    } else {
+        "owner\n"
+    };
+    assert_native_backing_lifetime_with_stdout(
+        source,
+        live_prefix,
+        &format!("{live_prefix}{owner}"),
+        watch,
+        false,
+    );
+}
+
+fn assert_native_backing_lifetime_with_stdout(
+    source: &str,
+    live_prefix: &str,
+    expected_stdout: &str,
+    watch: Option<NativeLoopWatch>,
+    caller_marker: bool,
+) {
     use super::{memory_unit_with_entry, unit_with_entry};
     use crate::native_tests::{
         TestDirectory,
@@ -158,7 +203,9 @@ fn assert_native_backing_lifetime(source: &str, live_prefix: &str, watch: Option
             .write_all(
                 br#"
 #include <unistd.h>
+#include <string.h>
 static size_t observable_bytes;
+static int caller_markers;
 static int transfer_visits, element_visits;
 void observe_native_transfer(void) {
     assert(allocations == 1);
@@ -173,6 +220,7 @@ void observe_native_element(void) {
 __attribute__((destructor)) static void verify_loop_visits(void) {
     if (EXPECTED_TRANSFERS >= 0) assert(transfer_visits == EXPECTED_TRANSFERS);
     if (EXPECTED_ELEMENTS >= 0) assert(element_visits == EXPECTED_ELEMENTS);
+    if (EXPECT_CALLER_MARKER) assert(caller_markers == 1);
 }
 ssize_t counted_write(int fd, const void *bytes, size_t size) {
     if (fd == STDOUT_FILENO && size) {
@@ -180,6 +228,12 @@ ssize_t counted_write(int fd, const void *bytes, size_t size) {
             assert(allocations == 1);
             assert(releases == 0);
             assert(live[0]);
+        }
+        /* A real write in the caller after scan() has returned. */
+        if (EXPECT_CALLER_MARKER && size == sizeof("returned") - 1
+                && !memcmp(bytes, "returned", size)) {
+            assert(allocations == 1 && releases == 1 && !live[0]);
+            ++caller_markers;
         }
         observable_bytes += size;
     }
@@ -206,18 +260,17 @@ ssize_t counted_write(int fd, const void *bytes, size_t size) {
                 "-DTRANSFER_IS_RETURN={}",
                 u8::from(watch.is_some_and(|w| w.token == "return"))
             ))
+            .arg(format!(
+                "-DEXPECT_CALLER_MARKER={}",
+                u8::from(caller_marker)
+            ))
             .arg("-o")
             .arg(&executable)
             .output()
             .unwrap();
         assert!(linked.status.success(), "{linked:?}");
         let run = Command::new(executable).output().unwrap();
-        let owner = if watch.is_some_and(|watch| watch.token == "return" && watch.transfers == 1) {
-            ""
-        } else {
-            "owner\n"
-        };
-        assert_success(&run, format!("{live_prefix}{owner}").as_bytes());
+        assert_success(&run, expected_stdout.as_bytes());
     }
 }
 
@@ -237,6 +290,10 @@ fn conditional_return_source() -> String {
 
 fn conditional_block_return_source() -> String {
     conditional_return_source().replace("{ return }", "{ block { return } }")
+}
+
+fn conditional_print_return_source() -> String {
+    conditional_return_source().replace("{ return }", r#"{ println("logged"); return }"#)
 }
 
 // Add an observation only on the emitted edge whose ordinary SSA terminator
@@ -461,9 +518,7 @@ fn named_range_loop_block_return_preserves_exact_ssa() {
 
 #[test]
 fn named_range_loop_print_return_preserves_exact_ssa() {
-    let source =
-        conditional_return_source().replace("{ return }", r#"{ println("logged"); return }"#);
-    assert_return_cleanup_ssa(&source);
+    assert_return_cleanup_ssa(&conditional_print_return_source());
 }
 
 fn assert_return_cleanup_ssa(source: &str) {
