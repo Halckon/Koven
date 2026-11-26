@@ -1,5 +1,10 @@
 //! Closed continuing arms for the ordinary Unit last-use walker only.
+use super::super::{
+    ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, LoanKind, Span, UnitSymbolId,
+    UnitValueDeliveryFact,
+};
 use super::*;
+use crate::ownership_checking::UnitValueDeliveryKind;
 use crate::{
     parser::{NameMarker, VariableKind},
     type_checking::{
@@ -248,8 +253,12 @@ impl Checker<'_> {
         {
             return None;
         }
+        let replacement = self.range_join_replacement(control, named, root).is_some();
         let mut has_return = false;
-        for arm in [then_branch, other] {
+        for (index, arm) in [then_branch, other].into_iter().enumerate() {
+            if index == 0 && replacement {
+                continue;
+            }
             let Statement::ControlBody { elements } = ast.statements().get(*arm).ok()?.payload()
             else {
                 return None;
@@ -262,7 +271,7 @@ impl Checker<'_> {
                 ast.expressions().get(arm_expression).ok()?.payload(),
                 Expression::Return { value: None, .. }
             ) {
-                if std::mem::replace(&mut has_return, true) {
+                if replacement || std::mem::replace(&mut has_return, true) {
                     return None;
                 }
                 continue;
@@ -486,5 +495,198 @@ impl Checker<'_> {
             return None;
         };
         Some(*expression)
+    }
+}
+
+/// Scoped admission candidate. The typed arm shape alone never authorizes a Range end.
+#[derive(Clone)]
+pub(in super::super) struct RangeJoinArm {
+    pub(in super::super) control: ExpressionId,
+    binding: UnitSymbolId,
+    root: UnitSymbolId,
+    other: UnitSymbolId,
+    call: UnitExpressionId,
+    argument: UnitExpressionId,
+    move_span: Span,
+    assignment: UnitExpressionId,
+    assigned: bool,
+    pub(in super::super) proven: bool,
+}
+
+impl RangeJoinArm {
+    pub(in super::super) fn original_loan<'a>(&self, state: &'a State) -> Option<&'a ActiveLoan> {
+        if state.moved.contains_key(&self.root)
+            || state.moved.contains_key(&self.other)
+            || !state
+                .borrow_bindings
+                .get(&self.binding)
+                .is_some_and(|place| place.is_root() && place.root() == self.root)
+        {
+            return None;
+        }
+        let mut loans = state
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::BorrowBinding(self.binding));
+        let loan = loans.next()?;
+        (loans.next().is_none() && loan.kind == LoanKind::Shared && !loan.reserved
+            && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.is_root() && place.root() == self.root))
+        .then_some(loan)
+    }
+
+    pub(in super::super) fn commit(
+        &mut self,
+        assignment: UnitExpressionId,
+        root: UnitSymbolId,
+        state: &State,
+    ) {
+        if self.assignment == assignment
+            && self.other == root
+            && state.moved.get(&root) == Some(&self.move_span)
+        {
+            self.assigned = true;
+        }
+    }
+
+    pub(in super::super) fn verifies_arm(
+        &self,
+        index: usize,
+        entry: &ActiveLoan,
+        flows: &Flows,
+        moves: &[UnitValueDeliveryFact],
+    ) -> bool {
+        let mut moved = moves
+            .iter()
+            .filter(|delivery| delivery.kind() == UnitValueDeliveryKind::Move);
+        flows.breaks.is_none()
+            && flows.continues.is_none()
+            && flows
+                .next
+                .as_ref()
+                .and_then(|state| self.original_loan(state))
+                == Some(entry)
+            && if index == 0 {
+                self.assigned
+                    && moved.next().is_some_and(|row| {
+                        row.call() == self.call
+                            && row.argument() == self.argument
+                            && row
+                                .place()
+                                .is_some_and(|place| place.is_root() && place.root() == self.other)
+                    })
+                    && moved.next().is_none()
+            } else {
+                moved.next().is_none()
+            }
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn range_join_replacement(
+        &self,
+        control: ExpressionId,
+        binding: UnitSymbolId,
+        root: UnitSymbolId,
+    ) -> Option<RangeJoinArm> {
+        use crate::{
+            parser::{AssignmentOperator, LiteralKind},
+            type_checking::{ContainerConstructionKind, SequentialContainerKind},
+        };
+        let ast = self.parsed.ast();
+        let expr = |id| ast.expressions().get(id).ok();
+        let statement = |id| ast.statements().get(id).ok();
+        let ordinary = |id| match statement(id)?.payload() {
+            Statement::Expression { expression } => Some(*expression),
+            _ => None,
+        };
+        let Expression::If { then_branch, .. } = expr(control)?.payload() else {
+            return None;
+        };
+        let Statement::ControlBody { elements } = statement(*then_branch)?.payload() else {
+            return None;
+        };
+        let [consume, replace] = elements.as_slice() else {
+            return None;
+        };
+        let call = ordinary(*consume)?;
+        let assignment = ordinary(*replace)?;
+        let Expression::Call { arguments, .. } = expr(call)?.payload() else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let consume = self.typed.call(self.unit_expression(call))?;
+        let [arg] = consume.arguments() else {
+            return None;
+        };
+        if consume.aborts()
+            || consume.receiver().is_some()
+            || !matches!(consume.target(), UnitCallTarget::Declaration(_))
+            || self.typed.types().get(consume.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || consume.result_source() != CallableResultSource::Owned
+            || arg.mode() != ParameterMode::Value
+            || arg.crosses_thread()
+            || arg.argument_index() != 0
+            || arg.parameter_index() != 0
+            || argument.mode_marker.is_some()
+            || argument.named_prefix.is_some()
+        {
+            return None;
+        }
+        let operand = expr(argument.value)?;
+        let move_span = operand.span();
+        let other = self.reference_symbol(move_span)?;
+        if !matches!(operand.payload(), Expression::Name) || other == root || other == binding {
+            return None;
+        }
+        let Expression::Assignment {
+            target,
+            operator: AssignmentOperator::Assign,
+            value,
+            ..
+        } = expr(assignment)?.payload()
+        else {
+            return None;
+        };
+        let target = expr(*target)?;
+        if !matches!(target.payload(), Expression::Name)
+            || self.reference_symbol(target.span()) != Some(other)
+        {
+            return None;
+        }
+        let fresh = self
+            .typed
+            .container_construction(self.unit_expression(*value))?;
+        let Expression::Call { arguments, .. } = expr(*value)?.payload() else {
+            return None;
+        };
+        if fresh.kind() != ContainerConstructionKind::ListForm
+            || fresh.container() != SequentialContainerKind::List
+            || fresh.container_type() != arg.parameter_type()
+            || self.typed.types().get(fresh.element_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || arguments.iter().any(|arg| {
+                !matches!(
+                    expr(arg.value).map(|node| node.payload()),
+                    Some(Expression::Literal(LiteralKind::Integer(_)))
+                )
+            })
+        {
+            return None;
+        }
+        Some(RangeJoinArm {
+            control,
+            binding,
+            root,
+            other,
+            call: self.unit_expression(call),
+            argument: self.unit_expression(argument.value),
+            move_span,
+            assignment: self.unit_expression(assignment),
+            assigned: false,
+            proven: false,
+        })
     }
 }

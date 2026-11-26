@@ -7,12 +7,13 @@ use crate::{
 
 use super::{
     AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State,
-    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind,
+    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind, UnitExpressionId,
 };
 
 mod expression_ast;
 mod non_scope_statement;
 mod range_join;
+pub(super) use range_join::RangeJoinArm;
 
 /// Collect declaration-owned permissions once; callers may project fields from any source.
 pub(super) fn collect_field_mutability(
@@ -331,6 +332,10 @@ impl Checker<'_> {
             .then(|| self.closed_range_for_reuse(elements))
             .flatten();
         let closed = closed_if.or(closed_for);
+        let replacement_arm = closed_if.and_then(|(_, _, _, binding, root, control, _, _)| {
+            self.range_join_replacement(control, binding, root)
+        });
+        let mut replacement_proven = replacement_arm.is_none();
         let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_closed_control(
             self.parsed,
             elements,
@@ -346,7 +351,17 @@ impl Checker<'_> {
             let Some(next) = flows.next.take() else {
                 break;
             };
-            let mut checked = self.check_statement(element, next)?;
+            let is_replacement_control = replacement_arm.is_some()
+                && closed_if.is_some_and(|(statement, ..)| element == statement);
+            let mut checked = if is_replacement_control {
+                let prior = std::mem::replace(&mut self.range_join_arm, replacement_arm.clone());
+                let checked = self.check_statement(element, next);
+                replacement_proven = self.range_join_arm.take().is_some_and(|arm| arm.proven);
+                self.range_join_arm = prior;
+                checked?
+            } else {
+                self.check_statement(element, next)?
+            };
             self.conditional_alias_statement(element, &checked);
             self.replacement_choice.observe_statement(element, &checked);
             // The typed candidate never manufactures a source receipt. Only a
@@ -365,7 +380,7 @@ impl Checker<'_> {
                             }) && matching.next().is_none()
                         })
             });
-            let proved = proved && closed_for.is_none_or(|(loop_statement, source, _, binding, root, _, _, _)| {
+            let proved = proved && replacement_proven && closed_for.is_none_or(|(loop_statement, source, _, binding, root, _, _, _)| {
                 let loop_id = crate::type_checking::UnitStatementId::new(self.source_unit, loop_statement);
                 let Some(plan) = self.iterations.get(&loop_id) else { return false; };
                 let Some(state) = checked.next.as_ref() else { return false; };
@@ -916,5 +931,11 @@ impl Checker<'_> {
                     | crate::name_resolution::SymbolKind::DestructuringBinding
             )
         )
+    }
+}
+
+impl Checker<'_> {
+    pub(super) const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {
+        UnitExpressionId::new(self.source_unit, expression)
     }
 }

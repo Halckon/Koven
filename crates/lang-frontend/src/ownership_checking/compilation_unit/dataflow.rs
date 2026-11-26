@@ -758,6 +758,7 @@ struct Checker<'a> {
     borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
+    range_join_arm: Option<traversal::RangeJoinArm>,
     current_borrow_return:
         Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
     borrow_return_origins:
@@ -947,6 +948,7 @@ impl<'a> Checker<'a> {
             return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),
             range_producers: Default::default(),
+            range_join_arm: None,
             current_borrow_return: None,
             borrow_return_origins: Vec::new(),
             expression_live_after: Vec::new(),
@@ -973,10 +975,6 @@ impl<'a> Checker<'a> {
             checker_deferred: Vec::new(),
             nullable_whens: Default::default(),
         })
-    }
-
-    const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {
-        UnitExpressionId::new(self.source_unit, expression)
     }
 }
 

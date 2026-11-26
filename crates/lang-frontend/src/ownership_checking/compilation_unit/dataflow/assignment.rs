@@ -177,6 +177,9 @@ impl Checker<'_> {
                 if place.is_root() {
                     // Explicit replacement commits even inside an enclosing RHS for this root.
                     let assignment = self.unit_expression(assignment);
+                    if let Some(arm) = &mut self.range_join_arm {
+                        arm.commit(assignment, root, state);
+                    }
                     self.replacement_choice
                         .before_commit(assignment, root, &closure, state);
                     self.release_closure_except(root, &closure, state);

@@ -917,3 +917,54 @@ mod named_range_continue;
 mod terminal_range_join;
 
 mod named_range_return;
+
+#[test]
+fn range_join_checks_both_real_edges_before_ending_original_source() {
+    use crate::ownership_checking::UnitPreflightFacts;
+
+    let provider = include_str!("../../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    let source = format!(
+        "{provider}
+        fun mark(n: Int): Unit {{}}
+        fun observe(window: View<Int>): Unit {{}}
+        fun consume(own value: List<Int>): Unit {{}}
+        fun run(flag: Boolean): Unit {{
+            var other = listOf(4)
+            var backing = listOf(7, 9)
+            borrow val part = take(backing, 1)
+            if (flag) {{ consume(other); other = listOf(8, 10, 12) }} else {{ mark(2) }}
+            observe(part)
+            consume(backing)
+        }}"
+    );
+    let invalid = source.replace("consume(other); other =", "consume(backing); backing =");
+    for rooted in [false, true] {
+        let test = Fixture::range_receiver_source("ordinary.ko", &source, rooted);
+        let owned = test.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let owner = test.symbol(0, "backing");
+        let binding = test.symbol(0, "part");
+        assert!(owned.closed_range_join_controls().contains_key(&binding));
+        let facts = owned.borrow_results();
+        assert!(facts.bindings().iter().any(|fact| {
+            fact.binding() == binding
+                && matches!(fact.origin(), crate::ownership_checking::UnitLoanTarget::Place(place)
+                if place.is_root() && place.root() == owner)
+        }));
+        let test = Fixture::range_receiver_source("ordinary.ko", &invalid, rooted);
+        let invalid_owned = test.shared();
+        assert!(
+            invalid_owned
+                .diagnostics()
+                .iter()
+                .any(|d| d.code().to_string() == "L0135")
+        );
+        assert!(
+            !invalid_owned
+                .closed_range_join_controls()
+                .contains_key(&test.symbol(0, "part"))
+        );
+    }
+}

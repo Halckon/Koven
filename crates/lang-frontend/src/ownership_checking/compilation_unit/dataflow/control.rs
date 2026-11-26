@@ -63,6 +63,13 @@ impl Checker<'_> {
         let (then_branch, else_branch) = arms;
         let (reaches_then, reaches_else) = self.ordinary_condition_outcomes(condition);
         unchanged &= reaches_then && reaches_else;
+        let range_entry = self
+            .range_join_arm
+            .as_ref()
+            .filter(|arm| arm.control == control && reaches_then && reaches_else)
+            .and_then(|arm| arm.original_loan(&base))
+            .cloned();
+        let mut range_arms = [false; 2];
         let selected_capture = self
             .guarded_capture_site
             .filter(|site| site.control == self.unit_expression(control));
@@ -75,12 +82,21 @@ impl Checker<'_> {
         let mut computed_arms = [None, None];
         let mut capture_arms = [None, None];
         let mut check_arm = |checker: &mut Self, index, body, mut state: State| {
+            let delivery_start = checker.value_deliveries.len();
             checker.release_branch_captures(control, index, &mut state);
             let flows = if let Some(body) = body {
                 checker.check_control_body(body, state, branch_usage, escaping)?
             } else {
                 Flows::next(state)
             };
+            if let Some((entry, arm)) = range_entry.as_ref().zip(checker.range_join_arm.as_ref()) {
+                range_arms[index] = arm.verifies_arm(
+                    index,
+                    entry,
+                    &flows,
+                    &checker.value_deliveries[delivery_start..],
+                );
+            }
             if let Some(entry) = &original {
                 unchanged &= checker.prefix_unchanged(entry, &flows);
             }
@@ -107,6 +123,15 @@ impl Checker<'_> {
         }
         if reaches_else {
             check_arm(self, 1, else_branch, base)?;
+        }
+        if let Some((entry, arm)) = range_entry.as_ref().zip(self.range_join_arm.as_mut()) {
+            arm.proven = range_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix
+                    .next
+                    .as_ref()
+                    .and_then(|state| arm.original_loan(state))
+                    == Some(entry);
         }
         if computed.is_some()
             && let Some(site) = &mut self.computed_callee_site

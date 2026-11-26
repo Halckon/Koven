@@ -374,3 +374,75 @@ fn named_range_join_ends_after_observe_before_moving_backing() {
 
 #[path = "shared_backing_pair.rs"]
 mod shared_backing_pair;
+
+#[test]
+fn range_join_native_preserves_original_backing_when_the_other_list_is_reinitialized() {
+    let source = r#"package app
+        import koven.algorithms.take
+        fun mark(n: Int): Unit { if (n == 2) { println("unchanged") } }
+        fun observe(window: View<Int>): Unit { for (value in window) {
+            if (value == 7) { println("seven") } else { println("unexpected") }
+        } }
+        fun consume(own value: List<Int>): Unit {
+            if (value.size == 1) { println("other") }
+            else { if (value.size == 2) { println("backing") } else { println("unexpected") } }
+        }
+        fun run(flag: Boolean): Unit {
+            var other = listOf(4)
+            val backing = listOf(7, 9)
+            borrow val part = take(backing, 1)
+            if (flag) { consume(other); other = listOf(8, 10, 12) } else { mark(2) }
+            observe(part)
+            consume(backing)
+        }
+        fun main(): Unit { run(true); run(false) }"#;
+    for provider_first in [true, false] {
+        let (program, entry) = unit_with_provider_order(source, "", provider_first);
+        let module = program.module(entry.module()).unwrap();
+        let body = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains("run"))
+            .unwrap();
+        let actions: Vec<_> = body
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                let label = match &inst.operation {
+                    Operation::RangeEnd { .. } => "range",
+                    Operation::DirectCall { callee, .. } => {
+                        let name = &module.function(*callee).unwrap().name;
+                        if name.contains("observe") {
+                            "observe"
+                        } else if name.contains("consume") {
+                            "consume"
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((label, inst.block))
+            })
+            .collect();
+        let [
+            ("consume", arm),
+            ("observe", common),
+            ("range", end),
+            ("consume", moved),
+        ] = actions.as_slice()
+        else {
+            panic!("true arm and common last use: {actions:?}");
+        };
+        assert_ne!(arm, common);
+        assert_eq!((common, common), (end, moved));
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        if provider_first {
+            let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 5);
+            assert_success(
+                &output,
+                b"other\nseven\nbacking\nunchanged\nseven\nbacking\n",
+            );
+        }
+    }
+}
