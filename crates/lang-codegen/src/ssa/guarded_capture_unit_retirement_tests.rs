@@ -21,6 +21,8 @@ mod mutable_iteration;
 mod named_callable;
 #[path = "guarded_capture_unit_retirement_tests/nested.rs"]
 mod nested;
+#[path = "guarded_capture_unit_retirement_tests/mixed_callable_sister.rs"]
+mod mixed_callable_sister;
 
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,
