@@ -116,6 +116,34 @@ impl Checker<'_> {
             return Ok(());
         }
         if move_only
+            && place.is_root()
+            && let Some(capture) = state
+                .immutable_captures
+                .get(&place.root())
+                .filter(|capture| capture.owned_environment)
+        {
+            let mut diagnostic = Diagnostic::new(
+                self.sources,
+                Severity::Error,
+                self.codes.borrowed_move,
+                "cannot move a value out of a read-only closure environment",
+                primary,
+            )?;
+            let origin = if capture.origin == primary {
+                self.symbol_span(place.root())?
+            } else {
+                capture.origin
+            };
+            diagnostic.add_label(
+                self.sources,
+                origin,
+                "this binding is owned by the closure, not by this invocation",
+            )?;
+            add_parameter_label(self.sources, &mut diagnostic, parameter_span)?;
+            self.diagnostics.push(diagnostic);
+            return Ok(());
+        }
+        if move_only
             && (self
                 .bindings
                 .get(&place.root())
