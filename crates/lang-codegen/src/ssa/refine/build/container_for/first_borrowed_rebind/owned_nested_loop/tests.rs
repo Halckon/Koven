@@ -50,175 +50,7 @@ fn exact_default_nested_owned_native_keeps_the_physical_root_slot() {
                 _ => None,
             })
             .unwrap();
-        let forms: Vec<_> = f
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
-            .collect();
-        let [first_g, first_f, next_g, next_f] = forms.as_slice() else {
-            panic!("two real role emissions");
-        };
-        let value = |i: &crate::ssa::model::Instruction| {
-            let [crate::ssa::model::EntityId::Value(value)] = i.results.as_slice() else {
-                panic!("real owning value");
-            };
-            *value
-        };
-        for (g, outer) in [(*first_g, *first_f), (*next_g, *next_f)] {
-            let Operation::ClosureConstruct { captures, .. } = &outer.operation else {
-                unreachable!();
-            };
-            assert_eq!(
-                captures,
-                &[crate::ssa::model::ClosureCaptureOperand::Owned(value(g))]
-            );
-            let Operation::ClosureConstruct { captures, .. } = &g.operation else {
-                unreachable!();
-            };
-            let [crate::ssa::model::ClosureCaptureOperand::Owned(xs)] = captures.as_slice() else {
-                panic!("actual owned nested List");
-            };
-            let ctor = f
-                .instructions
-                .iter()
-                .find(|i| {
-                    matches!(i.operation, Operation::ContainerConstruct { .. }) && value(i) == *xs
-                })
-                .unwrap();
-            assert!(ctor.id.index() < g.id.index() && g.id.index() < outer.id.index());
-            assert!(!f.instructions.iter().any(|i| matches!(i.operation, Operation::Drop { owner } if owner == value(g) || owner == *xs)));
-        }
-        use crate::ssa::model::{EntityId, TerminatorKind};
-        let outgoing = |form: &crate::ssa::model::Instruction| {
-            let TerminatorKind::Branch(edge) = &f
-                .block(form.block)
-                .unwrap()
-                .terminator
-                .as_ref()
-                .unwrap()
-                .kind
-            else {
-                panic!("formation's real carrying edge");
-            };
-            edge
-        };
-        let (first, back) = (outgoing(first_f), outgoing(next_f));
-        assert_eq!(first.target, back.target);
-        let header = f.block(first.target).unwrap();
-        let index = first
-            .arguments
-            .iter()
-            .position(|arg| *arg == EntityId::Value(value(first_f)))
-            .unwrap();
-        assert_eq!(back.arguments[index], EntityId::Value(value(next_f)));
-        let carried = header.parameters[index];
-        assert!(
-            first
-                .arguments
-                .iter()
-                .all(|arg| *arg != EntityId::Value(value(first_g)))
-        );
-        assert!(
-            back.arguments
-                .iter()
-                .all(|arg| *arg != EntityId::Value(value(next_g)))
-        );
-        let TerminatorKind::Conditional {
-            when_true,
-            when_false,
-            ..
-        } = &header.terminator.as_ref().unwrap().kind
-        else {
-            panic!("real steady provider condition");
-        };
-        assert_eq!(when_true.target, next_f.block);
-        let forwarded = |edge: &crate::ssa::model::Edge, entity| {
-            edge.arguments
-                .iter()
-                .position(|arg| *arg == entity)
-                .map_or(entity, |i| f.block(edge.target).unwrap().parameters[i])
-        };
-        let prior = forwarded(when_true, carried);
-        let next_body = f.block(next_f.block).unwrap();
-        let prior_drop = next_body
-            .instructions
-            .iter()
-            .find_map(|id| {
-                let i = f.instruction(*id).unwrap();
-                matches!(i.operation, Operation::Drop { owner } if EntityId::Value(owner) == prior)
-                    .then_some(i)
-            })
-            .unwrap();
-        assert!(next_f.id.index() < prior_drop.id.index());
-        let terminal = forwarded(when_false, carried);
-        let terminals: Vec<_> = f.instructions.iter().filter(|i| matches!((&i.operation, &i.origin),
-            (Operation::CallableInvoke { .. }, SsaOrigin::Source(span)) if unit.sources().slice(*span) == Ok("f()"))).collect();
-        let [zero, full] = terminals.as_slice() else {
-            panic!("separate original calls");
-        };
-        let called = |i: &crate::ssa::model::Instruction| {
-            let Operation::CallableInvoke { callable, .. } = i.operation else {
-                unreachable!();
-            };
-            EntityId::Value(callable)
-        };
-        assert_eq!(full.block, when_false.target);
-        assert_eq!(called(full), terminal);
-        let thin = f
-            .instructions
-            .iter()
-            .find(|i| matches!(i.operation, Operation::FunctionAddress { .. }))
-            .unwrap();
-        let from_thin = |actual| {
-            let mut todo = vec![actual];
-            let mut visited = std::collections::BTreeSet::new();
-            let mut proved = false;
-            while let Some(entity) = todo.pop() {
-                if entity == EntityId::Value(value(thin)) {
-                    proved = true;
-                    continue;
-                }
-                if !visited.insert(entity) {
-                    return false;
-                }
-                let Some((target, ordinal)) = f.blocks.iter().find_map(|b| {
-                    b.parameters
-                        .iter()
-                        .position(|parameter| *parameter == entity)
-                        .map(|index| (b.id, index))
-                }) else {
-                    return false;
-                };
-                let mut edges = f
-                    .blocks
-                    .iter()
-                    .flat_map(|b| match &b.terminator.as_ref().unwrap().kind {
-                        TerminatorKind::Branch(edge) => [Some(edge), None],
-                        TerminatorKind::Conditional {
-                            when_true,
-                            when_false,
-                            ..
-                        } => [Some(when_true), Some(when_false)],
-                        _ => [None, None],
-                    })
-                    .flatten()
-                    .filter(|edge| edge.target == target)
-                    .peekable();
-                if edges.peek().is_none() {
-                    return false;
-                }
-                todo.extend(edges.map(|edge| edge.arguments[ordinal]));
-            }
-            proved
-        };
-        assert!(from_thin(called(zero)));
-        assert!(f.instructions.iter().any(|i| i.block == first_f.block
-            && i.id.index() > first_f.id.index()
-            && matches!(i.operation, Operation::Drop { owner } if from_thin(EntityId::Value(owner)))));
-        for terminal in terminals {
-            assert!(f.instructions.iter().any(|i| i.block == terminal.block && i.id.index() > terminal.id.index()
-                && matches!(i.operation, Operation::Drop { owner } if EntityId::Value(owner) == called(terminal))));
-        }
+        assert_original_root_carrier(&unit, module, f);
 
         let near = executable.replace("val used = f()", "val used = f()\nval again = f()");
         let negative =
@@ -229,6 +61,308 @@ fn exact_default_nested_owned_native_keeps_the_physical_root_slot() {
                 .is_err()
         );
         run_counted_selected_generations(&compiled);
+    }
+}
+
+#[test]
+fn exact_original_nested_phi_capture_retires_through_the_terminal_root_slot() {
+    assert_eq!(SOURCE.len(), 290);
+    for unit in [
+        UnitSource::analyze("nested-owned-carrier.ko", SOURCE),
+        UnitSource::analyze_rooted("nested-owned-carrier.ko", SOURCE),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (program, run) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary lowering of the unmodified original");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(run.module()).unwrap();
+        assert_original_root_carrier(&unit, module, module.function(run).unwrap());
+    }
+}
+
+fn assert_original_root_carrier(
+    unit: &UnitSource,
+    module: &crate::ssa::model::Module,
+    f: &crate::ssa::model::Function,
+) {
+    use crate::ssa::model::{
+        ClosureCaptureMode, ClosureCaptureType, EntityType, Ownership, SsaTypeKind,
+    };
+    let value_type = |id: crate::ssa::model::ValueId| {
+        let EntityType::Value(ty) = f.values[id.index()].ty else {
+            panic!("value type");
+        };
+        ty
+    };
+    let only_owned_slot = |closure, child| {
+        let Some(SsaTypeKind::ConcreteClosure {
+            environment,
+            captures,
+            ..
+        }) = module.type_kind(closure)
+        else {
+            panic!("owning root or nested concrete layout");
+        };
+        assert_eq!(
+            captures,
+            &[ClosureCaptureType {
+                mode: ClosureCaptureMode::Owned,
+                ty: child
+            }]
+        );
+        assert!(matches!(module.type_kind(*environment),
+            Some(SsaTypeKind::Aggregate { fields, .. }) if fields == &[child]));
+        assert_eq!(module.type_ownership(child), Some(Ownership::MoveOnly));
+    };
+    let forms: Vec<_> = f
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
+        .collect();
+    let [first_g, first_f, next_g, next_f] = forms.as_slice() else {
+        panic!("two real role emissions");
+    };
+    let value = |i: &crate::ssa::model::Instruction| {
+        let [crate::ssa::model::EntityId::Value(value)] = i.results.as_slice() else {
+            panic!("real owning value");
+        };
+        *value
+    };
+    for (g, outer) in [(*first_g, *first_f), (*next_g, *next_f)] {
+        let Operation::ClosureConstruct { captures, .. } = &outer.operation else {
+            unreachable!();
+        };
+        assert_eq!(
+            captures,
+            &[crate::ssa::model::ClosureCaptureOperand::Owned(value(g))]
+        );
+        let Operation::ClosureConstruct { captures, .. } = &g.operation else {
+            unreachable!();
+        };
+        let [crate::ssa::model::ClosureCaptureOperand::Owned(xs)] = captures.as_slice() else {
+            panic!("actual owned nested List");
+        };
+        only_owned_slot(value_type(value(outer)), value_type(value(g)));
+        only_owned_slot(value_type(value(g)), value_type(*xs));
+        assert!(matches!(
+            module.type_kind(value_type(*xs)),
+            Some(SsaTypeKind::SequentialContainer {
+                kind: crate::ssa::model::SequentialContainerKind::List,
+                ..
+            })
+        ));
+        for (form, syntax) in [(g, "move { read(xs) }"), (outer, "move { g() }")] {
+            assert!(
+                matches!(form.origin, SsaOrigin::Source(span) if unit.sources().slice(span) == Ok(syntax))
+            );
+        }
+        let ctor = f
+            .instructions
+            .iter()
+            .find(|i| {
+                matches!(i.operation, Operation::ContainerConstruct { .. }) && value(i) == *xs
+            })
+            .unwrap();
+        assert!(ctor.id.index() < g.id.index() && g.id.index() < outer.id.index());
+        assert!(!f.instructions.iter().any(|i| matches!(i.operation, Operation::Drop { owner } if owner == value(g) || owner == *xs)));
+    }
+    use crate::ssa::model::{EntityId, TerminatorKind};
+    let outgoing = |form: &crate::ssa::model::Instruction| {
+        let TerminatorKind::Branch(edge) = &f
+            .block(form.block)
+            .unwrap()
+            .terminator
+            .as_ref()
+            .unwrap()
+            .kind
+        else {
+            panic!("formation's real carrying edge");
+        };
+        edge
+    };
+    let (first, back) = (outgoing(first_f), outgoing(next_f));
+    assert_eq!(first.target, back.target);
+    assert_eq!(value_type(value(first_f)), value_type(value(next_f)));
+    assert_eq!(value_type(value(first_g)), value_type(value(next_g)));
+    let incoming: Vec<_> = f
+        .blocks
+        .iter()
+        .flat_map(|block| match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(edge) => [Some(edge), None],
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => [Some(when_true), Some(when_false)],
+            _ => [None, None],
+        })
+        .flatten()
+        .filter(|edge| edge.target == first.target)
+        .collect();
+    assert_eq!(incoming.len(), 2);
+    assert!(incoming.contains(&first) && incoming.contains(&back));
+    let header = f.block(first.target).unwrap();
+    let index = first
+        .arguments
+        .iter()
+        .position(|arg| *arg == EntityId::Value(value(first_f)))
+        .unwrap();
+    assert_eq!(back.arguments[index], EntityId::Value(value(next_f)));
+    let carried = header.parameters[index];
+    assert!(
+        first
+            .arguments
+            .iter()
+            .all(|arg| *arg != EntityId::Value(value(first_g)))
+    );
+    assert!(
+        back.arguments
+            .iter()
+            .all(|arg| *arg != EntityId::Value(value(next_g)))
+    );
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &header.terminator.as_ref().unwrap().kind
+    else {
+        panic!("real steady provider condition");
+    };
+    assert_eq!(when_true.target, next_f.block);
+    let forwarded = |edge: &crate::ssa::model::Edge, entity| {
+        edge.arguments
+            .iter()
+            .position(|arg| *arg == entity)
+            .map_or(entity, |i| f.block(edge.target).unwrap().parameters[i])
+    };
+    let prior = forwarded(when_true, carried);
+    let next_body = f.block(next_f.block).unwrap();
+    let prior_drop = next_body
+        .instructions
+        .iter()
+        .find_map(|id| {
+            let i = f.instruction(*id).unwrap();
+            matches!(i.operation, Operation::Drop { owner } if EntityId::Value(owner) == prior)
+                .then_some(i)
+        })
+        .unwrap();
+    assert!(next_f.id.index() < prior_drop.id.index());
+    let terminal = forwarded(when_false, carried);
+    let terminals: Vec<_> = f.instructions.iter().filter(|i| matches!((&i.operation, &i.origin),
+        (Operation::CallableInvoke { .. }, SsaOrigin::Source(span)) if unit.sources().slice(*span) == Ok("f()"))).collect();
+    let [zero, full] = terminals.as_slice() else {
+        panic!("separate original calls");
+    };
+    let called = |i: &crate::ssa::model::Instruction| {
+        let Operation::CallableInvoke { callable, .. } = i.operation else {
+            unreachable!();
+        };
+        EntityId::Value(callable)
+    };
+    assert_eq!(full.block, when_false.target);
+    assert_eq!(called(full), terminal);
+    let thin = f
+        .instructions
+        .iter()
+        .find(|i| matches!(i.operation, Operation::FunctionAddress { .. }))
+        .unwrap();
+    let from_thin = |actual| {
+        let mut todo = vec![actual];
+        let mut visited = std::collections::BTreeSet::new();
+        let mut proved = false;
+        while let Some(entity) = todo.pop() {
+            if entity == EntityId::Value(value(thin)) {
+                proved = true;
+                continue;
+            }
+            if !visited.insert(entity) {
+                return false;
+            }
+            let Some((target, ordinal)) = f.blocks.iter().find_map(|b| {
+                b.parameters
+                    .iter()
+                    .position(|parameter| *parameter == entity)
+                    .map(|index| (b.id, index))
+            }) else {
+                return false;
+            };
+            let mut edges = f
+                .blocks
+                .iter()
+                .flat_map(|b| match &b.terminator.as_ref().unwrap().kind {
+                    TerminatorKind::Branch(edge) => [Some(edge), None],
+                    TerminatorKind::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => [Some(when_true), Some(when_false)],
+                    _ => [None, None],
+                })
+                .flatten()
+                .filter(|edge| edge.target == target)
+                .peekable();
+            if edges.peek().is_none() {
+                return false;
+            }
+            todo.extend(edges.map(|edge| edge.arguments[ordinal]));
+        }
+        proved
+    };
+    assert!(from_thin(called(zero)));
+    assert_ne!(called(zero), called(full));
+    let (guard_block, zero_edge) = f
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &block.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            (when_true.target == first_f.block).then_some((block.id, when_false))
+        })
+        .expect("original provider's first guard");
+    assert_ne!(guard_block, header.id);
+    assert_ne!(zero_edge.target, first.target);
+    let mut pending = vec![zero_edge.target];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(block) = pending.pop() {
+        if !seen.insert(block) {
+            continue;
+        }
+        assert_ne!(block, first_f.block);
+        assert_ne!(block, header.id);
+        assert_ne!(block, full.block);
+        match &f.block(block).unwrap().terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(e) => pending.push(e.target),
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                pending.extend([when_true.target, when_false.target]);
+            }
+            _ => {}
+        }
+    }
+    assert!(seen.contains(&zero.block));
+    assert!(f.instructions.iter().any(|i| i.block == first_f.block
+        && i.id.index() > first_f.id.index()
+        && matches!(i.operation, Operation::Drop { owner } if from_thin(EntityId::Value(owner)))));
+    for terminal in terminals {
+        let drops = f.instructions.iter().filter(|i|
+            matches!(i.operation, Operation::Drop { owner } if EntityId::Value(owner) == called(terminal))
+        ).collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("one destructor for this terminal root");
+        };
+        assert_eq!(drop.block, terminal.block);
+        assert!(drop.id.index() > terminal.id.index());
     }
 }
 
