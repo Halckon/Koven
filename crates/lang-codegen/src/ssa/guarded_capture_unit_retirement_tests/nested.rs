@@ -980,3 +980,6 @@ __attribute__((destructor)) static void verify_invocation_lifetimes(void) {
         );
     }
 }
+
+#[path = "same_round_sibling.rs"]
+mod same_round_sibling;
