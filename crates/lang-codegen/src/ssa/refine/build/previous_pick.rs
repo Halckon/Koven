@@ -1,6 +1,6 @@
 //! Exact single-prior selection, without a heterogeneous callable join.
 use super::*;
-use crate::ssa::refine::conditional_alias::alias_if;
+use crate::ssa::{model::FunctionId, refine::conditional_alias::alias_if};
 use lang_frontend::ownership_checking::UnitPreviousPickCleanup;
 
 impl Builder<'_, '_> {
@@ -115,49 +115,20 @@ impl Builder<'_, '_> {
         self.condition_for_control(condition, matched, missed, split_span)?;
         for (i, block) in [matched, missed].into_iter().enumerate() {
             let mark = self.enter(block);
-            if i == 0 {
-                let site = self.node(wrapper.expression())?.1;
-                let (view, parent_loan) = self.lend_callable_owner(
-                    actual_prior,
-                    prior_plan.callable,
+            let wrapper = if i == 0 {
+                Some((
+                    wrapper_plan.callable,
+                    wrapper_plan.thunk,
                     view_type,
-                    site,
-                    site,
-                )?;
-                let env = self.value(
-                    ROp::ClosureConstruct {
-                        closure: wrapper_plan.callable,
-                        thunk: wrapper_plan.thunk,
-                        captures: vec![view],
-                    },
-                    EntityType::Value(wrapper_plan.callable),
-                    site,
-                )?;
-                self.push(
-                    ROp::CallableInvoke {
-                        callable: env,
-                        arguments: Vec::new(),
-                    },
-                    Vec::new(),
-                    call_span,
-                )?;
-                self.push(ROp::Drop { owner: env }, Vec::new(), call_span)?;
-                self.push(ROp::BorrowEnd { loan: parent_loan }, Vec::new(), call_span)?;
+                    self.node(wrapper.expression())?.1,
+                ))
             } else {
-                self.push(
-                    ROp::CallableInvoke {
-                        callable: actual_prior,
-                        arguments: Vec::new(),
-                    },
-                    Vec::new(),
-                    call_span,
-                )?;
-            }
-            self.push(
-                ROp::Drop {
-                    owner: actual_prior,
-                },
-                Vec::new(),
+                None
+            };
+            self.finish_physical_previous_pick(
+                actual_prior,
+                prior_plan.callable,
+                wrapper,
                 call_span,
             )?;
             self.push(ROp::Drop { owner: backing }, Vec::new(), call_span)?;
@@ -171,5 +142,46 @@ impl Builder<'_, '_> {
         let mark = self.enter(joined);
         self.leave_unclaimed(mark, span)?;
         Ok(Lowered::Unit)
+    }
+    /// Consumes the actual prior environment on this continuation. A selected
+    /// borrowing wrapper never escapes the block or shares another plan's prior.
+    fn finish_physical_previous_pick(
+        &mut self,
+        prior: Slot,
+        prior_type: SsaTypeId,
+        wrapper: Option<(SsaTypeId, FunctionId, SsaTypeId, Span)>,
+        call_span: Span,
+    ) -> Result<(), LoweringError> {
+        if let Some((wrapper_type, thunk, view_type, site)) = wrapper {
+            let (view, parent_loan) =
+                self.lend_callable_owner(prior, prior_type, view_type, site, site)?;
+            let env = self.value(
+                ROp::ClosureConstruct {
+                    closure: wrapper_type,
+                    thunk,
+                    captures: vec![view],
+                },
+                EntityType::Value(wrapper_type),
+                site,
+            )?;
+            self.invoke_previous_pick(env, call_span)?;
+            self.push(ROp::Drop { owner: env }, Vec::new(), call_span)?;
+            self.push(ROp::BorrowEnd { loan: parent_loan }, Vec::new(), call_span)?;
+        } else {
+            self.invoke_previous_pick(prior, call_span)?;
+        }
+        self.push(ROp::Drop { owner: prior }, Vec::new(), call_span)?;
+        Ok(())
+    }
+
+    fn invoke_previous_pick(&mut self, callable: Slot, span: Span) -> Result<(), LoweringError> {
+        self.push(
+            ROp::CallableInvoke {
+                callable,
+                arguments: Vec::new(),
+            },
+            Vec::new(),
+            span,
+        )
     }
 }
