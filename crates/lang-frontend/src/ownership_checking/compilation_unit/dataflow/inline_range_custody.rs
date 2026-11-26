@@ -290,12 +290,13 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
-        let allowed = match jump.payload() {
-            Expression::Return { value: None, .. } => true,
-            Expression::Break { .. } | Expression::Continue { .. } => true,
-            _ => false,
-        };
-        allowed.then_some((choice.span(), jump.span()))
+        matches!(
+            jump.payload(),
+            Expression::Return { value: None, .. }
+                | Expression::Break { .. }
+                | Expression::Continue { .. }
+        )
+        .then_some((choice.span(), jump.span()))
     }
 
     fn inline_range_carrier(
