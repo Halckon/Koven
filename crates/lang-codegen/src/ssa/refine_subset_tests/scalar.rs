@@ -610,7 +610,6 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
 
 #[test]
 fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
-    use crate::ssa::model::Operation;
     let source = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let (result, routed) = super::routing::routes_from_entry(source, "main");
     let program = result.expect("ordinary mixed source lowers");
@@ -620,6 +619,19 @@ fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
         .find(|f| f.name.starts_with("koven.p.f.d"))
         .expect("the mixed caller is really emitted");
     assert!(routed.contains(&function.name), "{routed:?}");
+    assert_mixed_container_operations(function);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let output = crate::native_tests::emit_link_and_run("mixed-families.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+    );
+}
+
+fn assert_mixed_container_operations(function: &crate::ssa::model::Function) {
+    use crate::ssa::model::Operation;
+
     let ops = &function.instructions;
     for (operation, matches) in [
         (
@@ -637,15 +649,34 @@ fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
         assert_eq!(
             ops.iter().filter(|i| matches(&i.operation)).count(),
             1,
-            "the refined function emits exactly one {operation}"
+            "the mixed function emits exactly one {operation}"
         );
     }
+}
+
+#[test]
+fn mixed_nullable_read_before_clear_retains_compatibility_container_operations() {
+    let source = MIXED_NULLABLE_REPLACEMENT_SOURCE.replace(
+        "            x = replacement\n            if (((x) != null)) { observe((x)) }",
+        "            observe(x)\n            x = null",
+    );
+    assert_ne!(source, MIXED_NULLABLE_REPLACEMENT_SOURCE);
+    let (result, routes) = super::routing::routes_from_entry(&source, "main");
+    let program = result.expect("mixed read-before-clear source lowers");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("the mixed caller is emitted");
+    assert!(!routes.contains(&function.name), "{routes:?}");
+    assert_mixed_container_operations(function);
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
-    let output = crate::native_tests::emit_link_and_run("mixed-families.ko", source, "main");
+    let output =
+        crate::native_tests::emit_link_and_run("mixed-read-before-clear.ko", &source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
         &output,
-        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nnode\nmap-empty\nlist-two\n",
     );
 }
 
