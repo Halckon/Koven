@@ -26,7 +26,7 @@ impl Checker<'_> {
         if let Some(entry) = &original {
             unchanged &= self.prefix_unchanged(entry, &prefix);
         }
-        let Some(mut base) = prefix.next.take() else {
+        let Some(base) = prefix.next.take() else {
             return Ok(prefix);
         };
         let (then_branch, else_branch) = arms;
@@ -43,64 +43,39 @@ impl Checker<'_> {
             .cloned();
         let mut computed_arms = [None, None];
         let mut capture_arms = [None, None];
-        if reaches_then {
-            let mut then_state = base.clone();
-            self.release_branch_captures(control, 0, &mut then_state);
-            let flows = self.check_control_body(then_branch, then_state, branch_usage, escaping)?;
-            if let Some(entry) = &original {
-                unchanged &= self.prefix_unchanged(entry, &flows);
-            }
-            let split = self.unit_expression(control);
-            if let Some(prefix) = &mut self.named_callable_prefix {
-                prefix.arm(split, 0, &flows);
-            }
-            self.observe_callback_arm(split, 0, &flows);
-            self.conditional_alias_arm(split, 0, &flows);
-            self.replacement_choice.observe_arm(split, 0, &flows);
-            computed_arms[0] = computed.as_ref().and_then(|site| site.arm(0, &flows));
-            capture_arms[0] = selected_capture.and_then(|site| site.arm(0, &flows));
-            #[cfg(test)]
-            let selected = super::tests::selected_capture_probe::branch(
-                self.unit_expression(control),
-                0,
-                &flows,
-            );
-            #[cfg(not(test))]
-            let selected = true;
-            if selected {
-                prefix.merge(flows);
-            }
-        }
-        if reaches_else {
-            self.release_branch_captures(control, 1, &mut base);
-            let flows = if let Some(else_branch) = else_branch {
-                self.check_control_body(else_branch, base, branch_usage, escaping)?
+        let mut check_arm = |checker: &mut Self, index, body, mut state: State| {
+            checker.release_branch_captures(control, index, &mut state);
+            let flows = if let Some(body) = body {
+                checker.check_control_body(body, state, branch_usage, escaping)?
             } else {
-                Flows::next(base)
+                Flows::next(state)
             };
             if let Some(entry) = &original {
-                unchanged &= self.prefix_unchanged(entry, &flows);
+                unchanged &= checker.prefix_unchanged(entry, &flows);
             }
-            let split = self.unit_expression(control);
-            if let Some(prefix) = &mut self.named_callable_prefix {
-                prefix.arm(split, 1, &flows);
+            let split = checker.unit_expression(control);
+            if let Some(prefix) = &mut checker.named_callable_prefix {
+                prefix.arm(split, index, &flows);
             }
-            self.observe_callback_arm(split, 1, &flows);
-            self.conditional_alias_arm(split, 1, &flows);
-            self.replacement_choice.observe_arm(split, 1, &flows);
-            computed_arms[1] = computed.as_ref().and_then(|site| site.arm(1, &flows));
-            capture_arms[1] = selected_capture.and_then(|site| site.arm(1, &flows));
+            checker.observe_callback_arm(split, index, &flows);
+            checker.conditional_alias_arm(split, index, &flows);
+            checker.replacement_choice.observe_arm(split, index, &flows);
+            computed_arms[index] = computed.as_ref().and_then(|site| site.arm(index, &flows));
+            capture_arms[index] = selected_capture.and_then(|site| site.arm(index, &flows));
             #[cfg(test)]
-            let selected = super::tests::selected_capture_probe::branch(
-                self.unit_expression(control),
-                1,
-                &flows,
-            );
+            let selected = super::tests::selected_capture_probe::branch(split, index, &flows);
             #[cfg(not(test))]
             let selected = true;
             if selected {
                 prefix.merge(flows);
             }
+            Ok::<(), OwnershipCheckingError>(())
+        };
+        if reaches_then {
+            check_arm(self, 0, Some(then_branch), base.clone())?;
+        }
+        if reaches_else {
+            check_arm(self, 1, else_branch, base)?;
         }
         if computed.is_some()
             && let Some(site) = &mut self.computed_callee_site
