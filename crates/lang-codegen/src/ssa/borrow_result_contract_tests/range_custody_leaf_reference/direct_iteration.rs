@@ -73,6 +73,12 @@ fn direct_inline_range_iteration_copies_element_before_early_retirement() {
 }
 
 #[test]
+fn direct_inline_range_iteration_copies_element_on_false_edge_before_retirement() {
+    assert_direct_iteration_arm(Some("return item"), true, true);
+    assert_direct_iteration_arm(Some("return item"), false, true);
+}
+
+#[test]
 fn direct_inline_range_iteration_returns_the_actual_entry_scalar_on_false_edge() {
     assert_direct_iteration_arm(Some("return code"), true, true);
     assert_direct_iteration_arm(Some("return code"), false, true);
@@ -87,7 +93,8 @@ fn direct_inline_range_iteration_false_entry_scalar_keeps_neighboring_shapes_clo
     for (parameter, then_arm, value) in [
         ("code", "", "(code)"),
         ("code", "", "n"),
-        ("code", "", "item"),
+        ("code", "", "item + 1"),
+        ("code", "observe(item)", "item"),
         ("own code", "", "code"),
         ("inout code", "", "code"),
         ("code", "", "code + 1"),
@@ -127,6 +134,61 @@ fn direct_inline_range_iteration_false_entry_scalar_keeps_neighboring_shapes_clo
         let span = diagnostic.primary_span();
         assert_eq!(&source[span.start()..span.end()], "id(xs)");
     }
+}
+
+#[test]
+fn direct_inline_range_iteration_false_element_still_rejects_move_only_return() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    let source = format!(
+        r#"{provider}
+        fun id(xs: List<String>): borrow List<String> from xs = xs
+        fun observe(item: String): Unit {{}}
+        fun run(stop: Boolean): String {{
+            val xs = listOf("first", "last")
+            val n: Int = 2
+            for (item in take(id(xs), n)) {{
+                observe(item); if (stop) {{}} else {{ return item }}
+            }}
+            return "normal"
+        }}"#,
+    );
+    let rejected = UnitSource::analyze_with_type_environment(
+        "direct-inline-range-false-move-only.ko",
+        &source,
+        |sources, source, types| {
+            types.authorize_range_source(sources, source).unwrap();
+            types
+                .authorize_range_extension_source(sources, source)
+                .unwrap();
+        },
+    )
+    .err()
+    .expect("returning a borrowed String must not move the element from its List");
+    assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+    assert!(
+        rejected
+            .report
+            .diagnostics
+            .iter()
+            .all(|(stage, _)| *stage == "ownership"),
+        "the source must pass typing before ownership denies the return: {rejected:?}"
+    );
+    assert!(
+        rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+            let span = diagnostic.primary_span();
+            matches!(
+                (
+                    diagnostic.code().to_string().as_str(),
+                    source.get(span.start()..span.end())
+                ),
+                ("L0164", Some("id(xs)")) | ("L0133", Some("item"))
+            )
+        }),
+        "expected denied Range transport or borrowed item move: {rejected:?}"
+    );
 }
 
 #[test]
@@ -262,17 +324,19 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
     } else {
         source
     };
-    let element_return = jump == Some("return item") && !else_arm;
+    let element_return = jump == Some("return item");
     let source = if element_return {
+        let actual_arm = if else_arm {
+            "if (stop) {} else { return item } }"
+        } else {
+            "if (stop) { return item } }"
+        };
         source
             .replace(
                 "run(count: Int, stop: Boolean): Unit",
                 "run(count: Int, stop: Boolean): Int",
             )
-            .replace(
-                "if (stop) { return item } }",
-                "if (stop) { return item } }; return 9",
-            )
+            .replace(actual_arm, &format!("{actual_arm}; return 9"))
             .replace("listOf(7, 9)", "listOf(17, 9)")
             .replace(
                 r#"else { println("wrong") }"#,

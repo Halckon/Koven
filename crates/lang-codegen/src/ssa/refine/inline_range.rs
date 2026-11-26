@@ -455,11 +455,10 @@ impl RefineInputs<'_> {
                                 })
                                 .is_some()
                         }) || self.inline_range_int_entry_operand(*value)
-                            || (else_branch.is_none()
-                                && self.inline_range_int_element_operand(
-                                    plan,
-                                    UnitExpressionId::new(statement.source_unit(), *value),
-                                )))
+                            || self.inline_range_int_element_operand(
+                                plan,
+                                UnitExpressionId::new(statement.source_unit(), *value),
+                            ))
                             && self
                                 .typed
                                 .expression_type(UnitExpressionId::new(

@@ -263,7 +263,7 @@ impl Checker<'_> {
                 self.is_nothing_expression(self.unit_expression(expr))
             })
         });
-        let valued_tail = if let Some((_, _, Some(value), then_only)) = stop {
+        let valued_tail = if let Some((_, _, Some(value))) = stop {
             let tail = index.valued_iteration_tail(statement)?;
             if self
                 .typed
@@ -276,8 +276,7 @@ impl Checker<'_> {
                 || !self.inline_range_int_literal(tail.value)
                 || !(self.inline_range_int_literal(value)
                     || self.inline_range_int_entry_parameter(tail.function, value)
-                    || (then_only
-                        && descriptor.delivery() == ParameterMode::Borrow
+                    || (descriptor.delivery() == ParameterMode::Borrow
                         && self.typed.copyability(descriptor.element_type())
                             == crate::type_checking::Copyability::Copyable
                         && self.typed.types().get(descriptor.element_type())
@@ -310,7 +309,7 @@ impl Checker<'_> {
             || !index.allows_direct_iteration(
                 ast.expressions().get(carrier).ok()?.span(),
                 statement_node.span(),
-                stop.map(|(choice, jump, _, _)| (choice, jump)),
+                stop.map(|(choice, jump, _)| (choice, jump)),
                 valued_tail,
             )
         {
@@ -325,7 +324,7 @@ impl Checker<'_> {
     fn inline_range_iteration_jump(
         &self,
         statement: StatementId,
-    ) -> Option<(Span, Span, Option<ExpressionId>, bool)> {
+    ) -> Option<(Span, Span, Option<ExpressionId>)> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -391,7 +390,7 @@ impl Checker<'_> {
             | Expression::Continue { .. } => None,
             _ => return None,
         };
-        Some((choice.span(), jump.span(), valued, else_branch.is_none()))
+        Some((choice.span(), jump.span(), valued))
     }
 
     fn inline_range_int_entry_parameter(
