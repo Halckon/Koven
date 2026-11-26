@@ -309,3 +309,148 @@ fn check_original_choice_transport(run: &crate::ssa::model::Function) {
     assert_ne!(physical[0].0, physical[1].0);
     assert_ne!(physical[0].1, physical[1].1);
 }
+
+#[test]
+fn exact_same_iteration_closure_borrows_noncopyable_outer_list_element() {
+    use crate::ssa::model::{ClosureCaptureOperand, EntityId};
+    use lang_frontend::{
+        ownership_checking::{
+            UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
+        },
+        type_checking::UnitSequentialIterationBinding,
+    };
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(xs: List<List<Int>>) {
+    for (n in xs) {
+        val g: () -> Unit = { read(n) }
+        val used = g()
+    }
+}";
+    let mut rejected = Vec::new();
+    let mut lowered = Vec::new();
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("borrowed-list-element-closure.ko", SOURCE)
+        } else {
+            UnitSource::analyze("borrowed-list-element-closure.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = match unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+        {
+            Ok(lowered) => lowered,
+            Err(error) => {
+                rejected.push(format!(
+                    "rooted={rooted}: {error:?}, source={:?}; real plans={:?}",
+                    error.span.and_then(|span| unit.sources().slice(span).ok()),
+                    unit.ownership().iterations()
+                ));
+                continue;
+            }
+        };
+        lowered.push((unit, program, entry));
+    }
+    assert!(rejected.is_empty(), "{rejected:#?}");
+    for (unit, program, entry) in lowered {
+        let [plan] = unit.ownership().iterations() else {
+            panic!("one ordinary provider")
+        };
+        let provider = plan.descriptor().statement();
+        let UnitSequentialIterationBinding::Name(n) = plan.descriptor().binding() else {
+            panic!("real named n");
+        };
+        let fallthrough = plan
+            .exits()
+            .iter()
+            .find(|exit| exit.kind() == UnitIterationExitKind::Fallthrough)
+            .unwrap();
+        let actions = fallthrough.actions();
+        let binding_end = actions
+            .iter()
+            .position(|action| {
+                *action
+                    == Action::EndBinding {
+                        statement: provider,
+                        symbol: *n,
+                    }
+            })
+            .expect("real named element binding end");
+        let element_end = actions
+            .iter()
+            .position(|action| *action == Action::EndElement(provider))
+            .expect("real element access end");
+        assert!(binding_end < element_end);
+        assert!(!unit.ownership().drops().iter().any(|fact|
+            matches!(fact.target(), UnitDropTarget::Named(symbol) if symbol == *n)
+            || matches!(fact.target(), UnitDropTarget::Captured {
+                source: lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(symbol), ..
+            } if symbol == *n)
+        ));
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let formed = run
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+            .unwrap();
+        let Operation::ClosureConstruct { captures, .. } = &formed.operation else {
+            unreachable!()
+        };
+        let [ClosureCaptureOperand::Shared(capture)] = captures.as_slice() else {
+            panic!("one actual borrowed slot, never own/copy n")
+        };
+        // Inspect authentic dataflow links; the ordinary body need not retain one block.
+        let ops = &run.instructions;
+        let index = |predicate: &dyn Fn(&crate::ssa::model::Instruction) -> bool| {
+            ops.iter()
+                .position(|inst| predicate(inst))
+                .expect("actual operation in same iteration")
+        };
+        let place = ops
+            [index(&|inst| matches!(inst.operation, Operation::ContainerElementPlace { .. }))]
+        .results[0];
+        let EntityId::Loan(element) = ops[index(&|inst| matches!(inst.operation, Operation::BorrowBegin { place: borrowed, .. } if EntityId::Place(borrowed) == place))].results[0] else { panic!("current element loan") };
+        let borrow = index(&|inst| {
+            inst.operation == Operation::SharedReborrow { source: element }
+                && inst.results == [EntityId::Loan(*capture)]
+        });
+        let owner = formed.results[0];
+        let form = index(&|inst| inst.results == [owner]);
+        let invoke = index(
+            &|inst| matches!(inst.operation, Operation::CallableInvoke { callable, .. } if EntityId::Value(callable) == owner),
+        );
+        let drop = index(
+            &|inst| matches!(inst.operation, Operation::Drop { owner: dropped } if EntityId::Value(dropped) == owner),
+        );
+        let end = index(&|inst| inst.operation == Operation::BorrowEnd { loan: element });
+        for (previous, next) in [(borrow, form), (form, invoke), (invoke, drop), (drop, end)] {
+            if ops[previous].block == ops[next].block {
+                assert!(previous < next);
+            } else {
+                let mut block = ops[previous].block;
+                let mut seen = std::collections::BTreeSet::new();
+                while block != ops[next].block {
+                    assert!(seen.insert(block));
+                    let crate::ssa::model::TerminatorKind::Branch(edge) =
+                        &run.block(block).unwrap().terminator.as_ref().unwrap().kind
+                    else {
+                        panic!("same iteration needs an unconditional continuation")
+                    };
+                    block = edge.target;
+                }
+            }
+        }
+        assert_eq!(
+            run.instructions
+                .iter()
+                .filter(|inst| matches!(inst.operation, Operation::Drop { .. }))
+                .count(),
+            1
+        );
+    }
+}
