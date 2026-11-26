@@ -213,3 +213,42 @@ fn old_readonly_owned_descendants_cannot_create_child_slot_or_snapshot() {
         }
     }
 }
+
+#[test]
+fn exact_enclosing_thin_leaf_loop_sources_reject_second_move() {
+    const ONE: &str = "fun run() { val base: move () -> Unit = move {}\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }";
+    const TWO: &str = "fun run() { val a: move () -> Unit = move {}\nval b: move () -> Unit = move {}\nval outer: move () -> Unit = move { var f: move () -> Unit = move { val x = a()\nval y = b() }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }";
+    for (text, bindings) in [(ONE, &["base"][..]), (TWO, &["a", "b"][..])] {
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("readonly-thin-loop.ko", text, rooted);
+            let facts = fixture.shared();
+            let mut actual = std::collections::BTreeSet::new();
+            for error in facts.diagnostics() {
+                assert_eq!(error.code().to_string(), "L0138");
+                let primary = error.primary_span();
+                let name = fixture.sources.slice(primary).unwrap();
+                assert!(bindings.contains(&name));
+                assert_eq!(primary.start(), text.find(&format!("{name}()")).unwrap());
+                let [DiagnosticDetail::Label(label)] = error.details() else {
+                    panic!("the original owning declaration must be identified");
+                };
+                assert_eq!(fixture.sources.slice(label.span()), Ok(name));
+                assert_eq!(
+                    label.span().start(),
+                    text.find(&format!("val {name}:")).unwrap() + 4
+                );
+                assert!(actual.insert(name));
+            }
+            assert_eq!(
+                actual,
+                bindings.iter().copied().collect(),
+                "both independent captures must be rejected; rooted={rooted}"
+            );
+            assert!(facts.deferred().is_empty());
+            assert!(facts.drops().is_empty());
+            assert!(facts.iterations().is_empty());
+            assert!(facts.value_deliveries().is_empty());
+            assert!(facts.validate().is_err());
+        }
+    }
+}
