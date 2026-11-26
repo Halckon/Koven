@@ -15,14 +15,14 @@ mod held_owner;
 mod leaf_phi;
 #[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]
 mod loop_origin;
+#[path = "guarded_capture_unit_retirement_tests/mixed_callable_sister.rs"]
+mod mixed_callable_sister;
 #[path = "guarded_capture_unit_retirement_tests/mutable_iteration.rs"]
 mod mutable_iteration;
 #[path = "guarded_capture_unit_retirement_tests/named_callable.rs"]
 mod named_callable;
 #[path = "guarded_capture_unit_retirement_tests/nested.rs"]
 mod nested;
-#[path = "guarded_capture_unit_retirement_tests/mixed_callable_sister.rs"]
-mod mixed_callable_sister;
 
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,

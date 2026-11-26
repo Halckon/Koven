@@ -43,7 +43,8 @@ fn ordinary_literal_string_concat_refines_without_a_route_anchor() {
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     assert_success(&run_counted_allocations(&llvm, 1), "前\0后\n".as_bytes());
 
-    let (result, routed) = route(r#"fun f(text: String, own suffix: String): String = text + suffix"#);
+    let (result, routed) =
+        route(r#"fun f(text: String, own suffix: String): String = text + suffix"#);
     assert!(
         !routed,
         "mixed borrowed/owned operand stays outside this migration"

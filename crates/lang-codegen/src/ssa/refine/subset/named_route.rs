@@ -170,10 +170,14 @@ impl Checker<'_, '_> {
             return None;
         }
         let point = UnitDropPoint::CallReturn(id);
-        let mut ends = inputs.owned.direct_call_loan_ends().iter()
+        let mut ends = inputs
+            .owned
+            .direct_call_loan_ends()
+            .iter()
             .filter(|end| end.loan() == fact && end.point() == point);
-        let mut drops = inputs.owned.drops().iter()
-            .filter(|drop| drop.point() == point && drop.target() == UnitDropTarget::Named(*symbol));
+        let mut drops = inputs.owned.drops().iter().filter(|drop| {
+            drop.point() == point && drop.target() == UnitDropTarget::Named(*symbol)
+        });
         (ends.next().is_some()
             && drops.next().is_some()
             && (!class || ends.next().is_none() && drops.next().is_none()))

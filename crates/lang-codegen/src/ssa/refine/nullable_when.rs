@@ -371,14 +371,24 @@ pub(super) fn source<'i, 'a>(
                 return Err(unsupported());
             }
             let root = descriptor.stable_symbol().ok_or_else(unsupported)?;
-            let leaf = inputs.parsed.ast().expressions().get(current.expression())
+            let leaf = inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(current.expression())
                 .map_err(|_| missing())?;
             let span = leaf.span();
-            let symbol = inputs.names.names().source_units().get(root.source_unit().index())
+            let symbol = inputs
+                .names
+                .names()
+                .source_units()
+                .get(root.source_unit().index())
                 .and_then(|unit| unit.resolution().symbols().get(root.symbol().index()))
                 .ok_or_else(missing)?;
-            if !matches!(symbol.kind(), SymbolKind::Variable | SymbolKind::ValueParameter)
-                || symbol.is_synthetic()
+            if !matches!(
+                symbol.kind(),
+                SymbolKind::Variable | SymbolKind::ValueParameter
+            ) || symbol.is_synthetic()
             {
                 return Err(unsupported());
             }
@@ -386,16 +396,22 @@ pub(super) fn source<'i, 'a>(
                 (OwnedRoot, Some(OwnershipBindingKind::Owned))
                 | (BorrowRoot, Some(OwnershipBindingKind::Shared))
                 | (InoutRoot, Some(OwnershipBindingKind::Exclusive)) => true,
-                (OwnedRoot, None) => symbol.kind() == SymbolKind::Variable
-                    && inputs.owned.formed_owned_locals().contains(&root),
+                (OwnedRoot, None) => {
+                    symbol.kind() == SymbolKind::Variable
+                        && inputs.owned.formed_owned_locals().contains(&root)
+                }
                 (BorrowRoot, None) if symbol.kind() == SymbolKind::Variable => {
                     let bindings = inputs.owned.borrow_results().bindings();
-                    lexical_origin = bindings.binary_search_by_key(&root, |binding| binding.binding())
-                        .ok().map(|index| &bindings[index])
-                        .filter(|binding| binding.storage() == BorrowBindingStorage::BorrowedStorage)
+                    lexical_origin = bindings
+                        .binary_search_by_key(&root, |binding| binding.binding())
+                        .ok()
+                        .map(|index| &bindings[index])
+                        .filter(|binding| {
+                            binding.storage() == BorrowBindingStorage::BorrowedStorage
+                        })
                         .map(|binding| binding.origin());
                     lexical_origin.is_some()
-                },
+                }
                 _ => false,
             };
             if !binding_matches {
@@ -403,8 +419,12 @@ pub(super) fn source<'i, 'a>(
             }
             if !matches!(leaf.payload(), Expression::Name)
                 || descriptor.subject_reference() != Some(current)
-                || descriptor.source_generation().is_none_or(|generation| generation == u64::MAX)
-                || plan.source_place().is_none_or(|place| !place.is_root() || place.root() != root)
+                || descriptor
+                    .source_generation()
+                    .is_none_or(|generation| generation == u64::MAX)
+                || plan
+                    .source_place()
+                    .is_none_or(|place| !place.is_root() || place.root() != root)
                 || inputs.references.get(&(span.start(), span.end())).copied() != Some(root)
                 || inputs.typed.symbol_type(root) != Some(descriptor.nullable_type())
                 || operands.iter().any(|&operand| {

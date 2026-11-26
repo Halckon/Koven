@@ -444,6 +444,6 @@ fn formed_history_final_gate_preserves_source_identity_and_clears_incomplete_res
 
 mod branch_local_closure;
 mod callee_operand_retention;
+mod iteration_local_replay;
 mod read_only_environment;
 mod read_only_environment_transfer;
-mod iteration_local_replay;
