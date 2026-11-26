@@ -15,6 +15,7 @@ pub(super) enum Destination {
     Call(ExpressionId),
     Binding(UnitSymbolId),
     Iteration,
+    Return,
 }
 
 pub(super) struct Scope {

@@ -134,10 +134,39 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let return_id = self.unit(control_expr);
         let actual = self.ungrouped_expr(value_expr)?;
-        let Some((view, source, created)) = self.lower_range_call(actual, span)? else {
+        let receipt = self.inputs.inline_carrier_return(self.unit(actual));
+        let lowered = if let Some(receipt) = receipt {
+            let entry = self
+                .borrowed
+                .get(&receipt.entry)
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if self.body.parameters.as_slice() != [entry]
+                || !matches!(
+                    self.body.slots.get(entry.0),
+                    Some(EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        ..
+                    })
+                )
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.lower_range_call_in_context(
+                actual,
+                SourceOperandContext::CarrierReturn {
+                    upstream: receipt.upstream,
+                    entry,
+                },
+                span,
+            )?
+        } else {
+            self.lower_range_call(actual, span)?
+        };
+        let Some((view, source, created)) = lowered else {
             return Ok(Lowered::Diverged);
         };
-        if !created.is_empty() {
+        if receipt.is_none() && !created.is_empty() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         self.end_enclosing_index_receiver_loans(span)?;

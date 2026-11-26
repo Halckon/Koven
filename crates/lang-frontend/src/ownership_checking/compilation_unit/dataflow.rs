@@ -757,7 +757,7 @@ struct Checker<'a> {
     no_carry_proofs: Vec<crate::ownership_checking::loop_no_carry::Proof<UnitSymbolId>>,
     borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
-    range_producers: Vec<Span>,
+    range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     current_borrow_return:
         Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
     borrow_return_origins:
@@ -946,7 +946,7 @@ impl<'a> Checker<'a> {
             direct_return_borrow_callers: std::cell::OnceCell::new(),
             return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),
-            range_producers: Vec::new(),
+            range_producers: Default::default(),
             current_borrow_return: None,
             borrow_return_origins: Vec::new(),
             expression_live_after: Vec::new(),

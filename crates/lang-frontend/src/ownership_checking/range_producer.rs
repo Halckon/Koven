@@ -12,18 +12,28 @@ use crate::{
     source::{SourceMap, Span},
     type_checking::{BorrowReturnOrigin, CallableResultSource, CallableTarget, TypedFile},
 };
-pub(super) use unit::collect_unit;
+pub(super) use unit::{UnitRangeProducers, collect_unit};
 
 struct Candidate {
     name: Span,
     dependencies: [Option<Span>; 2],
+    inline: Option<InlineIdentityReturn>,
 }
 
-fn finish(candidates: Vec<Candidate>) -> Vec<Span> {
+#[derive(Clone, Copy)]
+struct InlineIdentityReturn {
+    expression: ExpressionId,
+    producer: ExpressionId,
+    operand: ExpressionId,
+    marker: Span,
+    parameter: Span,
+}
+
+fn finish(candidates: &[Candidate]) -> Vec<Span> {
     let mut proven = Vec::new();
     loop {
         let before = proven.len();
-        for candidate in &candidates {
+        for candidate in candidates {
             if !proven.contains(&candidate.name)
                 && candidate
                     .dependencies
@@ -89,6 +99,7 @@ fn candidates(
     receiver_declaration: impl Fn(Span) -> Option<Span>,
     construction_path: impl Fn(ExpressionId) -> Option<(ExpressionId, Option<Span>)>,
     allow_one_forwarded_source: bool,
+    inline_identity_source: impl Fn(ExpressionId) -> Option<(ExpressionId, ExpressionId)>,
 ) -> Result<Vec<Candidate>, OwnershipCheckingError> {
     let mut result = Vec::new();
     for (_, item) in parsed.ast().items().iter() {
@@ -130,8 +141,23 @@ fn candidates(
         let Some((argument, dependency)) = construction_path(returned) else {
             continue;
         };
+        let mut inline = None;
         let dependencies = if parameter_reference(argument) == Some(expected) {
             [dependency, None]
+        } else if allow_one_forwarded_source
+            && let Some(outer) = dependency
+            && matches!(body, FunctionBody::Expression { .. })
+            && let Some((producer, operand)) = inline_identity_source(returned)
+            && parameter_reference(operand) == Some(expected)
+        {
+            inline = Some(InlineIdentityReturn {
+                expression: returned,
+                producer,
+                operand,
+                marker: syntax.from_span,
+                parameter: expected,
+            });
+            [Some(outer), None]
         } else if allow_one_forwarded_source
             && let Some(outer) = dependency
             && let Some((source, Some(inner))) = construction_path(argument)
@@ -146,6 +172,7 @@ fn candidates(
         result.push(Candidate {
             name: marker_span(*name),
             dependencies,
+            inline,
         });
     }
     Ok(result)
@@ -233,6 +260,7 @@ pub(super) fn collect_single(
             Some((source, Some(name)))
         },
         false,
+        |_| None,
     )?;
-    Ok(finish(candidates))
+    Ok(finish(&candidates))
 }

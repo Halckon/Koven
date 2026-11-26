@@ -5,7 +5,59 @@ use lang_frontend::{
     type_checking::UnitExpressionId,
 };
 
+#[derive(Clone, Copy)]
+pub(super) struct InlineCarrierReturn {
+    pub(super) entry: lang_frontend::name_resolution::UnitSymbolId,
+    pub(super) upstream: lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>,
+}
+
 impl RefineInputs<'_> {
+    /// Only a completed FE receipt can grant the two-level inherited return;
+    /// ordinary short lifetimes and the carrier contract alone grant nothing.
+    pub(super) fn inline_carrier_return(
+        &self,
+        carrier: UnitExpressionId,
+    ) -> Option<InlineCarrierReturn> {
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
+        use lang_frontend::type_checking::{
+            BorrowReturnOrigin, CallableResultSource, ParameterMode,
+        };
+        if self.carrier_return != Some(0) || carrier.source_unit() != self.source_unit {
+            return None;
+        }
+        let [entry] = self.parameters.as_slice() else {
+            return None;
+        };
+        if self.modes.as_slice() != [ParameterMode::Borrow]
+            || self.owned.binding_kind(*entry) != Some(OwnershipBindingKind::Shared)
+        {
+            return None;
+        }
+        let mut receipts = self
+            .owned
+            .borrow_results()
+            .range_return_origins()
+            .iter()
+            .filter(|fact| fact.expression() == carrier);
+        let fact = receipts.next()?;
+        let [outer, upstream] = fact.inline_source()?;
+        let call = self.typed.call(carrier)?;
+        let list = self.typed.call(upstream.call())?;
+        (receipts.next().is_none()
+            && matches!(fact.origin(), UnitLoanTarget::Place(place)
+                if place.is_root() && place.root() == *entry)
+            && outer.call() == carrier
+            && outer.argument() == upstream.call()
+            && upstream.call() != carrier
+            && upstream.call().source_unit() == self.source_unit
+            && upstream.argument().source_unit() == self.source_unit
+            && call.range_construction().is_none()
+            && matches!(call.result_source(),
+                CallableResultSource::Carrier(contract) if contract.origin() == BorrowReturnOrigin::Parameter(0))
+            && list.borrow_return()?.origin() == BorrowReturnOrigin::Parameter(0))
+            .then_some(InlineCarrierReturn { entry: *entry, upstream })
+    }
+
     pub(super) fn inline_range_source(
         &self,
         carrier: UnitExpressionId,

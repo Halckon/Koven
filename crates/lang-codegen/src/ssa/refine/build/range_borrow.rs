@@ -35,6 +35,10 @@ enum SourceOperandContext<'a> {
     Ordinary,
     Reborrow(UnitExpressionId),
     Iteration(&'a lang_frontend::ownership_checking::UnitIterationOwnershipPlan),
+    CarrierReturn {
+        upstream: BorrowSourceLoan<UnitExpressionId>,
+        entry: Slot,
+    },
 }
 
 impl Builder<'_, '_> {
@@ -644,6 +648,27 @@ impl Builder<'_, '_> {
                     continue;
                 }
                 let borrowed = if param_slot == source_index
+                    && let SourceOperandContext::CarrierReturn { upstream, entry } = context
+                {
+                    if upstream.call() != arg_id {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    }
+                    let forwarded = self.lower_result_call(
+                        value_expr,
+                        upstream,
+                        call_arg_span,
+                        Some(Policy::Scoped),
+                        Some(entry),
+                        None,
+                    )?;
+                    if forwarded
+                        .as_ref()
+                        .is_some_and(|(_, parents)| !parents.is_empty())
+                    {
+                        return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
+                    }
+                    forwarded
+                } else if param_slot == source_index
                     && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))
                     && let Some(source) = self.inputs.inline_range_source(
                         call,
@@ -652,7 +677,8 @@ impl Builder<'_, '_> {
                             SourceOperandContext::Iteration(plan) => Some(plan),
                             _ => None,
                         },
-                    ) {
+                    )
+                {
                     // The exact provider and both real exits have already been
                     // validated by inline_range_source. Keep the scoped
                     // operand check without the generic function-wide loop ban.
@@ -802,6 +828,22 @@ impl Builder<'_, '_> {
         iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
         span: Span,
     ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
+        self.lower_range_call_in_context(
+            expression,
+            iteration.map_or(
+                SourceOperandContext::Ordinary,
+                SourceOperandContext::Iteration,
+            ),
+            span,
+        )
+    }
+
+    fn lower_range_call_in_context(
+        &mut self,
+        expression: ExpressionId,
+        context: SourceOperandContext<'_>,
+        span: Span,
+    ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
         let actual = self.ungrouped_expr(expression)?;
         let (Expression::Call { arguments, .. }, call_span) = self.node(actual)? else {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
@@ -832,10 +874,7 @@ impl Builder<'_, '_> {
                 &arguments,
                 &descriptor,
                 index,
-                iteration.map_or(
-                    SourceOperandContext::Ordinary,
-                    SourceOperandContext::Iteration,
-                ),
+                context,
                 call_span,
             )?
         else {
@@ -905,6 +944,11 @@ impl Builder<'_, '_> {
             }
         }
         continued.reverse();
+        if let SourceOperandContext::CarrierReturn { entry, .. } = context
+            && (source == entry || continued.as_slice() != [source])
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
         for read_expr in view_reads {
             self.drops(UnitDropPoint::AfterExpression(self.unit(read_expr)))?;
         }

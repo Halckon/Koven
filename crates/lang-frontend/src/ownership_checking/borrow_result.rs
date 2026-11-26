@@ -56,6 +56,7 @@ pub struct RangeReturnOriginFact<E, T> {
     expression: E,
     origin: T,
     declaration_span: Span,
+    inline_source: Option<[BorrowSourceLoan<E>; 2]>,
 }
 impl<E: Copy, T> RangeReturnOriginFact<E, T> {
     pub(crate) const fn new(expression: E, origin: T, declaration_span: Span) -> Self {
@@ -63,7 +64,17 @@ impl<E: Copy, T> RangeReturnOriginFact<E, T> {
             expression,
             origin,
             declaration_span,
+            inline_source: None,
         }
+    }
+    pub(crate) fn with_inline_source(mut self, source: Option<[BorrowSourceLoan<E>; 2]>) -> Self {
+        self.inline_source = source;
+        self
+    }
+
+    /// Actual returned provider source and its imported-entry BorrowCall acquisition.
+    pub const fn inline_source(&self) -> Option<[BorrowSourceLoan<E>; 2]> {
+        self.inline_source
     }
     /// 实际返回构造/已证明转发的表达式。
     pub const fn expression(&self) -> E {

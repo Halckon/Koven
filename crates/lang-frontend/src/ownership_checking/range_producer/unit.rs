@@ -1,17 +1,46 @@
 //! 将 unit 已选择 target 和 source-qualified 名称投影到同一返回依赖证明。
 use super::*;
+mod inline_identity;
 use crate::{
     name_resolution::{CompilationUnitNames, SourceUnitInput, UnitReferenceTarget},
     type_checking::{CompilationUnitTypes, UnitExpressionId},
 };
+use inline_identity::inline_identity_take;
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Clone, Default)]
+pub(in crate::ownership_checking) struct UnitRangeProducers {
+    names: Vec<Span>,
+    // Key by the actual producer body's source-qualified expression, not an
+    // equal-looking expression in another return or callable.
+    returns: Arc<BTreeMap<UnitExpressionId, Option<InlineIdentityReturn>>>,
+}
+
+impl UnitRangeProducers {
+    pub(in crate::ownership_checking) fn contains(&self, name: &Span) -> bool {
+        self.names.contains(name)
+    }
+
+    pub(in crate::ownership_checking) fn inline_identity(
+        &self,
+        returned: UnitExpressionId,
+        marker: Span,
+        parameter: Span,
+    ) -> Option<(ExpressionId, ExpressionId)> {
+        let fact = self.returns.get(&returned)?.as_ref()?;
+        (fact.marker == marker && fact.parameter == parameter)
+            .then_some((fact.producer, fact.operand))
+    }
+}
 
 pub(in crate::ownership_checking) fn collect_unit(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
     names: &CompilationUnitNames,
     typed: &CompilationUnitTypes,
-) -> Result<Vec<Span>, OwnershipCheckingError> {
+) -> Result<UnitRangeProducers, OwnershipCheckingError> {
     let mut collected = Vec::new();
+    let mut by_return = Vec::new();
     for source in names.index().source_units() {
         let Some(input) = inputs
             .iter()
@@ -22,7 +51,7 @@ pub(in crate::ownership_checking) fn collect_unit(
             });
         };
         let parsed = input.parsed();
-        collected.extend(candidates(
+        let found = candidates(
             sources,
             parsed,
             |expression| {
@@ -98,7 +127,30 @@ pub(in crate::ownership_checking) fn collect_unit(
                 Some((argument, Some(signature.name_span())))
             },
             true,
-        )?);
+            |returned| inline_identity_take(parsed, names, typed, source.id(), returned),
+        )?;
+        by_return.extend(found.iter().filter_map(|candidate| {
+            let fact = candidate.inline?;
+            Some((
+                candidate.name,
+                UnitExpressionId::new(source.id(), fact.expression),
+                fact,
+            ))
+        }));
+        collected.extend(found);
     }
-    Ok(finish(collected))
+    let names = finish(&collected);
+    let mut returns = BTreeMap::new();
+    for (name, key, fact) in by_return {
+        if names.contains(&name) {
+            returns
+                .entry(key)
+                .and_modify(|row| *row = None)
+                .or_insert(Some(fact));
+        }
+    }
+    Ok(UnitRangeProducers {
+        names,
+        returns: Arc::new(returns),
+    })
 }
