@@ -41,7 +41,7 @@ fn shared_parent_field(
         .then_some(*enclosing_capture)
 }
 
-pub(super) fn distinct_thin_fields(
+fn distinct_thin_fields(
     owned: &dyn UnitLoweringFacts,
     typed: &CompilationUnitTypes,
     inner: UnitExpressionId,
@@ -71,8 +71,14 @@ pub(super) fn distinct_thin_fields(
         })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThinChild {
+    ImmediateChoice,
+    IdleProvider,
+}
+
 /// Admit an immediately used lexical child of a selected thin field or one
-/// retaining two independent thin field borrows across a verified idle List loop.
+/// retaining one or two thin field borrows across a verified idle List loop.
 pub(super) fn thin_child(
     owned: &dyn UnitLoweringFacts,
     typed: &CompilationUnitTypes,
@@ -83,7 +89,7 @@ pub(super) fn thin_child(
         &ValidatedCompilationUnitNames,
         &BTreeMap<(usize, usize), UnitSymbolId>,
     ),
-) -> bool {
+) -> Option<ThinChild> {
     let shape = || {
         use lang_frontend::parser::{Item, NameMarker, Statement, VariableKind};
         let two = distinct_thin_fields(owned, typed, inner, outer);
@@ -106,9 +112,9 @@ pub(super) fn thin_child(
         let Statement::LambdaBody { elements } = ast.statements().get(*body).ok()?.payload() else {
             return None;
         };
-        let (bind, terminal) = match elements.as_slice() {
-            [bind, terminal] if !two => (bind, terminal),
-            [bind, idle, terminal] if two => {
+        let (bind, terminal, shape) = match elements.as_slice() {
+            [bind, terminal] if !two => (bind, terminal, ThinChild::ImmediateChoice),
+            [bind, idle, terminal] => {
                 let Statement::For { source, body, .. } =
                     ast.statements().get(*idle).ok()?.payload()
                 else {
@@ -158,7 +164,7 @@ pub(super) fn thin_child(
                 {
                     return None;
                 }
-                (bind, terminal)
+                (bind, terminal, ThinChild::IdleProvider)
             }
             _ => return None,
         };
@@ -202,9 +208,10 @@ pub(super) fn thin_child(
             .resolution()
             .symbols()
             .get(symbol.symbol().index())?;
-        (symbol.source_unit() == outer.source_unit() && declaration.span() == binder).then_some(())
+        (symbol.source_unit() == outer.source_unit() && declaration.span() == binder)
+            .then_some(shape)
     };
-    shape().is_some()
+    shape()
 }
 
 type Staged = BTreeMap<

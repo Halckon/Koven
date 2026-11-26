@@ -3,6 +3,16 @@ use super::{ClosureCaptureOperand, EntityId, Operation, SymbolKind, TerminatorKi
 
 #[test]
 fn readonly_two_thin_parent_loans_survive_provider_until_native_child_drop() {
+    exercise_idle_provider(&["a", "b"], true);
+}
+
+#[test]
+fn readonly_single_thin_parent_slot_survives_the_same_provider() {
+    exercise_idle_provider(&["a"], true);
+    exercise_idle_provider(&["a", "b"], false);
+}
+
+fn exercise_idle_provider(fields_expected: &[&str], native: bool) {
     const SOURCE: &str = r#"
 fun run() {
     val a: move () -> Unit = move { println("a") }
@@ -16,12 +26,26 @@ fun run() {
 }
 fun entry(): Unit { run(); run() }
 "#;
+    let single = SOURCE
+        .replace(
+            concat!(
+                r#"    val b: move () -> Unit = move { println("b") }"#,
+                "\n"
+            ),
+            "",
+        )
+        .replace("; val y = b()", "");
+    let source = if fields_expected.len() == 1 {
+        single.as_str()
+    } else {
+        SOURCE
+    };
     let mut failures = Vec::new();
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("two-thin-fields.ko", SOURCE)
+            UnitSource::analyze_rooted("two-thin-fields.ko", source)
         } else {
-            UnitSource::analyze("two-thin-fields.ko", SOURCE)
+            UnitSource::analyze("two-thin-fields.ko", source)
         };
         let unit = match unit {
             Ok(unit) => unit,
@@ -33,9 +57,9 @@ fun entry(): Unit { run(); run() }
         unit.assert_frontend_clean();
         let ownership = unit.ownership();
         let captures = ownership.captures();
-        assert_eq!(captures.len(), 4);
+        assert_eq!(captures.len(), fields_expected.len() * 2);
         let mut fields = Vec::new();
-        for name in ["a", "b"] {
+        for &name in fields_expected {
             let matching: Vec<_> = captures
                 .iter()
                 .filter(|capture| unit.sources().slice(capture.reference_span()) == Ok(name))
@@ -52,12 +76,13 @@ fun entry(): Unit { run(); run() }
             assert_ne!(parent.lambda(), child.lambda());
             fields.push((parent.lambda(), child.lambda(), parent.source()));
         }
-        assert_eq!(fields[0].0, fields[1].0);
-        assert_eq!(fields[0].1, fields[1].1);
-        assert_ne!(fields[0].2, fields[1].2);
-        eprintln!("{rooted}: two actual independent typed sources; captures {captures:?}");
+        if let [first, second] = fields.as_slice() {
+            assert_eq!(first.0, second.0);
+            assert_eq!(first.1, second.1);
+            assert_ne!(first.2, second.2);
+        }
         let lowered = unit.lower_entry(unit.declaration("entry", SymbolKind::Function));
-        let thick = SOURCE
+        let thick = source
             .replace("fun run() {", "fun run() { val captured = 7;")
             .replacen(
                 r#"move { println("a") }"#,
@@ -92,15 +117,50 @@ fun entry(): Unit { run(); run() }
                         _ => None,
                     })
                     .unwrap();
-                let outer = run
+                let (outer, captures) = run
                     .instructions
                     .iter()
-                    .find_map(|inst| match inst.operation {
-                        Operation::ClosureConstruct { thunk, .. } => module.function(thunk),
+                    .find_map(|inst| match &inst.operation {
+                        Operation::ClosureConstruct {
+                            thunk, captures, ..
+                        } => Some((module.function(*thunk).unwrap(), captures)),
                         _ => None,
                     })
                     .unwrap();
-                assert_two_field_provider_lifetime(outer);
+                assert_eq!(captures.len(), fields_expected.len());
+                let mut actual_functions = std::collections::BTreeSet::new();
+                for (capture, name) in captures.iter().zip(fields_expected) {
+                    let ClosureCaptureOperand::Owned(pointer) = capture else {
+                        panic!("real owned thin parent field");
+                    };
+                    let target = run
+                        .instructions
+                        .iter()
+                        .find_map(|inst| match inst.operation {
+                            Operation::FunctionAddress { target }
+                                if inst.results == [EntityId::Value(*pointer)] =>
+                            {
+                                Some(target)
+                            }
+                            _ => None,
+                        })
+                        .expect(
+                            "physical original leaf value forms the corresponding parent field",
+                        );
+                    assert!(actual_functions.insert(target));
+                    let crate::ssa::model::Origin::Source(span) =
+                        module.function(target).unwrap().origin
+                    else {
+                        panic!("original named source leaf, not a synthetic thunk");
+                    };
+                    assert!(
+                        unit.sources()
+                            .slice(span)
+                            .unwrap()
+                            .contains(&format!(r#"println("{name}")"#))
+                    );
+                }
+                assert_field_provider_lifetime(outer, fields_expected.len());
                 let child = outer
                     .instructions
                     .iter()
@@ -109,7 +169,7 @@ fun entry(): Unit { run(); run() }
                         _ => None,
                     })
                     .unwrap();
-                for (index, name) in ["a", "b"].into_iter().enumerate() {
+                for (index, name) in fields_expected.iter().copied().enumerate() {
                     let invoked = child
                         .instructions
                         .iter()
@@ -148,6 +208,9 @@ fun entry(): Unit { run(); run() }
 
                 crate::ssa::verify::verify_program(&program).unwrap();
                 let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+                if !native {
+                    continue;
+                }
                 let directory = crate::native_tests::TestDirectory::create();
                 let input = directory.join("two-parent-loans.ll");
                 let output = directory.join("two-parent-loans");
@@ -161,9 +224,12 @@ fun entry(): Unit { run(); run() }
                 assert!(linked.status.success(), "{linked:?}");
                 crate::native_tests::boxed_enum_tests::assert_success(
                     &std::process::Command::new(output).output().unwrap(),
-                    b"f\na\nb\nf\na\nb\n",
+                    if fields_expected.len() == 1 {
+                        b"f\na\nf\na\n"
+                    } else {
+                        b"f\na\nb\nf\na\nb\n"
+                    },
                 );
-                eprintln!("{rooted}: lowered with verified SSA and LLVM");
             }
             Err(error) => failures.push(format!(
                 "{rooted}: {:?} {:?} {:?}",
@@ -176,7 +242,7 @@ fun entry(): Unit { run(); run() }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-fn assert_two_field_provider_lifetime(outer: &crate::ssa::model::Function) {
+fn assert_field_provider_lifetime(outer: &crate::ssa::model::Function, width: usize) {
     use crate::ssa::model::{Edge, Function};
     fn follows(function: &Function, actual: EntityId, expected: EntityId) -> bool {
         let mut todo = vec![actual];
@@ -235,14 +301,17 @@ fn assert_two_field_provider_lifetime(outer: &crate::ssa::model::Function) {
     let Operation::ClosureConstruct { captures, .. } = &make.operation else {
         unreachable!();
     };
-    let [
-        ClosureCaptureOperand::Shared(a),
-        ClosureCaptureOperand::Shared(b),
-    ] = captures.as_slice()
-    else {
-        panic!("exact two shared child captures");
-    };
-    assert_ne!(a, b);
+    assert_eq!(captures.len(), width);
+    let loans = captures
+        .iter()
+        .map(|capture| match capture {
+            ClosureCaptureOperand::Shared(loan) => *loan,
+            _ => panic!("only shared child captures"),
+        })
+        .collect::<Vec<_>>();
+    if let [a, b] = loans.as_slice() {
+        assert_ne!(a, b);
+    }
     let child = make.results[0];
     let start = unique(&|i| matches!(i.operation, Operation::ContainerLength { .. }));
     let call = unique(&|i| {
@@ -264,8 +333,8 @@ fn assert_two_field_provider_lifetime(outer: &crate::ssa::model::Function) {
         if index == field && outer.blocks[0].parameters == [EntityId::Loan(base)])
         })
     };
-    let fields = [parent(0), parent(1)];
-    for (index, loan) in [*a, *b].into_iter().enumerate() {
+    let fields = (0..width).map(parent).collect::<Vec<_>>();
+    for (index, loan) in loans.into_iter().enumerate() {
         let parent = fields[index];
         let reborrow = unique(&|i| i.results == [EntityId::Loan(loan)]);
         let Operation::SharedReborrow { source } = reborrow.operation else {
@@ -277,8 +346,10 @@ fn assert_two_field_provider_lifetime(outer: &crate::ssa::model::Function) {
             matches!(i.operation, Operation::BorrowEnd { loan }
             if follows(outer, EntityId::Loan(loan), EntityId::Loan(source)))
         });
-        assert!(!matches!(end.operation, Operation::BorrowEnd { loan }
-            if follows(outer, EntityId::Loan(loan), fields[1 - index].results[0])));
+        if width == 2 {
+            assert!(!matches!(end.operation, Operation::BorrowEnd { loan }
+                if follows(outer, EntityId::Loan(loan), fields[1 - index].results[0])));
+        }
         assert_eq!(end.block, drop.block);
         assert!(drop.id.index() < end.id.index());
     }

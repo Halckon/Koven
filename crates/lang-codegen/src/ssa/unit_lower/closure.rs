@@ -387,8 +387,8 @@ pub(in crate::ssa) mod layout {
                 let enclosing = if let Some(&(lambda, parent_span)) = parents.next() {
                     let parent = UnitExpressionId::new(instance.source_unit(), lambda);
                     let list = nested::admit(owned, typed, id, parent);
-                    if !list
-                        && nested::thin_child(
+                    if !list {
+                        thin_parent = nested::thin_child(
                             owned,
                             typed,
                             parsed,
@@ -396,8 +396,7 @@ pub(in crate::ssa) mod layout {
                             parent,
                             (names, &references),
                         )
-                    {
-                        thin_parent = Some(parent_span);
+                        .map(|shape| (parent_span, shape));
                     }
                     if parents.next().is_some() || (thin_parent.is_none() && !list) {
                         return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
@@ -812,9 +811,7 @@ pub(in crate::ssa) mod layout {
                             })
                             .flatten()
                             .or_else(|| {
-                                if thin_parent.is_some()
-                                    && enclosing.is_some_and(|parent| nested::distinct_thin_fields(owned, typed, id, parent))
-                                {
+                                if let Some((parent_span, nested::ThinChild::IdleProvider)) = thin_parent {
                                     let unit = names.names().source_units().get(symbol.source_unit().index())?;
                                     let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
                                     let &(_, _, VariableKind::Val, initializer) = locals.get(&declaration.span().start())? else { return None; };
@@ -824,7 +821,7 @@ pub(in crate::ssa) mod layout {
                                         || module.type_ownership(leaf.callable) != Some(crate::ssa::model::Ownership::MoveOnly)
                                     { return None; }
                                     return owned_pointer_capture_layout(parsed, (names, typed, owned), locals, symbol, concrete,
-                                        (instance.span(), thin_parent?), |_| None).map(|()| capture_layout::CapturedLayout::Pointer);
+                                        (instance.span(), parent_span), |_| None).map(|()| capture_layout::CapturedLayout::Pointer);
                                 }
                                 capture_layout::owned_thin_choice(
                                     module,
@@ -834,7 +831,7 @@ pub(in crate::ssa) mod layout {
                                     locals,
                                     symbol,
                                     concrete,
-                                    (instance.span(), thin_parent.unwrap_or(capture_span)),
+                                    (instance.span(), thin_parent.map_or(capture_span, |(span, _)| span)),
                                     || {
                                         let index = mutable_layout.get_or_insert_with(|| {
                                             MutablePointerLayoutFacts::index(
