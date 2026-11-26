@@ -9,6 +9,8 @@ mod computed_callee;
 mod conditional_alias;
 #[path = "guarded_capture_unit_retirement_tests/conditional_reselect.rs"]
 mod conditional_reselect;
+#[path = "guarded_capture_unit_retirement_tests/enclosing_list_loop.rs"]
+mod enclosing_list_loop;
 #[path = "guarded_capture_unit_retirement_tests/held_owner.rs"]
 mod held_owner;
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]

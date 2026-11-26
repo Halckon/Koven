@@ -66,8 +66,6 @@ mod capture_owner_identity;
 mod elvis_continuations;
 #[path = "ownership_iteration/enclosing_leaf_snapshots.rs"]
 mod enclosing_leaf_snapshots;
-#[path = "ownership_iteration/enclosing_owned_captures.rs"]
-mod enclosing_owned_captures;
 #[path = "ownership_iteration/formed_capture_instances.rs"]
 mod formed_capture_instances;
 #[path = "ownership_iteration/loop_carried_choices.rs"]

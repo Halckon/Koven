@@ -294,3 +294,40 @@ fn selected_thin_idle_provider_rejects_original_parent_slot_moves() {
         }
     }
 }
+
+#[test]
+fn exact_enclosing_owned_list_loop_contract_rejects_second_move() {
+    // The parent owns xs; an ordinary invocation lends a readonly environment
+    // and cannot move its physical field into the child.
+    const SOURCE: &str = r#"fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>) {
+            val outer: move () -> Unit = move {
+                var f: move () -> Unit = move { read(xs) }
+                for (_ in listOf(1)) {}
+                val used = f()
+            }
+            val used = outer()
+        }"#;
+    assert_eq!(SOURCE.len(), 288);
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("enclosing-owned-list-original.ko", SOURCE, rooted);
+        let facts = fixture.shared();
+        let [error] = facts.diagnostics() else {
+            panic!("{rooted}: {:?}", facts.diagnostics());
+        };
+        assert_eq!(error.code().to_string(), "L0138");
+        assert_eq!(fixture.sources.slice(error.primary_span()), Ok("xs"));
+        assert_eq!(
+            error.primary_span().start(),
+            SOURCE.find("read(xs) }").unwrap() + 5
+        );
+        let [DiagnosticDetail::Label(label)] = error.details() else {
+            panic!("real owning source declaration");
+        };
+        assert_eq!(fixture.sources.slice(label.span()), Ok("xs"));
+        assert_eq!(label.span().start(), SOURCE.find("own xs:").unwrap() + 4);
+        assert!(facts.deferred().is_empty() && facts.iterations().is_empty());
+        assert!(facts.drops().is_empty() && facts.value_deliveries().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}
