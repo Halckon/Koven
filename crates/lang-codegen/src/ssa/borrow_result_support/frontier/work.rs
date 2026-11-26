@@ -132,3 +132,109 @@ fun second() { consume(-40) }";
         );
     }
 }
+
+#[test]
+fn indexed_binding_resolves_real_function_around_lambda_and_preserves_rejection_order() {
+    use super::{Frontier, contains};
+    use lang_frontend::{
+        lexer::lex,
+        parser::{Expression, Item, parse_file},
+        source::SourceMap,
+    };
+    use std::collections::BTreeSet;
+
+    let text = r#"
+fun produce(n: Int): Int = n
+class Fixture {
+    fun permit(stop: Boolean): Unit {
+        val thunk: () -> Int = { -> produce(1) }
+        if (stop) { return }
+    }
+    fun ordered(stop: Boolean): Unit {
+        while (stop) { break }
+        val thunk: () -> Int = { -> produce(2) }
+        if (stop) { return }
+    }
+}
+"#;
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("frontier-binding-order.ko", text)
+        .unwrap();
+    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let index = Frontier::build(&parsed, source);
+    for (name, marker, has_loop) in [
+        ("permit", "produce(1)", false),
+        ("ordered", "produce(2)", true),
+    ] {
+        let start = text.find(marker).unwrap();
+        let marker = sources.span(source, start, start + marker.len()).unwrap();
+        let scope = index
+            .containing_function(marker)
+            .expect("actual function containing lambda");
+        assert!(
+            sources
+                .slice(scope)
+                .unwrap()
+                .starts_with(&format!("fun {name}("))
+        );
+        assert!(parsed.ast().items().iter().any(|(_, node)| {
+            matches!(node.payload(), Item::Function { .. }) && node.span() == scope
+        }));
+        let mut exact = BTreeSet::new();
+        let mut if_only = BTreeSet::new();
+        let mut return_only = BTreeSet::new();
+        for (id, node) in parsed
+            .ast()
+            .expressions()
+            .iter()
+            .filter(|(_, node)| contains(scope, node.span()))
+        {
+            match node.payload() {
+                Expression::If { .. } => {
+                    if_only.insert(id.index());
+                }
+                Expression::Return { .. } => {
+                    return_only.insert(id.index());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((if_only.len(), return_only.len()), (1, 1));
+        exact.extend(if_only.iter().chain(&return_only).copied());
+        let legacy = |allowed| {
+            super::super::binding(
+                &parsed,
+                marker,
+                false,
+                &[],
+                allowed,
+                None,
+                |_| None,
+                |_, _| false,
+                |_| false,
+            )
+        };
+        let indexed = |allowed| index.ordinary_binding(marker, allowed);
+        for (allowed, wanted) in [
+            (None, Some("return")),
+            (Some(&if_only), Some("return")),
+            (Some(&return_only), Some("if (stop) { return }")),
+            (Some(&exact), has_loop.then_some("while (stop) { break }")),
+        ] {
+            let old = legacy(allowed).err().map(|err| (err.kind, err.span));
+            let new = indexed(allowed).err().map(|err| (err.kind, err.span));
+            assert_eq!(new, old);
+            assert_eq!(
+                new.and_then(|(_, span)| span)
+                    .map(|span| sources.slice(span).unwrap()),
+                wanted
+            );
+        }
+    }
+}
