@@ -8,20 +8,21 @@ use crate::{
 
 #[test]
 fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
-    assert_direct_iteration(None);
+    assert_direct_iteration(None, true);
 }
 
 #[test]
 fn direct_inline_range_iteration_break_and_exhaustion_retire_move_once() {
-    assert_direct_iteration(Some("break"));
+    assert_direct_iteration(Some("break"), true);
 }
 
 #[test]
 fn direct_inline_range_iteration_continue_retires_only_its_element() {
-    assert_direct_iteration(Some("continue"));
+    assert_direct_iteration(Some("continue"), true);
+    assert_direct_iteration(Some("continue"), false);
 }
 
-fn assert_direct_iteration(jump: Option<&str>) {
+fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
     let source = "package app
         import koven.algorithms.take
         fun id(xs: List<Int>): borrow List<Int> from xs = xs
@@ -40,7 +41,7 @@ fn assert_direct_iteration(jump: Option<&str>) {
     } else {
         source.to_owned()
     };
-    let (program, entry) = unit_with_provider_order(&source, "", true);
+    let (program, entry) = unit_with_provider_order(&source, "", app_first);
     let module = program.module(entry.module()).unwrap();
     let body = module
         .functions
@@ -334,6 +335,11 @@ fn assert_direct_iteration(jump: Option<&str>) {
         assert!(entered.iter().any(|op| ends_element(op)));
     }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    // The second provider order tests real source IDs through SSA and LLVM;
+    // native execution of this same fixture only needs the first order.
+    if !app_first {
+        return;
+    }
     if let Some(jump) = jump {
         let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
         let expected: &[u8] = if jump == "break" {
