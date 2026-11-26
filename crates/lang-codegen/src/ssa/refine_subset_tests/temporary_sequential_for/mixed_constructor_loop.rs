@@ -40,6 +40,54 @@ fn ordinary_if_with_two_locally_completing_loops_keeps_compatibility() {
 }
 
 #[test]
+fn ordinary_two_continuing_constructor_arms_preserve_fields_on_compatibility() {
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+
+    let source = TERMINATING_CONSTRUCTOR_PREFIX
+        .replace("while (true) { return }", "loop { break }")
+        .replace(
+            "            })\n        }",
+            "            })\n            if (result.first != 1) { println(\"wrong first\"); return }\n            if (result.second == 1) { println(\"one\") } else {\n                if (result.second == 2) { println(\"two\") } else { println(\"wrong second\") }\n            }\n        }",
+        );
+    assert_eq!(source.matches("loop { break }").count(), 2);
+    assert_eq!(source.matches("result.first").count(), 1);
+    let text = format!("package p\n{source}\nfun main(): Unit {{ f(true); f(false) }}");
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(&mut sources, "p/main.ko", &text);
+    let (env, types) = standard_environments();
+    for (index, input) in [
+        SourceUnitInput::new("root", "p/main.ko", id, &file),
+        SourceUnitInput::memory_document(id, &file),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let inputs = [input];
+        let (names, typed, owned) = analyze(&sources, &inputs, &env, &types);
+        let entry = crate::ssa::unit_lower_test_support::declaration(&names, "p", "main");
+        let (lowered, routed) = crate::ssa::refine::observe_routing(|| {
+            crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                &sources, &inputs, &names, &types, &typed, &owned, entry,
+            )
+        });
+        let (program, entry) =
+            lowered.unwrap_or_else(|error| panic!("routes={routed:?}; {error:?}"));
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .expect("ordinary constructor caller is emitted");
+        assert!(!routed.contains(&function.name), "{routed:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        if index == 0 {
+            let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
+            assert_success(&run, b"first argument\none\nfirst argument\ntwo\n");
+        }
+    }
+}
+
+#[test]
 fn independently_anchored_two_continuing_constructor_arms_feed_same_owner() {
     check_constructor(true, true);
 }
