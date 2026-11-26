@@ -11,6 +11,7 @@ use crate::{
 pub struct UnitConditionalAliasCleanup {
     scope: UnitStatementId,
     statements: [UnitStatementId; 3],
+    prefix: Option<(UnitStatementId, UnitExpressionId)>,
     split: UnitExpressionId,
     when_condition: Option<UnitExpressionId>,
     call: UnitExpressionId,
@@ -31,6 +32,7 @@ impl UnitConditionalAliasCleanup {
         Self {
             scope: statement(site.scope),
             statements: site.statements.map(statement),
+            prefix: site.prefix.map(|(id, call)| (statement(id), call)),
             split: site.split,
             when_condition: site.when_condition,
             call: site.call,
@@ -52,6 +54,20 @@ impl UnitConditionalAliasCleanup {
     /// Original immutable declaration, alias move, and terminal binding statements.
     pub const fn statements(&self) -> [UnitStatementId; 3] {
         self.statements
+    }
+
+    /// Prior direct invocation that retained the same chosen environment and both guarded capture witnesses.
+    pub const fn prefix(&self) -> Option<(UnitStatementId, UnitExpressionId)> {
+        self.prefix
+    }
+
+    /// All source statements in execution order.
+    pub fn ordered_statements(&self) -> impl Iterator<Item = UnitStatementId> {
+        let [first, alias, terminal] = self.statements;
+        [first, alias]
+            .into_iter()
+            .chain(self.prefix.map(|(statement, _)| statement))
+            .chain([terminal])
     }
 
     /// Selecting conditional and terminal chosen call respectively.

@@ -22,6 +22,7 @@ struct Leaf<'a> {
     expected: &'a [UnitDropFact],
     sources: &'a [UnitSymbolId],
     actions: &'a [Action; 3],
+    prior_call: Option<Span>,
 }
 
 type Borrowed = (FunctionId, SsaTypeId, Span);
@@ -35,15 +36,14 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
-        let [first, alias, invoke] = *statements else {
-            return Err(missing());
-        };
+        let [first, alias, invoke] = receipt.statements().map(UnitStatementId::statement);
         let (split, call) = receipt.points();
         let (initial, chosen) = receipt.bindings();
         if receipt.scope() != scope
-            || receipt.statements()
-                != [first, alias, invoke]
-                    .map(|id| UnitStatementId::new(self.inputs.source_unit, id))
+            || !receipt.ordered_statements().eq(statements
+                .iter()
+                .copied()
+                .map(|id| UnitStatementId::new(self.inputs.source_unit, id)))
             || initial == chosen
             || !self.loops.is_empty()
             || !self.active_views.is_empty()
@@ -128,6 +128,45 @@ impl Builder<'_, '_> {
             None
         };
 
+        let prior_call = if let Some((statement, earlier)) = receipt.prefix() {
+            let expression = self.alias_initializer(statement.statement(), span)?;
+            let (
+                Expression::Call {
+                    callee, arguments, ..
+                },
+                span,
+            ) = self.node(expression)?
+            else {
+                return Err(missing());
+            };
+            let (Expression::Name, callee_span) = self.node(self.ungrouped_expr(callee)?)? else {
+                return Err(missing());
+            };
+            let earlier_descriptor = self.inputs.typed.call(earlier).ok_or_else(missing)?;
+            if self.unit(expression) != earlier
+                || earlier == call
+                || borrowed.is_some()
+                || self.reference(callee_span)? != chosen
+                || !arguments.is_empty()
+                || earlier_descriptor.target() != UnitCallTarget::FunctionValue
+                || earlier_descriptor.aborts()
+                || earlier_descriptor.receiver().is_some()
+                || !earlier_descriptor.arguments().is_empty()
+                || !self.is_unit(self.expression_type(expression)?)
+                || !self
+                    .collect_drops(UnitDropPoint::CallReturn(earlier))
+                    .is_empty()
+                || !self
+                    .collect_drops(UnitDropPoint::AfterStatement(statement))
+                    .is_empty()
+            {
+                return Err(missing());
+            }
+            Some(span)
+        } else {
+            None
+        };
+
         let (split_expression, split_span) = self.node(split.expression())?;
         let (condition, bodies) =
             conditional_alias_split(receipt, &split_expression).ok_or_else(missing)?;
@@ -176,6 +215,7 @@ impl Builder<'_, '_> {
                     expected: &receipt.branch_exits()[index],
                     sources: &sources,
                     actions: &actions[index],
+                    prior_call,
                 },
                 flat,
                 borrowed,
@@ -204,6 +244,7 @@ impl Builder<'_, '_> {
             expected,
             sources,
             actions,
+            prior_call,
         } = leaf;
         let missing = || error(LoweringErrorKind::MissingFact, call_span);
         let point = flat.point();
@@ -270,6 +311,16 @@ impl Builder<'_, '_> {
             self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
         self.emit_drops(&unselected)?;
         self.finish_drops(&rows);
+        if let Some(span) = prior_call {
+            self.push(
+                ROp::CallableInvoke {
+                    callable: chosen_owner,
+                    arguments: Vec::new(),
+                },
+                Vec::new(),
+                span,
+            )?;
+        }
         if let Some((callee, view, chosen_span)) = borrowed {
             let (lent, loan) =
                 self.lend_callable_owner(chosen_owner, physical, view, chosen_span, call_span)?;
@@ -426,6 +477,7 @@ impl Builder<'_, '_> {
                     expected: &receipt.branch_exits()[index],
                     sources: &sources,
                     actions: &receipt.actions()[index],
+                    prior_call: None,
                 },
                 flat,
                 None,

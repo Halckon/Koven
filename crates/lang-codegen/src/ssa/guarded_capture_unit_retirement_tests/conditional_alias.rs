@@ -851,3 +851,111 @@ fn exact_replacement_choice_native_calls_old_then_selected_and_releases_each_onc
     );
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"old\nleft\nold\nright\n");
 }
+
+#[test]
+fn conditional_alias_reuses_each_selected_capture_until_its_second_call() {
+    use crate::ssa::model::TerminatorKind;
+    let source = ORIGINAL.replace(
+        "val used = chosen()",
+        "val first = chosen()
+val used = chosen()",
+    );
+    for rooted in [false, true] {
+        let analyze = |text| {
+            match rooted {
+                true => UnitSource::analyze_rooted("twice-selected-alias.ko", text),
+                false => UnitSource::analyze("twice-selected-alias.ko", text),
+            }
+            .unwrap()
+        };
+        let unit = analyze(&source);
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("the two-call guarded receipt must be consumed by ordinary Refine");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let start = function.block(function.entry_block().unwrap()).unwrap();
+        let [EntityId::Value(left), EntityId::Value(right), _] = start.parameters.as_slice() else {
+            panic!("two originals and one condition");
+        };
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &start.terminator.as_ref().unwrap().kind
+        else {
+            panic!("one source condition chooses the two concrete arms");
+        };
+        for (edge, selected, unselected) in
+            [(when_true, *left, *right), (when_false, *right, *left)]
+        {
+            let arm = function.block(edge.target).unwrap();
+            let actual = |value| {
+                let i = edge
+                    .arguments
+                    .iter()
+                    .position(|&argument| argument == EntityId::Value(value))
+                    .unwrap();
+                let EntityId::Value(value) = arm.parameters[i] else {
+                    unreachable!()
+                };
+                value
+            };
+            let (selected, unselected) = (actual(selected), actual(unselected));
+            let mut form = None;
+            let mut events = Vec::new();
+            for id in &arm.instructions {
+                let inst = &function.instructions[id.index()];
+                match inst.operation {
+                    Operation::ClosureConstruct { .. } => {
+                        let [EntityId::Value(value)] = inst.results.as_slice() else {
+                            unreachable!()
+                        };
+                        assert!(form.replace(*value).is_none());
+                        events.push("form");
+                    }
+                    Operation::CallableInvoke { callable, .. } => {
+                        assert_eq!(Some(callable), form);
+                        events.push("invoke");
+                    }
+                    Operation::Drop { owner } if Some(owner) == form => events.push("end-env"),
+                    Operation::Drop { owner } if owner == selected => events.push("end-selected"),
+                    Operation::Drop { owner } if owner == unselected => {
+                        events.push("drop-unselected")
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                events,
+                [
+                    "form",
+                    "drop-unselected",
+                    "invoke",
+                    "invoke",
+                    "end-env",
+                    "end-selected"
+                ]
+            );
+        }
+
+        // Another ordinary use is not silently collapsed into the terminal one.
+        let third = source.replace(
+            "val used = chosen()",
+            "val middle = chosen()
+val used = chosen()",
+        );
+        let unit = analyze(&third);
+        unit.assert_frontend_clean();
+        assert!(
+            unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+                .is_err()
+        );
+    }
+}

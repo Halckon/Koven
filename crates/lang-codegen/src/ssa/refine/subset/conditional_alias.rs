@@ -15,7 +15,7 @@ impl Checker<'_, '_> {
             || !elements
                 .iter()
                 .copied()
-                .eq(receipt.statements().map(UnitStatementId::statement))
+                .eq(receipt.ordered_statements().map(UnitStatementId::statement))
         {
             return false;
         }
@@ -26,6 +26,13 @@ impl Checker<'_, '_> {
         if split.source_unit() != self.inputs.source_unit
             || call.source_unit() != self.inputs.source_unit
             || !self.call(call.expression(), values)
+        {
+            return false;
+        }
+        if let Some((_, earlier)) = receipt.prefix()
+            && (earlier.source_unit() != self.inputs.source_unit
+                || receipt.view_end().is_some()
+                || !self.call(earlier.expression(), &[]))
         {
             return false;
         }
