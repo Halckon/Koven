@@ -310,7 +310,7 @@ impl Checker<'_> {
         let valued = match jump.payload() {
             Expression::Return {
                 value: Some(value), ..
-            } if else_branch.is_none() && self.inline_range_int_literal(*value) => true,
+            } if self.inline_range_int_literal(*value) => true,
             Expression::Return { value: None, .. }
             | Expression::Break { .. }
             | Expression::Continue { .. } => false,

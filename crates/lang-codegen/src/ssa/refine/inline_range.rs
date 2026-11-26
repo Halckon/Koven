@@ -319,37 +319,29 @@ impl RefineInputs<'_> {
                         Expression::Return { value: None, .. } => Exit::Return(jump),
                         Expression::Return {
                             value: Some(value), ..
-                        } if else_branch.is_none()
-                            && ast.expressions().get(*value).ok().is_some_and(|node| {
-                                let Expression::Literal(
-                                    lang_frontend::parser::LiteralKind::Integer(
-                                        kind
-                                        @ lang_frontend::parser::IntegerLiteralKind::Unsuffixed,
-                                    ),
-                                ) = node.payload()
-                                else {
-                                    return false;
-                                };
-                                self.sources
-                                    .slice(node.span())
-                                    .ok()
-                                    .and_then(|text| {
-                                        lang_frontend::type_checking::integer_literal_magnitude(
-                                            text, *kind,
-                                        )
-                                    })
-                                    .is_some()
-                            })
-                            && self
-                                .typed
-                                .expression_type(UnitExpressionId::new(
-                                    statement.source_unit(),
-                                    *value,
-                                ))
-                                .and_then(|ty| self.typed.types().get(ty))
-                                == Some(&lang_frontend::type_checking::UnitTypeKind::Builtin(
-                                    lang_frontend::type_checking::BuiltinType::Int,
-                                )) =>
+                        } if ast.expressions().get(*value).ok().is_some_and(|node| {
+                            let Expression::Literal(lang_frontend::parser::LiteralKind::Integer(
+                                kind @ lang_frontend::parser::IntegerLiteralKind::Unsuffixed,
+                            )) = node.payload()
+                            else {
+                                return false;
+                            };
+                            self.sources
+                                .slice(node.span())
+                                .ok()
+                                .and_then(|text| {
+                                    lang_frontend::type_checking::integer_literal_magnitude(
+                                        text, *kind,
+                                    )
+                                })
+                                .is_some()
+                        }) && self
+                            .typed
+                            .expression_type(UnitExpressionId::new(statement.source_unit(), *value))
+                            .and_then(|ty| self.typed.types().get(ty))
+                            == Some(&lang_frontend::type_checking::UnitTypeKind::Builtin(
+                                lang_frontend::type_checking::BuiltinType::Int,
+                            )) =>
                         {
                             Exit::Return(jump)
                         }

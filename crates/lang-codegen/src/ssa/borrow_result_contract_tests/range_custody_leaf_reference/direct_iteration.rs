@@ -49,6 +49,12 @@ fn direct_inline_range_iteration_early_int_return_uses_separate_operands_and_cle
 }
 
 #[test]
+fn direct_inline_range_iteration_else_int_return_preserves_real_false_edge() {
+    assert_direct_iteration_arm(Some("return 7"), true, true);
+    assert_direct_iteration_arm(Some("return 7"), false, true);
+}
+
+#[test]
 fn direct_inline_range_iteration_zero_result_is_distinct_from_zero_iterations() {
     assert_direct_iteration(Some("return 0"), true);
     assert_direct_iteration(Some("return 0"), false);
@@ -63,7 +69,18 @@ fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
     for (body, tail) in [
         ("observe(item); if (stop) { return 3 + 4 }", "return 9"),
         ("observe(item); if (stop) { return -1 }", "return 9"),
-        ("observe(item); if (stop) {} else { return 0 }", "return 9"),
+        (
+            "observe(item); if (stop) { observe(item) } else { return 7 }",
+            "return 9",
+        ),
+        (
+            "observe(item); if (stop) {} else { return 3 + 4 }",
+            "return 9",
+        ),
+        (
+            "observe(item); if (stop) {} else { if (stop) { return 7 } }",
+            "return 9",
+        ),
         ("if (stop) { return 7 }; observe(item)", "return 9"),
         ("observe(item); if (stop) { return 7 }", "return 4 + 5"),
         ("observe(item); if (!stop) { return 7 }", "return 9"),
@@ -153,15 +170,17 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         _ => None,
     };
     let source = if let Some(value) = valued_return {
+        let jump = if else_arm {
+            format!("if (stop) {{}} else {{ return {value} }} }}")
+        } else {
+            format!("if (stop) {{ return {value} }} }}")
+        };
         source
             .replace(
                 "run(count: Int, stop: Boolean): Unit",
                 "run(count: Int, stop: Boolean): Int",
             )
-            .replace(
-                &format!("if (stop) {{ return {value} }} }}"),
-                &format!("if (stop) {{ return {value} }} }}; return 9"),
-            )
+            .replace(&jump, &format!("{jump}; return 9"))
             .replace(
                 r#"else { println("wrong") }"#,
                 r#"else if (item == 0) { println("0") } else { println("wrong") }"#,
