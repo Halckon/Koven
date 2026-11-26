@@ -358,3 +358,69 @@ fn while_condition_replacement_reaches_the_following_loop() {
         b"initial\ninitial\n",
     );
 }
+
+#[test]
+fn concrete_capture_is_retained_across_sequential_provider_exhaustion() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, flags: List<Boolean>) {
+    val f: () -> Unit = { read(xs) }
+    for (_ in flags) { val invoked = f() }
+    val used = f()
+}";
+    let mut accepted = true;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("invariant-capture.ko", SOURCE)
+        } else {
+            UnitSource::analyze("invariant-capture.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = match unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+        {
+            Ok(result) => result,
+            Err(error) => {
+                accepted = false;
+                eprintln!(
+                    "rooted={rooted}: {error:?}, source={:?}",
+                    error.span.and_then(|span| unit.sources().slice(span).ok())
+                );
+                continue;
+            }
+        };
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let mut formed = function
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }));
+        let formation = formed.next().expect("one original physical closure");
+        assert!(formed.next().is_none(), "loop must not reform the closure");
+        let invokes: Vec<_> = function
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::CallableInvoke { .. }))
+            .collect();
+        assert_eq!(invokes.len(), 2);
+        assert_ne!(invokes[0].block, invokes[1].block);
+        assert!(formation.id.index() < invokes[0].id.index());
+        let post = invokes[1];
+        assert!(
+            function
+                .instructions
+                .iter()
+                .any(|inst| inst.block == post.block
+                    && inst.id.index() > post.id.index()
+                    && matches!(inst.operation, Operation::Drop { .. }))
+        );
+    }
+    assert!(
+        accepted,
+        "ordinary SSA must lower the concrete invariant without an ABI extension"
+    );
+}
