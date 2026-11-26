@@ -553,7 +553,9 @@ fun run(own xs: List<Int>) {
             .instructions
             .iter()
             .find_map(|inst| match inst.operation {
-                Operation::BorrowBegin { place, .. } if inst.results == [EntityId::Loan(parent)] => {
+                Operation::BorrowBegin { place, .. }
+                    if inst.results == [EntityId::Loan(parent)] =>
+                {
                     Some(place)
                 }
                 _ => None,
