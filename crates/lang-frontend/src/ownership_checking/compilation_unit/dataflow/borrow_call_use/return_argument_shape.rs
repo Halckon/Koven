@@ -467,6 +467,8 @@ impl Checker<'_> {
             .iter()
             .copied()
             .filter_map(|item| {
+                #[cfg(test)]
+                pair::work::visit(pair::work::Lane::SourceItem);
                 let Item::Function {
                     extension_receiver: None,
                     form:

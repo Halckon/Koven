@@ -1,4 +1,6 @@
 //! Move real pending source tokens across inner return; do not reconstruct ends from facts.
+#[cfg(test)]
+use super::super::borrow_call_use::return_argument_shape::pair::work::{Lane, visit};
 use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::ownership_checking::{
     UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
@@ -259,6 +261,8 @@ impl DropPlanner<'_, '_> {
             .into_iter()
             .enumerate()
         {
+            #[cfg(test)]
+            visit(Lane::NormalRow);
             let [consumer, _] = transaction.ended_loans();
             let key = (consumer.call(), consumer.argument());
             if candidates.contains_key(&key) {
@@ -276,6 +280,8 @@ impl DropPlanner<'_, '_> {
             .map(|&(_, exit, _)| (exit.index(), Vec::new()))
             .collect();
         for (ordinal, (point, action)) in self.iteration_actions.iter().enumerate() {
+            #[cfg(test)]
+            visit(Lane::CleanupRow);
             if let PlannerDropPoint::ControlTransfer(exit) = point
                 && let Some(records) = actions.get_mut(&exit.index())
             {
@@ -388,6 +394,8 @@ impl DropPlanner<'_, '_> {
         let mut ends = Vec::new();
         let mut drops = Vec::new();
         for &(ordinal, action) in actions {
+            #[cfg(test)]
+            visit(Lane::JointTerminalRow);
             match action {
                 Action::EndCallLoan(loan) => ends.push((ordinal, loan)),
                 Action::Drop(drop) => drops.push((ordinal, drop)),
@@ -477,6 +485,8 @@ impl DropPlanner<'_, '_> {
         let mut parent = None;
         let mut release = None;
         for &(ordinal, action) in actions {
+            #[cfg(test)]
+            visit(Lane::FragmentTerminalRow);
             match action {
                 Action::EndCallLoan(loan) if loan == consumer => {
                     if child.replace(ordinal).is_some() {

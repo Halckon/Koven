@@ -1,6 +1,9 @@
 //! Exact jointly verified prefix of a plain call with two distinct List sources.
 use super::*;
 
+#[cfg(test)]
+pub(in crate::ownership_checking::compilation_unit::dataflow) mod work;
+
 #[derive(Clone, Copy)]
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Pair {
     pub operands: [UnitExpressionId; 2],
@@ -23,6 +26,8 @@ impl Checker<'_> {
         if let Some(cached) = self.list_return_pairs.borrow().get(&qualified).copied() {
             return cached;
         }
+        #[cfg(test)]
+        work::visit(work::Lane::Qualification);
         let candidate = self.qualify_list_return_pair(outer);
         self.list_return_pairs
             .borrow_mut()
