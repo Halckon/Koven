@@ -653,6 +653,29 @@ impl Checker<'_> {
                 .any(|lambda| roots.contains_key(lambda))
     }
 
+    // Origins keep inner captures live. A named concrete MoveOnly callee also
+    // needs its own storage to remain valid while later operands evaluate.
+    fn holds_concrete_move_callee(
+        &self,
+        call: UnitExpressionId,
+        symbol: UnitSymbolId,
+        origins: &BTreeSet<UnitExpressionId>,
+        state: &State,
+    ) -> bool {
+        origins.len() == 1
+            && origins
+                .first()
+                .is_some_and(|lambda| self.capture_index.contains_lambda(*lambda))
+            && state.closures.get(&symbol) == Some(origins)
+            && self.typed.call(call).is_some_and(|descriptor| {
+                descriptor.target() == crate::type_checking::UnitCallTarget::FunctionValue
+            })
+            && self
+                .typed
+                .symbol_type(symbol)
+                .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+    }
+
     pub(super) fn hold_call_closure(
         &mut self,
         call: UnitExpressionId,
@@ -694,9 +717,9 @@ impl Checker<'_> {
                         self.parsed.ast().expressions().get(operand)?.span(),
                     )?;
                 }
-                if exclusive
-                    && is_callee
+                if is_callee
                     && let Some(symbol) = self.expression_root_symbol(operand)?
+                    && (exclusive || self.holds_concrete_move_callee(call, symbol, &origins, state))
                 {
                     state.loans.push(ActiveLoan {
                         owner: ActiveLoanOwner::Call(call),
