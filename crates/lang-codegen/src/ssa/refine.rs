@@ -42,6 +42,7 @@ pub(crate) mod multi_receipt;
 pub(crate) mod nested_receipt;
 mod nullable_when;
 mod receiver_field_replace;
+mod receiver_scalar_return;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;
 #[deny(dead_code)]

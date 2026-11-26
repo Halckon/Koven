@@ -16,7 +16,28 @@ use std::{
 type SharedCallOperands = HashSet<(UnitExpressionId, UnitExpressionId)>;
 
 #[derive(Default)]
+struct ScalarReturnReceiverRows {
+    receiver: HashMap<UnitExpressionId, Option<usize>>,
+    prefix: HashMap<UnitExpressionId, Option<usize>>,
+    normal: HashMap<UnitExpressionId, Option<usize>>,
+}
+
+fn unique_rows(
+    keys: impl Iterator<Item = UnitExpressionId>,
+) -> HashMap<UnitExpressionId, Option<usize>> {
+    let mut index = HashMap::new();
+    for (ordinal, key) in keys.enumerate() {
+        index
+            .entry(key)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(ordinal));
+    }
+    index
+}
+
+#[derive(Default)]
 pub(in crate::ssa) struct SingleReceiverFacts {
+    scalar_returns: OnceCell<ScalarReturnReceiverRows>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
     conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -26,6 +47,38 @@ pub(in crate::ssa) struct SingleReceiverFacts {
 }
 
 impl SingleReceiverFacts {
+    pub(super) fn scalar_return_receiver<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+        returned: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverOwnershipFact> {
+        let early = owned.receiver_call_prefix_ends();
+        if early.is_empty() {
+            return None;
+        }
+        let normal = owned.receiver_call_return_ends();
+        let receivers = owned.receiver_facts();
+        let index = self
+            .scalar_returns
+            .get_or_init(|| ScalarReturnReceiverRows {
+                receiver: unique_rows(receivers.iter().map(UnitReceiverOwnershipFact::call)),
+                prefix: unique_rows(early.iter().map(|row| row.receiver().call())),
+                normal: unique_rows(normal.iter().map(|row| row.receiver().call())),
+            });
+        let receiver = receivers.get((*index.receiver.get(&call)?)?)?;
+        let early = early.get((*index.prefix.get(&call)?)?)?;
+        let normal = normal.get((*index.normal.get(&call)?)?)?;
+        (receiver == early.receiver()
+            && receiver == normal.receiver()
+            && early.point() == UnitDropPoint::ControlTransfer(returned)
+            && normal.point() == UnitDropPoint::CallReturn(call)
+            && early.preceding_drops() == 0
+            && early.preceding_call_loan_ends() == 0
+            && early.preceding_receiver_loan_ends() == 0)
+            .then_some(receiver)
+    }
+
     pub(super) fn binding<'a>(
         &self,
         owned: &'a dyn UnitLoweringFacts,

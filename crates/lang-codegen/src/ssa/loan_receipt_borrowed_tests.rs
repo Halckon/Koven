@@ -325,3 +325,151 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
         crate::native_tests::boxed_enum_tests::assert_success(&output, b"");
     }
 }
+
+#[test]
+fn imported_reader_single_scalar_argument_return_ordinary_frontier() {
+    use crate::native_tests::boxed_enum_tests::{
+        assert_success, run_counted_allocations, unit_source::UnitSource,
+    };
+    use crate::ssa::{
+        model::{EntityId, Operation, TerminatorKind},
+        verify::verify_program,
+    };
+
+    let text = r#"class Reader(val tag: Int) {
+        fun observe(n: Int): Unit {
+            if (n == 1 && this.tag == 9) { println("called") }
+        }
+        fun present(): Int { return this.tag }
+    }
+    fun run(reader: Reader, stop: Boolean): Unit {
+        reader.observe(if (stop) { return } else 1)
+        println("normal")
+    }
+    fun entry(): Unit {
+        val reader = Reader(9)
+        run(reader, true)
+        run(reader, false)
+        if (reader.present() == 9) { println("receiver live") }
+    }"#;
+    let unit = UnitSource::analyze("ordinary-reader-scalar-return.ko", text)
+        .expect("actual default front-end products");
+    unit.assert_frontend_clean();
+    let owned = unit.ownership();
+    eprintln!(
+        "ordinary frontend receiver facts={:?} early ends={:?} normal ends={:?}",
+        owned.receiver_facts(),
+        owned.receiver_call_prefix_ends(),
+        owned.receiver_call_return_ends(),
+    );
+    let (program, entry) = unit
+        .lower_entry(unit.declaration(
+            "entry",
+            lang_frontend::name_resolution::SymbolKind::Function,
+        ))
+        .expect("actual default backend, no receipt override");
+    verify_program(&program).expect("actual SSA");
+    let module = program.module(entry.module()).unwrap();
+    let run = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains("run"))
+        .expect("actual run");
+    let EntityId::Loan(parent) = run.blocks[0].parameters[0] else {
+        panic!("expected original imported Shared receiver loan");
+    };
+    let children = run.instructions.iter().filter_map(|instruction| {
+        if matches!(instruction.operation, Operation::SharedReborrow { source } if source == parent)
+            && let [EntityId::Loan(child)] = instruction.results.as_slice()
+        {
+            Some(*child)
+        } else {
+            None
+        }
+    }).collect::<Vec<_>>();
+    let dispatches = run
+        .instructions
+        .iter()
+        .filter(|inst| {
+            matches!(inst.operation, Operation::DirectCall { callee, .. }
+            if module.function(callee).unwrap().name.contains("observe"))
+        })
+        .collect::<Vec<_>>();
+    eprintln!(
+        "ordinary SSA parent={parent:?} children={children:?} actual method calls={dispatches:?}"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations(&llvm, 1);
+    assert_success(&output, b"called\nnormal\nreceiver live\n");
+
+    let [child] = children.as_slice() else {
+        panic!("no unique genuine child, even if dispatch behavior is correct");
+    };
+    let [dispatch] = dispatches.as_slice() else {
+        panic!("only normal path dispatches the method");
+    };
+    let split = &run.blocks[0];
+    let Some(TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    }) = split.terminator.as_ref().map(|term| &term.kind)
+    else {
+        panic!("true and false actual front-end edges: {run:?}");
+    };
+    for (mut edge, normal) in [(when_true, false), (when_false, true)] {
+        let mut child = EntityId::Loan(*child);
+        let mut parent = EntityId::Loan(parent);
+        let mut child_ends = 0;
+        let mut calls = 0;
+        let mut returned = false;
+        for _ in 0..run.blocks.len() {
+            let block = run.block(edge.target).unwrap();
+            let forward = |from| {
+                let mut columns =
+                    edge.arguments.iter().zip(&block.parameters).filter_map(
+                        |(argument, parameter)| (*argument == from).then_some(*parameter),
+                    );
+                let slot = columns.next();
+                assert!(columns.next().is_none(), "no duplicated authority");
+                slot
+            };
+            if let Some(slot) = forward(parent) {
+                parent = slot;
+            }
+            if let Some(slot) = forward(child) {
+                child = slot;
+            }
+            assert_ne!(parent, child);
+            for id in &block.instructions {
+                let inst = run
+                    .instructions
+                    .iter()
+                    .find(|instruction| instruction.id == *id)
+                    .unwrap();
+                if inst.id == dispatch.id {
+                    assert_eq!(child_ends, 0, "normal dispatch precedes child retirement");
+                    assert!(matches!(inst.operation,
+                        Operation::DirectCall { receiver: Some(entity), .. } if entity == child));
+                    calls += 1;
+                }
+                if let Operation::BorrowEnd { loan } = inst.operation {
+                    assert_ne!(EntityId::Loan(loan), parent, "never end caller's authority");
+                    child_ends += usize::from(EntityId::Loan(loan) == child);
+                }
+            }
+            match block.terminator.as_ref().map(|term| &term.kind) {
+                Some(TerminatorKind::Branch(next)) => edge = next,
+                Some(TerminatorKind::Return { .. }) => {
+                    returned = true;
+                    break;
+                }
+                _ => panic!("unexpected branch within a bounded exit: {run:?}"),
+            }
+        }
+        assert!(
+            returned && child_ends == 1 && calls == usize::from(normal),
+            "normal={normal}, actual child ends={child_ends}, dispatches={calls}: {run:?}"
+        );
+    }
+}

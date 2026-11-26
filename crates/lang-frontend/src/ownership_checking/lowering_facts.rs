@@ -359,6 +359,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     ) -> Option<&UnitPointerCallableReturnSummary>;
     /// Original rc effects query.
     fn rc_effects(&self) -> &[UnitRcOwnershipEffect];
+    /// Exact planner-observed call prefix receiver ends, before call dispatch.
+    #[doc(hidden)]
+    fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
+        &[]
+    }
     /// Original receiver call return ends query.
     fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact];
     /// Original receiver fact query.
@@ -729,6 +734,9 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
     fn rc_effects(&self) -> &[UnitRcOwnershipEffect] {
         CompilationUnitOwnership::rc_effects(self)
+    }
+    fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
+        CompilationUnitOwnership::receiver_call_prefix_ends(self)
     }
     fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact] {
         CompilationUnitOwnership::receiver_call_return_ends(self)

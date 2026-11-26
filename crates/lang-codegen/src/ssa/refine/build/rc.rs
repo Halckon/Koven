@@ -44,6 +44,34 @@ pub(in crate::ssa::refine::build) mod receiver {
             let Some(receiver) = descriptor.receiver() else {
                 return Ok(None);
             };
+            if let Some(proof) = self.inputs.receiver_scalar_return(call) {
+                let parent = self
+                    .borrowed
+                    .get(&proof.root)
+                    .copied()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let target = self.ssa_type(self.c(receiver.ty()), span)?;
+                let shared = EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                };
+                if self.body.slots[parent.0] != shared {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
+                let receiver = proof.receiver;
+                self.body
+                    .receiver_plans
+                    .enter(call, Some(receiver), &self.bindings, span)?;
+                let child = self.value(
+                    ROp::SharedReborrow { source: parent },
+                    shared,
+                    receiver.begin_span(),
+                )?;
+                return Ok(Some(Receiver::Ready {
+                    operand: child,
+                    loans: vec![child],
+                }));
+            }
             if self
                 .inputs
                 .single_receiver_facts
