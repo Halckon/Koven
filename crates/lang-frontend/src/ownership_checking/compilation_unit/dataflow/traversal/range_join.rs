@@ -248,6 +248,7 @@ impl Checker<'_> {
         {
             return None;
         }
+        let mut has_return = false;
         for arm in [then_branch, other] {
             let Statement::ControlBody { elements } = ast.statements().get(*arm).ok()?.payload()
             else {
@@ -256,7 +257,17 @@ impl Checker<'_> {
             let [only] = elements.as_slice() else {
                 return None;
             };
-            let (argument, ty) = single_arg(expr(*only)?, ParameterMode::Borrow)?;
+            let arm_expression = expr(*only)?;
+            if matches!(
+                ast.expressions().get(arm_expression).ok()?.payload(),
+                Expression::Return { value: None, .. }
+            ) {
+                if std::mem::replace(&mut has_return, true) {
+                    return None;
+                }
+                continue;
+            }
+            let (argument, ty) = single_arg(arm_expression, ParameterMode::Borrow)?;
             if !builtin(ty, BuiltinType::Int)
                 || !matches!(
                     ast.expressions().get(argument).ok()?.payload(),
@@ -269,6 +280,37 @@ impl Checker<'_> {
         Some((
             *choice, *condition, *observe, named, root, control, consume, moved,
         ))
+    }
+
+    pub(super) fn closed_range_join_return(&self, control: ExpressionId) -> Option<ExpressionId> {
+        let ast = self.parsed.ast();
+        let Expression::If {
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } = ast.expressions().get(control).ok()?.payload()
+        else {
+            return None;
+        };
+        [*then_branch, *other].into_iter().find_map(|arm| {
+            let Statement::ControlBody { elements } = ast.statements().get(arm).ok()?.payload()
+            else {
+                return None;
+            };
+            let [statement] = elements.as_slice() else {
+                return None;
+            };
+            let Statement::Expression { expression } =
+                ast.statements().get(*statement).ok()?.payload()
+            else {
+                return None;
+            };
+            matches!(
+                ast.expressions().get(*expression).ok()?.payload(),
+                Expression::Return { value: None, .. }
+            )
+            .then_some(*expression)
+        })
     }
 
     fn closed_range_for_body(

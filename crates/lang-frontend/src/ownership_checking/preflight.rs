@@ -9,6 +9,24 @@ use std::collections::{HashMap, HashSet};
 pub(crate) mod sealed {
     pub trait Sealed {}
 }
+/// The exact branching expression and, optionally, its sealed direct terminal arm.
+#[derive(Clone, Copy, Debug)]
+pub struct ClosedRangeJoinControl {
+    control: UnitExpressionId,
+    terminal: Option<UnitExpressionId>,
+}
+
+impl ClosedRangeJoinControl {
+    /// The branching expression selected by the owning product.
+    pub const fn control(self) -> UnitExpressionId {
+        self.control
+    }
+    /// The exact terminal arm expression, if present.
+    pub const fn terminal(self) -> Option<UnitExpressionId> {
+        self.terminal
+    }
+}
+
 /// Only frontend-issued fact owners may implement this query surface.
 /// No ownership product, conversion, mutation or arbitrary callback is exposed.
 ///
@@ -31,6 +49,11 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     /// Confirm the original closed-branch witness using the ordinary owned
     /// product's actual drop, source-loan, end and value-delivery records.
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
+        HashMap::new()
+    }
+
+    /// Confirm the closed branch plus any exact terminal arm against the actual product.
+    fn closed_range_join_authorities(&self) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {
         HashMap::new()
     }
 
@@ -125,8 +148,18 @@ fn insert_unique<K: Copy + std::hash::Hash + Eq, V>(
 impl CompilationUnitOwnership {
     pub(super) fn index_closed_range_join_controls(
         &self,
-        mut visit: impl FnMut(usize),
+        visit: impl FnMut(usize),
     ) -> HashMap<UnitSymbolId, UnitExpressionId> {
+        self.index_closed_range_join_authorities(visit)
+            .into_iter()
+            .map(|(symbol, authority)| (symbol, authority.control()))
+            .collect()
+    }
+
+    fn index_closed_range_join_authorities(
+        &self,
+        mut visit: impl FnMut(usize),
+    ) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {
         let results = self.borrow_results();
         if results.closed_range_joins.is_empty() {
             return HashMap::new();
@@ -138,20 +171,31 @@ impl CompilationUnitOwnership {
             insert_unique(&mut joins, join.binding, join);
             roots.insert(join.root);
         }
-        let mut drops = HashSet::new();
+        let mut drops = HashMap::new();
         for drop in self.drops() {
             visit(1);
             if let UnitDropTarget::Named(root) = drop.target()
                 && roots.contains(&root)
             {
-                drops.insert(root);
+                insert_unique(&mut drops, root, drop);
             }
         }
         let mut ends = HashMap::new();
+        let mut early_ends = HashMap::new();
+        let mut unexpected_ends = HashSet::new();
         for end in results.ends() {
             visit(2);
-            if joins.contains_key(&end.binding()) {
-                insert_unique(&mut ends, end.binding(), end.point());
+            if let Some(Some(join)) = joins.get(&end.binding()) {
+                if end.point() == join.end {
+                    insert_unique(&mut ends, end.binding(), end.point());
+                } else if join
+                    .terminal
+                    .is_some_and(|terminal| end.point() == UnitDropPoint::ControlTransfer(terminal))
+                {
+                    insert_unique(&mut early_ends, end.binding(), ());
+                } else {
+                    unexpected_ends.insert(end.binding());
+                }
             }
         }
         let mut bindings = HashMap::new();
@@ -188,10 +232,27 @@ impl CompilationUnitOwnership {
             .filter_map(|(binding, join)| {
                 visit(6);
                 let join = join?;
-                if drops.contains(&join.root)
+                if unexpected_ends.contains(&binding)
+                    || join.control.source_unit() != binding.source_unit()
                     || ends.get(&binding).copied().flatten() != Some(join.end)
                     || !matches!(join.end, UnitDropPoint::AfterStatement(_))
                 {
+                    return None;
+                }
+                if let Some(terminal) = join.terminal {
+                    if terminal.source_unit() != binding.source_unit()
+                        || terminal == join.control
+                        || early_ends.get(&binding).copied().flatten().is_none()
+                    {
+                        return None;
+                    }
+                    let drop = (*drops.get(&join.root)?)?;
+                    if drop.point() != UnitDropPoint::ControlTransfer(terminal)
+                        || drop.is_conditional_temporary()
+                    {
+                        return None;
+                    }
+                } else if drops.contains_key(&join.root) {
                     return None;
                 }
                 let fact = bindings.get(&binding).copied().flatten()?;
@@ -212,7 +273,13 @@ impl CompilationUnitOwnership {
                 (delivery.call() == join.consume
                     && delivery.argument() == join.consumed_operand
                     && delivery.place().is_some_and(|place| place.is_root()))
-                .then_some((binding, join.control))
+                .then_some((
+                    binding,
+                    ClosedRangeJoinControl {
+                        control: join.control,
+                        terminal: join.terminal,
+                    },
+                ))
             })
             .collect()
     }
@@ -222,6 +289,10 @@ impl sealed::Sealed for CompilationUnitOwnership {}
 impl UnitPreflightFacts for CompilationUnitOwnership {
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
         self.index_closed_range_join_controls(|_| {})
+    }
+
+    fn closed_range_join_authorities(&self) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {
+        self.index_closed_range_join_authorities(|_| {})
     }
 
     fn named_range_loop_reuse_controls(

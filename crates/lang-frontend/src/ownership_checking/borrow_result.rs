@@ -317,6 +317,7 @@ impl<E: Copy, S: Copy, T, P: Copy> BorrowCallUseFact<E, S, T, P> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) control: E,
+    pub(crate) terminal: Option<E>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) end: P,

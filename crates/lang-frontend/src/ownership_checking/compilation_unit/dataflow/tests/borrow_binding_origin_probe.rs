@@ -403,8 +403,8 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
                 Some("L0135"),
             ),
             (
-                "noncontinuing arm",
-                text.replace("mark(1)", "return"),
+                "noncontinuing arm with extra evaluation",
+                text.replace("mark(1)", "mark(1); return"),
                 Some("L0135"),
             ),
             (
@@ -883,5 +883,6 @@ fun main(): Unit {{
 }
 
 mod named_range_continue;
+mod terminal_range_join;
 
 mod named_range_return;

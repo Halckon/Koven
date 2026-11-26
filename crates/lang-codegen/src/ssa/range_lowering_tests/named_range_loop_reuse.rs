@@ -744,3 +744,57 @@ fn named_range_loop_reuse_survives_provider_exhaustion_for_a_second_consumer() {
         "ordinary Unit lowering failed: rooted={failures:?}"
     );
 }
+
+#[test]
+fn named_range_join_terminal_arm_native_preserves_disjoint_owner_routes() {
+    for (then_returns, condition) in [(true, "true"), (false, "false")] {
+        let source = terminal_join_source(then_returns, condition);
+        assert_native_backing_lifetime(
+            &source,
+            "",
+            Some(NativeLoopWatch {
+                token: "return",
+                transfers: 1,
+                elements: None,
+            }),
+        );
+        let other = if then_returns { "false" } else { "true" };
+        let source = terminal_join_source(then_returns, other);
+        assert_native_backing_lifetime(
+            &source,
+            "still live\nconsume entered\n",
+            Some(NativeLoopWatch {
+                token: "return",
+                transfers: 0,
+                elements: None,
+            }),
+        );
+    }
+}
+
+fn terminal_join_source(then_returns: bool, condition: &str) -> String {
+    let arms = if then_returns {
+        "{ return } else { mark(2) }"
+    } else {
+        "{ mark(1) } else { return }"
+    };
+    format!(
+        r#"
+fun observe(part: View<Int>): Unit {{
+    if (part.size == 1) {{ println("still live") }}
+}}
+fun consume(own xs: List<Int>): Unit {{
+    if (xs.size == 2) {{ println("owner") }}
+}}
+fun mark(n: Int): Unit {{}}
+fun scan(flag: Boolean): Unit {{
+    val xs = listOf(7, 9)
+    borrow val part = take(xs, 1)
+    if (flag) {arms}
+    observe(part)
+    consume(xs)
+}}
+fun main(): Unit {{ scan({condition}) }}
+"#
+    )
+}

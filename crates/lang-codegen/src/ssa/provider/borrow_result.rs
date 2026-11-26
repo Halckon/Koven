@@ -1,4 +1,5 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
+mod closed_range_join;
 mod entry_string;
 mod lexical_end;
 #[cfg(test)]
@@ -870,7 +871,7 @@ pub(crate) fn validate_bindings(
             Some((fact.initializer(), controls))
         })
         .collect();
-    let closed_range_joins = owned.closed_range_join_controls();
+    let closed_range_joins = owned.closed_range_join_authorities();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
     let scope_indexes = ScopeIndexes::default();
@@ -920,10 +921,16 @@ pub(crate) fn validate_bindings(
                         &argument_controls,
                         &Default::default(),
                     );
-                    if let Some(control) = closed_range_joins.get(&fact.binding()).copied()
-                        && control.source_unit() == fact.binding().source_unit()
+                    if let Some(authority) = closed_range_joins.get(&fact.binding()).copied()
+                        && authority.control().source_unit() == fact.binding().source_unit()
+                        && authority.terminal().is_none_or(|jump| {
+                            closed_range_join::exact_terminal_arm(file, authority.control(), jump)
+                        })
                     {
-                        allowed.insert(control.expression().index());
+                        allowed.insert(authority.control().expression().index());
+                        if let Some(jump) = authority.terminal() {
+                            allowed.insert(jump.expression().index());
+                        }
                     }
                     if let Some((control, transfer)) =
                         range_loop_reuses.get(&fact.binding()).copied()

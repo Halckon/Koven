@@ -397,6 +397,9 @@ impl Checker<'_> {
                 self.borrow_results.closed_range_joins.push(
                     crate::ownership_checking::borrow_result::ClosedRangeJoin {
                         control: self.unit_expression(control),
+                        terminal: self
+                            .closed_range_join_return(control)
+                            .map(|id| self.unit_expression(id)),
                         binding,
                         root,
                         end: end.point(),
