@@ -251,8 +251,7 @@ impl Checker<'_> {
         let Expression::If {
             condition,
             then_branch,
-            else_branch: None,
-            else_span: None,
+            else_branch,
             ..
         } = choice.payload()
         else {
@@ -269,8 +268,17 @@ impl Checker<'_> {
         {
             return None;
         }
-        let Statement::ControlBody { elements } =
-            ast.statements().get(*then_branch).ok()?.payload()
+        let jump_arm = if let Some(other) = else_branch {
+            if !matches!(ast.statements().get(*then_branch).ok()?.payload(),
+                Statement::ControlBody { elements } if elements.is_empty())
+            {
+                return None;
+            }
+            *other
+        } else {
+            *then_branch
+        };
+        let Statement::ControlBody { elements } = ast.statements().get(jump_arm).ok()?.payload()
         else {
             return None;
         };
@@ -282,13 +290,12 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
-        matches!(
-            jump.payload(),
-            Expression::Break { .. }
-                | Expression::Continue { .. }
-                | Expression::Return { value: None, .. }
-        )
-        .then_some((choice.span(), jump.span()))
+        let allowed = match jump.payload() {
+            Expression::Return { value: None, .. } => true,
+            Expression::Break { .. } | Expression::Continue { .. } => else_branch.is_none(),
+            _ => false,
+        };
+        allowed.then_some((choice.span(), jump.span()))
     }
 
     fn inline_range_carrier(

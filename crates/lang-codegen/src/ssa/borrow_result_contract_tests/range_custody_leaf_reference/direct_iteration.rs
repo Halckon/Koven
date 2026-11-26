@@ -28,7 +28,17 @@ fn direct_inline_range_iteration_early_return_ends_ephemeral_range_and_owner() {
     assert_direct_iteration(Some("return"), false);
 }
 
+#[test]
+fn direct_inline_range_iteration_else_return_uses_only_its_actual_terminal_edge() {
+    assert_direct_iteration_arm(Some("return"), true, true);
+    assert_direct_iteration_arm(Some("return"), false, true);
+}
+
 fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
+    assert_direct_iteration_arm(jump, app_first, false);
+}
+
+fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bool) {
     let source = "package app
         import koven.algorithms.take
         fun id(xs: List<Int>): borrow List<Int> from xs = xs
@@ -52,6 +62,16 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
             "if (stop) { return } }",
             "if (stop) { return } }; println(\"after loop\")",
         )
+    } else {
+        source
+    };
+    let source = if else_arm {
+        source
+            .replace("if (stop) { return }", "if (stop) {} else { return }")
+            .replace(
+                "run(2, false); println(\"full\"); run(2, true)",
+                "run(2, true); println(\"full\"); run(2, false)",
+            )
     } else {
         source
     };
@@ -280,6 +300,11 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
                 .flat_map(|id| ops(body, &body.blocks[id.index()]))
                 .collect::<Vec<_>>()
         };
+        let (leave, next) = if else_arm {
+            (next, leave)
+        } else {
+            (leave, next)
+        };
         let leaving_path = linear(leave.target);
         let continued_path = linear(next.target);
         assert_eq!(
@@ -472,6 +497,9 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "observe(item); if (!stop) { continue }",
         "if (stop) { continue }; observe(item)",
         "observe(item); if (!stop) { return }",
+        "observe(item); if (!stop) {} else { return }",
+        "observe(item); if (stop) { observe(item) } else { return }",
+        "observe(item); if (stop) {} else { continue }",
         "if (stop) { return }; observe(item)",
         "observe(item); if (stop) { observe(item); return }",
         "observe(item); if (!stop) { break }",

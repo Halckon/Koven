@@ -283,14 +283,24 @@ impl RefineInputs<'_> {
                     };
                     let Expression::If {
                         then_branch,
-                        else_branch: None,
+                        else_branch,
                         ..
                     } = ast.expressions().get(*expression).ok()?.payload()
                     else {
                         return None;
                     };
+                    let jump_arm = if let Some(other) = else_branch {
+                        if !matches!(ast.statements().get(*then_branch).ok()?.payload(),
+                            Statement::ControlBody { elements } if elements.is_empty())
+                        {
+                            return None;
+                        }
+                        *other
+                    } else {
+                        *then_branch
+                    };
                     let Statement::ControlBody { elements } =
-                        ast.statements().get(*then_branch).ok()?.payload()
+                        ast.statements().get(jump_arm).ok()?.payload()
                     else {
                         return None;
                     };
@@ -304,8 +314,10 @@ impl RefineInputs<'_> {
                     };
                     let jump = UnitExpressionId::new(statement.source_unit(), *expression);
                     let kind = match ast.expressions().get(*expression).ok()?.payload() {
-                        Expression::Break { .. } => Exit::Break(jump),
-                        Expression::Continue { .. } => Exit::Continue(jump),
+                        Expression::Break { .. } if else_branch.is_none() => Exit::Break(jump),
+                        Expression::Continue { .. } if else_branch.is_none() => {
+                            Exit::Continue(jump)
+                        }
                         Expression::Return { value: None, .. } => Exit::Return(jump),
                         _ => return None,
                     };
