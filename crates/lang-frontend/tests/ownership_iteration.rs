@@ -84,8 +84,6 @@ mod prior_owned_instances;
 mod recursive_capture_graph;
 #[path = "ownership_iteration/replacement_snapshots.rs"]
 mod replacement_snapshots;
-#[path = "ownership_iteration/sibling_source_loans.rs"]
-mod sibling_source_loans;
 
 #[path = "ownership_iteration/conditional_source_unit.rs"]
 mod conditional_source_unit;

@@ -299,3 +299,37 @@ fn exact_iteration_local_siblings_allow_either_same_round_retirement_order() {
         }
     }
 }
+
+#[test]
+fn exact_sibling_wrapper_cannot_hold_two_iteration_local_loans_after_break() {
+    // The later owning wrapper does not extend either child's lexical source.
+    const ORIGINAL: &str = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {\nvar g: () -> Unit = {}\nvar h: () -> Unit = {}\nfor (_ in flags) { val xs = listOf(1)\nblock { g = ({ read(xs) }) }\nblock { h = ({ read(xs) }) }\nbreak }\nval f: move () -> Unit = move { val first = g()\nval second = h() }\nval used = f() }";
+    assert_eq!(ORIGINAL.len(), 292);
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("sibling-wrapper-escape.ko", ORIGINAL, rooted);
+        let facts = fixture.shared();
+        let mut actual = Vec::new();
+        for error in facts.diagnostics() {
+            assert_eq!(error.code().to_string(), "L0135");
+            let primary = error.primary_span();
+            assert_eq!(fixture.sources.slice(primary), Ok("xs"));
+            actual.push((primary.start(), primary.end()));
+            let [DiagnosticDetail::Label(declaration)] = error.details() else {
+                panic!("actual loop-local shared source declaration");
+            };
+            let binder = declaration.span();
+            assert_eq!((binder.start(), binder.end()), (128, 130));
+            assert_eq!(fixture.sources.slice(binder), Ok("xs"));
+        }
+        actual.sort_unstable();
+        assert_eq!(actual, [(163, 165), (192, 194)], "rooted={rooted}");
+        assert!(facts.deferred().is_empty());
+        assert!(facts.captures().is_empty());
+        assert!(facts.iterations().is_empty());
+        assert!(facts.drops().is_empty());
+        assert!(facts.loans().is_empty());
+        assert!(facts.direct_call_loan_ends().is_empty());
+        assert!(facts.value_deliveries().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}
