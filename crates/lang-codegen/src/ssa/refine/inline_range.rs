@@ -302,13 +302,13 @@ impl RefineInputs<'_> {
                     else {
                         return None;
                     };
-                    if !matches!(
-                        ast.expressions().get(*expression).ok()?.payload(),
-                        Expression::Break { .. }
-                    ) {
-                        return None;
-                    }
-                    Some(UnitExpressionId::new(statement.source_unit(), *expression))
+                    let jump = UnitExpressionId::new(statement.source_unit(), *expression);
+                    let kind = match ast.expressions().get(*expression).ok()?.payload() {
+                        Expression::Break { .. } => Exit::Break(jump),
+                        Expression::Continue { .. } => Exit::Continue(jump),
+                        _ => return None,
+                    };
+                    Some((jump, kind))
                 }
                 _ => return None,
             };
@@ -352,16 +352,31 @@ impl RefineInputs<'_> {
                 })
                 .count()
                 == 1
-            && stop.is_none_or(|jump| {
+            && stop.is_none_or(|(jump, kind)| {
                 exits
                     .iter()
                     .filter(|exit| {
-                        exit.kind() == Exit::Break(jump)
+                        exit.kind() == kind
                             && exit.point() == UnitDropPoint::ControlTransfer(jump)
-                            && ordered_source_end(
-                                exit.actions(),
-                                Some(Action::EndElement(statement)),
-                            )
+                            && match kind {
+                                Exit::Break(_) => ordered_source_end(
+                                    exit.actions(),
+                                    Some(Action::EndElement(statement)),
+                                ),
+                                Exit::Continue(_) => {
+                                    // The next iteration still uses the same provider and
+                                    // upstream borrow. Allow exactly this item's two ends.
+                                    matches!(
+                                        (plan.bindings(), exit.actions()),
+                                        ([item], [
+                                            Action::EndBinding { statement: binding, symbol },
+                                            Action::EndElement(element),
+                                        ]) if *binding == statement && *element == statement
+                                            && *symbol == item.symbol()
+                                    )
+                                }
+                                _ => false,
+                            }
                     })
                     .count()
                     == 1

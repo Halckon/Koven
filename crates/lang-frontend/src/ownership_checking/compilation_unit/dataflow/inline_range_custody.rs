@@ -191,7 +191,7 @@ impl Checker<'_> {
         };
         let (only, stop) = match elements.as_slice() {
             [only] => (only, None),
-            [only, stop] => (only, Some(self.inline_range_iteration_break(*stop)?)),
+            [only, stop] => (only, Some(self.inline_range_iteration_jump(*stop)?)),
             _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
@@ -237,10 +237,10 @@ impl Checker<'_> {
         self.inline_range_carrier(carrier, Destination::Iteration, None)
     }
 
-    // The only control admitted here is an actual, bare conditional break.
+    // Admit one bare conditional break or continue as the final body statement.
     // The condition is a typed Boolean name, and the branch contains no other
     // evaluation. All other jumps and conditional bodies remain blocked.
-    fn inline_range_iteration_break(&self, statement: StatementId) -> Option<(Span, Span)> {
+    fn inline_range_iteration_jump(&self, statement: StatementId) -> Option<(Span, Span)> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -282,7 +282,11 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
-        matches!(jump.payload(), Expression::Break { .. }).then_some((choice.span(), jump.span()))
+        matches!(
+            jump.payload(),
+            Expression::Break { .. } | Expression::Continue { .. }
+        )
+        .then_some((choice.span(), jump.span()))
     }
 
     fn inline_range_carrier(

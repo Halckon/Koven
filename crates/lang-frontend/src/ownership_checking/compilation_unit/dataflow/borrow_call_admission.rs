@@ -107,7 +107,7 @@ impl AdmissionIndex {
             && !self.nothing.within(call, || self.visit())
     }
 
-    // Exempt exactly the consuming for and the proven optional If/Break pair.
+    // Exempt exactly the consuming for and the proven optional conditional jump.
     pub(super) fn allows_direct_iteration(
         &self,
         source: Span,

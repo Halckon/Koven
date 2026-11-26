@@ -8,15 +8,20 @@ use crate::{
 
 #[test]
 fn direct_inline_range_iteration_ends_actual_source_only_on_exhaustion() {
-    assert_direct_iteration(false);
+    assert_direct_iteration(None);
 }
 
 #[test]
 fn direct_inline_range_iteration_break_and_exhaustion_retire_move_once() {
-    assert_direct_iteration(true);
+    assert_direct_iteration(Some("break"));
 }
 
-fn assert_direct_iteration(with_break: bool) {
+#[test]
+fn direct_inline_range_iteration_continue_retires_only_its_element() {
+    assert_direct_iteration(Some("continue"));
+}
+
+fn assert_direct_iteration(jump: Option<&str>) {
     let source = "package app
         import koven.algorithms.take
         fun id(xs: List<Int>): borrow List<Int> from xs = xs
@@ -27,11 +32,11 @@ fn assert_direct_iteration(with_break: bool) {
             for (item in take(id(xs), n)) { observe(item) }
         }
         fun main(): Unit { run(0); run(2) }";
-    let source = if with_break {
+    let source = if let Some(jump) = jump {
         source
             .replace("run(count: Int)", "run(count: Int, stop: Boolean)")
-            .replace("{ observe(item) }", "{ observe(item); if (stop) { break } }")
-            .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"break\")")
+            .replace("{ observe(item) }", &format!("{{ observe(item); if (stop) {{ {jump} }} }}"))
+            .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"jump\")")
     } else {
         source.to_owned()
     };
@@ -222,7 +227,7 @@ fn assert_direct_iteration(with_break: bool) {
         .filter_map(|op| retirement(op))
         .collect::<Vec<_>>();
     assert_eq!(positions, [0, 1, 2, 3, 4], "{exhausted:?}");
-    if with_break {
+    if let Some(jump) = jump {
         let term = |block: crate::ssa::model::BlockId| {
             &body.blocks[block.index()].terminator.as_ref().unwrap().kind
         };
@@ -254,24 +259,13 @@ fn assert_direct_iteration(with_break: bool) {
             }
             blocks
         };
-        let leaving_path = linear(leave.target);
-        let exhausted_path = linear(when_false);
-        let join = *leaving_path
-            .iter()
-            .find(|block| exhausted_path.contains(block))
-            .expect("both exit edges join");
         let path_ops = |blocks: &[BlockId]| {
             blocks
                 .iter()
                 .flat_map(|id| ops(body, &body.blocks[id.index()]))
                 .collect::<Vec<_>>()
         };
-        let leaving = path_ops(
-            &leaving_path[..leaving_path
-                .iter()
-                .position(|&block| block == join)
-                .unwrap()],
-        );
+        let leaving_path = linear(leave.target);
         let continued_path = linear(next.target);
         assert_eq!(
             continued_path.last(),
@@ -279,45 +273,75 @@ fn assert_direct_iteration(with_break: bool) {
             "the non-stopping edge returns to HasNext"
         );
         let continued = path_ops(&continued_path[..continued_path.len() - 1]);
-        assert_eq!(
-            leaving
+        if jump == "break" {
+            let exhausted_path = linear(when_false);
+            let join = *leaving_path
                 .iter()
-                .filter_map(|op| retirement(op))
-                .collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4]
-        );
-        let elem_end = leaving
-            .iter()
-            .position(|op| ends_element(op))
-            .expect("break retires its real element");
-        assert!(
-            elem_end
-                < leaving
+                .find(|block| exhausted_path.contains(block))
+                .expect("both exit edges join");
+            let leaving = path_ops(
+                &leaving_path[..leaving_path
                     .iter()
-                    .position(|op| retirement(op) == Some(0))
-                    .unwrap()
-        );
-        assert!(continued.iter().all(|op| retirement(op).is_none()));
-        assert!(continued.iter().any(|op| ends_element(op)));
-        assert!(
-            path_ops(&linear(join))
+                    .position(|&block| block == join)
+                    .unwrap()],
+            );
+            assert_eq!(
+                leaving
+                    .iter()
+                    .filter_map(|op| retirement(op))
+                    .collect::<Vec<_>>(),
+                [0, 1, 2, 3, 4]
+            );
+            let elem_end = leaving
                 .iter()
-                .all(|op| retirement(op).is_none())
-        );
+                .position(|op| ends_element(op))
+                .expect("break retires its real element");
+            assert!(
+                elem_end
+                    < leaving
+                        .iter()
+                        .position(|op| retirement(op) == Some(0))
+                        .unwrap()
+            );
+            assert!(
+                path_ops(&linear(join))
+                    .iter()
+                    .all(|op| retirement(op).is_none())
+            );
+        } else {
+            assert_eq!(
+                leaving_path.last(),
+                Some(&header),
+                "a taken continue is a backedge"
+            );
+            let leaving = path_ops(&leaving_path[..leaving_path.len() - 1]);
+            assert_eq!(leaving.iter().filter(|op| ends_element(op)).count(), 1);
+            assert!(
+                leaving.iter().all(|op| retirement(op).is_none()),
+                "the picked continue must not end its Range, provider or backing List"
+            );
+        }
+        assert!(continued.iter().all(|op| retirement(op).is_none()));
+        assert_eq!(continued.iter().filter(|op| ends_element(op)).count(), 1);
         assert_eq!(
             body.instructions
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            2
+            if jump == "break" { 2 } else { 1 }
         );
     } else {
         assert!(entered.iter().any(|op| ends_element(op)));
     }
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    if with_break {
+    if let Some(jump) = jump {
         let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
-        assert_success(&output, b"zero\n7\n9\nfull\n7\nbreak\n");
+        let expected: &[u8] = if jump == "break" {
+            b"zero\n7\n9\nfull\n7\njump\n"
+        } else {
+            b"zero\n7\n9\nfull\n7\n9\njump\n"
+        };
+        assert_success(&output, expected);
     } else {
         let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
         assert_success(&output, b"7\n9\n");
@@ -399,7 +423,8 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "break",
         "continue",
         "return",
-        "observe(item); if (stop) { continue }",
+        "observe(item); if (!stop) { continue }",
+        "if (stop) { continue }; observe(item)",
         "observe(item); if (stop) { return }",
         "observe(item); if (!stop) { break }",
     ] {

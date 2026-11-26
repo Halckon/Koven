@@ -179,12 +179,10 @@ macOS 原生执行各只释放一次原列表。提前移动、错根、分支�
 Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/16 个真实函数的用例验证
 各表访问量最多翻倍，无候选时不读事实表。一个分支裸 `return`、另一个继续到最后一次 `observe` 再移动原列表的切片已在本地隔离试验验证（`d113bb6a` 的前端原型和已撤回的临时后端桥）；提前路径不调用 consumer 并唯一释放列表，正常路径交给 consumer 唯一释放；SSA/LLVM 与 macOS native 通过，同根提前移动仍报 L0135。普通准入未变。
 
-直接 Range 循环的独立边界是 `for (item in take(id(xs), n)) { ...; if (stop) { continue } }`。
-它不能由具名 Range 已支持的 `continue` 推导：需在
-[前端 custody](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)
-和 [Refine 准入](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)
-明确区分本轮元素借用终止与上游 Range 继续持有，只有真实离开循环才结束 Range 并释放来源。
-当前不放宽该边界。
+直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
+[前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)只接纳该唯一末尾跳转；
+[Refine](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)要求实际 `continue` 边精确结束本轮绑定和元素，不提前结束 provider、Range 或 backing。
+真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次；无条件循环跳转、`return`、取反条件或循环体前置跳转仍不准入。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
