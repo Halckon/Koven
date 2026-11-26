@@ -792,3 +792,6 @@ fun entry(): Unit { run(true); run(false); run(true); run(false) }
         );
     }
 }
+
+#[path = "mixed_callable_two_fields.rs"]
+mod two_fields;

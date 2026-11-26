@@ -812,6 +812,20 @@ pub(in crate::ssa) mod layout {
                             })
                             .flatten()
                             .or_else(|| {
+                                if thin_parent.is_some()
+                                    && enclosing.is_some_and(|parent| nested::distinct_thin_fields(owned, typed, id, parent))
+                                {
+                                    let unit = names.names().source_units().get(symbol.source_unit().index())?;
+                                    let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
+                                    let &(_, _, VariableKind::Val, initializer) = locals.get(&declaration.span().start())? else { return None; };
+                                    let leaf = closures.get(&(instance.source_token(), UnitExpressionId::new(symbol.source_unit(), initializer)))?;
+                                    if leaf.environment.is_some() || !leaf.captures.is_empty()
+                                        || !matches!(module.type_kind(leaf.callable), Some(crate::ssa::model::SsaTypeKind::FunctionPointer { .. }))
+                                        || module.type_ownership(leaf.callable) != Some(crate::ssa::model::Ownership::MoveOnly)
+                                    { return None; }
+                                    return owned_pointer_capture_layout(parsed, (names, typed, owned), locals, symbol, concrete,
+                                        (instance.span(), thin_parent?), |_| None).map(|()| capture_layout::CapturedLayout::Pointer);
+                                }
                                 capture_layout::owned_thin_choice(
                                     module,
                                     parsed,

@@ -41,8 +41,38 @@ fn shared_parent_field(
         .then_some(*enclosing_capture)
 }
 
-/// The only callable-field composition currently admitted is an immediately
-/// used lexical child borrowing its parent's single selected thin field.
+pub(super) fn distinct_thin_fields(
+    owned: &dyn UnitLoweringFacts,
+    typed: &CompilationUnitTypes,
+    inner: UnitExpressionId,
+    outer: UnitExpressionId,
+) -> bool {
+    let parents: Vec<_> = owned.captures_of(outer).collect();
+    let children: Vec<_> = owned.captures_of(inner).collect();
+    let ([a, b], [_, _]) = (parents.as_slice(), children.as_slice()) else {
+        return false;
+    };
+    a.source() != b.source()
+        && parents.iter().all(|p| {
+            matches!(p.source(), UnitClosureCaptureSource::Symbol(_))
+                && p.mode() == ClosureCaptureMode::Owned
+                && p.effect() == ClosureCaptureEffect::Move
+                && capture_layout::unit_callable(typed, p.ty())
+                && children
+                    .iter()
+                    .filter(|c| {
+                        c.source() == p.source()
+                            && c.ty() == p.ty()
+                            && c.mode() == ClosureCaptureMode::Shared
+                            && c.effect() == ClosureCaptureEffect::Borrow
+                    })
+                    .count()
+                    == 1
+        })
+}
+
+/// Admit an immediately used lexical child of a selected thin field or one
+/// retaining two independent thin field borrows across a verified idle List loop.
 pub(super) fn thin_child(
     owned: &dyn UnitLoweringFacts,
     typed: &CompilationUnitTypes,
@@ -56,8 +86,12 @@ pub(super) fn thin_child(
 ) -> bool {
     let shape = || {
         use lang_frontend::parser::{Item, NameMarker, Statement, VariableKind};
-        let field = shared_parent_field(owned, inner, outer)?;
-        if !capture_layout::unit_callable(typed, field.ty())
+        let two = distinct_thin_fields(owned, typed, inner, outer);
+        if (!two
+            && !capture_layout::unit_callable(
+                typed,
+                shared_parent_field(owned, inner, outer)?.ty(),
+            ))
             || !owned.closure(outer)?.move_owned()
             || owned.closure(inner)?.move_owned()
         {
@@ -72,8 +106,61 @@ pub(super) fn thin_child(
         let Statement::LambdaBody { elements } = ast.statements().get(*body).ok()?.payload() else {
             return None;
         };
-        let [bind, terminal] = elements.as_slice() else {
-            return None;
+        let (bind, terminal) = match elements.as_slice() {
+            [bind, terminal] if !two => (bind, terminal),
+            [bind, idle, terminal] if two => {
+                let Statement::For { source, body, .. } =
+                    ast.statements().get(*idle).ok()?.payload()
+                else {
+                    return None;
+                };
+                let (Statement::ControlBody { elements } | Statement::Block { elements }) =
+                    ast.statements().get(*body).ok()?.payload()
+                else {
+                    return None;
+                };
+                use lang_frontend::{
+                    ownership_checking::{
+                        UnitIterationExitKind, UnitIterationSourceAccess, UnitLoanTarget,
+                    },
+                    type_checking::{
+                        IterationProvider, SequentialContainerKind, UnitSequentialIterationBinding,
+                        UnitStatementId,
+                    },
+                };
+                let id = UnitStatementId::new(outer.source_unit(), *idle);
+                let descriptor = typed.sequential_iteration(id)?;
+                let plan = owned.iteration(id)?;
+                let [first, second] = plan.exits() else {
+                    return None;
+                };
+                if !elements.is_empty()
+                    || plan.descriptor() != descriptor
+                    || descriptor.source() != UnitExpressionId::new(outer.source_unit(), *source)
+                    || descriptor.provider()
+                        != IterationProvider::Sequential(SequentialContainerKind::List)
+                    || descriptor.binding() != &UnitSequentialIterationBinding::Discard
+                    || typed.types().get(descriptor.element_type())
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    || plan.source_access() != UnitIterationSourceAccess::Temporary
+                    || plan.source() != Some(&UnitLoanTarget::Temporary(descriptor.source()))
+                    || !plan.bindings().is_empty()
+                    || !matches!(
+                        (first.kind(), second.kind()),
+                        (
+                            UnitIterationExitKind::Fallthrough,
+                            UnitIterationExitKind::Exhaustion
+                        ) | (
+                            UnitIterationExitKind::Exhaustion,
+                            UnitIterationExitKind::Fallthrough
+                        )
+                    )
+                {
+                    return None;
+                }
+                (bind, terminal)
+            }
+            _ => return None,
         };
         let val = |stmt| {
             let Statement::LocalVariable { declaration } =

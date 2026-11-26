@@ -151,6 +151,41 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             .callable_ssa_types
             .insert(field.symbol, field.target);
     }
+    if let RefineBody::Lambda(parent) = &inputs.body
+        && parent.environment.is_some()
+        && let [first, second] = parent.captures.as_slice()
+        && first.symbol != second.symbol
+        && inputs.callables.len() == 1
+        && let Some(child) = inputs.callables.values().next()
+        && child.captures.len() == 2
+        && parent.captures.iter().all(|field| {
+            field.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Owned
+                && field.storage == field.target
+                && field.callable_view.is_some()
+                && child
+                    .captures
+                    .iter()
+                    .filter(|borrow| {
+                        borrow.symbol == field.symbol
+                            && borrow.ty == field.target
+                            && borrow.mode
+                                == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                            && borrow.effect
+                                == lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+                            && borrow.checked_callable_layout
+                            && borrow.captured_view.is_none()
+                    })
+                    .count()
+                    == 1
+        })
+    {
+        checker.callable_ssa_types.extend(
+            parent
+                .captures
+                .iter()
+                .map(|field| (field.symbol, field.target)),
+        );
+    }
     let mut signature_types: Vec<_> = inputs
         .parameters
         .iter()
