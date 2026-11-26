@@ -76,12 +76,10 @@ source与payload类型不同的实际字段loan、两层wrapper、同root多结�
 此时 caller 函数体只有上述同步调用和随后移交 `xs`；planner 必须在实际入口参数绑定中
 找到仍未被替换的 owner，不能把其他 caller root 或临时值当作来源。
 
-普通 Unit 的 typed call 查询在类型 trial 完成后按完整 `UnitExpressionId` 建一次位置索引。
-保留原描述符顺序、来源身份与恢复模式中禁止发布执行事实的边界。普通借用来源和 Range
+普通 Unit 的 typed call 查询在类型 trial 完成后按完整 `UnitExpressionId` 建一次位置索引。保留原描述符顺序、来源身份与恢复模式中禁止发布执行事实的边界。普通借用来源和 Range
 的合法产物查询复用该索引，避免为每次查找扫描整个 Unit 的 call 表。索引不授予新的准入。
 
-真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束
-child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
+真实 planner 必须同时发布同一 child、source 和 owner 的退出证明；提前边按顺序结束 child、结束 source、释放 owner，不调 consumer。正常边仍调用 consumer，结束同一借用链，
 随后移交原 owner。细化层只消费这份已封存证明，不添加新 SSA 操作或更改 LLVM ABI。
 独立的 Copyable 返回片仅覆盖显式内建 `Int` 结果、同一局部字面量 List 构造、提前和
 正常两条路径均直接返回无后缀 Int 字面量的四语句 caller。提前边先生成该实际 SSA 结果，
@@ -90,10 +88,11 @@ child、结束 source、释放 owner，不调 consumer。正常边仍调用 cons
 
 ## 保持的边界
 
-outer借用结果继续绑定/返回、temporary来源、actual receiver/Inout来源、间接/内建特殊
+outer借用结果继续绑定/返回、temporary来源、其余 actual receiver/Inout 来源、间接/内建特殊
 调用、跨线程、上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。
 
-本地 `bd2f8e34` 已在普通路径支持更窄的无提前退出形态 `reader.observe(id(xs))`：调用方的唯一借用形参为导入的普通非 Resource 名义类型，原 List 与接收者根不同，方法只有一个同步 Borrow 实参，调用后按既有合同移交原 List。实际调用返回后按序结束 List 子借用、List 来源借用、Reader 子借用，再移交 List；Reader 外部入口借用不结束。定向 SSA/LLVM 与 macOS 原生验证通过，两个物理分配各释放一次，增加第二实参仍报 L0164。真实借用接收者的 `reader.observe(id(xs), if (stop) { return } else 1)` 在两种 Unit 布局完成类型检查（借用接收者为 Place），但普通所有权入口在 `id(xs)` 报 L0164，不发布交接、退出清理或接收者前缀事实；未进入 SSA。隔离的精确前端试验以实际待处理的不同根 Shared 借用校验交接，两布局在同一 ControlTransfer 依序结束 child、List 来源、本次 Reader 重借，再释放原列表；不释放外来 Reader，正常边单独发布真实完成见证。默认诊断保持。临时的既有非默认测试支持将同一真实前端产物交给未经修改的普通 Unit 后端后，两布局均通过 SSA 验证与 LLVM 生成；随后另一隔离 SSA 探针使用已核验的接收者事实，从实际 Reader 入口借用构造唯一独立 SharedReborrow。两布局沿真实 stop 条件验证：早退不派发，依次结束两层 List 借用和 Reader 子借用，再唯一释放原列表；正常派发同一子借用并将同一列表移交给 consume；两边不结束 Reader 入口借用。SSA/LLVM 与 macOS native 通过：两次调用的 List 各先唯一释放，外来 Reader 两次调用后仍可读、最后在调用方唯一释放；实际分配身份顺序 [1,2,0]。默认边界未改。非 Range 的同源 `Int?` 分支（非空经 `view((source))` 转发、其余直接返回 `source`）已在两种 Unit 布局通过前端并发布真实转发与同步消费事实；普通入口在 `wrap` 的借用返回声明仍报 UnsupportedNode，未达 SSA/LLVM。改为从另一参数返回的一臂仍报 L0162。隔离的显式启用探针通过了该精确形态的 provider 声明准入，首次 MemoryDocument lowering 在 `view((source))` 报 `InvalidModel`，未达可验证 SSA、LLVM 或 native；两层实参 `(source)` 和内部 Name 实测都标为 `Int`，声明 slot 和目标 Borrow 形参才是 `Int?`；同源事实不证明交付类型一致。严格探针拒绝冒充原入口 loan，默认入口仍拒绝。独立 Boolean（不窄化来源）作为条件时，隔离证明验证两臂真实转发同一个可空入口 loan：一臂经 `BorrowCall(view)`，另一臂直接 `BorrowReturn`；不创建临时可空包装。两种 Unit 布局的 SSA/LLVM、macOS native 四组合通过。后续 `21db46e8` 已在本地普通入口采用同一有界合同：声明预检和 Refine 共用源单元限定的凭据，只转发真实入口借用，不建可空临时、不改前端或 ABI；无实验开关。原非空窄化仍为 UnsupportedNode，错根仍报 L0162。后续仅测试的独立索引候选验证：没有候选时不读事实表，即便存在窄化记录；8→16 个真实函数、有独立窄化使用时，访问量各项最多翻倍。按完整源码单元和表达式标识匹配；未接入普通准入或发射。后序错误调用/return
+本地 `bd2f8e34` 已在普通路径支持更窄的无提前退出形态 `reader.observe(id(xs))`：调用方的唯一借用形参为导入的普通非 Resource 名义类型，原 List 与接收者根不同，方法只有一个同步 Borrow 实参，调用后按既有合同移交原 List。实际调用返回后按序结束 List 子借用、List 来源借用、Reader 子借用，再移交 List；Reader 外部入口借用不结束。定向 SSA/LLVM 与 macOS 原生验证通过，两个物理分配各释放一次，增加第二实参仍报 L0164。
+真实借用接收者的 `reader.observe(id(xs), if (stop) { return } else 1)` 在两种 Unit 布局完成类型检查（借用接收者为 Place），但普通所有权入口在 `id(xs)` 报 L0164，不发布交接、退出清理或接收者前缀事实；未进入 SSA。隔离的精确前端试验以实际待处理的不同根 Shared 借用校验交接，两布局在同一 ControlTransfer 依序结束 child、List 来源、本次 Reader 重借，再释放原列表；不释放外来 Reader，正常边单独发布真实完成见证。默认诊断保持。临时的既有非默认测试支持将同一真实前端产物交给未经修改的普通 Unit 后端后，两布局均通过 SSA 验证与 LLVM 生成；随后另一隔离 SSA 探针使用已核验的接收者事实，从实际 Reader 入口借用构造唯一独立 SharedReborrow。两布局沿真实 stop 条件验证：早退不派发，依次结束两层 List 借用和 Reader 子借用，再唯一释放原列表；正常派发同一子借用并将同一列表移交给 consume；两边不结束 Reader 入口借用。SSA/LLVM 与 macOS native 通过：两次调用的 List 各先唯一释放，外来 Reader 两次调用后仍可读、最后在调用方唯一释放；实际分配身份顺序 [1,2,0]。默认边界未改。非 Range 的同源 `Int?` 分支（非空经 `view((source))` 转发、其余直接返回 `source`）已在两种 Unit 布局通过前端并发布真实转发与同步消费事实；普通入口在 `wrap` 的借用返回声明仍报 UnsupportedNode，未达 SSA/LLVM。改为从另一参数返回的一臂仍报 L0162。隔离的显式启用探针通过了该精确形态的 provider 声明准入，首次 MemoryDocument lowering 在 `view((source))` 报 `InvalidModel`，未达可验证 SSA、LLVM 或 native；两层实参 `(source)` 和内部 Name 实测都标为 `Int`，声明 slot 和目标 Borrow 形参才是 `Int?`；同源事实不证明交付类型一致。严格探针拒绝冒充原入口 loan，默认入口仍拒绝。独立 Boolean（不窄化来源）作为条件时，隔离证明验证两臂真实转发同一个可空入口 loan：一臂经 `BorrowCall(view)`，另一臂直接 `BorrowReturn`；不创建临时可空包装。两种 Unit 布局的 SSA/LLVM、macOS native 四组合通过。后续 `21db46e8` 已在本地普通入口采用同一有界合同：声明预检和 Refine 共用源单元限定的凭据，只转发真实入口借用，不建可空临时、不改前端或 ABI；无实验开关。原非空窄化仍为 UnsupportedNode，错根仍报 L0162。后续仅测试的独立索引候选验证：没有候选时不读事实表，即便存在窄化记录；8→16 个真实函数、有独立窄化使用时，访问量各项最多翻倍。按完整源码单元和表达式标识匹配；未接入普通准入或发射。后序错误调用/return
 不能发布一个并不存在的outer正常Return终止。owned参数（含Int）、普通val、owned返回
 继续拒绝直接借用结果；显式borrow val的Copyable读取仍按已有独立规则处理。
 引入[内联 Range 合同](#本地候选range-的内联借用来源)前，普通 Unit 的
@@ -198,5 +197,4 @@ initializer 把已验证的两条真实来源 loan 交给同一个 `part`；绑�
 count 在 `take` 返回后先结束，每轮先结束元素；实际 exhaustion 与唯一受限的 `if (stop) { break }` 各自结束 provider、Range、两层来源，最后释放原列表，共享出口不重复清理。不开放其他跳转或循环形状。
 
 前端检查中的短 Range 交付只查本次表达式求值新记录的借用，再把实际来源直接交给接收调用
-或迭代，不为交接反复查找历史记录。未生成新来源时不会复用同一语法位置的旧来源；
-已发布的 Range 事实仍按表达式查询，赋值回滚同步撤销被截断的记录。
+或迭代，不为交接反复查找历史记录。未生成新来源时不会复用同一语法位置的旧来源；已发布的 Range 事实仍按表达式查询，赋值回滚同步撤销被截断的记录。
