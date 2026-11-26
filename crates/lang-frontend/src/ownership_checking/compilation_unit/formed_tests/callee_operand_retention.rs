@@ -9,9 +9,13 @@ use crate::{
 const DIRECT: &str = "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun run(own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nval used = f(consume(f)) }";
 const CONDITIONAL: &str = "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun noop(): Unit {}\nfun run(flag: Boolean, own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nval used = f(if (flag) (consume(f)) else (noop())) }";
 
+// Two concrete formations feed the same evaluated place. Whichever arm ran,
+// the later owned operand must not invalidate that place before dispatch.
+const SELECTED: &str = "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun run(flag: Boolean, own xs: List<Int>, own ys: List<Int>) {\nval f: move (Unit) -> Unit = if (flag) (move { arg -> read(xs) }) else (move { arg -> read(ys) })\nval used = f(consume(f)) }";
+
 #[test]
 fn evaluated_move_callee_cannot_be_consumed_by_a_continuing_operand() {
-    for text in [DIRECT, CONDITIONAL] {
+    for text in [DIRECT, CONDITIONAL, SELECTED] {
         for rooted in [false, true] {
             let fixture = Fixture::standard_source("held-callee.ko", text, rooted);
             let facts = fixture.shared();
@@ -55,7 +59,22 @@ fn evaluated_move_callee_cannot_be_consumed_by_a_continuing_operand() {
 fn pending_move_callee_allows_shared_read_and_bare_return() {
     const NORMAL: &str = "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun inspect(borrow g: move (Unit) -> Unit) {}\nfun run(own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nval used = f(inspect(f)); consume(f) }";
     const EARLY: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nf(return) }";
-    for (text, outer, normal) in [(NORMAL, "f(inspect(f))", true), (EARLY, "f(return)", false)] {
+    let selected_normal = SELECTED
+        .replace(
+            "val used = f(consume(f))",
+            "val used = f(inspect(f)); consume(f)",
+        )
+        .replace(
+            "fun run(flag:",
+            "fun inspect(borrow g: move (Unit) -> Unit) {}\nfun run(flag:",
+        );
+    let selected_early = SELECTED.replace("f(consume(f))", "f(return)");
+    for (text, outer, normal) in [
+        (NORMAL, "f(inspect(f))", true),
+        (EARLY, "f(return)", false),
+        (selected_normal.as_str(), "f(inspect(f))", true),
+        (selected_early.as_str(), "f(return)", false),
+    ] {
         for rooted in [false, true] {
             let fixture = Fixture::standard_source("held-callee.ko", text, rooted);
             let call = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));

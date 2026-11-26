@@ -662,10 +662,12 @@ impl Checker<'_> {
         origins: &BTreeSet<UnitExpressionId>,
         state: &State,
     ) -> bool {
-        origins.len() == 1
+        // Different concrete formations may feed this same storage. The
+        // argument must preserve the binding regardless of the branch selected.
+        !origins.is_empty()
             && origins
-                .first()
-                .is_some_and(|lambda| self.capture_index.contains_lambda(*lambda))
+                .iter()
+                .all(|lambda| self.capture_index.contains_lambda(*lambda))
             && state.closures.get(&symbol) == Some(origins)
             && self.typed.call(call).is_some_and(|descriptor| {
                 descriptor.target() == crate::type_checking::UnitCallTarget::FunctionValue
