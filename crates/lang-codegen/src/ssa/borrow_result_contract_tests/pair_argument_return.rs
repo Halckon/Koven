@@ -313,37 +313,63 @@ fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: Option<us
 // supplies the structural CFG/provenance checks and need not run again.
 #[test]
 fn two_distinct_list_argument_return_runs_both_edges_and_releases_each_owner() {
-    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+    let source = with_observable_owner_moves(SOURCE).replace(
+        "fun entry(): Unit { run(true); run(false) }",
+        r#"fun entry(): Unit {
+                run(true); println("early returned")
+                run(false); println("normal returned")
+            }"#,
+    );
+    assert_paired_return_native(
+        &source,
+        &[1, 0, 2, 3],
+        b"early returned\npair\nleft moved\nright moved\nnormal returned\n",
+    );
+}
 
-    let source = SOURCE
-        .replace(
-            "fun consume(own xs: List<Int>): Unit {}",
-            r#"fun consume(own xs: List<Int>): Unit {
+#[test]
+fn paired_right_owned_formal_releases_local_then_entry_on_both_paths() {
+    let source = with_observable_owner_moves(&right_entry_owned_list_pair_source()).replace(
+        "fun entry(): Unit { run(true, listOf(10, 11, 12)); run(false, listOf(10, 11, 12)) }",
+        r#"fun entry(): Unit {
+            val earlyRight = listOf(10, 11, 12)
+            println("early right formed")
+            run(true, earlyRight); println("early returned")
+            val normalRight = listOf(10, 11, 12)
+            println("normal right formed")
+            run(false, normalRight); println("normal returned")
+        }"#,
+    );
+    // The caller's List forms before run creates its independent local List.
+    // Each allocation is tracked by its real malloc pointer, not by stdout.
+    // The early branch retires local then formal despite reversed argument
+    // loan release order; the normal branch moves local then formal as well.
+    assert_paired_return_native(
+        &source, &[1, 0, 3, 2],
+        b"early right formed\nearly returned\nnormal right formed\npair\nleft moved\nright moved\nnormal returned\n",
+    );
+}
+
+fn with_observable_owner_moves(source: &str) -> String {
+    source.replace(
+        "fun consume(own xs: List<Int>): Unit {}",
+        r#"fun consume(own xs: List<Int>): Unit {
                 if (xs.size == 2) { println("left moved") }
                 else if (xs.size == 3) { println("right moved") }
                 else { println("unexpected List") }
             }"#,
-        )
-        .replace(
-            "fun entry(): Unit { run(true); run(false) }",
-            r#"fun entry(): Unit {
-                run(true); println("early returned")
-                run(false); println("normal returned")
-            }"#,
-        );
-    let unit = UnitSource::analyze("pair-return-native.ko", &source)
+    )
+}
+
+fn assert_paired_return_native(source: &str, frees: &[usize], stdout: &[u8]) {
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+    let unit = UnitSource::analyze("pair-return-native.ko", source)
         .expect("ordinary exact dual-List source builds a genuine owned product");
     let (program, entry) = unit
         .lower_entry(unit.declaration("entry", SymbolKind::Function))
         .expect("ordinary assembly consumes the actual joint proof");
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    // Each run allocates left then right. Early return drops right then left;
-    // normal continuation moves left then right into the actual owner sink.
-    let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
-    assert_success(
-        &output,
-        b"early returned\npair\nleft moved\nright moved\nnormal returned\n",
-    );
+    assert_success(&run_counted_allocations_in_order(&llvm, frees), stdout);
 }
 
 #[test]
