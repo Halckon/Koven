@@ -348,6 +348,7 @@ pub(in crate::ssa::refine) struct State {
     first: Option<(UnitExpressionId, UnitSymbolId, SsaTypeId, SsaTypeId)>,
     terminal: Option<(UnitStatementId, UnitStatementId)>,
     continuation: Option<(Retirement, Slot)>,
+    pair_terminal: Option<(UnitStatementId, [UnitStatementId; 2], usize)>,
 }
 
 impl State {
@@ -363,6 +364,7 @@ impl State {
             && self.first.is_none()
             && self.terminal.is_none()
             && self.continuation.is_none()
+            && self.pair_terminal.is_none()
     }
 
     pub(in crate::ssa::refine) fn take_terminal(
@@ -370,6 +372,16 @@ impl State {
         scope: UnitStatementId,
         statement: UnitStatementId,
     ) -> bool {
+        if let Some((root, terminals, next)) = self.pair_terminal.as_mut()
+            && *root == scope
+            && terminals.get(*next) == Some(&statement)
+        {
+            *next += 1;
+            if *next == terminals.len() {
+                self.pair_terminal = None;
+            }
+            return true;
+        }
         self.terminal
             .take_if(|pending| *pending == (scope, statement))
             .is_some()
@@ -802,3 +814,5 @@ fn inner_provider_elem_type(
 mod native_roles;
 
 pub(in crate::ssa::refine) mod owned_nested_loop;
+
+pub(in crate::ssa::refine) mod prior_current;
