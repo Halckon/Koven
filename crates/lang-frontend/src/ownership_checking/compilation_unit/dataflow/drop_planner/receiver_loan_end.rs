@@ -249,7 +249,12 @@ impl DropPlanner<'_, '_> {
     /// Retire exactly the tokens removed by the old normal-return retain. Move the
     /// qualifying receiver token into its own observation, never synthesize it from
     /// final descriptors. This does not add iteration actions or claim cross-table order.
-    pub(super) fn finish_call_pending_loans(&mut self, call: ExpressionId, state: &mut ValueState) {
+    pub(super) fn finish_call_pending_loans(
+        &mut self,
+        call: ExpressionId,
+        state: &mut ValueState,
+        mut on_removed_receiver: impl FnMut(&UnitReceiverOwnershipFact),
+    ) {
         let call = self.checker.unit_expression(call);
         for super::model::PendingLoan(action, _, acquisition) in
             state
@@ -260,6 +265,9 @@ impl DropPlanner<'_, '_> {
                     _ => false,
                 })
         {
+            if let Action::EndReceiverLoan(receiver) = &action {
+                on_removed_receiver(receiver);
+            }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Action::EndReceiverLoan(receiver) = &action
                 && let Some(probe) = &mut self.origin_probe

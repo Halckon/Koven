@@ -1,5 +1,8 @@
 //! Move real pending source tokens across inner return; do not reconstruct ends from facts.
 use super::{DropPlanner, PlannerDropPoint, ValueState};
+use crate::ownership_checking::{
+    UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+};
 use crate::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
@@ -25,11 +28,15 @@ pub(super) struct PendingTransport {
     argument: UnitExpressionId,
     source: UnitLoanFact,
     transfer: Option<super::action_source::ActionHandle>,
+    member: Option<NormalMemberTransport>,
 }
 
 // Observation metadata must never change the old semantic branch-merge equivalence.
 impl PartialEq for PendingTransport {
     fn eq(&self, other: &Self) -> bool {
+        if self.member != other.member {
+            return false;
+        }
         self.consumer == other.consumer
             && self.argument == other.argument
             && self.source == other.source
@@ -50,6 +57,42 @@ impl PendingTransport {
             }
         }
     }
+}
+
+/// Concrete normal retirement before an optional receiver end has been observed.
+pub(super) struct NormalBorrowRetirement {
+    transfer: Option<super::action_source::ActionHandle>,
+    transaction: UnitBorrowCallTransportFact,
+    acquisition: Option<super::action_source::ActionHandle>,
+}
+
+impl NormalBorrowRetirement {
+    fn publish(self, planner: &mut DropPlanner<'_, '_>) {
+        planner.iteration_actions.retire_consumer(
+            self.transfer,
+            self.transaction,
+            self.acquisition,
+        );
+    }
+}
+
+/// Exact planner-owned authorization before the List source is removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NormalMemberTransport {
+    receiver: UnitReceiverOwnershipFact,
+    source: UnitLoanFact,
+    operand: UnitExpressionId,
+}
+
+/// Real tokens retired by the same normal member call, not a repackaged global observation.
+pub(super) struct NormalMemberRetirement {
+    pub(super) arguments: NormalBorrowRetirement,
+    pub(super) receiver: UnitReceiverOwnershipFact,
+}
+
+fn unique_slot(mut slots: impl Iterator<Item = usize>) -> Option<usize> {
+    let found = slots.next()?;
+    slots.next().is_none().then_some(found)
 }
 
 impl DropPlanner<'_, '_> {
@@ -98,7 +141,16 @@ impl DropPlanner<'_, '_> {
             let Some(consumer) = self.checker.typed.call(use_fact.call()) else {
                 continue;
             };
-            if consumer.receiver().is_some()
+            let member = self
+                .checker
+                .normal_member_receivers
+                .get(&(use_fact.call(), use_fact.argument()))
+                .and_then(Option::as_ref)
+                .and_then(|receiver| {
+                    self.qualify_normal_member_transport(use_fact, receiver, state)
+                });
+            let scoped_member = member.is_some();
+            if (consumer.receiver().is_some() && !scoped_member)
                 || !matches!(
                     consumer.target(),
                     UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
@@ -127,6 +179,9 @@ impl DropPlanner<'_, '_> {
             else {
                 continue;
             };
+            if member.as_ref().is_some_and(|(slot, _)| *slot != index) {
+                continue;
+            }
             // This is the exact token that the call-local retain would otherwise discard.
             // Move it, rather than copying a checker descriptor into a claimed end event.
             let super::model::PendingLoan(Action::EndCallLoan(source), _, acquisition) =
@@ -144,6 +199,7 @@ impl DropPlanner<'_, '_> {
                 consumer: use_fact.call(),
                 argument: use_fact.argument(),
                 transfer: Some(transfer),
+                member: member.map(|(_, permit)| permit),
                 source,
             });
         }
@@ -331,6 +387,195 @@ impl DropPlanner<'_, '_> {
             })
     }
 
+    /// Called only with the receiver that the checker authenticated for this invocation.
+    /// Match both concrete pending rows before taking or registering any source handle.
+    pub(super) fn qualify_normal_member_transport(
+        &self,
+        use_fact: &ConsumerUse,
+        expected: &UnitReceiverOwnershipFact,
+        state: &ValueState,
+    ) -> Option<(usize, NormalMemberTransport)> {
+        use crate::type_checking::{ParameterMode, UnitCallReceiverOrigin};
+        let call = use_fact.call();
+        let source = use_fact.source_loan();
+        let typed = self.checker.typed.call(call)?;
+        let receiver = typed.receiver()?;
+        let UnitCallReceiverOrigin::Expression(operand) = expected.source() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(reader) = expected.target() else {
+            return None;
+        };
+        let UnitLoanTarget::Place(list) = use_fact.origin() else {
+            return None;
+        };
+        let [arg] = typed.arguments() else {
+            return None;
+        };
+        if use_fact.end_point() != crate::ownership_checking::UnitDropPoint::CallReturn(call)
+            || [
+                call,
+                source.call(),
+                source.argument(),
+                use_fact.argument(),
+                operand,
+            ]
+            .iter()
+            .any(|id| id.source_unit() != self.checker.source_unit)
+            || use_fact.expression() != source.call()
+            || expected.call() != call
+            || expected.source() != receiver.origin()
+            || expected.receiver_type() != receiver.ty()
+            || receiver.mode() != ParameterMode::Borrow
+            || expected.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || expected.is_receiver_reservation()
+            || expected.activation_point().is_some()
+            || !reader.is_root()
+            || !list.is_root()
+            || reader.root() == list.root()
+            || self.checker.symbol_kind(reader.root()) != Some(SymbolKind::ValueParameter)
+            || !self
+                .checker
+                .bindings
+                .get(&reader.root())
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+            || self
+                .checker
+                .place(operand.expression())
+                .ok()
+                .flatten()
+                .as_ref()
+                != Some(reader)
+            || arg.mode() != ParameterMode::Borrow
+            || arg.argument_index() != 0
+            || arg.parameter_index() != 0
+            || arg.crosses_thread()
+        {
+            return None;
+        }
+        let rows = &state.pending_loans;
+        let receiver_slot = unique_slot(rows.iter().enumerate().filter_map(|(i, row)| {
+            matches!(&row.0, Action::EndReceiverLoan(actual) if actual.call() == call).then_some(i)
+        }))?;
+        let Action::EndReceiverLoan(actual) = &rows[receiver_slot].0 else {
+            return None;
+        };
+        if actual != expected {
+            return None;
+        }
+        let source_slot = unique_slot(rows.iter().enumerate().filter_map(|(i, row)| {
+            matches!(&row.0, Action::EndCallLoan(actual)
+                if actual.call() == source.call() && actual.argument() == source.argument())
+            .then_some(i)
+        }))?;
+        let Action::EndCallLoan(source) = &rows[source_slot].0 else {
+            return None;
+        };
+        if receiver_slot >= source_slot
+            || source.target() != use_fact.origin()
+            || !self.observes_borrow_auxiliary(source, state)
+        {
+            return None;
+        }
+        Some((
+            source_slot,
+            NormalMemberTransport {
+                receiver: actual.clone(),
+                source: source.clone(),
+                operand: use_fact.argument(),
+            },
+        ))
+    }
+
+    /// Consume the normal receiver only through the actual normal pending drain.
+    /// No adoption of a normal/global receiver projection and no fake transfer handle.
+    pub(super) fn finish_normal_member_retirement(
+        &mut self,
+        id: ExpressionId,
+        permit: NormalMemberTransport,
+        state: &mut ValueState,
+    ) -> Option<NormalMemberRetirement> {
+        let call = self.checker.unit_expression(id);
+        if call != permit.receiver.call() {
+            return None;
+        }
+        let receiver_slot = unique_slot(state.pending_loans.iter().enumerate().filter_map(
+            |(i, row)| {
+                matches!(&row.0, Action::EndReceiverLoan(actual) if actual.call() == call)
+                    .then_some(i)
+            },
+        ))?;
+        let Action::EndReceiverLoan(actual) = &state.pending_loans[receiver_slot].0 else {
+            return None;
+        };
+        if *actual != permit.receiver {
+            return None;
+        }
+        let child_slot = unique_slot(state.pending_loans.iter().enumerate().filter_map(
+            |(i, row)| {
+                matches!(&row.0, Action::EndCallLoan(actual) if actual.call() == call).then_some(i)
+            },
+        ))?;
+        let Action::EndCallLoan(child) = &state.pending_loans[child_slot].0 else {
+            return None;
+        };
+        if receiver_slot >= child_slot
+            || child.argument() != permit.operand
+            || child.kind() != LoanKind::Shared
+            || child.target() != permit.source.target()
+        {
+            return None;
+        }
+        let transport = unique_slot(state.borrow_call_transports.iter().enumerate().filter_map(
+            |(i, pending)| {
+                (pending.consumer == call && pending.argument == permit.operand).then_some(i)
+            },
+        ))?;
+        let transport = &state.borrow_call_transports[transport];
+        if transport.source != permit.source || transport.transfer.is_none() {
+            return None;
+        }
+
+        let arguments = Self::take_normal_borrow_retirement(call, child_slot, state)?;
+        let mut removed = None;
+        self.finish_call_pending_loans(id, state, |actual| {
+            if actual == &permit.receiver {
+                removed = Some(actual.clone());
+            }
+        });
+        Some(NormalMemberRetirement {
+            arguments,
+            receiver: removed?,
+        })
+    }
+
+    pub(super) fn consume_normal_member(
+        &mut self,
+        id: ExpressionId,
+        state: &mut ValueState,
+    ) -> bool {
+        let call = self.checker.unit_expression(id);
+        let Some(permit) = state
+            .borrow_call_transports
+            .iter()
+            .find(|row| row.consumer == call && row.member.is_some())
+            .and_then(|row| row.member.clone())
+        else {
+            return false;
+        };
+        let Some(retirement) = self.finish_normal_member_retirement(id, permit, state) else {
+            return false;
+        };
+        let NormalMemberRetirement {
+            mut arguments,
+            receiver,
+        } = retirement;
+        // The product's receiver comes from the actual planner drain, never the test observer.
+        arguments.transaction.member_receiver = Some(receiver);
+        arguments.publish(self);
+        true
+    }
+
     pub(super) fn finish_borrow_call_transports(
         &mut self,
         id: ExpressionId,
@@ -340,35 +585,47 @@ impl DropPlanner<'_, '_> {
         // Only normal completion reaches here. Consume actual outer tokens in the
         // same reverse-operand order as ordinary pending retirement.
         for index in (0..state.pending_loans.len()).rev() {
-            let Action::EndCallLoan(consumer) = &state.pending_loans[index].0 else {
-                continue;
-            };
-            if consumer.call() != call || consumer.kind() != LoanKind::Shared {
-                continue;
+            if let Some(retirement) = Self::take_normal_borrow_retirement(call, index, state) {
+                retirement.publish(self);
             }
-            let Some(transport_index) = state.borrow_call_transports.iter().position(|pending| {
-                pending.consumer == call
-                    && pending.argument == consumer.argument()
-                    && pending.source.target() == consumer.target()
-            }) else {
-                continue;
-            };
-            let super::model::PendingLoan(Action::EndCallLoan(consumer), _, acquisition) =
-                state.pending_loans.remove(index)
-            else {
-                unreachable!("matched actual consumer token")
-            };
-            let PendingTransport {
-                source, transfer, ..
-            } = state.borrow_call_transports.remove(transport_index);
-            // The consumer retires first, then releases its transported ancestor.
-            // This side product does not add iteration/native cleanup actions.
-            self.iteration_actions.retire_consumer(
-                transfer,
-                UnitBorrowCallTransportFact { source, consumer },
-                acquisition,
-            );
         }
+    }
+
+    /// Remove the actual pair and its action handles; do not publish independent evidence.
+    /// A member-specific caller must first prove its receiver and operand uniqueness.
+    pub(super) fn take_normal_borrow_retirement(
+        call: UnitExpressionId,
+        index: usize,
+        state: &mut ValueState,
+    ) -> Option<NormalBorrowRetirement> {
+        let Action::EndCallLoan(consumer) = &state.pending_loans.get(index)?.0 else {
+            return None;
+        };
+        if consumer.call() != call || consumer.kind() != LoanKind::Shared {
+            return None;
+        }
+        let transport_index = state.borrow_call_transports.iter().position(|pending| {
+            pending.consumer == call
+                && pending.argument == consumer.argument()
+                && pending.source.target() == consumer.target()
+        })?;
+        let super::model::PendingLoan(Action::EndCallLoan(consumer), _, acquisition) =
+            state.pending_loans.remove(index)
+        else {
+            unreachable!("matched actual consumer token")
+        };
+        let PendingTransport {
+            source, transfer, ..
+        } = state.borrow_call_transports.remove(transport_index);
+        Some(NormalBorrowRetirement {
+            transfer,
+            transaction: UnitBorrowCallTransportFact {
+                source,
+                consumer,
+                member_receiver: None,
+            },
+            acquisition,
+        })
     }
 }
 

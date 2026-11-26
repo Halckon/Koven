@@ -37,6 +37,7 @@ fn unique_rows(
 
 #[derive(Default)]
 pub(in crate::ssa) struct SingleReceiverFacts {
+    normal_member_transports: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
     scalar_returns: OnceCell<ScalarReturnReceiverRows>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -47,6 +48,30 @@ pub(in crate::ssa) struct SingleReceiverFacts {
 }
 
 impl SingleReceiverFacts {
+    pub(super) fn normal_member_transport<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> Option<&'a lang_frontend::ownership_checking::UnitBorrowCallTransportFact> {
+        let rows = owned.normal_member_borrow_transports();
+        if rows.is_empty() {
+            return None;
+        }
+        let index = self.normal_member_transports.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (ordinal, row) in rows.iter().enumerate() {
+                if let Some(receiver) = row.member_receiver() {
+                    index
+                        .entry(receiver.call())
+                        .and_modify(|prior| *prior = None)
+                        .or_insert(Some(ordinal));
+                }
+            }
+            index
+        });
+        rows.get((*index.get(&call)?)?)
+    }
+
     pub(super) fn scalar_return_receiver<'a>(
         &self,
         owned: &'a dyn UnitLoweringFacts,

@@ -2,7 +2,10 @@
 //! This is a scan cache, not a new admission proof or a CFG index.
 use crate::{
     ast::{ExpressionId, ItemId, StatementId, TypeRefId},
-    parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, PrefixOperator, Statement},
+    parser::{
+        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParsedFile, PrefixOperator,
+        Statement,
+    },
     source::{SourceId, Span},
 };
 
@@ -13,6 +16,7 @@ pub(super) struct AdmissionIndex {
     iteration_nothing: ExactSourceSpans,
     for_spans: ExactSourceSpans,
     direct_for_return_tails: std::collections::BTreeMap<usize, DirectForReturnTail>,
+    direct_normal_members: std::collections::BTreeMap<usize, NameMarker>,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
     #[cfg(test)]
@@ -35,6 +39,7 @@ impl AdmissionIndex {
             iteration_nothing: ExactSourceSpans::default(),
             for_spans: ExactSourceSpans::default(),
             direct_for_return_tails: Default::default(),
+            direct_normal_members: Default::default(),
             call_blocks: SourceBlockers::default(),
             nothing: OffsetBlockers::default(),
             #[cfg(test)]
@@ -45,6 +50,7 @@ impl AdmissionIndex {
             index.visit();
             if matches!(node.payload(), Item::Function { .. }) {
                 functions.push(node.span());
+                index.index_direct_normal_members(parsed, node.payload());
                 if let Some((iteration, tail)) =
                     Self::direct_for_return_tail(parsed, item, node.payload())
                 {
@@ -107,6 +113,57 @@ impl AdmissionIndex {
         index.call_blocks.finish();
         index.nothing.finish();
         index
+    }
+
+    fn index_direct_normal_members(&mut self, parsed: &ParsedFile, item: &Item) {
+        let Item::Function {
+            parameters,
+            extension_receiver: None,
+            type_parameters,
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    result_source: None,
+                    ..
+                },
+            ..
+        } = item
+        else {
+            return;
+        };
+        let [formal] = parameters.as_slice() else {
+            return;
+        };
+        if !type_parameters.is_empty() || formal.mode_marker.is_some() {
+            return;
+        }
+        let ast = parsed.ast();
+        let Ok(block) = ast.statements().get(*body) else {
+            return;
+        };
+        let Statement::Block { elements } = block.payload() else {
+            return;
+        };
+        for &statement in elements {
+            if let Ok(node) = ast.statements().get(statement)
+                && let Statement::Expression { expression } = node.payload()
+                && let Ok(call) = ast.expressions().get(*expression)
+                && let Expression::Call {
+                    callee, arguments, ..
+                } = call.payload()
+                && arguments.len() == 1
+                && ast.expressions().get(*callee).is_ok_and(|node| {
+                    matches!(node.payload(), Expression::Member { safe: false, .. })
+                })
+            {
+                self.direct_normal_members
+                    .insert(expression.index(), formal.name);
+            }
+        }
+    }
+
+    pub(super) fn normal_member_formal(&self, call: ExpressionId) -> Option<NameMarker> {
+        self.direct_normal_members.get(&call.index()).copied()
     }
 
     fn direct_for_return_tail(

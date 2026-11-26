@@ -764,6 +764,7 @@ struct Checker<'a> {
     borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
+    normal_member_receivers: borrow_call_use::normal_member::Receivers,
     range_join_arm: Option<traversal::RangeJoinArm>,
     current_borrow_return:
         Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
@@ -954,6 +955,7 @@ impl<'a> Checker<'a> {
             return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),
             range_producers: Default::default(),
+            normal_member_receivers: Default::default(),
             range_join_arm: None,
             current_borrow_return: None,
             borrow_return_origins: Vec::new(),

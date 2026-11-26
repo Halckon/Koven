@@ -724,11 +724,15 @@ impl Checker<'_, '_> {
         let borrow_prefix =
             descriptor.borrow_return().is_some() && self.inputs.abandoned_borrow_result_call(id);
         let is_extension = self.is_extension_call(descriptor);
-        let scalar_return_receiver = self.inputs.receiver_scalar_return(id).is_some();
+        let sealed_receiver = self
+            .inputs
+            .receiver_scalar_return(id)
+            .or_else(|| self.inputs.receiver_normal_member_borrow(id))
+            .is_some();
         let simple = (descriptor.receiver().is_none()
             || is_extension
             || self.receiver_call(expression)
-            || scalar_return_receiver)
+            || sealed_receiver)
             && descriptor.range_construction().is_none()
             && (borrow_prefix || descriptor.borrow_return().is_none())
             && descriptor
@@ -782,7 +786,7 @@ impl Checker<'_, '_> {
         self.migrated |= ok
             && (borrow_prefix
                 || is_extension
-                || scalar_return_receiver
+                || sealed_receiver
                 || descriptor.text_primitive().is_some()
                 || self.named_nothing_call(descriptor));
         ok

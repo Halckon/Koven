@@ -15,6 +15,7 @@ use crate::{
 
 #[cfg(test)]
 pub(super) mod copy_test_observation;
+pub(super) mod normal_member;
 #[cfg(test)]
 pub(super) mod return_argument_probe;
 mod return_argument_shape;
@@ -25,6 +26,7 @@ impl Checker<'_> {
         call: ExpressionId,
         argument: ExpressionId,
         parameter: UnitTypeId,
+        scoped_member: bool,
     ) -> Option<(ExpressionId, bool)> {
         let expression = self.borrow_result_call(argument)?;
         let actual = self.typed.expression_type(self.unit_expression(argument))?;
@@ -43,7 +45,7 @@ impl Checker<'_> {
         let source = self.borrowed_call_source(expression)?;
         let outer = self.typed.call(self.unit_expression(call))?;
         if outer.result_source() != CallableResultSource::Owned
-            || outer.receiver().is_some()
+            || (outer.receiver().is_some() && !scoped_member)
             || !matches!(
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)

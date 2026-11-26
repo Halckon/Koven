@@ -604,8 +604,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.transport_borrow_call_source(id, state);
                 self.transport_borrow_binding_source(id, state);
                 self.transport_borrow_forward_source(id, state);
-                self.finish_borrow_call_transports(id, state);
-                self.finish_call_pending_loans(id, state);
+                if !self.consume_normal_member(id, state) {
+                    self.finish_borrow_call_transports(id, state);
+                    self.finish_call_pending_loans(id, state, |_| {});
+                }
                 self.continue_range_source(id, state);
                 // Closure cleanup can recursively try to drop the borrowed source.
                 self.call_return_copy_source = copied_source.map(|(root, _)| root);

@@ -240,14 +240,22 @@ impl UnitBorrowCallPrefixEndFact {
 
 /// Actual source-token transport through a synchronous Borrow consumer.
 /// This bounded normal-return transaction is not a complete loan-end stream.
-/// It does not cover binding/forwarded sources, receivers, providers or unwind.
+/// A bounded direct member can additionally retire its actual receiver here.
+/// It does not cover binding/forwarded sources, providers or unwind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitBorrowCallTransportFact {
     pub(super) source: UnitLoanFact,
     pub(super) consumer: UnitLoanFact,
+    pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
 }
 
 impl UnitBorrowCallTransportFact {
+    /// Receiver actually removed from the same normal CallReturn pending drain.
+    #[doc(hidden)]
+    pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
+        self.member_receiver.as_ref()
+    }
+
     /// The inner call completed here, moving its actual source token into transport.
     /// This is a handoff, not a source end.
     #[must_use]

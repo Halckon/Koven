@@ -19,6 +19,7 @@ fn ci_only_consumer_handle_merge_preserves_semantics_and_degrades_ambiguity() {
         argument: consumer.argument(),
         source: source.clone(),
         transfer,
+        member: None,
     };
     assert_eq!(
         pending(Some(first.clone())),

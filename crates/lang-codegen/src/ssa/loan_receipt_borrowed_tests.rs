@@ -473,3 +473,127 @@ fn imported_reader_single_scalar_argument_return_ordinary_frontier() {
         );
     }
 }
+
+#[test]
+fn ordinary_backend_consumes_same_normal_member_joint_retirement() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use crate::ssa::{
+        model::{EntityId, Operation},
+        verify::verify_program,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    let text = r#"class Reader(val tag: Int) {
+        fun observe(xs: List<Int>): Unit {
+            if (xs.size == 2 && this.tag == 9) { println("observed") }
+        }
+        fun present(): Int = this.tag
+    }
+    fun id(input: List<Int>): borrow List<Int> from input = input
+    fun consume(own data: List<Int>): Unit {}
+    fun run(reader: Reader): Unit {
+        val xs = listOf(7, 9)
+        reader.observe(id(xs))
+        consume(xs)
+    }
+    fun entry(): Unit {
+        val reader = Reader(9)
+        run(reader)
+        if (reader.present() == 9) { println("reader live") }
+    }"#;
+    let unit = UnitSource::analyze("normal-reader-member.ko", text)
+        .expect("default source-authenticated admission produces actual owned Unit");
+    let [transaction] = unit.ownership().borrow_call_transports() else {
+        panic!("one actual normal consumer transaction");
+    };
+    let receiver = transaction
+        .member_receiver()
+        .expect("actual receiver in the same sealed row");
+    assert_eq!(transaction.ended_loans()[0].call(), receiver.call());
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("default ordinary backend consumes actual sealed joint row");
+    verify_program(&program).expect("actual verified SSA");
+    let module = program.module(entry.module()).unwrap();
+    let run = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains("run"))
+        .unwrap();
+    let EntityId::Loan(parent) = run.blocks[0].parameters[0] else {
+        panic!("actual original Reader formal");
+    };
+    let receiver_child = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if matches!(inst.operation, Operation::SharedReborrow { source } if source == parent)
+                && let [EntityId::Loan(child)] = inst.results.as_slice()
+            {
+                Some(*child)
+            } else {
+                None
+            }
+        })
+        .expect("actual SharedReborrow child");
+    assert!(!run.instructions.iter().any(|inst| matches!(inst.operation,
+        Operation::BorrowEnd { loan } if loan == parent
+    )));
+    let (list_child, upstream) = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let Operation::BorrowCall { source, .. } = inst.operation
+                && let [EntityId::Loan(child)] = inst.results.as_slice()
+            {
+                Some((*child, source))
+            } else {
+                None
+            }
+        })
+        .expect("actual List BorrowCall result and backing loan");
+    let relevant: Vec<_> = run
+        .instructions
+        .iter()
+        .filter_map(|inst| match &inst.operation {
+            Operation::DirectCall {
+                callee,
+                receiver,
+                arguments,
+            } if module.function(*callee).unwrap().name.contains("observe") => {
+                assert_eq!(*receiver, Some(EntityId::Loan(receiver_child)));
+                assert_eq!(arguments.as_slice(), &[EntityId::Loan(list_child)]);
+                Some("observe")
+            }
+            Operation::BorrowEnd { loan } if *loan == list_child => Some("child"),
+            Operation::BorrowEnd { loan } if *loan == upstream => Some("upstream"),
+            Operation::BorrowEnd { loan } if *loan == receiver_child => Some("receiver"),
+            Operation::DirectCall { callee, .. }
+                if module.function(*callee).unwrap().name.contains("consume") =>
+            {
+                Some("move")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        relevant,
+        ["observe", "child", "upstream", "receiver", "move"]
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 2);
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"observed\nreader live\n");
+
+    let extra = text
+        .replace(
+            "fun observe(xs: List<Int>)",
+            "fun observe(xs: List<Int>, extra: Int)",
+        )
+        .replace("reader.observe(id(xs))", "reader.observe(id(xs), 1)");
+    let rejected = UnitSource::analyze("normal-reader-extra-operand.ko", &extra)
+        .err()
+        .expect("other call shapes do not enter the normal-only route");
+    assert!(rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+        diagnostic.code().to_string() == "L0164"
+            && rejected.sources.slice(diagnostic.primary_span()) == Ok("id(xs)")
+    }));
+}

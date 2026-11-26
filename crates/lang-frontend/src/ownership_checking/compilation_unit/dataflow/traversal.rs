@@ -650,11 +650,14 @@ impl Checker<'_> {
             computed = site;
             flows
         };
+        let mut normal_member = None;
         if receiver_admitted
             && self.diagnostics.len() == diagnostic_count
             && let (Some(contract), Some(next)) = (receiver_contract, flows.next.as_mut())
         {
+            let first_receiver = self.receiver_facts.len();
             self.apply_receiver_contract(contract, next)?;
+            normal_member = self.normal_member_receiver(id, arguments, first_receiver, next);
         }
         if let Some(operand) = receiver_expression.or(receiver_contract.is_none().then_some(callee))
         {
@@ -714,7 +717,12 @@ impl Checker<'_> {
                         && !contract.crosses_thread()
                 })
                 .and_then(|contract| {
-                    self.borrow_call_argument(id, argument.value, contract.parameter_type())
+                    self.borrow_call_argument(
+                        id,
+                        argument.value,
+                        contract.parameter_type(),
+                        normal_member.is_some(),
+                    )
                 });
             let inline_source = self.inline_range_argument(id, argument.value);
             let loan_start = self.loans.len();
@@ -801,6 +809,15 @@ impl Checker<'_> {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     let acquired = self.research_body_acquiring(id, argument.value, next);
                     self.apply_contract(contract, copy_to_nullable, next)?;
+                    if self.diagnostics.len() == diagnostic_count
+                        && let (Some(receiver), Some((_, false))) =
+                            (normal_member.take(), borrow_call)
+                    {
+                        self.normal_member_receivers
+                            .entry((call, operand))
+                            .and_modify(|previous| *previous = None)
+                            .or_insert(Some(receiver));
+                    }
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     self.research_body_acquired(acquired, Some(next));
                 }

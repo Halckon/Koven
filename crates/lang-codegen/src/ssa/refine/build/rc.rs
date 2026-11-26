@@ -44,7 +44,11 @@ pub(in crate::ssa::refine::build) mod receiver {
             let Some(receiver) = descriptor.receiver() else {
                 return Ok(None);
             };
-            if let Some(proof) = self.inputs.receiver_scalar_return(call) {
+            if let Some(proof) = self
+                .inputs
+                .receiver_scalar_return(call)
+                .or_else(|| self.inputs.receiver_normal_member_borrow(call))
+            {
                 let parent = self
                     .borrowed
                     .get(&proof.root)

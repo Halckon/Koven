@@ -369,6 +369,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
         &[]
     }
+    /// Same-call borrow transports from actual normal pending retirement.
+    #[doc(hidden)]
+    fn normal_member_borrow_transports(&self) -> &[UnitBorrowCallTransportFact] {
+        &[]
+    }
     /// Original receiver call return ends query.
     fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact];
     /// Original receiver fact query.
@@ -746,6 +751,9 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
     fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
         CompilationUnitOwnership::receiver_call_prefix_ends(self)
+    }
+    fn normal_member_borrow_transports(&self) -> &[UnitBorrowCallTransportFact] {
+        CompilationUnitOwnership::borrow_call_transports(self)
     }
     fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact] {
         CompilationUnitOwnership::receiver_call_return_ends(self)

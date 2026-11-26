@@ -101,6 +101,41 @@ impl Checker<'_> {
             }
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
                 let plan = super::drop_planner::plan(self)?;
+                if plan.deferred.is_empty() && !self.normal_member_receivers.is_empty() {
+                    let mut proved = std::collections::BTreeMap::new();
+                    for transaction in &plan.borrow_call_transports {
+                        if let Some(receiver) = transaction.member_receiver() {
+                            let [child, _] = transaction.ended_loans();
+                            proved
+                                .entry((child.call(), child.argument()))
+                                .and_modify(|prior| *prior = None)
+                                .or_insert(Some(receiver));
+                        }
+                    }
+                    let missing =
+                        self.normal_member_receivers
+                            .iter()
+                            .find_map(|(key, expected)| {
+                                (expected.as_ref().is_none_or(|row| {
+                                    proved.get(key).copied().flatten() != Some(row)
+                                }))
+                                .then_some(key.1)
+                            });
+                    if let Some(argument) = missing {
+                        let span = self
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(argument.expression())?
+                            .span();
+                        self.emit_borrow_binding_diagnostic(
+                            crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                            "member borrow result normal retirement is not proven",
+                            span,
+                        )?;
+                        return Ok(super::drop_planner::Analysis::default());
+                    }
+                }
                 if plan.deferred.is_empty()
                     && plan.return_borrow_retirements.len() != self.return_borrow_candidates.len()
                 {

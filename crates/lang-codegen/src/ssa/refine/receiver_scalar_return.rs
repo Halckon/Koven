@@ -20,6 +20,128 @@ pub(super) struct ReceiverScalarReturn<'a> {
 }
 
 impl<'a> RefineInputs<'a> {
+    /// Ordinary backend authority from the actual single normal transaction.
+    pub(super) fn receiver_normal_member_borrow(
+        &self,
+        id: UnitExpressionId,
+    ) -> Option<ReceiverScalarReturn<'a>> {
+        use lang_frontend::ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget};
+        if id.source_unit() != self.source_unit
+            || self.receiver.is_some()
+            || self.borrow_return.is_some()
+            || self.carrier_return.is_some()
+            || self.static_self.is_some()
+            || !self.substitutions.is_empty()
+        {
+            return None;
+        }
+        let ast = self.parsed.ast();
+        let Expression::Call {
+            callee, arguments, ..
+        } = ast.expressions().get(id.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let Expression::Member {
+            receiver: receiver_expression,
+            safe: false,
+            ..
+        } = ast.expressions().get(*callee).ok()?.payload()
+        else {
+            return None;
+        };
+        let root_node = ast.expressions().get(*receiver_expression).ok()?;
+        if !matches!(root_node.payload(), Expression::Name)
+            || argument.mode_marker.is_some()
+            || argument.named_prefix.is_some()
+        {
+            return None;
+        }
+        let root = *self
+            .references
+            .get(&(root_node.span().start(), root_node.span().end()))?;
+        let [formal] = self.parameters.as_slice() else {
+            return None;
+        };
+        if root != *formal || self.modes.as_slice() != [ParameterMode::Borrow] {
+            return None;
+        }
+        let operand = UnitExpressionId::new(self.source_unit, argument.value);
+        let facts = self.owned.borrow_results().call_uses();
+        let use_fact = self
+            .drop_index?
+            .synchronous_borrow_use(facts, (id, operand))?;
+        let source = use_fact.source_loan();
+        let index = self.single_receiver_facts?;
+        let transaction = index.normal_member_transport(self.owned, id)?;
+        let member = transaction.member_receiver()?;
+        let [child, upstream] = transaction.ended_loans();
+        let UnitLoanTarget::Place(list) = use_fact.origin() else {
+            return None;
+        };
+        let UnitReceiverOwnershipTarget::Place(receiver_place) = member.target() else {
+            return None;
+        };
+        let typed = self.typed.call(id)?;
+        let receiver = typed.receiver()?;
+        let UnitCallTarget::Symbol(target) = typed.target() else {
+            return None;
+        };
+        let [map] = typed.arguments() else {
+            return None;
+        };
+        let site = self.source_plan.call_site(self.source_token, id)?;
+        let dispatch = site.dispatch_key()?;
+        let origin = UnitCallReceiverOrigin::Expression(UnitExpressionId::new(
+            self.source_unit,
+            *receiver_expression,
+        ));
+        (transaction.point() == UnitDropPoint::CallReturn(id)
+            && use_fact.end_point() == transaction.point()
+            && child.call() == id
+            && child.argument() == operand
+            && child.kind() == LoanKind::Shared
+            && upstream.call() == source.call()
+            && upstream.argument() == source.argument()
+            && upstream.kind() == LoanKind::Shared
+            && upstream.call() == use_fact.expression()
+            && child.target() == use_fact.origin()
+            && upstream.target() == use_fact.origin()
+            && list.is_root()
+            && list.root() != root
+            && receiver_place.is_root()
+            && receiver_place.root() == root
+            && member.call() == id
+            && member.source() == origin
+            && receiver.origin() == origin
+            && receiver.mode() == ParameterMode::Borrow
+            && member.receiver_type() == receiver.ty()
+            && receiver.category() == ExpressionCategory::Place
+            && member.kind() == UnitReceiverOwnershipKind::SharedLoan
+            && member.activation_point().is_none()
+            && !member.is_receiver_reservation()
+            && !typed.aborts()
+            && typed.result_source() == CallableResultSource::Owned
+            && typed.instance().type_arguments().is_empty()
+            && self.typed.types().get(typed.return_type())
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            && map.mode() == ParameterMode::Borrow
+            && map.argument_index() == 0
+            && map.parameter_index() == 0
+            && !map.crosses_thread()
+            && site.delegation().is_empty()
+            && dispatch.target() == UnitCallableTarget::Symbol(target)
+            && self.function_ids.contains_key(dispatch))
+        .then_some(ReceiverScalarReturn {
+            root,
+            receiver: member,
+        })
+    }
+}
+impl<'a> RefineInputs<'a> {
     pub(super) fn receiver_scalar_return(
         &self,
         id: UnitExpressionId,
