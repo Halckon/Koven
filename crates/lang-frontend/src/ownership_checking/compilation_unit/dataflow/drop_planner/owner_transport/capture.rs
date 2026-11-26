@@ -50,7 +50,11 @@ impl DropPlanner<'_, '_> {
                 #[cfg(test)]
                 let child =
                     super::super::selected_capture_replay::before_move(expression, symbol, state);
+                let lane_child = state.closures.get(&symbol).copied();
                 let value = self.take_named(expression, symbol, state);
+                if let Some(lane) = &mut self.alternative_terminal {
+                    lane.moved(expression, symbol, lane_child, value.as_ref(), state);
+                }
                 #[cfg(test)]
                 if let Some(child) = child
                     && let Some(value) = value.as_ref()

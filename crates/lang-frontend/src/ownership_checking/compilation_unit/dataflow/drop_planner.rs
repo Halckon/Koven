@@ -2,6 +2,7 @@ mod analysis;
 mod when_terminal_take;
 use analysis::plan_with_observations;
 mod action_source;
+pub(super) mod alternative_terminal_lane;
 mod assignment;
 mod binding;
 mod borrow_binding_transport;
@@ -82,6 +83,7 @@ use model::{
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
+    pub(super) alternative_terminals: Vec<Box<[alternative_terminal_lane::Plan; 2]>>,
     pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
     pub(super) previous_picks: Vec<conditional_alias_cleanup::PreviousPickReceipt>,
@@ -180,8 +182,17 @@ fn plan_with_owner_observation(
     plan_with_observations(checker, enabled, loan_enabled)
 }
 
+mod shared_index;
+use shared_index::PlannerIndex;
+
+type PlannerLiveness = PlannerIndex<liveness::Liveness>;
+
 struct DropPlanner<'a, 'checker> {
     comma_when: when_terminal_take::Plans,
+    alternative_terminal: Option<alternative_terminal_lane::Lane>,
+    alternative_site: Option<alternative_terminal_lane::Site>,
+    alternative_terminals: Vec<Box<[alternative_terminal_lane::Plan; 2]>>,
+
     #[cfg(test)]
     return_lookup_probe: std::cell::Cell<[usize; 2]>,
     #[cfg(test)]
@@ -236,20 +247,24 @@ struct DropPlanner<'a, 'checker> {
     computed_callee: computed_callee_cleanup::Scope,
     guarded_teardown: guarded_teardown::Scope,
     checker: &'a Checker<'checker>,
-    return_reads: BTreeSet<UnitExpressionId>,
-    range_use_index: borrow_result::RangeUseIndex<'a>,
-    range_upstream_index: borrow_result::RangeUseIndex<'a>,
-    borrow_consumer_uses: std::cell::OnceCell<borrow_transport::ConsumerUses<'a>>,
-    pending_loan_registrations: std::cell::OnceCell<iteration::ArgumentRegistrations<'a>>,
-    pending_receiver_registrations: std::cell::OnceCell<iteration::ReceiverRegistrations<'a>>,
-    receiver_activation_index: BTreeMap<
-        UnitExpressionId,
-        Option<&'a crate::ownership_checking::UnitReceiverOwnershipFact>,
+    return_reads: PlannerIndex<BTreeSet<UnitExpressionId>>,
+    range_use_index: PlannerIndex<borrow_result::RangeUseIndex<'a>>,
+    range_upstream_index: PlannerIndex<borrow_result::RangeUseIndex<'a>>,
+    borrow_consumer_uses: PlannerIndex<std::cell::OnceCell<borrow_transport::ConsumerUses<'a>>>,
+    pending_loan_registrations:
+        PlannerIndex<std::cell::OnceCell<iteration::ArgumentRegistrations<'a>>>,
+    pending_receiver_registrations:
+        PlannerIndex<std::cell::OnceCell<iteration::ReceiverRegistrations<'a>>>,
+    receiver_activation_index: PlannerIndex<
+        BTreeMap<
+            UnitExpressionId,
+            Option<&'a crate::ownership_checking::UnitReceiverOwnershipFact>,
+        >,
     >,
-    loan_provenance: std::cell::OnceCell<loan_provenance::LoanProvenance>,
-    loan_region_index: std::cell::OnceCell<loan_region::AdmissionIndex>,
-    borrow_forward_index: std::cell::OnceCell<loan_provenance::BorrowForwardIndex>,
-    liveness: liveness::Liveness,
+    loan_provenance: PlannerIndex<std::cell::OnceCell<loan_provenance::LoanProvenance>>,
+    loan_region_index: PlannerIndex<std::cell::OnceCell<loan_region::AdmissionIndex>>,
+    borrow_forward_index: PlannerIndex<std::cell::OnceCell<loan_provenance::BorrowForwardIndex>>,
+    liveness: PlannerLiveness,
     #[cfg(feature = "d10-catalog-experiment")]
     drop_traversals: super::super::d10_catalog_experiment::DropCollections,
     facts: Vec<PlannerDropFact>,
@@ -260,7 +275,31 @@ struct DropPlanner<'a, 'checker> {
 }
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
-    fn new(checker: &'a Checker<'checker>, liveness: liveness::Liveness) -> Self {
+    fn new(checker: &'a Checker<'checker>, liveness: impl Into<PlannerLiveness>) -> Self {
+        Self::with_indices(checker, liveness.into(), None)
+    }
+
+    fn with_indices(
+        checker: &'a Checker<'checker>,
+        liveness: PlannerLiveness,
+        mut parent: Option<&mut Self>,
+    ) -> Self {
+        macro_rules! index {
+            ($field:ident, $build:expr) => {
+                match parent.as_deref_mut() {
+                    Some(existing) => existing.$field.share(),
+                    None => ($build).into(),
+                }
+            };
+        }
+        macro_rules! plan {
+            ($field:ident, $build:expr) => {
+                match parent.as_deref_mut() {
+                    Some(existing) => existing.$field.fork_empty(),
+                    None => $build,
+                }
+            };
+        }
         Self {
             #[cfg(test)]
             return_lookup_probe: Default::default(),
@@ -273,6 +312,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             producer_catalog: None,
             comma_when: Default::default(),
+            alternative_terminal: None,
+            alternative_site: None,
+            alternative_terminals: Vec::new(),
             scalar_entry: None,
             no_carry_exit: no_carry_exit::Tracker::default(),
             #[cfg(test)]
@@ -300,9 +342,15 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
-            alias_cleanup: conditional_alias_cleanup::Plans::new(checker),
-            replacement_choice: replacement_choice::Plans::new(checker),
-            common_backing: replacement_choice::CommonPlans::new(checker),
+            alias_cleanup: plan!(
+                alias_cleanup,
+                conditional_alias_cleanup::Plans::new(checker)
+            ),
+            replacement_choice: plan!(replacement_choice, replacement_choice::Plans::new(checker)),
+            common_backing: plan!(
+                common_backing,
+                replacement_choice::CommonPlans::new(checker)
+            ),
             callback_cleanup: Default::default(),
             named_callable_cleanup: named_callable_cleanup::Scope::default(),
             computed_callee: computed_callee_cleanup::Scope::default(),
@@ -311,31 +359,45 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             // Both origin tables were sealed by the checker before planning.
             // Read is selected by exact source-qualified expression, not span
             // or declaration. An origin appearing in both tables still matches once.
-            return_reads: checker
-                .borrow_return_origins
-                .iter()
-                .map(|fact| fact.expression())
-                .chain(
-                    checker
-                        .borrow_results
-                        .range_returns
-                        .iter()
-                        .map(|fact| fact.expression()),
-                )
-                .collect(),
-            range_use_index: borrow_result::index_range_uses(checker.borrow_results.range_uses()),
-            range_upstream_index: borrow_result::index_range_upstream(
-                checker.borrow_results.range_uses(),
+            return_reads: index!(
+                return_reads,
+                checker
+                    .borrow_return_origins
+                    .iter()
+                    .map(|fact| fact.expression())
+                    .chain(
+                        checker
+                            .borrow_results
+                            .range_returns
+                            .iter()
+                            .map(|fact| fact.expression()),
+                    )
+                    .collect::<BTreeSet<_>>()
             ),
-            borrow_consumer_uses: std::cell::OnceCell::new(),
-            pending_loan_registrations: std::cell::OnceCell::new(),
-            pending_receiver_registrations: std::cell::OnceCell::new(),
-            receiver_activation_index: receiver_loan_end::activation_index(
-                &checker.receiver_activations,
+            range_use_index: index!(
+                range_use_index,
+                borrow_result::index_range_uses(checker.borrow_results.range_uses())
             ),
-            loan_provenance: std::cell::OnceCell::new(),
-            loan_region_index: std::cell::OnceCell::new(),
-            borrow_forward_index: std::cell::OnceCell::new(),
+            range_upstream_index: index!(
+                range_upstream_index,
+                borrow_result::index_range_upstream(checker.borrow_results.range_uses(),)
+            ),
+            borrow_consumer_uses: index!(borrow_consumer_uses, std::cell::OnceCell::new()),
+            pending_loan_registrations: index!(
+                pending_loan_registrations,
+                std::cell::OnceCell::new()
+            ),
+            pending_receiver_registrations: index!(
+                pending_receiver_registrations,
+                std::cell::OnceCell::new()
+            ),
+            receiver_activation_index: index!(
+                receiver_activation_index,
+                receiver_loan_end::activation_index(&checker.receiver_activations,)
+            ),
+            loan_provenance: index!(loan_provenance, std::cell::OnceCell::new()),
+            loan_region_index: index!(loan_region_index, std::cell::OnceCell::new()),
+            borrow_forward_index: index!(borrow_forward_index, std::cell::OnceCell::new()),
             liveness,
             #[cfg(feature = "d10-catalog-experiment")]
             drop_traversals: Default::default(),

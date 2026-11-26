@@ -141,6 +141,7 @@ fn lower_unit_roots_impl(
         callable_abi,
         guarded_plans,
         previous_choices,
+        alternative_owned,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -195,11 +196,12 @@ fn lower_unit_roots_impl(
         callable_plans: &callable_plans,
         guarded_captures: &guarded_captures,
         previous_choices: &previous_choice_callers,
+        alternative_owned: &alternative_owned,
     };
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
     }
-    for (plan, guarded) in callable_plans
+    let thunks = callable_plans
         .values()
         .map(|plan| (plan, false))
         .chain(guarded_plans.values().map(|arm| (&arm.plan, true)))
@@ -208,8 +210,14 @@ fn lower_unit_roots_impl(
                 .values()
                 .flat_map(|(_, plans)| plans)
                 .map(|plan| (plan, false)),
-        )
-    {
+        );
+    let thunks = thunks.chain(
+        alternative_owned
+            .values()
+            .flat_map(|pair| &pair.plans)
+            .map(|plan| (plan, false)),
+    );
+    for (plan, guarded) in thunks {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
         let refine_callables = closure::refine_callables(&callable_plans, plan.thunk);
@@ -252,6 +260,7 @@ fn lower_unit_roots_impl(
             callables: &refine_callables,
             guarded_captures: None,
             previous_choices: None,
+            alternative_owned: None,
             views: callable_abi.views(),
             borrow_return: None,
             carrier_return: None,

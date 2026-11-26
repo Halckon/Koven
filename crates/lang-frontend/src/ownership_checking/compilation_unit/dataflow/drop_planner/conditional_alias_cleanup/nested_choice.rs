@@ -14,7 +14,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Receipt {
 }
 
 pub(in super::super) struct Plans<'a> {
-    sites: BTreeMap<usize, &'a NestedWitness>,
+    sites: super::super::PlannerIndex<BTreeMap<usize, &'a NestedWitness>>,
     current: Option<Box<Current<'a>>>,
     pub(in super::super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
 }
@@ -31,12 +31,23 @@ struct Current<'a> {
 }
 
 impl<'a> Plans<'a> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn fork_empty(
+        &mut self,
+    ) -> Self {
+        Self {
+            sites: self.sites.share(),
+            current: None,
+            complete: BTreeMap::new(),
+        }
+    }
+
     pub(super) fn new(checker: &'a Checker<'_>) -> Self {
         Self {
             sites: checker
                 .nested_choices()
                 .map(|w| (w.site.statements[0].index(), w))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             current: None,
             complete: BTreeMap::new(),
         }

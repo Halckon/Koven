@@ -19,6 +19,7 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
 mod elvis;
 mod escape_witness;
 mod flow;
@@ -96,6 +97,7 @@ use flow::{
 
 pub(super) struct Analysis {
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
+    pub(super) alternative_terminals: Vec<Box<[AlternativeOwnedTerminalPlan; 2]>>,
     pub(super) common_backing_choices:
         Vec<drop_planner::replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
@@ -192,42 +194,8 @@ pub(super) struct Analysis {
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
 }
 
-pub(super) struct ClosureInputs<'a> {
-    captures: &'a [UnitClosureCaptureDescriptor],
-    closures: &'a [UnitClosureDescriptor],
-    transferabilities: &'a [Transferability],
-}
-
-pub(super) struct CallInputs<'a> {
-    arguments: &'a [UnitCallArgumentOwnershipContract],
-    receivers: &'a [UnitCallReceiverOwnershipContract],
-}
-
-impl<'a> CallInputs<'a> {
-    pub(super) const fn new(
-        arguments: &'a [UnitCallArgumentOwnershipContract],
-        receivers: &'a [UnitCallReceiverOwnershipContract],
-    ) -> Self {
-        Self {
-            arguments,
-            receivers,
-        }
-    }
-}
-
-impl<'a> ClosureInputs<'a> {
-    pub(super) const fn new(
-        captures: &'a [UnitClosureCaptureDescriptor],
-        closures: &'a [UnitClosureDescriptor],
-        transferabilities: &'a [Transferability],
-    ) -> Self {
-        Self {
-            captures,
-            closures,
-            transferabilities,
-        }
-    }
-}
+mod inputs;
+pub(super) use inputs::{CallInputs, ClosureInputs};
 
 type ConstructionDescriptors =
     BTreeMap<SourceUnitId, BTreeMap<UnitExpressionId, UnitConstructionDescriptor>>;
@@ -327,6 +295,7 @@ pub(super) fn analyze(
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
     let mut comma_when = Vec::new();
+    let mut alternative_terminals = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
     let mut previous_picks = Vec::new();
@@ -430,6 +399,7 @@ pub(super) fn analyze(
         replacement_choices.extend(drop_analysis.replacement_choices);
         previous_picks.extend(drop_analysis.previous_picks);
         comma_when.extend(drop_analysis.comma_when);
+        alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
@@ -587,6 +557,7 @@ pub(super) fn analyze(
         replacement_choices.clear();
         previous_picks.clear();
         comma_when.clear();
+        alternative_terminals.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
@@ -610,6 +581,7 @@ pub(super) fn analyze(
         replacement_choices,
         previous_picks,
         comma_when,
+        alternative_terminals,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,

@@ -345,6 +345,15 @@ impl DropPlanner<'_, '_> {
         self.begin_guarded_teardown(id, &branch_states);
         #[cfg(test)]
         super::super::selected_capture_replay::select(id, &mut branch_states);
+        if reaches_then
+            && reaches_else
+            && !then_terminated
+            && !else_terminated
+            && let Some(site) = self.alternative_site
+            && site.is_split(id)
+        {
+            self.plan_alternative_terminal_tail(site, &branch_states);
+        }
         self.comma_when.gate_edges(
             self.checker.unit_expression(id),
             &branch_states,

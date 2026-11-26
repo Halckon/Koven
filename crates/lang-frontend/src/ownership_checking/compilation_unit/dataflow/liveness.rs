@@ -17,6 +17,7 @@ use super::{Checker, ExpressionUse, OwnershipCheckingError, UnitCallArgumentOwne
 
 type LiveSet = BTreeSet<UnitSymbolId>;
 
+#[derive(Default)]
 pub(super) struct Liveness {
     pub(super) expression_after: Vec<LiveSet>,
     pub(super) if_branch_live_in: BTreeMap<usize, [LiveSet; 2]>,

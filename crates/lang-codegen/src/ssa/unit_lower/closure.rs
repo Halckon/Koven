@@ -2,6 +2,7 @@
 pub(in crate::ssa) mod previous_choice_preflight;
 
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+pub(in crate::ssa) mod alternative_owned;
 mod capture_layout;
 mod declaration;
 pub(super) use declaration::refine_thunk;
@@ -250,91 +251,8 @@ pub(in crate::ssa) mod layout {
         parser::{Statement, VariableKind},
     };
 
-    #[derive(Default)]
-    struct MutablePointerLayoutFacts {
-        references: BTreeMap<UnitSymbolId, Vec<Span>>,
-        writes: BTreeMap<(SourceUnitId, (usize, usize)), Option<UnitExpressionId>>,
-        active_for: BTreeMap<SourceUnitId, BTreeMap<usize, Option<Span>>>,
-    }
-
-    impl MutablePointerLayoutFacts {
-        fn index(
-            names: &ValidatedCompilationUnitNames,
-            typed: &lang_frontend::type_checking::CompilationUnitTypes,
-            parsed: &[&lang_frontend::parser::ParsedFile],
-        ) -> Self {
-            let mut result = Self::default();
-            for reference in names.names().references() {
-                if let lang_frontend::name_resolution::UnitReferenceTarget::Symbol(symbol) =
-                    reference.target()
-                    && reference.source_unit() == symbol.source_unit()
-                {
-                    // Three records already disqualify a slot. Do not allow a
-                    // frequently referenced slot to make each query linear.
-                    let spans = result.references.entry(*symbol).or_default();
-                    if spans.len() < 3 {
-                        spans.push(reference.span());
-                    }
-                }
-            }
-            for write in typed.assignments() {
-                let target = write.target();
-                let Some(node) = parsed
-                    .get(target.source_unit().index())
-                    .and_then(|file| file.ast().expressions().get(target.expression()).ok())
-                else {
-                    continue;
-                };
-                if !matches!(node.payload(), Expression::Name) {
-                    continue;
-                }
-                result
-                    .writes
-                    .entry((target.source_unit(), span_key(node.span())))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(write.expression()));
-            }
-            result
-        }
-
-        fn containing_for(
-            &mut self,
-            source: SourceUnitId,
-            parsed: &lang_frontend::parser::ParsedFile,
-            capture: Span,
-        ) -> Option<Span> {
-            let boundaries = self.active_for.entry(source).or_insert_with(|| {
-                let mut loops = parsed
-                    .ast()
-                    .statements()
-                    .iter()
-                    .filter(|(_, node)| matches!(node.payload(), Statement::For { .. }))
-                    .map(|(_, node)| node.span())
-                    .collect::<Vec<_>>();
-                loops.sort_unstable_by_key(|span| (span.start(), std::cmp::Reverse(span.end())));
-                let mut stack: Vec<Span> = Vec::new();
-                let mut events = BTreeMap::new();
-                for span in loops {
-                    while stack.last().is_some_and(|top| top.end() <= span.start()) {
-                        let end = stack.pop().unwrap().end();
-                        events.insert(end, stack.last().copied());
-                    }
-                    stack.push(span);
-                    events.insert(span.start(), Some(span));
-                }
-                while let Some(span) = stack.pop() {
-                    events.insert(span.end(), stack.last().copied());
-                }
-                events
-            });
-            boundaries
-                .range(..=capture.start())
-                .next_back()?
-                .1
-                .as_ref()
-                .copied()
-        }
-    }
+    mod mutable_pointer_facts;
+    use mutable_pointer_facts::MutablePointerLayoutFacts;
 
     // A function signature does not determine whether the value needs an
     // environment. Require this exact local binding's checked pointer producer.
@@ -418,6 +336,7 @@ pub(in crate::ssa) mod layout {
         types: &mut UnitTypeLowering,
         guarded: &mut guarded_layout::GuardedPlans,
         previous: &mut previous_choice_preflight::Choices,
+        alternative: &mut alternative_owned::Choices,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
@@ -433,6 +352,16 @@ pub(in crate::ssa) mod layout {
                     kind: LoweringErrorKind::MissingFact,
                     span: None,
                 })?;
+            let alternative_site = if alternative_owned::has_receipt(parsed, instance, owned) {
+                let plan = alternative_owned::exact(parsed, instance, names, owned)
+                    .filter(|plan| plan.matched(owned))
+                    .ok_or_else(|| {
+                        lowering_error(LoweringErrorKind::MissingFact, instance.span())
+                    })?;
+                Some(plan)
+            } else {
+                None
+            };
             let lambdas = parsed
                 .ast()
                 .expressions()
@@ -710,6 +639,21 @@ pub(in crate::ssa) mod layout {
                     }
                     continue;
                 }
+                if let Some(site) = &alternative_site
+                    && alternative_owned::declare_enclosing(
+                        module,
+                        site,
+                        owned,
+                        id,
+                        &closures,
+                        span,
+                        *body,
+                        return_type,
+                        alternative,
+                    )?
+                {
+                    continue;
+                }
                 for capture in capture_facts {
                     if capture.borrow_kind()
                         == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
@@ -774,17 +718,17 @@ pub(in crate::ssa) mod layout {
                             concrete,
                             (instance.span(), capture_span),
                             || {
-                                mutable_layout
-                                    .get_or_insert_with(|| {
-                                        MutablePointerLayoutFacts::index(
-                                            names,
-                                            typed,
-                                            parsed_by_source,
-                                        )
-                                    })
-                                    .references
-                                    .get(&symbol)
-                                    .is_some_and(|uses| uses.as_slice() == [capture_span])
+                                let index = mutable_layout.get_or_insert_with(|| {
+                                    MutablePointerLayoutFacts::index(names, typed, parsed_by_source)
+                                });
+                                index.references.get(&symbol).is_some_and(|uses| {
+                                    if alternative_site.as_ref().is_some_and(|site| {
+                                        site.certified_exclusive_base_use(id, uses, capture_span)
+                                    }) {
+                                        return true;
+                                    }
+                                    uses.as_slice() == [capture_span]
+                                })
                             },
                         )
                         .or_else(|| {
@@ -942,6 +886,12 @@ pub(in crate::ssa) mod layout {
                 {
                     return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
                 }
+            }
+            if alternative_site.is_some() && !alternative.contains_key(&instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
             }
         }
         Ok(closures)

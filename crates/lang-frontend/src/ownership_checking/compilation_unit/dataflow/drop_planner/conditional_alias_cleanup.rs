@@ -21,7 +21,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub(super) struct Plans<'a> {
-    sites: BTreeMap<usize, &'a Witness>,
+    sites: super::PlannerIndex<BTreeMap<usize, &'a Witness>>,
     current: Option<Box<Current<'a>>>,
     pub(super) nested: nested_choice::Plans<'a>,
     pub(super) owning: owned::Plans<'a>,
@@ -56,6 +56,19 @@ pub(in crate::ownership_checking::compilation_unit) struct Receipt {
 }
 
 impl<'a> Plans<'a> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn fork_empty(
+        &mut self,
+    ) -> Self {
+        Self {
+            sites: self.sites.share(),
+            current: None,
+            nested: self.nested.fork_empty(),
+            owning: self.owning.fork_empty(),
+            previous_pick: self.previous_pick.fork_empty(),
+            complete: BTreeMap::new(),
+        }
+    }
+
     pub(super) fn new(checker: &'a Checker<'_>) -> Self {
         Self {
             sites: checker
@@ -64,7 +77,8 @@ impl<'a> Plans<'a> {
                 .values()
                 .flatten()
                 .map(|witness| (witness.site.statements[0].index(), witness))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             current: None,
             nested: nested_choice::Plans::new(checker),
             owning: owned::Plans::new(checker),

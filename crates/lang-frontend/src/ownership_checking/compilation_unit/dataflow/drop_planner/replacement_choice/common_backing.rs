@@ -3,7 +3,7 @@ use super::*;
 use crate::ownership_checking::UnitDropPoint;
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct CommonPlans<'a> {
-    sites: BTreeMap<UnitExpressionId, &'a Witness>,
+    sites: super::super::PlannerIndex<BTreeMap<UnitExpressionId, &'a Witness>>,
     active: Option<Hold<'a>>,
     failed: Option<UnitExpressionId>,
     complete: Vec<Receipt>,
@@ -70,6 +70,17 @@ impl Terminal<'_> {
 }
 
 impl<'a> CommonPlans<'a> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn fork_empty(
+        &mut self,
+    ) -> Self {
+        Self {
+            sites: self.sites.share(),
+            active: None,
+            failed: None,
+            complete: Vec::new(),
+        }
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn new(
         checker: &'a Checker<'_>,
     ) -> Self {
@@ -81,7 +92,8 @@ impl<'a> CommonPlans<'a> {
                 .flatten()
                 .filter(|proof| proof.is_passive_backing())
                 .map(|proof| (proof.site.assignment, proof))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             active: None,
             failed: None,
             complete: Vec::new(),

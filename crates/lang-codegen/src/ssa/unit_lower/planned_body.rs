@@ -22,6 +22,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
+    pub(super) alternative_owned: &'a closure::alternative_owned::Choices,
     pub(super) previous_choices: &'a closure::previous_choice_preflight::CallerIndex,
     pub(super) guarded_captures: &'a closure::guarded_layout::RefineGuardedIndex,
     pub(super) callable_plans: &'a BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
@@ -143,6 +144,7 @@ impl PlannedBodyContext<'_> {
                 callables: &refine_callables,
                 guarded_captures,
                 previous_choices: self.previous_choices.get(&plan.id),
+                alternative_owned: self.alternative_owned.get(&plan.instance.source_token()),
                 views: callable_abi.views(),
                 borrow_return,
                 carrier_return,
@@ -153,7 +155,10 @@ impl PlannedBodyContext<'_> {
                 if inputs.owned.comma_when_cleanup(lang_frontend::type_checking::UnitStatementId::new(
                     inputs.source_unit, body)).is_some());
             if compatibility
-                && (guarded_captures.is_some() || inputs.previous_choices.is_some() || comma_when)
+                && (guarded_captures.is_some()
+                    || inputs.previous_choices.is_some()
+                    || inputs.alternative_owned.is_some()
+                    || comma_when)
             {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,

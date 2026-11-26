@@ -7,7 +7,7 @@ use crate::{
 };
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Plans<'a> {
-    sites: BTreeMap<usize, &'a Site>,
+    sites: super::super::PlannerIndex<BTreeMap<usize, &'a Site>>,
     active: Option<Box<Current<'a>>>,
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) complete:
         BTreeMap<UnitExpressionId, Option<Receipt>>,
@@ -48,6 +48,16 @@ pub(in crate::ownership_checking::compilation_unit) struct Receipt {
 }
 
 impl<'a> Plans<'a> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn fork_empty(
+        &mut self,
+    ) -> Self {
+        Self {
+            sites: self.sites.share(),
+            active: None,
+            complete: BTreeMap::new(),
+        }
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn new(
         checker: &'a Checker<'_>,
     ) -> Self {
@@ -55,7 +65,8 @@ impl<'a> Plans<'a> {
             sites: checker
                 .previous_pick_sites()
                 .map(|site| (site.initial.index(), site))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             active: None,
             complete: BTreeMap::new(),
         }

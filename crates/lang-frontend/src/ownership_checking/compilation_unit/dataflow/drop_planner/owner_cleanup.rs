@@ -284,6 +284,9 @@ impl DropPlanner<'_, '_> {
         cause: Option<action_source::BindingDropCause>,
     ) {
         let fact = target.fact(point, origin);
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.record(point, &target, fact.into_unit(self.checker.source_unit));
+        }
         #[cfg(test)]
         let previous = self.iteration_actions.len();
         self.push_fact_with_binding_drop(fact, cause);

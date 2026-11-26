@@ -193,6 +193,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     /// This instance's lambdas, by lambda expression (ADR-0034).
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
+    pub(in crate::ssa) alternative_owned:
+        Option<&'a crate::ssa::unit_lower::closure::alternative_owned::OuterPair>,
     pub(in crate::ssa) previous_choices: Option<
         &'a BTreeMap<
             lang_frontend::type_checking::UnitStatementId,
@@ -678,49 +680,10 @@ impl RefineInputs<'_> {
     }
 }
 
-/// Deterministic subset precheck; reads typed facts and AST construct kinds only.
-pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
-    subset::accepts(inputs)
-}
-
-pub(in crate::ssa) enum CallableRoute {
-    Refine,
-    Compatibility,
-    #[cfg(test)]
-    ForcedPerFamily,
-}
-
-/// Qualify the current callable before choosing a lowering path. The compatibility path
-/// supports mixed bodies whose validated facts do not fit the complete refine subset.
-pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
-    if !accepts(inputs) {
-        return CallableRoute::Compatibility;
-    }
-    #[cfg(test)]
-    if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
-        return CallableRoute::ForcedPerFamily;
-    }
-    CallableRoute::Refine
-}
-
+mod route;
 #[cfg(test)]
-thread_local! {
-    static PER_FAMILY_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Test-only: pin the per-family path to observe or fault-inject its private guards.
-#[cfg(test)]
-pub(crate) fn with_per_family_lowering<T>(lower: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            PER_FAMILY_OVERRIDE.with(|state| state.set(self.0));
-        }
-    }
-    let previous = PER_FAMILY_OVERRIDE.with(|state| state.replace(true));
-    let _reset = Reset(previous);
-    lower()
-}
+pub(crate) use route::with_per_family_lowering;
+pub(in crate::ssa) use route::{CallableRoute, route};
 
 impl RefineInputs<'_> {
     /// No member operation follows a receiver whose verified evaluation never continues.

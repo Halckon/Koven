@@ -18,7 +18,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Receipt {
 }
 
 pub(super) struct Plans<'a> {
-    candidates: BTreeMap<usize, &'a Witness>,
+    candidates: super::PlannerIndex<BTreeMap<usize, &'a Witness>>,
     current: Option<Box<Current<'a>>>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
 }
@@ -39,6 +39,16 @@ struct Current<'a> {
 }
 
 impl<'a> Plans<'a> {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn fork_empty(
+        &mut self,
+    ) -> Self {
+        Self {
+            candidates: self.candidates.share(),
+            current: None,
+            complete: BTreeMap::new(),
+        }
+    }
+
     pub(super) fn new(checker: &'a Checker<'_>) -> Self {
         Self {
             candidates: checker
@@ -50,7 +60,8 @@ impl<'a> Plans<'a> {
                 // the existing distinct-source planner transaction.
                 .filter(|w| !w.is_passive_backing())
                 .map(|w| (w.site.statements[0].index(), w))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             current: None,
             complete: BTreeMap::new(),
         }

@@ -124,6 +124,7 @@ pub use map_iteration::*;
 mod iteration_validation_tests;
 pub use iteration::*;
 mod dataflow;
+pub use dataflow::AlternativeOwnedTerminalPlan;
 mod field_replace;
 #[cfg(test)]
 mod formed_tests;
@@ -468,6 +469,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) alternative_terminals:
+        std::collections::BTreeMap<UnitStatementId, Box<[AlternativeOwnedTerminalPlan; 2]>>,
     pub(super) comma_when: std::collections::BTreeMap<UnitStatementId, super::UnitCommaWhenCleanup>,
     pub(super) conditional_alias_views:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,

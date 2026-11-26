@@ -196,6 +196,15 @@ impl CompilationUnitOwnership {
             replacement_choice_cleanups,
             previous_pick_cleanups,
             comma_when,
+            alternative_terminals: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .alternative_terminals
+                    .into_iter()
+                    .map(|plans| (plans[0].scope(), plans))
+                    .collect()
+            } else {
+                Default::default()
+            },
             previous_choice_wrappers,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,

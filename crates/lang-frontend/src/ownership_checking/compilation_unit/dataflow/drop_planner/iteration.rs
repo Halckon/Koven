@@ -115,6 +115,9 @@ impl DropPlanner<'_, '_> {
                 .pending_borrows
                 .retain(|(call, root)| *call != actual || Some(*root) != source_root);
         }
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.provider(statement_id, false, state);
+        }
         let mut body_state = state.clone();
         if let Some(frame) = body_state.iterations.last_mut() {
             frame.element_active = true;
@@ -135,6 +138,9 @@ impl DropPlanner<'_, '_> {
             state,
         );
         self.drop_loop_exit(statement, state);
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.provider(statement_id, true, state);
+        }
         Ok(true)
     }
 

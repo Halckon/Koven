@@ -9,6 +9,7 @@ pub(super) struct DeclaredUnit {
     pub(super) plans: Vec<FunctionPlan>,
     pub(super) source_plan: crate::ssa::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: callable_abi::CallableAbi,
+    pub(super) alternative_owned: closure::alternative_owned::Choices,
     pub(super) previous_choices: closure::previous_choice_preflight::Choices,
     pub(super) guarded_plans: closure::guarded_layout::GuardedPlans,
     pub(super) callable_plans: BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
@@ -69,6 +70,7 @@ pub(super) fn declare(
     let mut plans = Vec::new();
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
     let mut previous_choices = closure::previous_choice_preflight::Choices::new();
+    let mut alternative_owned = closure::alternative_owned::Choices::new();
     let mut guarded_plans = closure::guarded_layout::GuardedPlans::new();
     let callable_layouts = closure::layout::declare(
         module,
@@ -80,6 +82,7 @@ pub(super) fn declare(
         &mut types,
         &mut guarded_plans,
         &mut previous_choices,
+        &mut alternative_owned,
     )?;
     let mut callable_abi = callable_abi::CallableAbi::declare(
         module,
@@ -448,6 +451,7 @@ pub(super) fn declare(
         callable_abi,
         guarded_plans,
         previous_choices,
+        alternative_owned,
         callable_plans,
     })
 }

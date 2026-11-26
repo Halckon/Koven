@@ -138,6 +138,7 @@ pub(super) fn plan_with_observations(
     Ok(Analysis {
         common_backing_choices: planner.common_backing.into_receipts(),
         comma_when: planner.comma_when.into_receipts(),
+        alternative_terminals: planner.alternative_terminals,
         replacement_choices: planner
             .replacement_choice
             .complete

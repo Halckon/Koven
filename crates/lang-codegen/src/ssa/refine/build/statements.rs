@@ -18,6 +18,11 @@ impl Builder<'_, '_> {
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
                 let scope = UnitStatementId::new(self.inputs.source_unit, statement);
+                if let Some(plan) = self.inputs.alternative_owned
+                    && plan.caller.root == statement
+                {
+                    return self.lower_alternative_owned_caller(plan, span);
+                }
                 if let Some(receipt) = self
                     .inputs
                     .previous_choices

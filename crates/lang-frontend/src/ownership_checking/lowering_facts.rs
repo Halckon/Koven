@@ -19,7 +19,16 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    #[doc(hidden)]
+    fn alternative_owned_terminal(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
+        None
+    }
+
     /// Exact comma-when terminal ownership for this complete source-qualified scope.
+
     fn comma_when_cleanup(&self, _scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
         None
     }
@@ -408,6 +417,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn alternative_owned_terminal(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
+        self.alternative_terminals.get(&scope).map(Box::as_ref)
+    }
+
     fn comma_when_cleanup(&self, scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
         self.comma_when.get(&scope)
     }

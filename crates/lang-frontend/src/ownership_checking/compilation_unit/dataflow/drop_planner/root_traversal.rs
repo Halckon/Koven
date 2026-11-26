@@ -8,7 +8,9 @@ impl DropPlanner<'_, '_> {
             let trace_start = self.origin_probe.as_ref().map(Vec::len);
             #[cfg(feature = "d10-catalog-experiment")]
             let drop_start = self.facts.len();
+            self.alternative_site = alternative_terminal_lane::exact_site(self.checker, root);
             self.item(root)?;
+            self.alternative_site = None;
             #[cfg(feature = "d10-catalog-experiment")]
             self.record_drop_traversal(
                 super::super::super::d10_catalog_experiment::DropTraversal::SourceRoot(
