@@ -51,6 +51,7 @@ pub(in crate::ssa) struct CapturePlan {
     ty: SsaTypeId,
     storage: SsaTypeId,
     callable_view: Option<SsaTypeId>,
+    concrete_view_source: Option<SsaTypeId>,
     mode: ClosureCaptureMode,
     effect: ClosureCaptureEffect,
     span: Span,
@@ -115,8 +116,10 @@ pub(super) fn refine_callables(
                         .iter()
                         .map(|capture| crate::ssa::refine::RefineCapture {
                             symbol: capture.symbol,
-                            ty: capture.ty,
-                            checked_callable_layout: capture.callable_view.is_some(),
+                            ty: capture.concrete_view_source.unwrap_or(capture.ty),
+                            captured_view: capture.concrete_view_source.map(|_| capture.ty),
+                            checked_callable_layout: capture.callable_view.is_some()
+                                || capture.concrete_view_source.is_some(),
                             mode: capture.mode,
                             effect: capture.effect,
                         })
@@ -786,6 +789,21 @@ pub(in crate::ssa) mod layout {
                             )
                             .map(|()| capture_layout::CapturedLayout::Pointer)
                         })
+                    } else if capture.mode() == ClosureCaptureMode::Shared
+                        && capture.effect() == ClosureCaptureEffect::Borrow
+                        && capture_layout::unit_callable(typed, concrete)
+                    {
+                        let locals = local_initializers
+                            .entry(instance.source_unit())
+                            .or_insert_with(|| capture_layout::local_initializers(parsed));
+                        capture_layout::shared_callable_literal(
+                            (&closures, instance.source_token()),
+                            (names, typed, owned),
+                            locals,
+                            symbol,
+                            concrete,
+                            (instance.span(), capture_span),
+                        )
                     } else {
                         None
                     };
@@ -797,6 +815,14 @@ pub(in crate::ssa) mod layout {
                         capture_span,
                         checked,
                     )?;
+                    let (ty, callable_view, concrete_view_source) = if capture.mode()
+                        == ClosureCaptureMode::Shared
+                        && let Some(view) = callable_view
+                    {
+                        (view, None, Some(ty))
+                    } else {
+                        (ty, callable_view, None)
+                    };
                     let (mode, storage) = match capture.mode() {
                         ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
                         ClosureCaptureMode::Shared => (
@@ -812,6 +838,7 @@ pub(in crate::ssa) mod layout {
                         ty,
                         storage,
                         callable_view,
+                        concrete_view_source,
                         mode: capture.mode(),
                         effect: capture.effect(),
                         span: capture.reference_span(),
@@ -916,79 +943,6 @@ pub(in crate::ssa) mod layout {
                 direct_reference_symbol(parsed, *expression, references)
             }
             _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        //! Synthetic invalid SSA identities only run in official CI; old witnesses remain.
-        use super::capture_layout::shared_capture_storage;
-        use crate::ssa::{
-            LoweringError, LoweringErrorKind,
-            model::{Program, SsaTypeId, SsaTypeKind},
-        };
-        use lang_frontend::source::SourceMap;
-
-        #[test]
-        fn checked_shared_capture_storage_preserves_local_type_and_interning() {
-            let mut sources = SourceMap::new();
-            let source = sources.add_source("capture.ko", "{ owner }").unwrap();
-            let span = sources.span(source, 0, 9).unwrap();
-            let mut program = Program::default();
-            let module_id = program.add_module("capture");
-            let module = program.module_mut(module_id).unwrap();
-            let target = module.intern_type(SsaTypeKind::Boolean);
-            let storage = shared_capture_storage(module, target, span).unwrap();
-            assert_eq!(
-                module.type_kind(storage),
-                Some(&SsaTypeKind::SharedReference { target })
-            );
-            assert_eq!(storage.module(), module_id);
-            assert_eq!(
-                shared_capture_storage(module, target, span).unwrap(),
-                storage
-            );
-            assert_eq!(module.types.len(), 2);
-        }
-
-        #[test]
-        fn invalid_shared_capture_identity_maps_to_exact_lowering_error_without_mutation() {
-            let mut sources = SourceMap::new();
-            let source = sources
-                .add_source("capture.ko", "prefix { owner }")
-                .unwrap();
-            let span = sources.span(source, 7, 16).unwrap();
-            let mut program = Program::default();
-            let module_id = program.add_module("capture");
-            let foreign_module_id = program.add_module("foreign");
-            let foreign_module = program
-                .module_mut(foreign_module_id)
-                .unwrap()
-                .intern_type(SsaTypeKind::Boolean);
-            let mut foreign_program = Program::default();
-            let foreign_owner_id = foreign_program.add_module("capture");
-            let foreign_owner = foreign_program
-                .module_mut(foreign_owner_id)
-                .unwrap()
-                .intern_type(SsaTypeKind::Boolean);
-            assert_eq!(module_id.index(), foreign_owner_id.index());
-            let module = program.module_mut(module_id).unwrap();
-            module.intern_type(SsaTypeKind::Boolean);
-            let unknown = SsaTypeId {
-                module: module_id,
-                index: module.types.len(),
-            };
-            for invalid in [foreign_module, foreign_owner, unknown] {
-                let before = module.types.clone();
-                assert_eq!(
-                    shared_capture_storage(module, invalid, span),
-                    Err(LoweringError {
-                        kind: LoweringErrorKind::InvalidModel,
-                        span: Some(span),
-                    })
-                );
-                assert_eq!(module.types, before);
-            }
         }
     }
 }

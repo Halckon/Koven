@@ -76,6 +76,12 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, *span));
             }
             self.push(ROp::Drop { owner: slot }, Vec::new(), *span)?;
+            if let Some((parent, authorized)) = self.shared_wrapper_parent
+                && *index == authorized
+            {
+                self.push(ROp::BorrowEnd { loan: parent }, Vec::new(), *span)?;
+                self.shared_wrapper_parent = None;
+            }
             #[cfg(feature = "d10-catalog-experiment")]
             self.entry_drop(*index, slot);
             self.counter_drop_emitted(counter, *span)?;

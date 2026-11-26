@@ -924,7 +924,7 @@ pub(in crate::ssa::refine::build) mod field {
             Ok(Lowered::Unit)
         }
 
-        fn declared_symbol(
+        pub(in crate::ssa::refine::build) fn declared_symbol(
             &self,
             name_span: Span,
         ) -> Result<lang_frontend::name_resolution::UnitSymbolId, LoweringError> {

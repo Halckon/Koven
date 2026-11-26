@@ -85,6 +85,8 @@ pub(in crate::ssa) enum RefineBody {
 pub(in crate::ssa) struct RefineThunkCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
     pub(in crate::ssa) ty: UnitTypeId,
+    pub(in crate::ssa) target: SsaTypeId,
+    pub(in crate::ssa) captured_view: bool,
     pub(in crate::ssa) storage: SsaTypeId,
     /// A separately formed view of a checked concrete pointer slot.
     pub(in crate::ssa) callable_view: Option<SsaTypeId>,
@@ -121,6 +123,7 @@ pub(in crate::ssa) struct RefineCapture {
     /// The captured binding's SSA type.
     pub(in crate::ssa) ty: SsaTypeId,
     pub(in crate::ssa) checked_callable_layout: bool,
+    pub(in crate::ssa) captured_view: Option<SsaTypeId>,
     pub(in crate::ssa) mode: lang_frontend::ownership_checking::ClosureCaptureMode,
     pub(in crate::ssa) effect: lang_frontend::ownership_checking::ClosureCaptureEffect,
 }

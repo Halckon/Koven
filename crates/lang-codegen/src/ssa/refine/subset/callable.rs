@@ -26,11 +26,11 @@ impl Checker<'_, '_> {
     /// A lambda thunk body and its captured environment bindings.
     pub(super) fn thunk_body(&mut self, thunk: &RefineThunk) -> bool {
         self.migrated = true;
-        thunk
-            .captures
-            .iter()
-            .all(|capture| capture.callable_view.is_some() || self.storage_type(capture.ty))
-            && self.statement(thunk.body)
+        thunk.captures.iter().all(|capture| {
+            capture.captured_view
+                || capture.callable_view.is_some()
+                || self.storage_type(capture.ty)
+        }) && self.statement(thunk.body)
     }
 
     /// A concrete function type whose callable view target is interned.
@@ -75,7 +75,7 @@ impl Checker<'_, '_> {
                         || values.is_empty()
                             && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
-                                && capture.callable_view.is_some())))
+                                && (capture.captured_view || capture.callable_view.is_some()))))
             }),
             Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
             Ok(Expression::If {
@@ -608,9 +608,11 @@ impl Checker<'_, '_> {
             return false;
         }
         if capture.checked_callable_layout {
-            return capture.mode == ClosureCaptureMode::Owned
-                && capture.effect == ClosureCaptureEffect::Move
-                && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
+            return matches!(
+                (capture.mode, capture.effect),
+                (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move)
+                    | (ClosureCaptureMode::Shared, ClosureCaptureEffect::Borrow)
+            ) && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
         }
         if !self.storage_type(ty) {
             return false;

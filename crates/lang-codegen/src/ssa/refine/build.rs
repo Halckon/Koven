@@ -24,6 +24,7 @@ mod field_assignment;
 mod guarded_capture;
 mod named_callable;
 mod receiver_field_replace;
+mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
 // modules stay reachable under their historical names.
@@ -99,6 +100,7 @@ pub(super) struct Builder<'i, 'a> {
     borrowed: BTreeMap<UnitSymbolId, Slot>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
+    shared_wrapper_parent: Option<(Slot, usize)>,
     /// The current receiver's value, or the shared loan of a Borrow receiver.
     receiver: Option<Slot>,
     /// Copyable inner values available in each block while constructing the CFG.
@@ -198,6 +200,7 @@ pub(super) fn build(
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         capture_loans: Vec::new(),
+        shared_wrapper_parent: None,
         receiver: None,
         narrowed: BTreeMap::new(),
         narrow_slots: BTreeMap::new(),
@@ -301,6 +304,9 @@ pub(super) fn build(
     builder.finish_checked_edge_receipts()?;
     builder.finish_counter_tail_receipt()?;
     builder.finish_control_bridge()?;
+    if builder.shared_wrapper_parent.is_some() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
     Ok(builder.body)
 }
 

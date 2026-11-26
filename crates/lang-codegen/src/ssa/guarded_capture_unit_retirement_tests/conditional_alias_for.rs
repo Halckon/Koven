@@ -481,3 +481,130 @@ fn check_same_iteration_element_capture(source: &str, rebind: bool) {
         );
     }
 }
+
+#[test]
+fn exact_wrapper_borrows_a_single_concrete_local_callable() {
+    use crate::ssa::model::{ClosureCaptureOperand, EntityId};
+    const SOURCE: &str = "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"borrowed\") } }
+fun run(own xs: List<Int>) {
+    val previous: () -> Unit = { read(xs) }
+    val g: () -> Unit = { val observed = previous() }
+    val used = g()
+}";
+    let mut rejects = Vec::new();
+    for rooted in [false, true] {
+        let analyze = |text| {
+            if rooted {
+                UnitSource::analyze_rooted("known-lexical-wrapper.ko", text)
+            } else {
+                UnitSource::analyze("known-lexical-wrapper.ko", text)
+            }
+            .unwrap()
+        };
+        let unit = analyze(SOURCE);
+        unit.assert_frontend_clean();
+        let (program, entry) = match unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+        {
+            Ok(result) => result,
+            Err(error) => {
+                rejects.push(format!(
+                    "rooted={rooted}: {error:?}; at {:?}; owned drops={:?}",
+                    error.span.and_then(|span| unit.sources().slice(span).ok()),
+                    unit.ownership().drops()
+                ));
+                continue;
+            }
+        };
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let [root] = run.blocks[0].parameters.as_slice() else {
+            panic!("original xs owner")
+        };
+        let forms = run
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+            .collect::<Vec<_>>();
+        let [previous, wrapper] = forms.as_slice() else {
+            panic!("separate physical closure values")
+        };
+        let Operation::ClosureConstruct {
+            captures, thunk, ..
+        } = &wrapper.operation
+        else {
+            unreachable!()
+        };
+        let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+            panic!("wrapper borrows but never copies the previous closure")
+        };
+        let parent = run
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::CallableViewOf { source } if inst.results == [EntityId::Loan(*loan)] => {
+                    Some(source)
+                }
+                _ => None,
+            })
+            .expect("wrapper captures an authenticated view");
+        let place = run
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::BorrowBegin { place, .. } if inst.results == [EntityId::Loan(parent)] => {
+                    Some(place)
+                }
+                _ => None,
+            })
+            .expect("real shared reference to previous");
+        assert!(run.instructions.iter().any(|inst| inst.results == [EntityId::Place(place)]
+            && matches!(inst.operation, Operation::RootPlace { owner } if previous.results == [EntityId::Value(owner)])));
+        let thunk = module.function(*thunk).unwrap();
+        assert!(
+            thunk
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.operation, Operation::SharedReferenceFollow { .. }))
+        );
+        assert!(
+            thunk
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.operation, Operation::CallableInvokeView { .. }))
+        );
+        let releases = run
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::Drop { owner } => Some(EntityId::Value(owner)),
+                Operation::BorrowEnd { loan } if loan == parent => Some(EntityId::Loan(loan)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            releases,
+            [
+                wrapper.results[0],
+                EntityId::Loan(parent),
+                previous.results[0],
+                *root
+            ]
+        );
+        let mutable = SOURCE.replace("val previous:", "var previous:");
+        let unit = analyze(&mutable);
+        unit.assert_frontend_clean();
+        assert!(
+            unit.lower_entry(unit.declaration("run", SymbolKind::Function))
+                .is_err()
+        );
+        let visible = format!("{SOURCE}\nfun entry(): Unit {{ run(listOf(7)) }}");
+        let llvm = analyze(&visible).lower_to_llvm();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0]),
+            b"borrowed\n",
+        );
+    }
+    assert!(rejects.is_empty(), "{rejects:#?}");
+}

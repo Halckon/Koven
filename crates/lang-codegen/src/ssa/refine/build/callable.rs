@@ -263,7 +263,7 @@ impl Builder<'_, '_> {
                 )?;
                 self.capture_loans.push(parent);
                 if capture.mode == ClosureCaptureMode::Shared {
-                    let target = self.ssa_type(capture.ty, capture.span)?;
+                    let target = capture.target;
                     let child = self.value(
                         ROp::SharedReferenceFollow { source: parent },
                         EntityType::Loan {
@@ -633,10 +633,23 @@ impl Builder<'_, '_> {
             )?
         } else {
             let mut captures = Vec::with_capacity(callable.captures.len());
+            let mut parent = None;
             for capture in &callable.captures {
-                captures.push(self.capture_operand(capture, span)?);
+                if let Some(view) = capture.captured_view {
+                    if callable.captures.len() != 1 || self.shared_wrapper_parent.is_some() {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    }
+                    let (source, drop) =
+                        self.shared_wrapper_binding(lambda, capture.symbol, span)?;
+                    let (view, loan) =
+                        self.lend_callable_owner(source, capture.ty, view, span, span)?;
+                    parent = Some((loan, drop));
+                    captures.push(view);
+                } else {
+                    captures.push(self.capture_operand(capture, span)?);
+                }
             }
-            self.value(
+            let wrapper = self.value(
                 ROp::ClosureConstruct {
                     closure: callable.callable,
                     thunk: callable.thunk,
@@ -644,7 +657,11 @@ impl Builder<'_, '_> {
                 },
                 ty,
                 span,
-            )?
+            )?;
+            if let Some((loan, drop)) = parent {
+                self.shared_wrapper_parent = Some((loan, drop));
+            }
+            wrapper
         };
         self.temporaries.insert(self.unit(lambda), slot);
         Ok(slot)

@@ -71,6 +71,8 @@ pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::R
             .map(|capture| crate::ssa::refine::RefineThunkCapture {
                 symbol: capture.symbol,
                 ty: capture.unit_ty,
+                target: capture.ty,
+                captured_view: capture.concrete_view_source.is_some(),
                 storage: capture.storage,
                 callable_view: capture.callable_view,
                 mode: capture.mode,

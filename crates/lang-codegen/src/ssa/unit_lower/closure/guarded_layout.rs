@@ -116,6 +116,7 @@ pub(super) fn declare(
                 ty: layout.callable,
                 storage: layout.callable,
                 callable_view: Some(view),
+                concrete_view_source: None,
                 mode: ClosureCaptureMode::Owned,
                 effect: ClosureCaptureEffect::Move,
                 span,
