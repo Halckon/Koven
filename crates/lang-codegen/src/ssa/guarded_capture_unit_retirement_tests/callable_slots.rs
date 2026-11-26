@@ -214,9 +214,9 @@ fn original_owned_opaque_callable_has_no_executable_entry_abi() {
 
 #[test]
 fn pending_named_callable_source_checks_distinguish_argument_transport() {
-    // The owning cases reproduce the two Single sources. The Borrow neighbors
-    // leave the currently bound owner intact through the inner call.
-    for (mode, conditional) in [("own ", false), ("own ", true), ("", false), ("", true)] {
+    // The Borrow cases leave the evaluated owner intact. Ownership-consuming
+    // variants now fail in the frontend before any lowering input is available.
+    for conditional in [false, true] {
         let (parameter, prelude, body) = if conditional {
             (
                 "flag: Boolean, ",
@@ -227,19 +227,19 @@ fn pending_named_callable_source_checks_distinguish_argument_transport() {
             ("", "", "consume(f)")
         };
         let source = format!(
-            "fun read(xs: List<Int>) {{}}\nfun consume({mode}g: move (Unit) -> Unit) {{}}\n{prelude}fun run({parameter}own xs: List<Int>) {{\nval f: move (Unit) -> Unit = move {{ arg -> read(xs) }}\nval used = f({body}) }}"
+            "fun read(xs: List<Int>) {{}}\nfun consume(g: move (Unit) -> Unit) {{}}\n{prelude}fun run({parameter}own xs: List<Int>) {{\nval f: move (Unit) -> Unit = move {{ arg -> read(xs) }}\nval used = f({body}) }}"
         );
         let unit = UnitSource::analyze("pending-callee.ko", &source).unwrap();
         unit.assert_frontend_clean();
         let Err(error) = unit.lower_entry(unit.declaration("run", SymbolKind::Function)) else {
-            panic!("unsupported callable input unexpectedly lowered: {mode:?} {body}");
+            panic!("unsupported callable input unexpectedly lowered: {body}");
         };
         assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
         assert_eq!(
             unit.sources()
                 .slice(error.span.expect("exact rejected operand")),
-            Ok(if mode.is_empty() { "arg" } else { "f" }),
-            "{mode:?} {body}"
+            Ok("arg"),
+            "{body}"
         );
     }
 }

@@ -22182,6 +22182,6 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 | 只读嵌套 List 捕获（`owned_nested_capture_facts_keep_the_moved_slot_identity`） | 只退役该一项 Single 旧正例。原字节在两种严格 Unit 布局中均在内层第二次移动的 `xs` 报 L0138 并标记原 owning 声明，不发布可用所有权产物。 | 合法近例由父环境拥有 List，子闭包借用实际父字段；两布局 macOS native 实测同一函数两次独立调用各读取自己的 List，实际分配身份按顺序各释放一次。不是旧父槽搬运事件的等价证明；跨轮 prior/current 旧见证保留。 |
 | 实参在交付前提前退出（`pending_owned_closure_drops_slots_only_before_value_delivery`） | 测试观测确认同一待交付值带两臂真实捕获到达早退和正常交付，仅有整体临时值清理，未认证逐槽清理；未启用拥有型 callable 实参 ABI。 | 真实早退和正常边使用同一交付身份。早退只清理当前已选并形成的槽一次，正常边只移交且不由调用方提前清理。 |
 | 带闭包替换的逗号 `when` 短路（`when_first_alternative_does_not_read_a_skipped_later_alternative`） | Unit 的逗号短路和条件闭包近邻各有测试，但没有覆盖同一源码的可变闭包替换与释放。 | 首条件命中时不能求值后一 selector；所有路径在真实 `g()` CallReturn 只清理所选捕获，不清理另一臂。 |
-| 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 原源码 Unit 前端通过；当前 SSA 先在内层拥有型实参拒绝，未核外层 CallEntry 交付。 | 用直接或条件消费原源码证明外层不会传递已消费 owner，尚存路径仍保持正确身份；若新合同要求更早拒绝，须核精确所有权诊断且无可执行产物。 |
+| 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 两条旧 Single 正例已退役。原样源码在 MemoryDocument 与 Rooted 均于 `consume(f)` 内精确报 L0135，并标记先求值的 callee 和 `own` 参数；未发布可验证产品，不再把该非法 handoff 留给 SSA 拒绝。 | 合法 Borrow 对照保留共享借用、返回后独立 Move 与提前退出不调用的覆盖；不代表已支持通用 pending callable ABI。 |
 
 普通 Unit 生产路径目前未直接调用剩余 Single `check_types` / `check_ownership`，但测试仍保有上述未替代的生命周期合同。公开入口暂不移除。本清单不改变实验 CLI、Unit Compatibility 或 ABI。

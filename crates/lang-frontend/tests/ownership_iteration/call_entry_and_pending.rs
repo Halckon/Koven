@@ -42,57 +42,6 @@ fn call_entry_transports_owned_opaque_function_without_guessing_a_lambda() {
 }
 
 #[test]
-fn call_entry_does_not_reuse_callee_owner_consumed_by_argument() {
-    use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
-
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun run(own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nval used = f(consume(f)) }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()) == Ok("f(consume(f))")).then_some(id))
-        .unwrap();
-    assert!(!owned.cleanup_steps().iter().any(|(point, action)| {
-        *point == DropPoint::CallEntry(call)
-            && matches!(
-                action,
-                IterationCleanupAction::PassClosureEnvironment { .. }
-            )
-    }));
-}
-
-#[test]
-fn call_entry_does_not_treat_conditional_callee_consumption_as_unconditional() {
-    use lang_frontend::ownership_checking::{DropPoint, IterationCleanupAction};
-
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun consume(own g: move (Unit) -> Unit) {}\nfun noop(): Unit {}\nfun run(flag: Boolean, own xs: List<Int>) {\nval f: move (Unit) -> Unit = move { arg -> read(xs) }\nval used = f(if (flag) (consume(f)) else (noop())) }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| {
-            (sources.slice(node.span()) == Ok("f(if (flag) (consume(f)) else (noop()))"))
-                .then_some(id)
-        })
-        .unwrap();
-    assert!(!owned.cleanup_steps().iter().any(|(point, action)| {
-        *point == DropPoint::CallEntry(call)
-            && matches!(
-                action,
-                IterationCleanupAction::PassClosureEnvironment { .. }
-            )
-    }));
-}
-
-#[test]
 fn pending_owned_closure_drops_slots_only_before_value_delivery() {
     use lang_frontend::ownership_checking::{DropPoint, DropTarget};
     let (sources, parsed, owned) = checked(
