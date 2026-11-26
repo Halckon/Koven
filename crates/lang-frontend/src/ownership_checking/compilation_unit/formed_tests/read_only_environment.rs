@@ -128,3 +128,88 @@ fn exact_old_nested_list_owners_cannot_move_the_same_parent_slot_twice() {
         assert!(facts.validate().is_err());
     }
 }
+
+#[test]
+fn old_readonly_owned_descendants_cannot_create_child_slot_or_snapshot() {
+    // Each exact legacy source tried to move the same owned slot a second time,
+    // from an ordinary shared invocation. Some are physically thin, not Copy.
+    const READ_OLD: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+            val base: move () -> Unit = move { read(xs) }
+            val outer: move () -> Unit = move {
+                var f: move () -> Unit = move { base() }
+                for (_ in listOf(1)) {}
+                val used = f()
+            }
+            val used = outer()
+        }";
+    const CONSUME_OLD: &str = "fun take(own xs: List<Int>) {}\nfun run(own xs: List<Int>) {\nval base: move () -> Unit = move { take(xs) }\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }";
+    const THIN_OLD: &str = "fun run(flag: Boolean) {\nval base: move () -> Unit = move {}\nval outer: move () -> Unit = if (flag) (move { val f: move () -> Unit = move { base() }\nval used = f() }) else (move {})\nval used = outer() }";
+    for (text, consumes) in [(READ_OLD, false), (CONSUME_OLD, true), (THIN_OLD, false)] {
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("readonly-retirement.ko", text, rooted);
+            let facts = fixture.shared();
+            let mut seen_nested = false;
+            let mut seen_consume = false;
+            for error in facts.diagnostics() {
+                let primary = error.primary_span();
+                let labels = error
+                    .details()
+                    .iter()
+                    .filter_map(|detail| match detail {
+                        DiagnosticDetail::Label(label) => Some(label.span()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                match error.code().to_string().as_str() {
+                    "L0138" => {
+                        assert!(!seen_nested, "only one actual illegal second move");
+                        seen_nested = true;
+                        assert_eq!(fixture.sources.slice(primary), Ok("base"));
+                        assert_eq!(primary.start(), text.find("base()").unwrap());
+                        let [label] = labels.as_slice() else {
+                            panic!("the outer-owned captured slot is labeled");
+                        };
+                        assert_eq!(fixture.sources.slice(*label), Ok("base"));
+                        assert_eq!(label.start(), text.find("val base").unwrap() + "val ".len());
+                    }
+                    "L0133" if consumes => {
+                        assert!(!seen_consume, "only one actual illegal take");
+                        seen_consume = true;
+                        assert_eq!(fixture.sources.slice(primary), Ok("xs"));
+                        assert_eq!(
+                            primary.start(),
+                            text.find("take(xs)").unwrap() + "take(".len()
+                        );
+                        assert_eq!(labels.len(), 2);
+                        assert_eq!(
+                            labels[0].start(),
+                            text.find("fun run(own xs").unwrap() + "fun run(own ".len()
+                        );
+                        assert_eq!(fixture.sources.slice(labels[0]), Ok("xs"));
+                        assert_eq!(fixture.sources.slice(labels[1]), Ok("own xs: List<Int>"));
+                        assert_eq!(
+                            labels[1].start(),
+                            text.find("fun take(own xs").unwrap() + "fun take(".len()
+                        );
+                    }
+                    _ => panic!("unexpected source diagnostic rooted={rooted}: {error:?}"),
+                }
+            }
+            assert!(
+                seen_nested && seen_consume == consumes,
+                "rooted={rooted}: {text}: {:?}",
+                facts.diagnostics()
+            );
+            assert!(
+                facts.deferred().is_empty(),
+                "this is an ownership error, not a queued deferral"
+            );
+            assert!(
+                facts.drops().is_empty()
+                    && facts.iterations().is_empty()
+                    && facts.value_deliveries().is_empty()
+            );
+            assert!(facts.validate().is_err());
+        }
+    }
+}

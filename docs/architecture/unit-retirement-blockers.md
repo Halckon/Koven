@@ -18,7 +18,7 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 
 D10 在前一轮快照按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
 helper 调用旧 `checked()` 的命名测试清点为 **51 项 / 14 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，当时该集成目标 122 项测试全过。随后仅针对四项已有替代证据的旧误接收完成退役；`e62c9820` 的目标共 118 项（一次定向实测命中一项，其余 117 项未在该基线上重跑）。按 `1209128f` 的实际调用关系复核后，仍有 **47 项 / 14 个模块**直接或经 helper 使用该集成目标的旧 `checked()`；迁移下述原样循环入口的逐臂见证后，有 **46 项 / 14 个模块**；迁移原样同源拥有式耗尽见证后剩 **45 项 / 14 个模块**；随后迁移原样两次选择的闭包来源见证后剩 **44 项 / 14 个模块**；逗号 `when` 的原样用例迁移后移除空模块，余 **43 项 / 13 个模块**；迁移外层 Borrow 元素的原样嵌套替换见证后剩 **42 项 / 13 个模块**；迁移互斥递归拥有闭包的原样见证后，目前剩 **41 项 / 13 个模块**使用该目标的旧 `checked()`。旧 Map 动态实例见证另在 crate 单测。41 不是全仓余量、独立缺陷数，也不等于逐项复验。D10-01、D10-02 的
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，当时该集成目标 122 项测试全过。随后仅针对四项已有替代证据的旧误接收完成退役；`e62c9820` 的目标共 118 项（一次定向实测命中一项，其余 117 项未在该基线上重跑）。按 `1209128f` 的实际调用关系复核后，仍有 **47 项 / 14 个模块**直接或经 helper 使用该集成目标的旧 `checked()`；迁移下述原样循环入口的逐臂见证后，有 **46 项 / 14 个模块**；迁移原样同源拥有式耗尽见证后剩 **45 项 / 14 个模块**；随后迁移原样两次选择的闭包来源见证后剩 **44 项 / 14 个模块**；逗号 `when` 的原样用例迁移后移除空模块，余 **43 项 / 13 个模块**；迁移外层 Borrow 元素的原样嵌套替换见证后剩 **42 项 / 13 个模块**；迁移互斥递归拥有闭包的原样见证后剩 **41 项 / 13 个模块**；三条只读环境误接收退役后，目前剩 **38 项 / 13 个模块**使用该目标的旧 `checked()`。旧 Map 动态实例见证另在 crate 单测。38 不是全仓余量、独立缺陷数，也不等于逐项复验。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。 D10-01 补证（本地 `df499bde`）：旧 `loop_phi_entry_keeps_conditional_capture_sources_separate` 原样在两种严格 Unit 布局中通过前端，捕获来源仍分别是 `xs` 和 `ys`；随后普通 SSA 均在完整条件初始化式 `if (flag) ({ read(xs) }) else ({ read(ys) })` 报 `UnsupportedNode`，尚未进入循环 lowering，也没有原生验证。相同初始化式的单次末尾 调用对照通过；现有路径在各臂内直接形成、调用及清理，不运输合流后的 callable。 原循环必须只选一次、只形成一次选定环境，在零轮或多轮后仍由最后一次调用使用它， 然后才清理其借用与来源。随后双布局的实际 drop 计划显示两条分支各自都在 `BranchExit` 释放 `xs` 和 `ys`，包括选中闭包仍借用的 List；末次 `CallReturn` 只有 `f`，回边与耗尽的 provider 清理正常。只阻止该分支所选 List 的早释仍不够：普通状态合流按前驱共有根取交集，会丢掉两条不同的选中根。须逐臂保存实际拥有者与借用，末次调用后消费对应记录；上述缺陷复现时 SSA 尚拒绝，未观测到原生错误。邻近的显式不可变 alias 形态已在本地 `550daf12` 打通：只读、丢弃元素的共享 Boolean List `for` 体内一次调用，循环外再末次调用；各臂只形成一次，循环耗尽结束 provider 借用，末次调用后才释放所选环境与来源。双布局默认 SSA/LLVM 和 Mac 原生零、一、三轮通过；循环体加第二条调用仍不放行。其后本地 `9e0594d4` 已打通原样无 alias 的 `var f`：须证明两个实际调用引用同一词法槽且没有重绑或逃逸，循环外最后一次调用才释放环境；原样双布局普通 SSA/LLVM 和相应 Mac 原生零、一、三轮均通过。独立定向 `original_invariant_header_preserves_both_guarded_capture_roots` 已双布局验证同一个实际选择器、互斥臂各唯一真实闭包和不同的来源拥有者，以及各自实际入头、回边保留的身份。仅退役该旧 phi 用例；邻近退出和跨轮换绑的见证保留，原生证据沿用前次，不重跑。另一合同 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas` 在两个独立 `move` 环境捕获同一个 `xs`，循环体只写标记；原样双布局前端通过，默认 SSA 在完整初始化式（130–184）报 `UnsupportedNode`，未到循环或原生。不能以共享、不同根、体内调用的准入代替两臂拥有式槽身份。无循环、有显式 alias 的独立同源合同已在本地 `1d2739f5` 验收：真实两臂各自移交同一拥有者到不同环境，只有选中环境递归释放；双布局 SSA/LLVM 与 Mac 原生通过，缺少捕获或提前移动的负控不获凭据。随后本地 `39b050df` 已打通原样无 alias、只写标记的循环：两个实际拥有式槽一直保留到所选环境的末次调用。两布局 SSA/LLVM、对应原生真假零／三轮通过；若在循环内调用则仍不发布该凭据。[同源槽位迁移测试](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/same_root_owned.rs) 在两布局追踪实际选择臂各自独立的闭包类型、thunk 与环境值，确认字段 0 都取自同一原入口拥有者。普通 provider 的实际耗尽边保留该环境，结束 provider 借用后调用并唯一析构同一环境。正式 LLVM drop glue 从各自环境字段 0 取出并释放该原拥有者，没有另行释放原具名变量。只移除 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`；相邻跨轮及嵌套槽位测试保留。结构验收未复跑已通过的衍生 native。
 
@@ -114,17 +114,14 @@ Unit 的迭代计划没有同等实例图；递归用例被正确拒绝、或有
 零轮只调用并释放原薄闭包；非零轮在真实回边成对传递各轮的新闭包和子借用，调用并退役选中闭包后才结束外层元素。原样默认 LLVM 与补充输出的 0/1/3 轮双 donor macOS 原生验证覆盖此形态，不推广到上文任意跨轮 owned 来源。
 旧 `phi_layout.rs` 仅移除这一个见证，同模块其它合同不变。
 
-D10-02 中两个只有一个静态候选的原例见
-[enclosing_owned_captures.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_owned_captures.rs)：
-只读 `read(xs)` 和消费 `take(xs)` 的两个源均通过普通 MemoryDocument 前端，在 enclosing thunk 的
-`move { base() }` 报 SSA `UnsupportedNode`，尚无 LLVM/native。旧只读测试仍要求实际的
-owned descendant 清理具备捕获槽和实例地址。它不是目前允许的「从外层已拥有的 List 槽重借」：
-[嵌套布局预检](../../crates/lang-codegen/src/ssa/unit_lower/closure/nested.rs) 只接受内层
-`Shared/Borrow` 的同一个 List 来源，原例的内层是 `Owned/Move`，捕获的是 `base` 闭包本身。
-即便放宽预检，[Refine thunk](../../crates/lang-codegen/src/ssa/refine/build/callable.rs) 对拥有捕获槽也只形成
-shared field loan，而新闭包的 owning 捕获需要实际的 owned SSA 实体；不能从该共享权限移出 owner。
-把只读变体改成 shared reborrow 会让 `base` 及其拥有的 `xs` 留在 `outer`，无法证明原来移入
-`f` 的 owner 身份及其清理时机。两项旧见证保留，不能用近邻只读重借或放宽消费变体来销账。
+D10-02 已批量退役三个不合法的旧接收见证：拥有 List 的只读及消费后代原样来自
+[enclosing_owned_captures.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_owned_captures.rs)；捕获外臂的薄闭包原样来自
+[enclosing_leaf_snapshots.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_leaf_snapshots.rs)。
+在普通调用中从父环境将 `base` 再 move 给子环境，违反 [ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md#llvm-表示与调用) 的只读环境合同；无捕获的薄指针仍为 MoveOnly。
+[原样双布局测试](../../crates/lang-frontend/src/ownership_checking/compilation_unit/formed_tests/read_only_environment.rs)
+在真实内层 `base` 引用上报 L0138 并标出原拥有声明；消费版另在 `take(xs)` 的 `xs` 上报 L0133。
+三个原样均不发布析构、迭代、交付或可验证所有权产物。这是更正旧误接收，不把旧 slot、
+instance address 或 snapshot 断言简化成前端成功，也不承诺额外 SSA 能力。合法只读与新拥有局部对照、同文件的父槽来源、选择槽快照及 opaque/跨轮见证仍保留。
 
 D10-02 已迁移同轮使用的直线原例 `moved_closure_with_iteration_capture_can_finish_in_the_same_body`。
 [同源 Unit 测试](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)

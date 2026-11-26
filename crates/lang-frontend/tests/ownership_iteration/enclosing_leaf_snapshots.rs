@@ -700,37 +700,6 @@ fn enclosing_leaf_snapshot_locates_formation_choice_in_the_parent_capture() {
 }
 
 #[test]
-fn enclosing_leaf_snapshot_does_not_locate_outer_path_choice_in_the_capture() {
-    use lang_frontend::ownership_checking::IterationCleanupAction as Action;
-
-    let (sources, parsed, owned) = checked(
-        "fun run(flag: Boolean) {\nval base: move () -> Unit = move {}\nval outer: move () -> Unit = if (flag) (move { val f: move () -> Unit = move { base() }\nval used = f() }) else (move {})\nval used = outer() }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-    let f_snapshot = owned
-        .cleanup_steps()
-        .iter()
-        .find_map(|(_, action)| match action {
-            Action::SaveOwnerSnapshot { owner, value, .. }
-                if sources.slice(parsed.ast().expressions().get(*value).unwrap().span())
-                    == Ok("move { base() }") =>
-            {
-                Some(owned.cleanup_conditions().owner_snapshot(*owner).unwrap())
-            }
-            _ => None,
-        })
-        .expect("f saves the outer branch condition");
-    assert!(!f_snapshot.copies().is_empty());
-    assert!(
-        f_snapshot
-            .copies()
-            .iter()
-            .all(|copy| copy.source_value().is_none())
-    );
-}
-
-#[test]
 fn loop_phi_defers_known_or_opaque_leaf_enclosing_capture() {
     use lang_frontend::ownership_checking::OwnershipDeferredReason;
 
