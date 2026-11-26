@@ -338,7 +338,7 @@ impl RefineInputs<'_> {
                                             text, *kind,
                                         )
                                     })
-                                    .is_some_and(|magnitude| magnitude > 0)
+                                    .is_some()
                             })
                             && self
                                 .typed

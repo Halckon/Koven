@@ -49,6 +49,12 @@ fn direct_inline_range_iteration_early_int_return_uses_separate_operands_and_cle
 }
 
 #[test]
+fn direct_inline_range_iteration_zero_result_is_distinct_from_zero_iterations() {
+    assert_direct_iteration(Some("return 0"), true);
+    assert_direct_iteration(Some("return 0"), false);
+}
+
+#[test]
 fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
     use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
     let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
@@ -56,7 +62,8 @@ fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
         .unwrap();
     for (body, tail) in [
         ("observe(item); if (stop) { return 3 + 4 }", "return 9"),
-        ("observe(item); if (stop) { return 0 }", "return 9"),
+        ("observe(item); if (stop) { return -1 }", "return 9"),
+        ("observe(item); if (stop) {} else { return 0 }", "return 9"),
         ("if (stop) { return 7 }; observe(item)", "return 9"),
         ("observe(item); if (stop) { return 7 }", "return 4 + 5"),
         ("observe(item); if (!stop) { return 7 }", "return 9"),
@@ -140,15 +147,24 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
     } else {
         source
     };
-    let source = if jump == Some("return 7") {
+    let valued_return = match jump {
+        Some("return 7") => Some(7),
+        Some("return 0") => Some(0),
+        _ => None,
+    };
+    let source = if let Some(value) = valued_return {
         source
             .replace(
                 "run(count: Int, stop: Boolean): Unit",
                 "run(count: Int, stop: Boolean): Int",
             )
             .replace(
-                "if (stop) { return 7 } }",
-                "if (stop) { return 7 } }; return 9",
+                &format!("if (stop) {{ return {value} }} }}"),
+                &format!("if (stop) {{ return {value} }} }}; return 9"),
+            )
+            .replace(
+                r#"else { println("wrong") }"#,
+                r#"else if (item == 0) { println("0") } else { println("wrong") }"#,
             )
             .replace("run(0, true);", "observe(run(0, true));")
             .replace("run(2, false);", "observe(run(2, false));")
@@ -429,14 +445,14 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                     .iter()
                     .all(|op| retirement(op).is_none())
             );
-        } else if matches!(jump, "return" | "return 7") {
+        } else if jump == "return" || valued_return.is_some() {
             let terminal = *leaving_path.last().expect("actual early path");
             assert!(matches!(term(terminal), TerminatorKind::Return { .. }));
             assert!(
                 !linear(when_false).contains(&terminal),
                 "the raw return bypasses the normal tail"
             );
-            if jump == "return 7" {
+            if let Some(value) = valued_return {
                 let normal = *linear(when_false).last().unwrap();
                 let assert_value = |block, expected| {
                     let TerminatorKind::Return { values } = term(block) else {
@@ -452,7 +468,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                                 expected
                             ))));
                 };
-                assert_value(terminal, 7);
+                assert_value(terminal, value);
                 assert_value(normal, 9);
             }
             let leaving = path_ops(&leaving_path);
@@ -488,7 +504,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            if matches!(jump, "break" | "return" | "return 7") {
+            if matches!(jump, "break" | "return") || valued_return.is_some() {
                 2
             } else {
                 1
@@ -507,6 +523,8 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
         let expected: &[u8] = if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
+        } else if jump == "return 0" {
+            b"9\nzero\n7\n9\n9\nfull\n7\n0\njump\n"
         } else if jump == "return 7" {
             b"9\nzero\n7\n9\n9\nfull\n7\n7\njump\n"
         } else if jump == "return" {

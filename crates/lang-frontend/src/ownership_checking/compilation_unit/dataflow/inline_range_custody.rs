@@ -333,7 +333,7 @@ impl Checker<'_> {
             .slice(node.span())
             .ok()
             .and_then(|text| crate::type_checking::integer_literal_magnitude(text, *kind))
-            .is_some_and(|magnitude| magnitude > 0)
+            .is_some()
             && self
                 .typed
                 .expression_type(self.unit_expression(id))
