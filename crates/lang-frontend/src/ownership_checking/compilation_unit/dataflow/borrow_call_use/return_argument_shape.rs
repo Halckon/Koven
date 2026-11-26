@@ -471,6 +471,7 @@ impl Checker<'_> {
                 pair::work::visit(pair::work::Lane::SourceItem);
                 let Item::Function {
                     extension_receiver: None,
+                    parameters,
                     form:
                         FunctionForm::Explicit {
                             body: FunctionBody::Block(body),
@@ -485,8 +486,9 @@ impl Checker<'_> {
                 else {
                     return None;
                 };
-                let call = match elements.as_slice() {
-                    [_, _, call, _, _] | [_, call, _, _] | [_, call, _] | [call, _] => call,
+                let call = match (parameters.len(), elements.as_slice()) {
+                    (3, [call, _, _])
+                    | (_, [_, _, call, _, _] | [_, call, _, _] | [_, call, _] | [call, _]) => call,
                     _ => return None,
                 };
                 let call = self.probe_expression_statement(*call)?;

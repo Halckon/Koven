@@ -222,6 +222,18 @@ impl Checker<'_> {
                 {
                     (call_site, tx, ty, [x, y])
                 }
+                ([parameter, first, second], [call_site, tx, ty]) if flag_matches(parameter) => {
+                    // The typed declaration binds both owners, in declaration
+                    // order. Their loans are still ordered by operand position.
+                    let drop_roots = if owns(first, x) && owns(second, y) {
+                        [y, x]
+                    } else if owns(first, y) && owns(second, x) {
+                        [x, y]
+                    } else {
+                        return None;
+                    };
+                    (call_site, tx, ty, drop_roots)
+                }
                 _ => return None,
             };
             (type_parameters.is_empty()

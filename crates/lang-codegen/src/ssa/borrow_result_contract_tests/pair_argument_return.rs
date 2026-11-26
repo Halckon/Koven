@@ -23,7 +23,7 @@ fun entry(): Unit { run(true); run(false) }
 
 #[test]
 fn two_distinct_list_arguments_share_one_early_return_without_dispatch() {
-    assert_two_distinct_list_argument_paths(SOURCE, None);
+    assert_two_distinct_list_argument_paths(SOURCE, PairOwners::Locals);
 }
 
 fn entry_owned_list_pair_source() -> String {
@@ -40,7 +40,10 @@ fn entry_owned_list_pair_source() -> String {
 
 #[test]
 fn paired_return_cleans_real_owned_formal_after_local_owner() {
-    assert_two_distinct_list_argument_paths(&entry_owned_list_pair_source(), Some(0));
+    assert_two_distinct_list_argument_paths(
+        &entry_owned_list_pair_source(),
+        PairOwners::OneFormal(0),
+    );
 }
 
 fn right_entry_owned_list_pair_source() -> String {
@@ -58,10 +61,57 @@ fn right_entry_owned_list_pair_source() -> String {
 
 #[test]
 fn paired_return_right_formal_separates_drop_order_from_argument_loans() {
-    assert_two_distinct_list_argument_paths(&right_entry_owned_list_pair_source(), Some(1));
+    assert_two_distinct_list_argument_paths(
+        &right_entry_owned_list_pair_source(),
+        PairOwners::OneFormal(1),
+    );
 }
 
-fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: Option<usize>) {
+#[derive(Clone, Copy)]
+enum PairOwners {
+    Locals,
+    OneFormal(usize),
+    TwoFormals { right_declared_first: bool },
+}
+
+fn both_entry_owned_list_pair_source(right_declared_first: bool) -> String {
+    let (formals, actuals) = if right_declared_first {
+        (
+            "own ys: List<Int>, own xs: List<Int>",
+            "listOf(10, 11, 12), listOf(7, 9)",
+        )
+    } else {
+        (
+            "own xs: List<Int>, own ys: List<Int>",
+            "listOf(7, 9), listOf(10, 11, 12)",
+        )
+    };
+    SOURCE
+        .replace(
+            "fun run(stop: Boolean): Unit {",
+            &format!("fun run(stop: Boolean, {formals}): Unit {{"),
+        )
+        .replace("    val xs = listOf(7, 9)\n", "")
+        .replace("    val ys = listOf(10, 11, 12)\n", "")
+        .replace(
+            "run(true); run(false)",
+            &format!("run(true, {actuals}); run(false, {actuals})"),
+        )
+}
+
+#[test]
+fn paired_return_two_formals_follow_actual_declarations_not_argument_order() {
+    for right_declared_first in [true, false] {
+        assert_two_distinct_list_argument_paths(
+            &both_entry_owned_list_pair_source(right_declared_first),
+            PairOwners::TwoFormals {
+                right_declared_first,
+            },
+        );
+    }
+}
+
+fn assert_two_distinct_list_argument_paths(source: &str, owners: PairOwners) {
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("pair-early-return.ko", source)
@@ -177,7 +227,7 @@ fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: Option<us
             panic!("two actual evaluated prefix calls");
         };
         assert_ne!(left[2], right[2]);
-        if let Some(formal_operand) = owned_formal {
+        if let PairOwners::OneFormal(formal_operand) = owners {
             let [EntityId::Loan(_), entry_owner @ EntityId::Value(_)] =
                 run.blocks[0].parameters.as_slice()
             else {
@@ -194,6 +244,34 @@ fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: Option<us
                 ) && inst.results
                     == [roots[1 - formal_operand][2]]),
                 "the other operand uses a genuinely independent local List"
+            );
+        }
+
+        if let PairOwners::TwoFormals {
+            right_declared_first,
+        } = owners
+        {
+            let [
+                EntityId::Loan(_),
+                first @ EntityId::Value(_),
+                second @ EntityId::Value(_),
+            ] = run.blocks[0].parameters.as_slice()
+            else {
+                panic!("one shared Boolean and two actual independent Value formals");
+            };
+            assert_eq!(
+                [left[2], right[2]],
+                if right_declared_first {
+                    [*second, *first]
+                } else {
+                    [*first, *second]
+                }
+            );
+            assert!(
+                run.instructions
+                    .iter()
+                    .all(|inst| !matches!(inst.operation, Operation::ContainerConstruct { .. })),
+                "the caller must move in the two original owners, not construct substitutes"
             );
         }
 
@@ -295,10 +373,12 @@ fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: Option<us
                     .collect();
                 assert_eq!(
                     owner_events,
-                    if owned_formal == Some(1) {
-                        [2, 5]
-                    } else {
-                        [5, 2]
+                    match owners {
+                        PairOwners::OneFormal(1)
+                        | PairOwners::TwoFormals {
+                            right_declared_first: true,
+                        } => [2, 5],
+                        _ => [5, 2],
                     }
                 );
                 let pos = |event| events.iter().position(|e| *e == event).unwrap();
@@ -451,6 +531,30 @@ fn paired_return_right_formal_requires_independent_ownership() {
                 .any(|(stage, diagnostic)| {
                     *stage == "ownership" && diagnostic.code().to_string() == "L0164"
                 })
+        );
+    }
+}
+
+#[test]
+fn two_formal_pair_still_rejects_shared_formal_or_one_reused_source() {
+    let source = both_entry_owned_list_pair_source(true);
+    for altered in [
+        source.replace("own ys: List<Int>", "ys: List<Int>"),
+        source.replace("id(ys), if", "id(xs), if"),
+    ] {
+        assert_ne!(source, altered);
+        let rejected = UnitSource::analyze("pair-two-formal-closed.ko", &altered)
+            .err()
+            .expect("not two distinct owned declarations");
+        assert!(
+            rejected
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    *stage == "ownership" && diagnostic.code().to_string() == "L0164"
+                }),
+            "{rejected:?}"
         );
     }
 }
