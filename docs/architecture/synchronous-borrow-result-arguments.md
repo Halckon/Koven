@@ -160,17 +160,14 @@ artifact均无features；这不是release运行证明。显式启用feature或al
 
 ## 本地候选：Range 的内联借用来源
 
-原始红测 `observe(rangeView(id(xs), 0, 1))` 在普通借用结果处报 L0164。
-隔离候选只处理已获授权的 Range 原语、整数字面量边界、具名普通借用结果来自已形成的
-具名 List owner，以及一个无线程转移的直接同步 Unit 消费者。普通应用可用已证明的具名
-Range 生产者，例如 `observe(take(id(xs), 1))`：来源是第一个 Borrow 实参，第二个是
-Int 字面量；固定同步消费和显式借用绑定均允许第二个实参读取已形成的不可变局部 Int，例如
-`val n: Int = 2; observe(take(id(xs), n))`。两个实参都无命名或模式改写；真实标准库
-函数体继续由原有证明与信任边界验证。可变名称、调用中计算 count 仍不开放。
+历史红测 `observe(rangeView(id(xs), 0, 1))` 曾报 L0164。当前本地普通 Unit 只在**宿主授权原语**且从已形成的本地 List owner 经具名普通借用返回、以整数字面量作边界、直接同步 Unit 消费（无线程转移）时支持该形态。
+[端到端回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/range_custody_leaf_reference.rs)显式授权源，验证两种 Unit 布局和原生执行；不授予应用原语权限，也未默认启用旧 DirectRange 实验。已授权原语的 `own List<Int>` 入口形参直接绑定近例仍报 L0164，非字面量或计算边界同样不开放；不能借具名 `take` 路径扩展原语。
+普通应用使用已证明的具名 Range 生产者，例如 `observe(take(id(xs), 1))`：来源是首个 Borrow 实参，count 是 Int 字面量；固定同步消费和显式借用绑定也允许读取已形成的不可变局部 Int，例如
+`val n: Int = 2; observe(take(id(xs), n))`。两个实参都无命名或模式改写；真实标准库函数体沿原有证明与信任边界验证，可变名称及调用中计算 count 仍不开放。
 上述短期消费不扩大普通应用的原语或 Range 生产者权限。本地 `e54304dc` 另在已授权标准库源中支持狭义表达式体 `firstViaBorrow(xs) = take(entryListIdentity(xs), 1)`：实际两条 Shared 借用均根于同一入口 List，`RangeReturn` 交付其保护链，不提前释放。双布局 SSA/LLVM 和 macOS 原生已验证：调用方读两次后可移动原 List，物理释放一次；同源块式近例仍报 L0164，不新增公开 API 或通用 ABI。
 
 源限定 `RangeUseFact` 在正常结果到达实际消费者时发布两条不同的来源：普通 `id` 真实
-来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。既有 `BorrowCallUseFact` 不因此出现；
+来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。这里不发布 `BorrowCallUseFact`：外层 Range 是 Carrier，不是同步 Owned-result 消费者。
 范围之外或失败不发布链，默认同步 Owned-result 逻辑保持。Drop planner 搬运同一 backing
 owner 到消费者返回，即使调用后无再次使用。Refine 由同一证明发出实际返回 loan 和 Range
 操作，结束顺序为 metadata、Range、返回 loan、根 loan，再移交同一列表。未更改 ABI。

@@ -160,9 +160,11 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 
 ### #449：默认路由迁移不等于兼容实现退役
 
-Map 构造／大小、Rc 构造及顺序容器大小的独立用例默认走 Refine。原先先替换、不读旧值的混合函数也已迁移，不能据此删除 Compatibility。
-本地 `c200c909` 的[混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)改为 `observe(x)` 后清空：普通编译仍走 Compatibility，同一函数内四种实际操作 `MapConstruct`、`MapSize`、`ContainerLength`、`SharedAllocate` 各出现一次。
-SSA/LLVM 与 macOS 原生通过：两次非空观察、空输入跳过，三次输出正确 Map/List 大小；不外推其他 Map 操作，也不等于远端 CI。
+固定原语 `rangeView(id(xs), 0, 1)` 已在宿主授权的本地 List 来源下验证；普通应用用 `take(id(xs), 1)`，不获原语权限。真实 Carrier 来源凭据、原生验收及保留拒绝见 [Range 内联借用来源](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。
+Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役。
+本地 `c200c909` [混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)：`observe(x)` 后清空仍走 Compatibility，实际 `MapConstruct`、`MapSize`、`ContainerLength`、`SharedAllocate` 各一次。SSA/LLVM 和 macOS 原生验证两次非空观察、空输入跳过、三次 Map/List 大小正确；不外推其他操作或远端 CI。
+
+当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 分别恢复两个旧守卫，较早的无触发条件用例各走 Compatibility 而失败；未对当前用例重跑变异验证。
 
 历史回归 `ccfb8edc` 的三个 SSA 对照显示：当时非空分支内替换（含新判空）仍走 Compatibility，前置替换已走 Refine。
 当前已迁移的固定写回形态见下文，不能沿用历史结论覆盖整类写回。
