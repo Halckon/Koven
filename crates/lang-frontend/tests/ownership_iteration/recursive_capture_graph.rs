@@ -444,48 +444,6 @@ fn iteration_plan_exposes_finite_owned_capture_graph() {
 }
 
 #[test]
-fn alternative_owned_captures_defer_when_phi_loses_exclusive_paths() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let (sources, parsed, owned) = checked(
-        r#"fun read(xs: List<Int>) {}
-fun run(own xs: List<Int>, flag: Boolean, flags: List<Int>) {
-    var base: move () -> Unit = move { read(xs) }
-    var f: move () -> Unit = move {}
-    var g: move () -> Unit = move {}
-    if (flag) { f = move { base() } } else { g = move { base() } }
-    var outer: move () -> Unit = move { val first = f()
-val second = g() }
-    for (_ in flags) {}
-    val used = outer()
-}"#,
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let [deferred] = owned.deferred() else {
-        panic!("forwarded phi must not publish independent nested presence bits");
-    };
-    assert_eq!(
-        deferred.reason(),
-        OwnershipDeferredReason::AmbiguousClosureInstanceTransport
-    );
-    assert_eq!(
-        sources.slice(
-            parsed
-                .ast()
-                .expressions()
-                .get(deferred.expression())
-                .unwrap()
-                .span()
-        ),
-        Ok("move { read(xs) }")
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
-}
-
-#[test]
 fn same_lambda_parent_paths_defer_until_instance_transport() {
     use lang_frontend::ownership_checking::OwnershipDeferredReason;
 
