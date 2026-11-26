@@ -312,13 +312,6 @@ fn check_original_choice_transport(run: &crate::ssa::model::Function) {
 
 #[test]
 fn exact_same_iteration_closure_borrows_noncopyable_outer_list_element() {
-    use crate::ssa::model::{ClosureCaptureOperand, EntityId};
-    use lang_frontend::{
-        ownership_checking::{
-            UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
-        },
-        type_checking::UnitSequentialIterationBinding,
-    };
     const SOURCE: &str = "fun read(xs: List<Int>) {}
 fun run(xs: List<List<Int>>) {
     for (n in xs) {
@@ -326,13 +319,37 @@ fun run(xs: List<List<Int>>) {
         val used = g()
     }
 }";
+    check_same_iteration_element_capture(SOURCE, false);
+}
+
+#[test]
+fn exact_same_iteration_thin_rebind_borrows_the_real_outer_list_element() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(xs: List<List<Int>>) {
+    for (n in xs) {
+        var f: () -> Unit = {}
+        f = ({ read(n) })
+        val used = f()
+    }
+}";
+    check_same_iteration_element_capture(SOURCE, true);
+}
+
+fn check_same_iteration_element_capture(source: &str, rebind: bool) {
+    use crate::ssa::model::{ClosureCaptureOperand, EntityId};
+    use lang_frontend::{
+        ownership_checking::{
+            UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
+        },
+        type_checking::UnitSequentialIterationBinding,
+    };
     let mut rejected = Vec::new();
     let mut lowered = Vec::new();
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("borrowed-list-element-closure.ko", SOURCE)
+            UnitSource::analyze_rooted("borrowed-list-element-closure.ko", source)
         } else {
-            UnitSource::analyze("borrowed-list-element-closure.ko", SOURCE)
+            UnitSource::analyze("borrowed-list-element-closure.ko", source)
         }
         .unwrap();
         unit.assert_frontend_clean();
@@ -428,7 +445,17 @@ fun run(xs: List<List<Int>>) {
             &|inst| matches!(inst.operation, Operation::Drop { owner: dropped } if EntityId::Value(dropped) == owner),
         );
         let end = index(&|inst| inst.operation == Operation::BorrowEnd { loan: element });
-        for (previous, next) in [(borrow, form), (form, invoke), (invoke, drop), (drop, end)] {
+        let mut order = vec![(borrow, form), (form, invoke), (invoke, drop), (drop, end)];
+        if rebind {
+            let thin = index(&|inst| matches!(inst.operation, Operation::FunctionAddress { .. }));
+            let thin_owner = ops[thin].results[0];
+            let retire = index(
+                &|inst| matches!(inst.operation, Operation::Drop { owner } if EntityId::Value(owner) == thin_owner),
+            );
+            assert_ne!(thin_owner, owner);
+            order.extend([(thin, retire), (retire, borrow)]);
+        }
+        for (previous, next) in order {
             if ops[previous].block == ops[next].block {
                 assert!(previous < next);
             } else {
@@ -450,7 +477,7 @@ fun run(xs: List<List<Int>>) {
                 .iter()
                 .filter(|inst| matches!(inst.operation, Operation::Drop { .. }))
                 .count(),
-            1
+            1 + usize::from(rebind)
         );
     }
 }

@@ -6,12 +6,14 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, UnitDropPoint, UnitDropTarget,
-        UnitIterationExitKind,
+        UnitIterationCleanupAction, UnitIterationExitKind, UnitIterationSourceAccess,
+        UnitLoanTarget,
     },
     parser::{Expression, Item, NameMarker, Statement, VariableKind},
     type_checking::{
-        IntrinsicTypeConstructor, IterationProvider, ParameterMode, UnitCallTarget,
-        UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId, UnitTypeKind,
+        IntrinsicTypeConstructor, IterationProvider, ParameterMode, SequentialContainerKind,
+        UnitCallTarget, UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId,
+        UnitTypeKind,
     },
 };
 
@@ -41,6 +43,77 @@ pub(super) fn one_shot(
     let scope = scoped_body.span();
     let Statement::Block { elements } = scoped_body.payload() else {
         return None;
+    };
+    let (scope, elements, borrowed_element) = if let [provider] = elements.as_slice()
+        && matches!(
+            statements.get(*provider).ok()?.payload(),
+            Statement::For { .. }
+        ) {
+        let statement = stmt_id(*provider);
+        let plan = inputs.ordinary_iteration(statement)?;
+        let descriptor = plan.descriptor();
+        let UnitSequentialIterationBinding::Name(element) = descriptor.binding() else {
+            return None;
+        };
+        let Statement::For { body, source, .. } = statements.get(*provider).ok()?.payload() else {
+            return None;
+        };
+        let body = statements.get(*body).ok()?;
+        let Statement::Block { elements } = body.payload() else {
+            return None;
+        };
+        let element_type = inputs.concrete(descriptor.element_type())?;
+        if elements.len() != 3
+            || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+            || descriptor.source() != expr_id(*source)
+            || plan.source_access() != UnitIterationSourceAccess::Shared
+            || !matches!(plan.source(), Some(UnitLoanTarget::Place(place)) if place.is_root())
+            || !matches!(
+                inputs.typed.types().get(element_type),
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::List,
+                    ..
+                })
+            )
+        {
+            return None;
+        }
+        let mut checked = [false; 2];
+        for exit in plan.exits() {
+            let arm = match exit.kind() {
+                UnitIterationExitKind::Fallthrough
+                    if exit.actions()
+                        == [
+                            UnitIterationCleanupAction::EndBinding {
+                                statement,
+                                symbol: *element,
+                            },
+                            UnitIterationCleanupAction::EndElement(statement),
+                        ] =>
+                {
+                    0
+                }
+                UnitIterationExitKind::Exhaustion
+                    if exit.actions()
+                        == [
+                            UnitIterationCleanupAction::FinishProvider(statement),
+                            UnitIterationCleanupAction::EndSource(statement),
+                        ] =>
+                {
+                    1
+                }
+                _ => return None,
+            };
+            if std::mem::replace(&mut checked[arm], true) {
+                return None;
+            }
+        }
+        if checked != [true; 2] {
+            return None;
+        }
+        (body.span(), elements, Some(*element))
+    } else {
+        (scope, elements, None)
     };
     let (declaration, rest) = elements.split_first()?;
     let variable = |statement: StatementId| match statements.get(statement).ok()?.payload() {
@@ -185,6 +258,17 @@ pub(super) fn one_shot(
         {
             return None;
         }
+        None
+    } else if let Some(element) = borrowed_element {
+        if capture.symbol != element
+            || capture.mode != ClosureCaptureMode::Shared
+            || capture.effect != ClosureCaptureEffect::Borrow
+            || capture.checked_callable_layout
+        {
+            return None;
+        }
+        // The provider's known EndBinding/EndElement owns this lifetime, not a
+        // lexical List drop. Both callable layouts retire inside this one body.
         None
     } else {
         // The direct replacement instead reborrows one existing owned List;
