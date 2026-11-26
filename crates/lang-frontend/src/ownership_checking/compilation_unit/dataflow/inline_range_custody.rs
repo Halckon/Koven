@@ -316,11 +316,10 @@ impl Checker<'_> {
             Expression::Return {
                 value: Some(value), ..
             } if self.inline_range_int_literal(*value)
-                || (else_branch.is_none()
-                    && matches!(
-                        ast.expressions().get(*value).ok()?.payload(),
-                        Expression::Name
-                    )) =>
+                || matches!(
+                    ast.expressions().get(*value).ok()?.payload(),
+                    Expression::Name
+                ) =>
             {
                 Some(*value)
             }

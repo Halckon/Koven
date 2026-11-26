@@ -360,8 +360,7 @@ impl RefineInputs<'_> {
                                     )
                                 })
                                 .is_some()
-                        }) || (else_branch.is_none()
-                            && self.inline_range_int_entry_operand(*value)))
+                        }) || self.inline_range_int_entry_operand(*value))
                             && self
                                 .typed
                                 .expression_type(UnitExpressionId::new(

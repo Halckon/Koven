@@ -67,6 +67,63 @@ fn direct_inline_range_iteration_returns_the_actual_entry_scalar() {
 }
 
 #[test]
+fn direct_inline_range_iteration_returns_the_actual_entry_scalar_on_false_edge() {
+    assert_direct_iteration_arm(Some("return code"), true, true);
+    assert_direct_iteration_arm(Some("return code"), false, true);
+}
+
+#[test]
+fn direct_inline_range_iteration_false_entry_scalar_keeps_neighboring_shapes_closed() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for (parameter, then_arm, value) in [
+        ("code", "", "(code)"),
+        ("code", "", "n"),
+        ("code", "", "item"),
+        ("own code", "", "code"),
+        ("inout code", "", "code"),
+        ("code", "", "code + 1"),
+        ("code", "observe(item)", "code"),
+    ] {
+        let source = format!(
+            "{provider}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(item: Int): Unit {{}}
+            fun run(stop: Boolean, {parameter}: Int): Int {{
+                val xs = listOf(7, 9)
+                val n: Int = 2
+                for (item in take(id(xs), n)) {{
+                    observe(item); if (stop) {{ {then_arm} }} else {{ return {value} }}
+                }}
+                return 9
+            }}"
+        );
+        let rejected = UnitSource::analyze_with_type_environment(
+            "direct-inline-range-false-entry-neighbor.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("neighbor has no exact receiver-independent return proof");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!("one ownership diagnostic for {parameter}/{then_arm}/{value}: {rejected:?}");
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        let span = diagnostic.primary_span();
+        assert_eq!(&source[span.start()..span.end()], "id(xs)");
+    }
+}
+
+#[test]
 fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
     use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
     let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
@@ -201,12 +258,17 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
     };
     let dynamic_return = jump == Some("return code");
     let source = if dynamic_return {
+        let (arm, full, early) = if else_arm {
+            ("if (stop) {} else { return code } }", "true", "false")
+        } else {
+            ("if (stop) { return code } }", "false", "true")
+        };
         source.replace("run(count: Int, stop: Boolean): Unit", "run(count: Int, stop: Boolean, code: Int): Int")
-            .replace("if (stop) { return code } }", "if (stop) { return code } }; return 9")
+            .replace(arm, &format!("{arm}; return 9"))
             .replace(r#"else { println("wrong") }"#, r#"else if (item == 17) { println("17") } else if (item == 23) { println("23") } else { println("wrong") }"#)
             .replace("run(0, true);", "observe(run(0, true, 17));")
-            .replace("run(2, false);", "observe(run(2, false, 23));")
-            .replace("run(2, true);", "observe(run(2, true, 17)); observe(run(2, true, 23));")
+            .replace(&format!("run(2, {full});"), &format!("observe(run(2, {full}, 23));"))
+            .replace(&format!("run(2, {early});"), &format!("observe(run(2, {early}, 17)); observe(run(2, {early}, 23));"))
     } else {
         source
     };
