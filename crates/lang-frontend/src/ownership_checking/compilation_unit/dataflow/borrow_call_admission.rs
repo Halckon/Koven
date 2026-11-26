@@ -1,8 +1,8 @@
 //! Sparse, immutable candidates for the existing straight-line borrow-call gate.
 //! This is a scan cache, not a new admission proof or a CFG index.
 use crate::{
-    ast::ExpressionId,
-    parser::{Expression, Item, ParsedFile, PrefixOperator, Statement},
+    ast::{ExpressionId, StatementId, TypeRefId},
+    parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, PrefixOperator, Statement},
     source::{SourceId, Span},
 };
 
@@ -12,10 +12,17 @@ pub(super) struct AdmissionIndex {
     non_for_blocks: ExactSourceSpans,
     iteration_nothing: ExactSourceSpans,
     for_spans: ExactSourceSpans,
+    direct_for_return_tails: std::collections::BTreeMap<usize, DirectForReturnTail>,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
+}
+
+pub(super) struct DirectForReturnTail {
+    pub(super) returns: TypeRefId,
+    pub(super) value: ExpressionId,
+    pub(super) span: Span,
 }
 
 impl AdmissionIndex {
@@ -26,6 +33,7 @@ impl AdmissionIndex {
             non_for_blocks: ExactSourceSpans::default(),
             iteration_nothing: ExactSourceSpans::default(),
             for_spans: ExactSourceSpans::default(),
+            direct_for_return_tails: Default::default(),
             call_blocks: SourceBlockers::default(),
             nothing: OffsetBlockers::default(),
             #[cfg(test)]
@@ -36,6 +44,13 @@ impl AdmissionIndex {
             index.visit();
             if matches!(node.payload(), Item::Function { .. }) {
                 functions.push(node.span());
+                if let Some((iteration, tail)) =
+                    Self::direct_for_return_tail(parsed, node.payload())
+                {
+                    index
+                        .direct_for_return_tails
+                        .insert(iteration.index(), tail);
+                }
             }
         }
         for (expression, node) in parsed.ast().expressions().iter() {
@@ -93,6 +108,69 @@ impl AdmissionIndex {
         index
     }
 
+    fn direct_for_return_tail(
+        parsed: &ParsedFile,
+        item: &Item,
+    ) -> Option<(StatementId, DirectForReturnTail)> {
+        let Item::Function {
+            extension_receiver: None,
+            type_parameters,
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    type_ref,
+                    result_source: None,
+                    ..
+                },
+            ..
+        } = item
+        else {
+            return None;
+        };
+        if !type_parameters.is_empty() {
+            return None;
+        }
+        let ast = parsed.ast();
+        let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let [.., iteration, tail] = elements.as_slice() else {
+            return None;
+        };
+        if !matches!(
+            ast.statements().get(*iteration).ok()?.payload(),
+            Statement::For { .. }
+        ) {
+            return None;
+        }
+        let Statement::Expression { expression } = ast.statements().get(*tail).ok()?.payload()
+        else {
+            return None;
+        };
+        let tail = ast.expressions().get(*expression).ok()?;
+        let Expression::Return {
+            value: Some(value), ..
+        } = tail.payload()
+        else {
+            return None;
+        };
+        Some((
+            *iteration,
+            DirectForReturnTail {
+                returns: *type_ref,
+                value: *value,
+                span: tail.span(),
+            },
+        ))
+    }
+
+    pub(super) fn valued_iteration_tail(
+        &self,
+        statement: StatementId,
+    ) -> Option<&DirectForReturnTail> {
+        self.direct_for_return_tails.get(&statement.index())
+    }
+
     pub(super) fn allows(&self, parsed: &ParsedFile, call: ExpressionId) -> bool {
         let Ok(node) = parsed.ast().expressions().get(call) else {
             return false;
@@ -113,6 +191,7 @@ impl AdmissionIndex {
         source: Span,
         statement: Span,
         stop: Option<(Span, Span)>,
+        tail: Option<Span>,
     ) -> bool {
         let Some(function) = self.functions.enclosing(source, || self.visit()) else {
             return false;
@@ -127,6 +206,7 @@ impl AdmissionIndex {
                 .iter()
                 .any(|&(start, end)| {
                     end <= function.end()
+                        && tail.is_none_or(|tail| (start, end) != is_exact(tail))
                         && stop.is_none_or(|(choice, jump)| {
                             (start, end) != is_exact(choice) && (start, end) != is_exact(jump)
                         })

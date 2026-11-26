@@ -42,6 +42,59 @@ fn direct_inline_range_iteration_else_break_and_continue_have_distinct_cleanup()
     }
 }
 
+#[test]
+fn direct_inline_range_iteration_early_int_return_uses_separate_operands_and_cleanup() {
+    assert_direct_iteration(Some("return 7"), true);
+    assert_direct_iteration(Some("return 7"), false);
+}
+
+#[test]
+fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
+    use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
+    let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
+        .strip_prefix("package koven.algorithms\n")
+        .unwrap();
+    for (body, tail) in [
+        ("observe(item); if (stop) { return 3 + 4 }", "return 9"),
+        ("observe(item); if (stop) { return 0 }", "return 9"),
+        ("if (stop) { return 7 }; observe(item)", "return 9"),
+        ("observe(item); if (stop) { return 7 }", "return 4 + 5"),
+        ("observe(item); if (!stop) { return 7 }", "return 9"),
+    ] {
+        let source = format!(
+            "{provider}
+            fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(item: Int): Unit {{}}
+            fun run(stop: Boolean): Int {{
+                val xs = listOf(7, 9)
+                val n: Int = 2
+                for (item in take(id(xs), n)) {{ {body} }}
+                {tail}
+            }}"
+        );
+        let rejected = UnitSource::analyze_with_type_environment(
+            "direct-inline-range-valued-jump.ko",
+            &source,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("outside exact literal return authority");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!("one ownership diagnostic: {rejected:?}");
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        let span = diagnostic.primary_span();
+        assert_eq!(&source[span.start()..span.end()], "id(xs)");
+    }
+}
+
 fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
     assert_direct_iteration_arm(jump, app_first, false);
 }
@@ -84,6 +137,22 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 "run(2, false); println(\"full\"); run(2, true)",
                 "run(2, true); println(\"full\"); run(2, false)",
             )
+    } else {
+        source
+    };
+    let source = if jump == Some("return 7") {
+        source
+            .replace(
+                "run(count: Int, stop: Boolean): Unit",
+                "run(count: Int, stop: Boolean): Int",
+            )
+            .replace(
+                "if (stop) { return 7 } }",
+                "if (stop) { return 7 } }; return 9",
+            )
+            .replace("run(0, true);", "observe(run(0, true));")
+            .replace("run(2, false);", "observe(run(2, false));")
+            .replace("run(2, true);", "observe(run(2, true));")
     } else {
         source
     };
@@ -360,13 +429,32 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                     .iter()
                     .all(|op| retirement(op).is_none())
             );
-        } else if jump == "return" {
+        } else if matches!(jump, "return" | "return 7") {
             let terminal = *leaving_path.last().expect("actual early path");
             assert!(matches!(term(terminal), TerminatorKind::Return { .. }));
             assert!(
                 !linear(when_false).contains(&terminal),
                 "the raw return bypasses the normal tail"
             );
+            if jump == "return 7" {
+                let normal = *linear(when_false).last().unwrap();
+                let assert_value = |block, expected| {
+                    let TerminatorKind::Return { values } = term(block) else {
+                        panic!("actual integer return")
+                    };
+                    let [value] = values.as_slice() else {
+                        panic!("one scalar return operand")
+                    };
+                    assert!(body.instructions.iter().any(|op| op.results
+                        == [EntityId::Value(*value)]
+                        && op.operation
+                            == Operation::Constant(crate::ssa::model::ScalarConstant::Integer(
+                                expected
+                            ))));
+                };
+                assert_value(terminal, 7);
+                assert_value(normal, 9);
+            }
             let leaving = path_ops(&leaving_path);
             assert_eq!(leaving.iter().filter(|op| ends_element(op)).count(), 1);
             let ends = leaving
@@ -400,7 +488,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            if matches!(jump, "break" | "return") {
+            if matches!(jump, "break" | "return" | "return 7") {
                 2
             } else {
                 1
@@ -419,6 +507,8 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
         let expected: &[u8] = if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
+        } else if jump == "return 7" {
+            b"9\nzero\n7\n9\n9\nfull\n7\n7\njump\n"
         } else if jump == "return" {
             b"after loop\nzero\n7\n9\nafter loop\nfull\n7\njump\n"
         } else {

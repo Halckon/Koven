@@ -207,6 +207,29 @@ impl Checker<'_> {
         };
         let arg_node = ast.expressions().get(arg.value).ok()?;
         let consumer = self.typed.call(self.unit_expression(*expression))?;
+        let index = self.borrow_call_admission.get_or_init(|| {
+            super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expr| {
+                self.is_nothing_expression(self.unit_expression(expr))
+            })
+        });
+        let valued_tail = if stop.is_some_and(|(_, _, valued)| valued) {
+            let tail = index.valued_iteration_tail(statement)?;
+            if self
+                .typed
+                .type_ref_type(crate::type_checking::UnitTypeRefId::new(
+                    self.source_unit,
+                    tail.returns,
+                ))
+                .and_then(|ty| self.typed.types().get(ty))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                || !self.inline_range_int_literal(tail.value)
+            {
+                return None;
+            }
+            Some(tail.span)
+        } else {
+            None
+        };
         if arg.mode_marker.is_some()
             || arg.named_prefix.is_some()
             || !matches!(arg_node.payload(), Expression::Name)
@@ -219,18 +242,12 @@ impl Checker<'_> {
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
             || !matches!(consumer.arguments(), [mapping] if mapping.mode() == ParameterMode::Borrow
                 && mapping.argument_index() == 0 && mapping.parameter_index() == 0 && !mapping.crosses_thread())
-            || !self
-                .borrow_call_admission
-                .get_or_init(|| {
-                    super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expr| {
-                        self.is_nothing_expression(self.unit_expression(expr))
-                    })
-                })
-                .allows_direct_iteration(
-                    ast.expressions().get(carrier).ok()?.span(),
-                    statement_node.span(),
-                    stop,
-                )
+            || !index.allows_direct_iteration(
+                ast.expressions().get(carrier).ok()?.span(),
+                statement_node.span(),
+                stop.map(|(choice, jump, _)| (choice, jump)),
+                valued_tail,
+            )
         {
             return None;
         }
@@ -240,7 +257,7 @@ impl Checker<'_> {
     // Admit one bare conditional break, continue, or return as the final body statement.
     // The condition is a typed Boolean name, and the branch contains no other
     // evaluation. All other jumps and conditional bodies remain blocked.
-    fn inline_range_iteration_jump(&self, statement: StatementId) -> Option<(Span, Span)> {
+    fn inline_range_iteration_jump(&self, statement: StatementId) -> Option<(Span, Span, bool)> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -290,13 +307,38 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
-        matches!(
-            jump.payload(),
+        let valued = match jump.payload() {
+            Expression::Return {
+                value: Some(value), ..
+            } if else_branch.is_none() && self.inline_range_int_literal(*value) => true,
             Expression::Return { value: None, .. }
-                | Expression::Break { .. }
-                | Expression::Continue { .. }
-        )
-        .then_some((choice.span(), jump.span()))
+            | Expression::Break { .. }
+            | Expression::Continue { .. } => false,
+            _ => return None,
+        };
+        Some((choice.span(), jump.span(), valued))
+    }
+
+    fn inline_range_int_literal(&self, id: ExpressionId) -> bool {
+        let Ok(node) = self.parsed.ast().expressions().get(id) else {
+            return false;
+        };
+        let Expression::Literal(LiteralKind::Integer(
+            kind @ crate::parser::IntegerLiteralKind::Unsuffixed,
+        )) = node.payload()
+        else {
+            return false;
+        };
+        self.sources
+            .slice(node.span())
+            .ok()
+            .and_then(|text| crate::type_checking::integer_literal_magnitude(text, *kind))
+            .is_some_and(|magnitude| magnitude > 0)
+            && self
+                .typed
+                .expression_type(self.unit_expression(id))
+                .and_then(|ty| self.typed.types().get(ty))
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
     }
 
     fn inline_range_carrier(
