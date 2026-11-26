@@ -3,6 +3,41 @@ use super::*;
 use lang_frontend::type_checking::UnitStatementId;
 
 impl Checker<'_, '_> {
+    pub(super) fn previous_choice_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+        plan: &crate::ssa::unit_lower::closure::previous_choice_preflight::Caller,
+    ) -> bool {
+        let proof = &plan.proof;
+        let ok = scope == proof.scope()
+            && elements
+                .iter()
+                .copied()
+                .eq(proof.statements().map(UnitStatementId::statement))
+            && proof.controls().into_iter().all(|id| {
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(id.expression())
+                    .ok()
+                    .and_then(|node| alias_if(node.payload()))
+                    .is_some_and(|(scalar, _)| self.expression(scalar))
+            })
+            && proof
+                .arms()
+                .into_iter()
+                .all(|id| self.callable_value_expr(id.expression()))
+            && self.inputs.typed.call(proof.call()).is_some_and(|d| {
+                d.target() == lang_frontend::type_checking::UnitCallTarget::FunctionValue
+                    && !d.aborts()
+                    && d.arguments().is_empty()
+            });
+        self.migrated |= ok;
+        ok
+    }
+
     pub(super) fn previous_pick_scope(
         &mut self,
         scope: UnitStatementId,

@@ -22,6 +22,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
+    pub(super) previous_choices: &'a closure::previous_choice_preflight::CallerIndex,
     pub(super) guarded_captures: &'a closure::guarded_layout::RefineGuardedIndex,
     pub(super) callable_plans: &'a BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
@@ -141,13 +142,14 @@ impl PlannedBodyContext<'_> {
                 static_self: plan.instance.key().static_self(),
                 callables: &refine_callables,
                 guarded_captures,
+                previous_choices: self.previous_choices.get(&plan.id),
                 views: callable_abi.views(),
                 borrow_return,
                 carrier_return,
             };
             let route = crate::ssa::refine::route(&inputs);
             compatibility = matches!(route, CallableRoute::Compatibility);
-            if compatibility && guarded_captures.is_some() {
+            if compatibility && (guarded_captures.is_some() || inputs.previous_choices.is_some()) {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
                     inputs.span,

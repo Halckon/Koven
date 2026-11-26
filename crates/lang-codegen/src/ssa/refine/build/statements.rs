@@ -18,6 +18,14 @@ impl Builder<'_, '_> {
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
                 let scope = UnitStatementId::new(self.inputs.source_unit, statement);
+                if let Some(receipt) = self
+                    .inputs
+                    .previous_choices
+                    .and_then(|plans| plans.get(&scope))
+                    .cloned()
+                {
+                    return self.lower_previous_choice(scope, &elements, &receipt, span);
+                }
                 if let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope).cloned() {
                     return self.lower_previous_pick(scope, &elements, &receipt, span);
                 }

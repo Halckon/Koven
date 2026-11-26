@@ -596,6 +596,14 @@ impl Checker<'_, '_> {
                     self.inputs.source_unit,
                     statement,
                 );
+                if let Some(receipt) = self
+                    .inputs
+                    .previous_choices
+                    .and_then(|plans| plans.get(&scope))
+                    .cloned()
+                {
+                    return self.previous_choice_scope(scope, &elements, &receipt);
+                }
                 if self.inputs.owned.previous_pick_cleanup(scope).is_some() {
                     return self.previous_pick_scope(scope, &elements);
                 }

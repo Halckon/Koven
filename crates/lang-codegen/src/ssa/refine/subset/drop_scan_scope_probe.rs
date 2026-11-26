@@ -129,6 +129,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             .unwrap();
         let checked = RefineInputs {
             guarded_captures: None,
+            previous_choices: None,
             sources: &sources,
             parsed: file,
             while_scopes: &Default::default(),

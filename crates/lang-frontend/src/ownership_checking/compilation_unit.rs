@@ -96,7 +96,7 @@ mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
 mod previous_pick_cleanup;
-pub use previous_pick_cleanup::UnitPreviousPickCleanup;
+pub use previous_pick_cleanup::{UnitPreviousChoiceCleanup, UnitPreviousPickCleanup};
 mod constant;
 #[cfg(test)]
 mod constants_tests;
@@ -469,6 +469,8 @@ struct UnitOwnershipProvenance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
     pub(super) conditional_alias_views:
+        std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
+    pub(super) previous_choice_wrappers:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
     pub(super) previous_pick_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitPreviousPickCleanup>,

@@ -4,6 +4,168 @@ use crate::ssa::{model::FunctionId, refine::conditional_alias::alias_if};
 use lang_frontend::ownership_checking::UnitPreviousPickCleanup;
 
 impl Builder<'_, '_> {
+    pub(super) fn lower_previous_choice(
+        &mut self,
+        scope: UnitStatementId,
+        statements: &[StatementId],
+        candidate: &crate::ssa::unit_lower::closure::previous_choice_preflight::Caller,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let proof = &candidate.proof;
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let [flag, pick] = proof.controls();
+        let call = proof.call();
+        if scope != proof.scope()
+            || !statements
+                .iter()
+                .copied()
+                .eq(proof.statements().map(UnitStatementId::statement))
+            || [flag, pick, call]
+                .into_iter()
+                .chain(proof.arms())
+                .any(|id| id.source_unit() != self.inputs.source_unit)
+            || !self.loops.is_empty()
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || self.shared_wrapper_parent.is_some()
+        {
+            return Err(missing());
+        }
+        let (flag_node, flag_span) = self.node(flag.expression())?;
+        let (pick_node, pick_span) = self.node(pick.expression())?;
+        let (flag_value, _) = alias_if(&flag_node).ok_or_else(missing)?;
+        let (pick_value, _) = alias_if(&pick_node).ok_or_else(missing)?;
+        let call_span = self.node(call.expression())?.1;
+        let single_row = |point, fact| {
+            let rows = self.collect_drops(point);
+            let ordinal = self.inputs.exact_drop_ordinal(&fact).ok_or_else(missing)?;
+            if fact.point() != point
+                || !matches!(rows.as_slice(), [(index, _, _)] if *index == ordinal)
+            {
+                return Err(missing());
+            }
+            Ok(rows)
+        };
+        if proof.pick().target() != UnitDropTarget::Named(proof.prior())
+            || !self
+                .collect_drops(UnitDropPoint::BranchExit {
+                    control: pick,
+                    branch: 1,
+                })
+                .is_empty()
+            || [flag, pick].into_iter().any(|control| {
+                (0..2).any(|branch| {
+                    !self
+                        .collect_drops(UnitDropPoint::BranchEntry { control, branch })
+                        .is_empty()
+                })
+            })
+        {
+            return Err(missing());
+        }
+        let pick_row = single_row(
+            UnitDropPoint::BranchExit {
+                control: pick,
+                branch: 0,
+            },
+            proof.pick(),
+        )?;
+        let terminal = single_row(UnitDropPoint::CallReturn(call), proof.terminal())?;
+        let first_rows = |index: usize| {
+            let point = UnitDropPoint::BranchExit {
+                control: flag,
+                branch: index,
+            };
+            let rows = self.collect_drops(point);
+            let deferred = proof.backing()[index];
+            let immediate = proof.unselected()[index];
+            let selected_index = self
+                .inputs
+                .exact_drop_ordinal(&deferred)
+                .ok_or_else(missing)?;
+            let unselected_index = self
+                .inputs
+                .exact_drop_ordinal(&immediate)
+                .ok_or_else(missing)?;
+            if deferred.point() != point
+                || immediate.point() != point
+                || selected_index == unselected_index
+                || !matches!(rows.as_slice(), [a,b] if
+                    (a.0 == selected_index && b.0 == unselected_index)
+                    || (b.0 == selected_index && a.0 == unselected_index))
+            {
+                return Err(missing());
+            }
+            let selected = *rows
+                .iter()
+                .find(|row| row.0 == selected_index)
+                .ok_or_else(missing)?;
+            let unselected = *rows
+                .iter()
+                .find(|row| row.0 == unselected_index)
+                .ok_or_else(missing)?;
+            Ok((selected, unselected))
+        };
+        let rows = [first_rows(0)?, first_rows(1)?];
+        let prior = proof.arms();
+        let outer = [self.body.block(), self.body.block()];
+        let joined = self.body.block();
+        self.condition_for_control(flag_value, outer[0], outer[1], flag_span)?;
+        for (index, branch) in outer.into_iter().enumerate() {
+            let mark = self.enter(branch);
+            let prior_plan = self
+                .inputs
+                .callables
+                .get(&prior[index])
+                .cloned()
+                .ok_or_else(missing)?;
+            let [field] = prior_plan.captures.as_slice() else {
+                return Err(missing());
+            };
+            let (deferred, immediate) = rows[index];
+            if deferred.1 != UnitDropTarget::Named(field.symbol)
+                || immediate.1 == deferred.1
+                || field.mode != lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                || field.effect != lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+            {
+                return Err(missing());
+            }
+            let formation = prior[index].expression();
+            let formed = self.form_callable(formation, self.node(formation)?.1)?;
+            self.temporaries.remove(&prior[index]);
+            self.emit_drops(&[immediate])?;
+            self.finish_drops(&[immediate]);
+            self.leave(mark, flag_span)?;
+            let inner = [self.body.block(), self.body.block()];
+            self.condition_for_control(pick_value, inner[0], inner[1], pick_span)?;
+            for (pick_arm, branch) in inner.into_iter().enumerate() {
+                let mark = self.enter(branch);
+                let wrapper = (pick_arm == 0).then(|| {
+                    let (ty, thunk, view) = candidate.wrappers[index];
+                    (ty, thunk, view, pick_span)
+                });
+                self.finish_physical_previous_pick(
+                    formed,
+                    prior_plan.callable,
+                    wrapper,
+                    call_span,
+                )?;
+                self.emit_drops(&[deferred])?;
+                self.leave(mark, call_span)?;
+                self.goto(joined, call_span)?;
+            }
+            // Deferred source and ordinary pick receipt authorize multiple CFG copies
+            // but the source rows themselves are accounted for exactly once.
+            self.finish_drops(&[deferred]);
+        }
+        self.finish_drops(&pick_row);
+        self.finish_drops(&terminal);
+        let mark = self.enter(joined);
+        self.leave_unclaimed(mark, span)?;
+        Ok(Lowered::Unit)
+    }
+
     pub(super) fn lower_previous_pick(
         &mut self,
         scope: UnitStatementId,

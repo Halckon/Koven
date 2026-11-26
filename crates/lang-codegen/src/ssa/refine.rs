@@ -193,6 +193,12 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     /// This instance's lambdas, by lambda expression (ADR-0034).
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
+    pub(in crate::ssa) previous_choices: Option<
+        &'a BTreeMap<
+            lang_frontend::type_checking::UnitStatementId,
+            crate::ssa::unit_lower::closure::previous_choice_preflight::Caller,
+        >,
+    >,
     pub(in crate::ssa) guarded_captures: Option<
         &'a std::collections::BTreeMap<
             lang_frontend::type_checking::UnitStatementId,

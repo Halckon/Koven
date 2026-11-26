@@ -121,18 +121,26 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
-        let previous_pick_cleanups = if successful && dataflow.deferred.is_empty() {
-            dataflow
-                .previous_picks
-                .into_iter()
-                .map(|receipt| {
-                    let cleanup = super::UnitPreviousPickCleanup::new(receipt);
-                    (cleanup.scope(), cleanup)
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+        let previous_pick_cleanups: std::collections::BTreeMap<_, _> =
+            if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .previous_picks
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = super::UnitPreviousPickCleanup::new(receipt);
+                        (cleanup.scope(), cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            };
+        let previous_choice_wrappers = previous_pick_cleanups
+            .values()
+            .filter_map(|cleanup| {
+                let choice = cleanup.choice()?;
+                Some((choice.wrapper(), choice.scope()))
+            })
+            .collect();
         let owned_conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
             dataflow
                 .owned_conditional_aliases
@@ -178,6 +186,7 @@ impl CompilationUnitOwnership {
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
+            previous_choice_wrappers,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,
             conditional_alias_views,

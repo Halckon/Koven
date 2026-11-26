@@ -17,6 +17,14 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) tails: [UnitExpressionId; 2],
     move_spans: [Span; 2],
+    pub(in crate::ownership_checking::compilation_unit) first: Option<First>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::ownership_checking::compilation_unit) struct First {
+    pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) arms: [Identity; 2],
+    tails: [UnitExpressionId; 2],
 }
 
 #[derive(Default)]
@@ -29,6 +37,7 @@ pub(super) struct Observations {
 struct Observation {
     site: Site,
     armed: [bool; 2],
+    first_armed: [bool; 2],
     invalid: bool,
     diagnostics: usize,
 }
@@ -48,6 +57,7 @@ impl Checker<'_> {
         self.conditional_alias.previous_pick.current = Some(Box::new(Observation {
             site,
             armed: [false; 2],
+            first_armed: [false; 2],
             invalid: false,
             diagnostics: self.diagnostics.len(),
         }));
@@ -60,13 +70,7 @@ impl Checker<'_> {
         arm: usize,
         flows: &Flows,
     ) {
-        let Some(capture) = self
-            .conditional_alias
-            .previous_pick
-            .current
-            .as_mut()
-            .filter(|candidate| candidate.site.split == split)
-        else {
+        let Some(capture) = self.conditional_alias.previous_pick.current.as_mut() else {
             return;
         };
         let site = &capture.site;
@@ -80,8 +84,34 @@ impl Checker<'_> {
             });
             matches.next().is_some() && matches.next().is_none()
         };
+        if let Some(first) = &site.first
+            && first.split == split
+        {
+            let selected = &first.arms[arm];
+            let other = &first.arms[1 - arm];
+            let proved = flows.next.as_ref().is_some_and(|state| {
+                let actual = state.closure_results.get(&first.tails[arm]);
+                proved(selected, state)
+                    && !proved(other, state)
+                    && actual.is_some_and(|origins| {
+                        origins.len() == 1 && origins.contains(&selected.formation)
+                    })
+                    && flows.breaks.is_none()
+                    && flows.continues.is_none()
+            });
+            capture.invalid |= !proved || std::mem::replace(&mut capture.first_armed[arm], true);
+            return;
+        }
+        if site.split != split {
+            return;
+        }
         let result = flows.next.as_ref().is_some_and(|state| {
             if !proved(&site.prior, state) || flows.breaks.is_some() || flows.continues.is_some() {
+                return false;
+            }
+            if let Some(first) = &site.first
+                && !first.arms.iter().all(|prior| proved(prior, state))
+            {
                 return false;
             }
             if arm == 0 {
@@ -111,7 +141,9 @@ impl Checker<'_> {
             return;
         };
         let call = capture.site.call;
-        let result = (!capture.invalid
+        let first_proved = capture.site.first.is_none() || capture.first_armed == [true; 2];
+        let result = (first_proved
+            && !capture.invalid
             && capture.armed == [true; 2]
             && capture.diagnostics == self.diagnostics.len()
             && checked.as_ref().is_ok_and(|flows| {
@@ -203,7 +235,7 @@ impl Checker<'_> {
         let (destination, split) = decl(chosen)?;
         let (_, invoke) = decl(terminal)?;
         let Expression::If {
-            condition,
+            condition: condition_for_pick,
             then_branch,
             else_branch: Some(other),
             ..
@@ -211,7 +243,7 @@ impl Checker<'_> {
         else {
             return None;
         };
-        if self.symbol_kind(named(*condition)?.0) != Some(SymbolKind::ValueParameter) {
+        if self.symbol_kind(named(*condition_for_pick)?.0) != Some(SymbolKind::ValueParameter) {
             return None;
         }
         let Statement::ControlBody { elements } =
@@ -241,7 +273,47 @@ impl Checker<'_> {
         if (left, right) != (wrapper, previous) {
             return None;
         }
-        let prior = self.conditional_capture_identity(old)?;
+        let first_choice = (|| {
+            let Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            } = payload(old)?
+            else {
+                return None;
+            };
+            let flag = named(*condition)?.0;
+            if flag == named(*condition_for_pick)?.0
+                || self.symbol_kind(flag) != Some(SymbolKind::ValueParameter)
+            {
+                return None;
+            }
+            let tails = [tail(*then_branch)?, tail(*other)?];
+            let form = |mut expression| {
+                while let Expression::Group {
+                    expression: grouped,
+                } = payload(expression)?
+                {
+                    expression = *grouped;
+                }
+                self.conditional_capture_identity(expression)
+            };
+            let arms = [form(tails[0])?, form(tails[1])?];
+            if arms[0].source == arms[1].source || arms[0].formation == arms[1].formation {
+                return None;
+            }
+            Some(First {
+                split: self.unit_expression(old),
+                arms,
+                tails: tails.map(|tail| self.unit_expression(tail)),
+            })
+        })();
+        let prior = first_choice
+            .as_ref()
+            .map(|first| first.arms[0].clone())
+            .or_else(|| self.conditional_capture_identity(old))?;
+
         let next = self.conditional_capture_identity(formed)?;
         if next.source != previous
             || next.origin != nested_use
@@ -279,6 +351,7 @@ impl Checker<'_> {
             call: invoke,
             tails: arms.map(|arm| self.unit_expression(arm)),
             move_spans: [left_use, right_use],
+            first: first_choice,
         })
     }
 }

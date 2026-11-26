@@ -179,6 +179,9 @@ impl DropPlanner<'_, '_> {
 
     pub(super) fn observe_alias_formation(&mut self, expression: ExpressionId, state: &ValueState) {
         self.alias_cleanup
+            .previous_pick
+            .formation(self.checker.unit_expression(expression), state);
+        self.alias_cleanup
             .nested
             .formation(self.checker.unit_expression(expression), state);
         let Some(current) = self.alias_cleanup.current.as_mut() else {

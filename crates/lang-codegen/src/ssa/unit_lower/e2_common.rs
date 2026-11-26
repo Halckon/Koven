@@ -164,6 +164,7 @@ pub(in crate::ssa) fn publish<'a>(
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
         guarded_captures: &Default::default(),
+        previous_choices: &Default::default(),
     };
     let mut functions = Vec::new();
     for body in plans {

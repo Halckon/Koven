@@ -140,6 +140,7 @@ fn lower_unit_roots_impl(
         source_plan,
         callable_abi,
         guarded_plans,
+        previous_choices,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -167,6 +168,8 @@ fn lower_unit_roots_impl(
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed_by_source)?;
 
     let guarded_captures = closure::guarded_layout::refine_captures(&guarded_plans)?;
+    let previous_choice_callers =
+        closure::previous_choice_preflight::index(&previous_choices, &plans)?;
     let body_context = super::planned_body::PlannedBodyContext {
         sources,
         parsed_by_source: &parsed_by_source,
@@ -191,6 +194,7 @@ fn lower_unit_roots_impl(
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
         guarded_captures: &guarded_captures,
+        previous_choices: &previous_choice_callers,
     };
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
@@ -199,6 +203,12 @@ fn lower_unit_roots_impl(
         .values()
         .map(|plan| (plan, false))
         .chain(guarded_plans.values().map(|arm| (&arm.plan, true)))
+        .chain(
+            previous_choices
+                .values()
+                .flat_map(|(_, plans)| plans)
+                .map(|plan| (plan, false)),
+        )
     {
         let parsed = parsed_by_source[plan.source_unit.index()];
         let references = symbol_references(names, plan.source_unit, Namespace::Value);
@@ -241,6 +251,7 @@ fn lower_unit_roots_impl(
             static_self: plan.static_self,
             callables: &refine_callables,
             guarded_captures: None,
+            previous_choices: None,
             views: callable_abi.views(),
             borrow_return: None,
             carrier_return: None,

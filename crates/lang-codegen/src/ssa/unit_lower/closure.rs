@@ -1,4 +1,6 @@
 //! compilation-unit lambda 的 function pointer/concrete closure、thunk 与调用 lowering。
+pub(in crate::ssa) mod previous_choice_preflight;
+
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod capture_layout;
 mod declaration;
@@ -415,6 +417,7 @@ pub(in crate::ssa) mod layout {
         owned: &dyn UnitLoweringFacts,
         types: &mut UnitTypeLowering,
         guarded: &mut guarded_layout::GuardedPlans,
+        previous: &mut previous_choice_preflight::Choices,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
@@ -664,6 +667,47 @@ pub(in crate::ssa) mod layout {
                         },
                         guarded,
                     )?;
+                    continue;
+                }
+                if let Some(proof) = owned.previous_choice_wrapper(id) {
+                    let plans = previous_choice_preflight::declare(
+                        module,
+                        &closures,
+                        instance.source_token(),
+                        proof,
+                        span,
+                        &capture_facts,
+                        crate::ssa::model::CallableSignature {
+                            parameters: callable_parameter_types.clone(),
+                            returns: callable_returns.clone(),
+                            never_returns,
+                        },
+                        |callable, environment, thunk, capture| CallablePlan {
+                            scope: thunk,
+                            enclosing,
+                            source_token: instance.source_token(),
+                            source_unit: instance.source_unit(),
+                            expression: id,
+                            callable,
+                            environment: Some(environment),
+                            thunk,
+                            body: *body,
+                            span,
+                            parameter_symbols: parameter_symbols.clone(),
+                            parameter_modes: parameter_modes.clone(),
+                            return_type,
+                            result_expression,
+                            captures: vec![capture],
+                            substitutions: instance.substitutions().clone(),
+                            static_self: instance.key().static_self(),
+                        },
+                    )?;
+                    if previous
+                        .insert((instance.source_token(), proof.scope()), plans)
+                        .is_some()
+                    {
+                        return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
+                    }
                     continue;
                 }
                 for capture in capture_facts {

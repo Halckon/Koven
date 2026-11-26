@@ -24,6 +24,22 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Branch-specialized borrow-or-move of one of two concrete prior callables.
+    fn previous_choice_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        None
+    }
+
+    /// Indexed declaration lookup for the verified borrowing wrapper.
+    fn previous_choice_wrapper(
+        &self,
+        _wrapper: UnitExpressionId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        None
+    }
+
     /// Exact owned-capture alias without a merged physical environment.
     fn owned_conditional_alias_cleanup(
         &self,
@@ -396,7 +412,23 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
 
     fn previous_pick_cleanup(&self, scope: UnitStatementId) -> Option<&UnitPreviousPickCleanup> {
-        self.previous_pick_cleanups.get(&scope)
+        self.previous_pick_cleanups
+            .get(&scope)
+            .filter(|cleanup| cleanup.choice().is_none())
+    }
+
+    fn previous_choice_cleanup(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        self.previous_pick_cleanups.get(&scope)?.choice()
+    }
+
+    fn previous_choice_wrapper(
+        &self,
+        wrapper: UnitExpressionId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        self.previous_choice_cleanup(*self.previous_choice_wrappers.get(&wrapper)?)
     }
 
     fn owned_conditional_alias_cleanup(
