@@ -161,7 +161,7 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 ### #449：默认路由迁移不等于兼容实现退役
 
 Map 构造／大小、Rc 构造及顺序容器大小的独立用例默认走 Refine。原先先替换、不读旧值的混合函数也已迁移，不能据此删除 Compatibility。
-本地 `c200c909` 的[混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar.rs)改为 `observe(x)` 后清空：普通编译仍走 Compatibility，同一函数内四种实际操作 `MapConstruct`、`MapSize`、`ContainerLength`、`SharedAllocate` 各出现一次。
+本地 `c200c909` 的[混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)改为 `observe(x)` 后清空：普通编译仍走 Compatibility，同一函数内四种实际操作 `MapConstruct`、`MapSize`、`ContainerLength`、`SharedAllocate` 各出现一次。
 SSA/LLVM 与 macOS 原生通过：两次非空观察、空输入跳过，三次输出正确 Map/List 大小；不外推其他 Map 操作，也不等于远端 CI。
 
 历史回归 `ccfb8edc` 的三个 SSA 对照显示：当时非空分支内替换（含新判空）仍走 Compatibility，前置替换已走 Refine。
