@@ -172,11 +172,17 @@ fn exact_original_formed_instances_uses_distinct_slots_and_reverse_recursive_dro
     }
 }
 
-fn assert_source_roles(
-    unit: &UnitSource,
+type OuterFormation<'a> = (
+    &'a crate::ssa::model::Instruction,
+    SsaTypeId,
+    FunctionId,
+    &'a Vec<crate::ssa::model::ClosureCaptureOperand>,
+);
+
+fn physical_outer_roles<'a>(
     module: &Module,
-    run: &crate::ssa::model::Function,
-) -> [Variant; 3] {
+    run: &'a crate::ssa::model::Function,
+) -> (Vec<OuterFormation<'a>>, [Variant; 3]) {
     let forms = run
         .instructions
         .iter()
@@ -205,6 +211,16 @@ fn assert_source_roles(
         }
     };
     let variants = [0, 1, 2].map(variant);
+    assert_eq!(forms.len(), 3, "one physical outer per real role");
+    (forms, variants)
+}
+
+fn assert_source_roles(
+    unit: &UnitSource,
+    module: &Module,
+    run: &crate::ssa::model::Function,
+) -> [Variant; 3] {
+    let (forms, variants) = physical_outer_roles(module, run);
     for (form, _, _, _) in &forms {
         let [EntityId::Value(outer)] = form.results.as_slice() else {
             panic!("one actual owning outer value");
@@ -234,20 +250,16 @@ fn assert_source_roles(
             1
         );
     }
-    assert_real_outer_slots(run, &forms, variants, unit);
+    assert_real_outer_slots(run, &forms, variants, unit, true);
     variants
 }
 
 fn assert_real_outer_slots(
     run: &crate::ssa::model::Function,
-    forms: &[(
-        &crate::ssa::model::Instruction,
-        SsaTypeId,
-        FunctionId,
-        &Vec<crate::ssa::model::ClosureCaptureOperand>,
-    )],
+    forms: &[OuterFormation<'_>],
     variants: [Variant; 3],
     unit: &UnitSource,
+    direct_join: bool,
 ) {
     use crate::ssa::model::{ClosureCaptureOperand::Owned, Edge, Instruction, TerminatorKind};
     let inner:Vec<_>=run.instructions.iter().filter(|op|matches!(&op.operation,Operation::ClosureConstruct{captures,..}if captures.len()==1)).collect();
@@ -373,13 +385,61 @@ fn assert_real_outer_slots(
     let thin_f = initial.next().unwrap();
     let thin_g = initial.next().unwrap();
     assert!(initial.next().is_none());
-    let span_starts = SOURCE
-        .match_indices("move {}")
-        .map(|(i, _)| i - SOURCE.find("fun run").unwrap() + run.origin.span().start())
-        .collect::<Vec<_>>();
+    let ast = unit.parsed().ast();
+    let body = ast
+        .items()
+        .iter()
+        .find_map(|(_, item)| {
+            if item.span().start() != run.origin.span().start() {
+                return None;
+            }
+            match item.payload() {
+                Item::Function {
+                    form:
+                        FunctionForm::ImplicitUnitBlock(body)
+                        | FunctionForm::Explicit {
+                            body: FunctionBody::Block(body),
+                            ..
+                        },
+                    ..
+                } => Some(*body),
+                _ => None,
+            }
+        })
+        .expect("real source block for the SSA function");
+    let Statement::Block { elements } = ast.statements().get(body).unwrap().payload() else {
+        panic!("run block");
+    };
+    let [one, two, ..] = elements.as_slice() else {
+        panic!("two actual thin declarations");
+    };
+    let thin_source = |statement| {
+        let Statement::LocalVariable { declaration } =
+            ast.statements().get(statement).unwrap().payload()
+        else {
+            panic!("actual lexical initializer");
+        };
+        let Item::Variable {
+            kind: VariableKind::Var,
+            initializer,
+            ..
+        } = ast.items().get(*declaration).unwrap().payload()
+        else {
+            panic!("actual rotating storage");
+        };
+        let initializer = ast.expressions().get(*initializer).unwrap();
+        assert!(matches!(
+            initializer.payload(),
+            Expression::Lambda {
+                move_span: Some(_),
+                ..
+            }
+        ));
+        initializer.span().start()
+    };
     assert_eq!(
         [thin_f.origin.span().start(), thin_g.origin.span().start()],
-        span_starts.as_slice()
+        [thin_source(*one), thin_source(*two)],
     );
     assert!(only_origin(run, zero_f, result(thin_f)));
     assert!(only_origin(run, zero_g, result(thin_g)));
@@ -389,12 +449,14 @@ fn assert_real_outer_slots(
         [deliver(exhausted, now), deliver(exhausted, old)],
         "outer field zero is current, field one is prior, independent of equal layouts"
     );
-    let join = branch(exhausted.target).target;
-    assert_eq!(
-        [branch(zero.target).target, branch(one_exit.target).target],
-        [join; 2]
-    );
-    assert!(run.block(join).unwrap().parameters.is_empty());
+    if direct_join {
+        let join = branch(exhausted.target).target;
+        assert_eq!(
+            [branch(zero.target).target, branch(one_exit.target).target],
+            [join; 2]
+        );
+        assert!(run.block(join).unwrap().parameters.is_empty());
+    }
 }
 
 fn only_origin(run: &crate::ssa::model::Function, value: EntityId, root: EntityId) -> bool {
@@ -650,7 +712,10 @@ val b = second() }
                         "repeated terminal must not gain the scoped route"
                     );
                     let module = program.module(scope.module()).unwrap();
-                    assert_second_idle_ownership_order(module.function(scope).unwrap());
+                    let run = module.function(scope).unwrap();
+                    let (forms, variants) = physical_outer_roles(module, run);
+                    assert_real_outer_slots(run, &forms, variants, &unit, false);
+                    assert_second_idle_ownership_order(run);
                 }
                 Err(error) => {
                     let result = format!(
@@ -734,6 +799,7 @@ fn assert_second_idle_ownership_order(run: &crate::ssa::model::Function) {
     };
     let first_ends = ends(first.results[0]);
     assert_eq!(first_ends.len(), 3);
+    let mut joins = std::collections::BTreeSet::new();
     for begin in second {
         let first_end = first_ends.iter().filter(|end| before(end, begin)).count();
         assert_eq!(first_end, 1, "the peer provider must have already ended");
@@ -773,5 +839,20 @@ fn assert_second_idle_ownership_order(run: &crate::ssa::model::Function) {
             panic!("same actual holder drops once");
         };
         assert!(before(close, call) && before(call, drop));
+        let TerminatorKind::Branch(join) = &run
+            .block(drop.block)
+            .unwrap()
+            .terminator
+            .as_ref()
+            .unwrap()
+            .kind
+        else {
+            panic!("physical selected holder must retire before role join");
+        };
+        assert!(join.arguments.is_empty());
+        joins.insert(join.target);
     }
+    assert_eq!(joins.len(), 1);
+    let joined = run.block(*joins.iter().next().unwrap()).unwrap();
+    assert!(joined.parameters.is_empty());
 }

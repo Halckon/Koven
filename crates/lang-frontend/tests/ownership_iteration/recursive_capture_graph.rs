@@ -444,49 +444,6 @@ fn iteration_plan_exposes_finite_owned_capture_graph() {
 }
 
 #[test]
-fn same_lambda_parent_paths_defer_until_instance_transport() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(flags: List<Int>, next: List<Int>) {
-            var first: move () -> Unit = move {}
-            var second: move () -> Unit = move {}
-            for (_ in flags) {
-                second = first
-                val xs = listOf(1)
-                block { first = move { read(xs) } }
-            }
-            var outer: move () -> Unit = move { val a = first()\nval b = second() }
-            for (_ in next) {}
-            val used = outer()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let [deferred] = owned.deferred() else {
-        panic!("coexisting captures of one lambda need instance-qualified transport");
-    };
-    assert_eq!(
-        deferred.reason(),
-        OwnershipDeferredReason::AmbiguousClosureInstanceTransport
-    );
-    assert_eq!(
-        sources.slice(
-            parsed
-                .ast()
-                .expressions()
-                .get(deferred.expression())
-                .unwrap()
-                .span()
-        ),
-        Ok("move { read(xs) }")
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
-}
-
-#[test]
 fn same_lambda_shared_capture_paths_defer_until_instance_loan_ends() {
     use lang_frontend::ownership_checking::{ClosureCaptureMode, OwnershipDeferredReason};
 
