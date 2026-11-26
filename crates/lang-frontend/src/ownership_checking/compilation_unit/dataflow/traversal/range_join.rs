@@ -62,9 +62,6 @@ impl Checker<'_> {
         ExpressionId,
         ExpressionId,
     )> {
-        let [.., binding, choice, observe, consume] = elements else {
-            return None;
-        };
         let ast = self.parsed.ast();
         let expr = |statement| match ast.statements().get(statement).ok()?.payload() {
             Statement::Expression { expression } => Some(*expression),
@@ -73,6 +70,28 @@ impl Checker<'_> {
         let declaration = |statement| match ast.statements().get(statement).ok()?.payload() {
             Statement::LocalVariable { declaration } => ast.items().get(*declaration).ok(),
             _ => None,
+        };
+        let borrow_declaration = |id| {
+            declaration(id).is_some_and(|item| {
+                matches!(
+                    item.payload(),
+                    Item::Variable {
+                        kind: VariableKind::BorrowVal(_),
+                        ..
+                    }
+                )
+            })
+        };
+        let (binding, choice, observe, consume, suffix) = match elements {
+            [.., binding, choice, observe, consume] if borrow_declaration(*binding) => {
+                (binding, choice, observe, consume, None)
+            }
+            [.., binding, choice, observe, consume, suffix]
+                if !for_reuse && borrow_declaration(*binding) =>
+            {
+                (binding, choice, observe, consume, Some(*suffix))
+            }
+            _ => return None,
         };
         let Item::Variable {
             kind: VariableKind::BorrowVal(_),
@@ -253,7 +272,19 @@ impl Checker<'_> {
         {
             return None;
         }
-        let replacement = self.range_join_replacement(control, named, root).is_some();
+        let replacement = self.range_join_replacement(control, named, root);
+        if let Some(suffix) = suffix {
+            let replacement = replacement.as_ref()?;
+            let (operand, ty) = single_arg(expr(suffix)?, ParameterMode::Value)?;
+            let operand = ast.expressions().get(operand).ok()?;
+            if !matches!(operand.payload(), Expression::Name)
+                || self.reference_symbol(operand.span()) != Some(replacement.other)
+                || ty != replacement.other_type
+            {
+                return None;
+            }
+        }
+        let replacement = replacement.is_some();
         let mut has_return = false;
         for (index, arm) in [then_branch, other].into_iter().enumerate() {
             if index == 0 && replacement {
@@ -505,6 +536,7 @@ pub(in super::super) struct RangeJoinArm {
     binding: UnitSymbolId,
     root: UnitSymbolId,
     other: UnitSymbolId,
+    other_type: crate::type_checking::UnitTypeId,
     call: UnitExpressionId,
     argument: UnitExpressionId,
     move_span: Span,
@@ -681,6 +713,7 @@ impl Checker<'_> {
             binding,
             root,
             other,
+            other_type: arg.parameter_type(),
             call: self.unit_expression(call),
             argument: self.unit_expression(argument.value),
             move_span,
