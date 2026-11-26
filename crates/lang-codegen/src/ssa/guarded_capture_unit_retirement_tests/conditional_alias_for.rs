@@ -12,14 +12,15 @@ fn each_selected_alias_is_formed_once_for_ordinary_provider_and_terminal_call() 
     check_retained_provider(&source, true);
 }
 
-#[test]
-fn exact_original_invariant_callable_reuses_same_named_binding_through_provider() {
-    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, flags: List<Boolean>) {
+const ORIGINAL_INVARIANT: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, flags: List<Boolean>) {
             var f: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })
             for (_ in flags) { val invoked = f() }
             val used = f()
         }";
-    check_retained_provider(SOURCE, false);
+
+#[test]
+fn exact_original_invariant_callable_reuses_same_named_binding_through_provider() {
+    check_retained_provider(ORIGINAL_INVARIANT, false);
 }
 
 fn check_retained_provider(source: &str, has_alias: bool) {
@@ -144,4 +145,167 @@ fn check_retained_provider(source: &str, has_alias: bool) {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn original_invariant_header_preserves_both_guarded_capture_roots() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("invariant-header.ko", ORIGINAL_INVARIANT)
+        } else {
+            UnitSource::analyze("invariant-header.ko", ORIGINAL_INVARIANT)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        check_original_choice_transport(
+            program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap(),
+        );
+    }
+}
+
+/// Trace physical ownership through the actual selector and each provider CFG,
+/// not through the legacy abstract phi labels.
+fn check_original_choice_transport(run: &crate::ssa::model::Function) {
+    use crate::ssa::model::{ClosureCaptureOperand, Edge, EntityId, PlaceAccess, TerminatorKind};
+    let entry = &run.blocks[0];
+    let [left, right, EntityId::Loan(flag), EntityId::Loan(_)] = entry.parameters.as_slice() else {
+        panic!("original xs/ys/flag/flags parameters");
+    };
+    let term = |block| &run.block(block).unwrap().terminator.as_ref().unwrap().kind;
+    let ops = |block| {
+        run.block(block)
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|id| run.instruction(*id).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let forwarded = |edge: &Edge, value: EntityId| {
+        // Refine may keep this defining entity as a dominating SSA value
+        // instead of introducing a new block parameter. Each use below still
+        // has to match the traced entity in the verified CFG.
+        edge.arguments
+            .iter()
+            .position(|arg| *arg == value)
+            .map_or(value, |pos| run.block(edge.target).unwrap().parameters[pos])
+    };
+    let val = |id| {
+        let EntityId::Value(id) = id else {
+            panic!("actual owned value")
+        };
+        id
+    };
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = term(entry.id)
+    else {
+        panic!("one original if selector");
+    };
+    assert_eq!(
+        ops(entry.id)
+            .iter()
+            .filter(|inst| {
+                inst.operation
+                    == Operation::Read {
+                        source: PlaceAccess::Loan(*flag),
+                    }
+                    && inst.results == [EntityId::Value(*condition)]
+            })
+            .count(),
+        1
+    );
+    assert_ne!(when_true.target, when_false.target);
+    let mut physical = Vec::new();
+    for (index, arm) in [when_true, when_false].into_iter().enumerate() {
+        let selected = forwarded(arm, [*left, *right][index]);
+        let unused = forwarded(arm, [*left, *right][1 - index]);
+        let arm_ops = ops(arm.target);
+        let place = arm_ops
+            .iter()
+            .find(|inst| {
+                inst.operation
+                    == Operation::RootPlace {
+                        owner: val(selected),
+                    }
+            })
+            .unwrap()
+            .results[0];
+        let loan = arm_ops.iter().find(|inst| matches!(inst.operation, Operation::BorrowBegin { place: actual, .. } if EntityId::Place(actual) == place)).unwrap().results[0];
+        let mut forms = arm_ops
+            .iter()
+            .copied()
+            .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }));
+        let formation = forms.next().expect("actual concrete closure");
+        assert!(forms.next().is_none());
+        let Operation::ClosureConstruct {
+            closure,
+            thunk,
+            captures,
+        } = &formation.operation
+        else {
+            unreachable!()
+        };
+        let EntityId::Loan(loan) = loan else {
+            panic!("actual backing loan")
+        };
+        assert_eq!(captures, &[ClosureCaptureOperand::Shared(loan)]);
+        physical.push((*closure, *thunk));
+        let environment = formation.results[0];
+        assert_eq!(
+            arm_ops
+                .iter()
+                .filter(|inst| inst.operation == Operation::Drop { owner: val(unused) })
+                .count(),
+            1
+        );
+        assert!(!arm_ops.iter().any(|inst| matches!(inst.operation, Operation::Drop { owner } if owner == val(selected) || owner == val(environment))));
+
+        let TerminatorKind::Branch(loop_in) = term(arm.target) else {
+            panic!("ordinary loop entry")
+        };
+        let header_env = forwarded(loop_in, environment);
+        let header_root = forwarded(loop_in, selected);
+        let TerminatorKind::Conditional {
+            when_true: body, ..
+        } = term(loop_in.target)
+        else {
+            panic!("ordinary provider length check")
+        };
+        let body_env = forwarded(body, header_env);
+        let body_root = forwarded(body, header_root);
+        let body_ops = ops(body.target);
+        assert_eq!(
+            body_ops
+                .iter()
+                .filter(|inst| inst.operation
+                    == Operation::CallableInvoke {
+                        callable: val(body_env),
+                        arguments: vec![]
+                    })
+                .count(),
+            1
+        );
+        assert!(!body_ops.iter().any(|inst| matches!(
+            inst.operation,
+            Operation::ClosureConstruct { .. } | Operation::Drop { .. }
+        )));
+        let TerminatorKind::Branch(back) = term(body.target) else {
+            panic!("ordinary loop backedge")
+        };
+        assert_eq!(back.target, loop_in.target);
+        assert_eq!(forwarded(back, body_env), header_env);
+        assert_eq!(forwarded(back, body_root), header_root);
+    }
+    assert_ne!(physical[0].0, physical[1].0);
+    assert_ne!(physical[0].1, physical[1].1);
 }

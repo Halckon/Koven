@@ -221,62 +221,6 @@ fn loop_phi_completed_body_edges_use_the_replacement_environment() {
 }
 
 #[test]
-fn loop_phi_entry_keeps_conditional_capture_sources_separate() {
-    use lang_frontend::ownership_checking::{
-        CleanupCaptureValue, CleanupCondition, IterationPhiBoundary, IterationPhiIncomingKind,
-    };
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, flags: List<Boolean>) {
-            var f: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })
-            for (_ in flags) { val invoked = f() }
-            val used = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
-    let f = names
-        .symbols()
-        .iter()
-        .find(|symbol| sources.slice(symbol.span()).unwrap() == "f")
-        .unwrap()
-        .id();
-    let plan = &owned.iterations()[0];
-    let phi = plan
-        .closure_phis()
-        .iter()
-        .find(|phi| phi.boundary() == IterationPhiBoundary::Header && phi.symbol() == f)
-        .unwrap();
-    let entry = plan
-        .closure_phi_incomings()
-        .iter()
-        .find(|incoming| incoming.kind() == IterationPhiIncomingKind::Entry)
-        .unwrap();
-    let binding = entry
-        .bindings()
-        .iter()
-        .find(|binding| binding.target() == phi.owner())
-        .unwrap();
-    assert_eq!(binding.origins().len(), 2);
-    let mut sources_by_branch = Vec::new();
-    for input in binding.origins() {
-        let CleanupCondition::Choice { selector, branches } =
-            owned.cleanup_conditions().get(input.condition()).unwrap()
-        else {
-            panic!("conditional origin must retain a choice")
-        };
-        assert_eq!(input.environments().len(), 1);
-        let source = &input.environments()[0].sources()[0];
-        let CleanupCaptureValue::Owner(owner) = source.value() else {
-            panic!("MoveOnly captured source must keep its owner")
-        };
-        sources_by_branch.push((*selector, branches.clone(), owner));
-    }
-    assert_eq!(sources_by_branch[0].0, sources_by_branch[1].0);
-    assert_ne!(sources_by_branch[0].1, sources_by_branch[1].1);
-    assert_ne!(sources_by_branch[0].2, sources_by_branch[1].2);
-}
-
-#[test]
 fn skipped_outer_branch_does_not_read_uninitialized_loop_phi_selectors() {
     use lang_frontend::ownership_checking::{
         CleanupCondition, CleanupConditionId, CleanupConditions, CleanupSelection, DropPoint,
