@@ -59,6 +59,48 @@ fn exact_iteration_local_replay_rejects_both_lexical_exits() {
     }
 }
 
+// The preserved Single oracle used this exact source, without the extra
+// blank-line separator of the earlier fallthrough/continue replay fixtures.
+#[test]
+fn exact_prior_current_ownership_contract_rejects_iteration_local_escape() {
+    let text = r#"fun read(xs: List<Int>) {}
+fun run(flags: List<Boolean>) {
+            var f: () -> Unit = {}
+            var g: () -> Unit = {}
+            for (_ in flags) {
+                val prior = f
+                val xs = listOf(1)
+                block { g = prior }
+                block { f = ({ read(xs) }) }
+            }
+            val first = g()
+            val second = f()
+        }"#;
+    assert_eq!(text.len(), 386);
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("prior-current-local-escape.ko", text, rooted);
+        let facts = fixture.shared();
+        let [diagnostic] = facts.diagnostics() else {
+            panic!("exactly one lexical escape: {:?}", facts.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0135");
+        let primary = diagnostic.primary_span();
+        assert_eq!(fixture.sources.slice(primary), Ok("xs"));
+        assert_eq!(primary.start(), 297);
+        let [DiagnosticDetail::Label(declaration)] = diagnostic.details() else {
+            panic!("one actual per-round declaration");
+        };
+        assert_eq!(fixture.sources.slice(declaration.span()), Ok("xs"));
+        assert_eq!(declaration.span().start(), 210);
+        assert!(facts.deferred().is_empty());
+        assert!(facts.iterations().is_empty());
+        assert!(facts.drops().is_empty());
+        assert!(facts.loans().is_empty());
+        assert!(facts.direct_call_loan_ends().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}
+
 #[test]
 fn exact_iteration_local_replay_allows_same_round_transfer_and_retirement() {
     for transfer in ["", "continue"] {
