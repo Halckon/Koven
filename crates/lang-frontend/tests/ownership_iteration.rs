@@ -148,3 +148,6 @@ mod unit_ownership_evidence;
 #[path = "support/iteration_unit_evidence.rs"]
 mod iteration_unit_evidence;
 use iteration_unit_evidence::with_iteration_unit_evidence;
+
+#[path = "ownership_iteration/exact_phi_comparison.rs"]
+mod exact_phi_comparison;
