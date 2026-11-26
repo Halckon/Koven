@@ -1,0 +1,306 @@
+//! Finite nested owner carrier: peel the thin entry and keep only owning f in steady state.
+use super::*;
+use lang_frontend::ownership_checking::UnitLoanTarget;
+mod site;
+pub(in crate::ssa::refine) use site::accepts;
+#[cfg(test)]
+mod tests;
+
+impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn lower_owned_nested_loop(
+        &mut self,
+        provider: UnitStatementId,
+        source: Slot,
+        body: StatementId,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        let Some(site) = site::checked(self.inputs)
+            .filter(|site| site.provider == provider && site.body == body)
+        else {
+            return Ok(false);
+        };
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let inputs = self.inputs;
+        let site::Site {
+            scope,
+            terminal,
+            assignment,
+            symbol,
+            first,
+            terminal_row,
+            names,
+            physical,
+            initial,
+            ..
+        } = site;
+        let frame = *self.loops.last().ok_or_else(missing)?;
+        let seq = frame.seq_for.ok_or_else(missing)?;
+        let plan = self
+            .inputs
+            .ordinary_iteration(provider)
+            .ok_or_else(missing)?;
+        let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+            return Err(missing());
+        };
+        let pd = plan.descriptor();
+        if frame.statement != provider
+            || seq.source_loan != source
+            || !place.is_root()
+            || inputs.parameters.as_slice() != [place.root()]
+            || pd.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+            || pd.binding()
+                != &lang_frontend::type_checking::UnitSequentialIterationBinding::Discard
+            || inputs.typed.types().get(pd.element_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || !plan
+                .exits()
+                .iter()
+                .any(|edge| edge.kind() == UnitIterationExitKind::Fallthrough)
+            || !plan
+                .exits()
+                .iter()
+                .any(|edge| edge.kind() == UnitIterationExitKind::Exhaustion)
+        {
+            return Err(missing());
+        }
+
+        let thin = *self.bindings.get(&symbol).ok_or_else(missing)?;
+        let EntityType::Value(thin_type) = self.body.slots[thin.0] else {
+            return Err(missing());
+        };
+        if thin_type != initial
+            || !matches!(
+                self.types.ssa_types.get(thin_type.index()),
+                Some(crate::ssa::model::SsaTypeKind::FunctionPointer { .. })
+            )
+            || thin_type == physical.0
+        {
+            return Err(missing());
+        }
+        let current = self.block.ok_or_else(missing)?;
+        let (length, zero) = self
+            .body
+            .blocks
+            .iter()
+            .find_map(|b| {
+                let (
+                    RTerm::Branch {
+                        condition,
+                        when_true,
+                        when_false,
+                    },
+                    _,
+                ) = b.terminator.as_ref()?
+                else {
+                    return None;
+                };
+                let compare = b.statements.iter().find(|i| i.results == [*condition])?;
+                match compare.op {
+                    ROp::Compare {
+                        operator: ComparisonOperator::LessThan,
+                        left,
+                        right,
+                    } if *when_true == current && when_true != when_false && left == seq.cursor => {
+                        Some((right, *when_false))
+                    }
+                    _ => None,
+                }
+            })
+            .ok_or_else(missing)?;
+        if !self
+            .body
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|stmt| {
+                stmt.results == [length]
+                    && matches!(stmt.op, ROp::ContainerLength { owner } if owner == source)
+            })
+        {
+            return Err(missing());
+        }
+        self.nested_borrowed_rebind.first = Some((assignment, symbol, thin_type, physical.0));
+        let first_emit = self.statement(body);
+        self.nested_borrowed_rebind.first = None;
+        if first_emit? != Lowered::Unit
+            || self.block != Some(current)
+            || !self.consumed_drops.contains(&first.row)
+        {
+            return Err(missing());
+        }
+        let fresh = *self.bindings.get(&symbol).ok_or_else(missing)?;
+        self.verify_owned_construction(current, thin, fresh, physical, names, span)?;
+
+        let steady = self.body.block();
+        let repeat = self.body.block();
+        let full = self.body.block();
+        let join = self.body.block();
+        for b in [steady, repeat, full] {
+            self.body.blocks[b.0].pinned.extend([fresh, source]);
+        }
+        self.body.blocks[steady.0].preserve_header = true;
+        let advance = |builder: &mut Self| -> Result<(), LoweringError> {
+            let next = builder.value(
+                ROp::Binary {
+                    operator: BinaryOperator::Add,
+                    left: seq.cursor,
+                    right: seq.step,
+                },
+                EntityType::Value(seq.int_ty),
+                span,
+            )?;
+            builder.push(ROp::Alias { source: next }, vec![seq.cursor], span)
+        };
+        advance(self)?;
+        self.goto(steady, span)?;
+        let mark = self.enter(steady);
+        self.leave_unclaimed(mark, span)?;
+        let boolean = inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Boolean)
+            .ok_or_else(missing)?;
+        let cond = self.value(
+            ROp::Compare {
+                operator: ComparisonOperator::LessThan,
+                left: seq.cursor,
+                right: length,
+            },
+            EntityType::Value(self.ssa_type(boolean, span)?),
+            span,
+        )?;
+        self.terminate(
+            RTerm::Branch {
+                condition: cond,
+                when_true: repeat,
+                when_false: full,
+            },
+            span,
+        )?;
+        let mark = self.enter(repeat);
+        self.leave_unclaimed(mark, span)?;
+        let element = self.value(
+            ROp::ContainerElementPlace {
+                owner: source,
+                index: seq.cursor,
+            },
+            EntityType::Place(inner_provider_elem_type(self, seq.elem_loan, span)?),
+            span,
+        )?;
+        let loan = self.value(
+            ROp::BorrowBegin {
+                place: element,
+                kind: LoanKind::Shared,
+            },
+            self.body.slots[seq.elem_loan.0],
+            span,
+        )?;
+        self.loops
+            .last_mut()
+            .ok_or_else(missing)?
+            .seq_for
+            .as_mut()
+            .ok_or_else(missing)?
+            .elem_loan = loan;
+        self.nested_borrowed_rebind.continuation = Some((first, fresh));
+        if self.statement(body)? != Lowered::Unit
+            || self.block != Some(repeat)
+            || self.nested_borrowed_rebind.continuation.is_some()
+        {
+            return Err(missing());
+        }
+        self.verify_owned_construction(repeat, fresh, fresh, physical, names, span)?;
+        advance(self)?;
+        self.goto(steady, span)?;
+
+        let frame = self.loops.pop().ok_or_else(missing)?;
+        for (index, (block, owner)) in [(zero, thin), (full, fresh)].into_iter().enumerate() {
+            if index == 1 {
+                self.nested_borrowed_rebind.continuation = Some((terminal_row, owner));
+            }
+            self.bindings.insert(symbol, owner);
+            self.loops.push(frame);
+            let mark = self.enter(block);
+            self.leave_unclaimed(mark, span)?;
+            let begin = self.body.blocks[block.0].statements.len();
+            self.drops(UnitDropPoint::LoopExit(provider))?;
+            self.loops.pop();
+            if self.statement(terminal)? != Lowered::Unit
+                || self.block != Some(block)
+                || self.nested_borrowed_rebind.continuation.is_some()
+            {
+                return Err(missing());
+            }
+            let [end, invoke, retire] = &self.body.blocks[block.0].statements[begin..] else {
+                return Err(missing());
+            };
+            if !matches!(end.op, ROp::BorrowEnd { loan } if loan == source)
+                || !matches!(&invoke.op, ROp::CallableInvoke { callable, arguments } if *callable == owner && arguments.is_empty())
+                || !matches!(retire.op, ROp::Drop { owner: actual } if actual == owner)
+            {
+                return Err(missing());
+            }
+            self.goto(join, span)?;
+        }
+        self.nested_borrowed_rebind.terminal = Some((
+            UnitStatementId::new(inputs.source_unit, scope),
+            UnitStatementId::new(inputs.source_unit, terminal),
+        ));
+        let mark = self.enter(join);
+        self.leave_unclaimed(mark, span)?;
+        Ok(true)
+    }
+
+    fn verify_owned_construction(
+        &self,
+        block: crate::ssa::refine::body::BlockRef,
+        prior: Slot,
+        live: Slot,
+        (f_ty, f_thunk, g_ty, g_thunk): (
+            SsaTypeId,
+            crate::ssa::model::FunctionId,
+            SsaTypeId,
+            crate::ssa::model::FunctionId,
+        ),
+        (g_symbol, xs_symbol): (UnitSymbolId, UnitSymbolId),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let miss = || error(LoweringErrorKind::MissingFact, span);
+        let ops = &self.body.blocks[block.0].statements;
+        let slot_of = |pos: usize| ops[pos].results.first().copied().ok_or_else(miss);
+        let xs = ops
+            .iter()
+            .position(|i| matches!(i.op, ROp::ContainerConstruct { .. }))
+            .ok_or_else(miss)?;
+        let find = |ty, target, symbol| -> Result<usize, LoweringError> {
+            let index = ops.iter().position(|i| matches!(&i.op,
+                ROp::ClosureConstruct { closure, thunk, captures }
+                    if *closure == ty && *thunk == target
+                        && self.bindings.get(&symbol).is_some_and(|slot| captures.as_slice() == [*slot])
+            )).ok_or_else(miss)?;
+            Ok(index)
+        };
+        let g = find(g_ty, g_thunk, xs_symbol)?;
+        let f = find(f_ty, f_thunk, g_symbol)?;
+        let drop = ops
+            .iter()
+            .position(|i| matches!(i.op, ROp::Drop { owner } if owner == prior))
+            .ok_or_else(miss)?;
+        let init = ops.iter().position(|i| matches!(i.op, ROp::Alias { source } if Some(source) == ops[f].results.first().copied()) && i.results == [live]).ok_or_else(miss)?;
+        let alias = |sym, original| {
+            ops.iter().any(|i| {
+                matches!(i.op, ROp::Alias { source } if source == original)
+                    && self.bindings.get(&sym).is_some_and(|s| i.results == [*s])
+            })
+        };
+        if !(xs < g && g < f && f < drop && drop < init)
+            || !alias(xs_symbol, slot_of(xs)?)
+            || !alias(g_symbol, slot_of(g)?)
+            || !self.dead.contains(&g_symbol)
+            || !self.dead.contains(&xs_symbol)
+        {
+            return Err(miss());
+        }
+        Ok(())
+    }
+}

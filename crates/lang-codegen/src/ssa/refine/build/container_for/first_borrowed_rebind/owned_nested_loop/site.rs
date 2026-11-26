@@ -1,0 +1,328 @@
+//! Exact source and ownership admission for the nested owned carrier.
+use super::*;
+use lang_frontend::{
+    ownership_checking::{UnitIterationCleanupAction as Action, UnitIterationSourceAccess},
+    parser::LiteralKind,
+    type_checking::{ContainerConstructionKind, IterationProvider, UnitSequentialIterationBinding},
+};
+
+pub(super) struct Site {
+    pub(super) scope: StatementId,
+    pub(super) provider: UnitStatementId,
+    pub(super) body: StatementId,
+    pub(super) terminal: StatementId,
+    pub(super) assignment: UnitExpressionId,
+    pub(super) symbol: UnitSymbolId,
+    pub(super) first: Retirement,
+    pub(super) terminal_row: Retirement,
+    pub(super) names: (UnitSymbolId, UnitSymbolId),
+    pub(super) physical: (
+        SsaTypeId,
+        crate::ssa::model::FunctionId,
+        SsaTypeId,
+        crate::ssa::model::FunctionId,
+    ),
+    pub(super) initial: SsaTypeId,
+}
+
+pub(in crate::ssa::refine) fn accepts(inputs: &RefineInputs<'_>) -> bool {
+    checked(inputs).is_some()
+}
+
+pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
+    if inputs.callables.len() != 3
+        || inputs.function_item.is_none()
+        || inputs.receiver.is_some()
+        || !inputs.substitutions.is_empty()
+        || inputs.static_self.is_some()
+        || inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || inputs.modes.as_slice() != [ParameterMode::Borrow]
+        || inputs.typed.types().get(inputs.return_type)
+            != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+    {
+        return None;
+    }
+    let [flags] = inputs.parameters.as_slice() else {
+        return None;
+    };
+    let RefineBody::Block(scope) = inputs.body else {
+        return None;
+    };
+    let ast = inputs.parsed.ast();
+    let stmt = |id| ast.statements().get(id).ok();
+    let expr = |id| ast.expressions().get(id).ok();
+    let uid = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let sid = |id| UnitStatementId::new(inputs.source_unit, id);
+    let reference = |id| {
+        let node = expr(id)?;
+        let span = node.span();
+        if !matches!(node.payload(), Expression::Name) {
+            return None;
+        }
+        let symbol = inputs.references.get(&(span.start(), span.end()))?;
+        (symbol.source_unit() == inputs.source_unit).then_some(*symbol)
+    };
+    let declared_at = |symbol: UnitSymbolId, span| {
+        symbol.source_unit() == inputs.source_unit
+            && inputs
+                .names
+                .names()
+                .source_units()
+                .get(symbol.source_unit().index())
+                .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+                .is_some_and(|declaration| declaration.span() == span)
+    };
+    let decl = |id, wanted| {
+        let Statement::LocalVariable { declaration } = stmt(id)?.payload() else {
+            return None;
+        };
+        let Item::Variable {
+            kind,
+            name: NameMarker::Present(name),
+            initializer,
+            ..
+        } = ast.items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        (*kind == wanted).then_some((*name, *initializer))
+    };
+    let lambda = |id| {
+        let Expression::Lambda {
+            body,
+            move_span: Some(_),
+            parameters,
+            ..
+        } = expr(id)?.payload()
+        else {
+            return None;
+        };
+        if !parameters.is_empty() {
+            return None;
+        }
+        let Statement::LambdaBody { elements } = stmt(*body)?.payload() else {
+            return None;
+        };
+        Some(elements)
+    };
+    let expression_statement = |id| {
+        let Statement::Expression { expression } = stmt(id)?.payload() else {
+            return None;
+        };
+        Some(*expression)
+    };
+    let Statement::Block { elements } = stmt(scope)?.payload() else {
+        return None;
+    };
+    let [init, provider, terminal] = elements.as_slice() else {
+        return None;
+    };
+    let (f_name, initial) = decl(*init, VariableKind::Var)?;
+    if !lambda(initial)?.is_empty() {
+        return None;
+    }
+    let thin = inputs.callables.get(&uid(initial))?;
+    if !thin.captures.is_empty() {
+        return None;
+    }
+
+    let Statement::For { source, body, .. } = stmt(*provider)?.payload() else {
+        return None;
+    };
+    if reference(*source)? != *flags {
+        return None;
+    }
+    let provider = sid(*provider);
+    let receipt = inputs.ordinary_iteration(provider)?;
+    let descriptor = receipt.descriptor();
+    let [left, right] = receipt.exits() else {
+        return None;
+    };
+    let (fall, end) = if left.kind() == UnitIterationExitKind::Fallthrough {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if descriptor.source() != uid(*source)
+        || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+        || descriptor.binding() != &UnitSequentialIterationBinding::Discard
+        || inputs.typed.types().get(descriptor.element_type())
+            != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        || !matches!(receipt.source(), Some(UnitLoanTarget::Place(place)) if place.is_root() && place.root() == *flags)
+        || receipt.source_access() != UnitIterationSourceAccess::Shared
+        || !receipt.bindings().is_empty()
+        || fall.kind() != UnitIterationExitKind::Fallthrough
+        || fall.point() != UnitDropPoint::AfterStatement(sid(*body))
+        || fall.actions() != [Action::EndElement(provider)]
+        || end.kind() != UnitIterationExitKind::Exhaustion
+        || end.point() != UnitDropPoint::LoopExit(provider)
+        || end.actions()
+            != [
+                Action::FinishProvider(provider),
+                Action::EndSource(provider),
+            ]
+    {
+        return None;
+    }
+
+    let Statement::Block { elements } = stmt(*body)?.payload() else {
+        return None;
+    };
+    let [xs_decl, g_decl, set] = elements.as_slice() else {
+        return None;
+    };
+    let (xs_name, xs) = decl(*xs_decl, VariableKind::Val)?;
+    let (g_name, g) = decl(*g_decl, VariableKind::Val)?;
+    let init = inputs.typed.container_construction(uid(xs))?;
+    let Expression::Call { arguments, .. } = expr(xs)?.payload() else {
+        return None;
+    };
+    let [element] = arguments.as_slice() else {
+        return None;
+    };
+    if init.kind() != ContainerConstructionKind::ListForm
+        || init.container() != SequentialContainerKind::List
+        || init.element_type() != descriptor.element_type()
+        || !matches!(
+            expr(element.value)?.payload(),
+            Expression::Literal(LiteralKind::Integer(_))
+        )
+    {
+        return None;
+    }
+    let Statement::Block { elements } = stmt(*set)?.payload() else {
+        return None;
+    };
+    let [set] = elements.as_slice() else {
+        return None;
+    };
+    let assignment = expression_statement(*set)?;
+    let Expression::Assignment {
+        target, value: rhs, ..
+    } = expr(assignment)?.payload()
+    else {
+        return None;
+    };
+    let symbol = reference(*target)?;
+    let set = inputs.typed.assignment(uid(assignment))?;
+    if !declared_at(symbol, f_name)
+        || set.target() != uid(*target)
+        || set.value() != uid(*rhs)
+        || set.operator() != AssignmentOperator::Assign
+        || !set.falls_through()
+    {
+        return None;
+    }
+
+    let inner = inputs.callables.get(&uid(g))?;
+    let outer = inputs.callables.get(&uid(*rhs))?;
+    let [xs_field] = inner.captures.as_slice() else {
+        return None;
+    };
+    let [g_field] = outer.captures.as_slice() else {
+        return None;
+    };
+    if !declared_at(xs_field.symbol, xs_name)
+        || !declared_at(g_field.symbol, g_name)
+        || xs_field.symbol == g_field.symbol
+        || g_field.ty != inner.callable
+        || outer.callable == thin.callable
+        || [xs_field, g_field].iter().any(|field| {
+            field.mode != ClosureCaptureMode::Owned || field.effect != ClosureCaptureEffect::Move
+        })
+    {
+        return None;
+    }
+    let flags_call = |id, expected, arg| {
+        let Expression::Call {
+            callee, arguments, ..
+        } = expr(id)?.payload()
+        else {
+            return None;
+        };
+        let call = inputs.typed.call(uid(id))?;
+        if call.receiver().is_some()
+            || call.aborts()
+            || call.borrow_return().is_some()
+            || inputs
+                .typed
+                .types()
+                .get(inputs.typed.expression_type(uid(id))?)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || inputs.owned.call_may_dispatch(uid(id)) != Some(true)
+        {
+            return None;
+        }
+        match (arg, arguments.as_slice(), call.arguments()) {
+            (None, [], [])
+                if call.target() == UnitCallTarget::FunctionValue
+                    && reference(*callee)? == expected =>
+            {
+                Some(())
+            }
+            (Some(symbol), [argument], [mode])
+                if matches!(call.target(), UnitCallTarget::Declaration(_))
+                    && reference(argument.value)? == symbol
+                    && mode.mode() == ParameterMode::Borrow =>
+            {
+                Some(())
+            }
+            _ => None,
+        }
+    };
+    let [read] = lambda(g)?.as_slice() else {
+        return None;
+    };
+    flags_call(
+        expression_statement(*read)?,
+        g_field.symbol,
+        Some(xs_field.symbol),
+    )?;
+    let [invoke_g] = lambda(*rhs)?.as_slice() else {
+        return None;
+    };
+    flags_call(expression_statement(*invoke_g)?, g_field.symbol, None)?;
+    let (_, call) = decl(*terminal, VariableKind::Val)?;
+    flags_call(call, symbol, None)?;
+    let facts = inputs.owned.drops();
+    let row = |point| {
+        let found;
+        let [index] = (if let Some(index) = inputs.drop_index {
+            index.emission_rows(point, facts)
+        } else {
+            found = facts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, fact)| (fact.point() == point).then_some(index))
+                .collect::<Vec<_>>();
+            found.as_slice()
+        }) else {
+            return None;
+        };
+        let fact = facts.get(*index)?;
+        (fact.point() == point
+            && fact.target() == UnitDropTarget::Named(symbol)
+            && fact.value_origin() == f_name
+            && !fact.is_conditional_temporary())
+        .then_some(Retirement {
+            point,
+            row: *index,
+            symbol,
+            origin: fact.value_origin(),
+        })
+    };
+    Some(Site {
+        scope,
+        provider,
+        body: *body,
+        terminal: *terminal,
+        assignment: uid(assignment),
+        symbol,
+        first: row(UnitDropPoint::AfterExpression(uid(*rhs)))?,
+        terminal_row: row(UnitDropPoint::CallReturn(uid(call)))?,
+        names: (g_field.symbol, xs_field.symbol),
+        physical: (outer.callable, outer.thunk, inner.callable, inner.thunk),
+        initial: thin.callable,
+    })
+}

@@ -3,7 +3,7 @@ use super::*;
 
 /// Deterministic subset precheck; reads typed facts and AST construct kinds only.
 pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
-    subset::accepts(inputs)
+    subset::accepts(inputs) || build::first_borrowed_rebind::owned_nested_loop::accepts(inputs)
 }
 
 pub(in crate::ssa) enum CallableRoute {

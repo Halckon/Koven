@@ -508,6 +508,9 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
+        if self.lower_owned_nested_loop(statement_id, source_loan, loop_body, span)? {
+            return Ok(Lowered::Unit);
+        }
         if self.lower_nested_borrowed_rebind(
             statement_id,
             source_loan,

@@ -800,3 +800,5 @@ fn inner_provider_elem_type(
 
 #[cfg(test)]
 mod native_roles;
+
+pub(in crate::ssa::refine) mod owned_nested_loop;
