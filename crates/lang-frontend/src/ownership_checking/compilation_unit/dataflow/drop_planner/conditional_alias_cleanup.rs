@@ -13,7 +13,8 @@ use super::{
 };
 use crate::{
     ownership_checking::{
-        UnitClosureCaptureSource, UnitDropFact, UnitIterationCleanupAction as Action, UnitLoanFact,
+        UnitClosureCaptureSource, UnitDropFact, UnitDropPoint, UnitDropTarget,
+        UnitIterationCleanupAction as Action, UnitLoanFact,
     },
     type_checking::UnitExpressionId,
 };
@@ -71,6 +72,32 @@ impl<'a> Plans<'a> {
             complete: BTreeMap::new(),
         }
     }
+}
+
+/// Authenticate the entire newly appended branch exit, in encounter order.
+/// The caller supplies live planner values, not reconstructed source names.
+fn exact_named_branch_delta(
+    facts: &[PlannerDropFact],
+    base: usize,
+    control: UnitExpressionId,
+    branch: usize,
+    expected: &[&OwnedValue],
+) -> Option<Vec<(usize, UnitDropFact)>> {
+    let rows = facts.get(base..)?;
+    if rows.len() != expected.len() {
+        return None;
+    }
+    rows.iter()
+        .zip(expected)
+        .enumerate()
+        .map(|(offset, (row, value))| {
+            let fact = row.into_unit(control.source_unit());
+            (fact.point() == (UnitDropPoint::BranchExit { control, branch })
+                && fact.target() == UnitDropTarget::Named(value.symbol)
+                && fact.value_origin() == value.origin)
+                .then_some((base + offset, fact))
+        })
+        .collect()
 }
 
 impl DropPlanner<'_, '_> {

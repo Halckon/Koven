@@ -195,38 +195,26 @@ impl<'a> Plans<'a> {
             active.invalid = true;
             return;
         };
-        let mut expected = vec![backing];
-        if index == 0 {
-            expected.insert(0, initial);
-        }
-        let rows = &facts[base..];
+        let expected = [initial, backing];
+        let expected = if index == 0 {
+            &expected[..]
+        } else {
+            &expected[1..]
+        };
         if arm != index
             || active.moved[index].is_none()
             || state.position(active.site.previous).is_some()
             || state.position(active.site.prior.source).is_some()
-            || rows.len() != expected.len()
-            || !rows.iter().zip(expected).all(|(row, value)| {
-                let row = row.into_unit(split.source_unit());
-                row.point()
-                    == (UnitDropPoint::BranchExit {
-                        control: split,
-                        branch: index,
-                    })
-                    && row.target() == UnitDropTarget::Named(value.symbol)
-                    && row.value_origin() == value.origin
-            })
         {
             active.invalid = true;
             return;
         }
-        active.invalid |= active.rows[index]
-            .replace(
-                rows.iter()
-                    .enumerate()
-                    .map(|(offset, row)| (base + offset, row.into_unit(split.source_unit())))
-                    .collect(),
-            )
-            .is_some();
+        let Some(rows) = super::exact_named_branch_delta(facts, base, split, index, expected)
+        else {
+            active.invalid = true;
+            return;
+        };
+        active.invalid |= active.rows[index].replace(rows).is_some();
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn terminal(
