@@ -13,6 +13,7 @@ pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;
 mod container;
 mod container_for;
+pub(super) use container_for::first_borrowed_rebind;
 mod control_bridge;
 mod copyable_narrowing;
 mod counter_tail_receipt;
@@ -142,6 +143,7 @@ pub(super) struct Builder<'i, 'a> {
     /// `(view_slot, protecting_loan, continued_loans)`.
     short_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
     expected_nullable: Option<SsaTypeId>,
+    nested_borrowed_rebind: first_borrowed_rebind::State,
 }
 
 pub(super) fn build(
@@ -227,6 +229,7 @@ pub(super) fn build(
         range_views: BTreeMap::new(),
         short_ranges: BTreeMap::new(),
         expected_nullable: None,
+        nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
     };
     builder.check_multi_root_plan_exclusivity()?;
     let entry = builder.body.block();
@@ -306,7 +309,7 @@ pub(super) fn build(
     builder.finish_checked_edge_receipts()?;
     builder.finish_counter_tail_receipt()?;
     builder.finish_control_bridge()?;
-    if builder.shared_wrapper_parent.is_some() {
+    if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
         return Err(error(LoweringErrorKind::MissingFact, inputs.span));
     }
     Ok(builder.body)
@@ -557,6 +560,9 @@ impl Builder<'_, '_> {
             .any(|frame| frame.seq_for.is_some() || frame.map_for.is_some())
             && self.iteration_cleanup(point)?
         {
+            return Ok(());
+        }
+        if self.emit_sealed_rebind_role(point)? {
             return Ok(());
         }
         let facts = self.collect_drops(point);

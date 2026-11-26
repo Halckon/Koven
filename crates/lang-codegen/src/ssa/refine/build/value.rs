@@ -333,15 +333,25 @@ impl Builder<'_, '_> {
         self.sync_dead();
         let binding = match (self.body.slots[binding.0], self.body.slots[slot.0]) {
             (EntityType::Value(current), EntityType::Value(rhs)) if current != rhs => {
-                if !self.dead.contains(&symbol)
-                    || super::super::callable_rebinding::one_shot(
-                        self.inputs,
-                        assignment,
-                        target,
-                        value,
+                if !self.dead.contains(&symbol) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let permitted = super::super::callable_rebinding::one_shot(
+                    self.inputs,
+                    assignment,
+                    target,
+                    value,
+                    symbol,
+                ) == Some((current, rhs));
+                let permitted = permitted
+                    || self.nested_borrowed_rebind.first_matches(
+                        self.unit(assignment),
                         symbol,
-                    ) != Some((current, rhs))
-                {
+                        current,
+                        rhs,
+                    );
+
+                if !permitted {
                     return Err(error(LoweringErrorKind::InvalidModel, span));
                 }
                 let fresh = self.body.slot(EntityType::Value(rhs));

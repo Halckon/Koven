@@ -1,5 +1,6 @@
 //! Loop statements (`loop`, sequential container `for`, `RangeView` `for`, and
 //! `Map`/`MutableMap` `for`) and ordered exit cleanup in the refined CFG.
+pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod retained_provider;
 
 use lang_frontend::{
@@ -507,6 +508,15 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
+        if self.lower_nested_borrowed_rebind(
+            statement_id,
+            source_loan,
+            elem_loan,
+            loop_body,
+            span,
+        )? {
+            return Ok(Lowered::Unit);
+        }
         let guarded = self
             .inputs
             .guarded_captures
@@ -973,21 +983,5 @@ impl Builder<'_, '_> {
             }
         }
         Ok(())
-    }
-
-    fn seq_for_frame(&self, statement: UnitStatementId) -> Option<SeqForFrame> {
-        self.loops
-            .iter()
-            .rev()
-            .find(|frame| frame.statement == statement)
-            .and_then(|frame| frame.seq_for)
-    }
-
-    fn map_for_frame(&self, statement: UnitStatementId) -> Option<MapForFrame> {
-        self.loops
-            .iter()
-            .rev()
-            .find(|frame| frame.statement == statement)
-            .and_then(|frame| frame.map_for)
     }
 }

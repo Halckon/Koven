@@ -40,4 +40,20 @@ impl Builder<'_, '_> {
             .map(|node| node.span())
             .map_err(|_| error(LoweringErrorKind::MissingFact, self.inputs.span))
     }
+
+    pub(super) fn seq_for_frame(&self, statement: UnitStatementId) -> Option<SeqForFrame> {
+        self.loops
+            .iter()
+            .rev()
+            .find(|frame| frame.statement == statement)
+            .and_then(|frame| frame.seq_for)
+    }
+
+    pub(super) fn map_for_frame(&self, statement: UnitStatementId) -> Option<MapForFrame> {
+        self.loops
+            .iter()
+            .rev()
+            .find(|frame| frame.statement == statement)
+            .and_then(|frame| frame.map_for)
+    }
 }

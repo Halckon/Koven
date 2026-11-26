@@ -199,6 +199,20 @@ impl Checker<'_, '_> {
                     self.callable_ssa_types.insert(symbol, rhs);
                     ok = true;
                 }
+                if !ok
+                    && super::super::build::first_borrowed_rebind::check(
+                        self.inputs,
+                        assignment,
+                        target,
+                        value,
+                        symbol,
+                        current,
+                        rhs,
+                    )
+                {
+                    self.callable_ssa_types.insert(symbol, rhs);
+                    ok = true;
+                }
             }
             self.migrated |= ok;
             self.view_symbols.remove(&symbol);

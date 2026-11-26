@@ -60,6 +60,12 @@ impl Builder<'_, '_> {
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {
+                    if self.nested_borrowed_rebind.take_terminal(
+                        scope,
+                        UnitStatementId::new(self.inputs.source_unit, element),
+                    ) {
+                        continue;
+                    }
                     last = self.statement(element)?;
                     if last == Lowered::Diverged {
                         for skipped in elements {
