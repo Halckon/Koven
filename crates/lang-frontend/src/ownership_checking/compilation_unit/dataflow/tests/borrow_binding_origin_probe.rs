@@ -456,6 +456,8 @@ fn named_range_source_has_one_semantic_last_use_after_two_continuing_arms() {
 
 #[test]
 fn closed_range_join_preflight_visits_each_actual_fact_once() {
+    use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+
     let measure = |n| {
         let provider = include_str!("../../../../../../lang-std/koven/algorithms/ranges.ko")
             .strip_prefix("package koven.algorithms\n")
@@ -468,12 +470,13 @@ fn closed_range_join_preflight_visits_each_actual_fact_once() {
         );
         for i in 0..n {
             use std::fmt::Write;
+            let arm = if i % 2 == 0 { "return" } else { "mark(1)" };
             writeln!(
                 text,
                 "\nfun sample{i}(flag: Boolean): Unit {{
                     val backing = listOf(7)
                     borrow val part = take(backing, 1)
-                    if (flag) {{ mark(1) }} else {{ mark(2) }}
+                    if (flag) {{ {arm} }} else {{ mark(2) }}
                     observe(part)
                     consume(backing)
                 }}"
@@ -486,6 +489,34 @@ fn closed_range_join_preflight_visits_each_actual_fact_once() {
         let mut visits = [0; 7];
         let indexed = owned.index_closed_range_join_controls(|table| visits[table] += 1);
         assert_eq!(indexed.len(), n);
+        assert_eq!(
+            owned
+                .borrow_results()
+                .closed_range_joins
+                .iter()
+                .filter(|join| join.terminal.is_some())
+                .count(),
+            n / 2,
+            "the scale fixture must contain real terminal receipts",
+        );
+        assert_eq!(owned.borrow_results().ends().len(), n + n / 2);
+        let terminal_roots = owned
+            .borrow_results()
+            .closed_range_joins
+            .iter()
+            .filter_map(|join| join.terminal.map(|jump| (join.root, jump)))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(
+            owned
+                .drops()
+                .iter()
+                .filter(|drop| matches!(drop.target(), UnitDropTarget::Named(root)
+                    if terminal_roots.get(&root).is_some_and(|&jump|
+                        drop.point() == UnitDropPoint::ControlTransfer(jump))))
+                .count(),
+            n / 2,
+            "each actual terminal branch contributes its own original root drop",
+        );
         assert_eq!(
             visits,
             [
