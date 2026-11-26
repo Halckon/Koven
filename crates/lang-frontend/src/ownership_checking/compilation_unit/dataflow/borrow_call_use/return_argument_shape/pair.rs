@@ -7,6 +7,8 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) mod work;
 #[derive(Clone, Copy)]
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Pair {
     pub operands: [UnitExpressionId; 2],
+    // Exact lexical retirement order, independent of argument evaluation order.
+    pub drop_roots: [UnitSymbolId; 2],
     pub control: ExpressionId,
     pub exit: ExpressionId,
 }
@@ -79,7 +81,7 @@ impl Checker<'_> {
         if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
             return None;
         }
-        let root_for = |inner: ExpressionId, permit_entry: bool| {
+        let root_for = |inner: ExpressionId| {
             let [source] = self.plain_call_arguments(inner)? else {
                 return None;
             };
@@ -106,12 +108,11 @@ impl Checker<'_> {
             let root = place.root();
             let kind = self.symbol_kind(root);
             (place.is_root()
-                && (kind == Some(SymbolKind::Variable)
-                    || (permit_entry && kind == Some(SymbolKind::ValueParameter)))
+                && (kind == Some(SymbolKind::Variable) || kind == Some(SymbolKind::ValueParameter))
                 && self.typed.symbol_type(root) == Some(list))
             .then_some(root)
         };
-        let (x, y) = (root_for(left.value, true)?, root_for(right.value, false)?);
+        let (x, y) = (root_for(left.value)?, root_for(right.value)?);
         if x == y {
             return None;
         }
@@ -189,46 +190,52 @@ impl Checker<'_> {
                 parameter.mode_marker.is_none()
                     && self.marker_symbol(parameter.name).copied() == Some(flag)
             };
-            let (second, call_site, tx, ty) = match (parameters.as_slice(), elements.as_slice()) {
+            let owns = |formal: &crate::parser::ValueParameter, root| {
+                matches!(formal.mode_marker, Some(ParameterModeMarker::Own(_)))
+                    && self.marker_symbol(formal.name).copied() == Some(root)
+                    && self.symbol_kind(root) == Some(SymbolKind::ValueParameter)
+                    && self
+                        .typed
+                        .type_ref_type(UnitTypeRefId::new(self.source_unit, formal.type_ref))
+                        == Some(list)
+                    && self.bindings.get(&root).is_some_and(|binding| {
+                        binding.kind() == crate::ownership_checking::OwnershipBindingKind::Owned
+                    })
+            };
+            let local = |statement, root| {
+                self.local_return_borrow_owner(statement, root, LocalOwnerForm::LiteralOnly)
+            };
+            let (call_site, tx, ty, drop_roots) = match (parameters.as_slice(), elements.as_slice())
+            {
                 ([parameter], [first, second, call_site, tx, ty])
-                    if flag_matches(parameter)
-                        && self.local_return_borrow_owner(
-                            *first,
-                            x,
-                            LocalOwnerForm::LiteralOnly,
-                        ) =>
+                    if flag_matches(parameter) && local(*first, x) && local(*second, y) =>
                 {
-                    (second, call_site, tx, ty)
+                    (call_site, tx, ty, [y, x])
                 }
-                ([parameter, left_owner], [second, call_site, tx, ty])
-                    if flag_matches(parameter)
-                        && matches!(left_owner.mode_marker, Some(ParameterModeMarker::Own(_)))
-                        && self.marker_symbol(left_owner.name).copied() == Some(x)
-                        && self.symbol_kind(x) == Some(SymbolKind::ValueParameter)
-                        && self.typed.type_ref_type(UnitTypeRefId::new(
-                            self.source_unit,
-                            left_owner.type_ref,
-                        )) == Some(list)
-                        && self.bindings.get(&x).is_some_and(|binding| {
-                            binding.kind() == crate::ownership_checking::OwnershipBindingKind::Owned
-                        }) =>
+                ([parameter, owner], [only, call_site, tx, ty])
+                    if flag_matches(parameter) && owns(owner, x) && local(*only, y) =>
                 {
-                    (second, call_site, tx, ty)
+                    (call_site, tx, ty, [y, x])
+                }
+                ([parameter, owner], [only, call_site, tx, ty])
+                    if flag_matches(parameter) && owns(owner, y) && local(*only, x) =>
+                {
+                    (call_site, tx, ty, [x, y])
                 }
                 _ => return None,
             };
             (type_parameters.is_empty()
                 && self.probe_expression_statement(*call_site) == Some(outer)
-                && self.local_return_borrow_owner(*second, y, LocalOwnerForm::LiteralOnly)
                 && valid_tail(*tx, x)
                 && valid_tail(*ty, y))
-            .then_some(())
+            .then_some(drop_roots)
         })();
-        caller_is_exact.map(|()| Pair {
+        caller_is_exact.map(|drop_roots| Pair {
             operands: [
                 self.unit_expression(left.value),
                 self.unit_expression(right.value),
             ],
+            drop_roots,
             control: control.value,
             exit: returned,
         })

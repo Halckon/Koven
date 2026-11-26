@@ -325,7 +325,13 @@ impl DropPlanner<'_, '_> {
                 ) else {
                     continue;
                 };
-                if !Self::check_joint_list_return(&first, &second, [right, left], actual) {
+                if !Self::check_joint_list_return(
+                    &first,
+                    &second,
+                    [right, left],
+                    actual,
+                    pair.drop_roots,
+                ) {
                     continue;
                 }
                 debug_assert!(right_order < left_order);
@@ -356,7 +362,9 @@ impl DropPlanner<'_, '_> {
         second: &crate::ownership_checking::ReturnBorrowRetirement,
         normal: [&UnitBorrowCallTransportFact; 2],
         actions: &[(usize, &Action)],
+        drop_roots: [crate::name_resolution::UnitSymbolId; 2],
     ) -> bool {
+        use crate::ownership_checking::UnitDropTarget;
         let [first_child, first_source] = first.ended_loans();
         let [second_child, second_source] = second.ended_loans();
         let [normal_second, normal_first] = normal;
@@ -405,18 +413,25 @@ impl DropPlanner<'_, '_> {
         let [(cy, y), (sy, ys), (cx, x), (sx, xs)] = ends.as_slice() else {
             return false;
         };
-        let [(dy, yd), (dx, xd)] = drops.as_slice() else {
+        let [(early_at, early), (late_at, late)] = drops.as_slice() else {
+            return false;
+        };
+        if [early.target(), late.target()] != drop_roots.map(UnitDropTarget::Named) {
+            return false;
+        }
+        let (dx, dy) = if *early == first.owner_drop() && *late == second.owner_drop() {
+            (early_at, late_at)
+        } else if *early == second.owner_drop() && *late == first.owner_drop() {
+            (late_at, early_at)
+        } else {
             return false;
         };
         [*y, *ys, *x, *xs] == [second_child, second_source, first_child, first_source]
-            && *yd == second.owner_drop()
-            && *xd == first.owner_drop()
             && cy < sy
             && sy < cx
             && cx < sx
             && sy < dy
             && sx < dx
-            && dy < dx
     }
 
     fn seal_return_borrow_retirement(
