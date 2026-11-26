@@ -1,5 +1,7 @@
 //! Loop statements (`loop`, sequential container `for`, `RangeView` `for`, and
 //! `Map`/`MutableMap` `for`) and ordered exit cleanup in the refined CFG.
+mod retained_provider;
+
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::{
@@ -268,17 +270,18 @@ impl Builder<'_, '_> {
                 self.numeric_for(statement, source, loop_body, span)
             }
             IterationProvider::Sequential(_) | IterationProvider::RangeView => {
-                self.sequential_for(statement, source, loop_body, span)
+                self.sequential_for(statement, source, loop_body, span, None)
             }
         }
     }
 
-    fn sequential_for(
+    pub(super) fn sequential_for(
         &mut self,
         statement: StatementId,
         source: ExpressionId,
         loop_body: StatementId,
         span: Span,
+        retained: Option<(super::Slot, Span)>,
     ) -> Result<Lowered, LoweringError> {
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
         let plan = self
@@ -509,7 +512,9 @@ impl Builder<'_, '_> {
             .guarded_captures
             .and_then(|plans| plans.get(&statement_id))
             .cloned();
-        let reached = if let Some(guarded) = guarded {
+        let reached = if let Some((owner, call_span)) = retained {
+            self.retained_provider_body(owner, call_span, loop_body, guarded.is_some(), span)?
+        } else if let Some(guarded) = guarded {
             self.guarded_capture_loop_body(&guarded, loop_body)? != Lowered::Diverged
         } else {
             self.statement(loop_body)? != Lowered::Diverged
@@ -984,15 +989,5 @@ impl Builder<'_, '_> {
             .rev()
             .find(|frame| frame.statement == statement)
             .and_then(|frame| frame.map_for)
-    }
-
-    pub(super) fn statement_span(&self, statement: StatementId) -> Result<Span, LoweringError> {
-        self.inputs
-            .parsed
-            .ast()
-            .statements()
-            .get(statement)
-            .map(|node| node.span())
-            .map_err(|_| error(LoweringErrorKind::MissingFact, self.inputs.span))
     }
 }

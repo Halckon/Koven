@@ -962,3 +962,6 @@ val used = chosen()",
 
 #[path = "conditional_alias_twice_native.rs"]
 mod twice_native;
+
+#[path = "conditional_alias_for.rs"]
+mod retained_for;

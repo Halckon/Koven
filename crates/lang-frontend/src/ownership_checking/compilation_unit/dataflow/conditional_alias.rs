@@ -677,7 +677,35 @@ impl Checker<'_> {
             {
                 return None;
             }
-            let (VariableKind::Val, _, expression) = declaration(statement)? else {
+            let call_statement = if let Statement::For { body, .. } =
+                ast.statements().get(statement).ok()?.payload()
+            {
+                use crate::type_checking::{
+                    IterationProvider, SequentialContainerKind, UnitSequentialIterationBinding,
+                    UnitStatementId,
+                };
+                let id = UnitStatementId::new(self.source_unit, statement);
+                let provider = self.typed.sequential_iteration(id)?;
+                if provider.provider()
+                    != IterationProvider::Sequential(SequentialContainerKind::List)
+                    || provider.binding() != &UnitSequentialIterationBinding::Discard
+                    || self.typed.types().get(provider.element_type())
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+                {
+                    return None;
+                }
+                let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                *only
+            } else {
+                statement
+            };
+            let (VariableKind::Val, _, expression) = declaration(call_statement)? else {
                 return None;
             };
             let Expression::Call {

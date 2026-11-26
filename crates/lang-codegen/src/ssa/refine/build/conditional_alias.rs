@@ -22,7 +22,7 @@ struct Leaf<'a> {
     expected: &'a [UnitDropFact],
     sources: &'a [UnitSymbolId],
     actions: &'a [Action; 3],
-    prior_call: Option<Span>,
+    prior_call: Option<(Span, Option<(StatementId, ExpressionId, StatementId)>)>,
 }
 
 type Borrowed = (FunctionId, SsaTypeId, Span);
@@ -129,7 +129,37 @@ impl Builder<'_, '_> {
         };
 
         let prior_call = if let Some((statement, earlier)) = receipt.prefix() {
-            let expression = self.alias_initializer(statement.statement(), span)?;
+            let is_loop = matches!(
+                self.inputs
+                    .parsed
+                    .ast()
+                    .statements()
+                    .get(statement.statement())
+                    .ok()
+                    .map(|node| node.payload()),
+                Some(lang_frontend::parser::Statement::For { .. })
+            );
+            let (call_statement, loop_inputs) = if is_loop {
+                let (source, body, call_statement) =
+                    super::super::conditional_alias::alias_loop_prefix(self.inputs, statement)
+                        .ok_or_else(missing)?;
+                if !self
+                    .collect_drops(UnitDropPoint::AfterStatement(UnitStatementId::new(
+                        self.inputs.source_unit,
+                        body,
+                    )))
+                    .is_empty()
+                    || !self
+                        .collect_drops(UnitDropPoint::LoopExit(statement))
+                        .is_empty()
+                {
+                    return Err(missing());
+                }
+                (call_statement, Some((statement.statement(), source, body)))
+            } else {
+                (statement.statement(), None)
+            };
+            let expression = self.alias_initializer(call_statement, span)?;
             let (
                 Expression::Call {
                     callee, arguments, ..
@@ -162,7 +192,7 @@ impl Builder<'_, '_> {
             {
                 return Err(missing());
             }
-            Some(span)
+            Some((span, loop_inputs))
         } else {
             None
         };
@@ -311,15 +341,29 @@ impl Builder<'_, '_> {
             self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
         self.emit_drops(&unselected)?;
         self.finish_drops(&rows);
-        if let Some(span) = prior_call {
-            self.push(
-                ROp::CallableInvoke {
-                    callable: chosen_owner,
-                    arguments: Vec::new(),
-                },
-                Vec::new(),
-                span,
-            )?;
+        if let Some((span, loop_inputs)) = prior_call {
+            if let Some((statement, source, body)) = loop_inputs {
+                let loop_span = self.statement_span(statement)?;
+                if self.sequential_for(
+                    statement,
+                    source,
+                    body,
+                    loop_span,
+                    Some((chosen_owner, span)),
+                )? != Lowered::Unit
+                {
+                    return Err(missing());
+                }
+            } else {
+                self.push(
+                    ROp::CallableInvoke {
+                        callable: chosen_owner,
+                        arguments: Vec::new(),
+                    },
+                    Vec::new(),
+                    span,
+                )?;
+            }
         }
         if let Some((callee, view, chosen_span)) = borrowed {
             let (lent, loan) =

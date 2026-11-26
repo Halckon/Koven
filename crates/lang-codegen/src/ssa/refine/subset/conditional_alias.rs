@@ -36,6 +36,21 @@ impl Checker<'_, '_> {
         {
             return false;
         }
+        if let Some((statement, _)) = receipt.prefix()
+            && matches!(
+                self.inputs
+                    .parsed
+                    .ast()
+                    .statements()
+                    .get(statement.statement())
+                    .ok()
+                    .map(|node| node.payload()),
+                Some(lang_frontend::parser::Statement::For { .. })
+            )
+            && super::super::conditional_alias::alias_loop_prefix(self.inputs, statement).is_none()
+        {
+            return false;
+        }
         let Ok(node) = self
             .inputs
             .parsed
