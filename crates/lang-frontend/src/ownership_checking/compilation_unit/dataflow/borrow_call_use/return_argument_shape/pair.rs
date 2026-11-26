@@ -74,7 +74,7 @@ impl Checker<'_> {
         if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
             return None;
         }
-        let root_for = |inner: ExpressionId| {
+        let root_for = |inner: ExpressionId, permit_entry: bool| {
             let [source] = self.plain_call_arguments(inner)? else {
                 return None;
             };
@@ -98,12 +98,15 @@ impl Checker<'_> {
                 return None;
             }
             let place = self.place(source.value).ok()??;
+            let root = place.root();
+            let kind = self.symbol_kind(root);
             (place.is_root()
-                && self.symbol_kind(place.root()) == Some(SymbolKind::Variable)
-                && self.typed.symbol_type(place.root()) == Some(list))
-            .then_some(place.root())
+                && (kind == Some(SymbolKind::Variable)
+                    || (permit_entry && kind == Some(SymbolKind::ValueParameter)))
+                && self.typed.symbol_type(root) == Some(list))
+            .then_some(root)
         };
-        let (x, y) = (root_for(left.value)?, root_for(right.value)?);
+        let (x, y) = (root_for(left.value, true)?, root_for(right.value, false)?);
         if x == y {
             return None;
         }
@@ -174,23 +177,43 @@ impl Checker<'_> {
             else {
                 return None;
             };
-            let [parameter] = parameters.as_slice() else {
+            let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
                 return None;
             };
-            let Ok(body) = ast.statements().get(*body) else {
-                return None;
+            let flag_matches = |parameter: &crate::parser::ValueParameter| {
+                parameter.mode_marker.is_none()
+                    && self.marker_symbol(parameter.name).copied() == Some(flag)
             };
-            let Statement::Block { elements } = body.payload() else {
-                return None;
-            };
-            let [first, second, call_site, tx, ty] = elements.as_slice() else {
-                return None;
+            let (second, call_site, tx, ty) = match (parameters.as_slice(), elements.as_slice()) {
+                ([parameter], [first, second, call_site, tx, ty])
+                    if flag_matches(parameter)
+                        && self.local_return_borrow_owner(
+                            *first,
+                            x,
+                            LocalOwnerForm::LiteralOnly,
+                        ) =>
+                {
+                    (second, call_site, tx, ty)
+                }
+                ([parameter, left_owner], [second, call_site, tx, ty])
+                    if flag_matches(parameter)
+                        && matches!(left_owner.mode_marker, Some(ParameterModeMarker::Own(_)))
+                        && self.marker_symbol(left_owner.name).copied() == Some(x)
+                        && self.symbol_kind(x) == Some(SymbolKind::ValueParameter)
+                        && self.typed.type_ref_type(UnitTypeRefId::new(
+                            self.source_unit,
+                            left_owner.type_ref,
+                        )) == Some(list)
+                        && self.bindings.get(&x).is_some_and(|binding| {
+                            binding.kind() == crate::ownership_checking::OwnershipBindingKind::Owned
+                        }) =>
+                {
+                    (second, call_site, tx, ty)
+                }
+                _ => return None,
             };
             (type_parameters.is_empty()
-                && parameter.mode_marker.is_none()
-                && self.marker_symbol(parameter.name).copied() == Some(flag)
                 && self.probe_expression_statement(*call_site) == Some(outer)
-                && self.local_return_borrow_owner(*first, x, LocalOwnerForm::LiteralOnly)
                 && self.local_return_borrow_owner(*second, y, LocalOwnerForm::LiteralOnly)
                 && valid_tail(*tx, x)
                 && valid_tail(*ty, y))

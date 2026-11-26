@@ -23,11 +23,32 @@ fun entry(): Unit { run(true); run(false) }
 
 #[test]
 fn two_distinct_list_arguments_share_one_early_return_without_dispatch() {
+    assert_two_distinct_list_argument_paths(SOURCE, false);
+}
+
+fn entry_owned_list_pair_source() -> String {
+    SOURCE
+        .replace(
+            "fun run(stop: Boolean): Unit {\n    val xs = listOf(7, 9)",
+            "fun run(stop: Boolean, own xs: List<Int>): Unit {",
+        )
+        .replace(
+            "run(true); run(false)",
+            "run(true, listOf(7, 9)); run(false, listOf(7, 9))",
+        )
+}
+
+#[test]
+fn paired_return_cleans_real_owned_formal_after_local_owner() {
+    assert_two_distinct_list_argument_paths(&entry_owned_list_pair_source(), true);
+}
+
+fn assert_two_distinct_list_argument_paths(source: &str, owned_formal: bool) {
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("pair-early-return.ko", SOURCE)
+            UnitSource::analyze_rooted("pair-early-return.ko", source)
         } else {
-            UnitSource::analyze("pair-early-return.ko", SOURCE)
+            UnitSource::analyze("pair-early-return.ko", source)
         }
         .expect("ordinary paired handoff succeeds without test support");
         unit.assert_frontend_clean();
@@ -138,6 +159,25 @@ fn two_distinct_list_arguments_share_one_early_return_without_dispatch() {
             panic!("two actual evaluated prefix calls");
         };
         assert_ne!(left[2], right[2]);
+        if owned_formal {
+            let [EntityId::Loan(_), entry_owner @ EntityId::Value(_)] =
+                run.blocks[0].parameters.as_slice()
+            else {
+                panic!("the Bool borrow and the declared owned List formal are distinct");
+            };
+            assert_eq!(
+                left[2], *entry_owner,
+                "id(xs) must use the actual transferred entry slot, not a temporary copy"
+            );
+            assert!(
+                run.instructions.iter().any(|inst| matches!(
+                    inst.operation,
+                    Operation::ContainerConstruct { .. }
+                ) && inst.results == [right[2]]),
+                "id(ys) uses the independently formed local List"
+            );
+        }
+
         let TerminatorKind::Conditional {
             when_true,
             when_false,
@@ -305,6 +345,33 @@ fn paired_borrow_return_rejects_aliasing_or_changed_terminal_shape() {
                     *stage == "ownership" && diagnostic.code().to_string() == "L0164"
                 }),
             "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn paired_return_formal_scope_rejects_shared_or_same_root() {
+    let exact = entry_owned_list_pair_source();
+    for altered in [
+        exact.replace(
+            "own xs: List<Int>): Unit {\n    val ys",
+            "xs: List<Int>): Unit {\n    val ys",
+        ),
+        exact.replace("id(ys), if", "id(xs), if"),
+    ] {
+        assert_ne!(altered, exact);
+        let rejected = UnitSource::analyze("pair-return-formal-negative.ko", &altered)
+            .err()
+            .expect("not an independent owned formal and local root");
+        assert!(
+            rejected
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    *stage == "ownership" && diagnostic.code().to_string() == "L0164"
+                }),
+            "{rejected:?}"
         );
     }
 }
