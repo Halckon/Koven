@@ -11,6 +11,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+pub(in crate::ownership_checking::compilation_unit::dataflow) mod pair;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalOwnerForm {
     LiteralOnly,
@@ -26,6 +28,11 @@ impl Checker<'_> {
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
         if let Some(candidate) = self.imported_member_return_candidate(outer, argument) {
             return Some(candidate);
+        }
+        if let Some(pair) = self.list_return_pair(self.unit_expression(outer))
+            && pair.operands.contains(&self.unit_expression(argument))
+        {
+            return Some((pair.control, pair.exit, None));
         }
         let [first, second] = self.plain_call_arguments(outer)? else {
             return None;
@@ -477,7 +484,7 @@ impl Checker<'_> {
                     return None;
                 };
                 let call = match elements.as_slice() {
-                    [_, call, _, _] | [_, call, _] | [call, _] => call,
+                    [_, _, call, _, _] | [_, call, _, _] | [_, call, _] | [call, _] => call,
                     _ => return None,
                 };
                 let call = self.probe_expression_statement(*call)?;

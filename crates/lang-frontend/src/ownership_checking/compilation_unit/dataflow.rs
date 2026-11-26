@@ -687,6 +687,9 @@ struct Checker<'a> {
     #[cfg(test)]
     last_use_binding_visits: std::cell::Cell<usize>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
+    list_return_pairs: std::cell::RefCell<
+        BTreeMap<UnitExpressionId, Option<borrow_call_use::return_argument_shape::pair::Pair>>,
+    >,
     direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
     loop_spans: loop_spans::LoopSpans,
     // Exact source-local control and its terminal returns, for a single producer/consumer pair.
@@ -928,6 +931,7 @@ impl<'a> Checker<'a> {
             guarded_capture_site: None,
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
+            list_return_pairs: std::cell::RefCell::default(),
             direct_return_borrow_callers: std::cell::OnceCell::new(),
             return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),

@@ -1,0 +1,310 @@
+use super::*;
+use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+use lang_frontend::{
+    name_resolution::SymbolKind,
+    ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+};
+
+const SOURCE: &str = r#"
+fun id(xs: List<Int>): borrow List<Int> from xs = xs
+fun consumePair(xs: List<Int>, ys: List<Int>, own n: Int): Unit {
+    if (xs.size == 2 && ys.size == 3 && n == 1) { println("pair") }
+}
+fun consume(own xs: List<Int>): Unit {}
+fun run(stop: Boolean): Unit {
+    val xs = listOf(7, 9)
+    val ys = listOf(10, 11, 12)
+    consumePair(id(xs), id(ys), if (stop) { return } else 1)
+    consume(xs)
+    consume(ys)
+}
+fun entry(): Unit { run(true); run(false) }
+"#;
+
+#[test]
+fn two_distinct_list_arguments_share_one_early_return_without_dispatch() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("pair-early-return.ko", SOURCE)
+        } else {
+            UnitSource::analyze("pair-early-return.ko", SOURCE)
+        }
+        .expect("ordinary paired handoff succeeds without test support");
+        unit.assert_frontend_clean();
+        let normals = unit.ownership().borrow_call_transports();
+        let [first, second] = normals else {
+            panic!("two real ordinary consumer transports: {normals:?}");
+        };
+        let ast = unit.parsed().ast();
+        let rendered = |id: lang_frontend::type_checking::UnitExpressionId| {
+            let span = ast.expressions().get(id.expression()).unwrap().span();
+            unit.sources().slice(span).unwrap()
+        };
+        let [left, right] = if rendered(first.ended_loans()[0].argument()) == "id(xs)" {
+            [first, second]
+        } else {
+            [second, first]
+        };
+        let [lx, ls] = left.ended_loans();
+        let [ry, rs] = right.ended_loans();
+        assert_eq!(rendered(lx.argument()), "id(xs)");
+        assert_eq!(rendered(ry.argument()), "id(ys)");
+        assert_eq!(lx.call(), ry.call());
+        assert_ne!(ls.call(), rs.call());
+        assert_eq!(lx.argument(), ls.call());
+        assert_eq!(ry.argument(), rs.call());
+        let backing = |target: &UnitLoanTarget| match target {
+            UnitLoanTarget::Place(place) if place.is_root() => place.root(),
+            _ => panic!("real local owner target: {target:?}"),
+        };
+        let [x, y] = [backing(ls.target()), backing(rs.target())];
+        assert_ne!(x, y);
+        assert_eq!(lx.target(), ls.target());
+        assert_eq!(ry.target(), rs.target());
+        assert!(
+            [lx, ls, ry, rs]
+                .iter()
+                .all(|loan| loan.kind() == LoanKind::Shared)
+        );
+        let [a] = unit.ownership().return_borrow_retirements_at(ls.call()) else {
+            panic!("one exact producer-keyed retirement for the left operand");
+        };
+        let [b] = unit.ownership().return_borrow_retirements_at(rs.call()) else {
+            panic!("one exact producer-keyed retirement for the right operand");
+        };
+        assert_eq!(a.ended_loans(), [lx, ls]);
+        assert_eq!(b.ended_loans(), [ry, rs]);
+        assert_eq!(a.peer(), Some(rs.call()));
+        assert_eq!(b.peer(), Some(ls.call()));
+        assert_eq!(a.control(), b.control());
+        assert_eq!(a.exit(), b.exit());
+        assert_eq!(rendered(a.exit()), "return");
+        assert!(a.member_receiver().is_none() && b.member_receiver().is_none());
+        for (proof, owner) in [(a, x), (b, y)] {
+            assert_eq!(proof.owner_drop().target(), UnitDropTarget::Named(owner));
+            assert_eq!(
+                proof.owner_drop().point(),
+                UnitDropPoint::ControlTransfer(a.exit())
+            );
+        }
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("entry", SymbolKind::Function))
+            .unwrap_or_else(|error| panic!("ordinary SSA, rooted={rooted}: {error:?}"));
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains("run"))
+            .unwrap();
+        let roots = run
+            .instructions
+            .iter()
+            .filter_map(|inst| {
+                let Operation::BorrowCall { source, .. } = inst.operation else {
+                    return None;
+                };
+                let [child @ EntityId::Loan(_)] = inst.results.as_slice() else {
+                    panic!("actual borrowed result");
+                };
+                let place = run
+                    .instructions
+                    .iter()
+                    .find_map(|begin| match begin.operation {
+                        Operation::BorrowBegin { place, .. }
+                            if begin.results == [EntityId::Loan(source)] =>
+                        {
+                            Some(place)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let owner = run
+                    .instructions
+                    .iter()
+                    .find_map(|root| match root.operation {
+                        Operation::RootPlace { owner }
+                            if root.results == [EntityId::Place(place)] =>
+                        {
+                            Some(owner)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                Some([*child, EntityId::Loan(source), EntityId::Value(owner)])
+            })
+            .collect::<Vec<_>>();
+        let [left, right] = roots.as_slice() else {
+            panic!("two actual evaluated prefix calls");
+        };
+        assert_ne!(left[2], right[2]);
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &run.blocks[0].terminator.as_ref().unwrap().kind
+        else {
+            panic!("actual argument split");
+        };
+        for (mut edge, normal) in [(when_true, false), (when_false, true)] {
+            let mut entities = [left[0], left[1], left[2], right[0], right[1], right[2]];
+            let mut events = Vec::new();
+            let mut returned = false;
+            for _ in &run.blocks {
+                let block = run.block(edge.target).unwrap();
+                for entity in &mut entities {
+                    let previous = *entity;
+                    let mut matches = edge
+                        .arguments
+                        .iter()
+                        .zip(&block.parameters)
+                        .filter_map(|(actual, form)| (previous == *actual).then_some(*form));
+                    if let Some(form) = matches.next() {
+                        *entity = form;
+                    }
+                    assert!(matches.next().is_none());
+                }
+                for id in &block.instructions {
+                    let inst = run.instruction(*id).unwrap();
+                    match &inst.operation {
+                        Operation::BorrowEnd { loan } => {
+                            if let Some(i) =
+                                entities.iter().position(|x| *x == EntityId::Loan(*loan))
+                            {
+                                events.push(i);
+                            }
+                        }
+                        Operation::Drop { owner } => {
+                            if let Some(i) =
+                                entities.iter().position(|x| *x == EntityId::Value(*owner))
+                            {
+                                events.push(i);
+                            }
+                        }
+                        Operation::DirectCall {
+                            callee,
+                            receiver: None,
+                            arguments,
+                        } => {
+                            let name = &module.function(*callee).unwrap().name;
+                            if name.contains("consumePair") {
+                                assert_eq!(arguments[..2], [entities[0], entities[3]]);
+                                events.push(6);
+                            } else if name.contains("consume") {
+                                let [owner] = arguments.as_slice() else {
+                                    panic!("one moved owner");
+                                };
+                                events.push(if *owner == entities[2] {
+                                    7
+                                } else {
+                                    assert_eq!(*owner, entities[5]);
+                                    8
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                match &block.terminator.as_ref().unwrap().kind {
+                    TerminatorKind::Branch(next) => edge = next,
+                    TerminatorKind::Return { .. } => {
+                        returned = true;
+                        break;
+                    }
+                    _ => panic!("unexpected control in bounded return path"),
+                }
+            }
+            assert!(returned);
+            if normal {
+                assert_eq!(events, [6, 3, 4, 0, 1, 7, 8]);
+            } else {
+                // Compare independent obligations: reverse argument retirement;
+                // reverse lexical owner order; neither owner may drop before its
+                // own source loan ends. Do not assume the relative position of
+                // the first owner drop against the other independent loan.
+                assert_eq!(events.len(), 6, "no dispatch/move or duplicate early end");
+                let loan_events: Vec<_> = events
+                    .iter()
+                    .copied()
+                    .filter(|event| matches!(event, 0 | 1 | 3 | 4))
+                    .collect();
+                assert_eq!(loan_events, [3, 4, 0, 1]);
+                let owner_events: Vec<_> = events
+                    .iter()
+                    .copied()
+                    .filter(|event| matches!(event, 2 | 5))
+                    .collect();
+                assert_eq!(owner_events, [5, 2]);
+                let pos = |event| events.iter().position(|e| *e == event).unwrap();
+                assert!(pos(1) < pos(2) && pos(4) < pos(5), "{events:?}");
+            }
+        }
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+// Exercise only the physical release/dispatch behavior. The other exact test
+// supplies the structural CFG/provenance checks and need not run again.
+#[test]
+fn two_distinct_list_argument_return_runs_both_edges_and_releases_each_owner() {
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+
+    let source = SOURCE
+        .replace(
+            "fun consume(own xs: List<Int>): Unit {}",
+            r#"fun consume(own xs: List<Int>): Unit {
+                if (xs.size == 2) { println("left moved") }
+                else if (xs.size == 3) { println("right moved") }
+                else { println("unexpected List") }
+            }"#,
+        )
+        .replace(
+            "fun entry(): Unit { run(true); run(false) }",
+            r#"fun entry(): Unit {
+                run(true); println("early returned")
+                run(false); println("normal returned")
+            }"#,
+        );
+    let unit = UnitSource::analyze("pair-return-native.ko", &source)
+        .expect("ordinary exact dual-List source builds a genuine owned product");
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("ordinary assembly consumes the actual joint proof");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    // Each run allocates left then right. Early return drops right then left;
+    // normal continuation moves left then right into the actual owner sink.
+    let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
+    assert_success(
+        &output,
+        b"early returned\npair\nleft moved\nright moved\nnormal returned\n",
+    );
+}
+
+#[test]
+fn paired_borrow_return_rejects_aliasing_or_changed_terminal_shape() {
+    for source in [
+        SOURCE.replace("id(ys), if", "id(xs), if"),
+        SOURCE.replace(
+            "    consume(xs)\n    consume(ys)",
+            "    consume(ys)\n    consume(xs)",
+        ),
+        SOURCE.replace(
+            "if (stop) { return } else 1",
+            "if (stop) { return } else 1 + 2",
+        ),
+    ] {
+        let rejection = UnitSource::analyze("pair-return-closed.ko", &source)
+            .err()
+            .expect("ordinary paired receipt must reject without its exact joint identity");
+        assert!(
+            rejection
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    *stage == "ownership" && diagnostic.code().to_string() == "L0164"
+                }),
+            "{rejection:?}"
+        );
+    }
+}

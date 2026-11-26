@@ -18,6 +18,9 @@ impl Builder<'_, '_> {
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        if descriptor.receiver().is_none() {
+            self.require_linked_borrow_return(call, arguments, span)?;
+        }
         if let Some(receipt) = self.inputs.owned.callback_cleanup(call).cloned() {
             return self.lower_callback_prefix(expression, &receipt, span);
         }

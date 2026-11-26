@@ -295,6 +295,8 @@ pub struct ReturnBorrowRetirement {
     pub(super) source: UnitLoanFact,
     pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
     pub(super) owner_drop: super::UnitDropFact,
+    // Only the joint planner collector may link the peer producer.
+    pub(super) peer: Option<UnitExpressionId>,
 }
 
 impl ReturnBorrowRetirement {
@@ -324,6 +326,12 @@ impl ReturnBorrowRetirement {
     #[doc(hidden)]
     pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
         self.member_receiver.as_ref()
+    }
+
+    /// Qualified peer of the same sealed early-return transaction, if paired.
+    #[doc(hidden)]
+    pub const fn peer(&self) -> Option<UnitExpressionId> {
+        self.peer
     }
 
     /// The same backing owner released after the transported loans and any member receiver end.

@@ -253,14 +253,19 @@ impl DropPlanner<'_, '_> {
             return Vec::new();
         }
         let mut transactions = BTreeMap::new();
-        for transaction in self.iteration_actions.consumer_transports() {
+        for (ordinal, transaction) in self
+            .iteration_actions
+            .consumer_transports()
+            .into_iter()
+            .enumerate()
+        {
             let [consumer, _] = transaction.ended_loans();
             let key = (consumer.call(), consumer.argument());
             if candidates.contains_key(&key) {
                 transactions
                     .entry(key)
                     .and_modify(|previous| *previous = None)
-                    .or_insert(Some(transaction));
+                    .or_insert(Some((ordinal, transaction)));
             }
         }
 
@@ -277,21 +282,133 @@ impl DropPlanner<'_, '_> {
                 records.push((ordinal, action));
             }
         }
-        candidates
+        let mut sealed = Vec::new();
+        for (&(call, operand), &(control, exit, tail)) in candidates {
+            if let Some(pair) = self.checker.list_return_pair(call) {
+                // Never publish a singleton from a jointly authorized call.
+                if operand != pair.operands[0]
+                    || control != pair.control
+                    || exit != pair.exit
+                    || tail.is_some()
+                {
+                    continue;
+                }
+                let Some(&(other_control, other_exit, other_tail)) =
+                    candidates.get(&(call, pair.operands[1]))
+                else {
+                    continue;
+                };
+                if (other_control, other_exit, other_tail) != (control, exit, tail) {
+                    continue;
+                }
+                let ((left_order, left), (right_order, right)) = match (
+                    transactions.get(&(call, operand)).and_then(Option::as_ref),
+                    transactions
+                        .get(&(call, pair.operands[1]))
+                        .and_then(Option::as_ref),
+                ) {
+                    (Some(left), Some(right)) if right.0 < left.0 => (left, right),
+                    _ => continue,
+                };
+                let Some(actual) = actions.get(&exit.index()) else {
+                    continue;
+                };
+                let (Some(mut first), Some(mut second)) = (
+                    self.seal_return_borrow_retirement(control, exit, None, left, actual),
+                    self.seal_return_borrow_retirement(control, exit, None, right, actual),
+                ) else {
+                    continue;
+                };
+                if !Self::check_joint_list_return(&first, &second, [right, left], actual) {
+                    continue;
+                }
+                debug_assert!(right_order < left_order);
+                first.peer = Some(second.ended_loans()[1].call());
+                second.peer = Some(first.ended_loans()[1].call());
+                sealed.extend([first, second]);
+                continue;
+            }
+            let Some((_, transaction)) =
+                transactions.get(&(call, operand)).and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let Some(actual) = actions.get(&exit.index()) else {
+                continue;
+            };
+            if let Some(proof) =
+                self.seal_return_borrow_retirement(control, exit, tail, transaction, actual)
+            {
+                sealed.push(proof);
+            }
+        }
+        sealed
+    }
+
+    fn check_joint_list_return(
+        first: &crate::ownership_checking::ReturnBorrowRetirement,
+        second: &crate::ownership_checking::ReturnBorrowRetirement,
+        normal: [&UnitBorrowCallTransportFact; 2],
+        actions: &[(usize, &Action)],
+    ) -> bool {
+        let [first_child, first_source] = first.ended_loans();
+        let [second_child, second_source] = second.ended_loans();
+        let [normal_second, normal_first] = normal;
+        if first_child.call() != second_child.call()
+            || first.control() != second.control()
+            || first.exit() != second.exit()
+            || [
+                first_child.call(),
+                first_child.argument(),
+                second_child.argument(),
+                first_source.call(),
+                second_source.call(),
+                first.control(),
+                first.exit(),
+            ]
             .iter()
-            .filter_map(|(key, &(control, exit, normal_tail))| {
-                let transaction = transactions.get(key)?.as_ref()?;
-                let actions = actions.get(&exit.index())?;
-                let proof = self.seal_return_borrow_retirement(
-                    control,
-                    exit,
-                    normal_tail,
-                    transaction,
-                    actions,
-                );
-                proof
-            })
-            .collect()
+            .any(|id| id.source_unit() != first_child.call().source_unit())
+            || first_child.argument() != first_source.call()
+            || second_child.argument() != second_source.call()
+            || first_child.argument() == second_child.argument()
+            || first_source.target() == second_source.target()
+            || first.owner_drop().target() == second.owner_drop().target()
+            || first.member_receiver().is_some()
+            || second.member_receiver().is_some()
+            || normal_first.ended_loans() != [first_child, first_source]
+            || normal_second.ended_loans() != [second_child, second_source]
+            || normal_first.member_receiver().is_some()
+            || normal_second.member_receiver().is_some()
+            || normal_first.member_scalar().is_some()
+            || normal_second.member_scalar().is_some()
+            || actions.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return false;
+        }
+        let mut ends = Vec::new();
+        let mut drops = Vec::new();
+        for &(ordinal, action) in actions {
+            match action {
+                Action::EndCallLoan(loan) => ends.push((ordinal, loan)),
+                Action::Drop(drop) => drops.push((ordinal, drop)),
+                _ => return false,
+            }
+        }
+        let [(cy, y), (sy, ys), (cx, x), (sx, xs)] = ends.as_slice() else {
+            return false;
+        };
+        let [(dy, yd), (dx, xd)] = drops.as_slice() else {
+            return false;
+        };
+        [*y, *ys, *x, *xs] == [second_child, second_source, first_child, first_source]
+            && *yd == second.owner_drop()
+            && *xd == first.owner_drop()
+            && cy < sy
+            && sy < cx
+            && cx < sx
+            && sy < dy
+            && sx < dx
+            && dy < dx
     }
 
     fn seal_return_borrow_retirement(
@@ -421,6 +538,7 @@ impl DropPlanner<'_, '_> {
             source: source.clone(),
             member_receiver: member_early_end.map(|(_, actual)| actual.clone()),
             owner_drop,
+            peer: None,
         })
     }
 

@@ -1,5 +1,6 @@
 //! `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`, and
 //! `borrow_return` / `carrier_return` contracts in the refined CFG.
+mod pair_return;
 mod returns;
 mod short_range;
 

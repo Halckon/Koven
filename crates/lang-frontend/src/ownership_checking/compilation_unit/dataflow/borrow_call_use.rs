@@ -19,7 +19,7 @@ mod member_return;
 pub(super) mod normal_member;
 #[cfg(test)]
 pub(super) mod return_argument_probe;
-mod return_argument_shape;
+pub(super) mod return_argument_shape;
 
 impl Checker<'_> {
     pub(super) fn borrow_call_argument(
