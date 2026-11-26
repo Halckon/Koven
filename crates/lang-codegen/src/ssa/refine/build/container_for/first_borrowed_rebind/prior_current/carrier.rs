@@ -4,7 +4,13 @@ use crate::ssa::{model::SsaTypeKind, refine::body::BlockRef};
 use lang_frontend::type_checking::UnitSequentialIterationBinding;
 
 /// Admitted lexical rotation and the exact initial prior retirement row.
+pub(super) enum Transfer {
+    ViaLocal,
+    Direct,
+}
+
 pub(super) struct Rotation {
+    pub(super) transfer: Transfer,
     pub(super) provider: UnitStatementId,
     pub(super) body: StatementId,
     pub(super) f: UnitSymbolId,
@@ -40,6 +46,7 @@ impl Builder<'_, '_> {
             };
         }
         let Rotation {
+            transfer,
             provider,
             body,
             f,
@@ -95,6 +102,11 @@ impl Builder<'_, '_> {
                 }
             })
             .ok_or_else(missing)?;
+        if matches!(transfer, Transfer::Direct) {
+            require!(self.body.blocks.iter().flat_map(|block| &block.statements).any(|stmt|
+                stmt.results == [length] && matches!(stmt.op, ROp::ContainerLength { owner } if owner == seq.source_loan)
+            ));
+        }
         let [thin_f, thin_g] = [
             *self.bindings.get(&f).ok_or_else(missing)?,
             *self.bindings.get(&g).ok_or_else(missing)?,
@@ -405,8 +417,10 @@ impl Builder<'_, '_> {
             matches!(captures.as_slice(),[capture] if alias_root(ops,*capture,next_f)==Some(steady_xs))
         );
         require!(
-            saved < old_drop
-                && old_drop < installed_g
+            (match transfer {
+                Transfer::ViaLocal => saved < old_drop,
+                Transfer::Direct => saved == installed_g,
+            }) && old_drop < installed_g
                 && installed_g < new_closure
                 && xs_new < new_closure
                 && new_closure < installed_f

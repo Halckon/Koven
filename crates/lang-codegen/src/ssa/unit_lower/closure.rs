@@ -8,6 +8,9 @@ mod declaration;
 pub(super) use declaration::refine_thunk;
 pub(super) mod guarded_layout;
 mod nested;
+mod refine_callables;
+pub(super) use refine_callables::refine_callables;
+pub(in crate::ssa) mod rotating_outer;
 
 use std::collections::BTreeMap;
 
@@ -101,38 +104,6 @@ pub(in crate::ssa) struct CallablePlan {
 }
 
 /// The lambdas lowered inside `scope`, as the refinement layer sees them (ADR-0034).
-pub(super) fn refine_callables(
-    plans: &BTreeMap<CallablePlanKey, CallablePlan>,
-    scope: FunctionId,
-) -> BTreeMap<UnitExpressionId, crate::ssa::refine::RefineCallable> {
-    plans
-        .values()
-        .filter(|plan| plan.scope == scope)
-        .map(|plan| {
-            (
-                plan.expression,
-                crate::ssa::refine::RefineCallable {
-                    callable: plan.callable,
-                    thunk: plan.thunk,
-                    captures: plan
-                        .captures
-                        .iter()
-                        .map(|capture| crate::ssa::refine::RefineCapture {
-                            symbol: capture.symbol,
-                            ty: capture.concrete_view_source.unwrap_or(capture.ty),
-                            captured_view: capture.concrete_view_source.map(|_| capture.ty),
-                            checked_callable_layout: capture.callable_view.is_some()
-                                || capture.concrete_view_source.is_some(),
-                            mode: capture.mode,
-                            effect: capture.effect,
-                        })
-                        .collect(),
-                },
-            )
-        })
-        .collect()
-}
-
 pub(in crate::ssa) fn declare(
     module: &mut Module,
     plans: &[FunctionPlan],
@@ -337,6 +308,7 @@ pub(in crate::ssa) mod layout {
         guarded: &mut guarded_layout::GuardedPlans,
         previous: &mut previous_choice_preflight::Choices,
         alternative: &mut alternative_owned::Choices,
+        rotating: &mut rotating_outer::Plans,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
@@ -362,6 +334,8 @@ pub(in crate::ssa) mod layout {
             } else {
                 None
             };
+            let rotating_site =
+                rotating_outer::checked(instance, parsed, names, typed, owned, &references);
             let lambdas = parsed
                 .ast()
                 .expressions()
@@ -663,6 +637,22 @@ pub(in crate::ssa) mod layout {
                         *body,
                         return_type,
                         alternative,
+                    )?
+                {
+                    continue;
+                }
+                if let Some(site) = rotating_site
+                    && rotating_outer::declare(
+                        module,
+                        instance.source_token(),
+                        owned,
+                        id,
+                        span,
+                        *body,
+                        return_type,
+                        &closures,
+                        site,
+                        rotating,
                     )?
                 {
                     continue;

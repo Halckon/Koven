@@ -508,6 +508,9 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
+        if self.lower_rotating_outer(statement_id, loop_body, span)? {
+            return Ok(Lowered::Unit);
+        }
         if self.lower_prior_current(statement_id, loop_body, span)? {
             return Ok(Lowered::Unit);
         }

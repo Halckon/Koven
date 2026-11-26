@@ -142,6 +142,7 @@ fn lower_unit_roots_impl(
         guarded_plans,
         previous_choices,
         alternative_owned,
+        rotating,
         callable_plans,
     } = super::planned_declarations::declare(
         module,
@@ -197,6 +198,7 @@ fn lower_unit_roots_impl(
         guarded_captures: &guarded_captures,
         previous_choices: &previous_choice_callers,
         alternative_owned: &alternative_owned,
+        rotating: &rotating,
     };
     for plan in plans {
         body_context.emit(module, &mut types, plan)?;
@@ -215,6 +217,12 @@ fn lower_unit_roots_impl(
         alternative_owned
             .values()
             .flat_map(|pair| &pair.plans)
+            .map(|plan| (plan, false)),
+    );
+    let thunks = thunks.chain(
+        rotating
+            .values()
+            .flat_map(|plan| &plan.thunks)
             .map(|plan| (plan, false)),
     );
     for (plan, guarded) in thunks {
@@ -261,6 +269,7 @@ fn lower_unit_roots_impl(
             guarded_captures: None,
             previous_choices: None,
             alternative_owned: None,
+            rotating: None,
             views: callable_abi.views(),
             borrow_return: None,
             carrier_return: None,

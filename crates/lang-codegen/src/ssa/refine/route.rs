@@ -25,6 +25,13 @@ pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
             CallableRoute::Compatibility
         };
     }
+    if let Some(plan) = inputs.rotating {
+        return if plan.matches(inputs) {
+            CallableRoute::Refine
+        } else {
+            CallableRoute::Compatibility
+        };
+    }
     if !accepts(inputs) {
         return CallableRoute::Compatibility;
     }

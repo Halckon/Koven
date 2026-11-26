@@ -193,6 +193,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     /// This instance's lambdas, by lambda expression (ADR-0034).
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
+    pub(in crate::ssa) rotating: Option<&'a crate::ssa::unit_lower::closure::rotating_outer::Plan>,
     pub(in crate::ssa) alternative_owned:
         Option<&'a crate::ssa::unit_lower::closure::alternative_owned::OuterPair>,
     pub(in crate::ssa) previous_choices: Option<

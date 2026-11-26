@@ -1,6 +1,7 @@
 //! Scope-bound physical roles for a rotating pair of owned closure values.
 use super::*;
 mod carrier;
+mod rotating;
 mod site;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,7 @@ impl Builder<'_, '_> {
             join,
         } = self.peel_prior_current(
             carrier::Rotation {
+                transfer: carrier::Transfer::ViaLocal,
                 provider,
                 body,
                 f,

@@ -121,6 +121,8 @@ pub(in crate::ssa) fn publish<'a>(
         callable_abi,
         guarded_plans,
         callable_plans,
+        rotating,
+        ..
     } = super::planned_declarations::declare(
         module,
         &parsed,
@@ -131,7 +133,8 @@ pub(in crate::ssa) fn publish<'a>(
     )
     .ok()?;
     // This experiment has no hidden thunk route; every original instance has one explicit body owner.
-    if !callable_plans.is_empty()
+    if !rotating.is_empty()
+        || !callable_plans.is_empty()
         || function_ids.len() != expected.len()
         || module.functions.len() != expected.len()
     {
@@ -166,6 +169,7 @@ pub(in crate::ssa) fn publish<'a>(
         guarded_captures: &Default::default(),
         previous_choices: &Default::default(),
         alternative_owned: &Default::default(),
+        rotating: &Default::default(),
     };
     let mut functions = Vec::new();
     for body in plans {
