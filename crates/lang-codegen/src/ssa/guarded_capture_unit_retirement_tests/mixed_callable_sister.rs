@@ -485,6 +485,50 @@ fn thin_choice_checked_layout_feeds_ordinary_selected_caller() {
 
 #[test]
 fn readonly_nested_child_calls_the_original_selection_natively() {
+    exercise_readonly_nested_child(true);
+}
+
+#[test]
+fn original_formation_snapshot_rejects_the_second_move_and_preserves_legal_field_choice() {
+    use crate::native_tests::boxed_enum_tests::unit_source::SourceRejectionKind;
+    const ORIGINAL: &str = "fun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (move {})\nval outer: move () -> Unit = move { val f: move () -> Unit = move { base() }\nval used = f() }\nval used = outer() }";
+    assert_eq!(ORIGINAL.len(), 202);
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("original-formation-snapshot.ko", ORIGINAL)
+        } else {
+            UnitSource::analyze("original-formation-snapshot.ko", ORIGINAL)
+        };
+        let rejected = unit
+            .err()
+            .expect("never produce usable ownership for a second move");
+        assert!(matches!(rejected.kind, SourceRejectionKind::Diagnostics));
+        let [(stage, diagnostic)] = rejected.report.diagnostics.as_slice() else {
+            panic!(
+                "exact authoritative ownership diagnostic: {:?}",
+                rejected.report
+            );
+        };
+        assert_eq!(*stage, "ownership");
+        assert_eq!(diagnostic.code().to_string(), "L0138");
+        assert_eq!(
+            diagnostic.primary_span().start(),
+            ORIGINAL.find("base()").unwrap()
+        );
+        assert_eq!(
+            rejected.sources.slice(diagnostic.primary_span()),
+            Ok("base")
+        );
+        let [lang_frontend::diagnostic::DiagnosticDetail::Label(label)] = diagnostic.details()
+        else {
+            panic!("one original owned slot declaration");
+        };
+        assert_eq!(label.span().start(), ORIGINAL.find("val base").unwrap() + 4);
+    }
+    exercise_readonly_nested_child(false);
+}
+
+fn exercise_readonly_nested_child(native: bool) {
     const SOURCE: &str = r#"
 fun run(flag: Boolean) {
     val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
@@ -539,14 +583,112 @@ fun entry(): Unit { run(true); run(false); run(true); run(false) }
         assert!(EntityId::Value(*condition) == *flag || run.instructions.iter().filter(|inst| {
             matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(read) } if EntityId::Loan(read) == *flag)
         }).map(|inst| inst.results.as_slice()).eq([&[EntityId::Value(*condition)][..]]));
-        let outer = run
+        let forms: Vec<_> = run
             .instructions
             .iter()
-            .find_map(|inst| match inst.operation {
-                Operation::ClosureConstruct { thunk, .. } => module.function(thunk),
+            .filter(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+            .collect();
+        let [outer_form] = forms.as_slice() else {
+            panic!("one outer owner per run");
+        };
+        let Operation::ClosureConstruct {
+            thunk, captures, ..
+        } = &outer_form.operation
+        else {
+            unreachable!();
+        };
+        let [ClosureCaptureOperand::Owned(pointer)] = captures.as_slice() else {
+            panic!("only the physical pointer, never flag");
+        };
+        let [EntityId::Value(outer_value)] = outer_form.results.as_slice() else {
+            panic!("actual outer owner");
+        };
+        let calls: Vec<_> = run
+            .instructions
+            .iter()
+            .filter(|inst| {
+                matches!(inst.operation,
+            Operation::CallableInvoke { callable, .. } if callable == *outer_value)
+            })
+            .collect();
+        assert_eq!(calls.len(), 2);
+        assert!(
+            run.instructions
+                .iter()
+                .any(|inst| inst.id.index() > calls[1].id.index()
+                    && inst.operation
+                        == Operation::Drop {
+                            owner: *outer_value
+                        })
+        );
+        let split = run
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator.as_ref()?.kind {
+                TerminatorKind::Conditional {
+                    condition: id,
+                    when_true,
+                    when_false,
+                } if id == condition => Some((when_true, when_false)),
                 _ => None,
             })
             .unwrap();
+        for (first_edge, marker) in [(split.0, "left"), (split.1, "right")] {
+            let mut edge = first_edge;
+            let mut path = Vec::new();
+            loop {
+                assert!(
+                    !path
+                        .iter()
+                        .any(|old: &&crate::ssa::model::Edge| old.target == edge.target)
+                );
+                path.push(edge);
+                let block = run.block(edge.target).unwrap();
+                if block.instructions.contains(&outer_form.id) {
+                    break;
+                }
+                let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+                    panic!("no second dispatch before this formation");
+                };
+                edge = next;
+            }
+            let mut source = EntityId::Value(*pointer);
+            let address = path
+                .into_iter()
+                .rev()
+                .find_map(|edge| {
+                    let block = run.block(edge.target).unwrap();
+                    if let Some(target) = block.instructions.iter().find_map(|id| {
+                        let inst = run.instruction(*id).unwrap();
+                        match inst.operation {
+                            Operation::FunctionAddress { target } if inst.results == [source] => {
+                                Some(target)
+                            }
+                            _ => None,
+                        }
+                    }) {
+                        return Some(target);
+                    }
+                    if let Some(index) = block.parameters.iter().position(|param| *param == source)
+                    {
+                        source = edge.arguments[index];
+                    }
+                    None
+                })
+                .expect("one actual source-selected address reaches the owning field");
+            let crate::ssa::model::Origin::Source(origin) =
+                module.function(address).unwrap().origin
+            else {
+                panic!("the actual original arm, not synthetic callable");
+            };
+            assert!(
+                unit.sources()
+                    .slice(origin)
+                    .unwrap()
+                    .contains(&format!(r#"println("{marker}")"#))
+            );
+        }
+        let outer = module.function(*thunk).unwrap();
         let [projection, reborrow, construct, invoke, drop_child, end] =
             outer.instructions.as_slice()
         else {
@@ -593,6 +735,18 @@ fun entry(): Unit { run(true); run(false); run(true); run(false) }
         );
         assert_eq!(end.operation, Operation::BorrowEnd { loan: *parent_loan });
         let child = module.function(*thunk).unwrap();
+        for thunk_body in [outer, child] {
+            assert_eq!(thunk_body.blocks[0].parameters.len(), 1);
+            assert!(!thunk_body.blocks.iter().any(|block| {
+                block
+                    .terminator
+                    .as_ref()
+                    .is_some_and(|term| matches!(term.kind, TerminatorKind::Conditional { .. }))
+            }));
+        }
+        if !native {
+            continue;
+        }
         assert!(
             child
                 .instructions
