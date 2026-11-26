@@ -36,7 +36,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
-        let [first, alias, invoke] = receipt.statements().map(UnitStatementId::statement);
+        let [first, invoke] = receipt.statements().map(UnitStatementId::statement);
         let (split, call) = receipt.points();
         let (initial, chosen) = receipt.bindings();
         if receipt.scope() != scope
@@ -44,7 +44,7 @@ impl Builder<'_, '_> {
                 .iter()
                 .copied()
                 .map(|id| UnitStatementId::new(self.inputs.source_unit, id)))
-            || initial == chosen
+            || (initial != chosen) != receipt.alias_statement().is_some()
             || !self.loops.is_empty()
             || !self.active_views.is_empty()
             || !self.pending_views.is_empty()
@@ -52,12 +52,25 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
-        let first_leaf = self.alias_initializer(first, span)?;
-        let alias_leaf = self.alias_initializer(alias, span)?;
-        let call_leaf = self.alias_initializer(invoke, span)?;
-        let (Expression::Name, alias_span) = self.node(alias_leaf)? else {
-            return Err(missing());
+        let first_leaf = if let Some(alias) = receipt.alias_statement() {
+            let alias_leaf = self.alias_initializer(alias.statement(), span)?;
+            let (Expression::Name, alias_span) = self.node(alias_leaf)? else {
+                return Err(missing());
+            };
+            if self.reference(alias_span)? != initial {
+                return Err(missing());
+            }
+            self.alias_initializer(first, span)?
+        } else {
+            if receipt.prefix().is_none()
+                || receipt.view_end().is_some()
+                || receipt.when_condition().is_some()
+            {
+                return Err(missing());
+            }
+            self.alias_initializer_with_kind(first, VariableKind::Var, span)?
         };
+        let call_leaf = self.alias_initializer(invoke, span)?;
         let (
             Expression::Call {
                 arguments, callee, ..
@@ -70,7 +83,6 @@ impl Builder<'_, '_> {
         let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
         if self.unit(first_leaf) != split
             || self.unit(call_leaf) != call
-            || self.reference(alias_span)? != initial
             || descriptor.receiver().is_some()
             || descriptor.aborts()
             || !self.is_unit(self.expression_type(call_leaf)?)
@@ -139,6 +151,9 @@ impl Builder<'_, '_> {
                     .map(|node| node.payload()),
                 Some(lang_frontend::parser::Statement::For { .. })
             );
+            if receipt.alias_statement().is_none() && !is_loop {
+                return Err(missing());
+            }
             let (call_statement, loop_inputs) = if is_loop {
                 let (source, body, call_statement) =
                     super::super::conditional_alias::alias_loop_prefix(self.inputs, statement)

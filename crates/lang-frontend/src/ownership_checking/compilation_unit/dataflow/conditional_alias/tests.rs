@@ -36,7 +36,10 @@ fn original_conditional_alias_retires_the_actual_moved_lineage() {
             UnitSymbolId::new(source, original_binding.id())
         );
         assert_eq!(witness.site.chosen, fixture.local(0, "chosen"));
-        assert_eq!(fixture.sources.slice(witness.site.alias_use), Ok("f"));
+        assert_eq!(
+            fixture.sources.slice(witness.site.alias.unwrap().1),
+            Ok("f")
+        );
         for ((arm, loan), (expression, source)) in witness
             .site
             .arms

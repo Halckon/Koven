@@ -39,14 +39,14 @@ pub(in crate::ownership_checking::compilation_unit) struct OwnedWitness {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) scope: StatementId,
-    pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 3],
+    pub(in crate::ownership_checking::compilation_unit) statements: [StatementId; 2],
     pub(in crate::ownership_checking::compilation_unit) split: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) prefix:
         Option<(StatementId, UnitExpressionId)>,
     pub(in crate::ownership_checking::compilation_unit) when_condition: Option<UnitExpressionId>,
     pub(super) view_operand: Option<UnitExpressionId>,
-    pub(in crate::ownership_checking::compilation_unit) alias_use: Span,
+    pub(in crate::ownership_checking::compilation_unit) alias: Option<(StatementId, Span)>,
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) chosen: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) arms: [Identity; 2],
@@ -208,7 +208,8 @@ impl Checker<'_> {
                 && site.when_condition.is_some() == when_split_seen
                 && site.view_operand.is_some() == view_ended
                 && diagnostics == self.diagnostics.len()
-                && observed_statements == 3 + usize::from(site.prefix.is_some())
+                && observed_statements
+                    == 2 + usize::from(site.alias.is_some()) + usize::from(site.prefix.is_some())
                 && site.prefix.is_some() == prefix_completed
                 && flows.next.is_some()
                 && flows.breaks.is_none()
@@ -295,18 +296,19 @@ impl Checker<'_> {
         let Some(scope) = self.conditional_alias.current.as_mut() else {
             return;
         };
-        let index = if scope.site.prefix.is_some_and(|(id, _)| id == statement) {
-            2
+        let has_alias = usize::from(scope.site.alias.is_some());
+        let has_prefix = usize::from(scope.site.prefix.is_some());
+        let [first, terminal] = scope.site.statements;
+        let index = if statement == first {
+            0
+        } else if scope.site.alias.is_some_and(|(id, _)| id == statement) {
+            1
+        } else if scope.site.prefix.is_some_and(|(id, _)| id == statement) {
+            1 + has_alias
+        } else if statement == terminal {
+            1 + has_alias + has_prefix
         } else {
-            let Some(index) = scope
-                .site
-                .statements
-                .iter()
-                .position(|item| *item == statement)
-            else {
-                return;
-            };
-            index + usize::from(index == 2 && scope.site.prefix.is_some())
+            return;
         };
         if scope.observed_statements != index {
             scope.invalid = true;
@@ -322,14 +324,15 @@ impl Checker<'_> {
                     && !state.moved.contains_key(&scope.site.initial)
                     && scope.binding_is_pair(state, scope.site.initial)
             }
-            1 => {
+            1 if has_alias != 0 => {
                 scope.retains_arms(state)
                     && !state.closures.contains_key(&scope.site.initial)
-                    && state.moved.get(&scope.site.initial) == Some(&scope.site.alias_use)
+                    && state.moved.get(&scope.site.initial).copied()
+                        == scope.site.alias.map(|(_, span)| span)
                     && !state.moved.contains_key(&scope.site.chosen)
                     && scope.binding_is_pair(state, scope.site.chosen)
             }
-            2 if scope.site.prefix.is_some() => {
+            index if has_prefix != 0 && index == 1 + has_alias => {
                 scope.prefix_completed
                     && scope.retains_arms(state)
                     && scope.binding_is_pair(state, scope.site.chosen)
@@ -365,7 +368,7 @@ impl Checker<'_> {
         let fact = scope.view.as_ref()?;
         if scope.site.call != call
             || scope.invalid
-            || scope.observed_statements != 2
+            || scope.observed_statements != 1 + usize::from(scope.site.alias.is_some())
             || !scope.binding_is_pair(state, scope.site.chosen)
             || scope.live_pair(state).is_none()
         {
@@ -405,7 +408,9 @@ impl Checker<'_> {
         if scope.invalid
             || scope.retired
             || scope.site.call != call
-            || scope.observed_statements != 2 + usize::from(scope.site.prefix.is_some())
+            || scope.observed_statements
+                != 1 + usize::from(scope.site.alias.is_some())
+                    + usize::from(scope.site.prefix.is_some())
         {
             return None;
         }
@@ -461,7 +466,7 @@ impl Checker<'_> {
             && scope.site.prefix.is_some_and(|(_, prefix)| prefix == call)
         {
             scope.invalid |= scope.prefix_completed
-                || scope.observed_statements != 2
+                || scope.observed_statements != 1 + usize::from(scope.site.alias.is_some())
                 || !flows.next.as_ref().is_some_and(|state| {
                     !state.pending_closure_calls.contains_key(&call)
                         && scope.binding_is_pair(state, scope.site.chosen)
@@ -537,8 +542,16 @@ impl Checker<'_> {
 
     fn conditional_alias_site(&self, scope: StatementId, elements: &[StatementId]) -> Option<Site> {
         let (first, alias, prefix_statement, invoke) = match *elements {
-            [first, alias, invoke] => (first, alias, None, invoke),
-            [first, alias, prefix, invoke] => (first, alias, Some(prefix), invoke),
+            [first, prefix, invoke]
+                if matches!(
+                    self.parsed.ast().statements().get(prefix).ok()?.payload(),
+                    Statement::For { .. }
+                ) =>
+            {
+                (first, None, Some(prefix), invoke)
+            }
+            [first, alias, invoke] => (first, Some(alias), None, invoke),
+            [first, alias, prefix, invoke] => (first, Some(alias), Some(prefix), invoke),
             _ => return None,
         };
         let ast = self.parsed.ast();
@@ -574,23 +587,34 @@ impl Checker<'_> {
             Some((self.reference_symbol(node.span())?, node.span()))
         };
         let (first_kind, initial, split) = declaration(first)?;
-        let (VariableKind::Val, chosen, alias_rhs) = declaration(alias)? else {
-            return None;
-        };
         let (VariableKind::Val, _, call) = declaration(invoke)? else {
             return None;
         };
-        let capture = match first_kind {
-            VariableKind::Val => CapturePolicy::Shared,
-            VariableKind::Var => CapturePolicy::Owned,
-            VariableKind::BorrowVal(_) => return None,
+        let (capture, chosen, alias) = if let Some(alias) = alias {
+            let (VariableKind::Val, chosen, alias_rhs) = declaration(alias)? else {
+                return None;
+            };
+            let (alias_binding, alias_use) = reference(alias_rhs)?;
+            if initial != alias_binding
+                || initial == chosen
+                || self.statement_live_after[alias.index()].contains(&initial)
+            {
+                return None;
+            }
+            let capture = match first_kind {
+                VariableKind::Val => CapturePolicy::Shared,
+                VariableKind::Var => CapturePolicy::Owned,
+                VariableKind::BorrowVal(_) => return None,
+            };
+            (capture, chosen, Some((alias, alias_use)))
+        } else {
+            if first_kind != VariableKind::Var {
+                return None;
+            }
+            (CapturePolicy::Shared, initial, None)
         };
-        let (alias_binding, alias_use) = reference(alias_rhs)?;
-        if initial != alias_binding
-            || initial == chosen
-            || !self.is_move_only_variable(initial)
+        if !self.is_move_only_variable(initial)
             || !self.is_move_only_variable(chosen)
-            || self.statement_live_after[alias.index()].contains(&initial)
             || self.statement_live_after[invoke.index()].contains(&chosen)
         {
             return None;
@@ -728,6 +752,27 @@ impl Checker<'_> {
             {
                 return None;
             }
+            if alias.is_none() {
+                let Expression::Call {
+                    callee: terminal, ..
+                } = payload(call.expression())?
+                else {
+                    return None;
+                };
+                let (_, first_use) = reference(ungroup(*callee)?)?;
+                let (_, last_use) = reference(ungroup(*terminal)?)?;
+                let span = ast.statements().get(scope).ok()?.span();
+                let mut uses = self
+                    .references_by_span
+                    .range((span.start(), 0)..(span.end(), 0))
+                    .filter_map(|(key, symbol)| (*symbol == chosen).then_some(*key));
+                if !uses
+                    .by_ref()
+                    .eq([super::span_key(first_use), super::span_key(last_use)])
+                {
+                    return None;
+                }
+            }
             Some((statement, id))
         } else {
             None
@@ -758,13 +803,13 @@ impl Checker<'_> {
         }
         Some(Site {
             scope,
-            statements: [first, alias, invoke],
+            statements: [first, invoke],
             prefix,
             split: self.unit_expression(split),
             call,
             when_condition,
             view_operand,
-            alias_use,
+            alias,
             initial,
             chosen,
             arms,

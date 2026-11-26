@@ -10,7 +10,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitConditionalAliasCleanup {
     scope: UnitStatementId,
-    statements: [UnitStatementId; 3],
+    statements: [UnitStatementId; 2],
+    alias_statement: Option<UnitStatementId>,
     prefix: Option<(UnitStatementId, UnitExpressionId)>,
     split: UnitExpressionId,
     when_condition: Option<UnitExpressionId>,
@@ -32,6 +33,7 @@ impl UnitConditionalAliasCleanup {
         Self {
             scope: statement(site.scope),
             statements: site.statements.map(statement),
+            alias_statement: site.alias.map(|(id, _)| statement(id)),
             prefix: site.prefix.map(|(id, call)| (statement(id), call)),
             split: site.split,
             when_condition: site.when_condition,
@@ -51,9 +53,14 @@ impl UnitConditionalAliasCleanup {
         self.scope
     }
 
-    /// Original immutable declaration, alias move, and terminal binding statements.
-    pub const fn statements(&self) -> [UnitStatementId; 3] {
+    /// Initial callable declaration and terminal invocation binding statements.
+    pub const fn statements(&self) -> [UnitStatementId; 2] {
         self.statements
+    }
+
+    /// Actual alias move, absent for the original retained lexical variable.
+    pub const fn alias_statement(&self) -> Option<UnitStatementId> {
+        self.alias_statement
     }
 
     /// Prior direct invocation that retained the same chosen environment and both guarded capture witnesses.
@@ -63,9 +70,10 @@ impl UnitConditionalAliasCleanup {
 
     /// All source statements in execution order.
     pub fn ordered_statements(&self) -> impl Iterator<Item = UnitStatementId> {
-        let [first, alias, terminal] = self.statements;
-        [first, alias]
+        let [first, terminal] = self.statements;
+        [first]
             .into_iter()
+            .chain(self.alias_statement)
             .chain(self.prefix.map(|(statement, _)| statement))
             .chain([terminal])
     }
@@ -190,7 +198,12 @@ impl UnitOwnedConditionalAliasCleanup {
         let statement = |id| UnitStatementId::new(site.call.source_unit(), id);
         Self {
             scope: statement(site.scope),
-            statements: site.statements.map(statement),
+            statements: [
+                site.statements[0],
+                site.alias.expect("owned alias has a move").0,
+                site.statements[1],
+            ]
+            .map(statement),
             split: site.split,
             call: site.call,
             initial: site.initial,

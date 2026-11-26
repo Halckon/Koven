@@ -243,10 +243,14 @@ impl DropPlanner<'_, '_> {
         };
         let site = &current.witness.site;
         if statement == site.statements[0] && symbol == site.initial {
-            current.first = state
+            let value = state
                 .position(symbol)
                 .map(|slot| state.values[slot].clone());
-        } else if statement == site.statements[1]
+            if site.alias.is_none() {
+                current.chosen = value.clone();
+            }
+            current.first = value;
+        } else if site.alias.is_some_and(|(alias, _)| statement == alias)
             && symbol == site.chosen
             && current.taken
             && state.position(site.initial).is_none()
@@ -287,7 +291,13 @@ impl DropPlanner<'_, '_> {
                 .ast()
                 .expressions()
                 .get(expression)
-                .is_ok_and(|node| node.span() == current.witness.site.alias_use);
+                .is_ok_and(|node| {
+                    current
+                        .witness
+                        .site
+                        .alias
+                        .is_some_and(|(_, span)| node.span() == span)
+                });
             current.invalid |=
                 !exact || value != original || std::mem::replace(&mut current.taken, true);
         }
@@ -344,7 +354,7 @@ impl DropPlanner<'_, '_> {
         };
         if current.invalid
             || current.armed.is_some()
-            || !current.taken
+            || current.taken != witness.site.alias.is_some()
             || current.chosen.as_ref() != Some(value)
             || current.view_end.as_ref() != witness.view.as_ref()
         {

@@ -99,9 +99,9 @@ mod tests {
             assert_eq!(proof.site.initial, fixture.local(0, "f"));
             assert_eq!(proof.site.chosen, fixture.local(0, "g"));
             assert_ne!(proof.site.initial, proof.site.chosen);
-            assert_eq!(fixture.sources.slice(proof.site.alias_use), Ok("f"));
+            assert_eq!(fixture.sources.slice(proof.site.alias.unwrap().1), Ok("f"));
             assert_eq!(
-                proof.site.alias_use.start(),
+                proof.site.alias.unwrap().1.start(),
                 OWNED_ALIAS.find("val g = f").unwrap() + "val g = ".len()
             );
             assert!(

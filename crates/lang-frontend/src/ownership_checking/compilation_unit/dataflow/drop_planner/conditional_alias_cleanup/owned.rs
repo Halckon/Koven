@@ -181,7 +181,7 @@ impl<'a> Plans<'a> {
             current.initial = state
                 .position(symbol)
                 .map(|slot| state.values[slot].clone());
-        } else if statement == site.statements[1] && symbol == site.chosen {
+        } else if site.alias.is_some_and(|(alias, _)| statement == alias) && symbol == site.chosen {
             if !current.transferred || state.position(site.initial).is_some() {
                 current.invalid = true;
             }
@@ -196,7 +196,7 @@ impl<'a> Plans<'a> {
         };
         if value.is_some_and(|value| value.symbol == current.witness.site.initial) {
             current.invalid |= current.initial.as_ref() != value
-                || span != Some(current.witness.site.alias_use)
+                || span != current.witness.site.alias.map(|(_, span)| span)
                 || std::mem::replace(&mut current.transferred, true);
         }
     }

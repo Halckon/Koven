@@ -9,6 +9,20 @@ fn each_selected_alias_is_formed_once_for_ordinary_provider_and_terminal_call() 
             "val used = chosen()",
             "for (_ in flags) { val invoked = chosen() }\nval used = chosen()",
         );
+    check_retained_provider(&source, true);
+}
+
+#[test]
+fn exact_original_invariant_callable_reuses_same_named_binding_through_provider() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, flags: List<Boolean>) {
+            var f: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })
+            for (_ in flags) { val invoked = f() }
+            val used = f()
+        }";
+    check_retained_provider(SOURCE, false);
+}
+
+fn check_retained_provider(source: &str, has_alias: bool) {
     let visible = source.replace(
         "fun read(xs: List<Int>) {}",
         "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"left\") } else { println(\"right\") } }",
@@ -25,7 +39,7 @@ fn each_selected_alias_is_formed_once_for_ordinary_provider_and_terminal_call() 
             }
             .unwrap()
         };
-        let unit = analyze(&source);
+        let unit = analyze(source);
         unit.assert_frontend_clean();
         use lang_frontend::{
             ownership_checking::{
@@ -80,6 +94,9 @@ fn each_selected_alias_is_formed_once_for_ordinary_provider_and_terminal_call() 
             receipts[0].prefix().map(|(statement, _)| statement),
             Some(provider)
         );
+        assert_eq!(receipts[0].alias_statement().is_some(), has_alias);
+        let (initial, chosen) = receipts[0].bindings();
+        assert_eq!(initial != chosen, has_alias);
         let (program, entry) = unit
             .lower_entry(unit.declaration("run", SymbolKind::Function))
             .expect("ordinary Refine must consume the retained provider prefix");
@@ -114,10 +131,12 @@ fn each_selected_alias_is_formed_once_for_ordinary_provider_and_terminal_call() 
             &run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3, 4, 6, 5, 7]),
             b"left\nright\nright\nleft\nleft\nleft\nleft\n",
         );
+        let callee = if has_alias { "chosen" } else { "f" };
         let extra = source.replace(
-            "{ val invoked = chosen() }",
-            "{ val invoked = chosen(); val extra = chosen() }",
+            &format!("{{ val invoked = {callee}() }}"),
+            &format!("{{ val invoked = {callee}(); val extra = {callee}() }}"),
         );
+        assert_ne!(source, extra);
         let unit = analyze(&extra);
         unit.assert_frontend_clean();
         assert!(
