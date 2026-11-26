@@ -252,6 +252,31 @@ impl RefineInputs<'_> {
                 }))
     }
 
+    fn inline_range_int_entry_operand(&self, value: lang_frontend::ast::ExpressionId) -> bool {
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind, parser::Expression,
+            type_checking::ParameterMode,
+        };
+        let Ok(node) = self.parsed.ast().expressions().get(value) else {
+            return false;
+        };
+        if !matches!(node.payload(), Expression::Name) {
+            return false;
+        }
+        let span = node.span();
+        let Some(symbol) = self.references.get(&(span.start(), span.end())).copied() else {
+            return false;
+        };
+        self.parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(&parameter, &mode)| {
+                parameter == symbol
+                    && mode == ParameterMode::Borrow
+                    && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+            })
+    }
+
     fn inline_range_iteration_exits(
         &self,
         plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
@@ -319,7 +344,7 @@ impl RefineInputs<'_> {
                         Expression::Return { value: None, .. } => Exit::Return(jump),
                         Expression::Return {
                             value: Some(value), ..
-                        } if ast.expressions().get(*value).ok().is_some_and(|node| {
+                        } if (ast.expressions().get(*value).ok().is_some_and(|node| {
                             let Expression::Literal(lang_frontend::parser::LiteralKind::Integer(
                                 kind @ lang_frontend::parser::IntegerLiteralKind::Unsuffixed,
                             )) = node.payload()
@@ -335,13 +360,18 @@ impl RefineInputs<'_> {
                                     )
                                 })
                                 .is_some()
-                        }) && self
-                            .typed
-                            .expression_type(UnitExpressionId::new(statement.source_unit(), *value))
-                            .and_then(|ty| self.typed.types().get(ty))
-                            == Some(&lang_frontend::type_checking::UnitTypeKind::Builtin(
-                                lang_frontend::type_checking::BuiltinType::Int,
-                            )) =>
+                        }) || (else_branch.is_none()
+                            && self.inline_range_int_entry_operand(*value)))
+                            && self
+                                .typed
+                                .expression_type(UnitExpressionId::new(
+                                    statement.source_unit(),
+                                    *value,
+                                ))
+                                .and_then(|ty| self.typed.types().get(ty))
+                                == Some(&lang_frontend::type_checking::UnitTypeKind::Builtin(
+                                    lang_frontend::type_checking::BuiltinType::Int,
+                                )) =>
                         {
                             Exit::Return(jump)
                         }

@@ -212,7 +212,7 @@ impl Checker<'_> {
                 self.is_nothing_expression(self.unit_expression(expr))
             })
         });
-        let valued_tail = if stop.is_some_and(|(_, _, valued)| valued) {
+        let valued_tail = if let Some((_, _, Some(value))) = stop {
             let tail = index.valued_iteration_tail(statement)?;
             if self
                 .typed
@@ -223,6 +223,8 @@ impl Checker<'_> {
                 .and_then(|ty| self.typed.types().get(ty))
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
                 || !self.inline_range_int_literal(tail.value)
+                || !(self.inline_range_int_literal(value)
+                    || self.inline_range_int_entry_parameter(tail.function, value))
             {
                 return None;
             }
@@ -257,7 +259,10 @@ impl Checker<'_> {
     // Admit one bare conditional break, continue, or return as the final body statement.
     // The condition is a typed Boolean name, and the branch contains no other
     // evaluation. All other jumps and conditional bodies remain blocked.
-    fn inline_range_iteration_jump(&self, statement: StatementId) -> Option<(Span, Span, bool)> {
+    fn inline_range_iteration_jump(
+        &self,
+        statement: StatementId,
+    ) -> Option<(Span, Span, Option<ExpressionId>)> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -310,13 +315,64 @@ impl Checker<'_> {
         let valued = match jump.payload() {
             Expression::Return {
                 value: Some(value), ..
-            } if self.inline_range_int_literal(*value) => true,
+            } if self.inline_range_int_literal(*value)
+                || (else_branch.is_none()
+                    && matches!(
+                        ast.expressions().get(*value).ok()?.payload(),
+                        Expression::Name
+                    )) =>
+            {
+                Some(*value)
+            }
             Expression::Return { value: None, .. }
             | Expression::Break { .. }
-            | Expression::Continue { .. } => false,
+            | Expression::Continue { .. } => None,
             _ => return None,
         };
         Some((choice.span(), jump.span(), valued))
+    }
+
+    fn inline_range_int_entry_parameter(
+        &self,
+        function: crate::ast::ItemId,
+        value: ExpressionId,
+    ) -> bool {
+        use crate::{
+            name_resolution::SymbolKind, ownership_checking::OwnershipBindingKind, parser::Item,
+        };
+        let ast = self.parsed.ast();
+        let Ok(node) = ast.expressions().get(value) else {
+            return false;
+        };
+        if !matches!(node.payload(), Expression::Name) {
+            return false;
+        }
+        let Some(symbol) = self.reference_symbol(node.span()) else {
+            return false;
+        };
+        let Some(ty) = self.typed.symbol_type(symbol) else {
+            return false;
+        };
+        if self.symbol_kind(symbol) != Some(SymbolKind::ValueParameter)
+            || self.typed.expression_type(self.unit_expression(value)) != Some(ty)
+            || self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || !self
+                .bindings
+                .get(&symbol)
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+        {
+            return false;
+        }
+        let Ok(function) = ast.items().get(function) else {
+            return false;
+        };
+        let Item::Function { parameters, .. } = function.payload() else {
+            return false;
+        };
+        parameters.iter().any(|parameter| {
+            parameter.mode_marker.is_none()
+                && self.marker_symbol(parameter.name).copied() == Some(symbol)
+        })
     }
 
     fn inline_range_int_literal(&self, id: ExpressionId) -> bool {

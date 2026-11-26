@@ -1,7 +1,7 @@
 //! Sparse, immutable candidates for the existing straight-line borrow-call gate.
 //! This is a scan cache, not a new admission proof or a CFG index.
 use crate::{
-    ast::{ExpressionId, StatementId, TypeRefId},
+    ast::{ExpressionId, ItemId, StatementId, TypeRefId},
     parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, PrefixOperator, Statement},
     source::{SourceId, Span},
 };
@@ -20,6 +20,7 @@ pub(super) struct AdmissionIndex {
 }
 
 pub(super) struct DirectForReturnTail {
+    pub(super) function: ItemId,
     pub(super) returns: TypeRefId,
     pub(super) value: ExpressionId,
     pub(super) span: Span,
@@ -40,12 +41,12 @@ impl AdmissionIndex {
             visits: std::cell::Cell::new(0),
         };
         let mut functions = Vec::new();
-        for (_, node) in parsed.ast().items().iter() {
+        for (item, node) in parsed.ast().items().iter() {
             index.visit();
             if matches!(node.payload(), Item::Function { .. }) {
                 functions.push(node.span());
                 if let Some((iteration, tail)) =
-                    Self::direct_for_return_tail(parsed, node.payload())
+                    Self::direct_for_return_tail(parsed, item, node.payload())
                 {
                     index
                         .direct_for_return_tails
@@ -110,6 +111,7 @@ impl AdmissionIndex {
 
     fn direct_for_return_tail(
         parsed: &ParsedFile,
+        function: ItemId,
         item: &Item,
     ) -> Option<(StatementId, DirectForReturnTail)> {
         let Item::Function {
@@ -157,6 +159,7 @@ impl AdmissionIndex {
         Some((
             *iteration,
             DirectForReturnTail {
+                function,
                 returns: *type_ref,
                 value: *value,
                 span: tail.span(),

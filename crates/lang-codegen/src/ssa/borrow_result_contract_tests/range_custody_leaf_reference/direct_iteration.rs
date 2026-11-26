@@ -61,6 +61,12 @@ fn direct_inline_range_iteration_zero_result_is_distinct_from_zero_iterations() 
 }
 
 #[test]
+fn direct_inline_range_iteration_returns_the_actual_entry_scalar() {
+    assert_direct_iteration(Some("return code"), true);
+    assert_direct_iteration(Some("return code"), false);
+}
+
+#[test]
 fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
     use crate::native_tests::boxed_enum_tests::unit_source::{SourceRejectionKind, UnitSource};
     let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
@@ -69,6 +75,8 @@ fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
     for (body, tail) in [
         ("observe(item); if (stop) { return 3 + 4 }", "return 9"),
         ("observe(item); if (stop) { return -1 }", "return 9"),
+        ("observe(item); if (stop) { return n }", "return 9"),
+        ("observe(item); if (stop) { return item }", "return 9"),
         (
             "observe(item); if (stop) { observe(item) } else { return 7 }",
             "return 9",
@@ -188,6 +196,17 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
             .replace("run(0, true);", "observe(run(0, true));")
             .replace("run(2, false);", "observe(run(2, false));")
             .replace("run(2, true);", "observe(run(2, true));")
+    } else {
+        source
+    };
+    let dynamic_return = jump == Some("return code");
+    let source = if dynamic_return {
+        source.replace("run(count: Int, stop: Boolean): Unit", "run(count: Int, stop: Boolean, code: Int): Int")
+            .replace("if (stop) { return code } }", "if (stop) { return code } }; return 9")
+            .replace(r#"else { println("wrong") }"#, r#"else if (item == 17) { println("17") } else if (item == 23) { println("23") } else { println("wrong") }"#)
+            .replace("run(0, true);", "observe(run(0, true, 17));")
+            .replace("run(2, false);", "observe(run(2, false, 23));")
+            .replace("run(2, true);", "observe(run(2, true, 17)); observe(run(2, true, 23));")
     } else {
         source
     };
@@ -390,7 +409,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         else {
             panic!("the entered loop tests the real stop argument");
         };
-        let [_, stop] = body.blocks[0].parameters.as_slice() else {
+        let [_, stop, ..] = body.blocks[0].parameters.as_slice() else {
             panic!("count and stop are distinct products");
         };
         assert!(body.instructions.iter().any(|inst| {
@@ -464,7 +483,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                     .iter()
                     .all(|op| retirement(op).is_none())
             );
-        } else if jump == "return" || valued_return.is_some() {
+        } else if jump == "return" || valued_return.is_some() || dynamic_return {
             let terminal = *leaving_path.last().expect("actual early path");
             assert!(matches!(term(terminal), TerminatorKind::Return { .. }));
             assert!(
@@ -489,6 +508,38 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 };
                 assert_value(terminal, value);
                 assert_value(normal, 9);
+            }
+            if dynamic_return {
+                let [_, _, code] = body.blocks[0].parameters.as_slice() else {
+                    panic!("one distinct code argument")
+                };
+                let TerminatorKind::Return { values } = term(terminal) else {
+                    panic!("actual early return")
+                };
+                let [value] = values.as_slice() else {
+                    panic!("one returned entry scalar")
+                };
+                assert!(body.instructions.iter().any(|inst| {
+                    inst.results.as_slice() == [EntityId::Value(*value)]
+                        && matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(loan) }
+                            if borne_by(EntityId::Loan(loan), *code))
+                }), "actual returned scalar is read from the original code parameter");
+                let normal = *linear(when_false).last().unwrap();
+                let TerminatorKind::Return { values } = term(normal) else {
+                    panic!("actual normal return")
+                };
+                let [value] = values.as_slice() else {
+                    panic!("one returned normal scalar")
+                };
+                assert!(
+                    body.instructions
+                        .iter()
+                        .any(|op| op.results == [EntityId::Value(*value)]
+                            && op.operation
+                                == Operation::Constant(
+                                    crate::ssa::model::ScalarConstant::Integer(9)
+                                ))
+                );
             }
             let leaving = path_ops(&leaving_path);
             assert_eq!(leaving.iter().filter(|op| ends_element(op)).count(), 1);
@@ -523,7 +574,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            if matches!(jump, "break" | "return") || valued_return.is_some() {
+            if matches!(jump, "break" | "return") || valued_return.is_some() || dynamic_return {
                 2
             } else {
                 1
@@ -539,9 +590,16 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         return;
     }
     if let Some(jump) = jump {
-        let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+        let releases: &[usize] = if dynamic_return {
+            &[0, 1, 2, 3]
+        } else {
+            &[0, 1, 2]
+        };
+        let output = run_counted_allocations_in_order(&llvm, releases);
         let expected: &[u8] = if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
+        } else if dynamic_return {
+            b"9\nzero\n7\n9\n9\nfull\n7\n17\n7\n23\njump\n"
         } else if jump == "return 0" {
             b"9\nzero\n7\n9\n9\nfull\n7\n0\njump\n"
         } else if jump == "return 7" {
