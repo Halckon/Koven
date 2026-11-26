@@ -9,6 +9,37 @@ use crate::{
 
 use super::{Checker, ExpressionUse, Flows, State, flow::merge_optional_state};
 
+/// Normal successors of an evaluated selector. Abrupt flow stays with the caller.
+pub(super) struct SelectorEdges<T> {
+    pub(super) matched: Option<T>,
+    pub(super) missed: Option<T>,
+}
+
+impl<T: Clone> SelectorEdges<T> {
+    /// A selector that has only an undifferentiated normal state uses that state
+    /// on both possible outcomes, never an invented state on an unreachable one.
+    pub(super) fn from_normal(normal: Option<T>, (can_match, can_miss): (bool, bool)) -> Self {
+        match (can_match, can_miss) {
+            (true, true) => Self {
+                matched: normal.clone(),
+                missed: normal,
+            },
+            (true, false) => Self {
+                matched: normal,
+                missed: None,
+            },
+            (false, true) => Self {
+                matched: None,
+                missed: normal,
+            },
+            (false, false) => Self {
+                matched: None,
+                missed: None,
+            },
+        }
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn check_if(
         &mut self,
@@ -167,13 +198,10 @@ impl Checker<'_> {
                         (can_match, can_miss),
                         flows.next.is_some(),
                     );
-                    let next = flows.next.take();
-                    if can_match {
-                        merge_optional_state(&mut body_state, next.clone());
-                    }
-                    if can_miss {
-                        condition_state = next;
-                    }
+                    let edges =
+                        SelectorEdges::from_normal(flows.next.take(), (can_match, can_miss));
+                    merge_optional_state(&mut body_state, edges.matched);
+                    condition_state = edges.missed;
                     prefix.merge(flows);
                 } else {
                     merge_optional_state(&mut body_state, Some(current.clone()));

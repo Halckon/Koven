@@ -284,13 +284,15 @@ impl DropPlanner<'_, '_> {
                     }
                     WhenCondition::TypeTest { .. } => (true, true),
                 };
-                if can_match {
-                    matched.push(input.clone());
+                let edges = super::super::control::SelectorEdges::from_normal(
+                    Some(input),
+                    (can_match, can_miss),
+                );
+                if let Some(incoming) = edges.matched {
+                    matched.push(incoming);
                     alternatives.push(alternative);
                 }
-                if can_miss {
-                    remaining = Some(input);
-                }
+                remaining = edges.missed;
             }
             if matched.is_empty() {
                 continue;
