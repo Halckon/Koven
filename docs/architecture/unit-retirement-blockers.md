@@ -18,7 +18,7 @@ E2 标准库同步 Range 用例 `ab7414be` 及 E3 借用接收者迁移 `20c5f44
 
 D10 在前一轮快照按 [ownership_iteration](../../crates/lang-frontend/tests/ownership_iteration.rs) 内直接或经
 helper 调用旧 `checked()` 的命名测试清点为 **51 项 / 14 个模块**。一个测试可包含多个原源码变体；
-这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，当时该集成目标 122 项测试全过。随后仅针对四项已有替代证据的旧误接收完成退役；`e62c9820` 的目标共 118 项（一次定向实测命中一项，其余 117 项未在该基线上重跑）。按 `1209128f` 的实际调用关系复核后，仍有 **47 项 / 14 个模块**直接或经 helper 使用该集成目标的旧 `checked()`；迁移下述原样循环入口的逐臂见证后，有 **46 项 / 14 个模块**；迁移原样同源拥有式耗尽见证后剩 **45 项 / 14 个模块**；随后迁移原样两次选择的闭包来源见证后剩 **44 项 / 14 个模块**；逗号 `when` 的原样用例迁移后移除空模块，当前剩 **43 项 / 13 个模块**使用该目标的旧 `checked()`；旧 Map 动态实例见证另在 crate 单测。43 不是全仓余量、独立缺陷数，也不等于逐项复验。D10-01、D10-02 的
+这不含该目标内的 Unit-only 用例，也不等于全仓只剩这些旧入口调用。该批仍用 Single 类型和所有权检查保留原见证；名称阶段换为公开 Unit 路由，保留其真实局部符号身份，退役直线、同轮条件、立即调用、闭包实参前缀及条件别名、两层条件及拥有式移交和分支替换原例及下述旧误接收用例后，当时该集成目标 122 项测试全过。随后仅针对四项已有替代证据的旧误接收完成退役；`e62c9820` 的目标共 118 项（一次定向实测命中一项，其余 117 项未在该基线上重跑）。按 `1209128f` 的实际调用关系复核后，仍有 **47 项 / 14 个模块**直接或经 helper 使用该集成目标的旧 `checked()`；迁移下述原样循环入口的逐臂见证后，有 **46 项 / 14 个模块**；迁移原样同源拥有式耗尽见证后剩 **45 项 / 14 个模块**；随后迁移原样两次选择的闭包来源见证后剩 **44 项 / 14 个模块**；逗号 `when` 的原样用例迁移后移除空模块，余 **43 项 / 13 个模块**；迁移外层 Borrow 元素的原样嵌套替换见证后，目前剩 **42 项 / 13 个模块**使用该目标的旧 `checked()`。旧 Map 动态实例见证另在 crate 单测。42 不是全仓余量、独立缺陷数，也不等于逐项复验。D10-01、D10-02 的
 本次旧源探针共 11 个原样变体：6 个停在所有权、5 个停在 SSA lowering，均未达 native；
 这不是 11 个独立语言缺陷或剩余测试的全量复验。 D10-01 补证（本地 `df499bde`）：旧 `loop_phi_entry_keeps_conditional_capture_sources_separate` 原样在两种严格 Unit 布局中通过前端，捕获来源仍分别是 `xs` 和 `ys`；随后普通 SSA 均在完整条件初始化式 `if (flag) ({ read(xs) }) else ({ read(ys) })` 报 `UnsupportedNode`，尚未进入循环 lowering，也没有原生验证。相同初始化式的单次末尾 调用对照通过；现有路径在各臂内直接形成、调用及清理，不运输合流后的 callable。 原循环必须只选一次、只形成一次选定环境，在零轮或多轮后仍由最后一次调用使用它， 然后才清理其借用与来源。随后双布局的实际 drop 计划显示两条分支各自都在 `BranchExit` 释放 `xs` 和 `ys`，包括选中闭包仍借用的 List；末次 `CallReturn` 只有 `f`，回边与耗尽的 provider 清理正常。只阻止该分支所选 List 的早释仍不够：普通状态合流按前驱共有根取交集，会丢掉两条不同的选中根。须逐臂保存实际拥有者与借用，末次调用后消费对应记录；上述缺陷复现时 SSA 尚拒绝，未观测到原生错误。邻近的显式不可变 alias 形态已在本地 `550daf12` 打通：只读、丢弃元素的共享 Boolean List `for` 体内一次调用，循环外再末次调用；各臂只形成一次，循环耗尽结束 provider 借用，末次调用后才释放所选环境与来源。双布局默认 SSA/LLVM 和 Mac 原生零、一、三轮通过；循环体加第二条调用仍不放行。其后本地 `9e0594d4` 已打通原样无 alias 的 `var f`：须证明两个实际调用引用同一词法槽且没有重绑或逃逸，循环外最后一次调用才释放环境；原样双布局普通 SSA/LLVM 和相应 Mac 原生零、一、三轮均通过。独立定向 `original_invariant_header_preserves_both_guarded_capture_roots` 已双布局验证同一个实际选择器、互斥臂各唯一真实闭包和不同的来源拥有者，以及各自实际入头、回边保留的身份。仅退役该旧 phi 用例；邻近退出和跨轮换绑的见证保留，原生证据沿用前次，不重跑。另一合同 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas` 在两个独立 `move` 环境捕获同一个 `xs`，循环体只写标记；原样双布局前端通过，默认 SSA 在完整初始化式（130–184）报 `UnsupportedNode`，未到循环或原生。不能以共享、不同根、体内调用的准入代替两臂拥有式槽身份。无循环、有显式 alias 的独立同源合同已在本地 `1d2739f5` 验收：真实两臂各自移交同一拥有者到不同环境，只有选中环境递归释放；双布局 SSA/LLVM 与 Mac 原生通过，缺少捕获或提前移动的负控不获凭据。随后本地 `39b050df` 已打通原样无 alias、只写标记的循环：两个实际拥有式槽一直保留到所选环境的末次调用。两布局 SSA/LLVM、对应原生真假零／三轮通过；若在循环内调用则仍不发布该凭据。[同源槽位迁移测试](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/same_root_owned.rs) 在两布局追踪实际选择臂各自独立的闭包类型、thunk 与环境值，确认字段 0 都取自同一原入口拥有者。普通 provider 的实际耗尽边保留该环境，结束 provider 借用后调用并唯一析构同一环境。正式 LLVM drop glue 从各自环境字段 0 取出并释放该原拥有者，没有另行释放原具名变量。只移除 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`；相邻跨轮及嵌套槽位测试保留。结构验收未复跑已通过的衍生 native。
 
@@ -110,9 +110,9 @@ D10-01 进一步区分了两个没有条件 RHS 的替换原例：
 D10-01 的有限正例 [`iteration_plan_exposes_finite_owned_capture_graph`](../../crates/lang-frontend/tests/ownership_iteration/recursive_capture_graph.rs)
 也保留：它逐个核对捕获图覆盖所有可达槽、以及实际入边的嵌套选择器和节点配对。普通
 Unit 的迭代计划没有同等实例图；递归用例被正确拒绝、或有限用例仅通过前端验证，都不能替代这份正向证据。
-[phi_layout.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs) 原样的外层
-Borrow 元素变体不在此前端拒绝之列，却在内层替换的 `{ read(n) }` 处报 SSA
-`UnsupportedNode`；必须证明两层迭代的原元素借用与内层替换清理，而不是把元素变为拥有值。
+外层 Borrow 元素变体 `loop_phi_layout_does_not_own_a_borrowed_outer_element_capture` 已单独迁移。[原样 Unit 测试](../../crates/lang-codegen/src/ssa/refine/build/container_for/first_borrowed_rebind/native_roles.rs) 在两种布局的默认 SSA 中沿实际入边验证：首轮和继续轮的捕获均借用入口 `xs` 投影出的外层元素，不是内层 `flags`，且无该元素的独立 owner 或 Drop。
+零轮只调用并释放原薄闭包；非零轮在真实回边成对传递各轮的新闭包和子借用，调用并退役选中闭包后才结束外层元素。原样默认 LLVM 与补充输出的 0/1/3 轮双 donor macOS 原生验证覆盖此形态，不推广到上文任意跨轮 owned 来源。
+旧 `phi_layout.rs` 仅移除这一个见证，同模块其它合同不变。
 
 D10-02 中两个只有一个静态候选的原例见
 [enclosing_owned_captures.rs](../../crates/lang-frontend/tests/ownership_iteration/enclosing_owned_captures.rs)：

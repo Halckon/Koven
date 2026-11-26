@@ -241,53 +241,6 @@ fn loop_phi_layout_separates_captured_owner_slots_for_prior_and_current_environm
 }
 
 #[test]
-fn loop_phi_layout_does_not_own_a_borrowed_outer_element_capture() {
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(xs: List<List<Int>>, flags: List<Boolean>) {
-            for (n in xs) {
-                var f: () -> Unit = {}
-                for (_ in flags) { f = ({ read(n) }) }
-                val used = f()
-            }
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let inner = owned
-        .iterations()
-        .iter()
-        .find(|plan| {
-            sources
-                .slice(
-                    parsed
-                        .ast()
-                        .statements()
-                        .get(plan.descriptor().statement())
-                        .unwrap()
-                        .span(),
-                )
-                .unwrap()
-                .starts_with("for (_ in flags)")
-        })
-        .unwrap();
-    let capture = owned
-        .captures()
-        .iter()
-        .find(|capture| sources.slice(capture.reference_span()).unwrap() == "n")
-        .unwrap();
-    let origins = inner
-        .closure_phis()
-        .iter()
-        .flat_map(|phi| phi.origins())
-        .filter(|origin| origin.closure() == capture.lambda())
-        .collect::<Vec<_>>();
-    assert!(!origins.is_empty());
-    assert!(
-        origins.iter().all(|origin| origin.sources().is_empty()),
-        "Borrow element has no owner to transport"
-    );
-}
-
-#[test]
 fn nested_phi_capture_drop_uses_the_root_layout_slot() {
     use lang_frontend::ownership_checking::{
         CleanupCondition, ClosureCaptureSource, DropPoint, DropTarget, IterationPhiBoundary,

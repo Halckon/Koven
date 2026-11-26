@@ -2,7 +2,8 @@
 use crate::{
     native_tests::{TestDirectory, boxed_enum_tests::unit_source::UnitSource},
     ssa::model::{
-        BlockId, ClosureCaptureOperand, Edge, EntityId, Function, Operation, TerminatorKind,
+        BlockId, ClosureCaptureOperand, Edge, EntityId, EntityType, Function, LoanKind, Operation,
+        TerminatorKind,
     },
 };
 use lang_frontend::name_resolution::SymbolKind;
@@ -111,7 +112,7 @@ fn source_native_rebind_tracks_physical_steady_generations_and_distinct_donors()
     }
 }
 
-fn trace_steady_pair(run: &Function) {
+fn trace_steady_pair(run: &Function) -> (BlockId, EntityId, EntityId) {
     let ops = |block: BlockId| {
         run.block(block)
             .unwrap()
@@ -270,4 +271,241 @@ fn trace_steady_pair(run: &Function) {
                 Operation::BorrowEnd { loan } if loan == donor || loan == final_loan
             ))
     );
+    (
+        first.0,
+        EntityId::Loan(first_pair.3),
+        EntityId::Loan(steady_pair.3),
+    )
+}
+
+/// Check the independent contract of Single's absent owned capture origins:
+/// all the real loop-carried environments borrow the actual outer element,
+/// not an owned value of its type, on both first and steady routes.
+#[test]
+fn exact_outer_borrow_is_not_an_owned_inner_transport() {
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("borrowed-nested-original.ko", ORIGINAL)
+        } else {
+            UnitSource::analyze("borrowed-nested-original.ko", ORIGINAL)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let (first_block, first, steady) = trace_steady_pair(run);
+        assert_exact_donor_and_zero(run, first_block, first, steady);
+    }
+}
+
+fn incoming(kind: &TerminatorKind) -> Vec<&Edge> {
+    match kind {
+        TerminatorKind::Branch(edge) => vec![edge],
+        TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => vec![when_true, when_false],
+        TerminatorKind::Return { .. } => vec![],
+        other => panic!("not part of the exact sequential CFG: {other:?}"),
+    }
+}
+
+/// Traverse actual SSA bindings on all incoming edges; close a cycle only
+/// after visiting every input, and require an independently defined root.
+fn physical_origins(
+    function: &Function,
+    start: EntityId,
+    follow_reborrow: bool,
+) -> std::collections::BTreeSet<EntityId> {
+    use std::collections::BTreeSet;
+    let mut visited = BTreeSet::new();
+    let mut roots = BTreeSet::new();
+    let mut work = vec![start];
+    while let Some(id) = work.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if let Some(inst) = function
+            .instructions
+            .iter()
+            .find(|inst| inst.results.contains(&id))
+        {
+            if follow_reborrow && let Operation::SharedReborrow { source } = inst.operation {
+                work.push(EntityId::Loan(source));
+            } else {
+                roots.insert(id);
+            }
+            continue;
+        }
+        let (block, index) = function
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .parameters
+                    .iter()
+                    .position(|param| *param == id)
+                    .map(|pos| (block, pos))
+            })
+            .expect("actual instruction result or block parameter");
+        if block.id == function.blocks[0].id {
+            roots.insert(id);
+            continue;
+        }
+        let mut predecessors = 0;
+        for edge in function
+            .blocks
+            .iter()
+            .flat_map(|b| incoming(&b.terminator.as_ref().unwrap().kind))
+            .filter(|edge| edge.target == block.id)
+        {
+            let source = edge.arguments[index];
+            assert_eq!(
+                function.entity(source).unwrap().ty,
+                function.entity(id).unwrap().ty
+            );
+            work.push(source);
+            predecessors += 1;
+        }
+        assert!(predecessors > 0);
+    }
+    assert!(!roots.is_empty(), "not only a loop-carried cycle");
+    roots
+}
+
+fn assert_exact_donor_and_zero(
+    function: &Function,
+    first_block: BlockId,
+    first: EntityId,
+    steady: EntityId,
+) {
+    let definition = |id| {
+        function
+            .instructions
+            .iter()
+            .find(|inst| inst.results.contains(&id))
+    };
+    let roots = physical_origins(function, first, false);
+    assert_eq!(physical_origins(function, steady, false), roots);
+    let actual = roots.into_iter().collect::<Vec<_>>();
+    let [donor] = actual.as_slice() else {
+        panic!("one actual outer donor: {actual:?}");
+    };
+    let EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: element,
+    } = function.entity(*donor).unwrap().ty
+    else {
+        panic!("the outer donor must stay a real shared loan");
+    };
+    let Operation::BorrowBegin {
+        place,
+        kind: LoanKind::Shared,
+    } = definition(*donor).unwrap().operation
+    else {
+        panic!("actual donor must originate at the outer element borrow");
+    };
+    let Operation::ContainerElementPlace { owner, .. } =
+        definition(EntityId::Place(place)).unwrap().operation
+    else {
+        panic!("outer element must come from a provider place");
+    };
+    let entry = &function.blocks[0];
+    let [xs @ EntityId::Loan(_), flags @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
+        panic!("original Borrow parameters");
+    };
+    assert_ne!(xs, flags);
+    assert_eq!(
+        physical_origins(function, owner, true),
+        [*xs].into_iter().collect()
+    );
+    assert!(
+        !function
+            .values
+            .iter()
+            .any(|slot| slot.ty == EntityType::Value(element)),
+        "there may not be a standalone SSA owner of the borrowed element (and thus no independent Drop)"
+    );
+    assert!(!function.instructions.iter().any(|inst| matches!(inst.operation,
+        Operation::Drop { owner } if function.entity(EntityId::Value(owner)).unwrap().ty == EntityType::Value(element)
+    )));
+
+    let real_drop = function
+        .block(first_block)
+        .unwrap()
+        .instructions
+        .iter()
+        .filter_map(|id| match function.instruction(*id).unwrap().operation {
+            Operation::Drop { owner } => Some(EntityId::Value(owner)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [retired_thin] = real_drop.as_slice() else {
+        panic!("first iteration retires one real thin slot");
+    };
+    let gates = function
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } if when_true.target == first_block => Some(when_false),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [zero] = gates.as_slice() else {
+        panic!("exact first gate");
+    };
+    let mut thin_invocations = vec![];
+    let mut cursor = zero.target;
+    let mut visited = std::collections::BTreeSet::new();
+    let thin_roots = physical_origins(function, *retired_thin, false);
+    let thin_root = thin_roots.iter().copied().collect::<Vec<_>>();
+    let [physical] = thin_root.as_slice() else {
+        panic!("one true thin initializer");
+    };
+    assert!(matches!(
+        definition(*physical).unwrap().operation,
+        Operation::FunctionAddress { .. }
+    ));
+    loop {
+        assert!(visited.insert(cursor), "zero has no inner body backedge");
+        let block = function.block(cursor).unwrap();
+        for id in &block.instructions {
+            let op = &function.instruction(*id).unwrap().operation;
+            match op {
+                Operation::ClosureConstruct { .. } => panic!("zero cannot form a concrete capture"),
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } => {
+                    assert!(arguments.is_empty());
+                    let actual = EntityId::Value(*callable);
+                    assert_eq!(physical_origins(function, actual, false), thin_roots);
+                    thin_invocations.push(actual);
+                }
+                Operation::Drop { owner } => {
+                    let actual = EntityId::Value(*owner);
+                    assert_eq!(thin_invocations, [actual]);
+                    assert_eq!(physical_origins(function, actual, false), thin_roots);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+            panic!("zero must reach its exact terminal before branching");
+        };
+        cursor = next.target;
+    }
 }
