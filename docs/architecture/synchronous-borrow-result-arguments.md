@@ -166,7 +166,7 @@ Range 生产者，例如 `observe(take(id(xs), 1))`：来源是第一个 Borrow 
 Int 字面量；固定同步消费和显式借用绑定均允许第二个实参读取已形成的不可变局部 Int，例如
 `val n: Int = 2; observe(take(id(xs), n))`。两个实参都无命名或模式改写；真实标准库
 函数体继续由原有证明与信任边界验证。可变名称、调用中计算 count 仍不开放。
-不放开普通应用的原语权限、返回 Range、循环或任意提前退出。
+上述短期消费不扩大普通应用的原语或 Range 生产者权限。本地 `e54304dc` 另在已授权标准库源中支持狭义表达式体 `firstViaBorrow(xs) = take(entryListIdentity(xs), 1)`：实际两条 Shared 借用均根于同一入口 List，`RangeReturn` 交付其保护链，不提前释放。双布局 SSA/LLVM 和 macOS 原生已验证：调用方读两次后可移动原 List，物理释放一次；同源块式近例仍报 L0164，不新增公开 API 或通用 ABI。
 
 源限定 `RangeUseFact` 在正常结果到达实际消费者时发布两条不同的来源：普通 `id` 真实
 来源 loan，以及 Range 消费 `id(xs)` 的实参 loan。既有 `BorrowCallUseFact` 不因此出现；
