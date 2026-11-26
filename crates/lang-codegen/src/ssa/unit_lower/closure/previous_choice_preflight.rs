@@ -1,4 +1,4 @@
-//! Test-only consumer of the actual sealed four-path planner receipt.
+//! Declarations and caller indexing for sealed, guarded previous-closure choices.
 use super::*;
 use crate::ssa::model::CallableSignature;
 use lang_frontend::ownership_checking::{
@@ -21,6 +21,9 @@ pub(in crate::ssa) fn index(
     choices: &Choices,
     functions: &[FunctionPlan],
 ) -> Result<CallerIndex, LoweringError> {
+    if choices.is_empty() {
+        return Ok(CallerIndex::new());
+    }
     let owners = functions
         .iter()
         .map(|function| (function.instance.source_token(), function.id))
