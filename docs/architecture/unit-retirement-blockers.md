@@ -192,7 +192,7 @@ E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。M
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给
 后续调用。caller 按源限定调用 ID 索引，不按每个匹配调用重扫文件根；相邻调用方的退出证明
-互相独立。其余前缀仍由原准入约束拒绝。进一步边界见
+互相独立。本地 `bd2f8e34` 另外打通具名外来共享 Reader 的单借用实参正常调用；两根三借用使用真实同次清理凭据。提前返回的组合仍不准入。进一步边界见
 [同步 Borrow 实参](synchronous-borrow-result-arguments.md#本地候选后序实参裸-return)。
 
 规格与例外以 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)、
