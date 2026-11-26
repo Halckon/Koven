@@ -2,6 +2,97 @@
 use super::*;
 
 impl Checker<'_> {
+    // Origins keep inner captures live. A named concrete MoveOnly callee also
+    // needs its own storage to remain valid while later operands evaluate.
+    fn holds_concrete_move_callee(
+        &self,
+        call: UnitExpressionId,
+        symbol: UnitSymbolId,
+        origins: &BTreeSet<UnitExpressionId>,
+        state: &State,
+    ) -> bool {
+        // Different concrete formations may feed this same storage. The
+        // argument must preserve the binding regardless of the branch selected.
+        !origins.is_empty()
+            && origins
+                .iter()
+                .all(|lambda| self.capture_index.contains_lambda(*lambda))
+            && state.closures.get(&symbol) == Some(origins)
+            && self.typed.call(call).is_some_and(|descriptor| {
+                descriptor.target() == crate::type_checking::UnitCallTarget::FunctionValue
+            })
+            && self
+                .typed
+                .symbol_type(symbol)
+                .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn hold_call_closure(
+        &mut self,
+        call: UnitExpressionId,
+        operand: ExpressionId,
+        is_callee: bool,
+        flows: &mut Flows,
+    ) -> Result<(), OwnershipCheckingError> {
+        if let Some(state) = &mut flows.next {
+            let origins = self.closure_origins(operand, state)?;
+            if !origins.is_empty() {
+                let mut exclusive = false;
+                if !self.capture_index.roots.is_empty() {
+                    let environments = state.closure_tree(origins.iter().copied());
+                    exclusive = environments
+                        .iter()
+                        .any(|lambda| self.capture_index.roots.contains_key(lambda));
+                    if exclusive {
+                        let operand = self.unit_expression(operand);
+                        self.call_capture_sources
+                            .entry((call, operand))
+                            .or_default()
+                            .extend(environments.iter().flat_map(|lambda| {
+                                self.capture_index
+                                    .borrowed_sources
+                                    .get(lambda)
+                                    .into_iter()
+                                    .flatten()
+                                    .copied()
+                            }));
+                    }
+                }
+                if exclusive
+                    && self.allowed_borrow_call == Some(call.expression())
+                    && self.borrowed_call_source(call.expression()) == Some(operand)
+                {
+                    self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "borrow result cannot yet retain an exclusive closure environment",
+                        self.parsed.ast().expressions().get(operand)?.span(),
+                    )?;
+                }
+                if is_callee
+                    && let Some(symbol) = self.expression_root_symbol(operand)?
+                    && (exclusive || self.holds_concrete_move_callee(call, symbol, &origins, state))
+                {
+                    state.loans.push(ActiveLoan {
+                        owner: ActiveLoanOwner::Call(call),
+                        target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(
+                            symbol,
+                            Vec::new(),
+                        )),
+                        kind: LoanKind::Shared,
+                        reserved: false,
+                        origin: self.parsed.ast().expressions().get(operand)?.span(),
+                    });
+                }
+                state
+                    .pending_closure_calls
+                    .entry(call)
+                    .or_default()
+                    .extend(origins);
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn finish_call_closures(
         &mut self,
         call: UnitExpressionId,
