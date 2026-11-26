@@ -160,8 +160,19 @@ fun run(own xs: List<Int>) {
 
 #[test]
 fn unit_recursively_drops_the_actual_owned_closure_capture() {
-    let unit =
-        UnitSource::analyze("recursive-capture-cleanup.ko", RECURSIVE_OWNED_CAPTURE).unwrap();
+    assert_recursive_owned_capture(RECURSIVE_OWNED_CAPTURE, false);
+}
+
+fn assert_recursive_owned_capture(source: &str, rooted: bool) {
+    let analyze = |text| {
+        if rooted {
+            UnitSource::analyze_rooted("recursive-capture-cleanup.ko", text)
+        } else {
+            UnitSource::analyze("recursive-capture-cleanup.ko", text)
+        }
+        .unwrap()
+    };
+    let unit = analyze(source);
     unit.assert_frontend_clean();
     let (program, entry) = unit
         .lower_entry(unit.declaration("run", SymbolKind::Function))
@@ -249,34 +260,43 @@ fn unit_recursively_drops_the_actual_owned_closure_capture() {
     assert_eq!(invoke.block, end.block);
     assert!(opened.id.index() < invoke.id.index() && invoke.id.index() < end.id.index());
 
-    let visible = RECURSIVE_OWNED_CAPTURE.replace(
+    let visible = source.replace(
         "fun read(xs: List<Int>) {}",
         "fun read(xs: List<Int>) { if (xs.size == 2) { println(\"child\") } }",
     );
     let executable = format!("{visible}\nfun entry(): Unit {{ run(listOf(1, 2)) }}");
-    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
-        "recursive-capture-cleanup.ko",
-        &executable,
-    );
+    let llvm = analyze(&executable).lower_to_llvm();
     let output =
         crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"child\n");
 }
 
 #[test]
-fn concrete_capture_needs_an_immutable_proven_initializer() {
+fn concrete_capture_uses_a_mutable_name_only_with_unique_proven_initializer() {
     let text = RECURSIVE_OWNED_CAPTURE.replace("val base:", "var base:");
-    let unit = UnitSource::analyze("recursive-capture-boundary.ko", &text).unwrap();
-    unit.assert_frontend_clean();
-    let error = unit
-        .lower_entry(unit.declaration("run", SymbolKind::Function))
-        .err()
-        .expect("this route must not infer an environment from a mutable callable");
-    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-    assert_eq!(
-        error.span.and_then(|span| unit.sources().slice(span).ok()),
-        Some("base")
-    );
+    for rooted in [false, true] {
+        assert_recursive_owned_capture(&text, rooted);
+        for independent_use in ["val beforehand = base()", "base = move {}"] {
+            let negative =
+                text.replace("val outer:", &format!("{independent_use}\n    val outer:"));
+            let unit = if rooted {
+                UnitSource::analyze_rooted("recursive-capture-boundary.ko", &negative)
+            } else {
+                UnitSource::analyze("recursive-capture-boundary.ko", &negative)
+            }
+            .unwrap();
+            unit.assert_frontend_clean();
+            let error = unit
+                .lower_entry(unit.declaration("run", SymbolKind::Function))
+                .err()
+                .expect("a second use must not certify a unique reaching initializer");
+            assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+            assert_eq!(
+                error.span.and_then(|span| unit.sources().slice(span).ok()),
+                Some("base")
+            );
+        }
+    }
 }
 
 #[test]

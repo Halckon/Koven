@@ -54,8 +54,8 @@ pub(super) fn named_iteration_elements(
 
 /// Require a same-instance, already planned closure with one
 /// checked List capture or a shared borrow of a named Int element.
-/// For the named element case only, a variable with the capture as its sole
-/// reference also has exactly the literal initializer as its reaching value.
+/// A variable's sole reference must be the actual capture, and the
+/// initializer must be a named element borrow or an owned List capture.
 /// The caller owns the closure, not the underlying borrowed place.
 /// No layout is inferred from the signature.
 pub(super) fn owned_literal(
@@ -103,13 +103,24 @@ pub(super) fn owned_literal(
         && field.effect == ClosureCaptureEffect::Borrow
         && builtin_type(typed, field.unit_ty) == Some(BuiltinType::Int)
         && iteration_elements.get(&field.symbol) == Some(&field.unit_ty);
+    let owned_list = field.mode == ClosureCaptureMode::Owned
+        && field.effect == ClosureCaptureEffect::Move
+        && matches!(
+            typed.types().get(field.unit_ty),
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::List,
+                ..
+            })
+        );
     (plan.enclosing.is_none()
         && plan.environment.is_some()
         && typed.expression_type(id) == Some(concrete)
         && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
         && checked_capture
         && (kind == VariableKind::Val
-            || (kind == VariableKind::Var && named_scalar_element && is_only_use()))
+            || (kind == VariableKind::Var
+                && (named_scalar_element || owned_list)
+                && is_only_use()))
         && (named_scalar_element
             || matches!(
                 typed.types().get(field.unit_ty),
