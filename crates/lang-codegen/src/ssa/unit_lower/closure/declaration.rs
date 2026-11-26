@@ -81,3 +81,33 @@ pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::R
             .collect(),
     }
 }
+
+pub(super) fn lambda_tail_expression(
+    parsed: &lang_frontend::parser::ParsedFile,
+    body: StatementId,
+    span: Span,
+) -> Result<ExpressionId, LoweringError> {
+    use lang_frontend::parser::Statement;
+
+    let body = parsed
+        .ast()
+        .statements()
+        .get(body)
+        .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
+    let Statement::LambdaBody { elements } = body.payload() else {
+        return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+    };
+    let last = elements
+        .last()
+        .copied()
+        .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
+    let last = parsed
+        .ast()
+        .statements()
+        .get(last)
+        .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
+    let Statement::Expression { expression } = last.payload() else {
+        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+    };
+    Ok(*expression)
+}

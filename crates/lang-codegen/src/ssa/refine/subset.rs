@@ -131,6 +131,26 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         view_symbols: BTreeSet::new(),
         string_when_reads: BTreeSet::new(),
     };
+    if let RefineBody::Lambda(parent) = &inputs.body
+        && parent.environment.is_some()
+        && let [field] = parent.captures.as_slice()
+        && field.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Owned
+        && field.storage == field.target
+        && field.callable_view.is_some()
+        && inputs.callables.len() == 1
+        && let Some(child) = inputs.callables.values().next()
+        && let [borrow] = child.captures.as_slice()
+        && borrow.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+        && borrow.effect == lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+        && borrow.checked_callable_layout
+        && borrow.captured_view.is_none()
+        && borrow.symbol == field.symbol
+        && borrow.ty == field.target
+    {
+        checker
+            .callable_ssa_types
+            .insert(field.symbol, field.target);
+    }
     let mut signature_types: Vec<_> = inputs
         .parameters
         .iter()

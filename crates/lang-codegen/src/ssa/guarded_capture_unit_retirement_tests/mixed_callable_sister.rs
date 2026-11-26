@@ -482,3 +482,159 @@ fn thin_choice_checked_layout_feeds_ordinary_selected_caller() {
         "lawful original shape ordinary lowering: {results:?}"
     );
 }
+
+#[test]
+fn readonly_nested_child_calls_the_original_selection_natively() {
+    const SOURCE: &str = r#"
+fun run(flag: Boolean) {
+    val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
+    val outer: move () -> Unit = move {
+        val f = { base() }
+        val used = f()
+    }
+    val used = outer()
+    val repeated = outer()
+}
+fun entry(): Unit { run(true); run(false); run(true); run(false) }
+"#;
+    for rooted in [false, true] {
+        let analyze = |source: &str| {
+            if rooted {
+                UnitSource::analyze_rooted("thin-choice-child.ko", source)
+            } else {
+                UnitSource::analyze("thin-choice-child.ko", source)
+            }
+        };
+        let unit = analyze(SOURCE).unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("entry", SymbolKind::Function))
+            .unwrap_or_else(|e| panic!("{rooted}: {e:?}"));
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let entry_body = module.function(entry).unwrap();
+        let run = entry_body
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::DirectCall { callee, .. } => module.function(callee),
+                _ => None,
+            })
+            .unwrap();
+        let flag_splits: Vec<_> = run
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator.as_ref()?.kind {
+                TerminatorKind::Conditional { condition, .. } => Some(*condition),
+                _ => None,
+            })
+            .collect();
+        let [condition] = flag_splits.as_slice() else {
+            panic!("one actual selector");
+        };
+        let [flag] = run.blocks[0].parameters.as_slice() else {
+            panic!("original flag");
+        };
+        assert!(EntityId::Value(*condition) == *flag || run.instructions.iter().filter(|inst| {
+            matches!(inst.operation, Operation::Read { source: PlaceAccess::Loan(read) } if EntityId::Loan(read) == *flag)
+        }).map(|inst| inst.results.as_slice()).eq([&[EntityId::Value(*condition)][..]]));
+        let outer = run
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::ClosureConstruct { thunk, .. } => module.function(thunk),
+                _ => None,
+            })
+            .unwrap();
+        let [projection, reborrow, construct, invoke, drop_child, end] =
+            outer.instructions.as_slice()
+        else {
+            panic!("one scoped child lifecycle: {:?}", outer.instructions);
+        };
+        let [outer_env] = outer.blocks[0].parameters.as_slice() else {
+            panic!("outer holds only its environment");
+        };
+        let [EntityId::Loan(parent_loan)] = projection.results.as_slice() else {
+            panic!("physical parent field loan");
+        };
+        let [EntityId::Loan(child_loan)] = reborrow.results.as_slice() else {
+            panic!("physical child reborrow");
+        };
+        let [EntityId::Value(child_value)] = construct.results.as_slice() else {
+            panic!("actual child environment");
+        };
+        assert!(
+            matches!(projection.operation, Operation::SharedFieldLoan { base, field: 0 } if EntityId::Loan(base) == *outer_env)
+        );
+        assert_eq!(
+            reborrow.operation,
+            Operation::SharedReborrow {
+                source: *parent_loan
+            }
+        );
+        let Operation::ClosureConstruct {
+            thunk, captures, ..
+        } = &construct.operation
+        else {
+            panic!("one child");
+        };
+        assert!(
+            matches!(captures.as_slice(), [ClosureCaptureOperand::Shared(loan)] if loan == child_loan)
+        );
+        assert!(
+            matches!(invoke.operation, Operation::CallableInvoke { callable, .. } if callable == *child_value)
+        );
+        assert_eq!(
+            drop_child.operation,
+            Operation::Drop {
+                owner: *child_value
+            }
+        );
+        assert_eq!(end.operation, Operation::BorrowEnd { loan: *parent_loan });
+        let child = module.function(*thunk).unwrap();
+        assert!(
+            child
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.operation, Operation::CallableInvokeView { .. }))
+        );
+
+        let thick = SOURCE
+            .replace(
+                "fun run(flag: Boolean) {",
+                "fun run(flag: Boolean) { val captured = 7;",
+            )
+            .replacen(
+                r#"move { println("left") }"#,
+                r#"move { val used = captured; println("left") }"#,
+                1,
+            );
+        let negative = analyze(&thick).expect("actual thick producer is legal in the checker");
+        assert!(negative.ownership().captures().len() > unit.ownership().captures().len());
+        assert_eq!(
+            negative
+                .lower_entry(negative.declaration("entry", SymbolKind::Function))
+                .err()
+                .expect("the thick branch cannot prove the exact parent pointer field")
+                .kind,
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+        );
+
+        let directory = crate::native_tests::TestDirectory::create();
+        let input = directory.join("nested-thin-child.ll");
+        let output = directory.join("nested-thin-child");
+        std::fs::write(&input, ir).unwrap();
+        let linked = std::process::Command::new(crate::test_support::ir_clang())
+            .arg(input)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        crate::native_tests::boxed_enum_tests::assert_success(
+            &std::process::Command::new(output).output().unwrap(),
+            b"left\nleft\nright\nright\nleft\nleft\nright\nright\n",
+        );
+    }
+}

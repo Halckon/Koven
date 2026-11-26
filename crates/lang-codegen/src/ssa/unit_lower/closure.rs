@@ -383,9 +383,23 @@ pub(in crate::ssa) mod layout {
                 let mut parents = lambdas
                     .iter()
                     .filter(|(_, owner)| strictly_contains(*owner, span));
-                let enclosing = if let Some(&(lambda, _)) = parents.next() {
+                let mut thin_parent = None;
+                let enclosing = if let Some(&(lambda, parent_span)) = parents.next() {
                     let parent = UnitExpressionId::new(instance.source_unit(), lambda);
-                    if parents.next().is_some() || !nested::admit(owned, typed, id, parent) {
+                    let list = nested::admit(owned, typed, id, parent);
+                    if !list
+                        && nested::thin_child(
+                            owned,
+                            typed,
+                            parsed,
+                            id,
+                            parent,
+                            (names, &references),
+                        )
+                    {
+                        thin_parent = Some(parent_span);
+                    }
+                    if parents.next().is_some() || (thin_parent.is_none() && !list) {
                         return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
                     }
                     Some(parent)
@@ -511,7 +525,7 @@ pub(in crate::ssa) mod layout {
                     Some(BuiltinType::Unit | BuiltinType::Nothing)
                 );
                 let result_expression = returns_value
-                    .then(|| lambda_tail_expression(parsed, *body, span))
+                    .then(|| declaration::lambda_tail_expression(parsed, *body, span))
                     .transpose()?;
                 if returns_value && typed.copyability(return_type) == Copyability::MoveOnly {
                     let tail = result_expression
@@ -698,110 +712,137 @@ pub(in crate::ssa) mod layout {
                         ));
                     }
                     let capture_span = capture.reference_span();
-                    let checked = if capture.mode() == ClosureCaptureMode::Owned
-                        && capture.effect() == ClosureCaptureEffect::Move
-                        && capture_layout::unit_callable(typed, concrete)
+                    let checked = if thin_parent.is_some()
+                        || (capture.mode() == ClosureCaptureMode::Owned
+                            && capture.effect() == ClosureCaptureEffect::Move
+                            && capture_layout::unit_callable(typed, concrete))
                     {
                         let locals = local_initializers
                             .entry(instance.source_unit())
                             .or_insert_with(|| capture_layout::local_initializers(parsed));
-                        capture_layout::owned_literal(
-                            (&closures, instance.source_token()),
-                            (names, typed, owned),
-                            (
-                                locals,
-                                iteration_elements.get_or_insert_with(|| {
-                                    capture_layout::named_iteration_elements(typed)
-                                }),
-                            ),
-                            symbol,
-                            concrete,
-                            (instance.span(), capture_span),
-                            || {
-                                let index = mutable_layout.get_or_insert_with(|| {
-                                    MutablePointerLayoutFacts::index(names, typed, parsed_by_source)
-                                });
-                                index.references.get(&symbol).is_some_and(|uses| {
-                                    if alternative_site.as_ref().is_some_and(|site| {
-                                        site.certified_exclusive_base_use(id, uses, capture_span)
-                                    }) {
-                                        return true;
-                                    }
-                                    uses.as_slice() == [capture_span]
-                                })
-                            },
-                        )
-                        .or_else(|| {
-                            owned_pointer_capture_layout(
-                                parsed,
-                                (names, typed, owned),
-                                locals,
-                                symbol,
-                                concrete,
-                                (instance.span(), capture_span),
-                                |binding| {
-                                    let index = mutable_layout.get_or_insert_with(|| {
-                                        MutablePointerLayoutFacts::index(
-                                            names,
-                                            typed,
-                                            parsed_by_source,
-                                        )
-                                    });
-                                    let uses = index.references.get(&symbol)?;
-                                    // The actual capture and its one later reset are
-                                    // the only allowed direct uses of this slot.
-                                    let [first, second] = uses.as_slice() else {
-                                        return None;
-                                    };
-                                    let reset = match (*first, *second) {
-                                        (capture, reset) if capture == capture_span => reset,
-                                        (reset, capture) if capture == capture_span => reset,
-                                        _ => return None,
-                                    };
-                                    if reset.start() <= capture_span.start() {
-                                        return None;
-                                    }
-                                    let for_span = index.containing_for(
-                                        symbol.source_unit(),
+                        let checked = thin_parent
+                            .is_none()
+                            .then(|| {
+                                capture_layout::owned_literal(
+                                    (&closures, instance.source_token()),
+                                    (names, typed, owned),
+                                    (
+                                        locals,
+                                        iteration_elements.get_or_insert_with(|| {
+                                            capture_layout::named_iteration_elements(typed)
+                                        }),
+                                    ),
+                                    symbol,
+                                    concrete,
+                                    (instance.span(), capture_span),
+                                    || {
+                                        let index = mutable_layout.get_or_insert_with(|| {
+                                            MutablePointerLayoutFacts::index(
+                                                names,
+                                                typed,
+                                                parsed_by_source,
+                                            )
+                                        });
+                                        index.references.get(&symbol).is_some_and(|uses| {
+                                            if alternative_site.as_ref().is_some_and(|site| {
+                                                site.certified_exclusive_base_use(
+                                                    id,
+                                                    uses,
+                                                    capture_span,
+                                                )
+                                            }) {
+                                                return true;
+                                            }
+                                            uses.as_slice() == [capture_span]
+                                        })
+                                    },
+                                )
+                                .or_else(|| {
+                                    owned_pointer_capture_layout(
                                         parsed,
-                                        capture_span,
-                                    )?;
-                                    if binding.end() > for_span.start()
-                                        || !span_contains(instance.span(), for_span)
-                                        || !span_contains(for_span, reset)
-                                    {
-                                        return None;
-                                    }
-                                    *index.writes.get(&(symbol.source_unit(), span_key(reset)))?
-                                },
-                            )
-                            .map(|()| capture_layout::CapturedLayout::Pointer)
-                        })
-                        .or_else(|| {
-                            capture_layout::owned_thin_choice(
-                                module,
-                                parsed,
-                                (&closures, instance.source_token()),
-                                (names, typed, owned),
-                                locals,
-                                symbol,
-                                concrete,
-                                (instance.span(), capture_span),
-                                || {
-                                    let index = mutable_layout.get_or_insert_with(|| {
-                                        MutablePointerLayoutFacts::index(
-                                            names,
-                                            typed,
-                                            parsed_by_source,
-                                        )
-                                    });
-                                    index
-                                        .references
-                                        .get(&symbol)
-                                        .is_some_and(|uses| uses.as_slice() == [capture_span])
-                                },
-                            )
-                        })
+                                        (names, typed, owned),
+                                        locals,
+                                        symbol,
+                                        concrete,
+                                        (instance.span(), capture_span),
+                                        |binding| {
+                                            let index = mutable_layout.get_or_insert_with(|| {
+                                                MutablePointerLayoutFacts::index(
+                                                    names,
+                                                    typed,
+                                                    parsed_by_source,
+                                                )
+                                            });
+                                            let uses = index.references.get(&symbol)?;
+                                            // The actual capture and its one later reset are
+                                            // the only allowed direct uses of this slot.
+                                            let [first, second] = uses.as_slice() else {
+                                                return None;
+                                            };
+                                            let reset = match (*first, *second) {
+                                                (capture, reset) if capture == capture_span => {
+                                                    reset
+                                                }
+                                                (reset, capture) if capture == capture_span => {
+                                                    reset
+                                                }
+                                                _ => return None,
+                                            };
+                                            if reset.start() <= capture_span.start() {
+                                                return None;
+                                            }
+                                            let for_span = index.containing_for(
+                                                symbol.source_unit(),
+                                                parsed,
+                                                capture_span,
+                                            )?;
+                                            if binding.end() > for_span.start()
+                                                || !span_contains(instance.span(), for_span)
+                                                || !span_contains(for_span, reset)
+                                            {
+                                                return None;
+                                            }
+                                            *index
+                                                .writes
+                                                .get(&(symbol.source_unit(), span_key(reset)))?
+                                        },
+                                    )
+                                    .map(|()| capture_layout::CapturedLayout::Pointer)
+                                })
+                            })
+                            .flatten()
+                            .or_else(|| {
+                                capture_layout::owned_thin_choice(
+                                    module,
+                                    parsed,
+                                    (&closures, instance.source_token()),
+                                    (names, typed, owned),
+                                    locals,
+                                    symbol,
+                                    concrete,
+                                    (instance.span(), thin_parent.unwrap_or(capture_span)),
+                                    || {
+                                        let index = mutable_layout.get_or_insert_with(|| {
+                                            MutablePointerLayoutFacts::index(
+                                                names,
+                                                typed,
+                                                parsed_by_source,
+                                            )
+                                        });
+                                        index
+                                            .references
+                                            .get(&symbol)
+                                            .is_some_and(|uses| uses.as_slice() == [capture_span])
+                                    },
+                                )
+                            });
+                        if thin_parent.is_some() && checked.is_none() {
+                            return Err(lowering_error(
+                                LoweringErrorKind::UnsupportedNode,
+                                capture_span,
+                            ));
+                        }
+                        checked
                     } else if capture.mode() == ClosureCaptureMode::Shared
                         && capture.effect() == ClosureCaptureEffect::Borrow
                         && capture_layout::unit_callable(typed, concrete)
@@ -830,6 +871,7 @@ pub(in crate::ssa) mod layout {
                     )?;
                     let (ty, callable_view, concrete_view_source) = if capture.mode()
                         == ClosureCaptureMode::Shared
+                        && thin_parent.is_none()
                         && let Some(view) = callable_view
                     {
                         (view, None, Some(ty))
@@ -920,34 +962,6 @@ pub(in crate::ssa) mod layout {
             }
         }
         Ok(closures)
-    }
-
-    fn lambda_tail_expression(
-        parsed: &lang_frontend::parser::ParsedFile,
-        body: StatementId,
-        span: Span,
-    ) -> Result<ExpressionId, LoweringError> {
-        let body = parsed
-            .ast()
-            .statements()
-            .get(body)
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Statement::LambdaBody { elements } = body.payload() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        };
-        let last = elements
-            .last()
-            .copied()
-            .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
-        let last = parsed
-            .ast()
-            .statements()
-            .get(last)
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Statement::Expression { expression } = last.payload() else {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        Ok(*expression)
     }
 
     fn direct_reference_symbol(
