@@ -959,3 +959,6 @@ val used = chosen()",
         );
     }
 }
+
+#[path = "conditional_alias_twice_native.rs"]
+mod twice_native;
