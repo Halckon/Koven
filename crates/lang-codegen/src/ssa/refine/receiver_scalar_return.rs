@@ -81,6 +81,9 @@ impl<'a> RefineInputs<'a> {
         let index = self.single_receiver_facts?;
         let transaction = index.normal_member_transport(self.owned, id)?;
         let member = transaction.member_receiver()?;
+        if second.is_none() && transaction.member_scalar().is_some() {
+            return None;
+        }
         let [child, upstream] = transaction.ended_loans();
         let UnitLoanTarget::Place(list) = use_fact.origin() else {
             return None;
@@ -108,8 +111,10 @@ impl<'a> RefineInputs<'a> {
                 return None;
             }
             let second_map = typed.arguments().get(1)?;
-            if second_map.mode() != ParameterMode::Value
-                || second_map.argument_index() != 1
+            if !matches!(
+                second_map.mode(),
+                ParameterMode::Value | ParameterMode::Borrow
+            ) || second_map.argument_index() != 1
                 || second_map.parameter_index() != 1
                 || second_map.crosses_thread()
                 || self.typed.types().get(second_map.parameter_type())
@@ -121,6 +126,17 @@ impl<'a> RefineInputs<'a> {
                 return None;
             };
             let control = UnitExpressionId::new(self.source_unit, second.value);
+            match (second_map.mode(), transaction.member_scalar()) {
+                (ParameterMode::Value, None) => {}
+                (ParameterMode::Borrow, Some(scalar))
+                    if scalar.call() == id
+                        && scalar.argument() == control
+                        && scalar.kind() == LoanKind::Shared
+                        && scalar.target() == &UnitLoanTarget::Temporary(control)
+                        && self.typed.expression_category(control)
+                            == Some(ExpressionCategory::Temporary) => {}
+                _ => return None,
+            }
             if early.control() != control
                 || early.member_receiver() != Some(member)
                 || early.ended_loans() != transaction.ended_loans()

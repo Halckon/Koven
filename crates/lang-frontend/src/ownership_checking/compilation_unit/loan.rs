@@ -247,6 +247,7 @@ pub struct UnitBorrowCallTransportFact {
     pub(super) source: UnitLoanFact,
     pub(super) consumer: UnitLoanFact,
     pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
+    pub(super) member_scalar: Option<UnitLoanFact>,
 }
 
 impl UnitBorrowCallTransportFact {
@@ -254,6 +255,12 @@ impl UnitBorrowCallTransportFact {
     #[doc(hidden)]
     pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
         self.member_receiver.as_ref()
+    }
+
+    /// The actual normal-only scalar token retired before the member List pair.
+    #[doc(hidden)]
+    pub const fn member_scalar(&self) -> Option<&UnitLoanFact> {
+        self.member_scalar.as_ref()
     }
 
     /// The inner call completed here, moving its actual source token into transport.

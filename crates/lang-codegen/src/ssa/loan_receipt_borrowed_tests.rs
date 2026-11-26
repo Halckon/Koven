@@ -600,6 +600,15 @@ fn ordinary_backend_consumes_same_normal_member_joint_retirement() {
 
 #[test]
 fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
+    check_member_argument_return_joint_receipt(false);
+}
+
+#[test]
+fn ordinary_member_argument_return_retires_borrowed_scalar_only_on_continuation() {
+    check_member_argument_return_joint_receipt(true);
+}
+
+fn check_member_argument_return_joint_receipt(shared_scalar: bool) {
     use crate::native_tests::boxed_enum_tests::{
         assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
     };
@@ -628,7 +637,12 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
         run(reader, false)
         if (reader.present() == 9) { println("reader live") }
     }"#;
-    let unit = UnitSource::analyze("early-reader-member.ko", text)
+    let text = if shared_scalar {
+        text.replace("own n: Int", "n: Int")
+    } else {
+        text.to_owned()
+    };
+    let unit = UnitSource::analyze("early-reader-member.ko", &text)
         .expect("ordinary analysis uses actual same normal and early products");
     let [normal] = unit.ownership().borrow_call_transports() else {
         panic!("one real normal joint row");
@@ -639,6 +653,18 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
     };
     assert_eq!(early.member_receiver(), normal.member_receiver());
     assert!(early.member_receiver().is_some());
+    if shared_scalar {
+        use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+        let scalar = normal
+            .member_scalar()
+            .expect("actual normal-only scalar token");
+        assert_eq!(scalar.call(), early.member_receiver().unwrap().call());
+        assert_eq!(scalar.argument(), early.control());
+        assert_eq!(scalar.kind(), LoanKind::Shared);
+        assert_eq!(scalar.target(), &UnitLoanTarget::Temporary(early.control()));
+    } else {
+        assert!(normal.member_scalar().is_none());
+    }
     let (program, entry) = unit
         .lower_entry(unit.declaration("entry", SymbolKind::Function))
         .expect("ordinary backend consumes the same actual pair of full records");
@@ -713,6 +739,27 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
     else {
         panic!("real condition from the argument: {run:?}");
     };
+    let scalar_loan = if shared_scalar {
+        let operand = run
+            .instructions
+            .iter()
+            .find_map(|inst| {
+                if let Operation::DirectCall {
+                    callee, arguments, ..
+                } = &inst.operation
+                    && module.function(*callee).unwrap().name.contains("observe")
+                    && let [_, EntityId::Loan(scalar)] = arguments.as_slice()
+                {
+                    Some(*scalar)
+                } else {
+                    None
+                }
+            })
+            .expect("actual second argument passed as a borrowed scalar");
+        Some(operand)
+    } else {
+        None
+    };
     for (mut edge, continuing) in [(when_true, false), (when_false, true)] {
         let mut roots = [
             EntityId::Loan(parent),
@@ -744,7 +791,16 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
                     .find(|instruction| instruction.id == id)
                     .unwrap();
                 match &inst.operation {
+                    Operation::BorrowBegin { .. }
+                        if scalar_loan
+                            .is_some_and(|loan| inst.results.contains(&EntityId::Loan(loan))) =>
+                    {
+                        events.push("scalar begin");
+                    }
                     Operation::BorrowEnd { loan } => {
+                        if Some(*loan) == scalar_loan {
+                            events.push("scalar end");
+                        }
                         let loan = EntityId::Loan(*loan);
                         assert_ne!(loan, roots[0], "never end inherited Reader");
                         if let Some(event) = [
@@ -789,7 +845,20 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
             }
         }
         assert!(closed);
-        if continuing {
+        if continuing && shared_scalar {
+            assert_eq!(
+                events,
+                [
+                    "scalar begin",
+                    "observe",
+                    "scalar end",
+                    "child",
+                    "source",
+                    "reader",
+                    "move"
+                ]
+            );
+        } else if continuing {
             assert_eq!(events, ["observe", "child", "source", "reader", "move"]);
         } else {
             assert_eq!(events, ["child", "source", "reader", "drop"]);
@@ -798,6 +867,21 @@ fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     let output = run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
     assert_success(&output, b"observed\nmoved\nreader live\n");
+
+    if shared_scalar {
+        let computed = text.replace(
+            "if (stop) { return } else 1",
+            "if (stop) { return } else 1 + 0",
+        );
+        let rejected = UnitSource::analyze("outside-member-return-scalar.ko", &computed)
+            .err()
+            .expect("no arbitrary value-producing branch");
+        assert!(rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+            diagnostic.code().to_string() == "L0164"
+                && rejected.sources.slice(diagnostic.primary_span()) == Ok("id(xs)")
+        }));
+        return;
+    }
 
     let extra = text
         .replace("own n: Int): Unit", "own n: Int, own extra: Int): Unit")

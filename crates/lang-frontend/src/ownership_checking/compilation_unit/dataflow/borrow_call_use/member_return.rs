@@ -83,7 +83,13 @@ impl Checker<'_> {
             || first_map.argument_index() != 0
             || first_map.parameter_index() != 0
             || first_map.crosses_thread()
-            || second_map.mode() != ParameterMode::Value
+            || !matches!(
+                second_map.mode(),
+                ParameterMode::Value | ParameterMode::Borrow
+            )
+            || (second_map.mode() == ParameterMode::Borrow
+                && self.typed.expression_category(id(second.value))
+                    != Some(crate::type_checking::ExpressionCategory::Temporary))
             || second_map.argument_index() != 1
             || second_map.parameter_index() != 1
             || second_map.crosses_thread()

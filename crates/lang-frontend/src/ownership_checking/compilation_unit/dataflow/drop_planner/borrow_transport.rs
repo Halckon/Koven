@@ -319,6 +319,17 @@ impl DropPlanner<'_, '_> {
             return None;
         }
         let expected_receiver = transaction.member_receiver();
+        let normal_scalar = transaction.member_scalar();
+        if normal_scalar.is_some_and(|loan| {
+            expected_receiver.is_none()
+                || loan.call() != consumer.call()
+                || loan.argument() != self.checker.unit_expression(control)
+                || loan.kind() != LoanKind::Shared
+                || loan.target() != &UnitLoanTarget::Temporary(loan.argument())
+        }) {
+            return None;
+        }
+
         if let Some(receiver) = expected_receiver {
             let UnitReceiverOwnershipTarget::Place(reader) = receiver.target() else {
                 return None;
@@ -359,6 +370,15 @@ impl DropPlanner<'_, '_> {
                     if parent.replace(ordinal).is_some() {
                         return None;
                     }
+                }
+                // This loan is formed only if the argument finishes. An early end
+                // of the same qualified temporary invalidates both halves of the seal.
+                Action::EndCallLoan(actual)
+                    if normal_scalar.is_some_and(|scalar| {
+                        actual.call() == scalar.call() && actual.argument() == scalar.argument()
+                    }) =>
+                {
+                    return None;
                 }
                 Action::EndReceiverLoan(actual) if actual.call() == consumer.call() => {
                     // The actual ControlTransfer stream, not the normal receipt, supplies
@@ -560,11 +580,20 @@ impl DropPlanner<'_, '_> {
         if *actual != permit.receiver {
             return None;
         }
+        let scalar_slot = self.normal_member_scalar_slot(call, permit.operand, state)?;
+        if scalar_slot.is_some_and(|slot| slot <= receiver_slot) {
+            return None;
+        }
         let child_slot = unique_slot(state.pending_loans.iter().enumerate().filter_map(
             |(i, row)| {
-                matches!(&row.0, Action::EndCallLoan(actual) if actual.call() == call).then_some(i)
+                (Some(i) != scalar_slot
+                    && matches!(&row.0, Action::EndCallLoan(actual) if actual.call() == call))
+                .then_some(i)
             },
         ))?;
+        if scalar_slot.is_some_and(|slot| slot <= child_slot) {
+            return None;
+        }
         let Action::EndCallLoan(child) = &state.pending_loans[child_slot].0 else {
             return None;
         };
@@ -585,7 +614,20 @@ impl DropPlanner<'_, '_> {
             return None;
         }
 
-        let arguments = Self::take_normal_borrow_retirement(call, child_slot, state)?;
+        // The scalar is later than the List child; remove its actual token first,
+        // so the original receiver/child indices and pending List handoff stay valid.
+        let scalar = if let Some(slot) = scalar_slot {
+            let super::model::PendingLoan(Action::EndCallLoan(loan), _, _) =
+                state.pending_loans.remove(slot)
+            else {
+                unreachable!("checked actual scalar token");
+            };
+            Some(loan)
+        } else {
+            None
+        };
+        let mut arguments = Self::take_normal_borrow_retirement(call, child_slot, state)?;
+        arguments.transaction.member_scalar = scalar;
         let mut removed = None;
         self.finish_call_pending_loans(id, state, |actual| {
             if actual == &permit.receiver {
@@ -596,6 +638,63 @@ impl DropPlanner<'_, '_> {
             arguments,
             receiver: removed?,
         })
+    }
+
+    /// Only an already matched argument-return candidate can carry a fourth
+    /// normal token. None means the existing owner/scalar-free contract.
+    fn normal_member_scalar_slot(
+        &self,
+        call: UnitExpressionId,
+        list: UnitExpressionId,
+        state: &ValueState,
+    ) -> Option<Option<usize>> {
+        use crate::type_checking::{BuiltinType, ParameterMode, UnitTypeKind};
+        let typed = self.checker.typed.call(call)?;
+        let [_, scalar] = typed.arguments() else {
+            return Some(None);
+        };
+        if scalar.mode() == ParameterMode::Value {
+            return Some(None);
+        }
+        let &(control, returned, normal_tail) =
+            self.checker.return_borrow_candidates.get(&(call, list))?;
+        let operand = self.checker.unit_expression(control);
+        if scalar.mode() != ParameterMode::Borrow
+            || scalar.argument_index() != 1
+            || scalar.parameter_index() != 1
+            || scalar.crosses_thread()
+            || self.checker.typed.types().get(scalar.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || self.checker.typed.expression_type(operand) != Some(scalar.parameter_type())
+            || normal_tail.is_some()
+            || !self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(returned)
+                .is_ok_and(|node| {
+                    matches!(
+                        node.payload(),
+                        crate::parser::Expression::Return { value: None, .. }
+                    )
+                })
+        {
+            return None;
+        }
+        let slot = unique_slot(state.pending_loans.iter().enumerate().filter_map(
+            |(index, row)| {
+                matches!(&row.0, Action::EndCallLoan(loan)
+                if loan.call() == call && loan.argument() == operand)
+                .then_some(index)
+            },
+        ))?;
+        let Action::EndCallLoan(actual) = &state.pending_loans[slot].0 else {
+            return None;
+        };
+        (actual.kind() == LoanKind::Shared
+            && actual.target() == &UnitLoanTarget::Temporary(operand))
+            .then_some(Some(slot))
     }
 
     pub(super) fn consume_normal_member(
@@ -672,6 +771,7 @@ impl DropPlanner<'_, '_> {
                 source,
                 consumer,
                 member_receiver: None,
+                member_scalar: None,
             },
             acquisition,
         })
