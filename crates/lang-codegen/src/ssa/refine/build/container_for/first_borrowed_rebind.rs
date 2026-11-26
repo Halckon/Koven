@@ -349,6 +349,7 @@ pub(in crate::ssa::refine) struct State {
     terminal: Option<(UnitStatementId, UnitStatementId)>,
     continuation: Option<(Retirement, Slot)>,
     pair_terminal: Option<(UnitStatementId, [UnitStatementId; 2], usize)>,
+    pair_idle: Option<UnitStatementId>,
 }
 
 impl State {
@@ -365,6 +366,7 @@ impl State {
             && self.terminal.is_none()
             && self.continuation.is_none()
             && self.pair_terminal.is_none()
+            && self.pair_idle.is_none()
     }
 
     pub(in crate::ssa::refine) fn take_terminal(
@@ -374,8 +376,13 @@ impl State {
     ) -> bool {
         if let Some((root, terminals, next)) = self.pair_terminal.as_mut()
             && *root == scope
-            && terminals.get(*next) == Some(&statement)
         {
+            if *next == 1 && self.pair_idle.is_some() {
+                return self.pair_idle.take_if(|idle| *idle == statement).is_some();
+            }
+            if terminals.get(*next) != Some(&statement) {
+                return false;
+            }
             *next += 1;
             if *next == terminals.len() {
                 self.pair_terminal = None;

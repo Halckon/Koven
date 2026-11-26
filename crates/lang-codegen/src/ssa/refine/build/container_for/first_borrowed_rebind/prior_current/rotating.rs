@@ -99,6 +99,25 @@ impl Builder<'_, '_> {
             self.dead.extend([f, g]);
             self.bindings.insert(outer_symbol, instance);
             self.dead.remove(&outer_symbol);
+            let [end, form] = &self.body.blocks[edge.0].statements[begin..] else {
+                return Err(missing());
+            };
+            require!(matches!(end.op, ROp::BorrowEnd { loan } if loan == source_loan));
+            require!(
+                form.results == [instance]
+                    && matches!(&form.op, ROp::ClosureConstruct { captures, .. } if captures.as_slice() == actual)
+            );
+            if let Some((idle, _)) = site.idle {
+                require!(self.loops.is_empty());
+                require!(self.statement(idle.statement())? == Lowered::Unit);
+                require!(
+                    self.loops.is_empty()
+                        && self.bindings.get(&outer_symbol) == Some(&instance)
+                        && !self.dead.contains(&outer_symbol)
+                );
+            }
+            let terminal = self.block.ok_or_else(missing)?;
+            let terminal_start = self.body.blocks[terminal.0].statements.len();
             self.push(
                 ROp::CallableInvoke {
                     callable: instance,
@@ -109,14 +128,10 @@ impl Builder<'_, '_> {
             )?;
             self.emit_drops(&rows)?;
             require!(self.dead.contains(&outer_symbol));
-            let [end, form, invoke, retire] = &self.body.blocks[edge.0].statements[begin..] else {
+            let [invoke, retire] = &self.body.blocks[terminal.0].statements[terminal_start..]
+            else {
                 return Err(missing());
             };
-            require!(matches!(end.op,ROp::BorrowEnd{loan}if loan==source_loan));
-            require!(
-                form.results == [instance]
-                    && matches!(&form.op,ROp::ClosureConstruct{captures,..}if captures.as_slice()==actual)
-            );
             require!(
                 matches!(&invoke.op,ROp::CallableInvoke{callable,arguments}if *callable==instance && arguments.is_empty())
             );
@@ -125,6 +140,7 @@ impl Builder<'_, '_> {
         }
         self.finish_drops(&rows);
         let sid = |id| UnitStatementId::new(self.inputs.source_unit, id);
+        self.nested_borrowed_rebind.pair_idle = site.idle.map(|(statement, _)| statement);
         self.nested_borrowed_rebind.pair_terminal =
             Some((site.scope, [sid(site.outer_stmt), sid(site.terminal)], 0));
         let mark = self.enter(join);

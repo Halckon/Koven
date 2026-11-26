@@ -555,3 +555,223 @@ read
 ",
     );
 }
+
+// The actual original two-provider source, through the ordinary exact route.
+#[test]
+fn exact_rotating_owned_outer_with_second_idle_provider_checks_ordinary_route() {
+    const ORIGINAL: &str = r#"fun read(xs: List<Int>) {}
+fun run(flags: List<Int>, next: List<Int>) {
+            var first: move () -> Unit = move {}
+            var second: move () -> Unit = move {}
+            for (_ in flags) {
+                second = first
+                val xs = listOf(1)
+                block { first = move { read(xs) } }
+            }
+            var outer: move () -> Unit = move { val a = first()
+val b = second() }
+            for (_ in next) {}
+            val used = outer()
+        }"#;
+    assert_eq!(ORIGINAL.len(), 488);
+    let near = ORIGINAL.replace(
+        "val used = outer()",
+        "val used = outer()\nval again = outer()",
+    );
+    let mut failures = Vec::new();
+    for rooted in [false, true] {
+        let analyze = |name: &str, source: &str| {
+            if rooted {
+                UnitSource::analyze_rooted(name, source)
+            } else {
+                UnitSource::analyze(name, source)
+            }
+        };
+        for (label, text) in [
+            ("original", ORIGINAL),
+            ("near-extra-terminal", near.as_str()),
+        ] {
+            let unit = match analyze("rotating-outer-two-providers.ko", text) {
+                Ok(unit) => unit,
+                Err(error) => {
+                    failures.push(format!("{rooted}/{label} FE: {error:?}"));
+                    continue;
+                }
+            };
+            unit.assert_frontend_clean();
+            let plans = unit.ownership().iterations();
+            let [first, second] = plans else {
+                failures.push(format!(
+                    "{rooted}/{label} FE provider count: {}",
+                    plans.len()
+                ));
+                continue;
+            };
+            let verify = |plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan| {
+                assert_eq!(
+                    plan.descriptor().provider(),
+                    IterationProvider::Sequential(SequentialContainerKind::List)
+                );
+                assert_eq!(
+                    plan.descriptor().binding(),
+                    &UnitSequentialIterationBinding::Discard
+                );
+                assert_eq!(plan.source_access(), UnitIterationSourceAccess::Shared);
+                let [fall, end] = plan.exits() else {
+                    panic!("real Fallthrough and Exhaustion");
+                };
+                assert_eq!(
+                    (fall.kind(), end.kind()),
+                    (Exit::Fallthrough, Exit::Exhaustion)
+                );
+                let id = plan.descriptor().statement();
+                let UnitLoanTarget::Place(place) = plan.source().unwrap() else {
+                    panic!("actual named place");
+                };
+                assert!(place.is_root());
+                assert_eq!(end.point(), UnitDropPoint::LoopExit(id));
+                assert!(
+                    end.actions()
+                        .ends_with(&[Action::FinishProvider(id), Action::EndSource(id)])
+                );
+                place.root()
+            };
+            assert_ne!(verify(first), verify(second));
+            assert_ne!(
+                first.descriptor().statement(),
+                second.descriptor().statement()
+            );
+            eprintln!("{rooted}/{label}: actual strict FE two qualified providers");
+            match unit.lower_entry(unit.declaration("run", SymbolKind::Function)) {
+                Ok((program, scope)) => {
+                    crate::ssa::verify::verify_program(&program).unwrap();
+                    assert_eq!(
+                        label, "original",
+                        "repeated terminal must not gain the scoped route"
+                    );
+                    let module = program.module(scope.module()).unwrap();
+                    assert_second_idle_ownership_order(module.function(scope).unwrap());
+                }
+                Err(error) => {
+                    let result = format!(
+                        "{rooted}/{label} SSA: {error:?} at {:?}",
+                        error.span.map(|span| unit.sources().slice(span))
+                    );
+                    if label == "original" {
+                        failures.push(result);
+                    } else {
+                        eprintln!("{result}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn assert_second_idle_ownership_order(run: &crate::ssa::model::Function) {
+    use crate::ssa::model::{BlockId, Operation, TerminatorKind};
+    let reaches = |start: BlockId, goal: BlockId| {
+        let mut pending = vec![start];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(b) = pending.pop() {
+            if b == goal {
+                return true;
+            }
+            if seen.insert(b) {
+                match &run.block(b).unwrap().terminator.as_ref().unwrap().kind {
+                    TerminatorKind::Branch(edge) => pending.push(edge.target),
+                    TerminatorKind::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        pending.extend([when_true.target, when_false.target]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    };
+    let before = |a: &crate::ssa::model::Instruction, b: &crate::ssa::model::Instruction| {
+        if a.block == b.block {
+            a.id.index() < b.id.index()
+        } else {
+            reaches(a.block, b.block) && !reaches(b.block, a.block)
+        }
+    };
+    let [flags, next] = run.blocks[0].parameters.as_slice() else {
+        panic!("two real borrowed parameters");
+    };
+    let begins = |parameter| {
+        run.instructions
+            .iter()
+            .filter(|op| {
+                matches!(op.operation,
+        Operation::SharedReborrow { source } if only_origin(run, EntityId::Loan(source), parameter))
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = begins(*flags);
+    let second = begins(*next);
+    let [first] = first.as_slice() else {
+        panic!("one original first provider");
+    };
+    assert_eq!(
+        second.len(),
+        3,
+        "one idle provider per distinct zero/one/many owner role"
+    );
+    let ends = |origin| {
+        run.instructions
+            .iter()
+            .filter(|op| {
+                matches!(op.operation,
+        Operation::BorrowEnd { loan } if only_origin(run, EntityId::Loan(loan), origin))
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_ends = ends(first.results[0]);
+    assert_eq!(first_ends.len(), 3);
+    for begin in second {
+        let first_end = first_ends.iter().filter(|end| before(end, begin)).count();
+        assert_eq!(first_end, 1, "the peer provider must have already ended");
+        let close = ends(begin.results[0]);
+        let [close] = close.as_slice() else {
+            panic!("one real idle source end");
+        };
+        assert!(before(begin, close));
+        let (form, held) = run
+            .instructions
+            .iter()
+            .find_map(|form| match (&form.operation, form.results.as_slice()) {
+                (Operation::ClosureConstruct { captures, .. }, [EntityId::Value(held)])
+                    if captures.len() == 2 && before(form, begin) =>
+                {
+                    Some((form, *held))
+                }
+                _ => None,
+            })
+            .expect("actual distinct outer owner enters ordinary next provider");
+        assert!(form.block == begin.block || reaches(form.block, begin.block));
+        let calls = run
+            .instructions
+            .iter()
+            .filter(|call| {
+                matches!(call.operation,
+            Operation::CallableInvoke { callable, .. }
+                if only_origin(run, EntityId::Value(callable), EntityId::Value(held)))
+            })
+            .collect::<Vec<_>>();
+        let [call] = calls.as_slice() else {
+            panic!("same actual holder invokes once");
+        };
+        let drops = run.instructions.iter().filter(|drop| matches!(drop.operation,
+            Operation::Drop { owner } if only_origin(run, EntityId::Value(owner), EntityId::Value(held)))).collect::<Vec<_>>();
+        let [drop] = drops.as_slice() else {
+            panic!("same actual holder drops once");
+        };
+        assert!(before(close, call) && before(call, drop));
+    }
+}

@@ -33,6 +33,7 @@ pub(in crate::ssa) struct Site {
     pub outer_symbol: UnitSymbolId,
     pub outer_stmt: StatementId,
     pub terminal: StatementId,
+    pub idle: Option<(UnitStatementId, UnitSymbolId)>,
     pub call: UnitExpressionId,
     donor: UnitSymbolId,
     thin: [UnitExpressionId; 2],
@@ -49,9 +50,20 @@ impl Plan {
         let site = self.site;
         self.thunks[0].source_token == inputs.source_token
             && matches!(inputs.body,crate::ssa::refine::RefineBody::Block(root) if site.scope==UnitStatementId::new(inputs.source_unit,root))
-            && inputs.modes.as_slice() == [ParameterMode::Borrow]
+            && match site.idle {
+                None => {
+                    inputs.modes.as_slice() == [ParameterMode::Borrow]
+                        && inputs.parameters.as_slice() == [site.donor]
+                }
+                Some((provider, donor)) => {
+                    inputs.modes.as_slice() == [ParameterMode::Borrow; 2]
+                        && inputs.parameters.as_slice() == [site.donor, donor]
+                        && matches!(inputs.owned.iteration(provider).and_then(|p| p.source()),
+                       Some(UnitLoanTarget::Place(place)) if place.is_root() && place.root() == donor)
+                }
+            }
             && matches!(inputs.owned.iteration(site.provider).and_then(|plan|plan.source()),
-           Some(UnitLoanTarget::Place(place)) if place.is_root() && inputs.parameters.as_slice()==[self.site.donor] && place.root()==self.site.donor)
+           Some(UnitLoanTarget::Place(place)) if place.is_root() && place.root()==self.site.donor)
     }
 }
 
@@ -153,8 +165,10 @@ pub(super) fn checked(
             && check.operator() == AssignmentOperator::Assign)
             .then_some((name(*target)?, *value))
     };
-    let [f_decl, g_decl, loop_stmt, outer_stmt, last_stmt] = block(*root)? else {
-        return None;
+    let (f_decl, g_decl, loop_stmt, outer_stmt, idle_statement, last_stmt) = match block(*root)? {
+        [f, g, repeated, outer, terminal] => (f, g, repeated, outer, None, terminal),
+        [f, g, repeated, outer, idle, terminal] => (f, g, repeated, outer, Some(*idle), terminal),
+        _ => return None,
     };
     let (f_span, f_init) = local(*f_decl, VariableKind::Var)?;
     let (g_span, g_init) = local(*g_decl, VariableKind::Var)?;
@@ -197,6 +211,43 @@ pub(super) fn checked(
     {
         return None;
     }
+    let idle = if let Some(statement) = idle_statement {
+        let Statement::For { source, body, .. } = stmt(statement)? else {
+            return None;
+        };
+        let id = sid(statement);
+        let root = name(*source)?;
+        let idle = owned.iteration(id)?;
+        let [fall, end] = idle.exits() else {
+            return None;
+        };
+        if root == donor
+            || id == provider
+            || !block(*body)?.is_empty()
+            || idle.descriptor().source() != uid(*source)
+            || idle.descriptor().source_type() != plan.descriptor().source_type()
+            || idle.descriptor().provider() != plan.descriptor().provider()
+            || idle.descriptor().binding() != &UnitSequentialIterationBinding::Discard
+            || idle.source_access() != UnitIterationSourceAccess::Shared
+            || !idle.bindings().is_empty()
+            || !matches!(idle.source(), Some(UnitLoanTarget::Place(place)) if place.is_root() && place.root() == root)
+            || fall.kind() != Exit::Fallthrough
+            || fall.point() != UnitDropPoint::AfterStatement(sid(*body))
+            || fall.actions() != [Action::EndElement(id)]
+            || end.kind() != Exit::Exhaustion
+            || end.point() != UnitDropPoint::LoopExit(id)
+            || end.actions() != [Action::FinishProvider(id), Action::EndSource(id)]
+            || owned.drops().iter().any(|fact| {
+                matches!(fact.point(), p if p == fall.point()
+                || p == end.point() || p == UnitDropPoint::AfterStatement(id))
+            })
+        {
+            return None;
+        }
+        Some((id, root))
+    } else {
+        None
+    };
     let [rotate, xs, fresh] = block(*body)? else {
         return None;
     };
@@ -368,6 +419,7 @@ pub(super) fn checked(
         outer_symbol,
         outer_stmt: *outer_stmt,
         terminal: *last_stmt,
+        idle,
         call: uid(last),
         donor,
         thin: [uid(f_init), uid(g_init)],
