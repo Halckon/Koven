@@ -16,11 +16,20 @@ pub(super) struct AdmissionIndex {
     iteration_nothing: ExactSourceSpans,
     for_spans: ExactSourceSpans,
     direct_for_return_tails: std::collections::BTreeMap<usize, DirectForReturnTail>,
+    direct_member_returns: std::collections::BTreeMap<usize, DirectMemberReturn>,
     direct_normal_members: std::collections::BTreeMap<usize, NameMarker>,
     call_blocks: SourceBlockers,
     nothing: OffsetBlockers,
     #[cfg(test)]
     visits: std::cell::Cell<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DirectMemberReturn {
+    pub(super) receiver: NameMarker,
+    pub(super) selector: NameMarker,
+    pub(super) owner: ItemId,
+    pub(super) tail: ExpressionId,
 }
 
 pub(super) struct DirectForReturnTail {
@@ -39,6 +48,7 @@ impl AdmissionIndex {
             iteration_nothing: ExactSourceSpans::default(),
             for_spans: ExactSourceSpans::default(),
             direct_for_return_tails: Default::default(),
+            direct_member_returns: Default::default(),
             direct_normal_members: Default::default(),
             call_blocks: SourceBlockers::default(),
             nothing: OffsetBlockers::default(),
@@ -51,6 +61,7 @@ impl AdmissionIndex {
             if matches!(node.payload(), Item::Function { .. }) {
                 functions.push(node.span());
                 index.index_direct_normal_members(parsed, node.payload());
+                index.index_direct_member_return(parsed, node.payload());
                 if let Some((iteration, tail)) =
                     Self::direct_for_return_tail(parsed, item, node.payload())
                 {
@@ -113,6 +124,87 @@ impl AdmissionIndex {
         index.call_blocks.finish();
         index.nothing.finish();
         index
+    }
+
+    fn index_direct_member_return(&mut self, parsed: &ParsedFile, item: &Item) {
+        let Item::Function {
+            parameters,
+            extension_receiver: None,
+            type_parameters,
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    result_source: None,
+                    ..
+                },
+            ..
+        } = item
+        else {
+            return;
+        };
+        let [receiver, selector] = parameters.as_slice() else {
+            return;
+        };
+        if !type_parameters.is_empty()
+            || receiver.mode_marker.is_some()
+            || selector.mode_marker.is_some()
+        {
+            return;
+        }
+        let ast = parsed.ast();
+        let Ok(body) = ast.statements().get(*body) else {
+            return;
+        };
+        let Statement::Block { elements } = body.payload() else {
+            return;
+        };
+        let [binding, call, tail] = elements.as_slice() else {
+            return;
+        };
+        let (Ok(binding), Ok(call), Ok(tail)) = (
+            ast.statements().get(*binding),
+            ast.statements().get(*call),
+            ast.statements().get(*tail),
+        ) else {
+            return;
+        };
+        let (
+            Statement::LocalVariable { declaration },
+            Statement::Expression { expression },
+            Statement::Expression { expression: tail },
+        ) = (binding.payload(), call.payload(), tail.payload())
+        else {
+            return;
+        };
+        let Ok(call) = ast.expressions().get(*expression) else {
+            return;
+        };
+        let Expression::Call {
+            callee, arguments, ..
+        } = call.payload()
+        else {
+            return;
+        };
+        if arguments.len() == 2
+            && ast
+                .expressions()
+                .get(*callee)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Member { safe: false, .. }))
+        {
+            self.direct_member_returns.insert(
+                expression.index(),
+                DirectMemberReturn {
+                    receiver: receiver.name,
+                    selector: selector.name,
+                    owner: *declaration,
+                    tail: *tail,
+                },
+            );
+        }
+    }
+
+    pub(super) fn direct_member_return(&self, call: ExpressionId) -> Option<DirectMemberReturn> {
+        self.direct_member_returns.get(&call.index()).copied()
     }
 
     fn index_direct_normal_members(&mut self, parsed: &ParsedFile, item: &Item) {

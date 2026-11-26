@@ -286,6 +286,7 @@ pub struct ReturnBorrowRetirement {
     pub(super) normal_tail: Option<UnitExpressionId>,
     pub(super) consumer: UnitLoanFact,
     pub(super) source: UnitLoanFact,
+    pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
     pub(super) owner_drop: super::UnitDropFact,
 }
 
@@ -312,7 +313,13 @@ impl ReturnBorrowRetirement {
         [&self.consumer, &self.source]
     }
 
-    /// The same backing owner released only after both loans end.
+    /// The actual same-call early receiver end, when the normal transaction is also a member.
+    #[doc(hidden)]
+    pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
+        self.member_receiver.as_ref()
+    }
+
+    /// The same backing owner released after the transported loans and any member receiver end.
     pub const fn owner_drop(&self) -> &super::UnitDropFact {
         &self.owner_drop
     }

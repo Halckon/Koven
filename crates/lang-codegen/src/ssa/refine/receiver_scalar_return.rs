@@ -42,8 +42,10 @@ impl<'a> RefineInputs<'a> {
         else {
             return None;
         };
-        let [argument] = arguments.as_slice() else {
-            return None;
+        let (argument, second) = match arguments.as_slice() {
+            [first] => (first, None),
+            [first, second] => (first, Some(second)),
+            _ => return None,
         };
         let Expression::Member {
             receiver: receiver_expression,
@@ -63,10 +65,11 @@ impl<'a> RefineInputs<'a> {
         let root = *self
             .references
             .get(&(root_node.span().start(), root_node.span().end()))?;
-        let [formal] = self.parameters.as_slice() else {
+        let formal = self.parameters.first()?;
+        if root != *formal || self.modes.first() != Some(&ParameterMode::Borrow) {
             return None;
-        };
-        if root != *formal || self.modes.as_slice() != [ParameterMode::Borrow] {
+        }
+        if second.is_none() && self.parameters.len() != 1 {
             return None;
         }
         let operand = UnitExpressionId::new(self.source_unit, argument.value);
@@ -90,9 +93,99 @@ impl<'a> RefineInputs<'a> {
         let UnitCallTarget::Symbol(target) = typed.target() else {
             return None;
         };
-        let [map] = typed.arguments() else {
+        let map = typed.arguments().first()?;
+        if typed.arguments().len() != arguments.len() {
             return None;
-        };
+        }
+        if let Some(second) = second {
+            use lang_frontend::ownership_checking::UnitDropTarget;
+            if self.parameters.len() != 2
+                || second.mode_marker.is_some()
+                || second.named_prefix.is_some()
+                || self.typed.types().get(self.return_type)
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            {
+                return None;
+            }
+            let second_map = typed.arguments().get(1)?;
+            if second_map.mode() != ParameterMode::Value
+                || second_map.argument_index() != 1
+                || second_map.parameter_index() != 1
+                || second_map.crosses_thread()
+                || self.typed.types().get(second_map.parameter_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            {
+                return None;
+            }
+            let [early] = self.owned.return_borrow_retirements_at(source.call()) else {
+                return None;
+            };
+            let control = UnitExpressionId::new(self.source_unit, second.value);
+            if early.control() != control
+                || early.member_receiver() != Some(member)
+                || early.ended_loans() != transaction.ended_loans()
+                || early.normal_tail().is_some()
+                || early.exit().source_unit() != self.source_unit
+                || early.owner_drop().point() != UnitDropPoint::ControlTransfer(early.exit())
+                || early.owner_drop().target() != UnitDropTarget::Named(list.root())
+            {
+                return None;
+            }
+            let Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(otherwise),
+                ..
+            } = ast.expressions().get(second.value).ok()?.payload()
+            else {
+                return None;
+            };
+            let selector = ast.expressions().get(*condition).ok()?;
+            if !matches!(selector.payload(), Expression::Name)
+                || self
+                    .references
+                    .get(&(selector.span().start(), selector.span().end()))
+                    != self.parameters.get(1)
+                || self
+                    .typed
+                    .expression_type(UnitExpressionId::new(self.source_unit, *condition))
+                    .and_then(|ty| self.typed.types().get(ty))
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            {
+                return None;
+            }
+            let Statement::ControlBody { elements } =
+                ast.statements().get(*then_branch).ok()?.payload()
+            else {
+                return None;
+            };
+            let [statement] = elements.as_slice() else {
+                return None;
+            };
+            let Statement::Expression { expression: exit } =
+                ast.statements().get(*statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let Statement::Expression {
+                expression: literal,
+            } = ast.statements().get(*otherwise).ok()?.payload()
+            else {
+                return None;
+            };
+            if *exit != early.exit().expression()
+                || !matches!(
+                    ast.expressions().get(*exit).ok()?.payload(),
+                    Expression::Return { value: None, .. }
+                )
+                || !matches!(
+                    ast.expressions().get(*literal).ok()?.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                )
+            {
+                return None;
+            }
+        }
         let site = self.source_plan.call_site(self.source_token, id)?;
         let dispatch = site.dispatch_key()?;
         let origin = UnitCallReceiverOrigin::Expression(UnitExpressionId::new(

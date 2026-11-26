@@ -281,13 +281,15 @@ impl DropPlanner<'_, '_> {
             .iter()
             .filter_map(|(key, &(control, exit, normal_tail))| {
                 let transaction = transactions.get(key)?.as_ref()?;
-                self.seal_return_borrow_retirement(
+                let actions = actions.get(&exit.index())?;
+                let proof = self.seal_return_borrow_retirement(
                     control,
                     exit,
                     normal_tail,
                     transaction,
-                    actions.get(&exit.index())?,
-                )
+                    actions,
+                );
+                proof
             })
             .collect()
     }
@@ -316,6 +318,33 @@ impl DropPlanner<'_, '_> {
         {
             return None;
         }
+        let expected_receiver = transaction.member_receiver();
+        if let Some(receiver) = expected_receiver {
+            let UnitReceiverOwnershipTarget::Place(reader) = receiver.target() else {
+                return None;
+            };
+            let typed = self.checker.typed.call(consumer.call())?.receiver()?;
+            if receiver.call() != consumer.call()
+                || receiver.call().source_unit() != exit.source_unit()
+                || !reader.is_root()
+                || reader.root() == place.root()
+                || receiver.kind() != UnitReceiverOwnershipKind::SharedLoan
+                || receiver.is_receiver_reservation()
+                || receiver.activation_point().is_some()
+                || receiver.source() != typed.origin()
+                || receiver.receiver_type() != typed.ty()
+                || typed.mode() != crate::type_checking::ParameterMode::Borrow
+                || self.checker.symbol_kind(reader.root()) != Some(SymbolKind::ValueParameter)
+                || !self
+                    .checker
+                    .bindings
+                    .get(&reader.root())
+                    .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+            {
+                return None;
+            }
+        }
+        let mut member_early_end = None;
         let mut child = None;
         let mut parent = None;
         let mut release = None;
@@ -328,6 +357,15 @@ impl DropPlanner<'_, '_> {
                 }
                 Action::EndCallLoan(loan) if loan == source => {
                     if parent.replace(ordinal).is_some() {
+                        return None;
+                    }
+                }
+                Action::EndReceiverLoan(actual) if actual.call() == consumer.call() => {
+                    // The actual ControlTransfer stream, not the normal receipt, supplies
+                    // the early receiver token. Same-call mismatches/duplicates poison.
+                    if Some(actual) != expected_receiver
+                        || member_early_end.replace((ordinal, actual)).is_some()
+                    {
                         return None;
                     }
                 }
@@ -346,6 +384,11 @@ impl DropPlanner<'_, '_> {
         };
         if child >= parent
             || parent >= released
+            || match (expected_receiver, member_early_end) {
+                (None, None) => false,
+                (Some(_), Some((receiver, _))) => !(parent < receiver && receiver < released),
+                _ => true,
+            }
             || owner_drop.point() != UnitDropPoint::ControlTransfer(exit)
         {
             return None;
@@ -356,6 +399,7 @@ impl DropPlanner<'_, '_> {
             normal_tail: normal_tail.map(|exit| self.checker.unit_expression(exit)),
             consumer: consumer.clone(),
             source: source.clone(),
+            member_receiver: member_early_end.map(|(_, actual)| actual.clone()),
             owner_drop,
         })
     }
@@ -409,9 +453,14 @@ impl DropPlanner<'_, '_> {
         let UnitLoanTarget::Place(list) = use_fact.origin() else {
             return None;
         };
-        let [arg] = typed.arguments() else {
+        let arg = typed.arguments().first()?;
+        let member_return = self
+            .checker
+            .return_borrow_candidates
+            .contains_key(&(call, use_fact.argument()));
+        if typed.arguments().len() != 1 && !member_return {
             return None;
-        };
+        }
         if use_fact.end_point() != crate::ownership_checking::UnitDropPoint::CallReturn(call)
             || [
                 call,

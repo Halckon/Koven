@@ -15,6 +15,7 @@ use crate::{
 
 #[cfg(test)]
 pub(super) mod copy_test_observation;
+mod member_return;
 pub(super) mod normal_member;
 #[cfg(test)]
 pub(super) mod return_argument_probe;

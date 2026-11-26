@@ -26,7 +26,14 @@ impl Checker<'_> {
         start: usize,
         state: &State,
     ) -> Option<UnitReceiverOwnershipFact> {
-        let [argument] = arguments else { return None };
+        let argument = arguments.first()?;
+        let member_return = arguments.len() == 2
+            && self
+                .imported_member_return_candidate(call, argument.value)
+                .is_some();
+        if arguments.len() != 1 && !member_return {
+            return None;
+        }
         let [fact] = self.receiver_facts.get(start..)? else {
             return None;
         };
@@ -43,9 +50,10 @@ impl Checker<'_> {
         let UnitCallTarget::Symbol(_) = typed.target() else {
             return None;
         };
-        let [formal] = typed.arguments() else {
+        let formal = typed.arguments().first()?;
+        if typed.arguments().len() != arguments.len() {
             return None;
-        };
+        }
         let UnitCallReceiverOrigin::Expression(receiver_operand) = fact.source() else {
             return None;
         };
@@ -138,12 +146,14 @@ impl Checker<'_> {
         {
             return None;
         }
-        let formal = self
-            .borrow_call_admission
-            .get()?
-            .normal_member_formal(call)?;
-        if self.marker_symbol(formal).copied() != Some(place.root()) {
-            return None;
+        if !member_return {
+            let formal = self
+                .borrow_call_admission
+                .get()?
+                .normal_member_formal(call)?;
+            if self.marker_symbol(formal).copied() != Some(place.root()) {
+                return None;
+            }
         }
         let mut loans = state
             .loans

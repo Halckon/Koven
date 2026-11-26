@@ -24,6 +24,9 @@ impl Checker<'_> {
         outer: ExpressionId,
         argument: ExpressionId,
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
+        if let Some(candidate) = self.imported_member_return_candidate(outer, argument) {
+            return Some(candidate);
+        }
         let [first, second] = self.plain_call_arguments(outer)? else {
             return None;
         };

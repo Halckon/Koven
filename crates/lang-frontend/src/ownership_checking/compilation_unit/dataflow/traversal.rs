@@ -813,10 +813,28 @@ impl Checker<'_> {
                         && let (Some(receiver), Some((_, false))) =
                             (normal_member.take(), borrow_call)
                     {
-                        self.normal_member_receivers
-                            .entry((call, operand))
-                            .and_modify(|previous| *previous = None)
-                            .or_insert(Some(receiver));
+                        if self
+                            .imported_member_return_candidate(id, argument.value)
+                            .is_some()
+                            && !self.accepts_imported_member_prefix(
+                                id,
+                                argument.value,
+                                &receiver,
+                                loan_start,
+                                next,
+                            )
+                        {
+                            self.emit_borrow_binding_diagnostic(
+                                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                                "member argument return prefix has no exact live transport",
+                                contract.argument_span(),
+                            )?;
+                        } else {
+                            self.normal_member_receivers
+                                .entry((call, operand))
+                                .and_modify(|previous| *previous = None)
+                                .or_insert(Some(receiver));
+                        }
                     }
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     self.research_body_acquired(acquired, Some(next));

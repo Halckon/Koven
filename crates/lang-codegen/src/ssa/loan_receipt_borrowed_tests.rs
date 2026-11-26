@@ -597,3 +597,245 @@ fn ordinary_backend_consumes_same_normal_member_joint_retirement() {
             && rejected.sources.slice(diagnostic.primary_span()) == Ok("id(xs)")
     }));
 }
+
+#[test]
+fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
+    use crate::native_tests::boxed_enum_tests::{
+        assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+    };
+    use crate::ssa::{
+        model::{EntityId, Operation, TerminatorKind},
+        verify::verify_program,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let text = r#"class Reader(val tag: Int) {
+        fun observe(items: List<Int>, own n: Int): Unit {
+            if (items.size == 2 && n == 1 && this.tag == 9) { println("observed") }
+        }
+        fun present(): Int = this.tag
+    }
+    fun id(input: List<Int>): borrow List<Int> from input = input
+    fun consume(own value: List<Int>): Unit { println("moved") }
+    fun run(reader: Reader, stop: Boolean): Unit {
+        val xs = listOf(7, 9)
+        reader.observe(id(xs), if (stop) { return } else 1)
+        consume(xs)
+    }
+    fun entry(): Unit {
+        val reader = Reader(9)
+        run(reader, true)
+        run(reader, false)
+        if (reader.present() == 9) { println("reader live") }
+    }"#;
+    let unit = UnitSource::analyze("early-reader-member.ko", text)
+        .expect("ordinary analysis uses actual same normal and early products");
+    let [normal] = unit.ownership().borrow_call_transports() else {
+        panic!("one real normal joint row");
+    };
+    let [_, source] = normal.ended_loans();
+    let [early] = unit.ownership().return_borrow_retirements_at(source.call()) else {
+        panic!("one real early joint row");
+    };
+    assert_eq!(early.member_receiver(), normal.member_receiver());
+    assert!(early.member_receiver().is_some());
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("ordinary backend consumes the same actual pair of full records");
+    verify_program(&program).expect("actual verified SSA");
+    let module = program.module(entry.module()).unwrap();
+    let run = module
+        .functions
+        .iter()
+        .find(|f| f.name.contains("run"))
+        .unwrap();
+    let split = &run.blocks[0];
+    let EntityId::Loan(parent) = split.parameters[0] else {
+        panic!("real imported Reader formal");
+    };
+    let receiver_child = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if matches!(inst.operation, Operation::SharedReborrow { source } if source == parent)
+                && let [EntityId::Loan(child)] = inst.results.as_slice()
+            {
+                Some(*child)
+            } else {
+                None
+            }
+        })
+        .expect("actual SharedReborrow child");
+    let (list_child, list_root_loan) = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if let Operation::BorrowCall { source, .. } = inst.operation
+                && let [EntityId::Loan(child)] = inst.results.as_slice()
+            {
+                Some((*child, source))
+            } else {
+                None
+            }
+        })
+        .expect("actual List BorrowCall and source");
+    let origin = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if new_entity(inst, EntityId::Loan(list_root_loan))
+                && let Operation::BorrowBegin { place, .. } = inst.operation
+            {
+                Some(place)
+            } else {
+                None
+            }
+        })
+        .expect("real local List borrowed place");
+    let backing = run
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if new_entity(inst, EntityId::Place(origin))
+                && let Operation::RootPlace { owner } = inst.operation
+            {
+                Some(owner)
+            } else {
+                None
+            }
+        })
+        .expect("real List root owner");
+    let Some(TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    }) = split.terminator.as_ref().map(|term| &term.kind)
+    else {
+        panic!("real condition from the argument: {run:?}");
+    };
+    for (mut edge, continuing) in [(when_true, false), (when_false, true)] {
+        let mut roots = [
+            EntityId::Loan(parent),
+            EntityId::Loan(receiver_child),
+            EntityId::Loan(list_child),
+            EntityId::Loan(list_root_loan),
+            EntityId::Value(backing),
+        ];
+        let mut events = Vec::new();
+        let mut closed = false;
+        for _ in 0..run.blocks.len() {
+            let block = run.block(edge.target).unwrap();
+            for root in &mut roots {
+                let previous = *root;
+                let mut same = edge
+                    .arguments
+                    .iter()
+                    .zip(&block.parameters)
+                    .filter_map(|(actual, next)| (*actual == previous).then_some(*next));
+                if let Some(next) = same.next() {
+                    *root = next;
+                }
+                assert!(same.next().is_none());
+            }
+            for &id in &block.instructions {
+                let inst = run
+                    .instructions
+                    .iter()
+                    .find(|instruction| instruction.id == id)
+                    .unwrap();
+                match &inst.operation {
+                    Operation::BorrowEnd { loan } => {
+                        let loan = EntityId::Loan(*loan);
+                        assert_ne!(loan, roots[0], "never end inherited Reader");
+                        if let Some(event) = [
+                            (roots[1], "reader"),
+                            (roots[2], "child"),
+                            (roots[3], "source"),
+                        ]
+                        .into_iter()
+                        .find_map(|(root, event)| (root == loan).then_some(event))
+                        {
+                            events.push(event);
+                        }
+                    }
+                    Operation::Drop { owner } if EntityId::Value(*owner) == roots[4] => {
+                        events.push("drop")
+                    }
+                    Operation::DirectCall {
+                        callee,
+                        receiver,
+                        arguments,
+                    } if module.function(*callee).unwrap().name.contains("observe") => {
+                        assert_eq!(*receiver, Some(roots[1]));
+                        assert_eq!(arguments.first().copied(), Some(roots[2]));
+                        events.push("observe");
+                    }
+                    Operation::DirectCall {
+                        callee, arguments, ..
+                    } if module.function(*callee).unwrap().name.contains("consume") => {
+                        assert_eq!(arguments.as_slice(), &[roots[4]]);
+                        events.push("move");
+                    }
+                    _ => {}
+                }
+            }
+            match block.terminator.as_ref().map(|term| &term.kind) {
+                Some(TerminatorKind::Branch(next)) => edge = next,
+                Some(TerminatorKind::Return { .. }) => {
+                    closed = true;
+                    break;
+                }
+                _ => panic!("bounded path does not return: {run:?}"),
+            }
+        }
+        assert!(closed);
+        if continuing {
+            assert_eq!(events, ["observe", "child", "source", "reader", "move"]);
+        } else {
+            assert_eq!(events, ["child", "source", "reader", "drop"]);
+        }
+    }
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
+    assert_success(&output, b"observed\nmoved\nreader live\n");
+
+    let extra = text
+        .replace("own n: Int): Unit", "own n: Int, own extra: Int): Unit")
+        .replace(
+            "if (stop) { return } else 1)",
+            "if (stop) { return } else 1, 2)",
+        );
+    let resource = text.replace(
+        "class Reader(val tag: Int) {",
+        r#"class Reader(val tag: Int) { deinit() { println("drop reader") }"#,
+    );
+    let different_source = text
+        .replace(
+            "fun run(reader: Reader, stop: Boolean)",
+            "fun run(reader: Reader, stop: Boolean, other: List<Int>)",
+        )
+        .replace("reader.observe(id(xs),", "reader.observe(id(other),")
+        .replace("run(reader, true)", "run(reader, true, listOf(8))")
+        .replace("run(reader, false)", "run(reader, false, listOf(8))");
+    for (candidate, operand) in [
+        (extra, "id(xs)"),
+        (resource, "id(xs)"),
+        (different_source, "id(other)"),
+    ] {
+        let rejected = UnitSource::analyze("outside-member-return.ko", &candidate)
+            .err()
+            .expect("ordinary early member is not general admission");
+        assert!(
+            rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+                diagnostic.code().to_string() == "L0164"
+                    && rejected.sources.slice(diagnostic.primary_span()) == Ok(operand)
+            }),
+            "{:?}",
+            rejected.report.diagnostics
+        );
+    }
+
+    fn new_entity(instruction: &crate::ssa::model::Instruction, entity: EntityId) -> bool {
+        instruction.results.contains(&entity)
+    }
+}
