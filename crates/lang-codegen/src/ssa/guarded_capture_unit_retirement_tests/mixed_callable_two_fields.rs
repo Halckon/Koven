@@ -356,7 +356,7 @@ fn assert_field_provider_lifetime(outer: &crate::ssa::model::Function, width: us
 }
 
 #[test]
-fn selected_thin_idle_provider_keeps_original_choice_in_the_parent_field() {
+fn selected_thin_idle_provider_calls_the_original_choice_natively() {
     const SOURCE: &str = r#"fun run(flag: Boolean) {
 val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
 val outer: move () -> Unit = move { val f = { base() }
@@ -377,7 +377,7 @@ fun entry(): Unit { run(true); run(false) }
             .lower_entry(unit.declaration("entry", SymbolKind::Function))
             .unwrap();
         crate::ssa::verify::verify_program(&program).unwrap();
-        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let module = program.module(entry.module()).unwrap();
         let run = module
             .function(entry)
@@ -497,6 +497,21 @@ fun entry(): Unit { run(true); run(false) }
                 .instructions
                 .iter()
                 .any(|i| matches!(i.operation, Operation::CallableInvokeView { .. }))
+        );
+        let directory = crate::native_tests::TestDirectory::create();
+        let input = directory.join("selected-thin-idle.ll");
+        let output = directory.join("selected-thin-idle");
+        std::fs::write(&input, ir).unwrap();
+        let linked = std::process::Command::new(crate::test_support::ir_clang())
+            .arg(input)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        crate::native_tests::boxed_enum_tests::assert_success(
+            &std::process::Command::new(output).output().unwrap(),
+            b"left\nright\n",
         );
     }
 }

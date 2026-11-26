@@ -549,7 +549,7 @@ pub(in crate::ssa) mod layout {
                         let category = typed.expression_category(tail_id);
                         let parameter_place = category
                             == Some(lang_frontend::type_checking::ExpressionCategory::Place)
-                            && direct_reference_symbol(parsed, tail, &references)
+                            && declaration::direct_reference_symbol(parsed, tail, &references)
                                 .is_some_and(|symbol| move_only_value_parameters.contains(&symbol));
                         if (category
                             != Some(lang_frontend::type_checking::ExpressionCategory::Temporary)
@@ -811,20 +811,33 @@ pub(in crate::ssa) mod layout {
                             })
                             .flatten()
                             .or_else(|| {
-                                if let Some((parent_span, nested::ThinChild::IdleProvider { single })) = thin_parent {
-                                    let direct = (|| {
-                                    let unit = names.names().source_units().get(symbol.source_unit().index())?;
-                                    let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
-                                    let &(_, _, VariableKind::Val, initializer) = locals.get(&declaration.span().start())? else { return None; };
-                                    let leaf = closures.get(&(instance.source_token(), UnitExpressionId::new(symbol.source_unit(), initializer)))?;
-                                    if leaf.environment.is_some() || !leaf.captures.is_empty()
-                                        || !matches!(module.type_kind(leaf.callable), Some(crate::ssa::model::SsaTypeKind::FunctionPointer { .. }))
-                                        || module.type_ownership(leaf.callable) != Some(crate::ssa::model::Ownership::MoveOnly)
-                                    { return None; }
-                                    owned_pointer_capture_layout(parsed, (names, typed, owned), locals, symbol, concrete,
-                                        (instance.span(), parent_span), |_| None).map(|()| capture_layout::CapturedLayout::Pointer)
-                                    })();
-                                    if direct.is_some() || !single { return direct; }
+                                if let Some((
+                                    parent_span,
+                                    nested::ThinChild::IdleProvider { single },
+                                )) = thin_parent
+                                {
+                                    let direct = capture_layout::declared_immutable_thin(
+                                        module,
+                                        (&closures, instance.source_token()),
+                                        names,
+                                        locals,
+                                        symbol,
+                                    )
+                                    .and_then(|()| {
+                                        owned_pointer_capture_layout(
+                                            parsed,
+                                            (names, typed, owned),
+                                            locals,
+                                            symbol,
+                                            concrete,
+                                            (instance.span(), parent_span),
+                                            |_| None,
+                                        )
+                                    })
+                                    .map(|()| capture_layout::CapturedLayout::Pointer);
+                                    if direct.is_some() || !single {
+                                        return direct;
+                                    }
                                 }
                                 capture_layout::owned_thin_choice(
                                     module,
@@ -834,7 +847,10 @@ pub(in crate::ssa) mod layout {
                                     locals,
                                     symbol,
                                     concrete,
-                                    (instance.span(), thin_parent.map_or(capture_span, |(span, _)| span)),
+                                    (
+                                        instance.span(),
+                                        thin_parent.map_or(capture_span, |(span, _)| span),
+                                    ),
                                     || {
                                         let index = mutable_layout.get_or_insert_with(|| {
                                             MutablePointerLayoutFacts::index(
@@ -976,20 +992,5 @@ pub(in crate::ssa) mod layout {
             }
         }
         Ok(closures)
-    }
-
-    fn direct_reference_symbol(
-        parsed: &lang_frontend::parser::ParsedFile,
-        expression: ExpressionId,
-        references: &BTreeMap<(usize, usize), UnitSymbolId>,
-    ) -> Option<UnitSymbolId> {
-        let node = parsed.ast().expressions().get(expression).ok()?;
-        match node.payload() {
-            Expression::Name => references.get(&span_key(node.span())).copied(),
-            Expression::Group { expression } => {
-                direct_reference_symbol(parsed, *expression, references)
-            }
-            _ => None,
-        }
     }
 }

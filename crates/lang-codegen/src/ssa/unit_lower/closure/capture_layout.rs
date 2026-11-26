@@ -398,3 +398,30 @@ pub(super) fn owned_thin_choice(
     let (b, right) = branch(*other)?;
     (a != b && left == right && is_only_use()).then_some(CapturedLayout::Pointer)
 }
+
+/// Require the actual previously declared immutable capture-free pointer layout,
+/// before checking whether its lexical binding can supply the parent field.
+pub(super) fn declared_immutable_thin(
+    module: &Module,
+    (layouts, token): (&CallableLayouts, SourceToken),
+    names: &ValidatedCompilationUnitNames,
+    locals: &Initializers,
+    symbol: UnitSymbolId,
+) -> Option<()> {
+    use crate::ssa::model::{Ownership, SsaTypeKind};
+    let source = symbol.source_unit();
+    let unit = names.names().source_units().get(source.index())?;
+    let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
+    let &(_, _, VariableKind::Val, initializer) = locals.get(&declaration.span().start())? else {
+        return None;
+    };
+    let leaf = layouts.get(&(token, UnitExpressionId::new(source, initializer)))?;
+    (leaf.environment.is_none()
+        && leaf.captures.is_empty()
+        && matches!(
+            module.type_kind(leaf.callable),
+            Some(SsaTypeKind::FunctionPointer { .. })
+        )
+        && module.type_ownership(leaf.callable) == Some(Ownership::MoveOnly))
+    .then_some(())
+}

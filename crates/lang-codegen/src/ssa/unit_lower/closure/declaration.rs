@@ -111,3 +111,18 @@ pub(super) fn lambda_tail_expression(
     };
     Ok(*expression)
 }
+
+pub(super) fn direct_reference_symbol(
+    parsed: &lang_frontend::parser::ParsedFile,
+    expression: ExpressionId,
+    references: &BTreeMap<(usize, usize), UnitSymbolId>,
+) -> Option<UnitSymbolId> {
+    let node = parsed.ast().expressions().get(expression).ok()?;
+    match node.payload() {
+        Expression::Name => references.get(&span_key(node.span())).copied(),
+        Expression::Group { expression } => {
+            direct_reference_symbol(parsed, *expression, references)
+        }
+        _ => None,
+    }
+}
