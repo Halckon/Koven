@@ -6,6 +6,13 @@ use lang_frontend::{
     type_checking::{ContainerConstructionKind, IterationProvider, UnitSequentialIterationBinding},
 };
 
+#[derive(Clone, Copy)]
+pub(super) struct Marker {
+    pub(super) symbol: UnitSymbolId,
+    pub(super) ty: SsaTypeId,
+    pub(super) initializer: Span,
+}
+
 pub(super) struct Site {
     pub(super) scope: StatementId,
     pub(super) provider: UnitStatementId,
@@ -23,6 +30,7 @@ pub(super) struct Site {
         crate::ssa::model::FunctionId,
     ),
     pub(super) initial: SsaTypeId,
+    pub(super) marker: Option<Marker>,
 }
 
 pub(in crate::ssa::refine) fn accepts(inputs: &RefineInputs<'_>) -> bool {
@@ -169,11 +177,21 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     let Statement::Block { elements } = stmt(*body)?.payload() else {
         return None;
     };
-    let [xs_decl, g_decl, set] = elements.as_slice() else {
-        return None;
+    let (marker_decl, xs_decl, g_decl, assignment) = match elements.as_slice() {
+        [xs, g, set] => {
+            let Statement::Block { elements } = stmt(*set)?.payload() else {
+                return None;
+            };
+            let [set] = elements.as_slice() else {
+                return None;
+            };
+            (None, *xs, *g, expression_statement(*set)?)
+        }
+        [marker, xs, g, set] => (Some(*marker), *xs, *g, expression_statement(*set)?),
+        _ => return None,
     };
-    let (xs_name, xs) = decl(*xs_decl, VariableKind::Val)?;
-    let (g_name, g) = decl(*g_decl, VariableKind::Val)?;
+    let (xs_name, xs) = decl(xs_decl, VariableKind::Val)?;
+    let (g_name, g) = decl(g_decl, VariableKind::Val)?;
     let init = inputs.typed.container_construction(uid(xs))?;
     let Expression::Call { arguments, .. } = expr(xs)?.payload() else {
         return None;
@@ -191,13 +209,6 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     {
         return None;
     }
-    let Statement::Block { elements } = stmt(*set)?.payload() else {
-        return None;
-    };
-    let [set] = elements.as_slice() else {
-        return None;
-    };
-    let assignment = expression_statement(*set)?;
     let Expression::Assignment {
         target, value: rhs, ..
     } = expr(assignment)?.payload()
@@ -220,8 +231,36 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     let [xs_field] = inner.captures.as_slice() else {
         return None;
     };
-    let [g_field] = outer.captures.as_slice() else {
-        return None;
+    let (marker, g_field) = match (marker_decl, outer.captures.as_slice()) {
+        (None, [g]) => (None, g),
+        (Some(declaration), [marker, g]) => {
+            let (name, initializer) = decl(declaration, VariableKind::Val)?;
+            let init_node = expr(initializer)?;
+            let ty = inputs.typed.types().builtin(BuiltinType::Int)?;
+            if !declared_at(marker.symbol, name)
+                || marker.symbol == g.symbol
+                || marker.symbol == xs_field.symbol
+                || marker.mode != ClosureCaptureMode::Owned
+                || marker.effect != ClosureCaptureEffect::Copy
+                || inputs.typed.symbol_type(marker.symbol) != Some(ty)
+                || inputs.typed.expression_type(uid(initializer)) != Some(ty)
+                || !matches!(
+                    init_node.payload(),
+                    Expression::Literal(LiteralKind::Integer(_))
+                )
+            {
+                return None;
+            }
+            (
+                Some(Marker {
+                    symbol: marker.symbol,
+                    ty: marker.ty,
+                    initializer: init_node.span(),
+                }),
+                g,
+            )
+        }
+        _ => return None,
     };
     if !declared_at(xs_field.symbol, xs_name)
         || !declared_at(g_field.symbol, g_name)
@@ -279,10 +318,18 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         g_field.symbol,
         Some(xs_field.symbol),
     )?;
-    let [invoke_g] = lambda(*rhs)?.as_slice() else {
-        return None;
+    let invoke = match (marker, lambda(*rhs)?.as_slice()) {
+        (None, [invoke]) => expression_statement(*invoke)?,
+        (Some(marker), [copy, invoke]) => {
+            let (_, value) = decl(*copy, VariableKind::Val)?;
+            if reference(value) != Some(marker.symbol) {
+                return None;
+            }
+            decl(*invoke, VariableKind::Val)?.1
+        }
+        _ => return None,
     };
-    flags_call(expression_statement(*invoke_g)?, g_field.symbol, None)?;
+    flags_call(invoke, g_field.symbol, None)?;
     let (_, call) = decl(*terminal, VariableKind::Val)?;
     flags_call(call, symbol, None)?;
     let facts = inputs.owned.drops();
@@ -324,5 +371,6 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         names: (g_field.symbol, xs_field.symbol),
         physical: (outer.callable, outer.thunk, inner.callable, inner.thunk),
         initial: thin.callable,
+        marker,
     })
 }

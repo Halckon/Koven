@@ -31,6 +31,7 @@ impl Builder<'_, '_> {
             names,
             physical,
             initial,
+            marker,
             ..
         } = site;
         let frame = *self.loops.last().ok_or_else(missing)?;
@@ -129,7 +130,7 @@ impl Builder<'_, '_> {
             return Err(missing());
         }
         let fresh = *self.bindings.get(&symbol).ok_or_else(missing)?;
-        self.verify_owned_construction(current, thin, fresh, physical, names, span)?;
+        self.verify_owned_construction(current, thin, fresh, physical, names, marker, span)?;
 
         let steady = self.body.block();
         let repeat = self.body.block();
@@ -209,7 +210,7 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
-        self.verify_owned_construction(repeat, fresh, fresh, physical, names, span)?;
+        self.verify_owned_construction(repeat, fresh, fresh, physical, names, marker, span)?;
         advance(self)?;
         self.goto(steady, span)?;
 
@@ -251,6 +252,7 @@ impl Builder<'_, '_> {
         Ok(true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn verify_owned_construction(
         &self,
         block: crate::ssa::refine::body::BlockRef,
@@ -263,6 +265,7 @@ impl Builder<'_, '_> {
             crate::ssa::model::FunctionId,
         ),
         (g_symbol, xs_symbol): (UnitSymbolId, UnitSymbolId),
+        marker: Option<site::Marker>,
         span: Span,
     ) -> Result<(), LoweringError> {
         let miss = || error(LoweringErrorKind::MissingFact, span);
@@ -272,16 +275,62 @@ impl Builder<'_, '_> {
             .iter()
             .position(|i| matches!(i.op, ROp::ContainerConstruct { .. }))
             .ok_or_else(miss)?;
-        let find = |ty, target, symbol| -> Result<usize, LoweringError> {
-            let index = ops.iter().position(|i| matches!(&i.op,
+        let slot = |symbol| self.bindings.get(&symbol).copied().ok_or_else(miss);
+        let inner_fields = [slot(xs_symbol)?];
+        let g_slot = slot(g_symbol)?;
+        let mut outer_fields = Vec::with_capacity(2);
+        let marker_slot =
+            if let Some(marker) = marker {
+                let marker_slot = slot(marker.symbol)?;
+                if marker_slot == g_slot
+                    || self.body.slots[marker_slot.0] != EntityType::Value(marker.ty)
+                {
+                    return Err(miss());
+                }
+                let int_ty = self
+                    .inputs
+                    .typed
+                    .types()
+                    .builtin(BuiltinType::Int)
+                    .ok_or_else(miss)?;
+                if self.ssa_type(int_ty, span)? != marker.ty {
+                    return Err(miss());
+                }
+                let Some((constant_id, constant)) = ops.iter().enumerate().find(|(_, op)| {
+                    op.span == marker.initializer && matches!(op.op, ROp::Constant(_))
+                }) else {
+                    return Err(miss());
+                };
+                let marker_definition = slot_of(constant_id)?;
+                if !ops.iter().skip(constant_id + 1).any(|op| {
+                    op.results == [marker_slot]
+                        && matches!(op.op, ROp::Alias {source} if source == marker_definition)
+                }) || constant.results.as_slice() != [marker_definition]
+                {
+                    return Err(miss());
+                }
+                outer_fields.push(marker_slot);
+                Some(marker_slot)
+            } else {
+                None
+            };
+        outer_fields.push(g_slot);
+        let find =
+            |ty, target, expected: &[Slot]| -> Result<usize, LoweringError> {
+                ops.iter().position(|i| matches!(&i.op,
                 ROp::ClosureConstruct { closure, thunk, captures }
-                    if *closure == ty && *thunk == target
-                        && self.bindings.get(&symbol).is_some_and(|slot| captures.as_slice() == [*slot])
-            )).ok_or_else(miss)?;
-            Ok(index)
-        };
-        let g = find(g_ty, g_thunk, xs_symbol)?;
-        let f = find(f_ty, f_thunk, g_symbol)?;
+                    if *closure == ty && *thunk == target && captures.as_slice() == expected
+            )).ok_or_else(miss)
+            };
+        let g = find(g_ty, g_thunk, &inner_fields)?;
+        let f = find(f_ty, f_thunk, &outer_fields)?;
+        if let Some(marker) = marker_slot
+            && ops
+                .iter()
+                .any(|op| matches!(op.op,ROp::Drop{owner}if owner==marker))
+        {
+            return Err(miss());
+        }
         let drop = ops
             .iter()
             .position(|i| matches!(i.op, ROp::Drop { owner } if owner == prior))

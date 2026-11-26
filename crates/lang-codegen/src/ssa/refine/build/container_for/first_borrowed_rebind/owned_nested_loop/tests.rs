@@ -462,3 +462,280 @@ __attribute__((destructor)) static void verify_events(void) {
     let run = std::process::Command::new(output).output().unwrap();
     assert_success(&run, b"zero\none\nread\nthree\nread\n");
 }
+
+#[test]
+fn exact_marker_owned_slot_one_lowers_actual_loop_and_recursive_destructor() {
+    use crate::ssa::model::{
+        ClosureCaptureOperand::Owned, Edge, EntityId, Ownership, ScalarConstant, SsaTypeKind,
+        TerminatorKind,
+    };
+    const SOURCE: &str = r#"fun read(xs: List<Int>) {}
+fun run(flags: List<Int>) {
+            var f: move () -> Unit = move {}
+            for (_ in flags) {
+                val marker = 1
+                val xs = listOf(1)
+                val g: move () -> Unit = move { read(xs) }
+                f = move { val keep = marker
+val ignored = g() }
+            }
+            val used = f()
+        }"#;
+    for rooted in [false, true] {
+        let analyze = |src| {
+            if rooted {
+                UnitSource::analyze_rooted("owned-slot-one.ko", src)
+            } else {
+                UnitSource::analyze("owned-slot-one.ko", src)
+            }
+        };
+        let unit = analyze(SOURCE).unwrap();
+        unit.assert_frontend_clean();
+        let (program, id) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{rooted}: {error:?} at {:?}",
+                    error.span.map(|span| unit.sources().slice(span))
+                )
+            });
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(id.module()).unwrap();
+        let run = module.function(id).unwrap();
+        let marker_start = SOURCE.find("val marker = 1").unwrap() + "val marker = ".len();
+        let formations = run
+            .instructions
+            .iter()
+            .filter(|op| matches!(op.operation, Operation::ClosureConstruct { .. }))
+            .collect::<Vec<_>>();
+        let [first_g, first_f, next_g, next_f] = formations.as_slice() else {
+            panic!("two phases of each real layout");
+        };
+        let value = |op: &crate::ssa::model::Instruction| {
+            let [EntityId::Value(v)] = op.results.as_slice() else {
+                panic!("actual owning Value");
+            };
+            *v
+        };
+        let value_type =
+            |value: crate::ssa::model::ValueId| run.values[value.index()].ty.semantic_type();
+        let mut callable = None;
+        let mut roots = std::collections::BTreeSet::new();
+        for (g, f) in [(*first_g, *first_f), (*next_g, *next_f)] {
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &f.operation
+            else {
+                unreachable!()
+            };
+            let [Owned(marker), Owned(child)] = captures.as_slice() else {
+                panic!("exact marker/g fields");
+            };
+            assert_eq!(*child, value(g));
+            let Some(SsaTypeKind::ConcreteClosure {
+                environment,
+                captures: fields,
+                ..
+            }) = module.type_kind(*closure)
+            else {
+                panic!("actual root layout");
+            };
+            let [copy_field, owned_field] = fields.as_slice() else {
+                panic!("physical two-field environment");
+            };
+            let marker_type = value_type(*marker);
+            assert_eq!(
+                [copy_field.ty, owned_field.ty],
+                [marker_type, value_type(*child)]
+            );
+            assert_eq!(
+                module.aggregate_fields(*environment),
+                Some([marker_type, value_type(*child)].as_slice())
+            );
+            assert_eq!(
+                module.type_ownership(marker_type),
+                Some(Ownership::Copyable)
+            );
+            let definition = run
+                .instructions
+                .iter()
+                .find(|op| op.results == [EntityId::Value(*marker)])
+                .unwrap();
+            assert_eq!(definition.origin.span().start(), marker_start);
+            assert!(matches!(
+                definition.operation,
+                Operation::Constant(ScalarConstant::Integer(1))
+            ));
+            let Operation::ClosureConstruct { captures, .. } = &g.operation else {
+                unreachable!()
+            };
+            let [Owned(list)] = captures.as_slice() else {
+                panic!("actual owning List");
+            };
+            assert!(roots.insert(*list));
+            assert!(
+                run.instructions
+                    .iter()
+                    .any(|op| op.results == [EntityId::Value(*list)]
+                        && matches!(op.operation, Operation::ContainerConstruct { .. }))
+            );
+            assert!(!run.instructions.iter().any(|op|matches!(op.operation,Operation::Drop{owner}if [*marker,*child,*list].contains(&owner))));
+            let actual = (
+                *closure,
+                *thunk,
+                marker_type,
+                value_type(*child),
+                value_type(*list),
+            );
+            assert!(
+                callable
+                    .replace(actual)
+                    .is_none_or(|former| former == actual)
+            );
+        }
+        let forward = |edge: &Edge, entity| {
+            let index = edge
+                .arguments
+                .iter()
+                .position(|input| *input == entity)
+                .expect("physical owner is an actual edge parameter");
+            run.block(edge.target).unwrap().parameters[index]
+        };
+        let edge = |form: &crate::ssa::model::Instruction| {
+            let TerminatorKind::Branch(edge) = &run
+                .block(form.block)
+                .unwrap()
+                .terminator
+                .as_ref()
+                .unwrap()
+                .kind
+            else {
+                panic!("actual loop carry");
+            };
+            edge
+        };
+        let (first, back) = (edge(first_f), edge(next_f));
+        assert_eq!(first.target, back.target);
+        let live = forward(first, EntityId::Value(value(first_f)));
+        assert_eq!(forward(back, EntityId::Value(value(next_f))), live);
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &run
+            .block(first.target)
+            .unwrap()
+            .terminator
+            .as_ref()
+            .unwrap()
+            .kind
+        else {
+            panic!("actual steady provider guard");
+        };
+        let prior = forward(when_true, live);
+        let terminal = forward(when_false, live);
+        let prior_drop = run
+            .instructions
+            .iter()
+            .find(|op| {
+                op.block == next_f.block
+                    && matches!(op.operation,Operation::Drop{owner}if EntityId::Value(owner)==prior)
+            })
+            .unwrap();
+        assert!(prior_drop.id.index() > next_f.id.index());
+        let ops = run
+            .block(when_false.target)
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|id| run.instruction(*id).unwrap())
+            .collect::<Vec<_>>();
+        let [end, invoke, retire] = ops.as_slice() else {
+            panic!("provider retirement then actual f call/drop");
+        };
+        assert!(matches!(end.operation, Operation::BorrowEnd { .. }));
+        assert!(
+            matches!(invoke.operation,Operation::CallableInvoke{callable,..}if EntityId::Value(callable)==terminal)
+        );
+        assert_eq!(unit.sources().slice(invoke.origin.span()), Ok("f()"));
+        assert!(
+            matches!(retire.operation,Operation::Drop{owner}if EntityId::Value(owner)==terminal)
+        );
+
+        let (layout, thunk, marker, child, list) = callable.unwrap();
+        let thunk = module.function(thunk).unwrap();
+        let [EntityId::Loan(env)] = thunk.blocks[0].parameters.as_slice() else {
+            panic!("readonly actual outer environment");
+        };
+        let nested = thunk
+            .instructions
+            .iter()
+            .find_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::SharedFieldLoan { base, field: 1 }, [EntityId::Loan(field)])
+                    if base == env =>
+                {
+                    Some(*field)
+                }
+                _ => None,
+            })
+            .expect("actual field1 loan, not marker");
+        let viewed = thunk
+            .instructions
+            .iter()
+            .find_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::CallableViewOf { source }, [EntityId::Loan(view)])
+                    if *source == nested =>
+                {
+                    Some(*view)
+                }
+                _ => None,
+            })
+            .expect("actual CallableView from field1");
+        assert!(thunk.instructions.iter().any(
+            |op| matches!(op.operation,Operation::CallableInvokeView{view,..}if view==viewed)
+                && unit.sources().slice(op.origin.span()) == Ok("g()")
+        ));
+        let llvm = crate::llvm::render_verified_program(&program).unwrap();
+        let glue = |ty: crate::ssa::model::SsaTypeId| {
+            let name = format!("@koven.drop.t{}(", ty.index());
+            llvm.lines()
+                .skip_while(|l| !(l.starts_with("define ") && l.contains(&name)))
+                .skip(1)
+                .take_while(|line| *line != "}")
+                .collect::<Vec<_>>()
+        };
+        let f_drop = glue(layout);
+        let g_drop = glue(child);
+        let recursive = |body: &[&str], ty: crate::ssa::model::SsaTypeId, index| {
+            assert_eq!(
+                body.iter()
+                    .filter(|l| l.contains("call ")
+                        && l.contains(&format!("@koven.drop.t{}(", ty.index()))
+                        && l.contains(&format!("%capture{index}")))
+                    .count(),
+                1
+            );
+        };
+        recursive(&f_drop, child, 1);
+        recursive(&g_drop, list, 0);
+        assert!(f_drop.iter().all(|l| !l.contains("%capture0")
+            && !l.contains(&format!("@koven.drop.t{}(", marker.index()))));
+        assert_eq!(
+            glue(list)
+                .iter()
+                .filter(|l| l.contains("call void @free("))
+                .count(),
+            1
+        );
+        let near = SOURCE.replace("val used = f()", "val used = f()\nval again = f()");
+        let wrong = analyze(&near).unwrap();
+        wrong.assert_frontend_clean();
+        assert!(
+            wrong
+                .lower_entry(wrong.declaration("run", SymbolKind::Function))
+                .is_err()
+        );
+    }
+}
