@@ -510,3 +510,33 @@ fn independent_replacement_native_preserves_lexical_resource_and_final_string() 
         assert_native_output(&source, EXPECTED);
     }
 }
+
+#[test]
+fn independent_list_move_and_reinitialization_keep_the_current_owner_at_join() {
+    let source = UnitSource::analyze(
+        "ordinary-list-reinitialization.ko",
+        r#"fun consume(own xs: List<Int>): Unit {
+            if (xs.size == 1) { println("old") } else { println("unexpected") }
+        }
+        fun run(flag: Boolean): Unit {
+            var other = listOf(4)
+            if (flag) {
+                consume(other)
+                other = listOf(8, 10, 12)
+            }
+            if (other.size == 1) { println("kept") } else { println("new") }
+        }
+        fun entry(): Unit { run(true); run(false) }"#,
+    )
+    .expect("ordinary source passes type and ownership analysis");
+    source.assert_frontend_clean();
+    let (program, entry) = source
+        .lower_entry(source.declaration("entry", SymbolKind::Function))
+        .expect("ordinary owner generations join");
+    verify_program(&program).expect("source-derived SSA verifies");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry)
+        .expect("ordinary owner generations lower to LLVM");
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
+    assert_success(&output, b"old\nnew\nkept\n");
+}
