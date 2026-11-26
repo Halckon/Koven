@@ -173,3 +173,93 @@ fn mixed_arms_keep_separate_readonly_callable_owners_through_two_calls() {
         assert_ne!(inspect(when_true, true), inspect(when_false, false));
     }
 }
+
+#[test]
+fn mixed_arm_native_releases_the_original_list_once_after_its_real_reads() {
+    use crate::native_tests::{
+        TestDirectory,
+        boxed_enum_tests::{assert_success, write_counted_allocations},
+    };
+    use std::{fs::OpenOptions, io::Write, process::Command};
+
+    // Keep the original branch bodies unchanged. Observe the factory and the
+    // repeatable pointer body, and announce entry before each actual List read.
+    let source = SOURCE
+        .replace(
+            "fun make(): move () -> Unit = move {}",
+            "fun make(): move () -> Unit { println(\"factory\"); return move { println(\"pointer\") } }",
+        )
+        .replace(
+            "fun read(xs: List<Int>) {}",
+            "fun read(xs: List<Int>) { println(\"read\"); if (xs[0] == 7) { println(\"contents\") } }",
+        );
+    let source = format!(
+        "{source}\nfun entry(): Unit {{ run(true, listOf(7)); println(\"true returned\"); run(false, listOf(9)); println(\"false returned\") }}"
+    );
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("mixed-callable-sister-native.ko", &source)
+        } else {
+            UnitSource::analyze("mixed-callable-sister-native.ko", &source)
+        }
+        .unwrap();
+        let llvm = unit.lower_to_llvm();
+        assert!(llvm.contains("@write("));
+        let directory = TestDirectory::create();
+        let ir = directory.join("mixed-callable-sister.ll");
+        let counter = directory.join("mixed-callable-sister.c");
+        let executable = directory.join("mixed-callable-sister");
+        write_counted_allocations(
+            &llvm.replace("@write(", "@counted_write("),
+            2,
+            Some(&[0, 1]),
+            &ir,
+            &counter,
+        );
+        OpenOptions::new()
+            .append(true)
+            .open(&counter)
+            .unwrap()
+            .write_all(
+                br#"
+#include <unistd.h>
+#include <string.h>
+static int reads, true_returns, false_returns;
+ssize_t counted_write(int fd, const void *bytes, size_t size) {
+    if (fd == STDOUT_FILENO) {
+        if (size == sizeof("read") - 1 && !memcmp(bytes, "read", size)) {
+            assert(allocations == 1 && releases == 0 && live[0]);
+            ++reads;
+        }
+        if (size == sizeof("true returned") - 1 && !memcmp(bytes, "true returned", size)) {
+            assert(reads == 2 && allocations == 1 && releases == 1 && !live[0]);
+            ++true_returns;
+        }
+        if (size == sizeof("false returned") - 1 && !memcmp(bytes, "false returned", size)) {
+            assert(reads == 2 && allocations == 2 && releases == 2 && !live[1]);
+            ++false_returns;
+        }
+    }
+    return write(fd, bytes, size);
+}
+__attribute__((destructor)) static void verify_mixed_arm_observations(void) {
+    assert(reads == 2 && true_returns == 1 && false_returns == 1);
+}
+"#,
+            )
+            .unwrap();
+        let link = Command::new(crate::test_support::ir_clang())
+            .arg(&ir)
+            .arg(&counter)
+            .arg("-DEXPECTED_ALLOCATIONS=2")
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{link:?}");
+        assert_success(
+        &Command::new(executable).output().unwrap(),
+        b"read\ncontents\nread\ncontents\ntrue returned\nfactory\npointer\npointer\nfalse returned\n",
+    );
+    }
+}
