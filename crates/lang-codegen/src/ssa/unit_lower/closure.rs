@@ -811,7 +811,8 @@ pub(in crate::ssa) mod layout {
                             })
                             .flatten()
                             .or_else(|| {
-                                if let Some((parent_span, nested::ThinChild::IdleProvider)) = thin_parent {
+                                if let Some((parent_span, nested::ThinChild::IdleProvider { single })) = thin_parent {
+                                    let direct = (|| {
                                     let unit = names.names().source_units().get(symbol.source_unit().index())?;
                                     let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
                                     let &(_, _, VariableKind::Val, initializer) = locals.get(&declaration.span().start())? else { return None; };
@@ -820,8 +821,10 @@ pub(in crate::ssa) mod layout {
                                         || !matches!(module.type_kind(leaf.callable), Some(crate::ssa::model::SsaTypeKind::FunctionPointer { .. }))
                                         || module.type_ownership(leaf.callable) != Some(crate::ssa::model::Ownership::MoveOnly)
                                     { return None; }
-                                    return owned_pointer_capture_layout(parsed, (names, typed, owned), locals, symbol, concrete,
-                                        (instance.span(), parent_span), |_| None).map(|()| capture_layout::CapturedLayout::Pointer);
+                                    owned_pointer_capture_layout(parsed, (names, typed, owned), locals, symbol, concrete,
+                                        (instance.span(), parent_span), |_| None).map(|()| capture_layout::CapturedLayout::Pointer)
+                                    })();
+                                    if direct.is_some() || !single { return direct; }
                                 }
                                 capture_layout::owned_thin_choice(
                                     module,

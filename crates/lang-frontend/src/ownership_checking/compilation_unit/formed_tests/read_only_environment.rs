@@ -252,3 +252,45 @@ fn exact_enclosing_thin_leaf_loop_sources_reject_second_move() {
         }
     }
 }
+
+#[test]
+fn selected_thin_idle_provider_rejects_original_parent_slot_moves() {
+    // Former Single positives, including the two independently spelled jump edges.
+    const CASES: &[(&str, &str)] = &[
+        (
+            "fallthrough",
+            "fun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (move {})\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }",
+        ),
+        (
+            "continue",
+            "fun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (move {})\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) { continue }\nval used = f() }\nval used = outer() }",
+        ),
+        (
+            "break",
+            "fun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (move {})\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) { break }\nval used = f() }\nval used = outer() }",
+        ),
+    ];
+    for &(edge, source) in CASES {
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("selected-thin-child-loop.ko", source, rooted);
+            let facts = fixture.shared();
+            let [error] = facts.diagnostics() else {
+                panic!("{edge}/{rooted}: {:?}", facts.diagnostics());
+            };
+            assert_eq!(error.code().to_string(), "L0138");
+            let primary = error.primary_span();
+            assert_eq!(fixture.sources.slice(primary), Ok("base"));
+            assert_eq!(primary.start(), source.find("base()").unwrap());
+            let [DiagnosticDetail::Label(label)] = error.details() else {
+                panic!("the original owning declaration must be identified");
+            };
+            assert_eq!(fixture.sources.slice(label.span()), Ok("base"));
+            assert_eq!(label.span().start(), source.find("val base:").unwrap() + 4);
+            assert!(facts.deferred().is_empty());
+            assert!(facts.drops().is_empty());
+            assert!(facts.iterations().is_empty());
+            assert!(facts.value_deliveries().is_empty());
+            assert!(facts.validate().is_err());
+        }
+    }
+}

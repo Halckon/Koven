@@ -354,3 +354,149 @@ fn assert_field_provider_lifetime(outer: &crate::ssa::model::Function, width: us
         assert!(drop.id.index() < end.id.index());
     }
 }
+
+#[test]
+fn selected_thin_idle_provider_keeps_original_choice_in_the_parent_field() {
+    const SOURCE: &str = r#"fun run(flag: Boolean) {
+val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
+val outer: move () -> Unit = move { val f = { base() }
+for (_ in listOf(1)) {}
+val used = f() }
+val used = outer() }
+fun entry(): Unit { run(true); run(false) }
+"#;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("selected-idle.ko", SOURCE)
+        } else {
+            UnitSource::analyze("selected-idle.ko", SOURCE)
+        }
+        .expect("lawful readonly sibling");
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("entry", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module
+            .function(entry)
+            .unwrap()
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::DirectCall { callee, .. } => module.function(callee),
+                _ => None,
+            })
+            .unwrap();
+        let forks: Vec<_> = run
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator.as_ref()?.kind {
+                TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } => Some((*condition, when_true, when_false)),
+                _ => None,
+            })
+            .collect();
+        let [(condition, yes, no)] = forks.as_slice() else {
+            panic!("one original conditional");
+        };
+        let [flag] = run.blocks[0].parameters.as_slice() else {
+            panic!("original flag");
+        };
+        assert!(EntityId::Value(*condition) == *flag || run.instructions.iter().any(|inst| matches!(
+            inst.operation, Operation::Read { source: crate::ssa::model::PlaceAccess::Loan(loan) }
+            if *flag == EntityId::Loan(loan) && inst.results == [EntityId::Value(*condition)]
+        )));
+        let form = run
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+            .unwrap();
+        let Operation::ClosureConstruct {
+            thunk, captures, ..
+        } = &form.operation
+        else {
+            unreachable!();
+        };
+        let [ClosureCaptureOperand::Owned(pointer)] = captures.as_slice() else {
+            panic!("same one parent field, no flag capture");
+        };
+        for (start, expected) in [(*yes, "left"), (*no, "right")] {
+            let mut path = Vec::new();
+            let mut edge = start;
+            loop {
+                assert!(
+                    !path
+                        .iter()
+                        .any(|prior: &&crate::ssa::model::Edge| prior.target == edge.target)
+                );
+                path.push(edge);
+                let block = run.block(edge.target).unwrap();
+                if block.instructions.contains(&form.id) {
+                    break;
+                }
+                let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+                    panic!("no additional dispatch in the formation path");
+                };
+                edge = next;
+            }
+            let mut original = EntityId::Value(*pointer);
+            let target = path
+                .into_iter()
+                .rev()
+                .find_map(|edge| {
+                    let block = run.block(edge.target).unwrap();
+                    for id in &block.instructions {
+                        let inst = run.instruction(*id).unwrap();
+                        if let Operation::FunctionAddress { target } = inst.operation
+                            && inst.results == [original]
+                        {
+                            return Some(target);
+                        }
+                    }
+                    if let Some(index) = block.parameters.iter().position(|p| *p == original) {
+                        original = edge.arguments[index];
+                    }
+                    None
+                })
+                .expect("account for the genuine branch value that fills the parent field");
+            let crate::ssa::model::Origin::Source(span) = module.function(target).unwrap().origin
+            else {
+                panic!("real source leaf");
+            };
+            assert!(
+                unit.sources()
+                    .slice(span)
+                    .unwrap()
+                    .contains(&format!(r#"println("{expected}")"#))
+            );
+        }
+        let outer = module.function(*thunk).unwrap();
+        assert_field_provider_lifetime(outer, 1);
+        let child = outer
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::ClosureConstruct { thunk, .. } => module.function(thunk),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(child.blocks[0].parameters.len(), 1);
+        assert!(!child.blocks.iter().any(|block| {
+            block
+                .terminator
+                .as_ref()
+                .is_some_and(|t| matches!(t.kind, TerminatorKind::Conditional { .. }))
+        }));
+        assert!(
+            child
+                .instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::CallableInvokeView { .. }))
+        );
+    }
+}

@@ -74,7 +74,7 @@ fn distinct_thin_fields(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThinChild {
     ImmediateChoice,
-    IdleProvider,
+    IdleProvider { single: bool },
 }
 
 /// Admit an immediately used lexical child of a selected thin field or one
@@ -164,7 +164,7 @@ pub(super) fn thin_child(
                 {
                     return None;
                 }
-                (bind, terminal, ThinChild::IdleProvider)
+                (bind, terminal, ThinChild::IdleProvider { single: !two })
             }
             _ => return None,
         };
