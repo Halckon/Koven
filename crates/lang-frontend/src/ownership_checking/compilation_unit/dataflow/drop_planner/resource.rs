@@ -142,7 +142,16 @@ impl DropPlanner<'_, '_> {
         let selected = watches
             .then(|| state.closures.get(&symbol).copied())
             .flatten();
+        let closure = self
+            .alias_cleanup
+            .previous_pick
+            .watches(qualified)
+            .then(|| state.closures.get(&symbol).copied())
+            .flatten();
         let value = state.take(symbol);
+        self.alias_cleanup
+            .previous_pick
+            .take(qualified, closure, value.as_ref());
         if watches {
             self.replacement_choice
                 .take(qualified, selected, value.as_ref());

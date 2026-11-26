@@ -41,6 +41,7 @@ mod nullable_when;
 mod ownership_primitive;
 mod place_access;
 mod places;
+use places::add_parameter_label;
 mod range_construction;
 mod rc;
 mod receiver;
@@ -97,6 +98,7 @@ pub(super) struct Analysis {
     pub(super) common_backing_choices:
         Vec<drop_planner::replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
+    pub(super) previous_picks: Vec<drop_planner::conditional_alias_cleanup::PreviousPickReceipt>,
     pub(super) owned_conditional_aliases:
         Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
@@ -325,6 +327,7 @@ pub(super) fn analyze(
     let mut wrapped_after_child_catalogs = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
+    let mut previous_picks = Vec::new();
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
@@ -423,6 +426,7 @@ pub(super) fn analyze(
             },
         ));
         replacement_choices.extend(drop_analysis.replacement_choices);
+        previous_picks.extend(drop_analysis.previous_picks);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
@@ -578,6 +582,7 @@ pub(super) fn analyze(
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
         common_backing_choices.clear();
         replacement_choices.clear();
+        previous_picks.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
@@ -599,6 +604,7 @@ pub(super) fn analyze(
     Ok(Analysis {
         common_backing_choices,
         replacement_choices,
+        previous_picks,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
@@ -976,17 +982,6 @@ impl<'a> Checker<'a> {
             nullable_whens: Default::default(),
         })
     }
-}
-
-fn add_parameter_label(
-    sources: &SourceMap,
-    diagnostic: &mut Diagnostic,
-    parameter_span: Option<Span>,
-) -> Result<(), OwnershipCheckingError> {
-    if let Some(parameter_span) = parameter_span {
-        diagnostic.add_label(sources, parameter_span, "selected parameter declared here")?;
-    }
-    Ok(())
 }
 
 const fn span_key(span: Span) -> (usize, usize) {

@@ -19,6 +19,11 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Guarded borrow-or-move of a single concrete prior callable.
+    fn previous_pick_cleanup(&self, _scope: UnitStatementId) -> Option<&UnitPreviousPickCleanup> {
+        None
+    }
+
     /// Exact owned-capture alias without a merged physical environment.
     fn owned_conditional_alias_cleanup(
         &self,
@@ -383,6 +388,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     ) -> Option<&UnitConditionalAliasCleanup> {
         self.conditional_alias_cleanups
             .get(self.conditional_alias_views.get(&call)?)
+    }
+
+    fn previous_pick_cleanup(&self, scope: UnitStatementId) -> Option<&UnitPreviousPickCleanup> {
+        self.previous_pick_cleanups.get(&scope)
     }
 
     fn owned_conditional_alias_cleanup(

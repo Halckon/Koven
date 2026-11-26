@@ -106,6 +106,7 @@ impl Checker<'_> {
             }
             checker.observe_callback_arm(split, index, &flows);
             checker.conditional_alias_arm(split, index, &flows);
+            checker.previous_pick_arm(split, index, &flows);
             checker.replacement_choice.observe_arm(split, index, &flows);
             computed_arms[index] = computed.as_ref().and_then(|site| site.arm(index, &flows));
             capture_arms[index] = selected_capture.and_then(|site| site.arm(index, &flows));

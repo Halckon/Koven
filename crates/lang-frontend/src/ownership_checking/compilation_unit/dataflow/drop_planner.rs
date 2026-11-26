@@ -82,6 +82,7 @@ use model::{
 pub(super) struct Analysis {
     pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
+    pub(super) previous_picks: Vec<conditional_alias_cleanup::PreviousPickReceipt>,
     pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,

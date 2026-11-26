@@ -105,6 +105,10 @@ impl DropPlanner<'_, '_> {
             let named = self.named_callable_arm_input(id, 0, &then_state);
             let callback = self.start_callback_cleanup_arm(id, 0);
             let alias = self.start_alias_arm(id, 0);
+            let pick = self.checker.unit_expression(id);
+            self.alias_cleanup
+                .previous_pick
+                .arm(pick, 0, self.facts.len(), &then_state);
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
@@ -115,6 +119,9 @@ impl DropPlanner<'_, '_> {
                 self.finish_named_callable_arm(id, 0, then_tail, &then_state, named);
                 self.finish_callback_cleanup_arm(id, 0, callback);
                 self.finish_alias_arm(id, 0, alias);
+                self.alias_cleanup
+                    .previous_pick
+                    .edge(pick, 0, &self.facts, &then_state);
             }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_branch(
@@ -155,6 +162,10 @@ impl DropPlanner<'_, '_> {
                 let named = self.named_callable_arm_input(id, 1, &else_state);
                 let callback = self.start_callback_cleanup_arm(id, 1);
                 let alias = self.start_alias_arm(id, 1);
+                let pick = self.checker.unit_expression(id);
+                self.alias_cleanup
+                    .previous_pick
+                    .arm(pick, 1, self.facts.len(), &else_state);
                 let evaluated =
                     self.evaluate_control_body(else_branch, branch_usage, &mut else_state);
                 self.leave_root_branch_arm(id, 1);
@@ -166,6 +177,9 @@ impl DropPlanner<'_, '_> {
                     self.finish_named_callable_arm(id, 1, else_tail, &else_state, named);
                     self.finish_callback_cleanup_arm(id, 1, callback);
                     self.finish_alias_arm(id, 1, alias);
+                    self.alias_cleanup
+                        .previous_pick
+                        .edge(pick, 1, &self.facts, &else_state);
                 }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 self.origin_branch(

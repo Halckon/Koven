@@ -23,6 +23,7 @@ mod expression;
 mod field_assignment;
 mod guarded_capture;
 mod named_callable;
+mod previous_pick;
 mod receiver_field_replace;
 mod shared_wrapper;
 

@@ -15,8 +15,9 @@ use crate::{
 
 use super::{
     AccessKind, Checker, OwnershipBindingKind, OwnershipCheckingError, State,
-    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label, span_key,
+    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, span_key,
 };
+use crate::source::SourceMap;
 
 impl Checker<'_> {
     pub(super) fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
@@ -631,4 +632,15 @@ impl Checker<'_> {
             _ => Ok(false),
         }
     }
+}
+
+pub(super) fn add_parameter_label(
+    sources: &SourceMap,
+    diagnostic: &mut Diagnostic,
+    parameter_span: Option<Span>,
+) -> Result<(), OwnershipCheckingError> {
+    if let Some(parameter_span) = parameter_span {
+        diagnostic.add_label(sources, parameter_span, "selected parameter declared here")?;
+    }
+    Ok(())
 }

@@ -502,9 +502,11 @@ impl Checker<'_> {
             self.guarded_capture_site = site;
         }
         let alias = self.enter_conditional_alias(scope, elements);
+        let previous_pick = self.begin_previous_pick(scope, elements);
         let choice = self.enter_replacement_choice(scope, elements);
         let checked = self.check_elements(elements, state);
         self.finish_conditional_alias(alias, &checked);
+        self.finish_previous_pick(previous_pick, &checked);
         self.finish_replacement_choice(choice, &checked);
         self.guarded_capture_site = previous;
         self.finish_guarded_capture_scope(site, &checked);

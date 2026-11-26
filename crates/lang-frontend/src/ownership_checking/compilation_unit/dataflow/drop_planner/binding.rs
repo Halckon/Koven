@@ -92,6 +92,7 @@ impl DropPlanner<'_, '_> {
                     .closure_asap
                     .insert(symbol, closure_asap == Some(true));
             }
+            self.alias_cleanup.previous_pick.insert(id, symbol, state);
             if !self.liveness.statement_after[id.index()].contains(&symbol) {
                 self.drop_named_asap(PlannerDropPoint::AfterStatement(id), symbol, state);
             }

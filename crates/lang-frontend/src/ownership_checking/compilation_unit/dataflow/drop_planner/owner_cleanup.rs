@@ -235,6 +235,13 @@ impl DropPlanner<'_, '_> {
                 self.drop_named_asap(point, source, state);
             }
         }
+        self.alias_cleanup.previous_pick.terminal(
+            self.checker.source_unit,
+            point,
+            &value,
+            before,
+            &self.facts,
+        );
     }
 
     /// Emit the real teardown for an owner already removed from planner state.

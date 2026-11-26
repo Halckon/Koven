@@ -3,6 +3,44 @@ use super::*;
 use lang_frontend::type_checking::UnitStatementId;
 
 impl Checker<'_, '_> {
+    pub(super) fn previous_pick_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope) else {
+            return false;
+        };
+        let [root, _, _, _] = receipt.symbols();
+        let (prior, wrapper) = receipt.formations();
+        let (split, call) = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(split.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        // The nested invocation derives its provenance from the caller-created
+        // View. The ultimate g/prior dispatch is emitted per arm, not as a
+        // heterogenous f value in the normal subtype.
+        let ok = receipt.scope() == scope
+            && elements.iter().copied().eq(receipt.statements().map(UnitStatementId::statement))
+            && [prior, wrapper, split, call].iter().all(|id| id.source_unit() == self.inputs.source_unit)
+            && self.known.contains(&root)
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.callable_value_expr(prior.expression())
+            && self.inputs.callables.get(&wrapper).is_some_and(|plan|
+                matches!(plan.captures.as_slice(), [capture] if capture.captured_view.is_some()))
+            && self.inputs.typed.call(call).is_some_and(|d|
+                d.target() == lang_frontend::type_checking::UnitCallTarget::FunctionValue
+                    && !d.aborts() && d.arguments().is_empty());
+        self.migrated |= ok;
+        ok
+    }
+
     pub(super) fn conditional_alias_scope(
         &mut self,
         scope: UnitStatementId,

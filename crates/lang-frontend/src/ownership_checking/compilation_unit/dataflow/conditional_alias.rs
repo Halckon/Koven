@@ -1,6 +1,7 @@
 //! Prove one adjacent immutable if-formation, alias move, and terminal call.
 mod nested_choice;
 mod owned;
+pub(super) mod previous_pick;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::NestedWitness;
 
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, Flows, State};
@@ -85,6 +86,7 @@ pub(super) struct Scope {
 pub(super) struct Observations {
     current: Option<Box<Scope>>,
     nested: nested_choice::Observations,
+    previous_pick: previous_pick::Observations,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
     pub(super) owned_complete: BTreeMap<UnitExpressionId, Option<OwnedWitness>>,
 }

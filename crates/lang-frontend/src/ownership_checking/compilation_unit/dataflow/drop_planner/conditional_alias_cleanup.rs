@@ -1,8 +1,10 @@
 //! Scoped plans for the exact immutable formation, one take, and terminal named call.
 mod nested_choice;
 mod owned;
+mod previous_pick;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::Receipt as NestedReceipt;
 pub(in crate::ownership_checking::compilation_unit) use owned::Receipt as OwnedReceipt;
+pub(in crate::ownership_checking::compilation_unit) use previous_pick::Receipt as PreviousPickReceipt;
 
 use super::super::{Checker, conditional_alias::Witness};
 use super::{
@@ -22,6 +24,7 @@ pub(super) struct Plans<'a> {
     current: Option<Box<Current<'a>>>,
     pub(super) nested: nested_choice::Plans<'a>,
     pub(super) owning: owned::Plans<'a>,
+    pub(super) previous_pick: previous_pick::Plans<'a>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
 }
 
@@ -64,6 +67,7 @@ impl<'a> Plans<'a> {
             current: None,
             nested: nested_choice::Plans::new(checker),
             owning: owned::Plans::new(checker),
+            previous_pick: previous_pick::Plans::new(checker),
             complete: BTreeMap::new(),
         }
     }
@@ -94,6 +98,7 @@ impl DropPlanner<'_, '_> {
         self.replacement_choice.begin(statement);
         self.alias_cleanup.nested.begin(statement);
         self.alias_cleanup.owning.begin(statement);
+        self.alias_cleanup.previous_pick.begin(statement);
         let Some(witness) = self.alias_cleanup.sites.get(&statement.index()).copied() else {
             return;
         };

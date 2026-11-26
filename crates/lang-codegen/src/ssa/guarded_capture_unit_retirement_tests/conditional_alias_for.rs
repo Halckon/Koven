@@ -610,3 +610,146 @@ fun run(own xs: List<Int>) {
     }
     assert!(rejects.is_empty(), "{rejects:#?}");
 }
+
+#[test]
+fn one_previous_concrete_origin_has_guarded_wrapper_or_move_cleanup() {
+    use crate::ssa::model::{ClosureCaptureOperand, EntityId, TerminatorKind};
+    use lang_frontend::{ownership_checking::UnitLoweringFacts, type_checking::UnitStatementId};
+    const SOURCE: &str = "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"captured\") } }
+fun run(own xs: List<Int>, pick: Boolean) {
+    val previous: () -> Unit = { read(xs) }
+    val f: () -> Unit = if (pick) {
+        val g: () -> Unit = { val observed = previous() }
+        g
+    } else previous
+    val used = f()
+}";
+    for rooted in [false, true] {
+        let analyze = |source| {
+            if rooted {
+                UnitSource::analyze_rooted("previous-single-pick.ko", source)
+            } else {
+                UnitSource::analyze("previous-single-pick.ko", source)
+            }
+            .unwrap()
+        };
+        let unit = analyze(SOURCE);
+        unit.assert_frontend_clean();
+        let sid = unit.names().names().index().source_units()[0].id();
+        let receipts = |unit: &UnitSource| {
+            unit.parsed()
+                .ast()
+                .statements()
+                .iter()
+                .filter(|(id, _)| {
+                    unit.ownership()
+                        .previous_pick_cleanup(UnitStatementId::new(sid, *id))
+                        .is_some()
+                })
+                .count()
+        };
+        assert_eq!(
+            receipts(&unit),
+            1,
+            "one authoritative guarded transaction in rooted={rooted}"
+        );
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let start = &run.blocks[0];
+        let [backing, EntityId::Loan(_)] = start.parameters.as_slice() else {
+            panic!("one owned List and original pick")
+        };
+        let earlier = run
+            .instructions
+            .iter()
+            .find(|inst| {
+                inst.block == start.id
+                    && matches!(inst.operation, Operation::ClosureConstruct { .. })
+            })
+            .unwrap()
+            .results[0];
+        assert!(run.instructions.iter().all(|inst| inst.block != start.id
+            || !matches!(
+                inst.operation,
+                Operation::CallableViewOf { .. } | Operation::Drop { .. }
+            )));
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &start.terminator.as_ref().unwrap().kind
+        else {
+            panic!("actual pick selector");
+        };
+        for (i, edge) in [when_true, when_false].into_iter().enumerate() {
+            let block = run.block(edge.target).unwrap();
+            let carry = |value| {
+                edge.arguments
+                    .iter()
+                    .position(|actual| *actual == value)
+                    .map_or(value, |index| block.parameters[index])
+            };
+            let prior = carry(earlier);
+            let root = carry(*backing);
+            let ops = block
+                .instructions
+                .iter()
+                .map(|id| run.instruction(*id).unwrap())
+                .collect::<Vec<_>>();
+            let mut view_parent = None;
+            let mut called = prior;
+            let mut releases = Vec::new();
+            let mut invokes = Vec::new();
+            for inst in ops {
+                match &inst.operation {
+                    Operation::CallableViewOf { source } => {
+                        assert_eq!(i, 0, "false arm never reborrows previous");
+                        view_parent = Some(*source);
+                    }
+                    Operation::ClosureConstruct { captures, .. } => {
+                        assert_eq!(i, 0);
+                        assert!(matches!(
+                            captures.as_slice(),
+                            [ClosureCaptureOperand::Shared(_)]
+                        ));
+                        called = inst.results[0];
+                    }
+                    Operation::CallableInvoke { callable, .. } => {
+                        invokes.push(EntityId::Value(*callable))
+                    }
+                    Operation::Drop { owner } => releases.push(EntityId::Value(*owner)),
+                    Operation::BorrowEnd { loan } => releases.push(EntityId::Loan(*loan)),
+                    _ => {}
+                }
+            }
+            assert_eq!(invokes, [called]);
+            if i == 0 {
+                assert_ne!(called, prior);
+                assert_eq!(
+                    releases,
+                    [called, EntityId::Loan(view_parent.unwrap()), prior, root]
+                );
+            } else {
+                assert_eq!(releases, [prior, root]);
+            }
+        }
+        let visible = format!(
+            "{SOURCE}\nfun entry(): Unit {{ run(listOf(7), true); run(listOf(7), false) }}"
+        );
+        let llvm = analyze(&visible).lower_to_llvm();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0, 1]),
+            b"captured\ncaptured\n",
+        );
+        let changed = SOURCE.replace("val previous:", "var previous:");
+        assert_eq!(receipts(&analyze(&changed)), 0);
+    }
+}

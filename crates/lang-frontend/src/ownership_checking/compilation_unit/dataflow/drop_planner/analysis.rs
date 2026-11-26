@@ -143,6 +143,13 @@ pub(super) fn plan_with_observations(
             .into_values()
             .flatten()
             .collect(),
+        previous_picks: planner
+            .alias_cleanup
+            .previous_pick
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
         owned_conditional_aliases: planner
             .alias_cleanup
             .owning
