@@ -2,6 +2,8 @@
 use super::*;
 use lang_frontend::ownership_checking::UnitPreflightFacts;
 
+// Ordinary lowering calls the same implementation directly with its plan queries.
+#[cfg(any(test, feature = "two-source-unit"))]
 pub(in crate::ssa) fn validate(
     parsed_by_source: &[&ParsedFile],
     names: &ValidatedCompilationUnitNames,
