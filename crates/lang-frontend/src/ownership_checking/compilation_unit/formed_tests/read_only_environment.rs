@@ -89,3 +89,42 @@ fn read_only_calls_and_owning_locals_remain_supported() {
         }
     }
 }
+
+#[test]
+fn exact_old_nested_list_owners_cannot_move_the_same_parent_slot_twice() {
+    // Exact legacy source; the diagnostic replaces the illegal second move,
+    // not the separate valid contract of independent invocation lifetimes.
+    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+            val outer: move () -> Unit = move {
+                val inner: move () -> Unit = move { read(xs) }
+                val used = inner()
+            }
+            val used = outer()
+        }";
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("nested-list-owner.ko", text, rooted);
+        let facts = fixture.shared();
+        let [error] = facts.diagnostics() else {
+            panic!(
+                "one real nested owned-capture error: {:?}",
+                facts.diagnostics()
+            );
+        };
+        assert_eq!(error.code().to_string(), "L0138");
+        assert_eq!(fixture.sources.slice(error.primary_span()), Ok("xs"));
+        assert_eq!(
+            error.primary_span().start(),
+            text.find("read(xs)").unwrap() + "read(".len()
+        );
+        let [DiagnosticDetail::Label(label)] = error.details() else {
+            panic!("the original owning declaration must be identified");
+        };
+        assert_eq!(fixture.sources.slice(label.span()), Ok("xs"));
+        assert_eq!(
+            label.span().start(),
+            text.find("own xs").unwrap() + "own ".len()
+        );
+        assert!(facts.value_deliveries().is_empty() && facts.drops().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}

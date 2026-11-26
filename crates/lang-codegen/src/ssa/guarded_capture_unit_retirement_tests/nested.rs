@@ -1,15 +1,17 @@
 //! Strict Unit witness for the immediate lexical environment of a nested capture.
 use super::{ClosureCaptureOperand, EntityId, Operation, SymbolKind, UnitSource};
 
-#[test]
-fn unit_nested_capture_borrows_the_immediate_thunk_environment_slot() {
-    let text = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
+const NESTED_SHARED_LIST: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>) {
             val outer: move () -> Unit = move {
                 val inner: () -> Unit = { read(xs) }
                 val used = inner()
             }
             val used = outer()
         }";
+
+#[test]
+fn unit_nested_capture_borrows_the_immediate_thunk_environment_slot() {
+    let text = NESTED_SHARED_LIST;
     let unit = UnitSource::analyze("nested-capture.ko", text).unwrap();
     unit.assert_frontend_clean();
     let (program, entry) = unit
@@ -900,4 +902,86 @@ fn nested_iteration_element_capture_survives_inner_loop() {
     );
     let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 3);
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"seven\nother\n");
+}
+
+#[test]
+fn nested_readonly_list_capture_uses_and_releases_each_invocations_actual_owner() {
+    use crate::native_tests::{
+        TestDirectory,
+        boxed_enum_tests::{assert_success, write_counted_allocations},
+    };
+    use std::{fs::OpenOptions, io::Write, process::Command};
+
+    let visible = NESTED_SHARED_LIST.replace(
+        "fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { println(\"read\"); if (xs[0] == 7) { println(\"first\") } else { println(\"second\") } }",
+    );
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7)); println(\"returned\"); run(listOf(9)); println(\"returned\") }}"
+    );
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("nested-list-owner.ko", &executable)
+        } else {
+            UnitSource::analyze("nested-list-owner.ko", &executable)
+        }
+        .unwrap();
+        let llvm = unit.lower_to_llvm();
+        let dir = TestDirectory::create();
+        let ir = dir.join("nested-list-owner.ll");
+        let counter = dir.join("nested-list-owner.c");
+        let entry = dir.join("nested-list-owner");
+        write_counted_allocations(
+            &llvm.replace("@write(", "@counted_write("),
+            2,
+            Some(&[0, 1]),
+            &ir,
+            &counter,
+        );
+        OpenOptions::new()
+            .append(true)
+            .open(&counter)
+            .unwrap()
+            .write_all(
+                br#"
+#include <string.h>
+#include <unistd.h>
+static int read_entries, returns;
+ssize_t counted_write(int fd, const void *bytes, size_t size) {
+    if (fd == STDOUT_FILENO) {
+        if (size == sizeof("read") - 1 && !memcmp(bytes, "read", size)) {
+            assert(read_entries < 2 && read_entries == returns);
+            assert(allocations == read_entries + 1 && releases == read_entries);
+            assert(live[read_entries]);
+            ++read_entries;
+        }
+        if (size == sizeof("returned") - 1 && !memcmp(bytes, "returned", size)) {
+            assert(returns < 2 && read_entries == returns + 1);
+            assert(allocations == returns + 1 && releases == returns + 1);
+            assert(!live[returns]);
+            ++returns;
+        }
+    }
+    return write(fd, bytes, size);
+}
+__attribute__((destructor)) static void verify_invocation_lifetimes(void) {
+    assert(read_entries == 2 && returns == 2);
+}
+"#,
+            )
+            .unwrap();
+        let linked = Command::new(crate::test_support::ir_clang())
+            .arg(&ir)
+            .arg(&counter)
+            .arg("-DEXPECTED_ALLOCATIONS=2")
+            .arg("-o")
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        assert_success(
+            &Command::new(entry).output().unwrap(),
+            b"read\nfirst\nreturned\nread\nsecond\nreturned\n",
+        );
+    }
 }
