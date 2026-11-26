@@ -70,7 +70,7 @@ fn paired_return_right_formal_separates_drop_order_from_argument_loans() {
 #[derive(Clone, Copy)]
 enum PairOwners {
     Locals,
-    StringFactories,
+    StringFactories { same_declaration: bool },
     OneFormal(usize),
     TwoFormals { right_declared_first: bool },
 }
@@ -135,13 +135,28 @@ fun entry(): Unit { run(true); println("early returned"); run(false); println("n
 
 #[test]
 fn paired_string_lists_retire_each_owned_payload_before_its_container() {
-    assert_two_distinct_list_argument_paths(STRING_FACTORY_PAIR, PairOwners::StringFactories);
+    assert_two_distinct_list_argument_paths(
+        STRING_FACTORY_PAIR,
+        PairOwners::StringFactories {
+            same_declaration: false,
+        },
+    );
 }
 
 #[test]
-fn paired_string_lists_require_distinct_authenticated_factories_and_roots() {
+fn paired_string_lists_keep_two_owners_when_one_factory_is_called_twice() {
+    let source = STRING_FACTORY_PAIR.replace("val ys = freshRight()", "val ys = freshLeft()");
+    assert_two_distinct_list_argument_paths(
+        &source,
+        PairOwners::StringFactories {
+            same_declaration: true,
+        },
+    );
+}
+
+#[test]
+fn paired_string_lists_require_authenticated_factories_and_distinct_roots() {
     for source in [
-        STRING_FACTORY_PAIR.replace("val ys = freshRight()", "val ys = freshLeft()"),
         STRING_FACTORY_PAIR.replace("id(ys), if", "id(xs), if"),
         STRING_FACTORY_PAIR.replace(
             "val ys = freshRight()",
@@ -443,9 +458,19 @@ fn assert_two_distinct_list_argument_paths(source: &str, owners: PairOwners) {
             }
         }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-        if let PairOwners::StringFactories = owners {
-            assert_string_factory_owns_clone(module, run, roots[0][2], "freshLeft");
-            assert_string_factory_owns_clone(module, run, roots[1][2], "freshRight");
+        if let PairOwners::StringFactories { same_declaration } = owners {
+            let other = if same_declaration {
+                "freshLeft"
+            } else {
+                "freshRight"
+            };
+            let left_site = assert_string_factory_owns_clone(module, run, roots[0][2], "freshLeft");
+            let right_site = assert_string_factory_owns_clone(module, run, roots[1][2], other);
+            assert_eq!(left_site.source_id(), right_site.source_id());
+            assert!(
+                left_site.end() <= right_site.start(),
+                "one declaration still produces two actual separately owned call results"
+            );
             if !rooted {
                 use crate::native_tests::boxed_enum_tests::{
                     assert_success, run_counted_allocations_in_order,
@@ -455,7 +480,11 @@ fn assert_two_distinct_list_argument_paths(source: &str, owners: PairOwners) {
                 // Normal: actual left/right observe and moves, then each once.
                 assert_success(
                     &run_counted_allocations_in_order(&llvm, &[2, 3, 0, 1, 4, 5, 6, 7]),
-                    b"early returned\nleft payload\nright payload\nmoved\nmoved\nnormal returned\n",
+                    if same_declaration {
+                        b"early returned\nleft payload\nleft payload\nmoved\nmoved\nnormal returned\n"
+                    } else {
+                        b"early returned\nleft payload\nright payload\nmoved\nmoved\nnormal returned\n"
+                    },
                 );
             }
         }
@@ -467,8 +496,8 @@ fn assert_string_factory_owns_clone(
     caller: &Function,
     owner: EntityId,
     name: &str,
-) {
-    let delegated = caller
+) -> lang_frontend::source::Span {
+    let (delegated, call_site) = caller
         .instructions
         .iter()
         .find_map(|inst| {
@@ -480,7 +509,7 @@ fn assert_string_factory_owns_clone(
                 } = &inst.operation
             {
                 assert!(arguments.is_empty());
-                Some(module.function(*callee).unwrap())
+                Some((module.function(*callee).unwrap(), inst.origin.span()))
             } else {
                 None
             }
@@ -514,6 +543,7 @@ fn assert_string_factory_owns_clone(
         &block.terminator.as_ref().unwrap().kind,
         TerminatorKind::Return { values } if values == &[*returned]
     )));
+    call_site
 }
 
 // Exercise only the physical release/dispatch behavior. The other exact test

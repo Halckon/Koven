@@ -213,9 +213,9 @@ impl Checker<'_> {
                 ([parameter], [first, second, call_site, tx, ty])
                     if flag_matches(parameter) && factory_string =>
                 {
-                    let left = self.list_factory_declaration(*first, x)?;
-                    let right = self.list_factory_declaration(*second, y)?;
-                    if left == right {
+                    if !self.local_return_borrow_owner(*first, x, LocalOwnerForm::FactoryOnly)
+                        || !self.local_return_borrow_owner(*second, y, LocalOwnerForm::FactoryOnly)
+                    {
                         return None;
                     }
                     (call_site, tx, ty, [y, x])
@@ -267,33 +267,6 @@ impl Checker<'_> {
             control: control.value,
             exit: returned,
         })
-    }
-
-    fn list_factory_declaration(
-        &self,
-        statement: StatementId,
-        root: UnitSymbolId,
-    ) -> Option<crate::name_resolution::DeclarationId> {
-        // Reuse the ordinary single-prefix proof of an owned, direct
-        // no-argument factory. Recover only that exact declaration identity.
-        if !self.local_return_borrow_owner(statement, root, LocalOwnerForm::FactoryOnly) {
-            return None;
-        }
-        let ast = self.parsed.ast();
-        let Statement::LocalVariable { declaration } =
-            ast.statements().get(statement).ok()?.payload()
-        else {
-            return None;
-        };
-        let Item::Variable { initializer, .. } = ast.items().get(*declaration).ok()?.payload()
-        else {
-            return None;
-        };
-        let typed = self.typed.call(self.unit_expression(*initializer))?;
-        let UnitCallTarget::Declaration(target) = typed.target() else {
-            return None;
-        };
-        Some(target)
     }
 }
 
