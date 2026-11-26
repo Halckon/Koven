@@ -95,6 +95,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(super) common_backing_choices:
         Vec<drop_planner::replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
@@ -325,6 +326,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut comma_when = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
     let mut previous_picks = Vec::new();
@@ -427,6 +429,7 @@ pub(super) fn analyze(
         ));
         replacement_choices.extend(drop_analysis.replacement_choices);
         previous_picks.extend(drop_analysis.previous_picks);
+        comma_when.extend(drop_analysis.comma_when);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
         #[cfg(feature = "d10-catalog-experiment")]
         let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
@@ -583,6 +586,7 @@ pub(super) fn analyze(
         common_backing_choices.clear();
         replacement_choices.clear();
         previous_picks.clear();
+        comma_when.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
@@ -605,6 +609,7 @@ pub(super) fn analyze(
         common_backing_choices,
         replacement_choices,
         previous_picks,
+        comma_when,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,

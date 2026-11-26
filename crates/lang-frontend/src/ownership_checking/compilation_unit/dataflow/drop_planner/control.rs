@@ -276,6 +276,14 @@ impl DropPlanner<'_, '_> {
                         if !self.expression(*expression, DropExpressionUse::Read, &mut input)? {
                             break;
                         }
+                        self.comma_when.selector_evaluated(
+                            control,
+                            entry_index,
+                            alternative,
+                            self.checker.unit_expression(*expression),
+                            &input,
+                            self.facts.len(),
+                        );
                         if subject.is_none() {
                             self.checker.ordinary_condition_outcomes(*expression)
                         } else {
@@ -334,6 +342,8 @@ impl DropPlanner<'_, '_> {
                     );
                 }
             }
+            self.comma_when
+                .alternative_rows(control, entry_index, first_match_fact, &self.facts);
             // Conditional resource obligations remain deferred, never silently intersected.
             let settled = self.settled_alternative_releases(
                 id,

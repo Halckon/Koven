@@ -235,6 +235,36 @@ impl DropPlanner<'_, '_> {
                 self.drop_named_asap(point, source, state);
             }
         }
+        if self
+            .comma_when
+            .watches_terminal(point.into_unit(self.checker.source_unit), value.symbol)
+        {
+            let actual_unit_call = match point {
+                PlannerDropPoint::CallReturn(call) => self
+                    .checker
+                    .typed
+                    .call(self.checker.unit_expression(call))
+                    .is_some_and(|desc| {
+                        desc.target() == crate::type_checking::UnitCallTarget::FunctionValue
+                            && !desc.aborts()
+                            && desc.receiver().is_none()
+                            && desc.arguments().is_empty()
+                            && desc.borrow_return().is_none()
+                            && self.checker.typed.types().get(desc.return_type())
+                                == Some(&crate::type_checking::UnitTypeKind::Builtin(
+                                    crate::type_checking::BuiltinType::Unit,
+                                ))
+                    }),
+                _ => false,
+            };
+            self.comma_when.terminal(
+                point.into_unit(self.checker.source_unit),
+                &value,
+                before,
+                &self.facts,
+                actual_unit_call,
+            );
+        }
         self.alias_cleanup.previous_pick.terminal(
             self.checker.source_unit,
             point,

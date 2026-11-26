@@ -1,4 +1,5 @@
 mod analysis;
+mod when_terminal_take;
 use analysis::plan_with_observations;
 mod action_source;
 mod assignment;
@@ -80,6 +81,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
     pub(super) previous_picks: Vec<conditional_alias_cleanup::PreviousPickReceipt>,
@@ -179,6 +181,7 @@ fn plan_with_owner_observation(
 }
 
 struct DropPlanner<'a, 'checker> {
+    comma_when: when_terminal_take::Plans,
     #[cfg(test)]
     return_lookup_probe: std::cell::Cell<[usize; 2]>,
     #[cfg(test)]
@@ -269,6 +272,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             origin_probe: None,
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             producer_catalog: None,
+            comma_when: Default::default(),
             scalar_entry: None,
             no_carry_exit: no_carry_exit::Tracker::default(),
             #[cfg(test)]
@@ -362,16 +366,23 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             Statement::Block { elements }
             | Statement::LambdaBody { elements }
             | Statement::ControlBody { elements } => {
+                let comma_when = self.scope_depth == 0
+                    && state.lambda.is_none()
+                    && state.this.is_none()
+                    && self.loop_boundaries.is_empty()
+                    && self.comma_when.begin(self.checker, id, &elements);
                 self.scope_depth += 1;
                 let frame = self.scope_depth;
                 for element in elements {
                     if !self.statement(element, state)? {
                         self.scope_depth -= 1;
+                        self.comma_when.end(comma_when, false);
                         return Ok(false);
                     }
                 }
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
                 self.scope_depth -= 1;
+                self.comma_when.end(comma_when, true);
                 Ok(true)
             }
             Statement::LocalVariable { declaration } => self.local_variable(id, declaration, state),

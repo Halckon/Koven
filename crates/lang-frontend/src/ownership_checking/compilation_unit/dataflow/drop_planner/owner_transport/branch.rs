@@ -345,6 +345,12 @@ impl DropPlanner<'_, '_> {
         self.begin_guarded_teardown(id, &branch_states);
         #[cfg(test)]
         super::super::selected_capture_replay::select(id, &mut branch_states);
+        self.comma_when.gate_edges(
+            self.checker.unit_expression(id),
+            &branch_states,
+            reaches_then && reaches_else && !then_terminated && !else_terminated,
+            &self.facts,
+        );
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);

@@ -149,7 +149,12 @@ impl PlannedBodyContext<'_> {
             };
             let route = crate::ssa::refine::route(&inputs);
             compatibility = matches!(route, CallableRoute::Compatibility);
-            if compatibility && (guarded_captures.is_some() || inputs.previous_choices.is_some()) {
+            let comma_when = matches!(inputs.body, crate::ssa::refine::RefineBody::Block(body)
+                if inputs.owned.comma_when_cleanup(lang_frontend::type_checking::UnitStatementId::new(
+                    inputs.source_unit, body)).is_some());
+            if compatibility
+                && (guarded_captures.is_some() || inputs.previous_choices.is_some() || comma_when)
+            {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
                     inputs.span,

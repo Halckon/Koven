@@ -604,6 +604,31 @@ impl Checker<'_, '_> {
                 {
                     return self.previous_choice_scope(scope, &elements, &receipt);
                 }
+                if let Some(proof) = self.inputs.owned.comma_when_cleanup(scope) {
+                    use crate::ssa::refine::conditional_alias::alias_if;
+                    let [first, gate] = proof.selectors();
+                    let gate_condition = self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(gate.expression())
+                        .ok()
+                        .and_then(|node| alias_if(node.payload()))
+                        .map(|(selected, _)| selected);
+                    let ok = scope == proof.scope()
+                        && elements.iter().copied().eq(proof
+                            .statements()
+                            .map(lang_frontend::type_checking::UnitStatementId::statement))
+                        && self.expression(first.expression())
+                        && gate_condition.is_some_and(|id| self.expression(id))
+                        && proof
+                            .paths()
+                            .iter()
+                            .all(|path| self.callable_value_expr(path.formation().expression()));
+                    self.migrated |= ok;
+                    return ok;
+                }
                 if self.inputs.owned.previous_pick_cleanup(scope).is_some() {
                     return self.previous_pick_scope(scope, &elements);
                 }

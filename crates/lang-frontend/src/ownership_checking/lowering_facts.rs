@@ -19,6 +19,11 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Exact comma-when terminal ownership for this complete source-qualified scope.
+    fn comma_when_cleanup(&self, _scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
+        None
+    }
+
     /// Guarded borrow-or-move of a single concrete prior callable.
     fn previous_pick_cleanup(&self, _scope: UnitStatementId) -> Option<&UnitPreviousPickCleanup> {
         None
@@ -403,6 +408,10 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 }
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn comma_when_cleanup(&self, scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
+        self.comma_when.get(&scope)
+    }
+
     fn conditional_alias_view(
         &self,
         call: UnitExpressionId,

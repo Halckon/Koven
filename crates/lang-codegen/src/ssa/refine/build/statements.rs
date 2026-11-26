@@ -26,6 +26,9 @@ impl Builder<'_, '_> {
                 {
                     return self.lower_previous_choice(scope, &elements, &receipt, span);
                 }
+                if let Some(proof) = self.inputs.owned.comma_when_cleanup(scope) {
+                    return self.lower_comma_when(scope, &elements, proof, span);
+                }
                 if let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope).cloned() {
                     return self.lower_previous_pick(scope, &elements, &receipt, span);
                 }

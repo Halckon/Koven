@@ -7,6 +7,7 @@ mod callable;
 mod callback_prefix;
 mod checked_edge_receipt;
 mod child_receipt;
+mod comma_when;
 mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;

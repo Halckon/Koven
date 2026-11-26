@@ -121,6 +121,15 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let comma_when = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .comma_when
+                .into_iter()
+                .map(|plan| (plan.scope(), plan))
+                .collect()
+        } else {
+            Default::default()
+        };
         let previous_pick_cleanups: std::collections::BTreeMap<_, _> =
             if successful && dataflow.deferred.is_empty() {
                 dataflow
@@ -186,6 +195,7 @@ impl CompilationUnitOwnership {
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
+            comma_when,
             previous_choice_wrappers,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,

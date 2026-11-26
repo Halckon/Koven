@@ -352,6 +352,19 @@ impl Checker<'_, '_> {
             }
             let point_ok = match fact.point() {
                 UnitDropPoint::BranchEntry { control, branch } => {
+                    if let RefineBody::Block(body) = self.inputs.body
+                        && let Some(proof) = self.inputs.owned.comma_when_cleanup(
+                            lang_frontend::type_checking::UnitStatementId::new(
+                                self.inputs.source_unit,
+                                body,
+                            ),
+                        )
+                        && proof.selectors()[1] == control
+                        && branch == 0
+                        && proof.paths()[1].early().contains(fact)
+                    {
+                        return true;
+                    }
                     self.shared_if_entry_drop(control, branch, fact.target())
                 }
                 UnitDropPoint::AfterExpression(expression)
