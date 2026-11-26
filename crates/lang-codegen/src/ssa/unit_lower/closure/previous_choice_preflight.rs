@@ -162,75 +162,206 @@ pub(super) fn declare(
 
 #[cfg(test)]
 fn check_actual_caller(program: &crate::ssa::model::Program, id: FunctionId) {
-    use crate::ssa::model::TerminatorKind;
+    use crate::ssa::model::{
+        ClosureCaptureOperand as Capture, Edge, EntityId, PlaceAccess, TerminatorKind,
+    };
     let f = program.module(id.module()).unwrap().function(id).unwrap();
-    let branch = |block: &crate::ssa::model::Block| {
+    let root = f.entry_block().unwrap();
+    let [
+        EntityId::Value(xs),
+        EntityId::Value(ys),
+        EntityId::Loan(flag),
+        EntityId::Loan(pick),
+    ] = f.block(root).unwrap().parameters.as_slice()
+    else {
+        panic!("original four parameters");
+    };
+    let lists = [*xs, *ys];
+    let branches = |id| {
         let TerminatorKind::Conditional {
+            condition,
             when_true,
             when_false,
-            ..
-        } = &block.terminator.as_ref().unwrap().kind
+        } = &f.block(id).unwrap().terminator.as_ref().unwrap().kind
         else {
             panic!("real selector CFG");
         };
-        [when_true.target, when_false.target]
+        (*condition, [when_true, when_false])
     };
     let ops = |id| {
         f.block(id)
             .unwrap()
             .instructions
             .iter()
-            .map(|id| &f.instruction(*id).unwrap().operation)
+            .map(|id| f.instruction(*id).unwrap())
             .collect::<Vec<_>>()
     };
-    let root = f.entry_block().unwrap();
-    assert!(ops(root).into_iter().all(|op| !matches!(
-        op,
+    let defining = |entity| {
+        f.instructions
+            .iter()
+            .find(|inst| inst.results.contains(&entity))
+            .unwrap()
+    };
+    // Follow only the edges actually traversed by this scenario. Directly
+    // dominated values keep their identity; explicit transport must match.
+    let trace = |mut entity, path: &[&Edge]| {
+        for edge in path.iter().rev() {
+            let block = f.block(edge.target).unwrap();
+            if let Some(index) = block.parameters.iter().position(|param| *param == entity) {
+                entity = edge.arguments[index];
+            }
+        }
+        entity
+    };
+    let borrowed_root = |loan, path: &[&Edge]| {
+        let begin = defining(trace(EntityId::Loan(loan), path));
+        let Operation::BorrowBegin {
+            place,
+            kind: LoanKind::Shared,
+        } = begin.operation
+        else {
+            panic!("capture has a real shared root loan");
+        };
+        let place = defining(trace(EntityId::Place(place), path));
+        let Operation::RootPlace { owner } = place.operation else {
+            panic!("direct original root");
+        };
+        trace(EntityId::Value(owner), path)
+    };
+    let check_selector = |block, condition, selector, path: &[&Edge]| {
+        let inst = defining(EntityId::Value(condition));
+        assert_eq!(
+            inst.block, block,
+            "selector evaluated in its guarded continuation"
+        );
+        let Operation::Read {
+            source: PlaceAccess::Loan(source),
+        } = inst.operation
+        else {
+            panic!("actual selector read");
+        };
+        assert_eq!(
+            trace(EntityId::Loan(source), path),
+            EntityId::Loan(selector)
+        );
+    };
+    let (condition, outer) = branches(root);
+    check_selector(root, condition, *flag, &[]);
+    assert!(ops(root).into_iter().all(|inst| !matches!(
+        inst.operation,
         Operation::ClosureConstruct { .. } | Operation::Drop { .. }
     )));
+
     let mut physical_priors = Vec::new();
     let mut joined = None;
-    for choice in branch(f.block(root).unwrap()) {
+    for (flag_arm, outer_edge) in outer.into_iter().enumerate() {
+        let choice = outer_edge.target;
         let first = ops(choice);
         let formed = first
             .iter()
-            .filter_map(|op| match op {
-                Operation::ClosureConstruct { closure, .. } => Some(*closure),
+            .filter_map(|inst| match &inst.operation {
+                Operation::ClosureConstruct {
+                    closure, captures, ..
+                } => Some((inst, *closure, captures)),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let [wrapper] = formed.as_slice() else {
-            panic!("exactly one actual prior per flag arm");
+        let [(formation, physical, captures)] = formed.as_slice() else {
+            panic!("one physical prior");
         };
-        physical_priors.push(*wrapper);
+        physical_priors.push(*physical);
+        let [Capture::Shared(capture)] = captures.as_slice() else {
+            panic!("one real shared capture");
+        };
+        let [EntityId::Value(prior)] = formation.results.as_slice() else {
+            panic!("concrete prior value");
+        };
+        let selected = EntityId::Value(lists[flag_arm]);
+        let unselected = EntityId::Value(lists[1 - flag_arm]);
+        assert_eq!(borrowed_root(*capture, &[outer_edge]), selected);
+        let early = first
+            .iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::Drop { owner } => Some(trace(EntityId::Value(owner), &[outer_edge])),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
-            first
-                .iter()
-                .filter(|op| matches!(op, Operation::Drop { .. }))
-                .count(),
-            1
+            early,
+            [unselected],
+            "only the unselected List drops before pick"
         );
-        for (arm, target) in branch(f.block(choice).unwrap()).into_iter().enumerate() {
+
+        let (condition, inner) = branches(choice);
+        check_selector(choice, condition, *pick, &[outer_edge]);
+        for (pick_arm, inner_edge) in inner.into_iter().enumerate() {
+            let target = inner_edge.target;
+            let path = [outer_edge, inner_edge];
             let inner = ops(target);
-            let count = |predicate: fn(&Operation) -> bool| {
-                inner.iter().copied().filter(|op| predicate(op)).count()
+            let dispatch = inner
+                .iter()
+                .enumerate()
+                .filter_map(|(index, inst)| match inst.operation {
+                    Operation::CallableInvoke { callable, .. } => {
+                        Some((index, trace(EntityId::Value(callable), &path)))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let [(invoke_at, called)] = dispatch.as_slice() else {
+                panic!("one terminal invocation");
             };
-            assert_eq!(
-                count(|op| matches!(op, Operation::CallableViewOf { .. })),
-                usize::from(arm == 0)
-            );
-            assert_eq!(
-                count(|op| matches!(op, Operation::ClosureConstruct { .. })),
-                usize::from(arm == 0)
-            );
-            assert_eq!(
-                count(|op| matches!(op, Operation::CallableInvoke { .. })),
-                1
-            );
-            assert_eq!(
-                count(|op| matches!(op, Operation::Drop { .. })),
-                if arm == 0 { 3 } else { 2 }
-            );
+            let drops = inner
+                .iter()
+                .enumerate()
+                .filter_map(|(index, inst)| match inst.operation {
+                    Operation::Drop { owner } => {
+                        assert!(
+                            index > *invoke_at,
+                            "terminal cleanup follows the actual call"
+                        );
+                        Some(trace(EntityId::Value(owner), &path))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let opened = inner
+                .iter()
+                .filter_map(|inst| match inst.operation {
+                    Operation::CallableViewOf { source } => Some((inst, source)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let wrappers = inner
+                .iter()
+                .filter_map(|inst| match &inst.operation {
+                    Operation::ClosureConstruct { captures, .. } => Some((inst, captures)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let prior = EntityId::Value(*prior);
+            if pick_arm == 0 {
+                let [(opened, parent)] = opened.as_slice() else {
+                    panic!("one wrapper view");
+                };
+                let [(wrapper, fields)] = wrappers.as_slice() else {
+                    panic!("one wrapper formation");
+                };
+                let [Capture::Shared(view)] = fields.as_slice() else {
+                    panic!("shared callable view capture");
+                };
+                assert_eq!(opened.results, [EntityId::Loan(*view)]);
+                assert_eq!(borrowed_root(*parent, &path), prior);
+                assert_eq!(wrapper.results, [*called]);
+                assert_eq!(drops, [*called, prior, selected]);
+            } else {
+                assert!(opened.is_empty() && wrappers.is_empty());
+                assert_eq!(
+                    *called, prior,
+                    "false invokes this arm's original physical prior"
+                );
+                assert_eq!(drops, [prior, selected]);
+            }
             let block = f.block(target).unwrap();
             let TerminatorKind::Branch(edge) = &block.terminator.as_ref().unwrap().kind else {
                 panic!("each path joins after terminal cleanup");
@@ -244,6 +375,34 @@ fn check_actual_caller(program: &crate::ssa::model::Program, id: FunctionId) {
         }
     }
     assert_ne!(physical_priors[0], physical_priors[1]);
+    let join = f.block(joined.unwrap()).unwrap();
+    assert!(join.parameters.is_empty());
+    assert!(
+        ops(join.id)
+            .iter()
+            .all(|inst| !matches!(inst.operation, Operation::Drop { .. }))
+    );
+}
+
+#[cfg(test)]
+const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, pick: Boolean) { val previous: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })\nval f: () -> Unit = if (pick) { val g: () -> Unit = { val observed = previous() }\ng } else previous\nval used = f() }";
+
+#[test]
+fn exact_previous_choice_preserves_selected_root_through_terminal_drop() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("previous-four.ko", SOURCE)
+        } else {
+            UnitSource::analyze("previous-four.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let entry = unit.declaration("run", SymbolKind::Function);
+        let (program, entry) = unit.lower_entry(entry).unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        check_actual_caller(&program, entry);
+    }
 }
 
 #[test]
@@ -271,7 +430,6 @@ fn default_prior_pair_executes_four_guarded_caller_paths() {
             }));
         }
     }
-    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, pick: Boolean) { val previous: () -> Unit = if (flag) ({ read(xs) }) else ({ read(ys) })\nval f: () -> Unit = if (pick) { val g: () -> Unit = { val observed = previous() }\ng } else previous\nval used = f() }";
     use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
     let visible = SOURCE.replace("fun read(xs: List<Int>) {}",
         "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"left\") } else { println(\"right\") } }");
