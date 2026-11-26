@@ -124,6 +124,7 @@ impl DropPlanner<'_, '_> {
             closures,
             closure_asap,
             this,
+            inherited_shared: _,
         } = state;
         let transport_ok = if live {
             matches!(borrow_forward_transports.as_slice(), [transport]

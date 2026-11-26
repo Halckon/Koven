@@ -582,6 +582,7 @@ fn boundary_values(state: &ValueState) -> Option<&[OwnedValue]> {
         closures,
         closure_asap,
         this,
+        inherited_shared: _,
     } = state;
     (replace_consumer.is_none()
         && lambda.is_none()

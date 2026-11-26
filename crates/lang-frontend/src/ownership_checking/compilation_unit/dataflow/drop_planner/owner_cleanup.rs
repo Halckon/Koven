@@ -2,7 +2,7 @@
 //! Exit selection and liveness remain with the enclosing planner; no observation changes execution.
 use super::{
     DropPlanner, ExpressionId, OwnedValue, PlannerDropFact, PlannerDropPoint, PlannerDropTarget,
-    UnitSymbolId, ValueState, action_source,
+    UnitSymbolId, ValueState, action_source, inherited_shared_site,
 };
 use crate::{
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource},
@@ -60,6 +60,7 @@ impl DropPlanner<'_, '_> {
         if self.call_return_copy_source == Some(symbol)
             || self.borrow_source_protected(symbol, state)
             || state.capture_borrow_protects(symbol)
+            || inherited_shared_site::protects(state, symbol)
         {
             return;
         }
@@ -133,6 +134,7 @@ impl DropPlanner<'_, '_> {
     ) {
         self.owner_loop
             .segment_drop(point.into_unit(self.checker.source_unit), value.symbol);
+        let inherited = inherited_shared_site::retire(state, &value, closure);
         let mut shared_sources = Vec::new();
         if let Some(closure) = closure {
             let captures = self.checker.captures_of(closure).collect::<Vec<_>>();
@@ -226,7 +228,7 @@ impl DropPlanner<'_, '_> {
         self.observe_alias_call_drop(point, &value, before);
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
-        for source in shared_sources {
+        for source in shared_sources.into_iter().chain(inherited) {
             // Match-edge liveness excludes reads in the selected entry body.
             if !matches!(point, PlannerDropPoint::WhenAlternativeMatch { .. })
                 && !self.has_live_shared_capture(state, source)

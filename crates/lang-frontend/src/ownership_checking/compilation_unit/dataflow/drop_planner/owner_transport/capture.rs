@@ -52,6 +52,7 @@ impl DropPlanner<'_, '_> {
                     super::super::selected_capture_replay::before_move(expression, symbol, state);
                 let lane_child = state.closures.get(&symbol).copied();
                 let value = self.take_named(expression, symbol, state);
+                inherited_shared_site::record_move(state, expression, lane_child, value.as_ref());
                 if let Some(lane) = &mut self.alternative_terminal {
                     lane.moved(expression, symbol, lane_child, value.as_ref(), state);
                 }

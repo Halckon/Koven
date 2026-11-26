@@ -219,3 +219,304 @@ fn from_only(function: &Function, value: EntityId, root: EntityId) -> bool {
     }
     founded
 }
+
+/// A source outside the idle provider is still borrowed by the owned child in
+/// physical field 1. Unlike the original rejected loop-local source, its
+/// lexical region covers entry, backedge and exhaustion.
+#[test]
+fn exact_shared_marker_slot_one_retires_the_last_real_loan_before_source() {
+    const SOURCE: &str = r#"fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, flags: List<Int>) {
+            val marker = 1
+            val g: () -> Unit = { read(xs) }
+            val f: move () -> Unit = move { val keep = marker
+val ignored = g() }
+            for (_ in flags) {}
+            val used = f()
+        }"#;
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+    let near = SOURCE.replace("val used = f()", "val alias = f\nval used = alias()");
+    for analyze in [UnitSource::analyze, UnitSource::analyze_rooted] {
+        // A legal transfer is not covered by this bounded source-retention proof.
+        let near = analyze("shared-marker-slot-one-near.ko", &near).unwrap();
+        near.assert_frontend_clean();
+        let named = near
+            .ownership()
+            .drops()
+            .iter()
+            .filter(|row| matches!(row.target(), UnitDropTarget::Named(_)))
+            .map(|row| {
+                (
+                    row.point(),
+                    near.sources().slice(row.value_origin()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                named.as_slice(),
+                [
+                    (UnitDropPoint::LoopExit(_), "xs"),
+                    (UnitDropPoint::CallReturn(_), "alias")
+                ]
+            ),
+            "{named:?}"
+        );
+        let unit = analyze("shared-marker-slot-one.ko", SOURCE);
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        use lang_frontend::ownership_checking::{
+            UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
+        };
+        let [provider] = unit.ownership().iterations() else {
+            panic!("one actual sequential provider");
+        };
+        let [fallthrough, exhaustion] = provider.exits() else {
+            panic!("real fallthrough and exhaustion");
+        };
+        assert_eq!(fallthrough.kind(), Exit::Fallthrough);
+        assert_eq!(exhaustion.kind(), Exit::Exhaustion);
+        assert!(exhaustion.actions().iter().any(|action| matches!(action,
+            Action::EndSource(id) if *id == provider.descriptor().statement())));
+
+        let (mut program, id) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{error:?} at {:?}",
+                    error.span.map(|span| unit.sources().slice(span))
+                )
+            });
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(id.module()).unwrap();
+        let run = module.function(id).unwrap();
+        let [EntityId::Value(xs), EntityId::Loan(flags)] = run.blocks[0].parameters.as_slice()
+        else {
+            panic!("actual two independent source parameters");
+        };
+        let constructors = run
+            .instructions
+            .iter()
+            .filter(|op| matches!(op.operation, Operation::ClosureConstruct { .. }))
+            .collect::<Vec<_>>();
+        let [child, outer] = constructors.as_slice() else {
+            panic!("exact child and enclosing owner");
+        };
+        let Operation::ClosureConstruct { captures, .. } = &child.operation else {
+            unreachable!()
+        };
+        let [ClosureCaptureOperand::Shared(capture)] = captures.as_slice() else {
+            panic!("child actually borrows");
+        };
+        let place = run
+            .instructions
+            .iter()
+            .find_map(|op| match (&op.operation, op.results.as_slice()) {
+                (
+                    Operation::BorrowBegin {
+                        place,
+                        kind: crate::ssa::model::LoanKind::Shared,
+                    },
+                    [EntityId::Loan(loan)],
+                ) if loan == capture => Some(*place),
+                _ => None,
+            })
+            .expect("original capture loan, not provider loan");
+        assert!(
+            run.instructions
+                .iter()
+                .any(|op| op.results == [EntityId::Place(place)]
+                    && matches!(op.operation,Operation::RootPlace{owner}if owner==*xs))
+        );
+
+        let Operation::ClosureConstruct {
+            closure,
+            thunk,
+            captures,
+        } = &outer.operation
+        else {
+            unreachable!()
+        };
+        let [
+            ClosureCaptureOperand::Owned(marker),
+            ClosureCaptureOperand::Owned(g),
+        ] = captures.as_slice()
+        else {
+            panic!("actual ordered physical outer fields");
+        };
+        assert_eq!(child.results, [EntityId::Value(*g)]);
+        let marker_ty = run.values[marker.index()].ty.semantic_type();
+        assert_eq!(
+            module.type_ownership(marker_ty),
+            Some(crate::ssa::model::Ownership::Copyable)
+        );
+        let marker_literal = SOURCE.find("val marker = 1").unwrap() + "val marker = ".len();
+        assert!(
+            run.instructions
+                .iter()
+                .any(|op| op.results == [EntityId::Value(*marker)]
+                    && matches!(
+                        op.operation,
+                        Operation::Constant(crate::ssa::model::ScalarConstant::Integer(1))
+                    )
+                    && op.origin.span().start() == marker_literal)
+        );
+        let Some(crate::ssa::model::SsaTypeKind::ConcreteClosure { environment, .. }) =
+            module.type_kind(*closure)
+        else {
+            panic!("real outer layout");
+        };
+        let child_ty = run.values[g.index()].ty.semantic_type();
+        assert_eq!(
+            module.aggregate_fields(*environment),
+            Some([marker_ty, child_ty].as_slice())
+        );
+        let body = module.function(*thunk).unwrap();
+        let [EntityId::Loan(env)] = body.blocks[0].parameters.as_slice() else {
+            panic!("readonly outer thunk");
+        };
+        let field = body
+            .instructions
+            .iter()
+            .find_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::SharedFieldLoan { base, field: 1 }, [EntityId::Loan(field)])
+                    if base == env =>
+                {
+                    Some(*field)
+                }
+                _ => None,
+            })
+            .expect("g's actual field 1, not the copied marker");
+        let view = body
+            .instructions
+            .iter()
+            .find_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::CallableViewOf { source }, [EntityId::Loan(view)])
+                    if *source == field =>
+                {
+                    Some(*view)
+                }
+                _ => None,
+            })
+            .expect("view of the field 1 callable");
+        assert!(body.instructions.iter().any(
+            |op| matches!(op.operation,Operation::CallableInvokeView{view:actual,..}if actual==view)
+                && unit.sources().slice(op.origin.span()) == Ok("g()")
+        ));
+
+        let [formed] = outer.results.as_slice() else {
+            panic!("root owner result");
+        };
+        let call = run
+            .instructions
+            .iter()
+            .find(|op| {
+                matches!(op.operation, Operation::CallableInvoke { .. })
+                    && unit.sources().slice(op.origin.span()) == Ok("f()")
+            })
+            .unwrap();
+        let Operation::CallableInvoke { callable, .. } = call.operation else {
+            unreachable!()
+        };
+        let header = run
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } if reaches(run, when_true.target, block.id)
+                    && reaches(run, when_false.target, call.block) =>
+                {
+                    Some((block.id, when_true, when_false))
+                }
+                _ => None,
+            })
+            .expect("actual normal idle provider backedge and exhaustion");
+        let (header, again, exit) = header;
+        assert!(reaches(run, outer.block, header) && !reaches(run, exit.target, outer.block));
+        assert!(from_only(run, EntityId::Value(callable), *formed));
+        // The real owner reaching the loop and the exit must be the same owner
+        // even if a backend has folded a forwarding block.
+        assert!(
+            run.block(header)
+                .unwrap()
+                .parameters
+                .iter()
+                .any(|p| from_only(run, *p, *formed))
+        );
+        assert!(
+            run.block(again.target)
+                .unwrap()
+                .parameters
+                .iter()
+                .any(|p| from_only(run, *p, *formed))
+        );
+        assert!(
+            run.block(exit.target)
+                .unwrap()
+                .parameters
+                .iter()
+                .any(|p| from_only(run, *p, *formed))
+        );
+        let is_root_drop = |op: &Instruction| matches!(op.operation,Operation::Drop{owner}if from_only(run,EntityId::Value(owner),*formed));
+        let is_xs_drop = |op: &Instruction| matches!(op.operation,Operation::Drop{owner}if from_only(run,EntityId::Value(owner),EntityId::Value(*xs)));
+        let root = run
+            .instructions
+            .iter()
+            .filter(|op| is_root_drop(op))
+            .collect::<Vec<_>>();
+        let xs_drops = run
+            .instructions
+            .iter()
+            .filter(|op| is_xs_drop(op))
+            .collect::<Vec<_>>();
+        let ([root], [source]) = (root.as_slice(), xs_drops.as_slice()) else {
+            panic!("one f and one original source retirement");
+        };
+        assert!(ordered(run, call, root) && ordered(run, root, source));
+        assert!(
+            !run.instructions.iter().any(
+                |op| matches!(op.operation,Operation::Drop{owner}if owner==*g || owner==*marker)
+            )
+        );
+        // Dropping f implicitly ends its transitive shared capture; a separate
+        // early BorrowEnd must not be manufactured to make the source movable.
+        assert!(
+            !run.instructions
+                .iter()
+                .any(|op| matches!(op.operation,Operation::BorrowEnd{loan}
+            if from_only(run,EntityId::Loan(loan),EntityId::Loan(*capture))))
+        );
+        assert_ne!(EntityId::Loan(*flags), EntityId::Loan(*capture));
+
+        // Mutate only the placement of the actual original-source drop. The
+        // active field1 dependency, not adjacency of arbitrary drops, must reject it.
+        assert_eq!(root.block, source.block);
+        let Operation::Drop {
+            owner: borrowed_source,
+        } = source.operation
+        else {
+            unreachable!();
+        };
+        let (block, root_id, source_id) = (root.block, root.id, source.id);
+        let wrong_run = program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap();
+        let changed = &mut wrong_run.blocks[block.index()].instructions;
+        let root_index = changed.iter().position(|i| *i == root_id).unwrap();
+        let source_index = changed.iter().position(|i| *i == source_id).unwrap();
+        changed.swap(root_index, source_index);
+        let errors = crate::ssa::verify::verify_program(&program).unwrap_err();
+        assert!(
+            errors.errors.iter().any(|err| matches!(
+                err.kind,
+                crate::ssa::verify::VerifyErrorKind::OwnerLoanConflict { value } if value == borrowed_source
+            )),
+            "{errors:?}"
+        );
+    }
+}

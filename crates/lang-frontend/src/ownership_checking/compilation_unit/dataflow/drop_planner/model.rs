@@ -293,6 +293,7 @@ pub(super) struct ValueState {
     pub(super) replace_consumer:
         Option<super::owner_transport::replace_consumer::ReplaceConsumerCarrier>,
     pub(super) lambda: Option<ExpressionId>,
+    pub(super) inherited_shared: Option<super::inherited_shared_site::Retention>,
     pub(super) borrow_bindings: Vec<UnitSymbolId>,
     pub(super) pending_borrow_results: Vec<UnitSymbolId>,
     /// Observational direct initializer/source identities; not an established result.

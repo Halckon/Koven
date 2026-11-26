@@ -182,6 +182,7 @@ fn plan_with_owner_observation(
     plan_with_observations(checker, enabled, loan_enabled)
 }
 
+mod inherited_shared_site;
 mod shared_index;
 use shared_index::PlannerIndex;
 

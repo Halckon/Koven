@@ -36,6 +36,7 @@ impl DropPlanner<'_, '_> {
             closures,
             closure_asap,
             this,
+            inherited_shared: _,
         } = state;
         let transport = if live {
             matches!(borrow_forward_transports.as_slice(), [pending] if expected.is_some_and(|s| pending.matches_single(s)))
