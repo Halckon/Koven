@@ -284,10 +284,12 @@ impl Checker<'_> {
                 return None;
             }
         }
-        let replacement = replacement.is_some();
         let mut has_return = false;
         for (index, arm) in [then_branch, other].into_iter().enumerate() {
-            if index == 0 && replacement {
+            if replacement
+                .as_ref()
+                .is_some_and(|replacement| replacement.moves[index].is_some())
+            {
                 continue;
             }
             let Statement::ControlBody { elements } = ast.statements().get(*arm).ok()?.payload()
@@ -302,7 +304,7 @@ impl Checker<'_> {
                 ast.expressions().get(arm_expression).ok()?.payload(),
                 Expression::Return { value: None, .. }
             ) {
-                if replacement || std::mem::replace(&mut has_return, true) {
+                if replacement.is_some() || std::mem::replace(&mut has_return, true) {
                     return None;
                 }
                 continue;
@@ -537,12 +539,19 @@ pub(in super::super) struct RangeJoinArm {
     root: UnitSymbolId,
     other: UnitSymbolId,
     other_type: crate::type_checking::UnitTypeId,
+    moves: [Option<RangeJoinMove>; 2],
+    pub(in super::super) proven: bool,
+}
+
+#[derive(Clone)]
+struct RangeJoinMove {
+    other: UnitSymbolId,
+    other_type: crate::type_checking::UnitTypeId,
     call: UnitExpressionId,
     argument: UnitExpressionId,
     move_span: Span,
     assignment: UnitExpressionId,
     assigned: bool,
-    pub(in super::super) proven: bool,
 }
 
 impl RangeJoinArm {
@@ -572,11 +581,13 @@ impl RangeJoinArm {
         root: UnitSymbolId,
         state: &State,
     ) {
-        if self.assignment == assignment
-            && self.other == root
-            && state.moved.get(&root) == Some(&self.move_span)
-        {
-            self.assigned = true;
+        for movement in self.moves.iter_mut().flatten() {
+            if movement.assignment == assignment
+                && self.other == root
+                && state.moved.get(&root) == Some(&movement.move_span)
+            {
+                movement.assigned = true;
+            }
         }
     }
 
@@ -597,18 +608,19 @@ impl RangeJoinArm {
                 .as_ref()
                 .and_then(|state| self.original_loan(state))
                 == Some(entry)
-            && if index == 0 {
-                self.assigned
-                    && moved.next().is_some_and(|row| {
-                        row.call() == self.call
-                            && row.argument() == self.argument
-                            && row
-                                .place()
-                                .is_some_and(|place| place.is_root() && place.root() == self.other)
-                    })
-                    && moved.next().is_none()
-            } else {
-                moved.next().is_none()
+            && match &self.moves[index] {
+                Some(movement) => {
+                    movement.assigned
+                        && moved.next().is_some_and(|row| {
+                            row.call() == movement.call
+                                && row.argument() == movement.argument
+                                && row.place().is_some_and(|place| {
+                                    place.is_root() && place.root() == self.other
+                                })
+                        })
+                        && moved.next().is_none()
+                }
+                None => moved.next().is_none(),
             }
     }
 }
@@ -620,6 +632,43 @@ impl Checker<'_> {
         binding: UnitSymbolId,
         root: UnitSymbolId,
     ) -> Option<RangeJoinArm> {
+        let ast = self.parsed.ast();
+        let Expression::If {
+            then_branch,
+            else_branch,
+            ..
+        } = ast.expressions().get(control).ok()?.payload()
+        else {
+            return None;
+        };
+        let first = self.range_join_replacement_arm(*then_branch, binding, root)?;
+        let second =
+            else_branch.and_then(|arm| self.range_join_replacement_arm(arm, binding, root));
+        if second.as_ref().is_some_and(|movement| {
+            movement.other != first.other
+                || movement.other_type != first.other_type
+                || movement.call == first.call
+                || movement.assignment == first.assignment
+        }) {
+            return None;
+        }
+        Some(RangeJoinArm {
+            control,
+            binding,
+            root,
+            other: first.other,
+            other_type: first.other_type,
+            moves: [Some(first), second],
+            proven: false,
+        })
+    }
+
+    fn range_join_replacement_arm(
+        &self,
+        arm: StatementId,
+        binding: UnitSymbolId,
+        root: UnitSymbolId,
+    ) -> Option<RangeJoinMove> {
         use crate::{
             parser::{AssignmentOperator, LiteralKind},
             type_checking::{ContainerConstructionKind, SequentialContainerKind},
@@ -631,10 +680,7 @@ impl Checker<'_> {
             Statement::Expression { expression } => Some(*expression),
             _ => None,
         };
-        let Expression::If { then_branch, .. } = expr(control)?.payload() else {
-            return None;
-        };
-        let Statement::ControlBody { elements } = statement(*then_branch)?.payload() else {
+        let Statement::ControlBody { elements } = statement(arm)?.payload() else {
             return None;
         };
         let [consume, replace] = elements.as_slice() else {
@@ -708,10 +754,7 @@ impl Checker<'_> {
         {
             return None;
         }
-        Some(RangeJoinArm {
-            control,
-            binding,
-            root,
+        Some(RangeJoinMove {
             other,
             other_type: arg.parameter_type(),
             call: self.unit_expression(call),
@@ -719,7 +762,6 @@ impl Checker<'_> {
             move_span,
             assignment: self.unit_expression(assignment),
             assigned: false,
-            proven: false,
         })
     }
 }

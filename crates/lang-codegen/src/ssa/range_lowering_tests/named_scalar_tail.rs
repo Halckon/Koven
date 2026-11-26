@@ -377,15 +377,20 @@ mod shared_backing_pair;
 
 #[test]
 fn range_join_native_preserves_original_backing_when_the_other_list_is_reinitialized() {
-    check_range_join_with_independent_reinitialization(false);
+    check_range_join_with_independent_reinitialization(false, false);
 }
 
 #[test]
 fn range_join_moves_current_independent_owner_after_retiring_backing() {
-    check_range_join_with_independent_reinitialization(true);
+    check_range_join_with_independent_reinitialization(true, false);
 }
 
-fn check_range_join_with_independent_reinitialization(with_tail: bool) {
+#[test]
+fn range_join_preserves_backing_when_both_arms_move_and_reinitialize_other() {
+    check_range_join_with_independent_reinitialization(true, true);
+}
+
+fn check_range_join_with_independent_reinitialization(with_tail: bool, both_arms: bool) {
     let source = r#"package app
         import koven.algorithms.take
         fun mark(n: Int): Unit { if (n == 2) { println("unchanged") } }
@@ -405,6 +410,13 @@ fn check_range_join_with_independent_reinitialization(with_tail: bool) {
             consume(backing)
         }
         fun main(): Unit { run(true); run(false) }"#;
+    let source = if both_arms {
+        source
+            .replace("else { mark(2) }", "else { consume(other); other = listOf(20, 22, 24, 26) }")
+            .replace("else { println(\"fresh\") }", "else { if (value.size == 3) { println(\"fresh\") } else { println(\"fresh-right\") } }")
+    } else {
+        source.to_owned()
+    };
     let source = if with_tail {
         source.replace(
             "consume(backing)\n",
@@ -442,34 +454,94 @@ fn check_range_join_with_independent_reinitialization(with_tail: bool) {
                 Some((label, inst.block))
             })
             .collect();
-        let [
-            ("consume", arm),
-            ("observe", common),
-            ("range", end),
-            ("consume", moved),
-            tail @ ..,
-        ] = actions.as_slice()
-        else {
-            panic!("true arm and common last use: {actions:?}");
-        };
-        assert_ne!(arm, common);
-        assert_eq!((common, common), (end, moved));
-        if with_tail {
-            assert_eq!(tail, &[("consume", *common)]);
+        let actions = if both_arms {
+            let [("consume", then_arm), ("consume", else_arm), rest @ ..] = actions.as_slice()
+            else {
+                panic!("both actual move arms: {actions:?}");
+            };
+            assert_ne!(then_arm, else_arm);
+            let [
+                ("observe", common),
+                ("range", end),
+                ("consume", moved),
+                ("consume", independent),
+            ] = rest
+            else {
+                panic!("one common observer, Range end and separate owner moves");
+            };
+            assert!(![then_arm, else_arm].contains(&common));
+            assert_eq!([common; 3], [end, moved, independent]);
+            None
         } else {
-            assert!(tail.is_empty());
+            Some(actions.as_slice())
+        };
+        if let Some(actions) = actions {
+            let [
+                ("consume", arm),
+                ("observe", common),
+                ("range", end),
+                ("consume", moved),
+                tail @ ..,
+            ] = actions
+            else {
+                panic!("true arm and common last use: {actions:?}");
+            };
+            assert_ne!(arm, common);
+            assert_eq!((common, common), (end, moved));
+            if with_tail {
+                assert_eq!(tail, &[("consume", *common)]);
+            } else {
+                assert!(tail.is_empty());
+            }
         }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         if provider_first {
-            let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, 5);
+            let output = crate::native_tests::boxed_enum_tests::run_counted_allocations(
+                &llvm,
+                if both_arms { 6 } else { 5 },
+            );
             assert_success(
                 &output,
-                if with_tail {
+                if both_arms {
+                    b"other\nseven\nbacking\nfresh\nother\nseven\nbacking\nfresh-right\n"
+                } else if with_tail {
                     b"other\nseven\nbacking\nfresh\nunchanged\nseven\nbacking\nother\n"
                 } else {
                     b"other\nseven\nbacking\nunchanged\nseven\nbacking\n"
                 },
             );
         }
+    }
+    if both_arms {
+        let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
+        let source = source
+            .replace("package app", "")
+            .replace("import koven.algorithms.take", "")
+            .replace("val backing = ", "var backing = ")
+            .replace(
+                "consume(other); other = listOf(20",
+                "consume(backing); backing = listOf(20",
+            );
+        let joined = format!("{std}\n{source}");
+        let rejected = UnitSource::analyze_with_type_environment(
+            "range-join-moves-real-backing.ko",
+            &joined,
+            |sources, source, types| {
+                types.authorize_range_source(sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(sources, source)
+                    .unwrap();
+            },
+        )
+        .err()
+        .expect("the true borrowed backing is not an independent owner");
+        assert!(
+            rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
+                diagnostic.code().to_string() == "L0135"
+                    && rejected.sources.slice(diagnostic.primary_span()) == Ok("backing")
+            }),
+            "{:?}",
+            rejected.report.diagnostics
+        );
     }
 }
