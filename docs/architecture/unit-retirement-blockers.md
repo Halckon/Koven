@@ -186,7 +186,7 @@ Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/
 直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
 [前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)只接纳该唯一末尾跳转；
 [Refine](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)要求实际 `continue` 边精确结束本轮绑定和元素，不提前结束 provider、Range 或 backing。
-真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次。相同窄形态的裸 `return` 也已本地通过：真实早退顺序结束元素、provider、Range 及上游借用，再唯一释放原 List，且不执行循环后代码；正常和零轮继续。无条件跳转、非裸 `return`、取反条件或前置跳转仍不准入。
+真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次。相同窄形态的裸 `return` 也已本地通过：真实早退顺序结束元素、provider、Range 及上游借用，再唯一释放原 List，且不执行循环后代码；正常和零轮继续。同一证明也覆盖 `if (stop) {} else { return }` 的实际假边；要求空真臂、具名 Boolean 和裸返回。非空真臂、计算条件、else 中的循环跳转、无条件或前置跳转未扩展。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
