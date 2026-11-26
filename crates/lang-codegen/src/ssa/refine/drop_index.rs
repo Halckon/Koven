@@ -41,8 +41,11 @@ struct BindingInitializers {
 
 type InvariantLoops = HashMap<UnitStatementId, (usize, bool)>;
 
+use crate::ssa::provider::borrow_result::nullable_entry_return::Plans as NullableEntryReturns;
+
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
+    nullable_entry_returns: Option<NullableEntryReturns>,
     ordinary_iterations: OnceCell<HashMap<UnitStatementId, usize>>,
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
@@ -59,6 +62,19 @@ pub(in crate::ssa) struct RefineDropIndex {
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
+}
+
+impl RefineDropIndex {
+    pub(in crate::ssa) fn with_nullable_entry_returns(plans: Option<NullableEntryReturns>) -> Self {
+        Self {
+            nullable_entry_returns: plans,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn nullable_entry_returns(&self) -> Option<&NullableEntryReturns> {
+        self.nullable_entry_returns.as_ref()
+    }
 }
 
 #[derive(Default)]

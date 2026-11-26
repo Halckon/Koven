@@ -39,22 +39,31 @@ impl Builder<'_, '_> {
         self.body
             .forward_plans
             .enter(return_id, value_id, &self.borrowed, span)?;
-        let fact = self
-            .inputs
-            .owned
-            .borrow_return_origins()
-            .iter()
-            .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let UnitLoanTarget::Place(_) = fact.origin() else {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let (payload, node_span) = self.node(actual)?;
         let entry = self
             .inputs
             .borrow_return
             .and_then(|index| self.inputs.parameters.get(index))
             .copied();
+        let indexed_entry = entry.and_then(|entry| {
+            self.inputs
+                .drop_index?
+                .nullable_entry_returns()?
+                .for_return(return_id, value_id, entry)
+        });
+        let has_indexed_origin = indexed_entry.is_some();
+        if !has_indexed_origin {
+            let fact = self
+                .inputs
+                .owned
+                .borrow_return_origins()
+                .iter()
+                .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if !matches!(fact.origin(), UnitLoanTarget::Place(_)) {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
+        }
+        let (payload, node_span) = self.node(actual)?;
         let (loan, forwards_entry) = match payload {
             Expression::Name | Expression::Member { .. } => {
                 let mut created = Vec::new();
@@ -64,15 +73,18 @@ impl Builder<'_, '_> {
                 (loan, false)
             }
             Expression::Call { .. } => {
-                let forwarded_entry = entry.and_then(|entry| {
-                    crate::ssa::provider::borrow_result::forwards_string_entry(
-                        self.inputs.parsed,
-                        self.inputs.names,
-                        self.inputs.typed,
-                        self.inputs.owned,
-                        id,
-                        entry,
-                    )
+                let indexed_source = indexed_entry.flatten();
+                let forwarded_entry = indexed_source.or_else(|| {
+                    entry.and_then(|entry| {
+                        crate::ssa::provider::borrow_result::forwards_string_entry(
+                            self.inputs.parsed,
+                            self.inputs.names,
+                            self.inputs.typed,
+                            self.inputs.owned,
+                            id,
+                            entry,
+                        )
+                    })
                 });
                 let source = forwarded_entry
                     .or_else(|| {

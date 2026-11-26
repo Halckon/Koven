@@ -928,3 +928,5 @@ fn original_direct_binding_prints_before_both_loan_ends_and_owner_drop() {
 }
 
 mod range_custody_leaf_reference;
+
+mod nullable_entry_return;

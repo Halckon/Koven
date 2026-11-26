@@ -9,6 +9,7 @@ mod local_range_binding;
 #[cfg(test)]
 mod marker_scope_work;
 mod named_range_tail;
+pub(in crate::ssa) mod nullable_entry_return;
 mod nullable_presence;
 #[cfg(test)]
 mod parsed_source_work;
@@ -43,6 +44,7 @@ pub(in crate::ssa) fn validate_declarations(
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
+    nullable_entry_returns: Option<&nullable_entry_return::Plans>,
 ) -> Result<(), LoweringError> {
     for callable in typed
         .signatures()
@@ -63,7 +65,10 @@ pub(in crate::ssa) fn validate_declarations(
                 .ok_or_else(|| {
                     lowering_error(LoweringErrorKind::MissingFact, contract.marker_span())
                 })?;
-            if string_entry_block_return(file, names, typed, owned, callable).is_none()
+            let indexed_entry = matches!(callable.target(), UnitCallableTarget::Declaration(id)
+                if nullable_entry_returns.is_some_and(|plans| plans.admits(id)));
+            if !indexed_entry
+                && string_entry_block_return(file, names, typed, owned, callable).is_none()
                 && !branch_declaration::allows(file, names, typed, owned, callable)
                 && !nested_declaration::allows(file, names, typed, owned, callable)
                 && !bounded_declaration::allows(file, names, typed, owned, callable)
@@ -75,7 +80,7 @@ pub(in crate::ssa) fn validate_declarations(
             if !matches!(contract.origin(), BorrowReturnOrigin::Parameter(index) if callable.parameters().get(index).is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow))
                     || callable.receiver().is_some()
                     || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
-                    || !owned.borrow_return_origins().iter().any(|fact| {
+                    || !indexed_entry && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
                             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.element().is_none())
                     })

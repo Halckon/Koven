@@ -8,9 +8,19 @@ pub(in crate::ssa) fn validate(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
 ) -> Result<(), LoweringError> {
+    validate_ordinary(parsed_by_source, names, typed, owned, None)
+}
+
+pub(super) fn validate_ordinary(
+    parsed_by_source: &[&ParsedFile],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitPreflightFacts,
+    plans: Option<&crate::ssa::provider::borrow_result::nullable_entry_return::Plans>,
+) -> Result<(), LoweringError> {
     // Callers must have checked the complete frontend identity chain before this query-only gate.
     // Declarations are validated unconditionally for every unit.
-    super::borrow_result::validate_declarations(parsed_by_source, names, typed, owned)?;
+    super::borrow_result::validate_declarations(parsed_by_source, names, typed, owned, plans)?;
     // Map providers are validated at their reached lowering route. Keep the older
     // borrow-binding CFG frontier for bindings without dedicated lowering checks.
     let unit_has_refine_constructs =

@@ -85,7 +85,20 @@ fn lower_unit_roots_impl(
     let while_scopes: Vec<crate::ssa::refine::WhileScopes> = (0..parsed_by_source.len())
         .map(|_| Default::default())
         .collect();
-    super::preflight::validate(&parsed_by_source, names, typed, owned)?;
+    let nullable_entry_returns =
+        crate::ssa::provider::borrow_result::nullable_entry_return::Plans::collect_for_unit(
+            &parsed_by_source,
+            names,
+            typed,
+            owned,
+        );
+    super::preflight::validate_ordinary(
+        &parsed_by_source,
+        names,
+        typed,
+        owned,
+        nullable_entry_returns.as_ref(),
+    )?;
     let instance_plan = if top_level_only {
         super::super::unit_plan::plan_unit_root_set_from_facts(
             &parsed_by_source,
@@ -165,7 +178,11 @@ fn lower_unit_roots_impl(
         owned_receiver_sequence_facts: Default::default(),
         single_receiver_receipts: Default::default(),
         single_receiver_facts: Default::default(),
-        drop_index: Some(Default::default()),
+        drop_index: Some(
+            crate::ssa::refine::RefineDropIndex::with_nullable_entry_returns(
+                nullable_entry_returns,
+            ),
+        ),
         constant_owned,
         function_ids: &function_ids,
         callable_returns: &callable_returns,
