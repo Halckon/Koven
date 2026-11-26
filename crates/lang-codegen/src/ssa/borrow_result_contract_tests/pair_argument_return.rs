@@ -70,6 +70,7 @@ fn paired_return_right_formal_separates_drop_order_from_argument_loans() {
 #[derive(Clone, Copy)]
 enum PairOwners {
     Locals,
+    StringFactories,
     OneFormal(usize),
     TwoFormals { right_declared_first: bool },
 }
@@ -107,6 +108,62 @@ fn paired_return_two_formals_follow_actual_declarations_not_argument_order() {
             PairOwners::TwoFormals {
                 right_declared_first,
             },
+        );
+    }
+}
+
+const STRING_FACTORY_PAIR: &str = r#"
+fun freshLeft(): List<String> { return listOf("left payload".clone()) }
+fun freshRight(): List<String> { return listOf("right payload".clone()) }
+fun id(xs: List<String>): borrow List<String> from xs = xs
+fun consumePair(xs: List<String>, ys: List<String>, own n: Int): Unit {
+    if (n == 1) {
+        for (item in xs) { println(item) }
+        for (item in ys) { println(item) }
+    }
+}
+fun consume(own xs: List<String>): Unit { println("moved") }
+fun run(stop: Boolean): Unit {
+    val xs = freshLeft()
+    val ys = freshRight()
+    consumePair(id(xs), id(ys), if (stop) { return } else 1)
+    consume(xs)
+    consume(ys)
+}
+fun entry(): Unit { run(true); println("early returned"); run(false); println("normal returned") }
+"#;
+
+#[test]
+fn paired_string_lists_retire_each_owned_payload_before_its_container() {
+    assert_two_distinct_list_argument_paths(STRING_FACTORY_PAIR, PairOwners::StringFactories);
+}
+
+#[test]
+fn paired_string_lists_require_distinct_authenticated_factories_and_roots() {
+    for source in [
+        STRING_FACTORY_PAIR.replace("val ys = freshRight()", "val ys = freshLeft()"),
+        STRING_FACTORY_PAIR.replace("id(ys), if", "id(xs), if"),
+        STRING_FACTORY_PAIR.replace(
+            "val ys = freshRight()",
+            r#"val ys = listOf("right payload".clone())"#,
+        ),
+        STRING_FACTORY_PAIR
+            .replace("fun freshRight()", "fun freshRight(tag: Int)")
+            .replace("val ys = freshRight()", "val ys = freshRight(1)"),
+    ] {
+        assert_ne!(source, STRING_FACTORY_PAIR);
+        let rejected = UnitSource::analyze("pair-string-factory-closed.ko", &source)
+            .err()
+            .expect("outside the exact independent FactoryOnly pair");
+        assert!(
+            rejected
+                .report
+                .diagnostics
+                .iter()
+                .any(|(stage, diagnostic)| {
+                    *stage == "ownership" && diagnostic.code().to_string() == "L0164"
+                }),
+            "{rejected:?}"
         );
     }
 }
@@ -385,8 +442,78 @@ fn assert_two_distinct_list_argument_paths(source: &str, owners: PairOwners) {
                 assert!(pos(1) < pos(2) && pos(4) < pos(5), "{events:?}");
             }
         }
-        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        if let PairOwners::StringFactories = owners {
+            assert_string_factory_owns_clone(module, run, roots[0][2], "freshLeft");
+            assert_string_factory_owns_clone(module, run, roots[1][2], "freshRight");
+            if !rooted {
+                use crate::native_tests::boxed_enum_tests::{
+                    assert_success, run_counted_allocations_in_order,
+                };
+                // Each physical factory allocates the String, then its List.
+                // Early: right payload/List, left payload/List, no consumer.
+                // Normal: actual left/right observe and moves, then each once.
+                assert_success(
+                    &run_counted_allocations_in_order(&llvm, &[2, 3, 0, 1, 4, 5, 6, 7]),
+                    b"early returned\nleft payload\nright payload\nmoved\nmoved\nnormal returned\n",
+                );
+            }
+        }
     }
+}
+
+fn assert_string_factory_owns_clone(
+    module: &Module,
+    caller: &Function,
+    owner: EntityId,
+    name: &str,
+) {
+    let delegated = caller
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            if inst.results == [owner]
+                && let Operation::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments,
+                } = &inst.operation
+            {
+                assert!(arguments.is_empty());
+                Some(module.function(*callee).unwrap())
+            } else {
+                None
+            }
+        })
+        .expect("the borrowed List is the exact returned factory owner");
+    assert!(delegated.name.contains(name));
+    let [cloned] = delegated
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::StringClone { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one real owned clone");
+    };
+    let [EntityId::Value(payload)] = cloned.results.as_slice() else {
+        panic!("actual String allocation");
+    };
+    let list = delegated
+        .instructions
+        .iter()
+        .find(|inst| {
+            matches!(&inst.operation, Operation::ContainerConstruct { elements, .. }
+            if elements == &[*payload])
+        })
+        .expect("the exact List owner embeds the heap String");
+    let [EntityId::Value(returned)] = list.results.as_slice() else {
+        panic!("actual List Value");
+    };
+    assert!(cloned.id.index() < list.id.index());
+    assert!(delegated.blocks.iter().any(|block| matches!(
+        &block.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Return { values } if values == &[*returned]
+    )));
 }
 
 // Exercise only the physical release/dispatch behavior. The other exact test

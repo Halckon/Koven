@@ -78,9 +78,11 @@ impl Checker<'_> {
         let [element] = arguments.as_slice() else {
             return None;
         };
-        if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
-            return None;
-        }
+        let factory_string = match self.typed.types().get(*element) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Int)) => false,
+            Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+            _ => return None,
+        };
         let root_for = |inner: ExpressionId| {
             let [source] = self.plain_call_arguments(inner)? else {
                 return None;
@@ -191,7 +193,8 @@ impl Checker<'_> {
                     && self.marker_symbol(parameter.name).copied() == Some(flag)
             };
             let owns = |formal: &crate::parser::ValueParameter, root| {
-                matches!(formal.mode_marker, Some(ParameterModeMarker::Own(_)))
+                !factory_string
+                    && matches!(formal.mode_marker, Some(ParameterModeMarker::Own(_)))
                     && self.marker_symbol(formal.name).copied() == Some(root)
                     && self.symbol_kind(root) == Some(SymbolKind::ValueParameter)
                     && self
@@ -208,7 +211,20 @@ impl Checker<'_> {
             let (call_site, tx, ty, drop_roots) = match (parameters.as_slice(), elements.as_slice())
             {
                 ([parameter], [first, second, call_site, tx, ty])
-                    if flag_matches(parameter) && local(*first, x) && local(*second, y) =>
+                    if flag_matches(parameter) && factory_string =>
+                {
+                    let left = self.list_factory_declaration(*first, x)?;
+                    let right = self.list_factory_declaration(*second, y)?;
+                    if left == right {
+                        return None;
+                    }
+                    (call_site, tx, ty, [y, x])
+                }
+                ([parameter], [first, second, call_site, tx, ty])
+                    if flag_matches(parameter)
+                        && !factory_string
+                        && local(*first, x)
+                        && local(*second, y) =>
                 {
                     (call_site, tx, ty, [y, x])
                 }
@@ -251,6 +267,33 @@ impl Checker<'_> {
             control: control.value,
             exit: returned,
         })
+    }
+
+    fn list_factory_declaration(
+        &self,
+        statement: StatementId,
+        root: UnitSymbolId,
+    ) -> Option<crate::name_resolution::DeclarationId> {
+        // Reuse the ordinary single-prefix proof of an owned, direct
+        // no-argument factory. Recover only that exact declaration identity.
+        if !self.local_return_borrow_owner(statement, root, LocalOwnerForm::FactoryOnly) {
+            return None;
+        }
+        let ast = self.parsed.ast();
+        let Statement::LocalVariable { declaration } =
+            ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable { initializer, .. } = ast.items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        let typed = self.typed.call(self.unit_expression(*initializer))?;
+        let UnitCallTarget::Declaration(target) = typed.target() else {
+            return None;
+        };
+        Some(target)
     }
 }
 
