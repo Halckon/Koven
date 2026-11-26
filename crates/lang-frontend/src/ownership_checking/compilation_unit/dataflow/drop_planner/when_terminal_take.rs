@@ -302,7 +302,7 @@ fn same_named(row: UnitDropFact, point: UnitDropPoint, value: &OwnedValue) -> bo
 
 // Consume an actual state snapshot; never recover a candidate from the merged map.
 fn take(mut state: ValueState, owner: UnitSymbolId, backing: UnitSymbolId) -> Option<Taken> {
-    // The experiment does not transport expression-frame obligations.
+    // This path does not transport expression-frame obligations.
     if !state.pending_temporaries.is_empty()
         || !state.pending_loans.is_empty()
         || !state.pending_borrows.is_empty()
