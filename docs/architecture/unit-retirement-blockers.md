@@ -186,7 +186,7 @@ Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/
 直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
 [前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)只接纳该唯一末尾跳转；
 [Refine](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)要求实际 `continue` 边精确结束本轮绑定和元素，不提前结束 provider、Range 或 backing。
-真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次。相同窄形态的裸 `return` 也已本地通过：真实早退顺序结束元素、provider、Range 及上游借用，再唯一释放原 List，且不执行循环后代码；正常和零轮继续。同一合同也覆盖 `if (stop) {} else { break/continue/return }` 的实际假边（每次只写一种跳转）；要求空真臂、具名 Boolean 和单一跳转。假边 break 结束本轮及上游借用；continue 只结束本轮并返回原循环头。两布局和 macOS 原生分别验证，正常和零轮继续。非空真臂、计算条件、额外语句、无条件或前置跳转未扩展。 同一窄形态另支持条件为真（无 else），或真臂为空时条件为假，可提前返回无符号前缀、无后缀的 `Int` 字面量（含 `0`），要求循环直接处于函数体且后接另一同类型字面返回。两种 provider 顺序核对实际 `ret` 常量；macOS 原生将两轮输入上的早退值 `0` 与零轮、正常耗尽的尾返回 `9` 区分，每次原列表只释放一次。假边单独验证实际返回 `7`、正常或零轮返回 `9`。不放宽负数、计算值、非空真臂或额外嵌套。
+真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次。相同窄形态的裸 `return` 也已本地通过：真实早退顺序结束元素、provider、Range 及上游借用，再唯一释放原 List，且不执行循环后代码；正常和零轮继续。同一合同也覆盖 `if (stop) {} else { break/continue/return }` 的实际假边（每次只写一种跳转）；要求空真臂、具名 Boolean 和单一跳转。假边 break 结束本轮及上游借用；continue 只结束本轮并返回原循环头。两布局和 macOS 原生分别验证，正常和零轮继续。非空真臂、计算条件、额外语句、无条件或前置跳转未扩展。 同一窄形态另支持条件为真（无 else），或真臂为空时条件为假，可提前返回无符号前缀、无后缀的 `Int` 字面量（含 `0`），要求循环直接处于函数体且后接另一同类型字面返回。两种 provider 顺序核对实际 `ret` 常量；macOS 原生将两轮输入上的早退值 `0` 与零轮、正常耗尽的尾返回 `9` 区分，每次原列表只释放一次。假边单独验证实际返回 `7`、正常或零轮返回 `9`。不放宽负数、计算值、非空真臂或额外嵌套。 不含 else 的真边还可直接返回本函数一个独立、无模式标记的 `Int` 入口参数；Refine 核对从入口 loan 读取的真实返回值，原生分别返回 `17`／`23`、尾部 `9`。不准入局部、循环项或计算表达式。
 
 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
