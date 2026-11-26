@@ -1,6 +1,7 @@
 //! Subset rules for the closure family (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! Borrow function parameters are callable views, local callable bindings hold concrete
 //! function pointers or closures, and lambda bodies lower as thunks.
+mod argument_storage;
 mod conditional_target;
 mod joins;
 
@@ -785,38 +786,6 @@ impl Checker<'_, '_> {
                 || descriptor.text_primitive().is_some()
                 || self.named_nothing_call(descriptor));
         ok
-    }
-
-    /// Completed operands can require storage even if there is no callee instance.
-    pub(super) fn demand_prefix_nullable_arguments(
-        &self,
-        id: UnitExpressionId,
-        expression: &Expression,
-        demands: &mut Vec<UnitTypeId>,
-    ) {
-        if self.inputs.owned.call_may_dispatch(id) != Some(false) {
-            return;
-        }
-        let (Some(call), Expression::Call { arguments, .. }) =
-            (self.inputs.typed.call(id), expression)
-        else {
-            return;
-        };
-        for argument in call.arguments() {
-            if arguments
-                .get(argument.argument_index())
-                .is_some_and(|operand| {
-                    self.inputs
-                        .owned
-                        .call_argument_completed(self.id(operand.value))
-                })
-            {
-                let parameter = self.c(argument.parameter_type());
-                if matches!(self.kind(parameter), Some(UnitTypeKind::Nullable(_))) {
-                    demands.push(parameter);
-                }
-            }
-        }
     }
 
     pub(super) fn wraps_string_borrow_argument(
