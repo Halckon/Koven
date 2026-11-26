@@ -189,9 +189,13 @@ impl<'a> Plans<'a> {
         };
         let site = &current.witness.site;
         if statement == site.statements[0] && symbol == site.initial {
-            current.initial = state
+            let value = state
                 .position(symbol)
                 .map(|slot| state.values[slot].clone());
+            if site.idle_provider.is_some() {
+                current.chosen = value.clone();
+            }
+            current.initial = value;
         } else if site.alias.is_some_and(|(alias, _)| statement == alias) && symbol == site.chosen {
             if !current.transferred || state.position(site.initial).is_some() {
                 current.invalid = true;
@@ -231,7 +235,7 @@ impl<'a> Plans<'a> {
         };
         if current.invalid
             || current.arm.is_some()
-            || !current.transferred
+            || current.transferred != site.alias.is_some()
             || current.chosen.as_ref() != Some(value)
         {
             return;

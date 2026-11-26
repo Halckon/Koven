@@ -44,6 +44,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) prefix:
         Option<(StatementId, UnitExpressionId)>,
+    pub(in crate::ownership_checking::compilation_unit) idle_provider: Option<StatementId>,
     pub(in crate::ownership_checking::compilation_unit) when_condition: Option<UnitExpressionId>,
     pub(super) view_operand: Option<UnitExpressionId>,
     pub(in crate::ownership_checking::compilation_unit) alias: Option<(StatementId, Span)>,
@@ -193,6 +194,7 @@ impl Checker<'_> {
             view_ended,
         } = *scope;
         if site.capture == CapturePolicy::Owned {
+            let idle_verified = site.idle_provider.is_some() == prefix_completed;
             self.finish_owned_alias(
                 site,
                 moves,
@@ -200,7 +202,8 @@ impl Checker<'_> {
                 !invalid
                     && retired
                     && diagnostics == self.diagnostics.len()
-                    && observed_statements == 3,
+                    && observed_statements == 3
+                    && idle_verified,
             );
             return;
         }
@@ -303,13 +306,16 @@ impl Checker<'_> {
             return;
         };
         let has_alias = usize::from(scope.site.alias.is_some());
-        let has_prefix = usize::from(scope.site.prefix.is_some());
+        let has_prefix =
+            usize::from(scope.site.prefix.is_some() || scope.site.idle_provider.is_some());
         let [first, terminal] = scope.site.statements;
         let index = if statement == first {
             0
         } else if scope.site.alias.is_some_and(|(id, _)| id == statement) {
             1
-        } else if scope.site.prefix.is_some_and(|(id, _)| id == statement) {
+        } else if scope.site.prefix.is_some_and(|(id, _)| id == statement)
+            || scope.site.idle_provider == Some(statement)
+        {
             1 + has_alias
         } else if statement == terminal {
             1 + has_alias + has_prefix
@@ -347,6 +353,25 @@ impl Checker<'_> {
         };
         scope.invalid |= !accepted || flows.breaks.is_some() || flows.continues.is_some();
         scope.observed_statements += 1;
+    }
+
+    pub(super) fn observe_idle_owned_provider(&mut self, statement: StatementId, body: &Flows) {
+        let Some(scope) = self
+            .conditional_alias
+            .current
+            .as_mut()
+            .filter(|scope| scope.site.idle_provider == Some(statement))
+        else {
+            return;
+        };
+        let preserved = scope.observed_statements == 1
+            && body.breaks.is_none()
+            && body.continues.is_none()
+            && body.next.as_ref().is_some_and(|state| {
+                scope.binding_is_pair(state, scope.site.chosen) && scope.retains_arms(state)
+            });
+        scope.invalid |= !preserved || scope.prefix_completed;
+        scope.prefix_completed = !scope.invalid;
     }
 
     pub(super) fn observe_alias_view_fact(&mut self, loan: &UnitLoanFact) {
@@ -416,7 +441,7 @@ impl Checker<'_> {
             || scope.site.call != call
             || scope.observed_statements
                 != 1 + usize::from(scope.site.alias.is_some())
-                    + usize::from(scope.site.prefix.is_some())
+                    + usize::from(scope.site.prefix.is_some() || scope.site.idle_provider.is_some())
         {
             return None;
         }
@@ -596,6 +621,24 @@ impl Checker<'_> {
         let (VariableKind::Val, _, call) = declaration(invoke)? else {
             return None;
         };
+        let idle_provider = if alias.is_none() {
+            prefix_statement.filter(|statement| {
+                let is_marker = || {
+                    let (_, _, body) = self.retained_alias_for(*statement)?;
+                    let (VariableKind::Val, _, literal) = declaration(body)? else {
+                        return None;
+                    };
+                    matches!(
+                        payload(literal)?,
+                        Expression::Literal(crate::parser::LiteralKind::Integer(_))
+                    )
+                    .then_some(())
+                };
+                is_marker().is_some()
+            })
+        } else {
+            None
+        };
         let (capture, chosen, alias) = if let Some(alias) = alias {
             let (VariableKind::Val, chosen, alias_rhs) = declaration(alias)? else {
                 return None;
@@ -617,7 +660,15 @@ impl Checker<'_> {
             if first_kind != VariableKind::Var {
                 return None;
             }
-            (CapturePolicy::Shared, initial, None)
+            (
+                if idle_provider.is_some() {
+                    CapturePolicy::Owned
+                } else {
+                    CapturePolicy::Shared
+                },
+                initial,
+                None,
+            )
         };
         if !self.is_move_only_variable(initial)
             || !self.is_move_only_variable(chosen)
@@ -699,7 +750,7 @@ impl Checker<'_> {
             }
             _ => return None,
         };
-        let prefix = if let Some(statement) = prefix_statement {
+        let prefix = if let Some(statement) = prefix_statement.filter(|_| idle_provider.is_none()) {
             if capture != CapturePolicy::Shared
                 || view_operand.is_some()
                 || when_condition.is_some()
@@ -707,31 +758,11 @@ impl Checker<'_> {
             {
                 return None;
             }
-            let call_statement = if let Statement::For { body, .. } =
-                ast.statements().get(statement).ok()?.payload()
-            {
-                use crate::type_checking::{
-                    IterationProvider, SequentialContainerKind, UnitSequentialIterationBinding,
-                    UnitStatementId,
-                };
-                let id = UnitStatementId::new(self.source_unit, statement);
-                let provider = self.typed.sequential_iteration(id)?;
-                if provider.provider()
-                    != IterationProvider::Sequential(SequentialContainerKind::List)
-                    || provider.binding() != &UnitSequentialIterationBinding::Discard
-                    || self.typed.types().get(provider.element_type())
-                        != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
-                {
-                    return None;
-                }
-                let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload()
-                else {
-                    return None;
-                };
-                let [only] = elements.as_slice() else {
-                    return None;
-                };
-                *only
+            let call_statement = if matches!(
+                ast.statements().get(statement).ok()?.payload(),
+                Statement::For { .. }
+            ) {
+                self.retained_alias_for(statement)?.2
             } else {
                 statement
             };
@@ -783,6 +814,24 @@ impl Checker<'_> {
         } else {
             None
         };
+        if let Some(provider) = idle_provider {
+            if view_operand.is_some()
+                || when_condition.is_some()
+                || !self.statement_live_after[provider.index()].contains(&chosen)
+            {
+                return None;
+            }
+            let (_, terminal_use) = reference(ungroup(*callee)?)?;
+            let span = ast.statements().get(scope).ok()?.span();
+            if !self
+                .references_by_span
+                .range((span.start(), 0)..(span.end(), 0))
+                .filter_map(|(key, symbol)| (*symbol == chosen).then_some(*key))
+                .eq([super::span_key(terminal_use)])
+            {
+                return None;
+            }
+        }
         if self.symbol_kind(reference(condition)?.0) != Some(SymbolKind::ValueParameter) {
             return None;
         }
@@ -806,6 +855,7 @@ impl Checker<'_> {
         let arms = [arm(then_branch)?, arm(other)?];
         if arms[0].formation == arms[1].formation
             || (capture == CapturePolicy::Shared && arms[0].source == arms[1].source)
+            || (idle_provider.is_some() && arms[0].source != arms[1].source)
         {
             return None;
         }
@@ -813,6 +863,7 @@ impl Checker<'_> {
             scope,
             statements: [first, invoke],
             prefix,
+            idle_provider,
             split: self.unit_expression(split),
             call,
             when_condition,
@@ -823,6 +874,39 @@ impl Checker<'_> {
             arms,
             capture,
         })
+    }
+
+    fn retained_alias_for(
+        &self,
+        statement: StatementId,
+    ) -> Option<(ExpressionId, StatementId, StatementId)> {
+        use crate::type_checking::{
+            IterationProvider, SequentialContainerKind, UnitSequentialIterationBinding,
+            UnitStatementId,
+        };
+        let ast = self.parsed.ast();
+        let Statement::For { source, body, .. } = ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let provider = self
+            .typed
+            .sequential_iteration(UnitStatementId::new(self.source_unit, statement))?;
+        if provider.source() != self.unit_expression(*source)
+            || provider.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+            || provider.binding() != &UnitSequentialIterationBinding::Discard
+            || self.typed.types().get(provider.element_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        {
+            return None;
+        }
+        let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let [only] = elements.as_slice() else {
+            return None;
+        };
+        Some((*source, *body, *only))
     }
 }
 

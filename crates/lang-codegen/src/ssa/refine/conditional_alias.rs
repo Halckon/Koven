@@ -126,3 +126,31 @@ pub(super) fn alias_loop_prefix(
     ((matches_body(a) && matches_exit(b)) || (matches_body(b) && matches_exit(a)))
         .then_some((*source, *body, *only))
 }
+
+/// Same ordinary provider contract, but the owned environment is not called or
+/// touched in the body. Check the actual scalar marker before normal emission.
+pub(super) fn owned_idle_provider(
+    inputs: &RefineInputs<'_>,
+    statement: UnitStatementId,
+) -> Option<(ExpressionId, StatementId)> {
+    use lang_frontend::parser::{Item, LiteralKind, Statement, VariableKind};
+    let (source, body, marker) = alias_loop_prefix(inputs, statement)?;
+    let ast = inputs.parsed.ast();
+    let Statement::LocalVariable { declaration } = ast.statements().get(marker).ok()?.payload()
+    else {
+        return None;
+    };
+    let Item::Variable {
+        kind: VariableKind::Val,
+        initializer,
+        ..
+    } = ast.items().get(*declaration).ok()?.payload()
+    else {
+        return None;
+    };
+    matches!(
+        ast.expressions().get(*initializer).ok()?.payload(),
+        Expression::Literal(LiteralKind::Integer(_))
+    )
+    .then_some((source, body))
+}

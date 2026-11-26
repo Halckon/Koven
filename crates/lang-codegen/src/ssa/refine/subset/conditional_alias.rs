@@ -140,6 +140,10 @@ impl Checker<'_, '_> {
         let ok = split.source_unit() == self.inputs.source_unit
             && call.source_unit() == self.inputs.source_unit
             && selector.is_some_and(|selector| self.expression(selector))
+            && receipt.idle_provider().is_none_or(|provider| {
+                super::super::conditional_alias::owned_idle_provider(self.inputs, provider)
+                    .is_some()
+            })
             && self.call(call.expression(), &[])
             && receipt
                 .captures()

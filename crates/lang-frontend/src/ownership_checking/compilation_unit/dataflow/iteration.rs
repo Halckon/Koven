@@ -318,6 +318,7 @@ impl Checker<'_> {
         next.origins.attach(&self.callable_sources.arena);
         let headers = next.origins.begin_loop();
         let body_flows = self.check_statement(body, next.clone())?;
+        self.observe_idle_owned_provider(statement.statement(), &body_flows);
         if self.diagnostics.len() == errors {
             self.check_loop_backedge(body, body, &body_flows)?;
             self.check_loop_capture_transport(statement.statement(), body, &next, &body_flows)?;

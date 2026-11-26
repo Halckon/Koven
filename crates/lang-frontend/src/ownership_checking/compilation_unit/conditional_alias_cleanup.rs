@@ -181,6 +181,7 @@ impl UnitNestedCallableCleanup {
 pub struct UnitOwnedConditionalAliasCleanup {
     scope: UnitStatementId,
     statements: [UnitStatementId; 3],
+    idle_provider: Option<UnitStatementId>,
     split: UnitExpressionId,
     call: UnitExpressionId,
     initial: UnitSymbolId,
@@ -200,10 +201,14 @@ impl UnitOwnedConditionalAliasCleanup {
             scope: statement(site.scope),
             statements: [
                 site.statements[0],
-                site.alias.expect("owned alias has a move").0,
+                site.alias
+                    .map(|(id, _)| id)
+                    .or(site.idle_provider)
+                    .expect("owned continuation"),
                 site.statements[1],
             ]
             .map(statement),
+            idle_provider: site.idle_provider.map(statement),
             split: site.split,
             call: site.call,
             initial: site.initial,
@@ -220,9 +225,13 @@ impl UnitOwnedConditionalAliasCleanup {
     pub const fn scope(&self) -> UnitStatementId {
         self.scope
     }
-    /// The three real initializer, transfer and call declarations.
+    /// Initial declaration, the actual alias transfer or idle provider, and the terminal declaration.
     pub const fn statements(&self) -> [UnitStatementId; 3] {
         self.statements
+    }
+    /// An ordinary read-only provider with a scalar marker body and no alias move.
+    pub const fn idle_provider(&self) -> Option<UnitStatementId> {
+        self.idle_provider
     }
     /// The source split and the direct destination call.
     pub const fn points(&self) -> (UnitExpressionId, UnitExpressionId) {
