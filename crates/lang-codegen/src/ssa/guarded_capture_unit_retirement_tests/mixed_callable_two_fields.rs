@@ -323,6 +323,13 @@ fn selected_thin_jumps_release_their_actual_provider_before_native_child() {
     );
 }
 
+#[test]
+fn exact_standalone_jumps_transport_the_selected_thin_field_to_the_terminal_child() {
+    for jump in ["continue", "break"] {
+        exercise_selected_thin_provider(jump, false);
+    }
+}
+
 fn exercise_selected_thin_provider(jump: &str, native: bool) {
     const SOURCE: &str = r#"fun run(flag: Boolean) {
 val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
@@ -332,9 +339,14 @@ val used = f() }
 val used = outer() }
 fun entry(): Unit { run(true); run(false) }
 "#;
+    let list = if native {
+        "listOf(1, 2, 3)"
+    } else {
+        "listOf(1)"
+    };
     let text = SOURCE.replace(
         "for (_ in listOf(1)) {}",
-        &format!("for (_ in listOf(1, 2, 3)) {{ {jump} }}"),
+        &format!("for (_ in {list}) {{ {jump} }}"),
     );
     let source = if jump.is_empty() {
         SOURCE
@@ -524,7 +536,64 @@ fun entry(): Unit { run(true); run(false) }
                     _ => None,
                 })
                 .unwrap();
-            assert!(matches!(provider, EntityId::Loan(_)));
+            let EntityId::Loan(_) = provider else {
+                panic!("actual provider loan");
+            };
+            let provider_place = outer
+                .instructions
+                .iter()
+                .find_map(|i| match i.operation {
+                    Operation::BorrowBegin { place, .. } if i.results == [provider] => Some(place),
+                    _ => None,
+                })
+                .expect("originating borrow of the actual temporary List");
+            let provider_root = outer
+                .instructions
+                .iter()
+                .find_map(|i| match i.operation {
+                    Operation::RootPlace { owner }
+                        if i.results == [EntityId::Place(provider_place)] =>
+                    {
+                        Some(EntityId::Value(owner))
+                    }
+                    _ => None,
+                })
+                .expect("original physical temporary owner");
+            let release_order = |block: &crate::ssa::model::Block| {
+                let mut ends = Vec::new();
+                let mut drops = Vec::new();
+                for (index, id) in block.instructions.iter().enumerate() {
+                    match outer.instruction(*id).unwrap().operation {
+                        Operation::BorrowEnd { loan }
+                            if follows(outer, EntityId::Loan(loan), provider) =>
+                        {
+                            ends.push(index)
+                        }
+                        Operation::Drop { owner }
+                            if follows(outer, EntityId::Value(owner), provider_root) =>
+                        {
+                            drops.push(index)
+                        }
+                        _ => {}
+                    }
+                }
+                match (ends.as_slice(), drops.as_slice()) {
+                    ([], []) => false,
+                    ([end], [drop]) if end < drop => true,
+                    _ => panic!(
+                        "physical provider loan and temporary retirement must be paired and ordered"
+                    ),
+                }
+            };
+            let TerminatorKind::Conditional { when_false, .. } =
+                &header.terminator.as_ref().unwrap().kind
+            else {
+                unreachable!();
+            };
+            assert!(
+                release_order(outer.block(when_false.target).unwrap()),
+                "separate exhaustion must retire exactly its own temporary provider"
+            );
             let operations: Vec<_> = jump_block
                 .instructions
                 .iter()
@@ -562,12 +631,14 @@ fun entry(): Unit { run(true); run(false) }
             let end_provider = ending(provider);
             if jump == "continue" {
                 assert_eq!(target, header.id);
+                assert!(!release_order(jump_block));
                 assert!(
                     end_provider.is_none(),
                     "Continue keeps the provider, not just its value type"
                 );
             } else {
                 assert_ne!(target, header.id);
+                assert!(release_order(jump_block));
                 assert!(end_provider.is_some_and(|end| end_element < end));
                 let mut cursor = target;
                 let mut seen = std::collections::BTreeSet::new();
