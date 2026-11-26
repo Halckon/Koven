@@ -64,48 +64,7 @@ fun entry(): Unit {
                 _ => None,
             })
             .unwrap();
-        let forms = run
-            .instructions
-            .iter()
-            .filter_map(|op| match &op.operation {
-                Operation::ClosureConstruct {
-                    closure,
-                    thunk,
-                    captures,
-                } if captures.len() == 2 => Some((op, *closure, *thunk, captures)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let variant = |role| {
-            let mut lane = forms.iter().filter(|(_, _, thunk, _)| {
-                module
-                    .function(*thunk)
-                    .unwrap()
-                    .name
-                    .ends_with(&format!(".role{role}.thunk"))
-            });
-            let (_, callable, thunk, _) = lane.next().expect("actual source bound layout");
-            assert!(lane.next().is_none());
-            Variant {
-                callable: *callable,
-                thunk: *thunk,
-            }
-        };
-        let variants = [0, 1, 2].map(variant);
-        for (form, _, _, _) in &forms {
-            let [EntityId::Value(outer)] = form.results.as_slice() else {
-                panic!("one outer value");
-            };
-            assert_eq!(
-                run.instructions
-                    .iter()
-                    .filter(|op| matches!(op.operation,Operation::Drop{owner}if owner==*outer))
-                    .count(),
-                1
-            );
-            assert_eq!(run.instructions.iter().filter(|op|matches!(op.operation,Operation::CallableInvoke{callable,..}if callable==*outer)).count(),1);
-        }
-        assert_real_outer_slots(run, &forms, variants, &unit);
+        assert_source_roles(&unit, module, run);
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         run_marked(&llvm);
         let near = SOURCE.replace(
@@ -120,6 +79,165 @@ fun entry(): Unit {
         );
     }
 }
+#[test]
+fn exact_original_formed_instances_uses_distinct_slots_and_reverse_recursive_drop() {
+    assert_eq!(SOURCE.len(), 440);
+    for unit in [
+        UnitSource::analyze("rotating-exact.ko", SOURCE),
+        UnitSource::analyze_rooted("rotating-exact.ko", SOURCE),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (program, id) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(id.module()).unwrap();
+        let run = module.function(id).unwrap();
+        let [zero, one, steady] = assert_source_roles(&unit, module, run);
+        let llvm = crate::llvm::render_verified_program(&program).unwrap();
+        let fields = |role: Variant| {
+            let Some(crate::ssa::model::SsaTypeKind::ConcreteClosure {
+                environment,
+                captures,
+                ..
+            }) = module.type_kind(role.callable)
+            else {
+                panic!("concrete outer layout");
+            };
+            assert_eq!(captures.len(), 2);
+            assert!(captures.iter().all(|f| f.mode == SsaCaptureMode::Owned));
+            let ids = [captures[0].ty, captures[1].ty];
+            assert_eq!(module.aggregate_fields(*environment), Some(ids.as_slice()));
+            ids
+        };
+        let [first, current] = fields(steady);
+        assert_eq!(first, current);
+        let [one_current, one_prior] = fields(one);
+        assert_eq!(one_current, current);
+        assert_ne!(one_prior, current);
+        assert_eq!(fields(zero), [one_prior, one_prior]);
+        let glue = |ty: SsaTypeId| {
+            let name = format!("@koven.drop.t{}(", ty.index());
+            llvm.lines()
+                .skip_while(|line| !(line.starts_with("define ") && line.contains(&name)))
+                .skip(1)
+                .take_while(|line| *line != "}")
+                .collect::<Vec<_>>()
+        };
+        let calls = |ty: SsaTypeId, drops: &[&str]| {
+            let callee = format!("@koven.drop.t{}(", ty.index());
+            drops
+                .iter()
+                .filter(|line| line.contains("call ") && line.contains(&callee))
+                .map(|line| line.contains("%capture1"))
+                .collect::<Vec<_>>()
+        };
+        let steady_glue = glue(steady.callable);
+        assert_eq!(
+            calls(current, &steady_glue),
+            [true, false],
+            "prior field1 before current field0"
+        );
+        for index in [1, 0] {
+            let field = format!("%capture{index}");
+            let extract = format!("{field} = extractvalue");
+            assert!(
+                steady_glue.iter().any(|line| line.contains(&extract)
+                    && line.trim_end().ends_with(&format!(", {index}")))
+            );
+            assert!(steady_glue.iter().any(|line| line.contains("call ")
+                && line.contains(&format!("@koven.drop.t{}(", current.index()))
+                && line.contains(&field)));
+        }
+        assert_eq!(calls(current, &glue(one.callable)), [false]);
+        assert!(calls(current, &glue(zero.callable)).is_empty());
+        let Some(crate::ssa::model::SsaTypeKind::ConcreteClosure { captures, .. }) =
+            module.type_kind(current)
+        else {
+            panic!("nested owning instance");
+        };
+        let [list] = captures.as_slice() else {
+            panic!("sole original List slot");
+        };
+        assert_eq!(list.mode, SsaCaptureMode::Owned);
+        assert_eq!(calls(list.ty, &glue(current)), [false]);
+        assert_eq!(
+            glue(list.ty)
+                .iter()
+                .filter(|line| line.contains("call void @free("))
+                .count(),
+            1
+        );
+    }
+}
+
+fn assert_source_roles(
+    unit: &UnitSource,
+    module: &Module,
+    run: &crate::ssa::model::Function,
+) -> [Variant; 3] {
+    let forms = run
+        .instructions
+        .iter()
+        .filter_map(|op| match &op.operation {
+            Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } if captures.len() == 2 => Some((op, *closure, *thunk, captures)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let variant = |role| {
+        let mut lane = forms.iter().filter(|(_, _, thunk, _)| {
+            module
+                .function(*thunk)
+                .unwrap()
+                .name
+                .ends_with(&format!(".role{role}.thunk"))
+        });
+        let (_, callable, thunk, _) = lane.next().expect("actual source bound layout");
+        assert!(lane.next().is_none());
+        Variant {
+            callable: *callable,
+            thunk: *thunk,
+        }
+    };
+    let variants = [0, 1, 2].map(variant);
+    for (form, _, _, _) in &forms {
+        let [EntityId::Value(outer)] = form.results.as_slice() else {
+            panic!("one actual owning outer value");
+        };
+        let ops = run
+            .block(form.block)
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|id| run.instruction(*id).unwrap())
+            .collect::<Vec<_>>();
+        let [end, actual, invoke, retire] = ops.as_slice() else {
+            panic!("provider End, outer formation, invoke, destructor: {ops:?}");
+        };
+        assert_eq!(actual.id, form.id);
+        assert!(matches!(end.operation, Operation::BorrowEnd { .. }));
+        assert!(
+            matches!(invoke.operation,Operation::CallableInvoke{callable,..} if callable==*outer)
+        );
+        assert_eq!(unit.sources().slice(invoke.origin.span()), Ok("outer()"));
+        assert!(matches!(retire.operation,Operation::Drop{owner}if owner==*outer));
+        assert_eq!(
+            run.instructions
+                .iter()
+                .filter(|op| matches!(op.operation,Operation::Drop{owner}if owner==*outer))
+                .count(),
+            1
+        );
+    }
+    assert_real_outer_slots(run, &forms, variants, unit);
+    variants
+}
+
 fn assert_real_outer_slots(
     run: &crate::ssa::model::Function,
     forms: &[(
@@ -233,13 +351,94 @@ fn assert_real_outer_slots(
         };
         [EntityId::Value(*a), EntityId::Value(*b)]
     };
-    let [one_current, _] = field_pair(1, one_exit.target);
+    let [one_current, one_prior] = field_pair(1, one_exit.target);
     assert_eq!(one_current, deliver(one_exit, first_carried));
+    let zero = run
+        .blocks
+        .iter()
+        .find_map(|block| match term(block.id) {
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } if when_true.target == first.block => Some(when_false),
+            _ => None,
+        })
+        .expect("actual first-trip guard");
+    let [zero_f, zero_g] = field_pair(0, zero.target);
+    let mut initial = run
+        .instructions
+        .iter()
+        .filter(|op| matches!(op.operation, Operation::FunctionAddress { .. }));
+    let thin_f = initial.next().unwrap();
+    let thin_g = initial.next().unwrap();
+    assert!(initial.next().is_none());
+    let span_starts = SOURCE
+        .match_indices("move {}")
+        .map(|(i, _)| i - SOURCE.find("fun run").unwrap() + run.origin.span().start())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        [thin_f.origin.span().start(), thin_g.origin.span().start()],
+        span_starts.as_slice()
+    );
+    assert!(only_origin(run, zero_f, result(thin_f)));
+    assert!(only_origin(run, zero_g, result(thin_g)));
+    assert!(only_origin(run, one_prior, result(thin_f)));
     assert_eq!(
         field_pair(2, exhausted.target),
         [deliver(exhausted, now), deliver(exhausted, old)],
         "outer field zero is current, field one is prior, independent of equal layouts"
     );
+    let join = branch(exhausted.target).target;
+    assert_eq!(
+        [branch(zero.target).target, branch(one_exit.target).target],
+        [join; 2]
+    );
+    assert!(run.block(join).unwrap().parameters.is_empty());
+}
+
+fn only_origin(run: &crate::ssa::model::Function, value: EntityId, root: EntityId) -> bool {
+    use crate::ssa::model::TerminatorKind;
+    let mut work = vec![value];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = false;
+    while let Some(value) = work.pop() {
+        if value == root {
+            found = true;
+            continue;
+        }
+        if !seen.insert(value) {
+            continue;
+        }
+        let Some((block, ord)) = run.blocks.iter().find_map(|b| {
+            b.parameters
+                .iter()
+                .position(|p| *p == value)
+                .map(|i| (b.id, i))
+        }) else {
+            return false;
+        };
+        let mut incoming = run
+            .blocks
+            .iter()
+            .flat_map(|b| match &b.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Branch(edge) => [Some(edge), None],
+                TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => [Some(when_true), Some(when_false)],
+                _ => [None, None],
+            })
+            .flatten()
+            .filter(|e| e.target == block)
+            .peekable();
+        if incoming.peek().is_none() {
+            return false;
+        }
+        work.extend(incoming.map(|e| e.arguments[ord]));
+    }
+    found
 }
 
 fn run_marked(ir: &str) {
