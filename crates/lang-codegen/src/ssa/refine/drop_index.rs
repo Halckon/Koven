@@ -41,11 +41,15 @@ struct BindingInitializers {
 
 type InvariantLoops = HashMap<UnitStatementId, (usize, bool)>;
 
-use crate::ssa::provider::borrow_result::nullable_entry_return::Plans as NullableEntryReturns;
+use crate::ssa::{
+    borrow_result_support::frontier::Frontier,
+    provider::borrow_result::nullable_entry_return::Plans as NullableEntryReturns,
+};
 
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
     nullable_entry_returns: Option<NullableEntryReturns>,
+    borrow_frontiers: RefCell<HashMap<(SourceUnitId, SourceId), Frontier>>,
     ordinary_iterations: OnceCell<HashMap<UnitStatementId, usize>>,
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
@@ -70,6 +74,20 @@ impl RefineDropIndex {
             nullable_entry_returns: plans,
             ..Self::default()
         }
+    }
+
+    pub(in crate::ssa) fn with_borrow_frontier<T>(
+        &self,
+        source: SourceUnitId,
+        physical: SourceId,
+        parsed: &lang_frontend::parser::ParsedFile,
+        check: impl FnOnce(&Frontier) -> T,
+    ) -> T {
+        let mut indices = self.borrow_frontiers.borrow_mut();
+        let index = indices
+            .entry((source, physical))
+            .or_insert_with(|| Frontier::build(parsed, physical));
+        check(index)
     }
 
     pub(super) fn nullable_entry_returns(&self) -> Option<&NullableEntryReturns> {

@@ -203,17 +203,8 @@ impl Builder<'_, '_> {
             && self.inputs.owned.field_replacements().is_empty()
             && self.inputs.typed.ownership_primitives().is_empty();
         if legacy_gate {
-            crate::ssa::borrow_result_support::binding(
-                self.inputs.parsed,
-                call_span,
-                false,
-                &[],
-                early_controls,
-                None,
-                |_| None,
-                |_, _| false,
-                |_| false,
-            )?;
+            self.inputs
+                .check_ordinary_result_binding(call_span, early_controls)?;
         }
         let reborrow_proof = matches!(
             local_policy,
@@ -221,7 +212,7 @@ impl Builder<'_, '_> {
         );
         if legacy_gate || reborrow_proof || local_policy == Some(Policy::Scoped) {
             for argument in &arguments {
-                crate::ssa::borrow_result_support::argument(self.inputs.parsed, argument.span)?;
+                self.inputs.check_ordinary_result_argument(argument.span)?;
             }
         }
         let callee = *self
