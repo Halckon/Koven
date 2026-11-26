@@ -22,6 +22,12 @@ fn direct_inline_range_iteration_continue_retires_only_its_element() {
     assert_direct_iteration(Some("continue"), false);
 }
 
+#[test]
+fn direct_inline_range_iteration_early_return_ends_ephemeral_range_and_owner() {
+    assert_direct_iteration(Some("return"), true);
+    assert_direct_iteration(Some("return"), false);
+}
+
 fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
     let source = "package app
         import koven.algorithms.take
@@ -40,6 +46,14 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
             .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"jump\")")
     } else {
         source.to_owned()
+    };
+    let source = if jump == Some("return") {
+        source.replace(
+            "if (stop) { return } }",
+            "if (stop) { return } }; println(\"after loop\")",
+        )
+    } else {
+        source
     };
     let (program, entry) = unit_with_provider_order(&source, "", app_first);
     let module = program.module(entry.module()).unwrap();
@@ -309,6 +323,26 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
                     .iter()
                     .all(|op| retirement(op).is_none())
             );
+        } else if jump == "return" {
+            let terminal = *leaving_path.last().expect("actual early path");
+            assert!(matches!(term(terminal), TerminatorKind::Return { .. }));
+            assert!(
+                !linear(when_false).contains(&terminal),
+                "the raw return bypasses the normal tail"
+            );
+            let leaving = path_ops(&leaving_path);
+            assert_eq!(leaving.iter().filter(|op| ends_element(op)).count(), 1);
+            let ends = leaving
+                .iter()
+                .filter_map(|op| {
+                    if ends_element(op) {
+                        Some(5)
+                    } else {
+                        retirement(op)
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ends, [5, 0, 1, 2, 3, 4], "{leaving:?}");
         } else {
             assert_eq!(
                 leaving_path.last(),
@@ -329,7 +363,11 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            if jump == "break" { 2 } else { 1 }
+            if matches!(jump, "break" | "return") {
+                2
+            } else {
+                1
+            }
         );
     } else {
         assert!(entered.iter().any(|op| ends_element(op)));
@@ -344,6 +382,8 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
         let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
         let expected: &[u8] = if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
+        } else if jump == "return" {
+            b"after loop\nzero\n7\n9\nafter loop\nfull\n7\njump\n"
         } else {
             b"zero\n7\n9\nfull\n7\n9\njump\n"
         };
@@ -431,7 +471,9 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "return",
         "observe(item); if (!stop) { continue }",
         "if (stop) { continue }; observe(item)",
-        "observe(item); if (stop) { return }",
+        "observe(item); if (!stop) { return }",
+        "if (stop) { return }; observe(item)",
+        "observe(item); if (stop) { observe(item); return }",
         "observe(item); if (!stop) { break }",
     ] {
         let source = format!(

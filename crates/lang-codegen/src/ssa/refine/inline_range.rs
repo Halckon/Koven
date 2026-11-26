@@ -258,7 +258,7 @@ impl RefineInputs<'_> {
     ) -> bool {
         use lang_frontend::{
             ownership_checking::{
-                UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
+                UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
             },
             parser::{Expression, Statement},
         };
@@ -306,6 +306,7 @@ impl RefineInputs<'_> {
                     let kind = match ast.expressions().get(*expression).ok()?.payload() {
                         Expression::Break { .. } => Exit::Break(jump),
                         Expression::Continue { .. } => Exit::Continue(jump),
+                        Expression::Return { value: None, .. } => Exit::Return(jump),
                         _ => return None,
                     };
                     Some((jump, kind))
@@ -373,6 +374,22 @@ impl RefineInputs<'_> {
                                             Action::EndElement(element),
                                         ]) if *binding == statement && *element == statement
                                             && *symbol == item.symbol()
+                                    )
+                                }
+                                Exit::Return(_) => {
+                                    matches!(
+                                        (plan.bindings(), exit.actions(), plan.source()),
+                                        ([item], [
+                                            Action::EndBinding { statement: binding, symbol },
+                                            Action::EndElement(element),
+                                            Action::FinishProvider(provider),
+                                            Action::EndSource(source),
+                                            Action::Drop(drop),
+                                        ], Some(UnitLoanTarget::Place(place)))
+                                            if *binding == statement && *symbol == item.symbol()
+                                            && *element == statement && *provider == statement && *source == statement
+                                            && place.is_root() && drop.target() == UnitDropTarget::Named(place.root())
+                                            && drop.point() == exit.point() && !drop.is_conditional_temporary()
                                     )
                                 }
                                 _ => false,

@@ -127,7 +127,9 @@ impl AdmissionIndex {
                 .iter()
                 .any(|&(start, end)| {
                     end <= function.end()
-                        && stop.is_none_or(|(choice, _)| (start, end) != is_exact(choice))
+                        && stop.is_none_or(|(choice, jump)| {
+                            (start, end) != is_exact(choice) && (start, end) != is_exact(jump)
+                        })
                 })
             && !self.call_blocks.within(source, || self.visit())
             && !self
