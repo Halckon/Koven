@@ -292,7 +292,7 @@ impl Checker<'_> {
         let jump = ast.expressions().get(*expression).ok()?;
         let allowed = match jump.payload() {
             Expression::Return { value: None, .. } => true,
-            Expression::Break { .. } | Expression::Continue { .. } => else_branch.is_none(),
+            Expression::Break { .. } | Expression::Continue { .. } => true,
             _ => false,
         };
         allowed.then_some((choice.span(), jump.span()))

@@ -314,10 +314,8 @@ impl RefineInputs<'_> {
                     };
                     let jump = UnitExpressionId::new(statement.source_unit(), *expression);
                     let kind = match ast.expressions().get(*expression).ok()?.payload() {
-                        Expression::Break { .. } if else_branch.is_none() => Exit::Break(jump),
-                        Expression::Continue { .. } if else_branch.is_none() => {
-                            Exit::Continue(jump)
-                        }
+                        Expression::Break { .. } => Exit::Break(jump),
+                        Expression::Continue { .. } => Exit::Continue(jump),
                         Expression::Return { value: None, .. } => Exit::Return(jump),
                         _ => return None,
                     };

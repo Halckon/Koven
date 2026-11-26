@@ -34,6 +34,14 @@ fn direct_inline_range_iteration_else_return_uses_only_its_actual_terminal_edge(
     assert_direct_iteration_arm(Some("return"), false, true);
 }
 
+#[test]
+fn direct_inline_range_iteration_else_break_and_continue_have_distinct_cleanup() {
+    for jump in ["break", "continue"] {
+        assert_direct_iteration_arm(Some(jump), true, true);
+        assert_direct_iteration_arm(Some(jump), false, true);
+    }
+}
+
 fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
     assert_direct_iteration_arm(jump, app_first, false);
 }
@@ -66,8 +74,12 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
         source
     };
     let source = if else_arm {
+        let jump = jump.expect("one actual false-edge transfer");
         source
-            .replace("if (stop) { return }", "if (stop) {} else { return }")
+            .replace(
+                &format!("if (stop) {{ {jump} }}"),
+                &format!("if (stop) {{}} else {{ {jump} }}"),
+            )
             .replace(
                 "run(2, false); println(\"full\"); run(2, true)",
                 "run(2, true); println(\"full\"); run(2, false)",
@@ -499,7 +511,9 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "observe(item); if (!stop) { return }",
         "observe(item); if (!stop) {} else { return }",
         "observe(item); if (stop) { observe(item) } else { return }",
-        "observe(item); if (stop) {} else { continue }",
+        "observe(item); if (stop) { observe(item) } else { break }",
+        "observe(item); if (!stop) {} else { continue }",
+        "observe(item); if (stop) {} else { observe(item); continue }",
         "if (stop) { return }; observe(item)",
         "observe(item); if (stop) { observe(item); return }",
         "observe(item); if (!stop) { break }",
