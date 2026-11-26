@@ -38,6 +38,10 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 明确将 Value callable 参数排除在现有 ABI 外。旧的环境身份与 `CallReturn` 清理断言暂留；
 不能把入口拒绝当作这两项断言的等价迁移，也不为退役而打开 owned ABI。无 `own` 的 Borrow
 变体走同一 ADR 的非拥有 callable view，单独验收。
+[旧快照用例](../../crates/lang-frontend/tests/ownership_iteration/replacement_snapshots.rs)
+`snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` 也含 `own cb`，但另有不能丢掉的
+合流合同：两臂都绑定完整 RHS，只有本地形成的一臂提供捕获来源，opaque 臂不应被编造来源。
+仍保留原见证；正常入口拒绝或只检查本地闭包一臂都不能替换它。
 
 旧 pending-callee 的两个原样 `f(consume(f))` 和条件臂 `consume(f)` 已退役
 （修复 `b5e7633f`，退役 `fae25771`）：具名的实际 MoveOnly 闭包在实参求值期间
