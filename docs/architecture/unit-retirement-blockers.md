@@ -50,8 +50,7 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 `pending_owned_closure_drops_slots_only_before_value_delivery`：后者是闭包作为第一个
 own 实参时，第二个实参可能提前返回。已核实前端真正选择一臂再决定是否交付，但当前
 出口只记录整个临时环境，缺选中槽的独立清理和次序；不能把它与调用方自己消费 callee
-混同，也不为退役打开 owned callable ABI。标量 Borrow 的原 SSA 正例与 Unit 型参数的
-不支持边界照常覆盖。
+混同，也不为退役打开 owned callable ABI。隔离的原样双布局 Unit 验证已从实际选中分支的 Move slot 0 封闭提前返回配方：只清所选槽再清真实临时环境，正常交付、无早退和非法 move 不产生配方。当前仅私有前端验证，普通后端并不执行该计划，仍保留旧见证。标量 Borrow 的原 SSA 正例与 Unit 型参数的不支持边界照常覆盖。
 
 D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_environment`，只移除对应 Single 测试。
 原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()` 在[严格 Unit 前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/computed_callee.rs)和[默认 Unit 后端](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/computed_callee.rs)双布局验证：只求值一次条件，各臂持有自己的实际借用、调用并析构同一个临时环境，再释放两个 backing owners；只合流 Unit，不发布无守卫的 End。
