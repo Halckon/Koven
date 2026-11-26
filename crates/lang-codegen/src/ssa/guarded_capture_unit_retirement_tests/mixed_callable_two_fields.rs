@@ -243,53 +243,6 @@ fun entry(): Unit { run(); run() }
 }
 
 fn assert_field_provider_lifetime(outer: &crate::ssa::model::Function, width: usize) {
-    use crate::ssa::model::{Edge, Function};
-    fn follows(function: &Function, actual: EntityId, expected: EntityId) -> bool {
-        let mut todo = vec![actual];
-        let mut visited = std::collections::BTreeSet::new();
-        let mut found = false;
-        while let Some(id) = todo.pop() {
-            if id == expected {
-                found = true;
-                continue;
-            }
-            if !visited.insert(id) {
-                continue;
-            }
-            let Some((target, index)) = function.blocks.iter().find_map(|b| {
-                b.parameters
-                    .iter()
-                    .position(|param| *param == id)
-                    .map(|i| (b.id, i))
-            }) else {
-                return false;
-            };
-            let mut incoming = 0;
-            for b in &function.blocks {
-                let edges: [Option<&Edge>; 2] = match b.terminator.as_ref().map(|t| &t.kind) {
-                    Some(TerminatorKind::Branch(edge)) => [Some(edge), None],
-                    Some(TerminatorKind::Conditional {
-                        when_true,
-                        when_false,
-                        ..
-                    }) => [Some(when_true), Some(when_false)],
-                    _ => [None, None],
-                };
-                for edge in edges
-                    .into_iter()
-                    .flatten()
-                    .filter(|edge| edge.target == target)
-                {
-                    incoming += 1;
-                    todo.push(edge.arguments[index]);
-                }
-            }
-            if incoming == 0 {
-                return false;
-            }
-        }
-        found
-    }
     let unique = |select: &dyn Fn(&crate::ssa::model::Instruction) -> bool| {
         let matches: Vec<_> = outer.instructions.iter().filter(|i| select(i)).collect();
         let [inst] = matches.as_slice() else {
@@ -357,6 +310,20 @@ fn assert_field_provider_lifetime(outer: &crate::ssa::model::Function, width: us
 
 #[test]
 fn selected_thin_idle_provider_calls_the_original_choice_natively() {
+    exercise_selected_thin_provider("", true);
+}
+
+#[test]
+fn selected_thin_jumps_release_their_actual_provider_before_native_child() {
+    let results = ["continue", "break"]
+        .map(|jump| std::panic::catch_unwind(|| exercise_selected_thin_provider(jump, true)));
+    assert!(
+        results.iter().all(Result::is_ok),
+        "see the actual per-jump gate above"
+    );
+}
+
+fn exercise_selected_thin_provider(jump: &str, native: bool) {
     const SOURCE: &str = r#"fun run(flag: Boolean) {
 val base: move () -> Unit = if (flag) (move { println("left") }) else (move { println("right") })
 val outer: move () -> Unit = move { val f = { base() }
@@ -365,17 +332,61 @@ val used = f() }
 val used = outer() }
 fun entry(): Unit { run(true); run(false) }
 "#;
+    let text = SOURCE.replace(
+        "for (_ in listOf(1)) {}",
+        &format!("for (_ in listOf(1, 2, 3)) {{ {jump} }}"),
+    );
+    let source = if jump.is_empty() {
+        SOURCE
+    } else {
+        text.as_str()
+    };
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("selected-idle.ko", SOURCE)
+            UnitSource::analyze_rooted("selected-idle.ko", source)
         } else {
-            UnitSource::analyze("selected-idle.ko", SOURCE)
+            UnitSource::analyze("selected-idle.ko", source)
         }
         .expect("lawful readonly sibling");
         unit.assert_frontend_clean();
+        if !jump.is_empty() {
+            use lang_frontend::ownership_checking::UnitIterationExitKind as Exit;
+            let [plan] = unit.ownership().iterations() else {
+                panic!("{jump}: actual sole provider plan");
+            };
+            assert!(plan.exits().iter().any(|edge| {
+                matches!(
+                    (jump, edge.kind()),
+                    ("continue", Exit::Continue(_)) | ("break", Exit::Break(_))
+                )
+            }));
+            eprintln!(
+                "{jump} rooted={rooted}: actual provider exits {:?}",
+                plan.exits()
+            );
+        }
         let (program, entry) = unit
             .lower_entry(unit.declaration("entry", SymbolKind::Function))
-            .unwrap();
+            .unwrap_or_else(|error| panic!("{jump}/{rooted}: {error:?}"));
+        if !jump.is_empty() {
+            let extra = source.replace(
+                &format!("{{ {jump} }}"),
+                &format!(r#"{{ println("extra"); {jump} }}"#),
+            );
+            let near = if rooted {
+                UnitSource::analyze_rooted("selected-jump-extra.ko", &extra)
+            } else {
+                UnitSource::analyze("selected-jump-extra.ko", &extra)
+            }
+            .expect("extra statement is legal syntax and ownership");
+            assert_eq!(
+                near.lower_entry(near.declaration("entry", SymbolKind::Function))
+                    .err()
+                    .expect("a jump with other work must not use the exact route")
+                    .kind,
+                crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            );
+        }
         crate::ssa::verify::verify_program(&program).unwrap();
         let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let module = program.module(entry.module()).unwrap();
@@ -477,6 +488,107 @@ fun entry(): Unit { run(true); run(false) }
         }
         let outer = module.function(*thunk).unwrap();
         assert_field_provider_lifetime(outer, 1);
+        if !jump.is_empty() {
+            use crate::ssa::model::Origin;
+            let headers: Vec<_> = outer
+                .blocks
+                .iter()
+                .filter(|block| {
+                    matches!(
+                        block.terminator.as_ref().map(|t| &t.kind),
+                        Some(TerminatorKind::Conditional { .. })
+                    )
+                })
+                .collect();
+            let [header] = headers.as_slice() else {
+                panic!("{jump}: actual provider header");
+            };
+            let (jump_block, target) = outer
+                .blocks
+                .iter()
+                .find_map(|block| {
+                    let term = block.terminator.as_ref()?;
+                    let (TerminatorKind::Branch(edge), Origin::Source(span)) =
+                        (&term.kind, &term.origin)
+                    else {
+                        return None;
+                    };
+                    (unit.sources().slice(*span) == Ok(jump)).then_some((block, edge.target))
+                })
+                .expect("the genuine source jump edge");
+            let provider = outer
+                .instructions
+                .iter()
+                .find_map(|i| match i.operation {
+                    Operation::ContainerLength { owner } => Some(owner),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(matches!(provider, EntityId::Loan(_)));
+            let operations: Vec<_> = jump_block
+                .instructions
+                .iter()
+                .map(|id| outer.instruction(*id).unwrap())
+                .collect();
+            let element_place = operations
+                .iter()
+                .find_map(|i| match i.operation {
+                    Operation::ContainerElementPlace { owner, .. }
+                        if follows(outer, owner, provider) =>
+                    {
+                        Some(i.results[0])
+                    }
+                    _ => None,
+                })
+                .expect("current actual provider element");
+            let element = operations
+                .iter()
+                .find_map(|i| match i.operation {
+                    Operation::BorrowBegin { place, .. }
+                        if EntityId::Place(place) == element_place =>
+                    {
+                        Some(i.results[0])
+                    }
+                    _ => None,
+                })
+                .expect("current element loan");
+            let ending = |expected| {
+                operations.iter().position(|i| {
+                    matches!(i.operation, Operation::BorrowEnd { loan }
+                if follows(outer, EntityId::Loan(loan), expected))
+                })
+            };
+            let end_element = ending(element).expect("either jump ends its actual element loan");
+            let end_provider = ending(provider);
+            if jump == "continue" {
+                assert_eq!(target, header.id);
+                assert!(
+                    end_provider.is_none(),
+                    "Continue keeps the provider, not just its value type"
+                );
+            } else {
+                assert_ne!(target, header.id);
+                assert!(end_provider.is_some_and(|end| end_element < end));
+                let mut cursor = target;
+                let mut seen = std::collections::BTreeSet::new();
+                loop {
+                    assert!(seen.insert(cursor) && cursor != header.id);
+                    let b = outer.block(cursor).unwrap();
+                    if b.instructions.iter().any(|id| {
+                        matches!(
+                            outer.instruction(*id).unwrap().operation,
+                            Operation::CallableInvoke { .. }
+                        )
+                    }) {
+                        break;
+                    }
+                    let TerminatorKind::Branch(edge) = &b.terminator.as_ref().unwrap().kind else {
+                        panic!("Break should reach the original terminal child");
+                    };
+                    cursor = edge.target;
+                }
+            }
+        }
         let child = outer
             .instructions
             .iter()
@@ -498,20 +610,107 @@ fun entry(): Unit { run(true); run(false) }
                 .iter()
                 .any(|i| matches!(i.operation, Operation::CallableInvokeView { .. }))
         );
+        if !native {
+            continue;
+        }
         let directory = crate::native_tests::TestDirectory::create();
         let input = directory.join("selected-thin-idle.ll");
         let output = directory.join("selected-thin-idle");
-        std::fs::write(&input, ir).unwrap();
-        let linked = std::process::Command::new(crate::test_support::ir_clang())
-            .arg(input)
-            .arg("-o")
-            .arg(&output)
-            .output()
-            .unwrap();
+        let mut command = std::process::Command::new(crate::test_support::ir_clang());
+        command.arg(&input);
+        if jump.is_empty() {
+            std::fs::write(&input, ir).unwrap();
+        } else {
+            use std::io::Write;
+            let counter = directory.join("selected-thin-jump-counter.c");
+            crate::native_tests::boxed_enum_tests::write_counted_allocations(
+                &ir.replace("@write(", "@counted_write("),
+                2,
+                Some(&[0, 1]),
+                &input,
+                &counter,
+            );
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&counter)
+                .unwrap()
+                .write_all(
+                    br#"
+#include <unistd.h>
+#include <string.h>
+static int observed;
+ssize_t counted_write(int fd, const void *bytes, size_t size) {
+    if (fd == STDOUT_FILENO &&
+        ((size == 4 && !memcmp(bytes, "left", size)) ||
+         (size == 5 && !memcmp(bytes, "right", size)))) {
+        assert(allocations == observed + 1);
+        assert(releases == observed + 1);
+        assert(!live[observed]);
+        ++observed;
+    }
+    return write(fd, bytes, size);
+}
+__attribute__((destructor)) static void verify_selected_calls(void) {
+    assert(observed == 2);
+}
+"#,
+                )
+                .unwrap();
+            command.arg(&counter);
+        }
+        let linked = command.arg("-o").arg(&output).output().unwrap();
         assert!(linked.status.success(), "{linked:?}");
         crate::native_tests::boxed_enum_tests::assert_success(
             &std::process::Command::new(output).output().unwrap(),
             b"left\nright\n",
         );
     }
+}
+
+fn follows(function: &crate::ssa::model::Function, actual: EntityId, expected: EntityId) -> bool {
+    use crate::ssa::model::Edge;
+    let mut todo = vec![actual];
+    let mut visited = std::collections::BTreeSet::new();
+    let mut found = false;
+    while let Some(id) = todo.pop() {
+        if id == expected {
+            found = true;
+            continue;
+        }
+        if !visited.insert(id) {
+            continue;
+        }
+        let Some((target, index)) = function.blocks.iter().find_map(|b| {
+            b.parameters
+                .iter()
+                .position(|param| *param == id)
+                .map(|i| (b.id, i))
+        }) else {
+            return false;
+        };
+        let mut incoming = 0;
+        for b in &function.blocks {
+            let edges: [Option<&Edge>; 2] = match b.terminator.as_ref().map(|t| &t.kind) {
+                Some(TerminatorKind::Branch(edge)) => [Some(edge), None],
+                Some(TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                }) => [Some(when_true), Some(when_false)],
+                _ => [None, None],
+            };
+            for edge in edges
+                .into_iter()
+                .flatten()
+                .filter(|edge| edge.target == target)
+            {
+                incoming += 1;
+                todo.push(edge.arguments[index]);
+            }
+        }
+        if incoming == 0 {
+            return false;
+        }
+    }
+    found
 }

@@ -140,8 +140,7 @@ pub(super) fn thin_child(
                 let [first, second] = plan.exits() else {
                     return None;
                 };
-                if !elements.is_empty()
-                    || plan.descriptor() != descriptor
+                if plan.descriptor() != descriptor
                     || descriptor.source() != UnitExpressionId::new(outer.source_unit(), *source)
                     || descriptor.provider()
                         != IterationProvider::Sequential(SequentialContainerKind::List)
@@ -151,16 +150,22 @@ pub(super) fn thin_child(
                     || plan.source_access() != UnitIterationSourceAccess::Temporary
                     || plan.source() != Some(&UnitLoanTarget::Temporary(descriptor.source()))
                     || !plan.bindings().is_empty()
-                    || !matches!(
-                        (first.kind(), second.kind()),
-                        (
-                            UnitIterationExitKind::Fallthrough,
-                            UnitIterationExitKind::Exhaustion
-                        ) | (
-                            UnitIterationExitKind::Exhaustion,
-                            UnitIterationExitKind::Fallthrough
-                        )
-                    )
+                    || (elements.is_empty()
+                        && !matches!(
+                            (first.kind(), second.kind()),
+                            (
+                                UnitIterationExitKind::Fallthrough,
+                                UnitIterationExitKind::Exhaustion
+                            ) | (
+                                UnitIterationExitKind::Exhaustion,
+                                UnitIterationExitKind::Fallthrough
+                            )
+                        ))
+                {
+                    return None;
+                }
+                if !elements.is_empty()
+                    && (two || !verified_single_jump(parsed, id, elements, plan))
                 {
                     return None;
                 }
@@ -240,4 +245,71 @@ pub(super) fn bind_enclosing_thunks(
             Ok(((plan.scope, expression), plan))
         })
         .collect()
+}
+
+/// A jump may transport the child only when both exits certify exact retirement.
+fn verified_single_jump(
+    parsed: &lang_frontend::parser::ParsedFile,
+    statement: lang_frontend::type_checking::UnitStatementId,
+    elements: &[StatementId],
+    plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+) -> bool {
+    use lang_frontend::{
+        ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            UnitIterationExitKind as Exit,
+        },
+        parser::Statement,
+    };
+    let checked = || {
+        let [only] = elements else {
+            return None;
+        };
+        let ast = parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
+        else {
+            return None;
+        };
+        let jump = UnitExpressionId::new(statement.source_unit(), *expression);
+        let (kind, finishing) = match ast.expressions().get(*expression).ok()?.payload() {
+            Expression::Continue { .. } => (Exit::Continue(jump), false),
+            Expression::Break { .. } => (Exit::Break(jump), true),
+            _ => return None,
+        };
+        let [one, two] = plan.exits() else {
+            return None;
+        };
+        let (transfer, exhaustion) = if one.kind() == kind {
+            (one, two)
+        } else {
+            (two, one)
+        };
+        let source = plan.descriptor().source();
+        let source_span = ast.expressions().get(source.expression()).ok()?.span();
+        let finishes = |actions: &[Action], point| {
+            matches!(actions, [Action::FinishProvider(finished), Action::EndSource(retired), Action::Drop(drop)]
+                if *finished == statement && *retired == statement
+                    && drop.point() == point && drop.value_origin() == source_span
+                    && drop.target() == UnitDropTarget::Temporary(source)
+                    && !drop.is_conditional_temporary())
+        };
+        let transfer_point = UnitDropPoint::ControlTransfer(jump);
+        let exhaustion_point = UnitDropPoint::LoopExit(statement);
+        let [Action::EndElement(element), rest @ ..] = transfer.actions() else {
+            return None;
+        };
+        (transfer.kind() == kind
+            && transfer.point() == transfer_point
+            && *element == statement
+            && if finishing {
+                finishes(rest, transfer_point)
+            } else {
+                rest.is_empty()
+            }
+            && exhaustion.kind() == Exit::Exhaustion
+            && exhaustion.point() == exhaustion_point
+            && finishes(exhaustion.actions(), exhaustion_point))
+        .then_some(())
+    };
+    checked().is_some()
 }
