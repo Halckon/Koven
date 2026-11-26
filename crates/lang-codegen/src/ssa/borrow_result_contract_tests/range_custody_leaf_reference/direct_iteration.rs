@@ -67,6 +67,12 @@ fn direct_inline_range_iteration_returns_the_actual_entry_scalar() {
 }
 
 #[test]
+fn direct_inline_range_iteration_copies_element_before_early_retirement() {
+    assert_direct_iteration(Some("return item"), true);
+    assert_direct_iteration(Some("return item"), false);
+}
+
+#[test]
 fn direct_inline_range_iteration_returns_the_actual_entry_scalar_on_false_edge() {
     assert_direct_iteration_arm(Some("return code"), true, true);
     assert_direct_iteration_arm(Some("return code"), false, true);
@@ -133,7 +139,7 @@ fn direct_inline_range_iteration_valued_return_rejects_unproved_neighbors() {
         ("observe(item); if (stop) { return 3 + 4 }", "return 9"),
         ("observe(item); if (stop) { return -1 }", "return 9"),
         ("observe(item); if (stop) { return n }", "return 9"),
-        ("observe(item); if (stop) { return item }", "return 9"),
+        ("observe(item); if (stop) { return item + 1 }", "return 9"),
         (
             "observe(item); if (stop) { observe(item) } else { return 7 }",
             "return 9",
@@ -249,6 +255,28 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
             .replace(
                 r#"else { println("wrong") }"#,
                 r#"else if (item == 0) { println("0") } else { println("wrong") }"#,
+            )
+            .replace("run(0, true);", "observe(run(0, true));")
+            .replace("run(2, false);", "observe(run(2, false));")
+            .replace("run(2, true);", "observe(run(2, true));")
+    } else {
+        source
+    };
+    let element_return = jump == Some("return item") && !else_arm;
+    let source = if element_return {
+        source
+            .replace(
+                "run(count: Int, stop: Boolean): Unit",
+                "run(count: Int, stop: Boolean): Int",
+            )
+            .replace(
+                "if (stop) { return item } }",
+                "if (stop) { return item } }; return 9",
+            )
+            .replace("listOf(7, 9)", "listOf(17, 9)")
+            .replace(
+                r#"else { println("wrong") }"#,
+                r#"else if (item == 17) { println("17") } else { println("wrong") }"#,
             )
             .replace("run(0, true);", "observe(run(0, true));")
             .replace("run(2, false);", "observe(run(2, false));")
@@ -545,7 +573,7 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                     .iter()
                     .all(|op| retirement(op).is_none())
             );
-        } else if jump == "return" || valued_return.is_some() || dynamic_return {
+        } else if jump == "return" || valued_return.is_some() || dynamic_return || element_return {
             let terminal = *leaving_path.last().expect("actual early path");
             assert!(matches!(term(terminal), TerminatorKind::Return { .. }));
             assert!(
@@ -604,6 +632,45 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 );
             }
             let leaving = path_ops(&leaving_path);
+            if element_return {
+                let TerminatorKind::Return { values } = term(terminal) else {
+                    panic!("actual early Return");
+                };
+                let [value] = values.as_slice() else {
+                    panic!("one copied element");
+                };
+                let early_instructions = leaving_path
+                    .iter()
+                    .flat_map(|block| {
+                        body.blocks[block.index()]
+                            .instructions
+                            .iter()
+                            .map(|id| body.instruction(*id).unwrap())
+                    })
+                    .collect::<Vec<_>>();
+                let read = early_instructions
+                    .iter()
+                    .position(|inst| {
+                        inst.results.as_slice() == [EntityId::Value(*value)]
+                            && matches!(inst.operation,
+                            Operation::Read { source: PlaceAccess::Loan(loan) }
+                            if loan_from(loan, element))
+                    })
+                    .expect("early result is an actual read from this iteration element loan");
+                let end = leaving.iter().position(|op| ends_element(op)).unwrap();
+                assert!(read < end, "the returned copy must precede the element End");
+                let normal = *linear(when_false).last().unwrap();
+                let TerminatorKind::Return { values } = term(normal) else {
+                    panic!("actual normal Return");
+                };
+                let [normal_value] = values.as_slice() else {
+                    panic!("normal result is a single value");
+                };
+                assert!(body.instructions.iter().any(|inst| inst.results.as_slice()
+                    == [EntityId::Value(*normal_value)]
+                    && inst.operation
+                        == Operation::Constant(crate::ssa::model::ScalarConstant::Integer(9))));
+            }
             assert_eq!(leaving.iter().filter(|op| ends_element(op)).count(), 1);
             let ends = leaving
                 .iter()
@@ -636,7 +703,11 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 .iter()
                 .filter(|inst| retirement(&inst.operation) == Some(4))
                 .count(),
-            if matches!(jump, "break" | "return") || valued_return.is_some() || dynamic_return {
+            if matches!(jump, "break" | "return")
+                || valued_return.is_some()
+                || dynamic_return
+                || element_return
+            {
                 2
             } else {
                 1
@@ -662,6 +733,8 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
             b"zero\n7\n9\nfull\n7\njump\n"
         } else if dynamic_return {
             b"9\nzero\n7\n9\n9\nfull\n7\n17\n7\n23\njump\n"
+        } else if element_return {
+            b"9\nzero\n17\n9\n9\nfull\n17\n17\njump\n"
         } else if jump == "return 0" {
             b"9\nzero\n7\n9\n9\nfull\n7\n0\njump\n"
         } else if jump == "return 7" {

@@ -340,6 +340,37 @@ impl RefineInputs<'_> {
             })
     }
 
+    fn inline_range_int_element_operand(
+        &self,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+        value: UnitExpressionId,
+    ) -> bool {
+        use lang_frontend::type_checking::{
+            BuiltinType, Copyability, ParameterMode, UnitSequentialIterationBinding, UnitTypeKind,
+        };
+        let descriptor = plan.descriptor();
+        let UnitSequentialIterationBinding::Name(symbol) = descriptor.binding() else {
+            return false;
+        };
+        let [item] = plan.bindings() else {
+            return false;
+        };
+        let Ok(node) = self.parsed.ast().expressions().get(value.expression()) else {
+            return false;
+        };
+        let span = node.span();
+        value.source_unit() == self.source_unit
+            && value.source_unit() == descriptor.statement().source_unit()
+            && item.symbol() == *symbol
+            && descriptor.delivery() == ParameterMode::Borrow
+            && self.typed.expression_type(value) == Some(descriptor.element_type())
+            && self.typed.types().get(descriptor.element_type())
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            && self.typed.copyability(descriptor.element_type()) == Copyability::Copyable
+            && matches!(node.payload(), lang_frontend::parser::Expression::Name)
+            && self.references.get(&(span.start(), span.end())) == Some(symbol)
+    }
+
     fn inline_range_iteration_exits(
         &self,
         plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
@@ -423,7 +454,12 @@ impl RefineInputs<'_> {
                                     )
                                 })
                                 .is_some()
-                        }) || self.inline_range_int_entry_operand(*value))
+                        }) || self.inline_range_int_entry_operand(*value)
+                            || (else_branch.is_none()
+                                && self.inline_range_int_element_operand(
+                                    plan,
+                                    UnitExpressionId::new(statement.source_unit(), *value),
+                                )))
                             && self
                                 .typed
                                 .expression_type(UnitExpressionId::new(
