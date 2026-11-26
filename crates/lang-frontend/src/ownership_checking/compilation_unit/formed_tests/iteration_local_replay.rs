@@ -375,3 +375,43 @@ fn exact_sibling_wrapper_cannot_hold_two_iteration_local_loans_after_break() {
         assert!(facts.validate().is_err());
     }
 }
+
+#[test]
+fn exact_marker_slot_one_contract_rejects_indirect_iteration_local_escape() {
+    // The moved child still borrows its lexical xs; moving the child into the
+    // wrapper cannot extend that local owner's lifetime beyond Fallthrough.
+    const SOURCE: &str = r#"fun read(xs: List<Int>) {}
+fun run(flags: List<Int>) {
+            var f: move () -> Unit = move {}
+            for (_ in flags) {
+                val marker = 1
+                val xs = listOf(1)
+                val g: () -> Unit = { read(xs) }
+                f = move { val keep = marker
+val ignored = g() }
+            }
+            val used = f()
+        }"#;
+    assert_eq!(SOURCE.len(), 361);
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("marker-slot-one-original.ko", SOURCE, rooted);
+        let facts = fixture.shared();
+        let [error] = facts.diagnostics() else {
+            panic!("{rooted}: {:?}", facts.diagnostics());
+        };
+        assert_eq!(error.code().to_string(), "L0135");
+        assert_eq!(fixture.sources.slice(error.primary_span()), Ok("xs"));
+        assert_eq!(
+            error.primary_span().start(),
+            SOURCE.find("read(xs) }").unwrap() + 5
+        );
+        let [DiagnosticDetail::Label(label)] = error.details() else {
+            panic!("one true per-round declaration");
+        };
+        assert_eq!(fixture.sources.slice(label.span()), Ok("xs"));
+        assert_eq!(label.span().start(), SOURCE.find("val xs =").unwrap() + 4);
+        assert!(facts.deferred().is_empty() && facts.iterations().is_empty());
+        assert!(facts.drops().is_empty() && facts.value_deliveries().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}
