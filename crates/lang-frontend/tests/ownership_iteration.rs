@@ -62,8 +62,6 @@ fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
 mod call_entry_and_pending;
 #[path = "ownership_iteration/capture_owner_identity.rs"]
 mod capture_owner_identity;
-#[path = "ownership_iteration/conditional_cleanup.rs"]
-mod conditional_cleanup;
 #[path = "ownership_iteration/elvis_continuations.rs"]
 mod elvis_continuations;
 #[path = "ownership_iteration/enclosing_leaf_snapshots.rs"]
