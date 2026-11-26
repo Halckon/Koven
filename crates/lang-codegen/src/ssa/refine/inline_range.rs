@@ -151,9 +151,20 @@ impl RefineInputs<'_> {
             return false;
         };
         let peer_source = peer.source_loan();
+        let separate = root.root() != other_root.root()
+            || self
+                .unique_inline_range_use(carrier)
+                .and_then(|current| current.upstream_source_loan())
+                .zip(peer.upstream_source_loan())
+                .is_some_and(|(left, right)| {
+                    left.call() != right.call()
+                        && left.argument() != right.argument()
+                        && left.call().source_unit() == consumer.source_unit()
+                        && right.call().source_unit() == consumer.source_unit()
+                });
         root.is_root()
             && other_root.is_root()
-            && root.root() != other_root.root()
+            && separate
             && peer.site() == RangeUseSite::Call(consumer)
             && peer_source.call() == other
             && peer.upstream_source_loan().is_some_and(|loan| {

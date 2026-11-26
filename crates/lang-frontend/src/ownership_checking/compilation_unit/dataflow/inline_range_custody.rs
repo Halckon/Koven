@@ -98,7 +98,10 @@ impl Checker<'_> {
         };
         let (first_scope, left) = pair_member(0, first)?;
         let (second_scope, right) = pair_member(1, second)?;
-        if left == right {
+        if left == right
+            && (first_scope.producer == second_scope.producer
+                || !self.proven_complementary_range_pair(first.value, second.value))
+        {
             return None;
         }
         Some(if carrier == first.value {
@@ -106,6 +109,53 @@ impl Checker<'_> {
         } else {
             second_scope
         })
+    }
+
+    // The shared-root exception is one immediate pair of complementary
+    // declaration providers with one immutable count, not a variadic protocol.
+    fn proven_complementary_range_pair(&self, left: ExpressionId, right: ExpressionId) -> bool {
+        let descriptor = |id| {
+            let call = self.typed.call(self.unit_expression(id))?;
+            let UnitCallTarget::Declaration(declaration) = call.target() else {
+                return None;
+            };
+            let declared = self.names.index().declarations().get(declaration.index())?;
+            let package = self
+                .names
+                .index()
+                .packages()
+                .get(declared.package().index())?
+                .name()?;
+            if package.segments() != ["koven", "algorithms"] || !self.range_call_is_proven(call) {
+                return None;
+            }
+            let ast = self.parsed.ast();
+            let Expression::Call { arguments, .. } = ast.expressions().get(id).ok()?.payload()
+            else {
+                return None;
+            };
+            let [_, count] = arguments.as_slice() else {
+                return None;
+            };
+            let count_id = count.value;
+            let count = ast.expressions().get(count_id).ok()?.span();
+            if !self.inline_range_count_is_immutable_local(count_id) {
+                return None;
+            }
+            Some((
+                declared.source_unit(),
+                declared.name(),
+                self.reference_symbol(count)?,
+            ))
+        };
+        let (Some((left_file, left, left_count)), Some((right_file, right, right_count))) =
+            (descriptor(left), descriptor(right))
+        else {
+            return false;
+        };
+        left_file == right_file
+            && left_count == right_count
+            && matches!((left, right), ("take", "drop") | ("drop", "take"))
     }
 
     // The destination (synchronous call or explicit binding) was proved

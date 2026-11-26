@@ -371,3 +371,6 @@ fn named_range_join_ends_after_observe_before_moving_backing() {
         assert_success(&output, b"left\nseven\nmoved\nright\nseven\nmoved\n");
     }
 }
+
+#[path = "shared_backing_pair.rs"]
+mod shared_backing_pair;
