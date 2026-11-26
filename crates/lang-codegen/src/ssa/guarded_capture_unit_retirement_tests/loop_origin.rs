@@ -409,18 +409,111 @@ fun run(own xs: List<Int>, flags: List<Boolean>) {
         assert_eq!(invokes.len(), 2);
         assert_ne!(invokes[0].block, invokes[1].block);
         assert!(formation.id.index() < invokes[0].id.index());
-        let post = invokes[1];
+        use crate::ssa::model::{EntityId, TerminatorKind};
+        use std::collections::BTreeSet;
+        let forwards = |start: EntityId| {
+            let mut reached = BTreeSet::from([start]);
+            loop {
+                let count = reached.len();
+                for block in &function.blocks {
+                    let term = &block.terminator.as_ref().unwrap().kind;
+                    let edges = match term {
+                        TerminatorKind::Branch(edge) => [Some(edge), None],
+                        TerminatorKind::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => [Some(when_true), Some(when_false)],
+                        _ => [None, None],
+                    };
+                    for edge in edges.into_iter().flatten() {
+                        let target = function.block(edge.target).unwrap();
+                        for (&incoming, &parameter) in edge.arguments.iter().zip(&target.parameters)
+                        {
+                            if reached.contains(&incoming) {
+                                reached.insert(parameter);
+                            }
+                        }
+                    }
+                }
+                if reached.len() == count {
+                    return reached;
+                }
+            }
+        };
+        let [initial_env @ EntityId::Value(_)] = formation.results.as_slice() else {
+            panic!("the sole construction yields a physical owner");
+        };
+        let environment = forwards(*initial_env);
         assert!(
-            function
-                .instructions
-                .iter()
-                .any(|inst| inst.block == post.block
-                    && inst.id.index() > post.id.index()
-                    && matches!(inst.operation, Operation::Drop { .. }))
+            invokes.iter().all(|inst| matches!(
+                inst.operation, Operation::CallableInvoke { callable, .. }
+                    if environment.contains(&EntityId::Value(callable))
+            )),
+            "both calls must use the original environment through actual SSA edges"
         );
+        let provider = function
+            .instructions
+            .iter()
+            .find_map(|inst| match inst.operation {
+                Operation::ContainerLength {
+                    owner: owner @ EntityId::Loan(_),
+                } => Some(owner),
+                _ => None,
+            })
+            .expect("the provider reads the borrowed flags container");
+        let provider = forwards(provider);
+        let ends: Vec<_> = function.instructions.iter().filter(|inst| {
+            matches!(inst.operation, Operation::BorrowEnd { loan } if provider.contains(&EntityId::Loan(loan)))
+        }).collect();
+        let [end] = ends.as_slice() else {
+            panic!("one termination of the provider loan");
+        };
+        let [iteration, post] = invokes.as_slice() else {
+            unreachable!()
+        };
+        assert!(iteration.id.index() < end.id.index() && end.id.index() < post.id.index());
+        let final_drops: Vec<_> = function.instructions.iter().filter(|inst| {
+            matches!(inst.operation, Operation::Drop { owner } if environment.contains(&EntityId::Value(owner)))
+        }).collect();
+        let [drop] = final_drops.as_slice() else {
+            panic!("one physical environment release");
+        };
+        assert_eq!(drop.block, post.block);
+        assert!(post.id.index() < drop.id.index());
+        let initial = function.block(function.entry_block().unwrap()).unwrap();
+        let backing = forwards(initial.parameters[0]);
+        let backing_drops: Vec<_> = function.instructions.iter().filter(|inst| {
+            matches!(inst.operation, Operation::Drop { owner } if backing.contains(&EntityId::Value(owner)))
+        }).collect();
+        let [backing_drop] = backing_drops.as_slice() else {
+            panic!("one release of the original List backing");
+        };
+        assert_eq!(backing_drop.block, post.block);
+        assert!(drop.id.index() < backing_drop.id.index());
     }
     assert!(
         accepted,
         "ordinary SSA must lower the concrete invariant without an ABI extension"
     );
+
+    let visible = SOURCE.replace("fun read(xs: List<Int>) {}",
+        "fun read(xs: List<Int>) { if (xs[0] == 7) { println(\"seven\") } else { if (xs[0] == 9) { println(\"nine\") } else { println(\"eleven\") } } }");
+    let executable = format!(
+        "{visible}\nfun entry(): Unit {{ run(listOf(7), listOf<Boolean>()); run(listOf(9), listOf(true)); run(listOf(11), listOf(false, true, false)) }}"
+    );
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("invariant-capture-native.ko", &executable)
+        } else {
+            UnitSource::analyze("invariant-capture-native.ko", &executable)
+        }
+        .unwrap();
+        let llvm = unit.lower_to_llvm();
+        use crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order;
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3, 4]),
+            b"seven\nnine\nnine\neleven\neleven\neleven\neleven\n",
+        );
+    }
 }
