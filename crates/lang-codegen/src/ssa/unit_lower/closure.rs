@@ -777,6 +777,31 @@ pub(in crate::ssa) mod layout {
                             )
                             .map(|()| capture_layout::CapturedLayout::Pointer)
                         })
+                        .or_else(|| {
+                            capture_layout::owned_thin_choice(
+                                module,
+                                parsed,
+                                (&closures, instance.source_token()),
+                                (names, typed, owned),
+                                locals,
+                                symbol,
+                                concrete,
+                                (instance.span(), capture_span),
+                                || {
+                                    let index = mutable_layout.get_or_insert_with(|| {
+                                        MutablePointerLayoutFacts::index(
+                                            names,
+                                            typed,
+                                            parsed_by_source,
+                                        )
+                                    });
+                                    index
+                                        .references
+                                        .get(&symbol)
+                                        .is_some_and(|uses| uses.as_slice() == [capture_span])
+                                },
+                            )
+                        })
                     } else if capture.mode() == ClosureCaptureMode::Shared
                         && capture.effect() == ClosureCaptureEffect::Borrow
                         && capture_layout::unit_callable(typed, concrete)

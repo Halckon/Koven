@@ -295,3 +295,106 @@ mod tests {
         }
     }
 }
+
+/// Admit only a two-literal choice whose selected thin pointer retains its real
+/// address. The ordinary if builder and whole-program verifier still own CFG.
+pub(super) fn owned_thin_choice(
+    module: &Module,
+    parsed: &ParsedFile,
+    (layouts, token): (&CallableLayouts, SourceToken),
+    (names, typed, owned): (
+        &ValidatedCompilationUnitNames,
+        &CompilationUnitTypes,
+        &dyn UnitLoweringFacts,
+    ),
+    locals: &Initializers,
+    symbol: UnitSymbolId,
+    concrete: UnitTypeId,
+    (scope, capture): (Span, Span),
+    is_only_use: impl FnOnce() -> bool,
+) -> Option<CapturedLayout> {
+    use crate::ssa::model::{Ownership, SsaTypeKind};
+    use lang_frontend::parser::Statement;
+    let source = symbol.source_unit();
+    let unit = names.names().source_units().get(source.index())?;
+    let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
+    let &(name, binding, VariableKind::Val, initializer) =
+        locals.get(&declaration.span().start())?
+    else {
+        return None;
+    };
+    if declaration.kind() != SymbolKind::Variable
+        || name != declaration.span()
+        || !span_contains(scope, binding)
+        || binding.end() > capture.start()
+        || !unit_callable(typed, concrete)
+    {
+        return None;
+    }
+    let ast = parsed.ast();
+    let qualified = |id| UnitExpressionId::new(source, id);
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch: Some(other),
+        ..
+    } = ast.expressions().get(initializer).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(
+        ast.expressions().get(*condition).ok()?.payload(),
+        Expression::Name
+    ) || typed
+        .types()
+        .get(typed.expression_type(qualified(*condition))?)
+        != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        || typed.expression_type(qualified(initializer))? != concrete
+    {
+        return None;
+    }
+    let branch = |body| {
+        let stmt = ast.statements().get(body).ok()?.payload();
+        let tail = match stmt {
+            Statement::ControlBody { elements } | Statement::Block { elements } => {
+                let [one] = elements.as_slice() else {
+                    return None;
+                };
+                ast.statements().get(*one).ok()?.payload()
+            }
+            tail => tail,
+        };
+        let Statement::Expression { expression } = tail else {
+            return None;
+        };
+        let mut leaf = *expression;
+        loop {
+            match ast.expressions().get(leaf).ok()?.payload() {
+                Expression::Group { expression } => leaf = *expression,
+                Expression::Lambda { .. } => break,
+                _ => return None,
+            }
+        }
+        let id = qualified(leaf);
+        let layout = layouts.get(&(token, id))?;
+        if typed.expression_type(id)? != concrete
+            || owned.callable_origin(id)?.origin() != UnitCallableOrigin::Lambda(id)
+            || !owned.closure(id)?.move_owned()
+            || owned.captures_of(id).next().is_some()
+            || layout.enclosing.is_some()
+            || layout.environment.is_some()
+            || !layout.captures.is_empty()
+            || !matches!(
+                module.type_kind(layout.callable),
+                Some(SsaTypeKind::FunctionPointer { .. })
+            )
+            || module.type_ownership(layout.callable) != Some(Ownership::MoveOnly)
+        {
+            return None;
+        }
+        Some((id, layout.callable))
+    };
+    let (a, left) = branch(*then_branch)?;
+    let (b, right) = branch(*other)?;
+    (a != b && left == right && is_only_use()).then_some(CapturedLayout::Pointer)
+}

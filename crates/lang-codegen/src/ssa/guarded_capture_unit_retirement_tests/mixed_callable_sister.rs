@@ -263,3 +263,222 @@ __attribute__((destructor)) static void verify_mixed_arm_observations(void) {
     );
     }
 }
+
+#[test]
+fn thin_choice_checked_layout_feeds_ordinary_selected_caller() {
+    const ORIGINAL: &str = "fun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (move {})\nval outer: move () -> Unit = move { val f: move () -> Unit = move { base() }\nval used = f() }\nval used = outer() }";
+    // Retain the original first formation and owning into outer. Eliminate only
+    // the illegal second move; the selected function remains callable twice.
+    let source = ORIGINAL
+        .replace(
+            "if (flag) (move {}) else (move {})",
+            "if (flag) (move { println(\"left\") }) else (move { println(\"right\") })",
+        )
+        .replace(
+            "move { val f: move () -> Unit = move { base() }\nval used = f() }",
+            "move { base() }",
+        )
+        .replace(
+            "val used = outer() }",
+            "val used = outer()\nval repeated = outer() }",
+        );
+    let executable = format!("{source}\nfun entry(): Unit {{ run(true); run(false) }}");
+    let mut results = Vec::new();
+    for rooted in [false, true] {
+        let analyze = |text: &str| {
+            if rooted {
+                UnitSource::analyze_rooted("thin-choice-outer.ko", text)
+            } else {
+                UnitSource::analyze("thin-choice-outer.ko", text)
+            }
+        };
+        let unit = analyze(&executable).expect("legitimate owning formation with read-only calls");
+        unit.assert_frontend_clean();
+        let [capture] = unit.ownership().captures() else {
+            panic!("only the real selected pointer is owned, never the original flag");
+        };
+        assert_eq!(unit.sources().slice(capture.reference_span()), Ok("base"));
+        assert_eq!(capture.mode(), super::ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), super::ClosureCaptureEffect::Move);
+        let lowered = unit.lower_entry(unit.declaration("entry", SymbolKind::Function));
+        for negative in [
+            executable.replacen("val base:", "var base:", 1),
+            executable
+                .replace(
+                    "fun run(flag: Boolean) {",
+                    "fun run(flag: Boolean) { val captured = 7;",
+                )
+                .replacen(
+                    "move { println(\"left\") }",
+                    "move { val observed = captured; println(\"left\") }",
+                    1,
+                ),
+        ] {
+            let near = analyze(&negative)
+                .expect("strict Unit succeeds, only thin capture layout stays unsupported");
+            let error = near
+                .lower_entry(near.declaration("entry", SymbolKind::Function))
+                .err()
+                .expect("a mutable or thick producer cannot enter this layout");
+            assert_eq!(
+                error.kind,
+                crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+            );
+        }
+        match lowered {
+            Ok((program, entry)) => {
+                crate::ssa::verify::verify_program(&program).unwrap();
+                let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+                let module = program.module(entry.module()).unwrap();
+                let root = module.function(entry).unwrap();
+                let run_id = root
+                    .instructions
+                    .iter()
+                    .find_map(|inst| match inst.operation {
+                        Operation::DirectCall { callee, .. } => Some(callee),
+                        _ => None,
+                    })
+                    .expect("actual native entry calls run");
+                let run = module.function(run_id).unwrap();
+                let outers: Vec<_> = run
+                    .instructions
+                    .iter()
+                    .filter(|i| matches!(i.operation, Operation::ClosureConstruct { .. }))
+                    .collect();
+                let [outer] = outers.as_slice() else {
+                    panic!("only outer has an environment");
+                };
+                let Operation::ClosureConstruct {
+                    thunk,
+                    ref captures,
+                    ..
+                } = outer.operation
+                else {
+                    unreachable!();
+                };
+                let [ClosureCaptureOperand::Owned(pointer)] = captures.as_slice() else {
+                    panic!("one moved selected pointer in outer");
+                };
+                let EntityType::Value(ty) = run.entity(EntityId::Value(*pointer)).unwrap().ty
+                else {
+                    panic!("actual selected pointer value");
+                };
+                assert!(matches!(
+                    module.type_kind(ty),
+                    Some(SsaTypeKind::FunctionPointer { .. })
+                ));
+                let outer_thunk = module.function(thunk).unwrap();
+                assert!(outer_thunk.instructions.iter().any(|inst| matches!(
+                    inst.operation,
+                    Operation::SharedFieldLoan { field: 0, .. }
+                )));
+                assert!(
+                    outer_thunk
+                        .instructions
+                        .iter()
+                        .any(|inst| matches!(inst.operation, Operation::CallableInvokeView { .. }))
+                );
+                let [flag] = run.blocks[0].parameters.as_slice() else {
+                    panic!("original flag parameter");
+                };
+                let splits: Vec<_> = run.blocks.iter().filter_map(|block| {
+                    let TerminatorKind::Conditional { condition, .. } = &block.terminator.as_ref()?.kind else { return None; };
+                    (EntityId::Value(*condition) == *flag || block.instructions.iter().map(|id| run.instruction(*id).unwrap()).any(|entry| {
+                        matches!(entry.operation, Operation::Read { source: PlaceAccess::Loan(read) } if EntityId::Loan(read) == *flag)
+                            && entry.results == [EntityId::Value(*condition)]
+                    })).then_some(block)
+                }).collect();
+                assert_eq!(
+                    splits.len(),
+                    1,
+                    "exactly one real read/delivery of the original flag"
+                );
+
+                let TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } = &splits[0].terminator.as_ref().unwrap().kind
+                else {
+                    unreachable!();
+                };
+                let selected_address = |initial: &crate::ssa::model::Edge| {
+                    let mut path = Vec::new();
+                    let mut edge = initial.clone();
+                    loop {
+                        assert!(
+                            !path
+                                .iter()
+                                .any(|old: &crate::ssa::model::Edge| old.target == edge.target)
+                        );
+                        path.push(edge.clone());
+                        let block = run.block(edge.target).unwrap();
+                        if block.instructions.contains(&outer.id) {
+                            break;
+                        }
+                        let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind
+                        else {
+                            panic!("selection should not redispatch before capture");
+                        };
+                        edge = next.clone();
+                    }
+                    let mut value = EntityId::Value(*pointer);
+                    for edge in path.into_iter().rev() {
+                        let block = run.block(edge.target).unwrap();
+                        if let Some(target) = block.instructions.iter().find_map(|id| {
+                            let inst = run.instruction(*id).unwrap();
+                            match inst.operation {
+                                Operation::FunctionAddress { target }
+                                    if inst.results == [value] =>
+                                {
+                                    Some(target)
+                                }
+                                _ => None,
+                            }
+                        }) {
+                            return (edge.target, target);
+                        }
+                        if let Some(position) = block.parameters.iter().position(|id| *id == value)
+                        {
+                            value = edge.arguments[position];
+                        }
+                    }
+                    panic!("captured pointer must come from its original selector arm");
+                };
+                let (left_block, left) = selected_address(when_true);
+                let (right_block, right) = selected_address(when_false);
+                assert_ne!(left_block, right_block);
+                assert_ne!(left, right);
+                let directory = crate::native_tests::TestDirectory::create();
+                let input = directory.join("thin-choice.ll");
+                let output = directory.join("thin-choice");
+                std::fs::write(&input, ir).unwrap();
+                let linked = std::process::Command::new(crate::test_support::ir_clang())
+                    .arg(input)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap();
+                assert!(linked.status.success(), "{linked:?}");
+                crate::native_tests::boxed_enum_tests::assert_success(
+                    &std::process::Command::new(output).output().unwrap(),
+                    b"left\nleft\nright\nright\n",
+                );
+                results.push((rooted, None));
+            }
+            Err(err) => results.push((
+                rooted,
+                Some((
+                    err.kind,
+                    err.span,
+                    err.span
+                        .and_then(|s| unit.sources().slice(s).ok().map(str::to_owned)),
+                )),
+            )),
+        }
+    }
+    assert!(
+        results.iter().all(|(_, error)| error.is_none()),
+        "lawful original shape ordinary lowering: {results:?}"
+    );
+}
