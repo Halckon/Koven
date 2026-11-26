@@ -965,3 +965,6 @@ mod twice_native;
 
 #[path = "conditional_alias_for.rs"]
 mod retained_for;
+
+#[path = "same_root_owned.rs"]
+mod same_root_owned;

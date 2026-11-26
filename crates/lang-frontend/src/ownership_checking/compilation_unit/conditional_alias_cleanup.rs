@@ -186,7 +186,7 @@ pub struct UnitOwnedConditionalAliasCleanup {
     initial: UnitSymbolId,
     destination: UnitSymbolId,
     captures: [(UnitExpressionId, usize, UnitSymbolId, crate::source::Span); 2],
-    skipped: [UnitDropFact; 2],
+    skipped: Option<[UnitDropFact; 2]>,
     terminal: UnitDropFact,
 }
 
@@ -239,7 +239,7 @@ impl UnitOwnedConditionalAliasCleanup {
         self.captures
     }
     /// Each branch's original unselected drop and the sole destination drop.
-    pub const fn drops(&self) -> ([UnitDropFact; 2], UnitDropFact) {
+    pub const fn drops(&self) -> (Option<[UnitDropFact; 2]>, UnitDropFact) {
         (self.skipped, self.terminal)
     }
 }

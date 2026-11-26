@@ -53,6 +53,12 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     capture: CapturePolicy,
 }
 
+impl Site {
+    pub(in crate::ownership_checking::compilation_unit) fn same_owned_source(&self) -> bool {
+        self.capture == CapturePolicy::Owned && self.arms[0].source == self.arms[1].source
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit) struct Witness {
     pub(in crate::ownership_checking::compilation_unit) site: Site,
@@ -798,7 +804,9 @@ impl Checker<'_> {
             self.conditional_capture_for(lambda, capture)
         };
         let arms = [arm(then_branch)?, arm(other)?];
-        if arms[0].formation == arms[1].formation || arms[0].source == arms[1].source {
+        if arms[0].formation == arms[1].formation
+            || (capture == CapturePolicy::Shared && arms[0].source == arms[1].source)
+        {
             return None;
         }
         Some(Site {

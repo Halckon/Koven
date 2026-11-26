@@ -17,7 +17,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Handoff {
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
     pub(in crate::ownership_checking::compilation_unit) witness: OwnedWitness,
     pub(in crate::ownership_checking::compilation_unit) captures: [Handoff; 2],
-    pub(in crate::ownership_checking::compilation_unit) skipped: [UnitDropFact; 2],
+    pub(in crate::ownership_checking::compilation_unit) skipped: Option<[UnitDropFact; 2]>,
     pub(in crate::ownership_checking::compilation_unit) terminal: UnitDropFact,
 }
 
@@ -107,7 +107,7 @@ impl<'a> Plans<'a> {
         }
         let selected = witness.site.arms[index].source;
         let other = witness.site.arms[1 - index].source;
-        let (Some(value), Some(other_index)) = (value, state.position(other)) else {
+        let Some(value) = value else {
             current.invalid = true;
             return;
         };
@@ -127,7 +127,11 @@ impl<'a> Plans<'a> {
                 origin: value.origin,
             })
             .is_some();
-        current.opposite_original[index] = Some(state.values[other_index].origin);
+        if !witness.site.same_owned_source() {
+            current.opposite_original[index] =
+                state.position(other).map(|slot| state.values[slot].origin);
+            current.invalid |= current.opposite_original[index].is_none();
+        }
     }
     pub(super) fn end_arm(
         &mut self,
@@ -146,6 +150,13 @@ impl<'a> Plans<'a> {
             current.invalid = true;
             return;
         };
+        if current.witness.site.same_owned_source() {
+            // Each formation took the original root in its own continuing arm.
+            // There is no second named root or unrelated drop to claim here.
+            current.invalid |=
+                arm != index || current.captures[index].is_none() || !facts[base..].is_empty();
+            return;
+        }
         let [row] = &facts[base..] else {
             current.invalid = true;
             return;
@@ -228,8 +239,17 @@ impl<'a> Plans<'a> {
         let [Some(left), Some(right)] = current.captures else {
             return;
         };
-        let [Some(skip_left), Some(skip_right)] = current.skipped else {
-            return;
+        let skipped = match (site.same_owned_source(), current.skipped) {
+            (true, [None, None]) if left.source == right.source && left.origin == right.origin => {
+                None
+            }
+            (false, [Some(skip_left), Some(skip_right)])
+                if left.origin == skip_right.value_origin()
+                    && right.origin == skip_left.value_origin() =>
+            {
+                Some([skip_left, skip_right])
+            }
+            _ => return,
         };
         let [row] = facts else {
             return;
@@ -238,8 +258,6 @@ impl<'a> Plans<'a> {
         if row.point() != point
             || terminal.target() != UnitDropTarget::Named(value.symbol)
             || terminal.value_origin() != value.origin
-            || left.origin != skip_right.value_origin()
-            || right.origin != skip_left.value_origin()
         {
             return;
         }
@@ -250,7 +268,7 @@ impl<'a> Plans<'a> {
             Some(Receipt {
                 witness: current.witness.clone(),
                 captures: [left, right],
-                skipped: [skip_left, skip_right],
+                skipped,
                 terminal,
             }),
         );

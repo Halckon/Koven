@@ -8,7 +8,7 @@ impl Scope {
         let accepted = flows.breaks.is_none()
             && flows.continues.is_none()
             && state.moved.get(&arm.source) == Some(&arm.origin)
-            && !state.moved.contains_key(&other.source)
+            && (self.site.same_owned_source() || !state.moved.contains_key(&other.source))
             && state
                 .closure_captures
                 .get(&arm.formation)
@@ -26,7 +26,15 @@ impl Scope {
             CapturePolicy::Shared => self.live_pair(state).is_some(),
             CapturePolicy::Owned => self.site.arms.iter().zip(self.moves).all(|(arm, origin)| {
                 origin == Some(arm.origin)
-                    && state.moved.get(&arm.source) == Some(&arm.origin)
+                    && state.moved.get(&arm.source).is_some_and(|span| {
+                        *span == arm.origin
+                            || (self.site.same_owned_source()
+                                && self
+                                    .site
+                                    .arms
+                                    .iter()
+                                    .any(|candidate| candidate.origin == *span))
+                    })
                     && state
                         .closure_captures
                         .get(&arm.formation)
@@ -159,15 +167,18 @@ mod tests {
                 assert_eq!(handoff.formation, identity.formation);
                 assert_eq!(handoff.field, 0);
                 assert_eq!(handoff.source, identity.source);
-                assert_eq!(handoff.origin, receipt.skipped[1 - index].value_origin());
                 assert_eq!(
-                    receipt.skipped[index].target(),
+                    handoff.origin,
+                    receipt.skipped.unwrap()[1 - index].value_origin()
+                );
+                assert_eq!(
+                    receipt.skipped.unwrap()[index].target(),
                     UnitDropTarget::Named(proof.site.arms[1 - index].source)
                 );
                 assert_eq!(
                     raw.drops
                         .iter()
-                        .filter(|row| **row == receipt.skipped[index])
+                        .filter(|row| **row == receipt.skipped.unwrap()[index])
                         .count(),
                     1
                 );

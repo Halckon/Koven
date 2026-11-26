@@ -75,7 +75,11 @@ impl Builder<'_, '_> {
             return Err(missing());
         }
         let captures = receipt.captures();
-        if captures[0].0 == captures[1].0 || captures[0].2 == captures[1].2 {
+        let same_source = captures[0].2 == captures[1].2;
+        if captures[0].0 == captures[1].0
+            || same_source == skipped.is_some()
+            || (same_source && captures[0].3 != captures[1].3)
+        {
             return Err(missing());
         }
 
@@ -93,20 +97,27 @@ impl Builder<'_, '_> {
                 control: split,
                 branch,
             };
-            let next = skipped[index];
             let rows = self.collect_drops(exit);
             let opposite = captures[1 - index];
-            let ordinal = self.inputs.exact_drop_ordinal(&next).ok_or_else(missing)?;
             if self.unit(self.single_control_tail(bodies[index], span)?) != formation
                 || !self.collect_drops(enter).is_empty()
                 || field != 0
-                || next.point() != exit
-                || next.target() != UnitDropTarget::Named(opposite.2)
-                || next.value_origin() != opposite.3
-                || skipped[1 - index].value_origin() != origin
-                || !matches!(rows.as_slice(),[(row,_,_)] if *row==ordinal)
                 || !self.bindings.contains_key(&source)
             {
+                return Err(missing());
+            }
+            if let Some(skipped) = skipped {
+                let next = skipped[index];
+                let ordinal = self.inputs.exact_drop_ordinal(&next).ok_or_else(missing)?;
+                if next.point() != exit
+                    || next.target() != UnitDropTarget::Named(opposite.2)
+                    || next.value_origin() != opposite.3
+                    || skipped[1 - index].value_origin() != origin
+                    || !matches!(rows.as_slice(),[(row,_,_)] if *row==ordinal)
+                {
+                    return Err(missing());
+                }
+            } else if !rows.is_empty() {
                 return Err(missing());
             }
             let layout = self.inputs.callables.get(&formation).ok_or_else(missing)?;
