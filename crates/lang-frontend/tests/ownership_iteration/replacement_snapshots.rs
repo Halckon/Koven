@@ -320,12 +320,57 @@ fn loop_exit_releases_a_dead_capture_chain_from_the_outer_environment_inward() {
     );
 }
 
+const OPAQUE_RHS: &str = "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own cb: move () -> Unit, flag: Boolean) { val f: move () -> Unit = if (flag) (move { read(xs) }) else cb\nval used = f() }";
+
+#[test]
+fn unit_opaque_rhs_distinguishes_parameter_from_local_capture() {
+    use lang_frontend::{
+        ownership_checking::{
+            ClosureCaptureEffect, ClosureCaptureMode, UnitCallableOrigin, UnitClosureCaptureSource,
+        },
+        type_checking::UnitExpressionId,
+    };
+    with_iteration_unit_evidence(OPAQUE_RHS, |sources, parsed, unit, owned| {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        let expr = |spelling| {
+            let (id, _) = parsed
+                .ast()
+                .expressions()
+                .iter()
+                .find(|(_, node)| sources.slice(node.span()) == Ok(spelling))
+                .expect("the exact original expression");
+            UnitExpressionId::new(unit, id)
+        };
+        let known = expr("move { read(xs) }");
+        let opaque = expr("cb");
+        assert_eq!(
+            owned.callable_origin(known).map(|fact| fact.origin()),
+            Some(UnitCallableOrigin::Lambda(known))
+        );
+        assert!(
+            matches!(owned.callable_origin(opaque).map(|fact| fact.origin()), Some(UnitCallableOrigin::Parameter(symbol)) if symbol.source_unit() == unit)
+        );
+        let [capture] = owned.captures() else {
+            panic!("only the concrete arm forms a local environment");
+        };
+        assert_eq!(capture.lambda(), known);
+        assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+        assert_eq!(sources.slice(capture.reference_span()), Ok("xs"));
+        assert!(
+            matches!(capture.source(), UnitClosureCaptureSource::Symbol(symbol) if symbol.source_unit() == unit)
+        );
+        // Operand provenance is not a whole-RHS owner snapshot. The old
+        // transport oracle remains below until the complete binding is proven.
+        assert!(owned.clone().validate().is_ok());
+    });
+}
+
 #[test]
 fn snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque() {
     use lang_frontend::ownership_checking::{CleanupCondition, IterationCleanupAction as Action};
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own xs: List<Int>, own cb: move () -> Unit, flag: Boolean) { val f: move () -> Unit = if (flag) (move { read(xs) }) else cb\nval used = f() }",
-    );
+    let (sources, parsed, owned) = checked(OPAQUE_RHS);
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     let (
         _,
