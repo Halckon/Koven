@@ -559,19 +559,28 @@ impl Checker<'_> {
             .into_iter()
             .flatten()
         {
-            let ended = state
-                .borrow_bindings
-                .keys()
-                .copied()
-                .filter(|symbol| !parents.contains(symbol))
-                .collect::<Vec<_>>();
-            for symbol in ended {
-                state.borrow_bindings.remove(&symbol);
-                state.non_owning.remove(&symbol);
-                state
-                    .loans
-                    .retain(|loan| loan.owner != ActiveLoanOwner::BorrowBinding(symbol));
-            }
+            Self::project_borrow_scope_state(parents, state);
+        }
+    }
+
+    /// Remove lexical borrow bindings not present when this scope opened.
+    /// This projection only mutates the passed state and publishes no facts.
+    pub(super) fn project_borrow_scope_state(
+        parents: &std::collections::BTreeSet<crate::name_resolution::UnitSymbolId>,
+        state: &mut State,
+    ) {
+        let ended = state
+            .borrow_bindings
+            .keys()
+            .copied()
+            .filter(|symbol| !parents.contains(symbol))
+            .collect::<Vec<_>>();
+        for symbol in ended {
+            state.borrow_bindings.remove(&symbol);
+            state.non_owning.remove(&symbol);
+            state
+                .loans
+                .retain(|loan| loan.owner != ActiveLoanOwner::BorrowBinding(symbol));
         }
     }
 
