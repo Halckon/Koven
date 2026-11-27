@@ -509,3 +509,115 @@ fn assert_exact_donor_and_zero(
         cursor = next.target;
     }
 }
+
+#[test]
+fn same_formation_backedge_rejects_stale_capture_for_fresh_owner() {
+    use crate::ssa::verify::{VerifyErrorKind, VerifyLocation};
+    for unit in [
+        UnitSource::analyze("borrowed-nested-stale.ko", ORIGINAL),
+        UnitSource::analyze_rooted("borrowed-nested-stale.ko", ORIGINAL),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (mut program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap();
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let term = |id| &run.block(id).unwrap().terminator.as_ref().unwrap().kind;
+        let (first, _, _) = trace_steady_pair(run);
+        let TerminatorKind::Branch(entry_edge) = term(first) else {
+            panic!("real first carry");
+        };
+        let header = run.block(entry_edge.target).unwrap();
+        let TerminatorKind::Conditional { when_true, .. } = term(header.id) else {
+            panic!("real steady provider guard");
+        };
+        let steady = when_true.target;
+        let form = |block| {
+            let forms = run
+                .block(block)
+                .unwrap()
+                .instructions
+                .iter()
+                .filter_map(|id| {
+                    let op = run.instruction(*id).unwrap();
+                    let Operation::ClosureConstruct {
+                        closure,
+                        thunk,
+                        captures,
+                    } = &op.operation
+                    else {
+                        return None;
+                    };
+                    let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
+                        panic!("one actual capture");
+                    };
+                    let [EntityId::Value(owner)] = op.results.as_slice() else {
+                        panic!("one actual owner");
+                    };
+                    Some((op.origin.span(), *closure, *thunk, *owner, *loan))
+                })
+                .collect::<Vec<_>>();
+            let [form] = forms.as_slice() else {
+                panic!("one real formation per physical phase");
+            };
+            *form
+        };
+        let (site, ty, thunk, _, first_child) = form(first);
+        let (steady_site, steady_ty, steady_thunk, fresh_owner, fresh_child) = form(steady);
+        assert_eq!((site, ty, thunk), (steady_site, steady_ty, steady_thunk));
+        assert_eq!(unit.sources().slice(site), Ok("{ read(n) }"));
+        let column = entry_edge
+            .arguments
+            .iter()
+            .position(|arg| *arg == EntityId::Loan(first_child))
+            .unwrap();
+        let header_loan = header.parameters[column];
+        let body_col = when_true
+            .arguments
+            .iter()
+            .position(|arg| *arg == header_loan)
+            .unwrap();
+        let previous_child = run.block(steady).unwrap().parameters[body_col];
+        assert!(matches!(previous_child, EntityId::Loan(_)));
+        assert_ne!(previous_child, EntityId::Loan(fresh_child));
+        assert_eq!(
+            run.entity(previous_child).unwrap().ty,
+            run.entity(EntityId::Loan(fresh_child)).unwrap().ty
+        );
+        let TerminatorKind::Branch(edge) = term(steady) else {
+            panic!("real backedge");
+        };
+        assert_eq!(edge.target, header.id);
+        assert_eq!(edge.arguments[column], EntityId::Loan(fresh_child));
+        assert!(edge.arguments.contains(&EntityId::Value(fresh_owner)));
+
+        let run = program
+            .module_mut(entry.module())
+            .unwrap()
+            .function_mut(entry)
+            .unwrap();
+        let TerminatorKind::Branch(edge) =
+            &mut run.blocks[steady.index()].terminator.as_mut().unwrap().kind
+        else {
+            unreachable!()
+        };
+        edge.arguments[column] = previous_child;
+        assert!(edge.arguments.contains(&EntityId::Value(fresh_owner)));
+        let rejected = crate::ssa::verify::verify_program(&program).unwrap_err();
+        assert!(
+            rejected.errors.iter().any(|error| error.location
+                == VerifyLocation::Edge {
+                    source: steady,
+                    successor: 0
+                }
+                && error.kind == VerifyErrorKind::OwnerLoanConflict { value: fresh_owner }),
+            "must reject the exact fresh owner/capture association, not merely an inactive loan: {rejected:?}"
+        );
+    }
+}
