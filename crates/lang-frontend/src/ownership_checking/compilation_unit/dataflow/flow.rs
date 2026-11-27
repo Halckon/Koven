@@ -215,3 +215,12 @@ pub(super) enum AccessKind {
     SharedLoan,
     ExclusiveLoan,
 }
+
+#[derive(Default)]
+pub(super) struct CheckerTestState {
+    #[cfg(test)]
+    pub(super) last_use_binding_visits: std::cell::Cell<usize>,
+    pub(super) finite_mode: Option<super::finite_mode::CheckerMode>,
+    pub(super) selected_owned_loop:
+        Option<Box<super::drop_planner::finite_selected_loop_plan::Collector>>,
+}

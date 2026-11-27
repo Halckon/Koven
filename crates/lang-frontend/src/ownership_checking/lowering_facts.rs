@@ -27,6 +27,25 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact finite-loop authorization for the qualified owning function.
+    ///
+    /// A selected loop has a role-specific cleanup plan. Flat iteration and
+    /// cleanup queries intentionally omit its partitioned rows. Their absence
+    /// is not an empty cleanup plan or permission to use a generic lowering
+    /// route. A consumer must match and consume the qualified selected plan
+    /// through the dedicated route, or reject the function.
+    fn selected_owned_function(
+        &self,
+        _function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitSelectedOwnedLoop> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn selected_owned_loop(&self, _provider: UnitStatementId) -> Option<&UnitSelectedOwnedLoop> {
+        None
+    }
+
     /// Exact mixed wrapper across a first-trip Break in this qualified scope.
     fn mixed_owned_break(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedBreak> {
         None
@@ -440,6 +459,23 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
         self.alternative_terminals.get(&scope).map(Box::as_ref)
+    }
+
+    fn selected_owned_function(
+        &self,
+        function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitSelectedOwnedLoop> {
+        if self.selected_owned_loops.len() != 1 {
+            return None;
+        }
+        self.selected_owned_loops
+            .values()
+            .next()
+            .filter(|plan| plan.function() == function)
+    }
+
+    fn selected_owned_loop(&self, provider: UnitStatementId) -> Option<&UnitSelectedOwnedLoop> {
+        self.selected_owned_loops.get(&provider)
     }
 
     fn mixed_owned_break(&self, scope: UnitStatementId) -> Option<&UnitMixedOwnedBreak> {

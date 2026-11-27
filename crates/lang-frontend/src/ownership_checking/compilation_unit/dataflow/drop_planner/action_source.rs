@@ -474,6 +474,91 @@ impl ActionSource {
         })
     }
 
+    // An exact provisional cursor at actual Planner emission. Identity is
+    // checked on both ends before slicing. Never expose ordinal arithmetic.
+    pub(super) fn finite_cleanup_checkpoint(&self) -> ActionHandle {
+        self.next_handle()
+    }
+
+    pub(super) fn shares_action_identity(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+    }
+
+    pub(super) fn exact_cleanup_cut<const N: usize>(
+        &self,
+        [start, end]: [&ActionHandle; 2],
+        source: crate::name_resolution::SourceUnitId,
+    ) -> Option<[(UnitDropPoint, UnitIterationCleanupAction); N]> {
+        if !Arc::ptr_eq(&self.identity, &start.identity)
+            || !Arc::ptr_eq(&self.identity, &end.identity)
+            || end.index.checked_sub(start.index)? != N
+        {
+            #[cfg(test)]
+            eprintln!(
+                "finite parent cut rejected: expected={N} ordinals={}..{} same_source={}",
+                start.index,
+                end.index,
+                Arc::ptr_eq(&self.identity, &start.identity)
+                    && Arc::ptr_eq(&self.identity, &end.identity)
+            );
+            return None;
+        }
+        Self::exact_cleanup_records(self.records.get(start.index..end.index)?, source)
+    }
+
+    pub(super) fn exact_worker_cleanups<const N: usize>(
+        &self,
+        source: crate::name_resolution::SourceUnitId,
+    ) -> Option<[(UnitDropPoint, UnitIterationCleanupAction); N]> {
+        Self::exact_cleanup_records(&self.records, source)
+    }
+
+    fn exact_cleanup_records<const N: usize>(
+        records: &[Record],
+        source: crate::name_resolution::SourceUnitId,
+    ) -> Option<[(UnitDropPoint, UnitIterationCleanupAction); N]> {
+        if records.len() != N
+            || records
+                .iter()
+                .any(|entry| !matches!(entry, Record::Cleanup(_)))
+        {
+            #[cfg(test)]
+            {
+                let cleanups: Vec<_> = records
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, record)| match record {
+                        Record::Cleanup((point, action)) => {
+                            Some((index, point.into_unit(source), action))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let other: Vec<_> = records
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, record)| {
+                        (!matches!(record, Record::Cleanup(_)))
+                            .then(|| (index, std::mem::discriminant(record)))
+                    })
+                    .collect();
+                eprintln!(
+                    "finite stream rejected: expected={N} raw={} cleanups={cleanups:?} other={other:?}",
+                    records.len()
+                );
+            }
+            return None;
+        }
+        let mut actions = Vec::with_capacity(N);
+        for record in records {
+            let Record::Cleanup((point, action)) = record else {
+                return None;
+            };
+            actions.push((point.into_unit(source), action.clone()));
+        }
+        actions.try_into().ok()
+    }
+
     pub(super) fn break_checkpoint(&self) -> usize {
         self.records.len()
     }

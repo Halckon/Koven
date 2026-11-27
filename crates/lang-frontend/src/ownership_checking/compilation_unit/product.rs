@@ -195,6 +195,11 @@ impl CompilationUnitOwnership {
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
+            selected_owned_loops: dataflow
+                .finite_loop
+                .into_iter()
+                .map(|plan| (plan.provider(), plan))
+                .collect(),
             mixed_owned_breaks: if successful && dataflow.deferred.is_empty() {
                 dataflow.mixed_owned_breaks
             } else {
@@ -827,21 +832,24 @@ impl CompilationUnitOwnership {
 
     /// 无 ownership error、drop plan 完整且不含常量来源时才发布基础 codegen view。
     pub fn validate(self) -> Result<ValidatedCompilationUnitOwnership, Box<Self>> {
-        let has_error = self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.severity() == Severity::Error);
-        if !self.provenance.typed_basic_is_valid
-            || has_error
-            || !self.deferred.is_empty()
-            || self.provenance.requires_constant_capability
-            || !self.ownership_primitives_are_valid()
-            || !self.field_replacements_are_valid()
-            || !self.iterations_are_valid()
-        {
+        if !self.has_valid_ownership_model() {
             Err(Box::new(self))
         } else {
             Ok(ValidatedCompilationUnitOwnership(self))
         }
+    }
+
+    pub(super) fn has_valid_ownership_model(&self) -> bool {
+        let has_error = self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity() == Severity::Error);
+        self.provenance.typed_basic_is_valid
+            && !has_error
+            && self.deferred.is_empty()
+            && !self.provenance.requires_constant_capability
+            && self.ownership_primitives_are_valid()
+            && self.field_replacements_are_valid()
+            && self.iterations_are_valid()
     }
 }

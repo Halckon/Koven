@@ -53,6 +53,10 @@ impl PlannedBodyContext<'_> {
         let parsed = parsed_by_source[plan.instance.source_unit().index()];
         let references = symbol_references(names, plan.instance.source_unit(), Namespace::Value);
         // ADR-0032: a function wholly inside the migrated subset uses the refinement layer.
+        let finite = owned.selected_owned_function(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        ));
         let refine_entry = {
             let function = &module.functions[plan.id.index()];
             let entry = function
@@ -94,7 +98,7 @@ impl PlannedBodyContext<'_> {
         };
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
         let guarded_captures = self.guarded_captures.get(&plan.id);
-        if guarded_captures.is_some() && refine_entry.is_none() {
+        if (guarded_captures.is_some() || finite.is_some()) && refine_entry.is_none() {
             return Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
                 plan.instance.span(),
@@ -160,6 +164,12 @@ impl PlannedBodyContext<'_> {
             let comma_when = matches!(inputs.body, crate::ssa::refine::RefineBody::Block(body)
                 if inputs.owned.comma_when_cleanup(lang_frontend::type_checking::UnitStatementId::new(
                     inputs.source_unit, body)).is_some());
+            if finite.is_some() && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             if compatibility
                 && (guarded_captures.is_some()
                     || inputs.previous_choices.is_some()

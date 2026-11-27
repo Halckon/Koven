@@ -99,6 +99,17 @@ impl Checker<'_> {
         flows: &mut Flows,
         computed: Option<&super::super::computed_callee::Site>,
     ) {
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.terminal(call))
+        {
+            chosen.flow(
+                super::super::drop_planner::finite_selected_loop_plan::Stage::BeforeTerminal,
+                flows,
+            );
+        }
         let control = self
             .guarded_capture_site
             .filter(|site| site.call == call)
@@ -161,6 +172,17 @@ impl Checker<'_> {
             && let Some(Some(pair)) = self.guarded_capture_inputs.get_mut(&control)
         {
             pair.retirement = watch.and_then(|watch| pair.finish(watch, flow_normal(flows)?));
+        }
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.terminal(call))
+        {
+            chosen.flow(
+                super::super::drop_planner::finite_selected_loop_plan::Stage::AfterTerminal,
+                flows,
+            );
         }
     }
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn release_last_closure_use(

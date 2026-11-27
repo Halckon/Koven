@@ -118,6 +118,7 @@ pub(super) struct Builder<'i, 'a> {
     taken_arguments: BTreeSet<UnitExpressionId>,
     conditional_temporary_ids: BTreeSet<UnitExpressionId>,
     consumed_drops: BTreeSet<usize>,
+    consumed_finite_provider: Option<UnitStatementId>,
     if_entry_drops: BTreeMap<(UnitExpressionId, usize), Vec<usize>>,
     /// Source scopes and exact edge points proven unreachable by the constructed CFG.
     unreachable_drop_scopes: Vec<Span>,
@@ -220,6 +221,7 @@ pub(super) fn build(
         taken_arguments: BTreeSet::new(),
         conditional_temporary_ids: inputs.conditional_temporary_ids(),
         consumed_drops: BTreeSet::new(),
+        consumed_finite_provider: None,
         if_entry_drops: condition::index_if_entry_drops(inputs),
         unreachable_drop_scopes: Vec::new(),
         unreachable_drop_points: Vec::new(),
@@ -763,6 +765,16 @@ impl Builder<'_, '_> {
 
     /// Every drop fact whose point lies in this function must have been consumed.
     fn check_all_drops_consumed(&self) -> Result<(), LoweringError> {
+        let selected = self.inputs.function_item.and_then(|item| {
+            let key = lang_frontend::type_checking::UnitItemId::new(self.inputs.source_unit, item);
+            self.inputs
+                .owned
+                .selected_owned_function(key)
+                .map(|plan| plan.provider())
+        });
+        if selected != self.consumed_finite_provider {
+            return Err(error(LoweringErrorKind::MissingFact, self.inputs.span));
+        }
         let item = self
             .inputs
             .scope_span()

@@ -27,7 +27,7 @@ fn last_use_visits_only_a_bounded_number_of_current_binding_rows() {
                 assert_eq!(retired[1].binding, formed[0].binding);
                 assert_eq!(retired[0].point, retired[1].point);
             }
-            visits = Some(checker.last_use_binding_visits.get());
+            visits = Some(checker.test_state.last_use_binding_visits.get());
         });
         visits.unwrap()
     };

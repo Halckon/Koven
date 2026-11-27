@@ -58,6 +58,7 @@ mod research_zero;
 mod resource_state;
 mod scope_escape;
 use receiver::ReceiverContext;
+pub(super) mod finite_mode;
 mod loop_control;
 mod short_circuit;
 #[cfg(feature = "d10-catalog-experiment")]
@@ -94,6 +95,7 @@ use flow::{
 };
 use std::collections::BTreeMap;
 pub(super) struct Analysis {
+    pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_breaks: BTreeMap<
         crate::type_checking::UnitStatementId,
         crate::ownership_checking::UnitMixedOwnedBreak,
@@ -201,6 +203,7 @@ pub(super) struct Analysis {
 }
 mod inputs;
 pub use drop_planner::conditional_custody::Seal as ConditionalRangeCustody;
+use inputs::Codes;
 pub(super) use inputs::{CallInputs, ClosureInputs};
 type ConstructionDescriptors =
     BTreeMap<SourceUnitId, BTreeMap<UnitExpressionId, UnitConstructionDescriptor>>;
@@ -214,7 +217,9 @@ pub(super) fn analyze(
     bindings: &BTreeMap<UnitSymbolId, UnitOwnershipBindingDescriptor>,
     call_inputs: CallInputs<'_>,
     closure_inputs: ClosureInputs<'_>,
+    #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
 ) -> Result<Analysis, OwnershipCheckingError> {
+    let mut finite = None;
     let construction_descriptors = collect_construction_descriptors(
         typed.constructions(),
         names.index().source_units().len(),
@@ -332,6 +337,8 @@ pub(super) fn analyze(
     #[cfg(feature = "d10-catalog-experiment")]
     let mut source_records = Vec::new();
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
+    let finite_enabled = !constant_control && !capture_index.is_empty();
+    let finite_candidate = finite_mode::select_if_needed(inputs, names, finite_enabled);
     let empty_construction_descriptors = BTreeMap::new();
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
@@ -396,7 +403,13 @@ pub(super) fn analyze(
         checker.list_forms = Some(&list_forms);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
-        let drop_analysis = checker.run()?;
+        let (drop_analysis, selected) = finite_mode::run(
+            &mut checker,
+            finite_candidate,
+            #[cfg(test)]
+            finite_policy,
+        )?;
+        finite = selected.or(finite);
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -523,6 +536,7 @@ pub(super) fn analyze(
             loan_producers,
         ));
     }
+    let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
     let diagnostics: Vec<Diagnostic> =
         ordered_unit_diagnostics(sources, names.index().source_units(), &diagnostics)?
             .into_iter()
@@ -611,6 +625,7 @@ pub(super) fn analyze(
         common_backing_choices,
         replacement_choices,
         previous_picks,
+        finite_loop: finite,
         mixed_owned_breaks,
         mixed_owned_wrappers,
         comma_when,
@@ -695,18 +710,6 @@ pub(super) fn analyze(
         deferred,
     })
 }
-#[derive(Clone, Copy)]
-struct Codes {
-    use_after_move: DiagnosticCode,
-    partial_move: DiagnosticCode,
-    borrowed_move: DiagnosticCode,
-    loan_conflict: DiagnosticCode,
-    immutable_inout: DiagnosticCode,
-    container_element_move: DiagnosticCode,
-    borrowed_closure_escape: DiagnosticCode,
-    illegal_owned_capture: DiagnosticCode,
-    non_transferable_delivery: DiagnosticCode,
-}
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
     conditional_alias: conditional_alias::Observations,
@@ -718,8 +721,7 @@ struct Checker<'a> {
     computed_callee_retirements: BTreeMap<UnitExpressionId, Option<computed_callee::Retirement>>,
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
-    #[cfg(test)]
-    last_use_binding_visits: std::cell::Cell<usize>,
+    test_state: flow::CheckerTestState,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
     mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
@@ -943,8 +945,7 @@ impl<'a> Checker<'a> {
             no_carry_prefix: Default::default(),
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
-            #[cfg(test)]
-            last_use_binding_visits: Default::default(),
+            test_state: Default::default(),
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
             replacement_choice: Default::default(),
@@ -994,6 +995,5 @@ impl<'a> Checker<'a> {
         })
     }
 }
-
 #[cfg(test)]
 mod tests;

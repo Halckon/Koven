@@ -19,6 +19,7 @@ pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanu
 mod control;
 mod expression;
 mod field_read;
+pub(in crate::ownership_checking::compilation_unit) mod finite_selected_loop_plan;
 pub(super) mod guarded_teardown;
 mod item_traversal;
 mod iteration;
@@ -85,6 +86,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     pub(super) mixed_break_completed: Vec<mixed_owned_wrapper::mixed_break_site::BreakCompleted>,
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
@@ -198,6 +200,10 @@ type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
     mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
+    selected_loop: Option<Box<finite_selected_loop_plan::Transaction>>,
+    completed_selected_loop: Option<
+        Result<finite_selected_loop_plan::Plan, finite_selected_loop_plan::PlannerRejection>,
+    >,
     mixed_break_active: Option<mixed_owned_wrapper::mixed_break_site::BreakTransaction>,
     mixed_break_completed: Vec<mixed_owned_wrapper::mixed_break_site::BreakCompleted>,
     mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
@@ -331,6 +337,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             producer_catalog: None,
             mixed_owned_wrapper: None,
+            selected_loop: None,
+            completed_selected_loop: None,
             mixed_break_active: None,
             mixed_break_completed: Vec::new(),
             mixed_owned_wrappers: Vec::new(),

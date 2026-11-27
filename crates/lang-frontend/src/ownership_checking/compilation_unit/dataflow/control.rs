@@ -152,6 +152,22 @@ impl Checker<'_> {
                 unchanged &= checker.prefix_unchanged(entry, &flows);
             }
             let split = checker.unit_expression(control);
+            if let Some(chosen) = checker
+                .test_state
+                .selected_owned_loop
+                .as_deref_mut()
+                .filter(|c| c.split(split))
+            {
+                use super::drop_planner::finite_selected_loop_plan::Stage;
+                chosen.flow(
+                    if index == 0 {
+                        Stage::TrueArm
+                    } else {
+                        Stage::FalseArm
+                    },
+                    &flows,
+                );
+            }
             if let Some(prefix) = &mut checker.named_callable_prefix {
                 prefix.arm(split, index, &flows);
             }

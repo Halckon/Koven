@@ -4,6 +4,8 @@ mod advanced_delivery;
 pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod mixed_break;
 mod retained_provider;
+mod selected_owned_loop;
+use selected_owned_loop::FirstDelivery;
 mod sequential_cursor;
 mod unit_terminal;
 
@@ -260,6 +262,14 @@ impl Builder<'_, '_> {
         if self.inputs.owned.map_iteration(statement_id).is_some() {
             return self.map_for(statement, source, loop_body, span);
         }
+        if self
+            .inputs
+            .owned
+            .selected_owned_loop(statement_id)
+            .is_some()
+        {
+            return self.sequential_for(statement, source, loop_body, span, None);
+        }
         let plan = self
             .inputs
             .ordinary_iteration(statement_id)
@@ -283,11 +293,7 @@ impl Builder<'_, '_> {
         retained: Option<(super::Slot, Span)>,
     ) -> Result<Lowered, LoweringError> {
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
-        let plan = self
-            .inputs
-            .ordinary_iteration(statement_id)
-            .cloned()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let plan = self.sequential_plan_for_selected_or_ordinary(statement_id, span)?;
         let descriptor = plan.descriptor();
         let is_range_view = descriptor.provider() == IterationProvider::RangeView;
         let container_ty = self.c(descriptor.source_type());
@@ -407,12 +413,15 @@ impl Builder<'_, '_> {
             EntityType::Value(int_ty),
             span,
         )?;
+        let seed = FirstDelivery::new(source_loan, cursor, length, step, elem_ssa_ty, bool_unit);
+        if self.try_selected_owned_loop_first_delivery(&plan, loop_body, seed, span)? {
+            return Ok(Lowered::Unit);
+        }
         let header = self.body.block();
         let body_block = self.body.block();
         let exhausted = self.body.block();
         let exit = self.body.block();
         self.goto(header, span)?;
-
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
         let cond = self.value(
@@ -691,7 +700,6 @@ impl Builder<'_, '_> {
         }
         self.body.blocks[exit.0].origin = Some(span);
         self.goto(header, span)?;
-
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
         let cond = self.value(

@@ -126,7 +126,11 @@ pub use iteration::*;
 mod paired_range_retirement;
 pub use paired_range_retirement::PairedRangeRetirement;
 mod dataflow;
+mod finite_route;
 pub use dataflow::AlternativeOwnedTerminalPlan;
+pub use dataflow::drop_planner::finite_selected_loop_plan::{
+    Plan as UnitSelectedOwnedLoop, Role as UnitSelectedOwnedLoopRole,
+};
 mod field_replace;
 #[cfg(test)]
 mod formed_tests;
@@ -471,6 +475,9 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    // Only validated source-qualified, exclusively routed finite plans.
+    pub(super) selected_owned_loops:
+        std::collections::BTreeMap<UnitStatementId, UnitSelectedOwnedLoop>,
     pub(super) alternative_terminals:
         std::collections::BTreeMap<UnitStatementId, Box<[AlternativeOwnedTerminalPlan; 2]>>,
     pub(super) mixed_owned_breaks: std::collections::BTreeMap<

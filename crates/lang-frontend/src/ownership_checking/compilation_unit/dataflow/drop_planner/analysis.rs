@@ -24,6 +24,9 @@ pub(super) fn plan_with_observations(
     planner.enable_named_wrapper_probe();
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_split_wrapper_probe();
+    if let Some(ready) = super::super::finite_mode::take_ready(checker) {
+        planner.arm_finite_mode(ready);
+    }
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
     let mut planner = planner.run()?;
@@ -38,6 +41,7 @@ pub(super) fn plan_with_observations(
         });
     }
     let iterations = planner.iteration_plans()?;
+    let finite_loop = planner.finite_mode_seal(&iterations);
     let map_iterations = planner.map_iteration_plans()?;
     let mut iteration_owner_scopes: Vec<_> = planner
         .iteration_scope_depths
@@ -137,6 +141,7 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        finite_loop,
         common_backing_choices: planner.common_backing.into_receipts(),
         mixed_owned_wrappers: planner.mixed_owned_wrappers,
         mixed_break_completed: planner.mixed_break_completed,

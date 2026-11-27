@@ -331,8 +331,9 @@ impl Checker<'_> {
     #[inline]
     fn observe_last_use_binding_row(&self) {
         #[cfg(test)]
-        self.last_use_binding_visits
-            .set(self.last_use_binding_visits.get() + 1);
+        self.test_state
+            .last_use_binding_visits
+            .set(self.test_state.last_use_binding_visits.get() + 1);
     }
 
     pub(super) fn end_last_borrow_uses(

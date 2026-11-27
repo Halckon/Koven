@@ -40,3 +40,16 @@ impl<'a> ClosureInputs<'a> {
         }
     }
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct Codes {
+    pub(super) use_after_move: super::DiagnosticCode,
+    pub(super) partial_move: super::DiagnosticCode,
+    pub(super) borrowed_move: super::DiagnosticCode,
+    pub(super) loan_conflict: super::DiagnosticCode,
+    pub(super) immutable_inout: super::DiagnosticCode,
+    pub(super) container_element_move: super::DiagnosticCode,
+    pub(super) borrowed_closure_escape: super::DiagnosticCode,
+    pub(super) illegal_owned_capture: super::DiagnosticCode,
+    pub(super) non_transferable_delivery: super::DiagnosticCode,
+}

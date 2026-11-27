@@ -263,6 +263,20 @@ impl Fixture {
         }
     }
 
+    // Build the same inputs as ordinary ownership analysis before its refusal clears output.
+    // Never reconstruct qualified descriptors from a refused/partial published product.
+    pub(super) fn prepublication_parts(&self) -> Parts {
+        let inputs = self.inputs();
+        let names = self.names.names();
+        let typed = self.typed.types();
+        Parts {
+            bindings: analysis::collect_bindings(&inputs, names, typed).unwrap(),
+            arguments: contracts::collect_call_argument_contracts(&inputs, names, typed).unwrap(),
+            receivers: contracts::collect_call_receiver_contracts(&inputs, names, typed).unwrap(),
+            capture: capture::analyze(&inputs, names, typed).unwrap(),
+        }
+    }
+
     pub(super) fn dataflow(&self, parts: &Parts) -> dataflow::Analysis {
         dataflow::analyze(
             &self.sources,
@@ -277,6 +291,7 @@ impl Fixture {
                 &parts.capture.closures,
                 &parts.capture.transferabilities,
             ),
+            super::finite_route::TestPolicy::Normal,
         )
         .unwrap()
     }

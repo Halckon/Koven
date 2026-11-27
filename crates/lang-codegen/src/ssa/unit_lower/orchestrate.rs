@@ -32,6 +32,9 @@ pub(in crate::ssa) fn lower_unit_from_facts(
     )
 }
 
+#[cfg(test)]
+mod finite_owned_route;
+
 mod root_set;
 #[cfg(test)]
 pub(in crate::ssa) use root_set::lower_roots;

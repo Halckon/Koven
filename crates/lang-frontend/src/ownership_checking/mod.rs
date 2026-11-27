@@ -259,6 +259,8 @@ pub use preflight::{ClosedRangeJoinControl, UnitPreflightFacts};
 mod legacy_map_replacement_tests;
 
 mod mixed_owned_break;
+#[doc(hidden)]
+pub use compilation_unit::{UnitSelectedOwnedLoop, UnitSelectedOwnedLoopRole};
 pub use mixed_owned_break::UnitMixedOwnedBreak;
 mod mixed_owned_wrapper;
 pub use mixed_owned_wrapper::UnitMixedOwnedWrapper;

@@ -280,6 +280,17 @@ impl DropPlanner<'_, '_> {
             // The replacement can borrow the same source as the old environment.
             // Bind it before old-capture cleanup considers that source's last use.
             let before = self.facts.len();
+            let selected = (replacement
+                && self
+                    .selected_loop
+                    .as_ref()
+                    .is_some_and(|txn| txn.assignment(id)))
+            .then(|| {
+                (
+                    old.clone(),
+                    self.iteration_actions.finite_cleanup_checkpoint(),
+                )
+            });
             if let Some(old) = old {
                 self.drop_owned_value(
                     PlannerDropPoint::AfterExpression(value),
@@ -287,6 +298,9 @@ impl DropPlanner<'_, '_> {
                     old_closure,
                     state,
                 );
+            }
+            if let Some((prior, start)) = selected {
+                self.commit_selected_holder(id, prior.as_ref(), old_closure, start, state);
             }
             self.replacement_choice
                 .commit(assignment, state, &self.facts[before..]);

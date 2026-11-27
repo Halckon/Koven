@@ -124,11 +124,20 @@ impl DropPlanner<'_, '_> {
         }
         self.loop_boundaries.push(self.scope_depth);
         if self.statement(body, &mut body_state)? {
+            let finite = self
+                .selected_loop
+                .as_ref()
+                .is_some_and(|txn| txn.provider(statement_id))
+                .then(|| self.iteration_actions.finite_cleanup_checkpoint());
             self.end_iteration_element(
                 PlannerDropPoint::AfterStatement(body),
                 Exit::Fallthrough,
                 &mut body_state,
             );
+            if let Some(start) = finite {
+                let end = self.iteration_actions.finite_cleanup_checkpoint();
+                self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
+            }
         }
         self.loop_boundaries.pop();
         // Exhaustion is a separate path, not a cleanup continuation of break.
@@ -190,7 +199,27 @@ impl DropPlanner<'_, '_> {
         frame.element_active = false;
     }
 
-    fn finish_iteration(&mut self, point: PlannerDropPoint, kind: Exit, state: &mut ValueState) {
+    pub(super) fn authenticates_selected_provider(
+        &self,
+        site: super::finite_selected_loop_plan::Site,
+        state: &ValueState,
+    ) -> bool {
+        state.iterations.last().is_some_and(|frame| {
+            frame.statement == site.provider
+                && frame.source_root == Some(site.provider_source)
+                && !frame.element_active
+                && frame.has_element
+                && frame.borrowed
+                && frame.temporary.is_none()
+        })
+    }
+
+    pub(super) fn finish_iteration(
+        &mut self,
+        point: PlannerDropPoint,
+        kind: Exit,
+        state: &mut ValueState,
+    ) {
         let action_start = self
             .mixed_break_active
             .as_ref()

@@ -26,6 +26,7 @@ mod combination;
 mod control_tail;
 #[cfg(feature = "d10-catalog-experiment")]
 mod dual_parent_after_child;
+mod finite_selected_owned;
 mod invariant_break;
 mod invariant_break_suffix;
 mod invariant_continue;
@@ -66,6 +67,17 @@ fn compare_and_inspect_control_mode(
     constant_control: bool,
     inspect: impl FnOnce(&Checker<'_>),
 ) -> usize {
+    with_fixture_checker(fixture, parts, constant_control, |checker| {
+        compare_existing_checker(checker, inspect)
+    })
+}
+
+fn with_fixture_checker<T>(
+    fixture: &Fixture,
+    parts: &Parts,
+    constant_control: bool,
+    use_checker: impl FnOnce(&mut Checker<'_>) -> T,
+) -> T {
     let inputs = fixture.inputs();
     let fields = traversal::collect_field_mutability(&inputs, fixture.names.names()).unwrap();
     let constructions = collect_construction_descriptors(
@@ -129,7 +141,16 @@ fn compare_and_inspect_control_mode(
         fixture.typed.types(),
     )
     .unwrap();
+    let list_forms = Default::default();
+    checker.list_forms = Some(&list_forms);
     checker.constant_control = constant_control;
+    use_checker(&mut checker)
+}
+
+fn compare_existing_checker(
+    checker: &mut Checker<'_>,
+    inspect: impl FnOnce(&Checker<'_>),
+) -> usize {
     let drop_analysis = checker.run().unwrap();
     assert!(drop_analysis.deferred.is_empty());
     assert!(checker.checker_deferred.is_empty());

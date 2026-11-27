@@ -316,7 +316,29 @@ impl Checker<'_> {
         };
         next.origins.attach(&self.callable_sources.arena);
         let headers = next.origins.begin_loop();
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.provider(statement))
+        {
+            chosen.state(
+                super::drop_planner::finite_selected_loop_plan::Stage::Entry,
+                &next,
+            );
+        }
         let body_flows = self.check_statement(body, next.clone())?;
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.provider(statement))
+        {
+            chosen.flow(
+                super::drop_planner::finite_selected_loop_plan::Stage::Completed,
+                &body_flows,
+            );
+        }
         self.observe_idle_owned_provider(statement.statement(), &body_flows);
         if self.diagnostics.len() == errors {
             self.check_loop_backedge(body, body, &body_flows)?;

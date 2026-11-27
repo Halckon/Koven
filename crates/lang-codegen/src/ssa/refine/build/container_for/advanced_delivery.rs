@@ -55,12 +55,34 @@ impl Builder<'_, '_> {
         [header, successor, exhausted]: [BlockRef; 3],
         at: Span,
     ) -> Result<GuardedListDelivery, LoweringError> {
+        self.guard_list_delivery_edge(
+            seq.cursor,
+            length,
+            boolean,
+            [header, successor, exhausted],
+            at,
+        )?;
+        Ok(GuardedListDelivery {
+            provider,
+            previous: seq,
+            successor,
+        })
+    }
+
+    pub(super) fn guard_list_delivery_edge(
+        &mut self,
+        cursor: Slot,
+        length: Slot,
+        boolean: lang_frontend::type_checking::UnitTypeId,
+        [header, successor, exhausted]: [BlockRef; 3],
+        at: Span,
+    ) -> Result<(), LoweringError> {
         let guard = self.enter(header);
         self.leave_unclaimed(guard, at)?;
         let condition = self.value(
             ROp::Compare {
                 operator: ComparisonOperator::LessThan,
-                left: seq.cursor,
+                left: cursor,
                 right: length,
             },
             EntityType::Value(self.ssa_type(boolean, at)?),
@@ -74,11 +96,7 @@ impl Builder<'_, '_> {
             },
             at,
         )?;
-        Ok(GuardedListDelivery {
-            provider,
-            previous: seq,
-            successor,
-        })
+        Ok(())
     }
 
     /// Deliver the element on a true guarded successor after cursor advance.

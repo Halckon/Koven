@@ -109,6 +109,13 @@ impl Checker<'_> {
             }
         }
         if let Some((_, origin)) = unsupported {
+            if let Some(collector) = &mut self.test_state.selected_owned_loop {
+                collector.obstructed(
+                    UnitStatementId::new(self.source_unit, statement),
+                    UnitStatementId::new(self.source_unit, body),
+                    origin,
+                );
+            }
             self.emit_borrow_binding_diagnostic(
                 crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
                 "shared closure capture across a loop requires conditional owner transport",

@@ -58,83 +58,32 @@ pub(super) fn analyze_inner(
     typed: &CompilationUnitTypes,
     constant_control: bool,
 ) -> Result<AnalysisOutput, OwnershipCheckingError> {
+    analyze_inner_with_policy(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        constant_control,
+        #[cfg(test)]
+        super::finite_route::TestPolicy::Normal,
+    )
+}
+
+pub(super) fn analyze_inner_with_policy(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &CompilationUnitTypes,
+    constant_control: bool,
+    #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
+) -> Result<AnalysisOutput, OwnershipCheckingError> {
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
     }
 
-    let mut bindings = BTreeMap::new();
-    for declaration in typed.signatures().declarations() {
-        if let Some(callable) = declaration.callable() {
-            collect_callable_bindings(callable, names, &mut bindings)?;
-        }
-        if let Some(nominal) = declaration.nominal() {
-            for callable in nominal.members().iter().chain(nominal.companion_members()) {
-                collect_callable_bindings(callable, names, &mut bindings)?;
-            }
-        }
-    }
-    for (symbol, mode) in typed.body_parameter_modes() {
-        let span = unit_symbol_span(names, *symbol)?;
-        insert_binding(
-            names,
-            &mut bindings,
-            UnitOwnershipBindingDescriptor::new(*symbol, binding_kind(*mode), span),
-        )?;
-    }
-    for plan in typed.diagnostic_sequential_iterations() {
-        for symbol in plan.binding().symbols() {
-            insert_binding(
-                names,
-                &mut bindings,
-                UnitOwnershipBindingDescriptor::new(
-                    symbol,
-                    binding_kind(plan.delivery()),
-                    unit_symbol_span(names, symbol)?,
-                ),
-            )?;
-        }
-    }
-    // 全表逐项复核真实 For；不从未选择 AST 创建 required roots。
-    for plan in typed.diagnostic_map_iterations() {
-        let source = names
-            .index()
-            .source_units()
-            .iter()
-            .find(|source| source.id() == plan.statement().source_unit());
-        let parsed = source
-            .and_then(|source| {
-                inputs
-                    .iter()
-                    .find(|input| input.source_id() == source.source_id())
-            })
-            .map(|input| input.parsed());
-        if parsed.is_none_or(|parsed| {
-            !crate::type_checking::map_iteration_validation::validate_unit_map_iteration_facts(
-                parsed,
-                names,
-                typed,
-                plan.statement(),
-                Some(plan),
-                typed.diagnostic_sequential_iteration(plan.statement()),
-            )
-        }) {
-            return Err(OwnershipCheckingError::InvalidMapIteration {
-                source_unit: Some(plan.statement().source_unit().index()),
-                statement: plan.statement().statement().index(),
-            });
-        }
-        for symbol in plan.bindings() {
-            insert_binding(
-                names,
-                &mut bindings,
-                UnitOwnershipBindingDescriptor::new(
-                    symbol,
-                    OwnershipBindingKind::Shared,
-                    unit_symbol_span(names, symbol)?,
-                ),
-            )?;
-        }
-    }
+    let bindings = collect_bindings(inputs, names, typed)?;
     let call_argument_contracts = contracts::collect_call_argument_contracts(inputs, names, typed)?;
     let call_receiver_contracts = contracts::collect_call_receiver_contracts(inputs, names, typed)?;
     let capture = capture::analyze(inputs, names, typed)?;
@@ -151,6 +100,8 @@ pub(super) fn analyze_inner(
             &capture.closures,
             &capture.transferabilities,
         ),
+        #[cfg(test)]
+        finite_policy,
     )?;
     if !dataflow.diagnostics.is_empty()
         || !typed.has_valid_type_facts()
@@ -247,6 +198,87 @@ pub(super) fn analyze_inner(
     {
         Ok(owned)
     }
+}
+
+pub(super) fn collect_bindings(
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+) -> Result<BTreeMap<UnitSymbolId, UnitOwnershipBindingDescriptor>, OwnershipCheckingError> {
+    let mut bindings = BTreeMap::new();
+    for declaration in typed.signatures().declarations() {
+        if let Some(callable) = declaration.callable() {
+            collect_callable_bindings(callable, names, &mut bindings)?;
+        }
+        if let Some(nominal) = declaration.nominal() {
+            for callable in nominal.members().iter().chain(nominal.companion_members()) {
+                collect_callable_bindings(callable, names, &mut bindings)?;
+            }
+        }
+    }
+    for (symbol, mode) in typed.body_parameter_modes() {
+        let span = unit_symbol_span(names, *symbol)?;
+        insert_binding(
+            names,
+            &mut bindings,
+            UnitOwnershipBindingDescriptor::new(*symbol, binding_kind(*mode), span),
+        )?;
+    }
+    for plan in typed.diagnostic_sequential_iterations() {
+        for symbol in plan.binding().symbols() {
+            insert_binding(
+                names,
+                &mut bindings,
+                UnitOwnershipBindingDescriptor::new(
+                    symbol,
+                    binding_kind(plan.delivery()),
+                    unit_symbol_span(names, symbol)?,
+                ),
+            )?;
+        }
+    }
+    // 全表逐项复核真实 For；不从未选择 AST 创建 required roots。
+    for plan in typed.diagnostic_map_iterations() {
+        let source = names
+            .index()
+            .source_units()
+            .iter()
+            .find(|source| source.id() == plan.statement().source_unit());
+        let parsed = source
+            .and_then(|source| {
+                inputs
+                    .iter()
+                    .find(|input| input.source_id() == source.source_id())
+            })
+            .map(|input| input.parsed());
+        if parsed.is_none_or(|parsed| {
+            !crate::type_checking::map_iteration_validation::validate_unit_map_iteration_facts(
+                parsed,
+                names,
+                typed,
+                plan.statement(),
+                Some(plan),
+                typed.diagnostic_sequential_iteration(plan.statement()),
+            )
+        }) {
+            return Err(OwnershipCheckingError::InvalidMapIteration {
+                source_unit: Some(plan.statement().source_unit().index()),
+                statement: plan.statement().statement().index(),
+            });
+        }
+        for symbol in plan.bindings() {
+            insert_binding(
+                names,
+                &mut bindings,
+                UnitOwnershipBindingDescriptor::new(
+                    symbol,
+                    OwnershipBindingKind::Shared,
+                    unit_symbol_span(names, symbol)?,
+                ),
+            )?;
+        }
+    }
+    Ok(bindings)
 }
 
 fn collect_callable_bindings(
