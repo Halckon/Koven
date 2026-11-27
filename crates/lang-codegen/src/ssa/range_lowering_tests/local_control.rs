@@ -1,14 +1,11 @@
 //! Positive, normal-source probes for SPEC-0298's bounded local control flow.
 use super::*;
 
-#[path = "local_control_metadata.rs"]
-mod metadata;
-
 #[path = "local_control_derived_branch.rs"]
 mod derived_branch;
-
+#[path = "local_control_metadata.rs"]
+mod metadata;
 pub(in crate::ssa) use self::short_circuit::boundary::local_control_support as support;
-
 pub(in crate::ssa) use super::scalar_counts::local_control_assertions as assertions;
 
 mod ownership {
@@ -385,12 +382,6 @@ mod boundary {
     }
 
     #[test]
-    fn range_local_control_rejects_new_binding_inside_an_arm() {
-        let expression = "if(flag){borrow val child=take(part,1);read(child)}else{read(part)}";
-        reject("arm-binding", &scoped(expression), expression);
-    }
-
-    #[test]
     fn range_local_control_rejects_if_nested_in_a_loop() {
         let expression = "if(flag){read(part)}else{read(part)}";
         for (label, statement) in [
@@ -542,6 +533,15 @@ mod boundary {
             scoped(expression)
         );
         reject("call-prefix-return-in-arm", &consumer, expression);
+    }
+
+    #[test]
+    fn ordinary_named_branch_child_range_accepts_original_two_layouts() {
+        let carrier = "if(flag){borrow val child=take(part,1);read(child)}else{read(part)}";
+        let consumer = scoped(carrier);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, carrier, pipeline).require_success("original named child");
+        }
     }
 
     #[test]

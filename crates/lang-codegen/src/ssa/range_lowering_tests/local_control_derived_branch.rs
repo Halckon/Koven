@@ -260,3 +260,52 @@ fn assert_actual_retirements(
     );
     assert_eq!(no, ["read-parent", "read-parent", "end-parent", "move-own"]);
 }
+
+#[test]
+fn ordinary_named_branch_child_range_retires_its_own_binding() {
+    use super::support::{Pipeline, lower, lower_positive};
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+    const BRANCH: &str = "if(flag){borrow val child=take(part,1);read(child)}else{read(part)}";
+    let source = format!(
+        r#"
+        fun read(view:View<String>):Unit{{for (item in view){{println(item)}}}}
+        fun consume(own root:List<String>):Unit{{println("consume")}}
+        fun scan(flag:Boolean):Unit{{
+            val root=listOf("first","second")
+            block {{
+                borrow val part=take(root,2)
+                {BRANCH}
+                read(part)
+            }}
+            consume(root)
+        }}
+        fun main():Unit{{scan(true);scan(false)}}
+    "#
+    );
+    for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+        let lowered = lower_positive(&source, BRANCH, pipeline);
+        let span = lowered.expected_span;
+        let (program, entry) = lowered.require_success("exact named child uses real binding End");
+        assert_actual_retirements(&program, entry, span);
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let native = run_counted_allocations_in_order(&llvm, &[0, 1]);
+        assert_success(
+            &native,
+            b"first\nfirst\nsecond\nconsume\nfirst\nsecond\nfirst\nsecond\nconsume\n",
+        );
+        for wrong in [
+            "if(flag){borrow val child=take(root,1);read(child)}else{read(part)}",
+            "if(flag){borrow val child=take(part,1);read(child);read(child)}else{read(part)}",
+            "if(flag){read(part);borrow val child=take(part,1);read(child)}else{read(part)}",
+        ] {
+            let wrong_source = source.replace(BRANCH, wrong);
+            let result = lower(&wrong_source, wrong, pipeline);
+            let error = result
+                .result
+                .err()
+                .expect("wrong source or nonadjacent read");
+            assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+            assert_eq!(error.span, Some(result.expected_span));
+        }
+    }
+}

@@ -99,15 +99,21 @@ pub(super) fn candidate(file: &ParsedFile, scope: StatementId) -> Option<Express
     .then_some(*expression)
 }
 
+pub(super) struct Named<'a> {
+    pub(super) binding: &'a Binding,
+    pub(super) arm: StatementId,
+}
+
 pub(super) fn admitted(
     file: &ParsedFile,
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     index: &Index<'_>,
     fact: &Binding,
-    scope: StatementId,
-    control: ExpressionId,
+    location: (StatementId, ExpressionId),
+    named: Option<Named<'_>>,
 ) -> Option<ExpressionId> {
+    let (scope, control) = location;
     if fact.storage() != BorrowBindingStorage::NewRangeDescriptor || fact.parent().is_some() {
         return None;
     }
@@ -169,7 +175,26 @@ pub(super) fn admitted(
         };
         expression(*only)
     };
-    let then_read = arm(*then_branch)?;
+    let then_read = if let Some(named) = &named {
+        if named.arm != *then_branch {
+            return None;
+        }
+        let Statement::ControlBody { elements } = ast.statements().get(named.arm).ok()?.payload()
+        else {
+            return None;
+        };
+        let [decl, read] = elements.as_slice() else {
+            return None;
+        };
+        if crate::ssa::borrow_result_support::local_if::binding_marker(file, *decl)
+            != Some(named.binding.marker_span())
+        {
+            return None;
+        }
+        expression(*read)?
+    } else {
+        arm(*then_branch)?
+    };
     let else_read = arm(*other)?;
     let final_read = expression(*after)?;
     let typed_call = |e| {
@@ -177,12 +202,12 @@ pub(super) fn admitted(
             .call(id(e))
             .filter(|c| !c.aborts() && c.receiver().is_none())
     };
-    let parent_argument = |e| {
+    let symbol = |e| {
         let node = ast.expressions().get(e).ok()?;
         matches!(node.payload(), Expression::Name).then_some(())?;
-        (index.symbols.get(&(unit, node.span())).copied().flatten() == Some(fact.binding()))
-            .then_some(())
+        index.symbols.get(&(unit, node.span())).copied().flatten()
     };
+    let parent_argument = |e| (symbol(e) == Some(fact.binding())).then_some(());
     let qualified_loan =
         |call, arg| index.shared.get(&(call, arg)).copied().flatten() == Some(fact.origin());
     let observer = |e| {
@@ -209,7 +234,23 @@ pub(super) fn admitted(
             && qualified_loan(id(e), id(arg.value)))
         .then_some((target, arg.value))
     };
-    let (observe, child) = observer(then_read)?;
+    let (observe, observed) = observer(then_read)?;
+    let child = if let Some(row) = named.as_ref().map(|row| row.binding) {
+        if row.binding() == fact.binding()
+            || row.binding().source_unit() != unit
+            || row.initializer().source_unit() != unit
+            || row.storage() != BorrowBindingStorage::NewRangeDescriptor
+            || row.parent().is_some()
+            || row.upstream_range_source().is_some()
+            || row.origin() != fact.origin()
+            || symbol(observed) != Some(row.binding())
+        {
+            return None;
+        }
+        row.initializer().expression()
+    } else {
+        observed
+    };
     let (other_observe, other_parent) = observer(else_read)?;
     let (final_observe, final_parent) = observer(final_read)?;
     if observe != other_observe || observe != final_observe {
@@ -255,13 +296,22 @@ pub(super) fn admitted(
     {
         return None;
     }
-    let row = index.uses.get(&id(child)).copied().flatten()?;
-    let source_loan = row.source_loan();
-    (row.site() == RangeUseSite::Call(id(then_read))
-        && row.origin() == fact.origin()
-        && row.upstream_source_loan().is_none()
-        && source_loan.call() == id(child)
+    let source_loan = match named {
+        Some(named) => named.binding.source_loan()?,
+        None => {
+            let row = index.uses.get(&id(child)).copied().flatten()?;
+            if row.site() != RangeUseSite::Call(id(then_read))
+                || row.origin() != fact.origin()
+                || row.upstream_source_loan().is_some()
+            {
+                return None;
+            }
+            row.source_loan()
+        }
+    };
+    (source_loan.call() == id(child)
         && source_loan.argument() == id(source.value)
+        && source_loan != parent_source
         && qualified_loan(source_loan.call(), source_loan.argument()))
     .then_some(control)
 }

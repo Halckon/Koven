@@ -1,5 +1,6 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
 mod branch_child;
+mod branch_child_named;
 mod closed_range_join;
 mod entry_string;
 mod lexical_end;
@@ -336,15 +337,14 @@ fn scope_has_binding(
         }))
     })
 }
-
 #[derive(Default)]
 struct ScopeIndexes<'facts> {
     branch_children: std::cell::OnceCell<branch_child::Index<'facts>>,
+    named_branches: branch_child_named::Authorities,
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
 }
-
 fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
@@ -469,12 +469,13 @@ fn validate_binding<'facts>(
                 .branch_children
                 .get_or_init(|| branch_child::Index::build(names, owned)),
             fact,
-            scope,
-            control,
+            (scope, control),
+            None,
         )
     {
         allowed.insert(control.index());
     }
+    branch_child_named::allow(scope_indexes, fact.binding(), &mut allowed_controls);
     let builtin = |expression| match typed
         .expression_type(UnitExpressionId::new(
             fact.binding().source_unit(),
@@ -898,7 +899,8 @@ pub(crate) fn validate_bindings(
     let closed_range_joins = owned.closed_range_join_authorities();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(typed, owned, &bindings);
-    let scope_indexes = ScopeIndexes::default();
+    let scope_indexes =
+        branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
