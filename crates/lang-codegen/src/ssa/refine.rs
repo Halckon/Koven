@@ -682,6 +682,7 @@ impl RefineInputs<'_> {
 }
 
 mod route;
+pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::SelectedListSite;
 #[cfg(test)]
 pub(crate) use route::with_per_family_lowering;
 pub(in crate::ssa) use route::{CallableRoute, route};
@@ -784,6 +785,17 @@ pub(in crate::ssa) fn lower(
     parameters: &[EntityId],
     types: &RefineTypes<'_>,
 ) -> Result<(), LoweringError> {
+    lower_routed(inputs, function, entry, parameters, types, None)
+}
+
+pub(in crate::ssa) fn lower_routed(
+    inputs: &RefineInputs<'_>,
+    function: &mut Function,
+    entry: BlockId,
+    parameters: &[EntityId],
+    types: &RefineTypes<'_>,
+    selected_list: Option<SelectedListSite>,
+) -> Result<(), LoweringError> {
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::identity_return::expect(inputs);
     #[cfg(feature = "d10-catalog-experiment")]
@@ -810,7 +822,7 @@ pub(in crate::ssa) fn lower(
     crate::ssa::d10_project_audit::later_aux_consumption::expect(inputs, types);
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::interleaved_aux_consumption::expect(inputs, types);
-    let body = build::build(inputs, parameters, types)?;
+    let body = build::build(inputs, parameters, types, selected_list)?;
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
     emit::emit(&body, function, entry, parameters, inputs.span)?;

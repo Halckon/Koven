@@ -1,6 +1,9 @@
 //! Finite nested owner carrier: peel the thin entry and keep only owning f in steady state.
 use super::*;
 use lang_frontend::ownership_checking::UnitLoanTarget;
+mod selected_list;
+pub(in crate::ssa) use selected_list::SelectedListSite;
+pub(in crate::ssa::refine) use selected_list::checked_first_body;
 mod site;
 pub(in crate::ssa::refine) use site::accepts;
 #[cfg(test)]
@@ -14,6 +17,18 @@ impl Builder<'_, '_> {
         body: StatementId,
         span: Span,
     ) -> Result<bool, LoweringError> {
+        if self
+            .selected_list
+            .as_ref()
+            .is_some_and(|proof| proof.provider == provider && proof.body == body)
+        {
+            let proof = self
+                .selected_list
+                .take()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.lower_selected_list_complete(proof, span)?;
+            return Ok(true);
+        }
         let Some(site) = site::checked(self.inputs)
             .filter(|site| site.provider == provider && site.body == body)
         else {

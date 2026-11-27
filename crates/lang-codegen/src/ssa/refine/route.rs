@@ -10,6 +10,7 @@ pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
 
 pub(in crate::ssa) enum CallableRoute {
     Refine,
+    SelectedList(SelectedListSite),
     Compatibility,
     #[cfg(test)]
     ForcedPerFamily,
@@ -31,6 +32,14 @@ pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
         } else {
             CallableRoute::Compatibility
         };
+    }
+    if let Some(site) = build::first_borrowed_rebind::owned_nested_loop::checked_first_body(inputs)
+    {
+        #[cfg(test)]
+        if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
+            return CallableRoute::ForcedPerFamily;
+        }
+        return CallableRoute::SelectedList(site);
     }
     if !accepts(inputs) {
         return CallableRoute::Compatibility;

@@ -182,7 +182,11 @@ impl PlannedBodyContext<'_> {
                 };
                 crate::ssa::refine::initializer_probe::inspect(&inputs, &entities, &refine_types);
             }
-            if matches!(route, CallableRoute::Refine) {
+            if let CallableRoute::Refine | CallableRoute::SelectedList(_) = route {
+                let selected = match route {
+                    CallableRoute::SelectedList(site) => Some(site),
+                    _ => None,
+                };
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;
                 let function = module
                     .functions
@@ -205,7 +209,14 @@ impl PlannedBodyContext<'_> {
                         &refine_types,
                     );
                 }
-                crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types)?;
+                crate::ssa::refine::lower_routed(
+                    &inputs,
+                    function,
+                    entry,
+                    &entities,
+                    &refine_types,
+                    selected,
+                )?;
                 return Ok(());
             }
         }

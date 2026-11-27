@@ -145,12 +145,14 @@ pub(super) struct Builder<'i, 'a> {
     short_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
     expected_nullable: Option<SsaTypeId>,
     nested_borrowed_rebind: first_borrowed_rebind::State,
+    selected_list: Option<super::SelectedListSite>,
 }
 
 pub(super) fn build(
     inputs: &RefineInputs<'_>,
     entities: &[crate::ssa::model::EntityId],
     types: &RefineTypes<'_>,
+    selected_list: Option<super::SelectedListSite>,
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,
@@ -231,6 +233,7 @@ pub(super) fn build(
         short_ranges: BTreeMap::new(),
         expected_nullable: None,
         nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
+        selected_list,
     };
     builder.check_multi_root_plan_exclusivity()?;
     let entry = builder.body.block();
@@ -311,6 +314,9 @@ pub(super) fn build(
     builder.finish_counter_tail_receipt()?;
     builder.finish_control_bridge()?;
     if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
+    if builder.selected_list.is_some() {
         return Err(error(LoweringErrorKind::MissingFact, inputs.span));
     }
     Ok(builder.body)

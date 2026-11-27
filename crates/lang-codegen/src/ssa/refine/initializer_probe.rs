@@ -52,7 +52,8 @@ pub(in crate::ssa) fn inspect(
     types: &RefineTypes<'_>,
 ) {
     let (_, nested) = PROBE.with(|probe| probe.take().expect("requested initializer probe"));
-    let body = build::build(inputs, entities, types).expect("initializer candidate builds pre-SSA");
+    let body =
+        build::build(inputs, entities, types, None).expect("initializer candidate builds pre-SSA");
     let mut pending = vec![(BlockRef(0), Path::default())];
     let mut returns = [0, 0];
     let mut budget = 32;
