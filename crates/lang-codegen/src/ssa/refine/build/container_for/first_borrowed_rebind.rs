@@ -674,56 +674,27 @@ impl Builder<'_, '_> {
         advance(self)?;
         self.goto(steady, span)?;
 
-        let mark = self.enter(steady);
-        self.leave_unclaimed(mark, span)?;
         let int_bool = self
             .inputs
             .typed
             .types()
             .builtin(BuiltinType::Boolean)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let cond = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::LessThan,
-                left: cursor,
-                right: length,
-            },
-            EntityType::Value(self.ssa_type(int_bool, span)?),
-            span,
-        )?;
-        self.terminate(
-            RTerm::Branch {
-                condition: cond,
-                when_true: repeat,
-                when_false: final_capture,
-            },
+        let delivery = self.guard_advanced_list_delivery(
+            provider,
+            inner_provider,
+            length,
+            int_bool,
+            [steady, repeat, final_capture],
             span,
         )?;
         let mark = self.enter(repeat);
         self.leave_unclaimed(mark, span)?;
-        let place = self.value(
-            ROp::ContainerElementPlace {
-                owner: source,
-                index: cursor,
-            },
-            EntityType::Place(inner_provider_elem_type(self, element, span)?),
+        let flag = self.deliver_advanced_list_element(
+            delivery,
+            inner_provider_elem_type(self, element, span)?,
             span,
         )?;
-        let flag = self.value(
-            ROp::BorrowBegin {
-                place,
-                kind: LoanKind::Shared,
-            },
-            self.body.slots[element.0],
-            span,
-        )?;
-        self.loops
-            .last_mut()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-            .seq_for
-            .as_mut()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-            .elem_loan = flag;
         // The steady role uses the same authorized source retirement,
         // but a different physical owner. Consumption remains monotonic.
         if self

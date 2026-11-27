@@ -201,57 +201,24 @@ impl Builder<'_, '_> {
         )?;
         self.push(ROp::Alias { source: advance }, vec![seq.cursor], at)?;
         self.goto(one_check, at)?;
-        let mark = self.enter(one_check);
-        self.leave_unclaimed(mark, at)?;
         let boolean = self
             .inputs
             .typed
             .types()
             .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
             .ok_or_else(missing)?;
-        let has_next = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::LessThan,
-                left: seq.cursor,
-                right: length,
-            },
-            EntityType::Value(self.ssa_type(boolean, at)?),
-            at,
-        )?;
-        self.terminate(
-            RTerm::Branch {
-                condition: has_next,
-                when_true: second_body,
-                when_false: one_exit,
-            },
+        let delivery = self.guard_advanced_list_delivery(
+            provider,
+            seq,
+            length,
+            boolean,
+            [one_check, second_body, one_exit],
             at,
         )?;
         let mark = self.enter(second_body);
         self.leave_unclaimed(mark, at)?;
         let element_ty = super::inner_provider_elem_type(self, seq.elem_loan, at)?;
-        let element = self.value(
-            ROp::ContainerElementPlace {
-                owner: seq.source_loan,
-                index: seq.cursor,
-            },
-            EntityType::Place(element_ty),
-            at,
-        )?;
-        let loan = self.value(
-            ROp::BorrowBegin {
-                place: element,
-                kind: LoanKind::Shared,
-            },
-            self.body.slots[seq.elem_loan.0],
-            at,
-        )?;
-        self.loops
-            .last_mut()
-            .ok_or_else(missing)?
-            .seq_for
-            .as_mut()
-            .ok_or_else(missing)?
-            .elem_loan = loan;
+        self.deliver_advanced_list_element(delivery, element_ty, at)?;
 
         let EntityType::Value(thin_g_ty) = self.body.slots[previous.0] else {
             return Err(missing());
@@ -335,50 +302,22 @@ impl Builder<'_, '_> {
         };
         advance(self)?;
         self.goto(steady, at)?;
-        let mark = self.enter(steady);
-        self.leave_unclaimed(mark, at)?;
-        let condition = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::LessThan,
-                left: seq.cursor,
-                right: length,
-            },
-            EntityType::Value(self.ssa_type(boolean, at)?),
-            at,
-        )?;
-        self.terminate(
-            RTerm::Branch {
-                condition,
-                when_true: repeat,
-                when_false: full_exit,
-            },
+        let steady_frame = self
+            .loops
+            .last()
+            .and_then(|frame| frame.seq_for)
+            .ok_or_else(missing)?;
+        let delivery = self.guard_advanced_list_delivery(
+            provider,
+            steady_frame,
+            length,
+            boolean,
+            [steady, repeat, full_exit],
             at,
         )?;
         let mark = self.enter(repeat);
         self.leave_unclaimed(mark, at)?;
-        let elem = self.value(
-            ROp::ContainerElementPlace {
-                owner: seq.source_loan,
-                index: seq.cursor,
-            },
-            EntityType::Place(element_ty),
-            at,
-        )?;
-        let loan = self.value(
-            ROp::BorrowBegin {
-                place: elem,
-                kind: LoanKind::Shared,
-            },
-            self.body.slots[seq.elem_loan.0],
-            at,
-        )?;
-        self.loops
-            .last_mut()
-            .ok_or_else(missing)?
-            .seq_for
-            .as_mut()
-            .ok_or_else(missing)?
-            .elem_loan = loan;
+        self.deliver_advanced_list_element(delivery, element_ty, at)?;
         self.nested_borrowed_rebind.continuation = Some((row, next_g));
         require!(matches!(self.statement(body)?, Lowered::Unit));
         require!(self.nested_borrowed_rebind.continuation.is_none());
