@@ -1,7 +1,12 @@
 //! Physical loop-entry and backedge transport, before any terminal capture or invocation.
 use super::*;
-use crate::ssa::{model::SsaTypeKind, refine::body::BlockRef};
+use crate::ssa::{
+    model::SsaTypeKind,
+    refine::body::{BlockRef, RStmt},
+};
 use lang_frontend::type_checking::UnitSequentialIterationBinding;
+
+mod formation;
 
 /// Admitted lexical rotation and the exact initial prior retirement row.
 pub(super) enum Transfer {
@@ -142,18 +147,12 @@ impl Builder<'_, '_> {
         let at_op = |pattern: &dyn Fn(&ROp) -> bool| ops.iter().position(|s| pattern(&s.op));
         let old_g =
             at_op(&|op| matches!(op,ROp::Drop{owner}if *owner==thin_g)).ok_or_else(missing)?;
-        let ctor = at_op(&|op| matches!(op, ROp::ContainerConstruct { .. })).ok_or_else(missing)?;
-        let new_f =
-            at_op(&|op| matches!(op,ROp::ClosureConstruct{closure,..}if *closure==captured))
-                .ok_or_else(missing)?;
-        let ROp::ClosureConstruct { captures, .. } = &ops[new_f].op else {
-            return Err(missing());
-        };
-        let [donor] = captures.as_slice() else {
-            return Err(missing());
-        };
-        let first_xs = *ops[ctor].results.first().ok_or_else(missing)?;
-        let first_f_result = *ops[new_f].results.first().ok_or_else(missing)?;
+        let formation::OwnedList {
+            at: ctor,
+            list: first_xs,
+            closure,
+        } = formation::owned_list(ops, captured).ok_or_else(missing)?;
+        let (new_f, first_f_result, donor) = (closure.at, closure.holder, closure.capture);
         let g_commit = ops
             .iter()
             .position(|op| {
@@ -168,11 +167,11 @@ impl Builder<'_, '_> {
                     && matches!(op.op,ROp::Alias{source} if alias_root(ops,source,thin_f)==Some(first_f_result))
             })
             .ok_or_else(missing)?;
-        require!(alias_root(ops, *donor, thin_f) == Some(first_xs));
+        require!(alias_root(ops, donor, thin_f) == Some(first_xs));
         require!(old_g < g_commit && g_commit < new_f && ctor < new_f && new_f < f_commit);
         require!(
             !ops.iter().any(
-                |i| matches!(i.op,ROp::Drop{owner}if [thin_f,*donor,first_xs].contains(&owner))
+                |i| matches!(i.op,ROp::Drop{owner}if [thin_f,donor,first_xs].contains(&owner))
             )
         );
         // Second guarded edge has captured f and thin g. Do not feed this
@@ -244,19 +243,12 @@ impl Builder<'_, '_> {
         let locate = |pattern: &dyn Fn(&ROp) -> bool| ops.iter().position(|s| pattern(&s.op));
         let old_g =
             locate(&|op| matches!(op,ROp::Drop{owner}if *owner==previous)).ok_or_else(missing)?;
-        let new_xs =
-            locate(&|op| matches!(op, ROp::ContainerConstruct { .. })).ok_or_else(missing)?;
-        let value =
-            locate(&|op| matches!(op,ROp::ClosureConstruct{closure,..}if *closure==captured))
-                .ok_or_else(missing)?;
-        let ROp::ClosureConstruct { captures, .. } = &ops[value].op else {
-            return Err(missing());
-        };
-        let [donor] = captures.as_slice() else {
-            return Err(missing());
-        };
-        let second_xs = *ops[new_xs].results.first().ok_or_else(missing)?;
-        let second_f = *ops[value].results.first().ok_or_else(missing)?;
+        let formation::OwnedList {
+            at: new_xs,
+            list: second_xs,
+            closure,
+        } = formation::owned_list(ops, captured).ok_or_else(missing)?;
+        let (value, second_f, donor) = (closure.at, closure.holder, closure.capture);
         let installed_g = ops
             .iter()
             .position(|op| {
@@ -271,13 +263,15 @@ impl Builder<'_, '_> {
                     && matches!(op.op,ROp::Alias{source:s} if alias_root(ops,s,fresh)==Some(second_f))
             })
             .ok_or_else(missing)?;
-        require!(alias_root(ops, *donor, fresh) == Some(second_xs));
+        require!(alias_root(ops, donor, fresh) == Some(second_xs));
         require!((first_xs) != (second_xs));
         require!((first_f_result) != (second_f));
         require!(
             old_g < installed_g && installed_g < value && new_xs < value && value < installed_f
         );
-        require!(!ops.iter().any(|op|matches!(op.op,ROp::Drop{owner} if [fresh,next_g,*donor,second_xs].contains(&owner))));
+        require!(!ops.iter().any(
+            |op| matches!(op.op,ROp::Drop{owner} if [fresh,next_g,donor,second_xs].contains(&owner))
+        ));
         let steady = self.body.block();
         let repeat = self.body.block();
         let full_exit = self.body.block();
@@ -337,24 +331,18 @@ impl Builder<'_, '_> {
         let saved =
             get(&|op| matches!(op.op,ROp::Alias{source}if source==next_f)).ok_or_else(missing)?;
         let installed_g = get(&|op| op.results == [next_g]).ok_or_else(missing)?;
-        let xs_new =
-            get(&|op| matches!(op.op, ROp::ContainerConstruct { .. })).ok_or_else(missing)?;
-        let new_closure =
-            get(&|op| matches!(op.op,ROp::ClosureConstruct{closure,..}if closure==captured))
-                .ok_or_else(missing)?;
+        let formation::OwnedList {
+            at: xs_new,
+            list: steady_xs,
+            closure,
+        } = formation::owned_list(ops, captured).ok_or_else(missing)?;
+        let (new_closure, steady_f, capture) = (closure.at, closure.holder, closure.capture);
         let installed_f = get(&|op| op.results == [next_f]).ok_or_else(missing)?;
-        let steady_xs = *ops[xs_new].results.first().ok_or_else(missing)?;
-        let steady_f = *ops[new_closure].results.first().ok_or_else(missing)?;
         require!(
             matches!(ops[installed_g].op,ROp::Alias{source}if alias_root(ops,source,next_f)==Some(next_f))
         );
         require!(matches!(ops[installed_f].op,ROp::Alias{source}if source==steady_f));
-        let ROp::ClosureConstruct { captures, .. } = &ops[new_closure].op else {
-            return Err(missing());
-        };
-        require!(
-            matches!(captures.as_slice(),[capture] if alias_root(ops,*capture,next_f)==Some(steady_xs))
-        );
+        require!(alias_root(ops, capture, next_f) == Some(steady_xs));
         require!(
             (match transfer {
                 Transfer::ViaLocal => saved < old_drop,
@@ -386,11 +374,7 @@ impl Builder<'_, '_> {
 
 // Resolve only normal local moves; stop at the actual incoming owner even
 // when its lexical slot has since acquired a different definition in this block.
-fn alias_root(
-    ops: &[crate::ssa::refine::body::RStmt],
-    mut slot: Slot,
-    incoming: Slot,
-) -> Option<Slot> {
+fn alias_root(ops: &[RStmt], mut slot: Slot, incoming: Slot) -> Option<Slot> {
     for _ in 0..ops.len() {
         if slot == incoming {
             return Some(slot);
