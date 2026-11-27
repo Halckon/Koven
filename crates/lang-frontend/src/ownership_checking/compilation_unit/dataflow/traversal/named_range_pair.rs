@@ -24,11 +24,21 @@ pub(super) struct Site {
     choice: ExpressionId,
     returned: ExpressionId,
     deliveries: [(ExpressionId, ExpressionId); 2],
+    right_entry: bool,
 }
 
 impl Site {
     pub(super) fn recognize(checker: &Checker<'_>, elements: &[StatementId]) -> Option<Self> {
-        let &[lhs, rhs, left, right, control, lread, rread, lmove, rmove] = elements else {
+        let (lhs, rhs, tail) = match elements {
+            [lhs, rhs, tail @ ..] if tail.len() == 7 => (*lhs, Some(*rhs), tail),
+            [lhs, tail @ ..]
+                if tail.len() == 7 && Self::is_actual_function_root(checker, elements) =>
+            {
+                (*lhs, None, tail)
+            }
+            _ => return None,
+        };
+        let &[left, right, control, lread, rread, lmove, rmove] = tail else {
             return None;
         };
         let ast = checker.parsed.ast();
@@ -92,7 +102,7 @@ impl Site {
         else {
             return None;
         };
-        let (_, condition_node) = (name(*condition)?, exp(*condition)?);
+        let (condition_symbol, condition_node) = (name(*condition)?, exp(*condition)?);
         let returned = keyword_arm(*then_branch)?;
         if checker
             .typed
@@ -100,6 +110,14 @@ impl Site {
             .and_then(|ty| checker.typed.types().get(ty))
             != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
             || !matches!(condition_node.payload(), Expression::Name)
+            || (rhs.is_none()
+                && (checker.symbol_kind(condition_symbol)
+                    != Some(crate::name_resolution::SymbolKind::ValueParameter)
+                    || checker
+                        .bindings
+                        .get(&condition_symbol)
+                        .map(|row| row.kind())
+                        != Some(crate::ownership_checking::OwnershipBindingKind::Shared)))
             || !matches!(
                 exp(returned)?.payload(),
                 Expression::Return { value: None, .. }
@@ -136,9 +154,6 @@ impl Site {
             return None;
         }
         let side = |owned, carrier, observe, moved| {
-            let (VariableKind::Val, root, init) = local(owned)? else {
-                return None;
-            };
             let (VariableKind::BorrowVal(_), binding, initializer) = local(carrier)? else {
                 return None;
             };
@@ -151,6 +166,26 @@ impl Site {
             };
             let [source, count] = arguments.as_slice() else {
                 return None;
+            };
+            let (root, init) = match owned {
+                Some(owner) => {
+                    let (VariableKind::Val, root, init) = local(owner)? else {
+                        return None;
+                    };
+                    (root, Some(init))
+                }
+                None => {
+                    let root = name(source.value)?;
+                    let binding = checker.bindings.get(&root)?;
+                    if root.source_unit() != checker.source_unit
+                        || checker.symbol_kind(root)
+                            != Some(crate::name_resolution::SymbolKind::ValueParameter)
+                        || binding.kind() != crate::ownership_checking::OwnershipBindingKind::Owned
+                    {
+                        return None;
+                    }
+                    (root, None)
+                }
             };
             if origin.origin() != BorrowReturnOrigin::Parameter(0)
                 || origin.from_span().is_none()
@@ -178,7 +213,7 @@ impl Site {
                 (consume, argument),
             ))
         };
-        let l = side(lhs, left, lread, lmove)?;
+        let l = side(Some(lhs), left, lread, lmove)?;
         let r = side(rhs, right, rread, rmove)?;
         if l.0 == r.0
             || l.1 == r.1
@@ -191,7 +226,13 @@ impl Site {
             return None;
         }
         let forms = checker.indexed_list_forms()?;
-        for (_, _, init, _, owner_type, _) in [l, r] {
+        for (root, _, init, _, owner_type, _) in [l, r] {
+            let Some(init) = init else {
+                if checker.typed.symbol_type(root) != Some(owner_type) {
+                    return None;
+                }
+                continue;
+            };
             let (list, element) = (*forms.get(&checker.unit_expression(init))?)?;
             if list != owner_type
                 || checker.typed.types().get(element)
@@ -210,7 +251,17 @@ impl Site {
             choice,
             returned,
             deliveries: [l.5, r.5],
+            right_entry: rhs.is_none(),
         })
+    }
+
+    fn is_actual_function_root(checker: &Checker<'_>, elements: &[StatementId]) -> bool {
+        checker.current_receiver.is_none()
+            && checker.replacement_choice.function_body.is_some_and(|id| {
+                checker.parsed.ast().statements().get(id).ok().is_some_and(|body| {
+                    matches!(body.payload(), Statement::Block { elements: body } if body == elements)
+                })
+            })
     }
 
     pub(super) fn finish(
@@ -254,6 +305,7 @@ impl Site {
         Some(ClosedRangePair {
             lanes: [lane(0)?, lane(1)?],
             initializers: self.initializers.map(|id| checker.unit_expression(id)),
+            owned_entry: self.right_entry.then_some(self.roots[1]),
         })
     }
 

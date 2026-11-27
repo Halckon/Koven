@@ -7,8 +7,17 @@ use std::collections::BTreeMap;
 
 #[test]
 fn exact_named_range_pair_backend_retires_actual_sources() {
+    assert_named_range_pair_paths(super::SOURCE, false);
+}
+
+#[test]
+fn ordinary_mixed_named_range_pair_end_to_end_owns_entry_value() {
+    assert_named_range_pair_paths(&super::named_range_pair_owned_entry::mixed_source(), true);
+}
+
+fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
     for reverse in [false, true] {
-        let (program, entry) = unit_with_provider_order(super::SOURCE, "", reverse);
+        let (program, entry) = unit_with_provider_order(source, "", reverse);
         let module = program.module(entry.module()).unwrap();
         let run = module
             .functions
@@ -23,8 +32,20 @@ fn exact_named_range_pair_backend_retires_actual_sources() {
                     .then_some(inst.results.as_slice())
             })
             .collect();
-        let [[xs], [ys]] = owners.as_slice() else {
-            panic!("two original owners");
+        let (xs, ys) = if right_entry {
+            let [[xs]] = owners.as_slice() else {
+                panic!("one List constructed in the actual callee");
+            };
+            let [ys @ EntityId::Value(_), EntityId::Loan(_)] = run.blocks[0].parameters.as_slice()
+            else {
+                panic!("own List Value ABI and borrowed Boolean ABI");
+            };
+            (xs, ys)
+        } else {
+            let [[xs], [ys]] = owners.as_slice() else {
+                panic!("two original callee owners");
+            };
+            (xs, ys)
         };
         assert_ne!(xs, ys);
         let views: Vec<_> = run
@@ -168,8 +189,8 @@ fn exact_named_range_pair_backend_retires_actual_sources() {
                 ("source-end", 1),
                 ("range-end", 0),
                 ("source-end", 0),
-                ("drop", 1),
-                ("drop", 0),
+                ("drop", usize::from(!right_entry)),
+                ("drop", usize::from(right_entry)),
             ]
         );
         assert_eq!(
@@ -187,7 +208,12 @@ fn exact_named_range_pair_backend_retires_actual_sources() {
         );
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         if !reverse {
-            let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
+            let releases: &[usize] = if right_entry {
+                &[1, 0, 3, 2]
+            } else {
+                &[1, 0, 2, 3]
+            };
+            let output = run_counted_allocations_in_order(&llvm, releases);
             assert_success(
                 &output,
                 b"continues\nseven\nseventeen\nowner consumed\nowner consumed\n",

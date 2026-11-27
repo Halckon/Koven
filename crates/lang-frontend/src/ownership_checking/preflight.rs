@@ -355,7 +355,19 @@ impl CompilationUnitOwnership {
             let mut authorities = authorities;
             for pair in pairs {
                 let [left, right] = pair.lanes;
+                let drops_expected = [right.root, left.root];
+                let drops_expected = match pair.owned_entry {
+                    None => Some(drops_expected),
+                    Some(root)
+                        if root == right.root
+                            && self.binding_kind(root) == Some(OwnershipBindingKind::Owned) =>
+                    {
+                        Some([left.root, right.root])
+                    }
+                    Some(_) => None,
+                };
                 let shape = || {
+                    let drops_expected = drops_expected?.map(UnitDropTarget::Named);
                     let exit = left.terminal?;
                     let source = left.control.source_unit();
                     let point = UnitDropPoint::ControlTransfer(exit);
@@ -368,7 +380,7 @@ impl CompilationUnitOwnership {
                         && left.consumed_operand != right.consumed_operand
                         && pair.initializers[0] != pair.initializers[1]
                         && pair_early_ends.get(&point).is_some_and(|rows| rows.as_slice() == [right.binding, left.binding])
-                        && pair_early_drops.get(&point).is_some_and(|rows| rows.as_slice() == [UnitDropTarget::Named(right.root), UnitDropTarget::Named(left.root)])
+                        && pair_early_drops.get(&point).is_some_and(|rows| rows.as_slice() == drops_expected)
                         && pair.lanes.into_iter().zip(pair.initializers).all(|(lane, init)| {
                             [left.binding, right.binding].iter().all(|id| *id != lane.root)
                                 && lane.binding.source_unit() == source && lane.root.source_unit() == source

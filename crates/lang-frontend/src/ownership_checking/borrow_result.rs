@@ -350,6 +350,7 @@ pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
 pub(crate) struct ClosedRangePair<E, S, P> {
     pub(crate) lanes: [ClosedRangeJoin<E, S, P>; 2],
     pub(crate) initializers: [E; 2],
+    pub(crate) owned_entry: Option<S>,
 }
 
 /// Distinct checked transfer roles for a named Range loop. A continue cannot

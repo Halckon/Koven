@@ -2,7 +2,8 @@
 use crate::ssa::unit_lower_test_support::parsed;
 use lang_frontend::{
     name_resolution::{
-        SourceUnitId, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        SourceUnitId, SourceUnitInput, ValidatedCompilationUnitNames, index_compilation_unit,
+        resolve_compilation_unit_names,
     },
     ownership_checking::{
         CompilationUnitOwnership, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
@@ -10,7 +11,9 @@ use lang_frontend::{
     },
     parser::ParsedFile,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, standard_environments},
+    type_checking::{
+        ValidatedCompilationUnitTypes, check_compilation_unit_types, standard_environments,
+    },
 };
 
 const SOURCE: &str = r#"package app
@@ -43,6 +46,21 @@ fn probe(
     ParsedFile,
     SourceUnitId,
     CompilationUnitOwnership,
+) {
+    let (sources, app, unit, owned, _, _) = probe_products(text, reverse);
+    (sources, app, unit, owned)
+}
+
+fn probe_products(
+    text: &str,
+    reverse: bool,
+) -> (
+    SourceMap,
+    ParsedFile,
+    SourceUnitId,
+    CompilationUnitOwnership,
+    ValidatedCompilationUnitNames,
+    ValidatedCompilationUnitTypes,
 ) {
     let mut sources = SourceMap::new();
     let (std_id, std) = parsed(
@@ -82,7 +100,7 @@ fn probe(
         .unwrap();
     let owned =
         check_compilation_unit_ownership(&sources, &inputs, &names, &type_env, &types).unwrap();
-    (sources, app, app_unit, owned)
+    (sources, app, app_unit, owned, names, types)
 }
 
 #[test]
@@ -207,3 +225,6 @@ fn exact_named_range_pair_frontend_owns_both_cuts() {
 
 #[path = "named_range_pair_native.rs"]
 mod named_range_pair_native;
+
+#[path = "named_range_pair_owned_entry.rs"]
+mod named_range_pair_owned_entry;
