@@ -1,4 +1,5 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
+mod branch_child;
 mod closed_range_join;
 mod entry_string;
 mod lexical_end;
@@ -338,6 +339,7 @@ fn scope_has_binding(
 
 #[derive(Default)]
 struct ScopeIndexes<'facts> {
+    branch_children: std::cell::OnceCell<branch_child::Index<'facts>>,
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
@@ -456,6 +458,23 @@ fn validate_binding<'facts>(
         fact.marker_span(),
         |marker, scope| scope_member(marker, scope, false),
     );
+    if let (Some(scope), Some(indexes), Some(allowed)) =
+        (scope, scope_indexes, &mut allowed_controls)
+        && let Some(control) = branch_child::candidate(file, scope)
+        && let Some(control) = branch_child::admitted(
+            file,
+            names,
+            typed,
+            indexes
+                .branch_children
+                .get_or_init(|| branch_child::Index::build(names, owned)),
+            fact,
+            scope,
+            control,
+        )
+    {
+        allowed.insert(control.index());
+    }
     let builtin = |expression| match typed
         .expression_type(UnitExpressionId::new(
             fact.binding().source_unit(),

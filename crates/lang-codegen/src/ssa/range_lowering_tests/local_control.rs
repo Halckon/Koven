@@ -4,6 +4,9 @@ use super::*;
 #[path = "local_control_metadata.rs"]
 mod metadata;
 
+#[path = "local_control_derived_branch.rs"]
+mod derived_branch;
+
 pub(in crate::ssa) use self::short_circuit::boundary::local_control_support as support;
 
 pub(in crate::ssa) use super::scalar_counts::local_control_assertions as assertions;
@@ -542,9 +545,13 @@ mod boundary {
     }
 
     #[test]
-    fn range_local_control_rejects_carrier_call_results() {
+    fn ordinary_branch_child_range_accepts_original_two_layouts() {
         let carrier = "if(flag){read(take(part,1))}else{read(part)}";
-        reject("new-carrier-in-arm", &scoped(carrier), carrier);
+        let consumer = scoped(carrier);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, carrier, pipeline)
+                .require_success("original branch-local child fixture");
+        }
     }
 }
 
