@@ -37,7 +37,7 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 `UnsupportedNode`。[ADR-0034 §4](../adr/accepted/0034-refine-closures-and-callable-views.md#4-value-位置保留-concrete-identity)
 明确将 Value callable 参数排除在现有 ABI 外。旧的环境身份与 `CallReturn` 清理断言暂留；
 不能把入口拒绝当作这两项断言的等价迁移，也不为退役而打开 owned ABI。无 `own` 的 Borrow
-变体走同一 ADR 的非拥有 callable view，单独验收。
+变体走同一 ADR 的非拥有 callable view，单独验收。[独立的原样循环头见证](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs) `loop_phi_layout_keeps_uncaptured_owned_parameter_in_header` 要求同一具名入口拥有者 `action` 留在 Header，形成来源为空但拥有者并不缺失，耗尽后仍调用它。[Borrow callable view 对照](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/callable_slots.rs)不拥有传入值；[已迁移的不变闭包循环](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/conditional_alias_for.rs)有真实形成来源。两者均不能替代该旧见证，保留。
 [旧快照用例](../../crates/lang-frontend/tests/ownership_iteration/replacement_snapshots.rs)
 `snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` 也含 `own cb`，但另有不能丢掉的
 合流合同：两臂都绑定完整 RHS，只有本地形成的一臂提供捕获来源，opaque 臂不应被编造来源。
@@ -85,7 +85,7 @@ ControlTransfer；每条边先结束捕获、清理环境，再释放来源，�
 
 D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
-或 loan。其余五个前端已发布迭代事实，但经普通 MemoryDocument SSA 入口仍各自拒绝：
+或 loan。[独立的 253 B 原样](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs) `loop_phi_layout_uses_distinct_statement_sources_before_body_choices` 在两种严格 Unit 布局均于 `xs`（188–190）报 L0164，不发布可验证 Unit；真实首轮两条互斥分支已能分别识别 `xs`／`ys` 的借用与 `f` 接收，尚无按既有 provider 落底连续登记下一元素、分别证明前代与同静态形成点的新闭包借用的合同。合法命名 Boolean 元素近邻仅证明实际落底先结束绑定再结束元素、保留 provider，以及独立耗尽结束来源；[已提取的元素登记](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/iteration.rs)不代表第二个运行时实例，也不放行原样。其余五个历史用例前端已发布迭代事实，但经普通 MemoryDocument SSA 入口仍各自拒绝：
 
 | 原测试位置 | 具体形状 | 当前卡点 |
 |---|---|---|
