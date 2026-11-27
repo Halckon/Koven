@@ -277,19 +277,7 @@ fn ordinary_shared_backing_range_pair_preserves_neighbor_rejections() {
     }
 }
 
-#[test]
-fn ordinary_carrier_pair_receipt_keeps_both_actual_terminal_dependencies() {
-    use crate::ssa::unit_lower::lower_owned_unit_with_entry;
-    use lang_frontend::{
-        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
-        ownership_checking::{
-            UnitPreflightFacts, check_compilation_unit_ownership, owned_compilation_unit_view,
-        },
-        type_checking::{
-            UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
-        },
-    };
-    const PROGRAM: &str = r#"package app
+const PAIRED_RANGE_RETURN_PROGRAM: &str = r#"package app
 import koven.algorithms.take
 fun id(xs: List<Int>): borrow List<Int> from xs = xs
 fun paired(a: View<Int>, b: View<Int>, own flag: Int): Unit {}
@@ -304,11 +292,25 @@ fun run(stop: Boolean): Unit {
 }
 fun main(): Unit { run(true); run(false) }
 "#;
+
+#[test]
+fn ordinary_carrier_pair_receipt_keeps_both_actual_terminal_dependencies() {
+    use crate::ssa::unit_lower::lower_owned_unit_with_entry;
+    use lang_frontend::{
+        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
+        ownership_checking::{
+            UnitPreflightFacts, check_compilation_unit_ownership, owned_compilation_unit_view,
+        },
+        type_checking::{
+            UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
+        },
+    };
+
     for (reverse, same_root) in [(false, false), (true, false), (false, true)] {
         let source_text = if same_root {
-            PROGRAM.replace("take(id(ys), n), if", "take(id(xs), n), if")
+            PAIRED_RANGE_RETURN_PROGRAM.replace("take(id(ys), n), if", "take(id(xs), n), if")
         } else {
-            PROGRAM.to_owned()
+            PAIRED_RANGE_RETURN_PROGRAM.to_owned()
         };
         let mut sources = SourceMap::new();
         let parse = crate::ssa::unit_lower_test_support::parsed;
@@ -665,4 +667,76 @@ fn assert_carrier_pair_cleanup(
             );
         }
     }
+}
+
+// The separate SSA oracle proves the two cleanup chains. This checks their
+// observable behavior through the ordinary path, with no experiment feature.
+#[test]
+fn ordinary_carrier_pair_releases_actual_native_backings_on_both_paths() {
+    let source = PAIRED_RANGE_RETURN_PROGRAM
+        .replace(
+            "fun paired(a: View<Int>, b: View<Int>, own flag: Int): Unit {}",
+            r#"fun paired(a: View<Int>, b: View<Int>, own flag: Int): Unit {
+                if (flag == 1) {
+                    for (item in a) { if (item == 7) { println("left-seven") } }
+                    for (item in b) { if (item == 17) { println("right-seventeen") } }
+                }
+            }"#,
+        )
+        .replace(
+            "fun consume(own xs: List<Int>): Unit {}",
+            r#"fun consume(own xs: List<Int>): Unit {
+                if (xs.size == 2) { println("left moved") }
+                else if (xs.size == 3) { println("right moved") }
+                else { println("unexpected List") }
+            }"#,
+        )
+        .replace("listOf(17, 23)", "listOf(17, 23, 29)")
+        .replace(
+            "fun main(): Unit { run(true); run(false) }",
+            r#"fun main(): Unit {
+                run(true); println("early returned")
+                run(false); println("normal returned")
+            }"#,
+        );
+    let (program, entry) =
+        crate::ssa::range_lowering_tests::unit_with_provider_order(&source, "", false);
+    let module = program.module(entry.module()).unwrap();
+    let main = module.function(entry).unwrap();
+    let launches = main
+        .instructions
+        .iter()
+        .filter_map(|instruction| match instruction.operation {
+            Operation::DirectCall { callee, .. }
+                if module.function(callee).unwrap().name.contains("run") =>
+            {
+                Some(callee)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [early, normal] = launches.as_slice() else {
+        panic!("two actual launches")
+    };
+    assert_eq!(early, normal);
+    let run = module.function(*early).unwrap();
+    let formations = run
+        .instructions
+        .iter()
+        .filter_map(|instruction| match &instruction.operation {
+            Operation::ContainerConstruct { elements, .. } => Some(elements.len()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        formations,
+        [2, 3],
+        "ground allocator ordinals in the actual left/right Lists"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
+    assert_success(
+        &output,
+        b"early returned\nleft-seven\nright-seventeen\nleft moved\nright moved\nnormal returned\n",
+    );
 }
