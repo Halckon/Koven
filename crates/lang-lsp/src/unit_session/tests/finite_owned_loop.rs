@@ -24,10 +24,14 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
         "{diagnostics:?}"
     );
     let session_snapshot = &good.snapshot.analysis;
-    let [source_id] = good.snapshot.source_ids.as_slice() else {
-        panic!("expected exactly one configured user source");
-    };
-    let (run, provider) = qualified_loop(session_snapshot, *source_id);
+    let configured_consumer = good
+        .config
+        .sources()
+        .iter()
+        .position(|source| source.uri().as_str() == CONSUMER_URI)
+        .expect("configured consumer URI");
+    let source_id = good.snapshot.source_ids[configured_consumer];
+    let (run, provider) = qualified_loop(session_snapshot, source_id);
     let owned = session_snapshot
         .owned()
         .expect("configured ownership product");
