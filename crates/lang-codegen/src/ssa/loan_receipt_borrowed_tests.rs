@@ -56,20 +56,37 @@ fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
 }
 
 #[test]
-fn other_borrowed_receiver_sequences_keep_compatibility() {
+fn three_unanchored_borrowed_receiver_calls_keep_compatibility() {
     let triple = SOURCE.replace(
         "{ node.touch() }",
         "{ node.touch(); node.touch(); node.touch() }",
     );
     verify_borrowed_receiver(&triple, &[("touch", ""); 3], false);
-    let distinct = "class Node { fun touch(): Int = 1; fun other(): Int = 2 }
+}
+
+const DISTINCT_IMPORTED_METHODS: &str = "class Node { fun touch(): Int = 1; fun other(): Int = 2 }
 fun run(node: Node): Unit { node.touch(); node.other() }";
-    verify_borrowed_receiver(distinct, &[("touch", ""), ("other", "")], false);
-    let anchored = distinct.replace(
+
+#[test]
+fn distinct_shared_imported_receiver_methods_refine_without_anchor_in_both_orders() {
+    verify_borrowed_receiver(
+        DISTINCT_IMPORTED_METHODS,
+        &[("touch", ""), ("other", "")],
+        true,
+    );
+    let reversed = DISTINCT_IMPORTED_METHODS
+        .replace("node.touch(); node.other()", "node.other(); node.touch()");
+    assert_ne!(reversed, DISTINCT_IMPORTED_METHODS);
+    verify_borrowed_receiver(&reversed, &[("other", ""), ("touch", "")], true);
+}
+
+#[test]
+fn anchored_distinct_shared_imported_receiver_methods_keep_dispatch() {
+    let anchored = DISTINCT_IMPORTED_METHODS.replace(
         "{ node.touch(); node.other() }",
         "{ val anchor: Int? = null; node.touch(); node.other() }",
     );
-    assert_ne!(anchored, distinct);
+    assert_ne!(anchored, DISTINCT_IMPORTED_METHODS);
     verify_borrowed_receiver(&anchored, &[("touch", ""), ("other", "")], true);
 }
 

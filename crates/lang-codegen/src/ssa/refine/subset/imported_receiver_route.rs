@@ -74,7 +74,7 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        // Each call must independently prove the same direct dispatch and borrowed root.
+        // Each call independently proves its own direct dispatch on the same borrowed root.
         // The imported entry loan, not a fresh locally owned loan, serves both calls.
         let mut previous = None;
         for statement in elements {
@@ -131,9 +131,8 @@ impl Checker<'_, '_> {
             if dispatch.target() != UnitCallableTarget::Symbol(member)
                 || !inputs.function_ids.contains_key(dispatch)
                 || !site.delegation().is_empty()
-                || previous.is_some_and(|(earlier, end, target)| {
-                    earlier == id || end > call_node.span().start() || target != dispatch
-                })
+                || previous
+                    .is_some_and(|(earlier, end)| earlier == id || end > call_node.span().start())
             {
                 return None;
             }
@@ -157,7 +156,7 @@ impl Checker<'_, '_> {
             {
                 return None;
             }
-            previous = Some((id, call_node.span().end(), dispatch));
+            previous = Some((id, call_node.span().end()));
         }
         Some(())
     }
