@@ -151,38 +151,13 @@ impl Builder<'_, '_> {
         let repeat = self.body.block();
         let full = self.body.block();
         let join = self.body.block();
-        for b in [steady, repeat, full] {
-            self.body.blocks[b.0].pinned.extend([fresh, source]);
-        }
-        self.body.blocks[steady.0].preserve_header = true;
-        self.advance_owned_carrier_cursor(seq, span)?;
-        self.goto(steady, span)?;
-        let mark = self.enter(steady);
-        self.leave_unclaimed(mark, span)?;
-        let boolean = inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Boolean)
-            .ok_or_else(missing)?;
-        let cond = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::LessThan,
-                left: seq.cursor,
-                right: length,
-            },
-            EntityType::Value(self.ssa_type(boolean, span)?),
+        self.enter_owned_carrier_steady(
+            seq,
+            length,
+            [steady, repeat, full],
+            &[fresh, source],
             span,
         )?;
-        self.terminate(
-            RTerm::Branch {
-                condition: cond,
-                when_true: repeat,
-                when_false: full,
-            },
-            span,
-        )?;
-        let mark = self.enter(repeat);
-        self.leave_unclaimed(mark, span)?;
         let element = self.value(
             ROp::ContainerElementPlace {
                 owner: source,
@@ -234,6 +209,54 @@ impl Builder<'_, '_> {
         let mark = self.enter(join);
         self.leave_unclaimed(mark, span)?;
         Ok(true)
+    }
+
+    /// Enter the real positive steady edge while retaining one typed provider
+    /// and the caller's exact physical carrier slots. The caller still owns
+    /// element creation and all source-specific retirement rows.
+    fn enter_owned_carrier_steady(
+        &mut self,
+        seq: SeqForFrame,
+        length: Slot,
+        [steady, repeat, exhausted]: [crate::ssa::refine::body::BlockRef; 3],
+        carried: &[Slot],
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        for block in [steady, repeat, exhausted] {
+            self.body.blocks[block.0]
+                .pinned
+                .extend(carried.iter().copied());
+        }
+        self.body.blocks[steady.0].preserve_header = true;
+        self.advance_owned_carrier_cursor(seq, span)?;
+        self.goto(steady, span)?;
+        let mark = self.enter(steady);
+        self.leave_unclaimed(mark, span)?;
+        let boolean = self
+            .inputs
+            .typed
+            .types()
+            .builtin(BuiltinType::Boolean)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let condition = self.value(
+            ROp::Compare {
+                operator: ComparisonOperator::LessThan,
+                left: seq.cursor,
+                right: length,
+            },
+            EntityType::Value(self.ssa_type(boolean, span)?),
+            span,
+        )?;
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: repeat,
+                when_false: exhausted,
+            },
+            span,
+        )?;
+        let mark = self.enter(repeat);
+        self.leave_unclaimed(mark, span)
     }
 
     fn advance_owned_carrier_cursor(

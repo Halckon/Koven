@@ -550,41 +550,13 @@ impl Builder<'_, '_> {
         let steady = self.body.block();
         let next_body = self.body.block();
         let exhausted = self.body.block();
-        for block in [steady, next_body, exhausted] {
-            self.body.blocks[block.0]
-                .pinned
-                .extend([carried, seq.source_loan]);
-        }
-        self.body.blocks[steady.0].preserve_header = true;
-        self.advance_owned_carrier_cursor(seq, span)?;
-        self.goto(steady, span)?;
-        let mark = self.enter(steady);
-        self.leave_unclaimed(mark, span)?;
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Boolean)
-            .ok_or_else(miss)?;
-        let condition = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::LessThan,
-                left: seq.cursor,
-                right: length,
-            },
-            EntityType::Value(self.ssa_type(boolean, span)?),
+        self.enter_owned_carrier_steady(
+            seq,
+            length,
+            [steady, next_body, exhausted],
+            &[carried, seq.source_loan],
             span,
         )?;
-        self.terminate(
-            RTerm::Branch {
-                condition,
-                when_true: next_body,
-                when_false: exhausted,
-            },
-            span,
-        )?;
-        let mark = self.enter(next_body);
-        self.leave_unclaimed(mark, span)?;
         let EntityType::Loan {
             kind: LoanKind::Shared,
             target,
