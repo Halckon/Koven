@@ -226,79 +226,7 @@ fn lower_unit_roots_impl(
             .map(|plan| (plan, false)),
     );
     for (plan, guarded) in thunks {
-        let parsed = parsed_by_source[plan.source_unit.index()];
-        let references = symbol_references(names, plan.source_unit, Namespace::Value);
-        let refine_callables = closure::refine_callables(&callable_plans, plan.thunk);
-        let entry = module.functions[plan.thunk.index()]
-            .entry_block()
-            .expect("planned unit closure thunk has entry");
-        let entities = module.functions[plan.thunk.index()]
-            .block(entry)
-            .expect("entry block exists")
-            .parameters
-            .clone();
-        let inputs = crate::ssa::refine::RefineInputs {
-            sources,
-            parsed,
-            while_scopes: &while_scopes[plan.source_unit.index()],
-            source_unit: plan.source_unit,
-            names,
-            typed,
-            owned,
-            owned_receiver_sequence_facts: None,
-            single_receiver_receipts: None,
-            single_receiver_facts: None,
-            drop_index: None,
-            constant_owned,
-            function_ids: &function_ids,
-            callable_returns: &callable_returns,
-            known_functions: &known_functions,
-            source_plan: &source_plan,
-            source_token: plan.source_token,
-            references: &references,
-            function_item: None,
-            body: crate::ssa::refine::RefineBody::Lambda(closure::refine_thunk(plan)),
-            return_type: plan.return_type,
-            receiver: None,
-            parameters: plan.parameter_symbols.clone(),
-            modes: plan.parameter_modes.clone(),
-            span: plan.span,
-            substitutions: &plan.substitutions,
-            static_self: plan.static_self,
-            callables: &refine_callables,
-            guarded_captures: None,
-            previous_choices: None,
-            alternative_owned: None,
-            rotating: None,
-            views: callable_abi.views(),
-            borrow_return: None,
-            carrier_return: None,
-        };
-        if !matches!(crate::ssa::refine::route(&inputs), CallableRoute::Refine) {
-            return Err(lowering_error(
-                LoweringErrorKind::UnsupportedNode,
-                plan.span,
-            ));
-        }
-        crate::ssa::refine::prepare_types(&inputs, &mut types, module)?;
-        let function = module
-            .functions
-            .get_mut(plan.thunk.index())
-            .expect("planned unit closure thunk exists");
-        let refine_types = crate::ssa::refine::RefineTypes {
-            type_ids: types.type_ids(),
-            heap_payloads: types.heap_payloads(),
-            field_indices: types.field_indices(),
-            enum_payloads: types.enum_payloads(),
-            map_results: &module.map_results,
-            nullable_maps: &module.nullable_maps,
-            ssa_types: &module.types,
-        };
-        let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
-        if guarded && result.is_err() {
-            return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
-        }
-        result?;
+        emit_thunk(&body_context, module, &mut types, plan, guarded)?;
     }
 
     for arm in guarded_plans.values() {
@@ -360,4 +288,87 @@ fn lower_unit_roots_impl(
     #[cfg(test)]
     multi_binding_publication.commit();
     Ok((program, entry_ids))
+}
+
+// A selected concrete plan keeps its source token, wrapper expression and thunk ID.
+fn emit_thunk(
+    context: &super::planned_body::PlannedBodyContext<'_>,
+    module: &mut crate::ssa::model::Module,
+    types: &mut super::type_lower::UnitTypeLowering,
+    plan: &closure::CallablePlan,
+    guarded: bool,
+) -> Result<(), LoweringError> {
+    let parsed = context.parsed_by_source[plan.source_unit.index()];
+    let references = symbol_references(context.names, plan.source_unit, Namespace::Value);
+    let refine_callables = closure::refine_callables(context.callable_plans, plan.thunk);
+    let entry = module.functions[plan.thunk.index()]
+        .entry_block()
+        .expect("planned unit closure thunk has entry");
+    let entities = module.functions[plan.thunk.index()]
+        .block(entry)
+        .expect("entry block exists")
+        .parameters
+        .clone();
+    let inputs = crate::ssa::refine::RefineInputs {
+        sources: context.sources,
+        parsed,
+        while_scopes: &context.while_scopes[plan.source_unit.index()],
+        source_unit: plan.source_unit,
+        names: context.names,
+        typed: context.typed,
+        owned: context.owned,
+        owned_receiver_sequence_facts: None,
+        single_receiver_receipts: None,
+        single_receiver_facts: None,
+        drop_index: None,
+        constant_owned: context.constant_owned,
+        function_ids: context.function_ids,
+        callable_returns: context.callable_returns,
+        known_functions: context.known_functions,
+        source_plan: context.source_plan,
+        source_token: plan.source_token,
+        references: &references,
+        function_item: None,
+        body: crate::ssa::refine::RefineBody::Lambda(closure::refine_thunk(plan)),
+        return_type: plan.return_type,
+        receiver: None,
+        parameters: plan.parameter_symbols.clone(),
+        modes: plan.parameter_modes.clone(),
+        span: plan.span,
+        substitutions: &plan.substitutions,
+        static_self: plan.static_self,
+        callables: &refine_callables,
+        guarded_captures: None,
+        previous_choices: None,
+        alternative_owned: None,
+        rotating: None,
+        views: context.callable_abi.views(),
+        borrow_return: None,
+        carrier_return: None,
+    };
+    if !matches!(crate::ssa::refine::route(&inputs), CallableRoute::Refine) {
+        return Err(lowering_error(
+            LoweringErrorKind::UnsupportedNode,
+            plan.span,
+        ));
+    }
+    crate::ssa::refine::prepare_types(&inputs, types, module)?;
+    let function = module
+        .functions
+        .get_mut(plan.thunk.index())
+        .expect("planned unit closure thunk exists");
+    let refine_types = crate::ssa::refine::RefineTypes {
+        type_ids: types.type_ids(),
+        heap_payloads: types.heap_payloads(),
+        field_indices: types.field_indices(),
+        enum_payloads: types.enum_payloads(),
+        map_results: &module.map_results,
+        nullable_maps: &module.nullable_maps,
+        ssa_types: &module.types,
+    };
+    let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
+    if guarded && result.is_err() {
+        return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
+    }
+    result
 }
