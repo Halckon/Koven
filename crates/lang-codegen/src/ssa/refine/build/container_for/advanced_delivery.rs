@@ -1,6 +1,9 @@
 //! A guarded true successor may create one next sequential List element loan.
 use super::*;
-use crate::ssa::{model::SsaTypeId, refine::body::{BlockRef, Slot}};
+use crate::ssa::{
+    model::SsaTypeId,
+    refine::body::{BlockRef, Slot},
+};
 
 /// The exact true edge of a physically emitted cursor-vs-length guard.
 pub(super) struct GuardedListDelivery {

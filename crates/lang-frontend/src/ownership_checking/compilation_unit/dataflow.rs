@@ -1,5 +1,4 @@
 //! Source-qualified body-local call ownership dataflow.
-
 mod assignment;
 mod borrow_binding;
 mod borrow_call_admission;
@@ -43,8 +42,8 @@ mod non_null_assertion;
 mod nullable_when;
 mod ownership_primitive;
 mod place_access;
+use place_access::add_parameter_label;
 mod places;
-use places::add_parameter_label;
 mod range_construction;
 mod rc;
 mod receiver;
@@ -65,7 +64,16 @@ mod short_circuit;
 mod source_collection;
 mod string;
 mod traversal;
-
+use super::{
+    LoanKind, OwnershipBindingKind, OwnershipCheckingError, Transferability,
+    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind,
+    UnitCallReceiverOwnershipContract, UnitClosureCaptureDescriptor, UnitClosureDescriptor,
+    UnitConditionalReceiverDeliveryFact, UnitConditionalReceiverDropFact,
+    UnitConstructionOwnershipPlan, UnitDropFact, UnitLoanFact, UnitLoanTarget,
+    UnitNonNullAssertionOwnershipPlan, UnitOwnershipBindingDescriptor, UnitOwnershipDeferredFact,
+    UnitOwnershipPlace, UnitRcOwnershipEffect, UnitReceiverOwnershipFact,
+    UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget, UnitValueDeliveryFact,
+};
 use crate::{
     ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, DiagnosticCode, Severity, codes},
@@ -80,23 +88,11 @@ use crate::{
         UnitExpressionId, UnitTypeId,
     },
 };
-use std::collections::BTreeMap;
-
-use super::{
-    LoanKind, OwnershipBindingKind, OwnershipCheckingError, Transferability,
-    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind,
-    UnitCallReceiverOwnershipContract, UnitClosureCaptureDescriptor, UnitClosureDescriptor,
-    UnitConditionalReceiverDeliveryFact, UnitConditionalReceiverDropFact,
-    UnitConstructionOwnershipPlan, UnitDropFact, UnitLoanFact, UnitLoanTarget,
-    UnitNonNullAssertionOwnershipPlan, UnitOwnershipBindingDescriptor, UnitOwnershipDeferredFact,
-    UnitOwnershipPlace, UnitRcOwnershipEffect, UnitReceiverOwnershipFact,
-    UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget, UnitValueDeliveryFact,
-};
 use flow::{
     AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, ExpressionUse, Flows, State,
     merge_state,
 };
-
+use std::collections::BTreeMap;
 pub(super) struct Analysis {
     pub(super) mixed_owned_breaks: BTreeMap<
         crate::type_checking::UnitStatementId,
@@ -185,6 +181,7 @@ pub(super) struct Analysis {
     pub(super) borrow_forward_transports: Vec<super::UnitBorrowForwardTransportFact>,
     pub(super) loan_action_observations: Vec<super::UnitLoanActionObservation>,
     pub(super) direct_call_loan_ends: Vec<super::UnitDirectCallLoanEndFact>,
+    pub(super) class_result_argument_unwinds: Vec<super::UnitDirectCallLoanEndFact>,
     pub(super) string_clone_loan_ends: Vec<crate::ownership_checking::UnitStringCloneLoanEndFact>,
     pub(super) loans: Vec<UnitLoanFact>,
     pub(super) borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
@@ -202,14 +199,11 @@ pub(super) struct Analysis {
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
 }
-
 mod inputs;
 pub use drop_planner::conditional_custody::Seal as ConditionalRangeCustody;
 pub(super) use inputs::{CallInputs, ClosureInputs};
-
 type ConstructionDescriptors =
     BTreeMap<SourceUnitId, BTreeMap<UnitExpressionId, UnitConstructionDescriptor>>;
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn analyze(
     sources: &SourceMap,
@@ -259,6 +253,7 @@ pub(super) fn analyze(
     let mut constant_materializations = Vec::new();
     let mut short_circuits = Vec::new();
     let mut entered_calls = std::collections::BTreeSet::new();
+    let mut interpolation_evaluations = BTreeMap::new();
     let mut call_dispatch = BTreeMap::new();
     let mut completed_arguments = std::collections::BTreeSet::new();
     let mut visited_lambdas = std::collections::BTreeSet::new();
@@ -273,6 +268,7 @@ pub(super) fn analyze(
     let mut borrow_forward_transports = Vec::new();
     let mut loan_action_observations = Vec::new();
     let mut direct_call_loan_ends = Vec::new();
+    let mut class_result_argument_unwinds = Vec::new();
     let mut string_clone_loan_ends = Vec::new();
     let mut exclusive_call_prefix_ends = Vec::new();
     let mut receiver_call_prefix_ends = Vec::new();
@@ -340,7 +336,6 @@ pub(super) fn analyze(
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
         crate::ownership_checking::range_producer::collect_unit(sources, inputs, names, typed)?;
-
     for source in names.index().source_units() {
         let input = inputs
             .iter()
@@ -402,7 +397,6 @@ pub(super) fn analyze(
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
-
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -449,6 +443,10 @@ pub(super) fn analyze(
         iteration_required_exits.extend(drop_analysis.iteration_required_exits);
         short_circuits.extend(checker.short_circuits.into_values());
         entered_calls.extend(checker.entered_calls);
+        super::super::callable_provenance::merge_interpolation_evaluations(
+            &mut interpolation_evaluations,
+            checker.interpolation_evaluations.into_values(),
+        );
         call_dispatch.extend(checker.call_dispatch);
         completed_arguments.extend(checker.completed_arguments);
         visited_lambdas.extend(checker.visited_lambdas);
@@ -456,6 +454,7 @@ pub(super) fn analyze(
         owner_observations.extend(drop_analysis.owner_observations);
         loan_action_observations.extend(drop_analysis.loan_action_observations);
         direct_call_loan_ends.extend(drop_analysis.direct_call_loan_ends);
+        class_result_argument_unwinds.extend(drop_analysis.class_result_argument_unwinds);
         string_clone_loan_ends.extend(drop_analysis.string_clone_loan_ends);
         borrow_call_handoffs.extend(drop_analysis.borrow_call_handoffs);
         borrow_call_transports.extend(drop_analysis.borrow_call_transports);
@@ -524,7 +523,6 @@ pub(super) fn analyze(
             loan_producers,
         ));
     }
-
     let diagnostics: Vec<Diagnostic> =
         ordered_unit_diagnostics(sources, names.index().source_units(), &diagnostics)?
             .into_iter()
@@ -547,6 +545,7 @@ pub(super) fn analyze(
             typed,
             &capture_index,
             entered_calls,
+            interpolation_evaluations,
             call_dispatch,
             completed_arguments,
         )
@@ -565,6 +564,7 @@ pub(super) fn analyze(
         borrow_return_origins.clear();
         loan_action_observations.clear();
         direct_call_loan_ends.clear();
+        class_result_argument_unwinds.clear();
         borrow_call_handoffs.clear();
         borrow_call_prefix_ends.clear();
         borrow_forward_transports.clear();
@@ -672,6 +672,7 @@ pub(super) fn analyze(
         owner_observations,
         loan_action_observations,
         direct_call_loan_ends,
+        class_result_argument_unwinds,
         string_clone_loan_ends,
         borrow_call_handoffs,
         borrow_call_transports,
@@ -694,7 +695,6 @@ pub(super) fn analyze(
         deferred,
     })
 }
-
 #[derive(Clone, Copy)]
 struct Codes {
     use_after_move: DiagnosticCode,
@@ -707,7 +707,6 @@ struct Codes {
     illegal_owned_capture: DiagnosticCode,
     non_transferable_delivery: DiagnosticCode,
 }
-
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
     conditional_alias: conditional_alias::Observations,
@@ -751,6 +750,7 @@ struct Checker<'a> {
         crate::ownership_checking::UnitMapIterationOwnershipPlan,
     >,
     entered_calls: std::collections::BTreeSet<UnitExpressionId>,
+    interpolation_evaluations: super::super::callable_provenance::InterpolationEvaluations,
     call_dispatch: BTreeMap<UnitExpressionId, bool>,
     completed_arguments: std::collections::BTreeSet<UnitExpressionId>,
     visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
@@ -814,7 +814,6 @@ struct Checker<'a> {
     checker_deferred: Vec<UnitOwnershipDeferredFact>,
     nullable_whens: nullable_when::Collection,
 }
-
 impl<'a> Checker<'a> {
     /// Only Phase 2 selected uses are values; their namespace is never evaluated.
     #[allow(clippy::too_many_arguments)]
@@ -911,6 +910,7 @@ impl<'a> Checker<'a> {
             iterations: BTreeMap::new(),
             map_iterations: BTreeMap::new(),
             entered_calls: std::collections::BTreeSet::new(),
+            interpolation_evaluations: BTreeMap::new(),
             call_dispatch: BTreeMap::new(),
             completed_arguments: std::collections::BTreeSet::new(),
             visited_lambdas: std::collections::BTreeSet::new(),

@@ -457,7 +457,12 @@ impl Builder<'_, '_> {
             if self.statement(terminal)? != Lowered::Unit || self.block != Some(edge) {
                 return Err(missing());
             }
-            let [invoke, retire] = &self.body.blocks[edge.0].statements[before..] else {
+            let operations = self.before_terminal_unit_binding(
+                terminal,
+                &self.body.blocks[edge.0].statements[before..],
+                span,
+            )?;
+            let [invoke, retire] = operations else {
                 return Err(missing());
             };
             if !matches!(&invoke.op, ROp::CallableInvoke { callable, arguments }

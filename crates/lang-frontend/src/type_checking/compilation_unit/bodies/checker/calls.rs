@@ -1,9 +1,5 @@
 //! SPEC-0197 compilation-unit source callable mapping、选择与 typed descriptor。
 mod candidate;
-use candidate::CallCandidate;
-
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::{Diagnostic, Severity, codes},
@@ -14,16 +10,17 @@ use crate::{
         BuiltinType, DeferredReason, ExternalTypeBinding, ParameterMode, TypeCheckingError,
         UnitCallArgumentDescriptor, UnitCallDescriptor, UnitCallReceiverDescriptor,
         UnitCallReceiverOrigin, UnitCallTarget, UnitCallableInstanceKey, UnitCallableSignature,
-        UnitExpressionId, UnitFunctionParameterType, UnitTypeId, UnitTypeKind,
+        UnitCallableTarget, UnitExpressionId, UnitFunctionParameterType, UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, MappingError, map_arguments, parameter_mode_span},
     },
 };
+use candidate::CallCandidate;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::lambda::PartialLambdaContext;
 use super::pending_constraints::PendingConstraints;
 use super::while_flow::PendingControlSite;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
-
 mod generic;
 mod member;
 mod overload;
@@ -861,6 +858,7 @@ impl BodyChecker<'_> {
                 mode,
                 category,
                 ty,
+                qualified_super: matches!(payload, Expression::SuperMember { .. }),
             })
         });
         let descriptors = mapping
@@ -894,6 +892,10 @@ impl BodyChecker<'_> {
             .insert(callee, crate::type_checking::ExpressionCategory::Temporary);
         self.parts.calls.push(UnitCallDescriptor {
             text_primitive: None,
+            display_requirement: self.display_requirement().is_some_and(|requirement| {
+                matches!(requirement.target(), UnitCallableTarget::Symbol(symbol)
+                    if candidate.target == UnitCallTarget::Symbol(symbol))
+            }),
             expression: UnitExpressionId::new(source, expression),
             instance: UnitCallableInstanceKey {
                 target: candidate.target,

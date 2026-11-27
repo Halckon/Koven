@@ -15,7 +15,7 @@ use lang_frontend::{
         BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, NamedRangeLoopTransfer,
         RangeUseFact, RangeUseSite, UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan,
         UnitDirectCallLoanEndFact, UnitDropFact, UnitDropPoint, UnitDropTarget,
-        UnitIterationOwnershipPlan, UnitLoanTarget,
+        UnitIterationOwnershipPlan, UnitLoanFact, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
@@ -25,8 +25,12 @@ use lang_frontend::{
 };
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
+
+type UnwindKey = (UnitExpressionId, UnitExpressionId, UnitExpressionId);
+type UnwindIndex = BTreeMap<UnwindKey, Vec<(usize, usize)>>;
+type TemporaryUnwindIndex = BTreeMap<(UnitExpressionId, UnitExpressionId), Vec<Span>>;
 
 type ScopeRows = Vec<(usize, usize)>;
 pub(super) type BindingFact = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
@@ -56,6 +60,8 @@ pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    direct_unwinds: OnceCell<UnwindIndex>,
+    temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     direct_call_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
@@ -465,6 +471,79 @@ impl RefineDropIndex {
         facts
             .get(*rows.get(&expression)?)
             .filter(|fact| fact.expression() == expression)
+    }
+
+    /// Use the source-qualified edge and operand identity before comparing the full loan.
+    pub(super) fn ends_before_drops(
+        index: Option<&Self>,
+        facts: [&[UnitDirectCallLoanEndFact]; 2],
+        transfer: UnitExpressionId,
+        loan: &UnitLoanFact,
+    ) -> bool {
+        let matches = |fact: &UnitDirectCallLoanEndFact| {
+            fact.point() == UnitDropPoint::ControlTransfer(transfer)
+                && fact.loan() == loan
+                && fact.preceding_drops() == 0
+        };
+        let Some(index) = index else {
+            return facts.into_iter().flatten().any(matches);
+        };
+        let rows = index.direct_unwinds.get_or_init(|| {
+            let mut rows = UnwindIndex::new();
+            for (table, facts) in facts.iter().enumerate() {
+                for (index, end) in facts.iter().enumerate() {
+                    if let UnitDropPoint::ControlTransfer(transfer) = end.point()
+                        && end.preceding_drops() == 0
+                    {
+                        rows.entry((transfer, end.loan().call(), end.loan().argument()))
+                            .or_default()
+                            .push((table, index));
+                    }
+                }
+            }
+            rows
+        });
+        rows.get(&(transfer, loan.call(), loan.argument()))
+            .is_some_and(|indices| {
+                indices
+                    .iter()
+                    .any(|&(table, index)| matches(&facts[table][index]))
+            })
+    }
+
+    /// Find the exact unconditional drop for a completed temporary on this edge.
+    pub(super) fn unconditional_temporary_drop(
+        index: Option<&Self>,
+        facts: &[UnitDropFact],
+        transfer: UnitExpressionId,
+        owner: UnitExpressionId,
+        origin: Span,
+    ) -> bool {
+        let key = (transfer, owner);
+        let eligible = |fact: &UnitDropFact| {
+            let (UnitDropPoint::ControlTransfer(transfer), UnitDropTarget::Temporary(owner)) =
+                (fact.point(), fact.target())
+            else {
+                return None;
+            };
+            (!fact.is_conditional_temporary()).then_some((transfer, owner))
+        };
+        let Some(index) = index else {
+            return facts
+                .iter()
+                .any(|fact| eligible(fact) == Some(key) && fact.value_origin() == origin);
+        };
+        let rows = index.temporary_unwinds.get_or_init(|| {
+            let mut rows = TemporaryUnwindIndex::new();
+            for fact in facts {
+                if let Some(key) = eligible(fact) {
+                    rows.entry(key).or_default().push(fact.value_origin());
+                }
+            }
+            rows
+        });
+        rows.get(&key)
+            .is_some_and(|origins| origins.contains(&origin))
     }
 
     /// Keep the real direct end sequence and point-relative drop counts.

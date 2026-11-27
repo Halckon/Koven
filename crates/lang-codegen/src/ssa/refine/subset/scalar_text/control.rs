@@ -23,15 +23,20 @@ pub(in crate::ssa::refine) fn accepts(inputs: &RefineInputs<'_>) -> bool {
     let (accepted, retry) = accepts_with_loop_route(inputs, LoopRoute::Existing);
     accepted
         || retry
-            && has_destructuring_candidate(inputs)
+            && has_loop_route_candidate(inputs)
             && accepts_with_loop_route(inputs, LoopRoute::Candidate).0
 }
 
 // Span membership only avoids a retry on unrelated files. The retry itself must
 // see the descriptor through this callable's normal reachable-body traversal.
-fn has_destructuring_candidate(inputs: &RefineInputs<'_>) -> bool {
+fn has_loop_route_candidate(inputs: &RefineInputs<'_>) -> bool {
     let Some(scope) = inputs.scope_span() else {
         return false;
+    };
+    let inside = |span: Span| {
+        span.source_id() == scope.source_id()
+            && scope.start() <= span.start()
+            && span.end() <= scope.end()
     };
     inputs.typed.destructurings().iter().any(|descriptor| {
         let statement = descriptor.statement();
@@ -42,13 +47,13 @@ fn has_destructuring_candidate(inputs: &RefineInputs<'_>) -> bool {
                 .ast()
                 .statements()
                 .get(statement.statement())
-                .is_ok_and(|node| {
-                    let span = node.span();
-                    span.source_id() == scope.source_id()
-                        && scope.start() <= span.start()
-                        && span.end() <= scope.end()
-                })
-    })
+                .is_ok_and(|node| inside(node.span()))
+    }) || inputs
+        .parsed
+        .ast()
+        .expressions()
+        .iter()
+        .any(|(_, node)| matches!(node.payload(), Expression::When { .. }) && inside(node.span()))
 }
 
 impl Checker<'_, '_> {

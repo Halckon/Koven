@@ -3,17 +3,18 @@
 //! function pointers or closures, and lambda bodies lower as thunks.
 mod argument_storage;
 mod conditional_target;
+mod direct_unwind;
 mod joins;
 
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind},
+    ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitLoanTarget},
     parser::Expression,
     source::Span,
     type_checking::{
         Copyability, ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitCallDescriptor, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -685,32 +686,6 @@ impl Checker<'_, '_> {
             })
     }
 
-    pub(super) fn is_extension_call(
-        &self,
-        descriptor: &lang_frontend::type_checking::UnitCallDescriptor,
-    ) -> bool {
-        match descriptor.target() {
-            UnitCallTarget::Declaration(id) => self
-                .inputs
-                .typed
-                .signatures()
-                .declaration(id)
-                .and_then(|signature| signature.callable())
-                .is_some_and(|callable| {
-                    callable.range_extension().is_some() || callable.text_extension().is_some()
-                }),
-            _ => false,
-        }
-    }
-
-    pub(super) fn named_nothing_call(&self, call: &UnitCallDescriptor) -> bool {
-        matches!(
-            call.target(),
-            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-        ) && !call.aborts()
-            && self.nothing(self.c(call.return_type()))
-    }
-
     pub(super) fn call(&mut self, expression: ExpressionId, values: &[ExpressionId]) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.call(id) else {
@@ -721,6 +696,10 @@ impl Checker<'_, '_> {
             .source_plan
             .call_site(self.inputs.source_token, id);
         let prefix_only = site.is_some_and(|site| site.dispatch_key().is_none());
+        let unit_site = site.is_some_and(|site| {
+            self.inputs.owned.call_may_dispatch(id) == Some(site.dispatch_key().is_some())
+        });
+        let mut unit_prefix = false;
         let borrow_prefix =
             descriptor.borrow_return().is_some() && self.inputs.abandoned_borrow_result_call(id);
         let is_extension = self.is_extension_call(descriptor);
@@ -747,13 +726,22 @@ impl Checker<'_, '_> {
                             self.inputs.owned.call_argument_completed(self.id(value))
                         })
                 })
-                .all(|argument| match argument.mode() {
-                    ParameterMode::Value => self.storage_type(self.c(argument.parameter_type())),
-                    ParameterMode::Borrow => {
-                        self.storage_type(self.c(argument.parameter_type()))
-                            || self.view_function(self.c(argument.parameter_type()))
-                    }
-                    ParameterMode::Inout => self.storage_type(self.c(argument.parameter_type())),
+                .all(|argument| {
+                    let parameter = self.c(argument.parameter_type());
+                    self.storage_type(parameter)
+                        || (argument.mode() == ParameterMode::Borrow
+                            && self.view_function(parameter))
+                        || (unit_site
+                            && argument.mode() != ParameterMode::Inout
+                            && values.get(argument.argument_index()).is_some_and(|&value| {
+                                let supported = self.inputs.direct_unit_argument(
+                                    descriptor,
+                                    self.id(value),
+                                    parameter,
+                                );
+                                unit_prefix |= supported && prefix_only;
+                                supported
+                            }))
                 });
         // A call through a function value is further restricted to view parameters.
         let target = descriptor.prints_line()
@@ -788,6 +776,7 @@ impl Checker<'_, '_> {
         let ok = simple && target;
         self.migrated |= ok
             && (borrow_prefix
+                || unit_prefix
                 || is_extension
                 || sealed_receiver
                 || descriptor.text_primitive().is_some()

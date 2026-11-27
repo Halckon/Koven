@@ -5,6 +5,7 @@ pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod mixed_break;
 mod retained_provider;
 mod sequential_cursor;
+mod unit_terminal;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -85,6 +86,7 @@ impl Builder<'_, '_> {
         let exit = self.body.block();
         self.goto(header, span)?;
         let mark = self.enter(header);
+        let exit_temporaries = self.temporaries.clone();
         self.loops.push(LoopFrame {
             statement,
             continue_target: header,
@@ -103,6 +105,7 @@ impl Builder<'_, '_> {
             self.goto(header, span)?;
         }
         // Every `break` already dropped at `LoopExit` on its own path.
+        self.temporaries = exit_temporaries;
         let facts = self.collect_drops(UnitDropPoint::LoopExit(statement));
         self.finish_drops(&facts);
         if !frame.broken {
@@ -148,6 +151,7 @@ impl Builder<'_, '_> {
             let view = self.active_views.pop().expect("views boundary checked");
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
         }
+        self.drop_interpolation_prefixes(self.loops.len(), span)?;
         self.drops(UnitDropPoint::ControlTransfer(self.unit(expression)))?;
         if !is_break && let Some(seq) = frame.seq_for {
             self.advance_sequential_cursor(seq, span)?;
@@ -528,6 +532,7 @@ impl Builder<'_, '_> {
             .guarded_captures
             .and_then(|plans| plans.get(&statement_id))
             .cloned();
+        let exhausted_temporaries = self.temporaries.clone();
         let reached = if let Some((owner, call_span)) = retained {
             self.retained_provider_body(owner, call_span, loop_body, guarded.is_some(), span)?
         } else if let Some(guarded) = guarded {
@@ -550,6 +555,7 @@ impl Builder<'_, '_> {
             self.goto(header, span)?;
         }
 
+        self.temporaries = exhausted_temporaries;
         let mark = self.enter(exhausted);
         self.leave_unclaimed(mark, span)?;
         self.drops(UnitDropPoint::LoopExit(statement_id))?;
@@ -761,6 +767,7 @@ impl Builder<'_, '_> {
                 cursor_ty,
             }),
         });
+        let exhausted_temporaries = self.temporaries.clone();
         let reached = self.statement(loop_body)? != Lowered::Diverged;
         self.leave(mark, span)?;
         if reached {
@@ -776,6 +783,7 @@ impl Builder<'_, '_> {
             self.goto(header, span)?;
         }
 
+        self.temporaries = exhausted_temporaries;
         let mark = self.enter(exhausted);
         self.leave_unclaimed(mark, span)?;
         self.drops(UnitDropPoint::LoopExit(statement_id))?;

@@ -776,7 +776,11 @@ impl Builder<'_, '_> {
             {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
-            let ops = &self.body.blocks[block.0].statements[begin..];
+            let ops = self.before_terminal_unit_binding(
+                site.terminal.statement(),
+                &self.body.blocks[block.0].statements[begin..],
+                span,
+            )?;
             let [end, invoke, retire] = ops else {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             };

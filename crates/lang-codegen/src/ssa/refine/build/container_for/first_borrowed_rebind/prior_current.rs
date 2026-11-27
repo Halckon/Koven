@@ -71,24 +71,31 @@ impl Builder<'_, '_> {
             let begin = self.body.blocks[edge.0].statements.len();
             self.drops(UnitDropPoint::LoopExit(provider))?;
             self.loops.pop();
-            for (i, stmt) in terminals.into_iter().enumerate() {
-                if ordinal != 0 {
-                    self.nested_borrowed_rebind.continuation = Some((terminal_rows[i], roles[i]));
-                }
-                require!(matches!(self.statement(stmt)?, Lowered::Unit));
-                require!(self.nested_borrowed_rebind.continuation.is_none());
-            }
-            let [end, call_g, drop_g, call_f, drop_f] =
-                &self.body.blocks[edge.0].statements[begin..]
-            else {
+            let [end] = &self.body.blocks[edge.0].statements[begin..] else {
                 return Err(missing());
             };
-            require!(matches!(end.op,ROp::BorrowEnd{loan}if loan==source_loan));
-            for (call, drop, role) in [(call_g, drop_g, roles[0]), (call_f, drop_f, roles[1])] {
+            require!(matches!(end.op, ROp::BorrowEnd { loan } if loan == source_loan));
+            for (i, stmt) in terminals.into_iter().enumerate() {
+                let role = roles[i];
+                if ordinal != 0 {
+                    self.nested_borrowed_rebind.continuation = Some((terminal_rows[i], role));
+                }
+                let before = self.body.blocks[edge.0].statements.len();
+                require!(matches!(self.statement(stmt)?, Lowered::Unit));
+                require!(self.block == Some(edge));
+                require!(self.nested_borrowed_rebind.continuation.is_none());
+                let operations = self.before_terminal_unit_binding(
+                    stmt,
+                    &self.body.blocks[edge.0].statements[before..],
+                    at,
+                )?;
+                let [call, drop] = operations else {
+                    return Err(missing());
+                };
                 require!(
-                    matches!(&call.op,ROp::CallableInvoke{callable,arguments}if *callable==role && arguments.is_empty())
+                    matches!(&call.op, ROp::CallableInvoke { callable, arguments } if *callable == role && arguments.is_empty())
                 );
-                require!(matches!(drop.op,ROp::Drop{owner}if owner==role));
+                require!(matches!(drop.op, ROp::Drop { owner } if owner == role));
             }
             self.goto(join, at)?;
         }

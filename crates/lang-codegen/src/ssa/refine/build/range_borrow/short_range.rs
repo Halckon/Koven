@@ -317,4 +317,20 @@ impl Builder<'_, '_> {
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
         Ok(Some((loan, ancestors)))
     }
+
+    pub(super) fn range_index_operand(
+        &mut self,
+        slot: Slot,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        match self.body.slots[slot.0] {
+            EntityType::Value(_) => Ok(slot),
+            EntityType::Loan { target, .. } => self.value(
+                ROp::ReadLoan { loan: slot },
+                EntityType::Value(target),
+                span,
+            ),
+            EntityType::Place(_) => Err(error(LoweringErrorKind::InvalidModel, span)),
+        }
+    }
 }

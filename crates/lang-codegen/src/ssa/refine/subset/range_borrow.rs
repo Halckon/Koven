@@ -1,5 +1,7 @@
 //! Subset rules for `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`,
 //! and `borrow_return` / `carrier_return` contracts. They mirror `build/range_borrow.rs`.
+mod carrier_return;
+
 use std::collections::BTreeSet;
 
 use lang_frontend::{
@@ -9,22 +11,32 @@ use lang_frontend::{
         BorrowBindingStorage, BorrowSourceLoan, UnitDropPoint,
         UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
     },
-    parser::Expression,
+    parser::{Expression, WhenEntry},
     source::Span,
     type_checking::{
         BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability,
         IntrinsicTypeConstructor, IterationProvider, ParameterMode, UnitCallTarget,
-        UnitConstructionTarget, UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId,
-        UnitTypeId, UnitTypeKind,
+        UnitConstructionTarget, UnitExpressionId, UnitMapRequireValueDescriptor,
+        UnitSequentialIterationBinding, UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
 use super::Checker;
+use crate::ssa::lowering_support::boolean_literal_when_arms;
 
 impl Checker<'_, '_> {
     /// Returns true if the current function scope uses a construct that requires `ssa::refine`
     /// (`Inout`, ownership operations, or integer/range families retired from legacy lowering).
     pub(super) fn scope_requires_refine(&self) -> bool {
+        self.scope_has_refine_requirement(true)
+    }
+
+    /// Temporary iteration requires a When that was reached and admitted during traversal.
+    pub(super) fn scope_requires_refine_without_when(&self) -> bool {
+        self.scope_has_refine_requirement(false)
+    }
+
+    fn scope_has_refine_requirement(&self, include_when: bool) -> bool {
         if self.inputs.modes.contains(&ParameterMode::Inout)
             || self
                 .inputs
@@ -37,10 +49,10 @@ impl Checker<'_, '_> {
             return !self.inputs.owned.field_replacements().is_empty()
                 || !self.inputs.typed.ownership_primitives().is_empty();
         };
-        self.span_requires_refine(scope)
+        self.span_requires_refine(scope, include_when)
     }
 
-    fn span_requires_refine(&self, scope: Span) -> bool {
+    fn span_requires_refine(&self, scope: Span, include_when: bool) -> bool {
         self.inputs
             .parsed
             .ast()
@@ -51,7 +63,7 @@ impl Checker<'_, '_> {
                 scope.source_id() == span.source_id()
                     && scope.start() <= span.start()
                     && span.end() <= scope.end()
-                    && self.expr_requires_refine(expr_id, node.payload())
+                    && self.expr_requires_refine(expr_id, node.payload(), include_when)
             })
             || self
                 .inputs
@@ -117,7 +129,12 @@ impl Checker<'_, '_> {
         )
     }
 
-    fn expr_requires_refine(&self, expr_id: ExpressionId, payload: &Expression) -> bool {
+    fn expr_requires_refine(
+        &self,
+        expr_id: ExpressionId,
+        payload: &Expression,
+        include_when: bool,
+    ) -> bool {
         let id = self.id(expr_id);
         let typed = self.inputs.typed;
         if typed.ownership_primitive(id).is_some()
@@ -196,7 +213,37 @@ impl Checker<'_, '_> {
                     || self.is_map_put_target(*target)
             }
             Expression::If { condition, .. } => self.if_requires_refine(*condition),
+            Expression::When {
+                subject, entries, ..
+            } if include_when => self.when_requires_refine(id, *subject, entries),
             _ => false,
+        }
+    }
+
+    fn when_requires_refine(
+        &self,
+        control: UnitExpressionId,
+        subject: Option<ExpressionId>,
+        entries: &[WhenEntry],
+    ) -> bool {
+        let Some(subject) = subject else {
+            return true;
+        };
+        let typed = self.inputs.typed;
+        if typed.nullable_when(control).is_some()
+            || typed.expression_falls_through(self.id(subject)) == Some(false)
+        {
+            return false;
+        }
+        match self.expression_type(subject).and_then(|ty| self.kind(ty)) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Boolean)) => {
+                matches!(
+                    boolean_literal_when_arms(self.inputs.parsed, entries),
+                    Ok(None)
+                )
+            }
+            Some(UnitTypeKind::Nullable(_)) | None => false,
+            Some(_) => true,
         }
     }
 
@@ -365,6 +412,31 @@ impl Checker<'_, '_> {
                 .is_some_and(|symbol| self.known.contains(&symbol))
     }
 
+    pub(super) fn returns_from_string_entry(&self, transfer: ExpressionId) -> bool {
+        let Some(source) = self.inputs.string_entry_source() else {
+            return false;
+        };
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(transfer) else {
+            return false;
+        };
+        let Expression::Return {
+            value: Some(value), ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        self.direct_place_symbol(*value) == Some(source)
+            || crate::ssa::provider::borrow_result::forwards_string_entry(
+                self.inputs.parsed,
+                self.inputs.names,
+                self.inputs.typed,
+                self.inputs.owned,
+                self.id(self.ungrouped(*value)),
+                source,
+            )
+            .is_some()
+    }
+
     pub(super) fn result_call(
         &mut self,
         expression: ExpressionId,
@@ -441,21 +513,45 @@ impl Checker<'_, '_> {
         {
             return false;
         }
+        let key = descriptor.key().expression();
+        self.map_require_receiver(descriptor)
+            && self.expression_type(expression) == Some(self.c(descriptor.value_type()))
+            && self.expression_type(key) == Some(self.c(descriptor.key_type()))
+            && (self.borrowed_string_name(key) || self.expression(key))
+    }
+
+    fn map_require_receiver(&self, descriptor: UnitMapRequireValueDescriptor) -> bool {
         let Some(map_ty) = self.expression_type_of(descriptor.receiver()) else {
             return false;
         };
-        let Some((key_ty, value_ty)) = self.map_kv(map_ty) else {
-            return false;
-        };
-        let key = descriptor.key().expression();
-        self.c(descriptor.key_type()) == key_ty
-            && self.c(descriptor.value_type()) == value_ty
-            && self.expression_type(expression) == Some(value_ty)
+        self.map_kv(map_ty)
+            == Some((
+                self.c(descriptor.key_type()),
+                self.c(descriptor.value_type()),
+            ))
             && self
                 .named_map_owner(descriptor.receiver().expression(), map_ty, true)
                 .is_some()
-            && self.expression_type(key) == Some(key_ty)
-            && (self.borrowed_string_name(key) || self.expression(key))
+    }
+
+    pub(super) fn abandoned_map_require_value(
+        &mut self,
+        descriptor: UnitMapRequireValueDescriptor,
+    ) -> bool {
+        let ok = if self
+            .inputs
+            .typed
+            .expression_falls_through(descriptor.receiver())
+            == Some(false)
+        {
+            self.expression(descriptor.receiver().expression())
+        } else {
+            self.map_require_receiver(descriptor)
+                && self.inputs.typed.expression_falls_through(descriptor.key()) == Some(false)
+                && self.expression(descriptor.key().expression())
+        };
+        self.migrated |= ok;
+        ok
     }
 
     pub(super) fn range_call(&mut self, expression: ExpressionId) -> bool {
@@ -846,63 +942,5 @@ impl Checker<'_, '_> {
         };
         self.migrated |= ok;
         ok
-    }
-
-    pub(super) fn carrier_return_body(
-        &mut self,
-        control_expr: ExpressionId,
-        value_expr: ExpressionId,
-    ) -> bool {
-        if self.inputs.carrier_return.is_none() {
-            return false;
-        }
-        let return_id = self.id(control_expr);
-        let value_id = self.id(value_expr);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_return_origins()
-            .iter()
-            .any(|f| f.expression() == return_id || f.expression() == value_id)
-        {
-            return false;
-        }
-        let actual = self.ungrouped(value_expr);
-        let id = self.id(actual);
-        let ok = if let Some(receipt) = self.inputs.inline_carrier_return(id) {
-            self.inline_carrier_return_body(actual, receipt)
-        } else {
-            self.range_call(value_expr)
-        };
-        self.migrated |= ok;
-        ok
-    }
-
-    fn inline_carrier_return_body(
-        &mut self,
-        actual: ExpressionId,
-        receipt: super::super::inline_range::InlineCarrierReturn,
-    ) -> bool {
-        let id = self.id(actual);
-        let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
-            return false;
-        };
-        let Expression::Call { arguments, .. } = node.payload() else {
-            return false;
-        };
-        let [source, count] = arguments.as_slice() else {
-            return false;
-        };
-        self.expression_type(actual)
-            .is_some_and(|ty| self.range_view_element(ty).is_some())
-            && self
-                .inputs
-                .source_plan
-                .call_site(self.inputs.source_token, id)
-                .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
-            && receipt.upstream.call() == self.id(source.value)
-            && self.result_call(source.value, receipt.upstream)
-            && self.expression(count.value)
     }
 }
