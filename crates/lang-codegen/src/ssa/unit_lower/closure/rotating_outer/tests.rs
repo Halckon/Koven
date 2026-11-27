@@ -1,4 +1,5 @@
 use super::*;
+mod same_root_companion;
 use crate::{native_tests::boxed_enum_tests::unit_source::UnitSource, ssa::model::EntityId};
 use lang_frontend::name_resolution::SymbolKind;
 

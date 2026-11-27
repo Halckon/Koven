@@ -18,7 +18,7 @@ impl DropPlanner<'_, '_> {
                 self.begin_owner_function(id);
                 let mut state = ValueState {
                     inherited_shared: inherited_shared_site::recognize(self.checker, id)
-                        .map(inherited_shared_site::Retention::AwaitChild),
+                        .map(|site| inherited_shared_site::Retention::AwaitChild(site, 0)),
                     ..ValueState::default()
                 };
                 if self.checker.receiver_context(name).is_some() {

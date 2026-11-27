@@ -93,7 +93,7 @@ Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处�
 | [原样默认 SSA/LLVM 与 Mac 原生](../../crates/lang-codegen/src/ssa/unit_lower/closure/mixed_owned_wrapper/break_tests.rs) | 具体 lambda 与函数返回的 callable 混用 | 461 B 原样已迁移；零轮保留薄 `f`，首轮 Break 两臂各把选中包装经实际 `next → f` 传出。先结束 provider，再调用／析构同一物理 holder；无回边或共同 callable phi。两布局的原样驱动及可观察近邻验证选中／未选 List 各唯一释放，额外末次调用仍拒绝。仅移除该旧延后见证，保留 opaque 参数用例 |
 | [recursive_capture_graph.rs](../../crates/lang-frontend/tests/ownership_iteration/recursive_capture_graph.rs) | 同一个 owner 分别进入互斥的两条父环境路径 | 捕获 `base` |
 | 同上 | 同一 lambda 的两次动态形成经两条父环境路径共存 | 捕获 `first` |
-| 同上 | 同一共享捕获经两条父环境路径共存 | 前端 L0164，捕获 `xs` |
+| 同上 | 同一共享捕获经两条父环境路径共存 | 原样仍在 `xs` 报 L0164；[不同形成点的正对照](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/tests/same_root_companion.rs)已验证两布局普通 SSA 和 Mac 原生：同一 List 的两条真实借用移入同一 wrapper 的不同字段，跨独立 provider 后读取两次、释放各分配一次。此对照不证明同一形成点的跨轮共存，不退役原样。 |
 | [原样严格 Unit 见证](../../crates/lang-frontend/src/ownership_checking/compilation_unit/formed_tests/read_only_environment.rs) | 原工厂／字面选择后从 enclosing 只读环境二次 move | 原样双布局 L0138，旧见证已退役；[合法近邻](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mixed_callable_two_fields.rs)只借父槽，真实工厂返回的薄指针与字面指针按实际条件进入同一物理父槽，跨空体 provider 后结束子借用 |
 
 历史五项 SSA 当时均为 `UnsupportedNode`；已迁移的原样以各自新证据为准。前端通过不代表
