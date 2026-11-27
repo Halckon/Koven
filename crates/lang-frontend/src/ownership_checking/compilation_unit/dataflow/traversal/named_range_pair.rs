@@ -25,22 +25,11 @@ pub(super) struct Site {
     returned: ExpressionId,
     deliveries: [(ExpressionId, ExpressionId); 2],
     right_entry: bool,
+    common_count: Option<UnitSymbolId>,
 }
 
 impl Site {
     pub(super) fn recognize(checker: &Checker<'_>, elements: &[StatementId]) -> Option<Self> {
-        let (lhs, rhs, tail) = match elements {
-            [lhs, rhs, tail @ ..] if tail.len() == 7 => (*lhs, Some(*rhs), tail),
-            [lhs, tail @ ..]
-                if tail.len() == 7 && Self::is_actual_function_root(checker, elements) =>
-            {
-                (*lhs, None, tail)
-            }
-            _ => return None,
-        };
-        let &[left, right, control, lread, rread, lmove, rmove] = tail else {
-            return None;
-        };
         let ast = checker.parsed.ast();
         let exp = |id| ast.expressions().get(id).ok();
         let stmt = |id| ast.statements().get(id).ok().map(|node| node.payload());
@@ -72,6 +61,52 @@ impl Site {
             matches!(expr.payload(), Expression::Name)
                 .then(|| checker.reference_symbol(expr.span()))
                 .flatten()
+        };
+        let common_count = match elements {
+            [_, count, tail @ ..]
+                if tail.len() == 6 && Self::is_actual_function_root(checker, elements) =>
+            {
+                local(*count).and_then(|(kind, count, init)| {
+                    (matches!(kind, VariableKind::Val)
+                        && matches!(exp(init)?.payload(), Expression::Literal(_))
+                        && checker.typed.types().get(checker.typed.symbol_type(count)?)
+                            == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                    .then_some(count)
+                })
+            }
+            _ => None,
+        };
+        let (lhs, rhs, left, right, control, lread, rread, lmove, rmove) = match elements {
+            [lhs, rhs, left, right, control, lread, rread, lmove, rmove] => (
+                *lhs,
+                Some(*rhs),
+                *left,
+                *right,
+                *control,
+                *lread,
+                *rread,
+                *lmove,
+                *rmove,
+            ),
+            [lhs, _, left, right, control, lread, rread, moved] if common_count.is_some() => (
+                *lhs,
+                Some(*lhs),
+                *left,
+                *right,
+                *control,
+                *lread,
+                *rread,
+                *moved,
+                *moved,
+            ),
+            [lhs, left, right, control, lread, rread, lmove, rmove]
+                if Self::is_actual_function_root(checker, elements) =>
+            {
+                (
+                    *lhs, None, *left, *right, *control, *lread, *rread, *lmove, *rmove,
+                )
+            }
+            _ => return None,
         };
         let typed = |id| {
             checker
@@ -197,7 +232,10 @@ impl Site {
                 || count.mode_marker.is_some()
                 || count.named_prefix.is_some()
                 || name(source.value) != Some(root)
-                || !matches!(exp(count.value)?.payload(), Expression::Literal(_))
+                || match common_count {
+                    Some(expected) => name(count.value) != Some(expected),
+                    None => !matches!(exp(count.value)?.payload(), Expression::Literal(_)),
+                }
                 || name(one(ordinary(observe)?, ParameterMode::Borrow)?.0) != Some(binding)
             {
                 return None;
@@ -215,7 +253,7 @@ impl Site {
         };
         let l = side(Some(lhs), left, lread, lmove)?;
         let r = side(rhs, right, rread, rmove)?;
-        if l.0 == r.0
+        if (l.0 == r.0) != common_count.is_some()
             || l.1 == r.1
             || l.3 == r.3
             || l.4 != r.4
@@ -224,6 +262,22 @@ impl Site {
                 .any(|binding| [l.0, r.0].contains(binding))
         {
             return None;
+        }
+        if common_count.is_some() {
+            let UnitCallTarget::Declaration(left_decl) = typed(l.3)?.target() else {
+                return None;
+            };
+            if checker
+                .names
+                .index()
+                .declarations()
+                .get(left_decl.index())?
+                .name()
+                != "take"
+                || checker.complementary_range_count(l.3, r.3) != common_count
+            {
+                return None;
+            }
         }
         let forms = checker.indexed_list_forms()?;
         for (root, _, init, _, owner_type, _) in [l, r] {
@@ -252,6 +306,7 @@ impl Site {
             returned,
             deliveries: [l.5, r.5],
             right_entry: rhs.is_none(),
+            common_count,
         })
     }
 
@@ -306,6 +361,7 @@ impl Site {
             lanes: [lane(0)?, lane(1)?],
             initializers: self.initializers.map(|id| checker.unit_expression(id)),
             owned_entry: self.right_entry.then_some(self.roots[1]),
+            common_backing: self.common_count.is_some(),
         })
     }
 
@@ -324,6 +380,13 @@ impl Site {
             return false;
         };
         let active = |id| state.borrow_bindings.contains_key(&self.bindings[id]);
+        if self.common_count.is_some_and(|count| {
+            !checker.formed_owned_locals.contains(&count)
+                || state.moved.contains_key(&count)
+                || state.moved.contains_key(&self.roots[0])
+        }) {
+            return false;
+        }
         if !active(1) || active(0) != (lane == 0) || state.borrow_bindings.len() != 2 - lane {
             return false;
         }

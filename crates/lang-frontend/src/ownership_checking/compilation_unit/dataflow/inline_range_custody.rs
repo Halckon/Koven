@@ -148,6 +148,15 @@ impl Checker<'_> {
     // The shared-root exception is one immediate pair of complementary
     // declaration providers with one immutable count, not a variadic protocol.
     fn proven_complementary_range_pair(&self, left: ExpressionId, right: ExpressionId) -> bool {
+        self.complementary_range_count(left, right)
+            .is_some_and(|count| self.formed_owned_locals.contains(&count))
+    }
+
+    pub(super) fn complementary_range_count(
+        &self,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> Option<UnitSymbolId> {
         let descriptor = |id| {
             let call = self.typed.call(self.unit_expression(id))?;
             let UnitCallTarget::Declaration(declaration) = call.target() else {
@@ -171,25 +180,21 @@ impl Checker<'_> {
             let [_, count] = arguments.as_slice() else {
                 return None;
             };
-            let count_id = count.value;
-            let count = ast.expressions().get(count_id).ok()?.span();
-            if !self.inline_range_count_is_immutable_local(count_id) {
+            let count = ast.expressions().get(count.value).ok()?;
+            let symbol = self.reference_symbol(count.span())?;
+            if !matches!(count.payload(), Expression::Name)
+                || self.variable_kinds.get(&symbol) != Some(&VariableKind::Val)
+            {
                 return None;
             }
-            Some((
-                declared.source_unit(),
-                declared.name(),
-                self.reference_symbol(count)?,
-            ))
+            Some((declared.source_unit(), declared.name(), symbol))
         };
-        let (Some((left_file, left, left_count)), Some((right_file, right, right_count))) =
-            (descriptor(left), descriptor(right))
-        else {
-            return false;
-        };
-        left_file == right_file
+        let (left_file, left, left_count) = descriptor(left)?;
+        let (right_file, right, right_count) = descriptor(right)?;
+        (left_file == right_file
             && left_count == right_count
-            && matches!((left, right), ("take", "drop") | ("drop", "take"))
+            && matches!((left, right), ("take", "drop") | ("drop", "take")))
+        .then_some(left_count)
     }
 
     // The destination (synchronous call or explicit binding) was proved

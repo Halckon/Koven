@@ -228,3 +228,6 @@ mod named_range_pair_native;
 
 #[path = "named_range_pair_owned_entry.rs"]
 mod named_range_pair_owned_entry;
+
+#[path = "named_range_common_backing.rs"]
+mod named_range_common_backing;

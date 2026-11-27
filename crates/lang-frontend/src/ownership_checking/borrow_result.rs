@@ -351,6 +351,7 @@ pub(crate) struct ClosedRangePair<E, S, P> {
     pub(crate) lanes: [ClosedRangeJoin<E, S, P>; 2],
     pub(crate) initializers: [E; 2],
     pub(crate) owned_entry: Option<S>,
+    pub(crate) common_backing: bool,
 }
 
 /// Distinct checked transfer roles for a named Range loop. A continue cannot

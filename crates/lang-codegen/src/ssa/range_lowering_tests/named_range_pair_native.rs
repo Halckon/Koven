@@ -7,15 +7,35 @@ use std::collections::BTreeMap;
 
 #[test]
 fn exact_named_range_pair_backend_retires_actual_sources() {
-    assert_named_range_pair_paths(super::SOURCE, false);
+    assert_named_range_pair_paths(super::SOURCE, Backing::DistinctLocals);
 }
 
 #[test]
 fn ordinary_mixed_named_range_pair_end_to_end_owns_entry_value() {
-    assert_named_range_pair_paths(&super::named_range_pair_owned_entry::mixed_source(), true);
+    assert_named_range_pair_paths(
+        &super::named_range_pair_owned_entry::mixed_source(),
+        Backing::RightEntry,
+    );
 }
 
-fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
+#[test]
+fn ordinary_common_backing_named_range_pair_keeps_source_through_second_observe() {
+    assert_named_range_pair_paths(
+        &super::named_range_common_backing::common_source(),
+        Backing::CommonLocal,
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backing {
+    DistinctLocals,
+    RightEntry,
+    CommonLocal,
+}
+
+fn assert_named_range_pair_paths(source: &str, backing: Backing) {
+    let common = backing == Backing::CommonLocal;
+    let right_entry = backing == Backing::RightEntry;
     for reverse in [false, true] {
         let (program, entry) = unit_with_provider_order(source, "", reverse);
         let module = program.module(entry.module()).unwrap();
@@ -41,13 +61,18 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
                 panic!("own List Value ABI and borrowed Boolean ABI");
             };
             (xs, ys)
+        } else if common {
+            let [[xs]] = owners.as_slice() else {
+                panic!("one original backing List");
+            };
+            (xs, xs)
         } else {
             let [[xs], [ys]] = owners.as_slice() else {
                 panic!("two original callee owners");
             };
             (xs, ys)
         };
-        assert_ne!(xs, ys);
+        assert_eq!(xs == ys, common);
         let views: Vec<_> = run
             .instructions
             .iter()
@@ -55,7 +80,7 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
                 let Operation::RangeCall { source, callee, .. } = inst.operation else {
                     return None;
                 };
-                assert!(module.function(callee).unwrap().name.contains("take"));
+
                 let [EntityId::Value(view), EntityId::Loan(loan)] = inst.results.as_slice() else {
                     panic!("actual view + protection");
                 };
@@ -80,6 +105,7 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
                     EntityId::Value(*view),
                     EntityId::Loan(*loan),
                     EntityId::Loan(source),
+                    module.function(callee).unwrap().name.as_str(),
                 ))
             })
             .collect();
@@ -90,6 +116,13 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
         assert_ne!(left.1, right.1);
         assert_ne!(left.2, right.2);
         assert_ne!(left.3, right.3);
+        assert!(left.4.contains("take"));
+        assert!(right.4.contains(if common { "drop" } else { "take" }));
+        let producer = |id| {
+            run.instructions
+                .iter()
+                .find(|inst| inst.results.contains(&id))
+        };
         let TerminatorKind::Conditional {
             when_true,
             when_false,
@@ -149,14 +182,32 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
                         } => {
                             let name = &module.function(*callee).unwrap().name;
                             if name.contains("observe") {
-                                assert!(matches!(arguments.as_slice(), [EntityId::Loan(_)]));
-                                (
-                                    "observe",
-                                    trace
-                                        .iter()
-                                        .filter(|(action, _)| *action == "observe")
-                                        .count(),
-                                )
+                                let [arg @ EntityId::Loan(_)] = arguments.as_slice() else {
+                                    panic!("borrowed descriptor ABI");
+                                };
+                                let ordinal = trace
+                                    .iter()
+                                    .filter(|(action, _)| *action == "observe")
+                                    .count();
+                                if common {
+                                    let loan = actual(*arg, &aliases);
+                                    let Operation::BorrowBegin { place, .. } =
+                                        producer(loan).expect("actual observer loan").operation
+                                    else {
+                                        panic!("observer borrows the selected named descriptor");
+                                    };
+                                    let place = actual(EntityId::Place(place), &aliases);
+                                    let Operation::RootPlace { owner } =
+                                        producer(place).expect("actual descriptor place").operation
+                                    else {
+                                        panic!("observer borrow is rooted in its descriptor");
+                                    };
+                                    assert_eq!(
+                                        actual(EntityId::Value(owner), &aliases),
+                                        [left, right][ordinal].1
+                                    );
+                                }
+                                ("observe", ordinal)
                             } else if name.contains("consume") {
                                 let [arg] = arguments.as_slice() else {
                                     panic!("one owner per call");
@@ -182,32 +233,33 @@ fn assert_named_range_pair_paths(source: &str, right_entry: bool) {
             }
             panic!("cycle past named Range join")
         };
-        assert_eq!(
-            events(when_true),
-            [
-                ("range-end", 1),
-                ("source-end", 1),
-                ("range-end", 0),
-                ("source-end", 0),
-                ("drop", usize::from(!right_entry)),
-                ("drop", usize::from(right_entry)),
-            ]
-        );
-        assert_eq!(
-            events(when_false),
-            [
-                ("observe", 0),
-                ("range-end", 0),
-                ("source-end", 0),
-                ("observe", 1),
-                ("range-end", 1),
-                ("source-end", 1),
-                ("move", 0),
-                ("move", 1),
-            ]
-        );
+        let mut early = vec![
+            ("range-end", 1),
+            ("source-end", 1),
+            ("range-end", 0),
+            ("source-end", 0),
+            ("drop", usize::from(!common && !right_entry)),
+        ];
+        let mut normal = vec![
+            ("observe", 0),
+            ("range-end", 0),
+            ("source-end", 0),
+            ("observe", 1),
+            ("range-end", 1),
+            ("source-end", 1),
+            ("move", 0),
+        ];
+        if !common {
+            early.push(("drop", usize::from(right_entry)));
+            normal.push(("move", 1));
+        }
+        assert_eq!(events(when_true), early);
+        assert_eq!(events(when_false), normal);
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-        if !reverse {
+        if common {
+            let output = run_counted_allocations_in_order(&llvm, &[0, 1]);
+            assert_success(&output, b"continues\nseven\nnine\nowner consumed\n");
+        } else if !reverse {
             let releases: &[usize] = if right_entry {
                 &[1, 0, 3, 2]
             } else {

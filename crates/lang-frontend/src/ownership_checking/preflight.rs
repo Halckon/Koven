@@ -366,8 +366,20 @@ impl CompilationUnitOwnership {
                     }
                     Some(_) => None,
                 };
+                let common_backing = pair.common_backing;
                 let shape = || {
                     let drops_expected = drops_expected?.map(UnitDropTarget::Named);
+                    let expected_shape = if common_backing {
+                        pair.owned_entry.is_none()
+                            && left.root == right.root
+                            && left.consume == right.consume
+                            && left.consumed_operand == right.consumed_operand
+                    } else {
+                        left.root != right.root
+                            && left.consume != right.consume
+                            && left.consumed_operand != right.consumed_operand
+                    };
+                    let drop_count = if common_backing { 1 } else { 2 };
                     let exit = left.terminal?;
                     let source = left.control.source_unit();
                     let point = UnitDropPoint::ControlTransfer(exit);
@@ -375,12 +387,10 @@ impl CompilationUnitOwnership {
                         && source == exit.source_unit()
                         && left.control == right.control
                         && right.terminal == Some(exit)
-                        && left.binding != right.binding && left.root != right.root
-                        && left.end != right.end && left.consume != right.consume
-                        && left.consumed_operand != right.consumed_operand
+                        && left.binding != right.binding && left.end != right.end && expected_shape
                         && pair.initializers[0] != pair.initializers[1]
                         && pair_early_ends.get(&point).is_some_and(|rows| rows.as_slice() == [right.binding, left.binding])
-                        && pair_early_drops.get(&point).is_some_and(|rows| rows.as_slice() == drops_expected)
+                        && pair_early_drops.get(&point).is_some_and(|rows| rows.as_slice() == &drops_expected[..drop_count])
                         && pair.lanes.into_iter().zip(pair.initializers).all(|(lane, init)| {
                             [left.binding, right.binding].iter().all(|id| *id != lane.root)
                                 && lane.binding.source_unit() == source && lane.root.source_unit() == source
