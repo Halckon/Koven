@@ -90,7 +90,36 @@ fn anchored_distinct_shared_imported_receiver_methods_keep_dispatch() {
     verify_borrowed_receiver(&anchored, &[("touch", ""), ("other", "")], true);
 }
 
+#[test]
+fn distinct_shared_imported_receiver_methods_observe_native_call_order() {
+    let source = r#"class Node { fun touch(): Int { println("touch"); return 1 }; fun other(): Int { println("other"); return 2 } }
+fun run(node: Node): Unit { node.touch(); node.other() }"#;
+    verify_borrowed_receiver_with_output(
+        source,
+        &[("touch", ""), ("other", "")],
+        true,
+        b"touch\nother\n",
+    );
+    let reversed = source.replace("node.touch(); node.other()", "node.other(); node.touch()");
+    assert_ne!(reversed, source);
+    verify_borrowed_receiver_with_output(
+        &reversed,
+        &[("other", ""), ("touch", "")],
+        true,
+        b"other\ntouch\n",
+    );
+}
+
 fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], refine: bool) {
+    verify_borrowed_receiver_with_output(source_text, expected_calls, refine, b"");
+}
+
+fn verify_borrowed_receiver_with_output(
+    source_text: &str,
+    expected_calls: &[(&str, &str)],
+    refine: bool,
+    expected_stdout: &[u8],
+) {
     let text = format!("{source_text}\nfun entry(): Unit {{ val node = Node(); run(node) }}");
     let mut sources = SourceMap::new();
     let (source, parsed) =
@@ -273,12 +302,17 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
                 "dispatch must target the original named method {name}: {:?}",
                 method.origin
             );
-            assert!(
-                method
-                    .instructions
-                    .iter()
-                    .all(|instruction| !matches!(instruction.operation, Operation::Drop { .. }))
-            );
+            for instruction in &method.instructions {
+                if let Operation::Drop { owner } = instruction.operation {
+                    let temporary = method.entity(EntityId::Value(owner)).unwrap().ty;
+                    assert!(
+                        !expected_stdout.is_empty()
+                            && matches!(temporary, crate::ssa::model::EntityType::Value(ty)
+                                if module.type_kind(ty) == Some(&crate::ssa::model::SsaTypeKind::StringOwner)),
+                        "only the printed string temporary may be dropped by the observed method"
+                    );
+                }
+            }
         }
 
         verify_program(&program).unwrap();
@@ -339,7 +373,7 @@ fn verify_borrowed_receiver(source_text: &str, expected_calls: &[(&str, &str)], 
 
         let output =
             crate::native_tests::boxed_enum_tests::run_counted_allocations_in_order(&llvm, &[0]);
-        crate::native_tests::boxed_enum_tests::assert_success(&output, b"");
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected_stdout);
     }
 }
 
