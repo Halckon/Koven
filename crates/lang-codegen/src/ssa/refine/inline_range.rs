@@ -173,10 +173,7 @@ impl RefineInputs<'_> {
     ) -> bool {
         use lang_frontend::{
             ownership_checking::RangeUseSite,
-            type_checking::{
-                BuiltinType, CallableResultSource, IntrinsicTypeConstructor, ParameterMode,
-                UnitCallTarget, UnitTypeKind,
-            },
+            type_checking::{BuiltinType, CallableResultSource, UnitCallTarget, UnitTypeKind},
         };
         let [first, second] = arguments else {
             return false;
@@ -233,25 +230,36 @@ impl RefineInputs<'_> {
             && self.typed.types().get(call.return_type())
                 == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
             && call.arguments().len() == arguments.len()
-            && arguments.iter().enumerate().all(|(index, arg)| {
-                call.arguments().iter().any(|mapping| {
-                    mapping.argument_index() == index
-                        && mapping.parameter_index() == index
-                        && mapping.mode() == ParameterMode::Borrow
-                        && !mapping.crosses_thread()
-                        && self
-                            .typed
-                            .expression_type(UnitExpressionId::new(self.source_unit, arg.value))
-                            == Some(mapping.parameter_type())
-                        && matches!(
-                            self.typed.types().get(mapping.parameter_type()),
-                            Some(UnitTypeKind::Intrinsic {
-                                constructor: IntrinsicTypeConstructor::View,
-                                ..
-                            })
-                        )
-                })
+            && self.exact_inline_range_parameter_prefix(call.arguments(), arguments)
+    }
+
+    /// Match the real positional Borrow View operands, independent of the
+    /// caller's separate terminal/arity proof. The supplied AST slice is a prefix.
+    fn exact_inline_range_parameter_prefix(
+        &self,
+        mappings: &[lang_frontend::type_checking::UnitCallArgumentDescriptor],
+        prefix: &[lang_frontend::parser::CallArgument],
+    ) -> bool {
+        use lang_frontend::type_checking::{IntrinsicTypeConstructor, ParameterMode, UnitTypeKind};
+        prefix.iter().enumerate().all(|(index, arg)| {
+            mappings.iter().any(|mapping| {
+                mapping.argument_index() == index
+                    && mapping.parameter_index() == index
+                    && mapping.mode() == ParameterMode::Borrow
+                    && !mapping.crosses_thread()
+                    && self
+                        .typed
+                        .expression_type(UnitExpressionId::new(self.source_unit, arg.value))
+                        == Some(mapping.parameter_type())
+                    && matches!(
+                        self.typed.types().get(mapping.parameter_type()),
+                        Some(UnitTypeKind::Intrinsic {
+                            constructor: IntrinsicTypeConstructor::View,
+                            ..
+                        })
+                    )
             })
+        })
     }
 
     fn inline_range_binding(
