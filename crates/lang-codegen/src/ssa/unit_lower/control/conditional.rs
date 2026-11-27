@@ -680,6 +680,7 @@ mod result_tests {
                 &mut abi_module,
                 &parsed_files,
                 &instances,
+                Some(&source_plan),
                 &self.names,
                 typed,
                 owned,

@@ -33,6 +33,7 @@ pub(super) fn unit_callable(typed: &CompilationUnitTypes, ty: UnitTypeId) -> boo
 
 pub(super) enum CapturedLayout {
     Pointer,
+    FactoryPointer,
     Closure(SsaTypeId),
 }
 
@@ -202,7 +203,7 @@ pub(super) fn lower(
     };
     let invalid = |_| lowering_error(LoweringErrorKind::InvalidModel, span);
     let ty = match layout {
-        CapturedLayout::Pointer => module
+        CapturedLayout::Pointer | CapturedLayout::FactoryPointer => module
             .add_function_pointer_signature(signature.clone())
             .map_err(invalid)?,
         CapturedLayout::Closure(ty) => ty,
@@ -296,12 +297,148 @@ mod tests {
     }
 }
 
-/// Admit only a two-literal choice whose selected thin pointer retains its real
+/// A child is visited before the owning parent in AST declaration order.
+/// Pass only a verified factory-backed field to its exact owning declaration.
+#[derive(Default)]
+pub(super) struct FactoryParentFields(BTreeMap<UnitExpressionId, FactoryField>);
+
+struct FactoryField {
+    symbol: UnitSymbolId,
+    concrete: UnitTypeId,
+    capture: Span,
+    pointer: SsaTypeId,
+}
+
+impl FactoryParentFields {
+    pub(super) fn take(
+        &mut self,
+        id: UnitExpressionId,
+        (symbol, concrete): (UnitSymbolId, UnitTypeId),
+        capture: &lang_frontend::ownership_checking::UnitClosureCaptureDescriptor,
+        count: usize,
+    ) -> Option<CapturedLayout> {
+        let field = self.0.get(&id)?;
+        if count != 1
+            || field.symbol != symbol
+            || field.concrete != concrete
+            || field.capture != capture.reference_span()
+            || capture.mode() != ClosureCaptureMode::Owned
+            || capture.effect() != ClosureCaptureEffect::Move
+        {
+            return None;
+        }
+        Some(CapturedLayout::Closure(self.0.remove(&id)?.pointer))
+    }
+
+    pub(super) fn record(
+        &mut self,
+        factory: bool,
+        parent: Option<UnitExpressionId>,
+        (symbol, concrete, pointer): (UnitSymbolId, UnitTypeId, SsaTypeId),
+        capture: &lang_frontend::ownership_checking::UnitClosureCaptureDescriptor,
+    ) -> Result<(), LoweringError> {
+        if !factory {
+            return Ok(());
+        }
+        let span = capture.reference_span();
+        let invalid = || lowering_error(LoweringErrorKind::InvalidModel, span);
+        let parent = parent.ok_or_else(invalid)?;
+        if parent.source_unit() != symbol.source_unit()
+            || capture.lambda().source_unit() != parent.source_unit()
+            || capture.mode() != ClosureCaptureMode::Shared
+            || capture.effect() != ClosureCaptureEffect::Borrow
+        {
+            return Err(invalid());
+        }
+        match self.0.entry(parent) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(FactoryField {
+                    symbol,
+                    concrete,
+                    capture: span,
+                    pointer,
+                });
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(_) => Err(invalid()),
+        }
+    }
+
+    pub(super) fn finish(&self, span: Span) -> Result<(), LoweringError> {
+        self.0
+            .is_empty()
+            .then_some(())
+            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))
+    }
+}
+
+pub(super) fn idle_factory_plan(
+    plan: Option<&crate::ssa::unit_plan::UnitCallablePlan>,
+    parent: Option<(Span, nested::ThinChild)>,
+) -> Option<&crate::ssa::unit_plan::UnitCallablePlan> {
+    plan.filter(|_| {
+        matches!(
+            parent,
+            Some((_, nested::ThinChild::IdleProvider { single: true }))
+        )
+    })
+}
+
+/// Resolve only an actual direct owned return of a capture-free source lambda.
+fn thin_factory_leaf(
+    plan: &crate::ssa::unit_plan::UnitCallablePlan,
+    caller: SourceToken,
+    call: UnitExpressionId,
+    concrete: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+) -> Option<()> {
+    use crate::ssa::lowering_support::callable_instances::CallableKey;
+    use lang_frontend::{
+        ownership_checking::UnitPointerCallableReturnOrigin,
+        type_checking::{CallableResultSource, UnitCallTarget, UnitCallableTarget},
+    };
+    let info = typed.call(call)?;
+    let UnitCallTarget::Declaration(target) = info.target() else {
+        return None;
+    };
+    let (factory, key, returned) = plan.direct_callable_return_at(caller, call)?;
+    if key.target() != UnitCallableTarget::Declaration(target)
+        || !key.type_arguments().is_empty()
+        || !key.callable_arguments().is_empty()
+        || info.receiver().is_some()
+        || !info.arguments().is_empty()
+        || info.aborts()
+        || info.result_source() != CallableResultSource::Owned
+        || info.return_type() != concrete
+        || returned.function_type() != concrete
+        || owned.callable_origin(call)?.origin() != UnitCallableOrigin::FactoryResult(call)
+    {
+        return None;
+    }
+    let summary = owned.pointer_callable_return(key.target())?;
+    let UnitPointerCallableReturnOrigin::Lambda(lambda) = summary.origin() else {
+        return None;
+    };
+    (summary.function_type() == concrete
+        && typed.expression_type(lambda) == Some(concrete)
+        && owned.closure(lambda)?.move_owned()
+        && owned.captures_of(lambda).next().is_none()
+        && plan.callable(returned.callable())
+            == Some(&CallableKey::Lambda {
+                owner: factory,
+                expression: lambda,
+            }))
+    .then_some(())
+}
+
+/// Admit an authenticated thin choice whose selected pointer retains its real
 /// address. The ordinary if builder and whole-program verifier still own CFG.
 pub(super) fn owned_thin_choice(
     module: &Module,
     parsed: &ParsedFile,
     (layouts, token): (&CallableLayouts, SourceToken),
+    source_plan: Option<&crate::ssa::unit_plan::UnitCallablePlan>,
     (names, typed, owned): (
         &ValidatedCompilationUnitNames,
         &CompilationUnitTypes,
@@ -371,11 +508,18 @@ pub(super) fn owned_thin_choice(
         loop {
             match ast.expressions().get(leaf).ok()?.payload() {
                 Expression::Group { expression } => leaf = *expression,
-                Expression::Lambda { .. } => break,
+                Expression::Lambda { .. } | Expression::Call { .. } => break,
                 _ => return None,
             }
         }
         let id = qualified(leaf);
+        if matches!(
+            ast.expressions().get(leaf).ok()?.payload(),
+            Expression::Call { .. }
+        ) {
+            thin_factory_leaf(source_plan?, token, id, concrete, typed, owned)?;
+            return Some((id, None));
+        }
         let layout = layouts.get(&(token, id))?;
         if typed.expression_type(id)? != concrete
             || owned.callable_origin(id)?.origin() != UnitCallableOrigin::Lambda(id)
@@ -392,11 +536,24 @@ pub(super) fn owned_thin_choice(
         {
             return None;
         }
-        Some((id, layout.callable))
+        Some((id, Some(layout.callable)))
     };
     let (a, left) = branch(*then_branch)?;
     let (b, right) = branch(*other)?;
-    (a != b && left == right && is_only_use()).then_some(CapturedLayout::Pointer)
+    let same_abi = match (left, right) {
+        (Some(left), Some(right)) => left == right,
+        (Some(pointer), None) | (None, Some(pointer)) => matches!(
+            module.type_kind(pointer),
+            Some(SsaTypeKind::FunctionPointer { signature })
+                if signature.parameters.is_empty() && signature.returns.is_empty() && !signature.never_returns
+        ),
+        (None, None) => false,
+    };
+    (a != b && same_abi && is_only_use()).then_some(if left.is_some() && right.is_some() {
+        CapturedLayout::Pointer
+    } else {
+        CapturedLayout::FactoryPointer
+    })
 }
 
 /// Require the actual previously declared immutable capture-free pointer layout,

@@ -785,3 +785,175 @@ fn follows(function: &crate::ssa::model::Function, actual: EntityId, expected: E
     }
     found
 }
+
+#[test]
+fn exact_thin_factory_choice_retains_selected_pointer_through_idle_provider() {
+    use crate::ssa::model::{EntityType, SsaTypeKind};
+    const SOURCE: &str = r#"fun make(): move () -> Unit = move {}
+fun run(flag: Boolean) {
+val base: move () -> Unit = if (flag) (move {}) else (make())
+val outer: move () -> Unit = move { val f = { base() }
+for (_ in listOf(1)) {}
+val used = f() }
+val used = outer() }"#;
+    for rooted in [false, true] {
+        let analyze = |source| {
+            if rooted {
+                UnitSource::analyze_rooted("thin-factory-idle.ko", source)
+            } else {
+                UnitSource::analyze("thin-factory-idle.ko", source)
+            }
+        };
+        let unit = analyze(SOURCE).unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{rooted}: {error:?} at {:?}",
+                    error.span.map(|span| unit.sources().slice(span))
+                )
+            });
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let forks = run
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator.as_ref()?.kind {
+                TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } => Some((*condition, when_true, when_false)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [(condition, yes, no)] = forks.as_slice() else {
+            panic!("only the original selector");
+        };
+        let [flag] = run.blocks[0].parameters.as_slice() else {
+            panic!("actual flag");
+        };
+        assert!(
+            EntityId::Value(*condition) == *flag
+                || run.instructions.iter().any(|inst| matches!(
+            inst.operation, Operation::Read { source: crate::ssa::model::PlaceAccess::Loan(loan) }
+                if *flag == EntityId::Loan(loan) && inst.results == [EntityId::Value(*condition)]))
+        );
+        let form = run
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.operation, Operation::ClosureConstruct { .. }))
+            .unwrap();
+        let Operation::ClosureConstruct {
+            thunk, captures, ..
+        } = &form.operation
+        else {
+            unreachable!()
+        };
+        let [ClosureCaptureOperand::Owned(pointer)] = captures.as_slice() else {
+            panic!("only selected pointer, no flag capture");
+        };
+        let EntityType::Value(pointer_ty) = run.entity(EntityId::Value(*pointer)).unwrap().ty
+        else {
+            unreachable!()
+        };
+        assert!(matches!(
+            module.type_kind(pointer_ty),
+            Some(SsaTypeKind::FunctionPointer { .. })
+        ));
+        for (mut edge, factory_arm) in [(*yes, false), (*no, true)] {
+            let mut path = Vec::new();
+            loop {
+                assert!(
+                    !path
+                        .iter()
+                        .any(|prior: &&crate::ssa::model::Edge| prior.target == edge.target)
+                );
+                path.push(edge);
+                let block = run.block(edge.target).unwrap();
+                if block.instructions.contains(&form.id) {
+                    break;
+                }
+                let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+                    panic!("no further dispatch before parent");
+                };
+                edge = next;
+            }
+            let mut sent = EntityId::Value(*pointer);
+            let producer = path
+                .into_iter()
+                .rev()
+                .find_map(|edge| {
+                    let block = run.block(edge.target).unwrap();
+                    for &id in block.instructions.iter().rev() {
+                        if id == form.id {
+                            continue;
+                        }
+                        let op = run.instruction(id).unwrap();
+                        if op.results.as_slice() == [sent] {
+                            return Some(op);
+                        }
+                    }
+                    if let Some(col) = block.parameters.iter().position(|p| *p == sent) {
+                        sent = edge.arguments[col];
+                    }
+                    None
+                })
+                .expect("real selected branch value");
+            assert_eq!(
+                run.entity(producer.results[0]).unwrap().ty,
+                EntityType::Value(pointer_ty)
+            );
+            if factory_arm {
+                let Operation::DirectCall { callee, .. } = producer.operation else {
+                    panic!("real factory call, not substitute address");
+                };
+                assert_eq!(unit.sources().slice(producer.origin.span()), Ok("make()"));
+                let make = module.function(callee).unwrap();
+                let actual = make
+                    .instructions
+                    .iter()
+                    .find(|op| matches!(op.operation, Operation::FunctionAddress { .. }))
+                    .unwrap();
+                assert_eq!(
+                    actual.origin.span().start(),
+                    SOURCE.find("move {}").unwrap()
+                );
+                let [EntityId::Value(returned)] = actual.results.as_slice() else {
+                    panic!("one physical pointer");
+                };
+                assert!(make.blocks.iter().any(
+                    |block| matches!(block.terminator.as_ref().map(|term| &term.kind),
+                    Some(TerminatorKind::Return { values }) if values.as_slice() == [*returned])
+                ));
+            } else {
+                let Operation::FunctionAddress { .. } = producer.operation else {
+                    panic!("literal supplies its own thin address");
+                };
+                assert_eq!(
+                    producer.origin.span().start(),
+                    SOURCE.rfind("move {}").unwrap()
+                );
+            }
+        }
+        assert_field_provider_lifetime(module.function(*thunk).unwrap(), 1);
+        let thick = SOURCE.replace(
+            "fun make(): move () -> Unit = move {}",
+            "fun make(): move () -> Unit { val xs = listOf(1)
+return move { val read = xs[0] } }",
+        );
+        let thick = analyze(&thick).expect("well-typed capturing factory near-control");
+        thick.assert_frontend_clean();
+        assert_eq!(
+            thick
+                .lower_entry(thick.declaration("run", SymbolKind::Function))
+                .err()
+                .expect("capturing result does not have pointer authority")
+                .kind,
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+        );
+    }
+}

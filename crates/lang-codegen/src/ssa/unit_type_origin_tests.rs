@@ -501,6 +501,7 @@ mod lambda_preflight_tests {
                 module,
                 &parsed_by_source,
                 &self.instances,
+                None,
                 self.view.names(),
                 typed,
                 owned,

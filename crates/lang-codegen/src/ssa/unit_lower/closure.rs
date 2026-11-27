@@ -301,6 +301,7 @@ pub(in crate::ssa) mod layout {
         module: &mut Module,
         parsed_by_source: &[&lang_frontend::parser::ParsedFile],
         instances: &[crate::ssa::unit_plan::UnitPlannedInstance],
+        source_plan: Option<&crate::ssa::unit_plan::UnitCallablePlan>,
         names: &ValidatedCompilationUnitNames,
         typed: &lang_frontend::type_checking::CompilationUnitTypes,
         owned: &dyn UnitLoweringFacts,
@@ -315,6 +316,7 @@ pub(in crate::ssa) mod layout {
         let mut iteration_elements = None;
         let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
+            let mut factory_fields = capture_layout::FactoryParentFields::default();
             let references =
                 super::super::symbol_references(names, instance.source_unit(), Namespace::Value);
             let parsed = parsed_by_source
@@ -657,6 +659,7 @@ pub(in crate::ssa) mod layout {
                 {
                     continue;
                 }
+                let capture_count = capture_facts.len();
                 for capture in capture_facts {
                     if capture.borrow_kind()
                         == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
@@ -701,7 +704,11 @@ pub(in crate::ssa) mod layout {
                         ));
                     }
                     let capture_span = capture.reference_span();
-                    let checked = if thin_parent.is_some()
+                    let selected =
+                        factory_fields.take(id, (symbol, concrete), capture, capture_count);
+                    let checked = if selected.is_some() {
+                        selected
+                    } else if thin_parent.is_some()
                         || (capture.mode() == ClosureCaptureMode::Owned
                             && capture.effect() == ClosureCaptureEffect::Move
                             && capture_layout::unit_callable(typed, concrete))
@@ -833,6 +840,7 @@ pub(in crate::ssa) mod layout {
                                     module,
                                     parsed,
                                     (&closures, instance.source_token()),
+                                    capture_layout::idle_factory_plan(source_plan, thin_parent),
                                     (names, typed, owned),
                                     locals,
                                     symbol,
@@ -881,6 +889,10 @@ pub(in crate::ssa) mod layout {
                     } else {
                         None
                     };
+                    let factory = matches!(
+                        checked,
+                        Some(capture_layout::CapturedLayout::FactoryPointer)
+                    );
                     let (ty, callable_view) = capture_layout::lower(
                         module,
                         types,
@@ -889,6 +901,7 @@ pub(in crate::ssa) mod layout {
                         capture_span,
                         checked,
                     )?;
+                    factory_fields.record(factory, enclosing, (symbol, concrete, ty), capture)?;
                     let (ty, callable_view, concrete_view_source) = if capture.mode()
                         == ClosureCaptureMode::Shared
                         && thin_parent.is_none()
@@ -974,6 +987,7 @@ pub(in crate::ssa) mod layout {
                     return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
                 }
             }
+            factory_fields.finish(instance.span())?;
             if alternative_site.is_some() && !alternative.contains_key(&instance.source_token()) {
                 return Err(lowering_error(
                     LoweringErrorKind::MissingFact,

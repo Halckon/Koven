@@ -130,6 +130,20 @@ impl UnitCallablePlan {
         self.prefix_views.iter().map(|(&ty, &span)| (ty, span))
     }
 
+    pub(in crate::ssa) fn direct_callable_return_at(
+        &self,
+        caller: SourceToken,
+        call: UnitExpressionId,
+    ) -> Option<(
+        SourceToken,
+        &UnitFunctionInstanceKey,
+        UnitPlannedCallableReturn,
+    )> {
+        let key = self.call_site(caller, call)?.dispatch_key()?;
+        let factory = self.arena.existing_source(key)?;
+        Some((factory, key, self.callable_return(factory)?))
+    }
+
     pub(in crate::ssa) fn callable_return(
         &self,
         factory: SourceToken,

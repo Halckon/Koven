@@ -78,6 +78,7 @@ pub(super) fn declare(
         module,
         parsed_by_source,
         &instances,
+        Some(&source_plan),
         names,
         typed,
         owned,
