@@ -273,6 +273,14 @@ impl Checker<'_, '_> {
                 )
             })
             .flatten();
+        let factory_overwrite = (!source.copyable_scalar && source.loan_kind.is_none())
+            .then(|| {
+                super::super::nullable_when::owned_class_factory_overwrite_target(
+                    self.inputs,
+                    source.plan,
+                )
+            })
+            .flatten();
         let supported = if source.copyable_scalar {
             self.copyability_of(nullable) == Copyability::Copyable
                 && self.copyability_of(inner) == Copyability::Copyable
@@ -373,6 +381,7 @@ impl Checker<'_, '_> {
                             }));
                     write_only != Some(reference)
                         && observe_then_clear != Some(reference)
+                        && factory_overwrite != Some(reference)
                         && !self.string_when_reads.contains(&reference)
                         && !direct_call
                         && !exclusive_operation

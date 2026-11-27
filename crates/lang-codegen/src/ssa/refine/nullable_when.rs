@@ -1,5 +1,9 @@
 //! Shared read-only provenance checks for nullable When admission and construction.
 //! This borrows the analysis owner's plan; it does not create frontend facts or owners.
+#[path = "nullable_when/factory_overwrite.rs"]
+mod factory_overwrite;
+pub(super) use factory_overwrite::owned_class_factory_overwrite_target;
+
 #[path = "nullable_when/read_then_clear.rs"]
 mod read_then_clear;
 pub(super) use read_then_clear::owned_class_observe_then_clear_target;

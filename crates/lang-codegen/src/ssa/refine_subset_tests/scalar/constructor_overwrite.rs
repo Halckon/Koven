@@ -107,21 +107,7 @@ fn empty_constructor_overwrite_retires_the_old_owner_before_building_the_new_one
         ssa::model::{Operation, TerminatorKind},
     };
     use lang_frontend::name_resolution::SymbolKind;
-    let source = r#"
-class Node {}
-fun observe(value: Node): Unit { println("fresh") }
-fun f(own input: Node?): Unit {
-    var x = input
-    when (x) {
-        null -> { println("skip") }
-        else -> {
-            x = Node()
-            if (x != null) { observe(x) }
-        }
-    }
-}
-fun main(): Unit { f(Node()); f(null) }
-"#;
+    let source = OVERWRITE_SOURCE;
     let (root, root_routes) = super::super::routing::routes_from_entry(source, "main");
     let unit = UnitSource::analyze("empty-constructor-overwrite.ko", source).unwrap();
     let (memory, memory_routes) =
@@ -166,17 +152,50 @@ fun main(): Unit { f(Node()); f(null) }
         &run_counted_allocations_in_order(&llvm, &[0, 1]),
         b"fresh\nskip\n",
     );
+}
 
-    let effectful = source
+const OVERWRITE_SOURCE: &str = r#"
+class Node {}
+fun observe(value: Node): Unit { println("fresh") }
+fun f(own input: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> { println("skip") }
+        else -> {
+            x = Node()
+            if (x != null) { observe(x) }
+        }
+    }
+}
+fun main(): Unit { f(Node()); f(null) }
+"#;
+
+#[test]
+fn ordinary_factory_overwrite_refines_with_exact_old_owner_frontier() {
+    let effectful = OVERWRITE_SOURCE
         .replace(
             "fun observe",
             "fun make(): Node { println(\"rhs\"); return Node() }\nfun observe",
         )
         .replace("x = Node()", "x = make()");
-    assert_effectful_overwrite(&effectful);
+    for rooted in [false, true] {
+        assert_effectful_overwrite(&effectful, rooted);
+    }
+    let with_argument = effectful
+        .replace("fun make(): Node", "fun make(own extra: Int): Node")
+        .replace("x = make()", "x = make(7)");
+    let (result, routes) = super::super::routing::routes_from_entry(&with_argument, "main");
+    let program = result.expect("the argument-bearing factory remains legal");
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert!(!routes.contains(&f.name), "{routes:?}");
+    crate::ssa::verify::verify_program(&program).unwrap();
 }
 
-fn assert_effectful_overwrite(source: &str) {
+fn assert_effectful_overwrite(source: &str, rooted: bool) {
     use crate::{
         native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
@@ -188,7 +207,12 @@ fn assert_effectful_overwrite(source: &str) {
         ownership_checking::{ConstructionRootKind, UnitDropPoint, UnitDropTarget},
         type_checking::{CallableResultSource, UnitCallTarget, UnitExpressionId},
     };
-    let unit = UnitSource::analyze("effectful-overwrite.ko", source).unwrap();
+    let unit = if rooted {
+        UnitSource::analyze_rooted("effectful-overwrite.ko", source)
+    } else {
+        UnitSource::analyze("effectful-overwrite.ko", source)
+    }
+    .unwrap();
     let (typed, owned) = (unit.types(), unit.ownership());
     let [when] = owned.nullable_whens() else {
         panic!("one real nullable When")
@@ -289,7 +313,7 @@ fn assert_effectful_overwrite(source: &str) {
         .iter()
         .find(|f| f.name.contains(".f.d"))
         .unwrap();
-    assert!(!routes.contains(&f.name), "{routes:?}");
+    assert!(routes.contains(&f.name), "{routes:?}");
     let factory = module
         .functions
         .iter()
