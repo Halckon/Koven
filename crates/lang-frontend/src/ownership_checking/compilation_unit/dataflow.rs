@@ -171,6 +171,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<super::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<super::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<super::UnitBorrowCallTransportFact>,
+    pub(super) conditional_range_seals: Vec<ConditionalRangeCustody>,
     pub(super) paired_range_retirements: Vec<super::PairedRangeRetirement>,
     pub(super) return_borrow_retirements: Vec<super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports: Vec<super::UnitBorrowBindingTransportFact>,
@@ -196,6 +197,7 @@ pub(super) struct Analysis {
 }
 
 mod inputs;
+pub use drop_planner::conditional_custody::Seal as ConditionalRangeCustody;
 pub(super) use inputs::{CallInputs, ClosureInputs};
 
 type ConstructionDescriptors =
@@ -257,6 +259,7 @@ pub(super) fn analyze(
     let mut borrow_call_prefix_ends = Vec::new();
     let mut borrow_call_handoffs = Vec::new();
     let mut borrow_call_transports = Vec::new();
+    let mut conditional_range_seals = Vec::new();
     let mut paired_range_retirements = Vec::new();
     let mut return_borrow_retirements = Vec::new();
     let mut borrow_binding_transports = Vec::new();
@@ -444,6 +447,7 @@ pub(super) fn analyze(
         string_clone_loan_ends.extend(drop_analysis.string_clone_loan_ends);
         borrow_call_handoffs.extend(drop_analysis.borrow_call_handoffs);
         borrow_call_transports.extend(drop_analysis.borrow_call_transports);
+        conditional_range_seals.extend(drop_analysis.conditional_range_seals);
         paired_range_retirements.extend(drop_analysis.paired_range_retirements);
         return_borrow_retirements.extend(drop_analysis.return_borrow_retirements);
         borrow_binding_transports.extend(drop_analysis.borrow_binding_transports);
@@ -547,6 +551,7 @@ pub(super) fn analyze(
         receiver_call_return_ends.clear();
         string_clone_loan_ends.clear();
         borrow_call_transports.clear();
+        conditional_range_seals.clear();
         paired_range_retirements.clear();
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
@@ -646,6 +651,7 @@ pub(super) fn analyze(
         string_clone_loan_ends,
         borrow_call_handoffs,
         borrow_call_transports,
+        conditional_range_seals,
         paired_range_retirements,
         return_borrow_retirements,
         borrow_binding_transports,
@@ -692,6 +698,7 @@ struct Checker<'a> {
     #[cfg(test)]
     last_use_binding_visits: std::cell::Cell<usize>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
+    conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
     mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
     mixed_range_returns:
         BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
@@ -939,6 +946,7 @@ impl<'a> Checker<'a> {
             guarded_capture_site: None,
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
+            conditional_scope: None,
             mixed_range_tails: std::cell::OnceCell::new(),
             mixed_range_returns: BTreeMap::new(),
             list_return_pairs: std::cell::RefCell::default(),

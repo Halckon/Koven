@@ -81,10 +81,55 @@ impl Checker<'_> {
             .cloned();
         let mut computed_arms = [None, None];
         let mut capture_arms = [None, None];
-        let mut check_arm = |checker: &mut Self, index, body, mut state: State| {
+        let mut check_arm = |checker: &mut Self,
+                             index,
+                             body: Option<StatementId>,
+                             mut state: State| {
             let delivery_start = checker.value_deliveries.len();
             checker.release_branch_captures(control, index, &mut state);
-            let flows = if let Some(body) = body {
+            let scoped =
+                body.and_then(|body| checker.conditional_else_scope(control, index, body, &state));
+            let flows = if let Some((outer, scope)) = scoped {
+                let carrier = scope.carrier;
+                let previous = checker.inline_range.replace(scope);
+                let previous_allowed = checker.allowed_borrow_call.replace(carrier);
+                let loan_start = checker.loans.len();
+                let diagnostics = checker.diagnostics.len();
+                let inner = checker.check_control_body(
+                    body.unwrap(),
+                    state,
+                    ExpressionUse::Place {
+                        parameter_span: None,
+                    },
+                    escaping,
+                );
+                let result = inner.map(|mut flows| {
+                    if flows.next.is_some()
+                        && checker.diagnostics.len() == diagnostics
+                        && checker
+                            .inline_range
+                            .as_ref()
+                            .is_some_and(|range| range.loan.is_some())
+                        && let Some(handoff) = checker.record_range_use(
+                            carrier,
+                            crate::ownership_checking::RangeUseSite::Call(
+                                checker.unit_expression(outer),
+                            ),
+                            loan_start,
+                        )
+                    {
+                        handoff.continue_to(
+                            super::ActiveLoanOwner::Call(checker.unit_expression(outer)),
+                            &mut flows,
+                        );
+                        checker.capture_conditional_else(control, carrier);
+                    }
+                    flows
+                });
+                checker.inline_range = previous;
+                checker.allowed_borrow_call = previous_allowed;
+                result?
+            } else if let Some(body) = body {
                 checker.check_control_body(body, state, branch_usage, escaping)?
             } else {
                 Flows::next(state)

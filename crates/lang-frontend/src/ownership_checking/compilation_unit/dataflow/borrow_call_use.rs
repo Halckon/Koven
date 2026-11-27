@@ -88,6 +88,7 @@ impl Checker<'_> {
             })
             .allows(self.parsed, call)
             || self.early_borrow_return_candidate(call, argument).is_some()
+            || self.accepts_conditional_left(call, argument)
     }
 
     fn borrow_call_source_supported(

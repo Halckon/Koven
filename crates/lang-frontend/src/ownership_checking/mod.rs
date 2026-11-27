@@ -258,3 +258,6 @@ mod legacy_map_replacement_tests;
 
 mod comma_when_cleanup;
 pub use comma_when_cleanup::{UnitCommaWhenCleanup, UnitCommaWhenPath};
+
+#[doc(hidden)]
+pub use compilation_unit::ConditionalRangeCustody;

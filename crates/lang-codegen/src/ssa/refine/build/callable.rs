@@ -82,6 +82,15 @@ impl Builder<'_, '_> {
         if !copies {
             let controls =
                 self.proved_early_consumer_return(source, call, argument_id, fact.origin(), span)?;
+            let controls = controls.or_else(|| {
+                self.inputs.scoped_between_operand_left_controls(
+                    call,
+                    argument_id,
+                    source,
+                    fact.origin(),
+                )
+            });
+
             self.body
                 .loan_plans
                 .enter(call, argument_id, source, &self.bindings, span)?;

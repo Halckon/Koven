@@ -672,6 +672,25 @@ impl Checker<'_, '_> {
         ok
     }
 
+    pub(super) fn check_scoped_conditional_carrier(
+        &mut self,
+        call: ExpressionId,
+        wrapper: ExpressionId,
+        carrier: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        self.inputs
+            .checked_between_operand_return(self.id(call), self.id(wrapper))
+            .is_some_and(|exit| self.expression(exit.expression()))
+            && self
+                .expression_type(wrapper)
+                .is_some_and(|ty| self.c(ty) == parameter)
+            && self
+                .expression_type(carrier.expression())
+                .is_some_and(|ty| self.c(ty) == parameter)
+            && self.short_range_argument(carrier.expression(), parameter)
+    }
+
     pub(super) fn nested_borrow_argument(
         &mut self,
         call: ExpressionId,

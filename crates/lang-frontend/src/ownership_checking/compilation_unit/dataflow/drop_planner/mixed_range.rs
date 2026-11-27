@@ -156,6 +156,7 @@ impl DropPlanner<'_, '_> {
         point: UnitDropPoint,
         state: &ValueState,
     ) {
+        self.capture_conditional_terminal(point, state);
         let outer = match point {
             UnitDropPoint::CallReturn(call) => call,
             UnitDropPoint::ControlTransfer(exit) => {

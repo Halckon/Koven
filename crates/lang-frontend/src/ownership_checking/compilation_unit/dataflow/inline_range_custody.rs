@@ -715,3 +715,5 @@ impl Checker<'_> {
         scope.loan.as_ref()
     }
 }
+
+pub(in crate::ownership_checking::compilation_unit) mod conditional_custody_tracker;

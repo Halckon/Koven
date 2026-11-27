@@ -141,3 +141,78 @@ impl Builder<'_, '_> {
         Ok(())
     }
 }
+
+impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn lower_exact_conditional_range_argument(
+        &mut self,
+        call: UnitExpressionId,
+        expression: ExpressionId,
+        parameter: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<BorrowCallOperand>, LoweringError> {
+        use lang_frontend::ownership_checking::UnitDropPoint;
+        let control = self.unit(expression);
+        let Some(carrier) = self.inputs.selected_continuing_range(call, control) else {
+            return Ok(None);
+        };
+        let exit = self
+            .inputs
+            .checked_between_operand_return(call, control)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let (
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            },
+            _,
+        ) = self.node(expression)?
+        else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        if !matches!(self.node(condition)?.0, Expression::Name)
+            || self.pending_call_loans.len() != 2
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.short_ranges.is_empty()
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let left_loans = self.pending_call_loans.clone();
+        let temporaries = self.temporaries.clone();
+        let [early, normal] = [self.body.block(), self.body.block()];
+        self.body.blocks[early.0].origin = Some(self.statement_span(then_branch)?);
+        self.body.blocks[normal.0].origin = Some(self.statement_span(else_branch)?);
+        self.condition_for_control(condition, early, normal, span)?;
+        if !self.body.blocks[early.0].has_predecessor
+            || !self.body.blocks[normal.0].has_predecessor
+            || !self.pending_views.is_empty()
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+
+        let mark = self.enter(early);
+        self.drops(UnitDropPoint::BranchEntry { control, branch: 0 })?;
+        if self.expression(exit.expression())? != super::super::Lowered::Diverged
+            || !self.pending_call_loans.is_empty()
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        self.leave(mark, span)?;
+        self.unreachable_drop_points
+            .push(UnitDropPoint::BranchExit { control, branch: 0 });
+
+        self.pending_call_loans = left_loans;
+        self.temporaries = temporaries;
+        let mark = self.enter(normal);
+        self.drops(UnitDropPoint::BranchEntry { control, branch: 1 })?;
+        let metadata = self
+            .lower_short_range_argument(carrier.expression(), parameter, span)?
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        self.leave(mark, span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        // No value phi: the only continuing block carries the real Range metadata loan.
+        Ok(Some(metadata))
+    }
+}

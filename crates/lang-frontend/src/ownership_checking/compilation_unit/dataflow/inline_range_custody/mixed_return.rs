@@ -89,7 +89,7 @@ impl Checker<'_> {
             moves: self.mixed_range_tail(call, [first, second], left.parameter_type())?,
         })
     }
-    fn mixed_range_tail(
+    pub(super) fn mixed_range_tail(
         &self,
         outer: UnitExpressionId,
         roots: [UnitSymbolId; 2],

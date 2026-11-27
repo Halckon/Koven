@@ -548,7 +548,7 @@ impl Checker<'_> {
             .map(ExpressionStep::Complete)
     }
 
-    fn check_call(
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn check_call_inner(
         &mut self,
         id: ExpressionId,
         callee: ExpressionId,
@@ -812,6 +812,9 @@ impl Checker<'_> {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     let acquired = self.research_body_acquiring(id, argument.value, next);
                     self.apply_contract(contract, copy_to_nullable, next)?;
+                    if index == 0 && self.diagnostics.len() == diagnostic_count {
+                        self.capture_conditional_left(call, loan_start);
+                    }
                     if self.diagnostics.len() == diagnostic_count
                         && let (Some(receiver), Some((_, false))) =
                             (normal_member.take(), borrow_call)

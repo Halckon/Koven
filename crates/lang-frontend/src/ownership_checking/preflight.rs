@@ -77,6 +77,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     fn borrow_call_prefix_ends(&self) -> &[UnitBorrowCallPrefixEndFact];
     /// Original borrow forward transports query; no fact reconstruction.
     fn borrow_forward_transports(&self) -> &[UnitBorrowForwardTransportFact];
+    /// A completed asymmetric Range retirement, if issued by this owned product.
+    fn conditional_range_custody(
+        &self,
+        _outer: UnitExpressionId,
+    ) -> Option<&super::ConditionalRangeCustody> {
+        None
+    }
     /// A completed paired Range retirement, or no authority to admit it.
     fn paired_range_retirement(
         &self,
@@ -322,6 +329,12 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     }
     fn borrow_forward_transports(&self) -> &[UnitBorrowForwardTransportFact] {
         CompilationUnitOwnership::borrow_forward_transports(self)
+    }
+    fn conditional_range_custody(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&super::ConditionalRangeCustody> {
+        CompilationUnitOwnership::conditional_range_custody(self, outer)
     }
     fn paired_range_retirement(
         &self,

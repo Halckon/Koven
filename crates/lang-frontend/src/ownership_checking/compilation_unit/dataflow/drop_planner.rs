@@ -155,6 +155,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<crate::ownership_checking::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<crate::ownership_checking::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<crate::ownership_checking::UnitBorrowCallTransportFact>,
+    pub(super) conditional_range_seals: Vec<conditional_custody::Seal>,
     pub(super) paired_range_retirements: Vec<super::super::paired_range_retirement::PairedRangeRetirement>,
     pub(super) return_borrow_retirements: Vec<super::super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports:
@@ -230,6 +231,7 @@ struct DropPlanner<'a, 'checker> {
     )>,
     iteration_scope_depths: BTreeMap<UnitStatementId, usize>,
     borrow_binding_transports: Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
+    conditional_ranges: conditional_custody::Capture,
     mixed_ranges: mixed_range::MixedRanges,
     paired_range_terminals: BTreeMap<
         crate::type_checking::UnitExpressionId,
@@ -343,6 +345,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_scope_depths: BTreeMap::new(),
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
+            conditional_ranges: conditional_custody::Capture::new(
+                checker.expected_conditional_sites(),
+            ),
             mixed_ranges: mixed_range::MixedRanges::new(&checker.mixed_range_returns),
             paired_range_terminals: BTreeMap::new(),
             pending_borrow_handoffs: Vec::new(),
@@ -786,3 +791,5 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         }
     }
 }
+
+pub(in crate::ownership_checking::compilation_unit::dataflow) mod conditional_custody;

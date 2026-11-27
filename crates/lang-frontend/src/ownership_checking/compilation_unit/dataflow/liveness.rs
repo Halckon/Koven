@@ -102,6 +102,22 @@ impl Checker<'_> {
             }
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
                 let plan = super::drop_planner::plan(self)?;
+                if let Some(missing) =
+                    self.conditional_family_mismatch(&plan.conditional_range_seals)
+                {
+                    let span = self
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(missing.expression())?
+                        .span();
+                    self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "conditional Range custody is not proven on both exits",
+                        span,
+                    )?;
+                    return Ok(super::drop_planner::Analysis::default());
+                }
                 if plan.deferred.is_empty() && !self.normal_member_receivers.is_empty() {
                     let mut proved = std::collections::BTreeMap::new();
                     for transaction in &plan.borrow_call_transports {

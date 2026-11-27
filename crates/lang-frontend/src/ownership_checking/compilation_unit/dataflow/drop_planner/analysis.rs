@@ -111,6 +111,7 @@ pub(super) fn plan_with_observations(
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
     let paired_range_retirements = planner.paired_range_retirements(&drops);
+    let conditional_range_seals = planner.seal_conditional_ranges(&drops);
     let conditional_receiver_drops = planner
         .conditional_receiver_facts
         .into_iter()
@@ -220,6 +221,7 @@ pub(super) fn plan_with_observations(
         borrow_call_transports,
         return_borrow_retirements,
         paired_range_retirements,
+        conditional_range_seals,
         borrow_binding_transports: planner.borrow_binding_transports,
         borrow_forward_transports,
         exclusive_call_prefix_ends,

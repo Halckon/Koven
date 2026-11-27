@@ -677,6 +677,9 @@ impl Builder<'_, '_> {
                     let policy = matches!(context, SourceOperandContext::Iteration(_))
                         .then_some(Policy::Scoped);
                     let controls = self.inputs.paired_range_source_controls(call, source);
+                    let controls = controls
+                        .or_else(|| self.inputs.scoped_continuing_source_controls(call, source));
+
                     self.lower_result_call(
                         value_expr,
                         source,

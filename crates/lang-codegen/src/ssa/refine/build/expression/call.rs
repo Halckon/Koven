@@ -205,6 +205,21 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some((loan, created, read_expr)) = self
+                    .lower_exact_conditional_range_argument(
+                        call,
+                        value_expression,
+                        self.c(parameter_type),
+                        call_arg_span,
+                    )?
+            {
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                lowered_slots[param_slot] = Some(loan);
+                view_reads.extend(read_expr);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, created, read_expr)) = self.lower_short_range_argument(
                     value_expression,
                     self.c(parameter_type),

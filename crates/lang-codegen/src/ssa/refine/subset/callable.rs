@@ -885,6 +885,14 @@ impl Checker<'_, '_> {
                 self.migrated |= ok;
                 return ok;
             }
+            if mode == ParameterMode::Borrow
+                && iteration.is_none()
+                && let Some(carrier) = self
+                    .inputs
+                    .selected_continuing_range(self.id(call), self.id(value))
+            {
+                return self.check_scoped_conditional_carrier(call, value, carrier, parameter);
+            }
             if let Some(admitted) =
                 self.inline_range_operand(call, value, mode, parameter, iteration)
             {

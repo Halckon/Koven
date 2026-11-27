@@ -546,6 +546,7 @@ pub struct CompilationUnitOwnership {
     direct_call_loan_ends: Vec<UnitDirectCallLoanEndFact>,
     borrow_call_handoffs: Vec<UnitBorrowCallHandoffFact>,
     borrow_call_transports: Vec<UnitBorrowCallTransportFact>,
+    conditional_range_custody: Vec<ConditionalRangeCustody>,
     paired_range_retirements: Vec<PairedRangeRetirement>,
     return_borrow_retirements: Vec<loan::ReturnBorrowRetirement>,
     borrow_binding_transports: Vec<UnitBorrowBindingTransportFact>,
@@ -585,6 +586,7 @@ impl ValidatedCompilationUnitOwnership {
 
 pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
+pub use dataflow::ConditionalRangeCustody;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;

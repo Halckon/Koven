@@ -412,6 +412,13 @@ impl CompilationUnitOwnership {
             } else {
                 Vec::new()
             },
+            conditional_range_custody: if successful && dataflow.deferred.is_empty() {
+                let mut seals = dataflow.conditional_range_seals;
+                seals.sort_by_key(ConditionalRangeCustody::outer);
+                seals
+            } else {
+                Vec::new()
+            },
             paired_range_retirements: if successful && dataflow.deferred.is_empty() {
                 let mut facts = dataflow.paired_range_retirements;
                 // Each planner contributes at most one row per qualified call.
@@ -616,6 +623,20 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact] {
         &self.borrow_call_handoffs
+    }
+
+    pub(in crate::ownership_checking) fn conditional_range_custody(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&ConditionalRangeCustody> {
+        let seals = &self.conditional_range_custody;
+        let index = seals.partition_point(|seal| seal.outer() < outer);
+        let found = seals.get(index)?;
+        (found.outer() == outer
+            && seals
+                .get(index + 1)
+                .is_none_or(|next| next.outer() != outer))
+        .then_some(found)
     }
 
     /// A unique completed paired Range retirement for this exact consumer.

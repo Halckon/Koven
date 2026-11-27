@@ -63,15 +63,15 @@ impl DropPlanner<'_, '_> {
             return;
         };
         let carrier = fact.expression();
-        let Some([left, right]) = self
+        let direct = self
             .checker
             .paired_range_return_site(outer.expression())
-            .map(|(prefix, _, _)| prefix)
-        else {
-            return;
-        };
+            .is_some_and(|([left, right], _, _)| {
+                [left.value, right.value].contains(&carrier.expression())
+            });
+        let direct = direct || self.checker.conditional_checked_range(outer, carrier);
         if outer.source_unit() != call.source_unit()
-            || ![left.value, right.value].contains(&carrier.expression())
+            || !direct
             || carrier.source_unit() != outer.source_unit()
             || loan.argument().source_unit() != outer.source_unit()
             || loan.target() != fact.origin()
@@ -248,6 +248,26 @@ impl DropPlanner<'_, '_> {
 }
 
 impl Associations {
+    pub(super) fn has_conditional_range_association(
+        &self,
+        outer: UnitExpressionId,
+        carrier: UnitExpressionId,
+    ) -> bool {
+        self.0.contains_key(&(outer, carrier))
+    }
+
+    pub(super) fn conditional_range_sources(
+        &self,
+        outer: UnitExpressionId,
+        carrier: UnitExpressionId,
+    ) -> Option<[&UnitLoanFact; 2]> {
+        let member = self.0.get(&(outer, carrier))?.as_ref()?;
+        if member.outer.is_some() {
+            return None;
+        }
+        Some([member.source.as_ref()?, member.upstream.as_ref()?])
+    }
+
     pub(super) fn mixed_range_member(
         &self,
         outer: UnitExpressionId,

@@ -106,7 +106,15 @@ impl RefineInputs<'_> {
                     .get(consumer.expression())
                     .ok()?;
                 if let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() {
-                    self.accepts_paired_range_retirement(consumer, carrier, arguments)
+                    let conditional = self.accepts_continuing_inline_source(
+                        consumer,
+                        carrier,
+                        argument,
+                        upstream.argument(),
+                        arguments,
+                    );
+                    conditional
+                        || self.accepts_paired_range_retirement(consumer, carrier, arguments)
                         || matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
                         || self.is_inline_derived_range_consumer(
                             consumer,
