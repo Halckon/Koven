@@ -121,6 +121,7 @@ Protocol 2 的三个动作和五个 SSA 生命周期指令。
 `6b11a4b1` 按实际源码和函数范围预选普通 Unit 的清理事实；不同文件的相同偏移不会串源。
 Mac 定向验证了同偏移路由正反例、单源 8/16 规模计数和跨源成对 receiver 的 SSA、LLVM 与 native。
 这是 #455 后的独立本地变更，尚未合入或通过远端 CI，不沿用上述 A2 主干证据。
+本地 `1a1669a3` 的[跨源回归](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/cross_source_methods.rs)在两种文件输入顺序核对：应用端两条零实参调用各指向库内实际不同的 Shared 方法，按源码顺序转发同一个继承的 receiver loan。本地 `73c2ca4d` 之后的隔离测试证明其中一条加唯一无前缀/后缀 Int 字面量、正式形参为显式 `own Int` 时，精确测试范围内可走 Refine：两布局 SSA/LLVM 与 Mac 原生保持实际 Value ABI、调用顺序和外层唯一释放，调用方不结束继承借用。未启用时该形态仍走 Compatibility；三次调用对照不获准入。不要把这项测试授权视作普通迁移，亦不把 E2 的独立带早退重借合同视作 E3 证明。
 
 ### 本地双方法 Shared 接收者迁移（2026-11-23）
 
