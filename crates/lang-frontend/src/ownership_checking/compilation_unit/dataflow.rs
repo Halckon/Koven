@@ -30,6 +30,7 @@ mod formed_tests;
 mod guarded_capture_incoming;
 mod inline_range_custody;
 mod iteration;
+mod list_forms;
 mod liveness;
 mod loop_capture;
 mod map;
@@ -301,7 +302,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
-    let (mixed_list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
+    let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
     let mut common_backing_choices = Vec::new();
@@ -392,7 +393,7 @@ pub(super) fn analyze(
         {
             checker.analysis_owner = analysis_owner.clone();
         }
-        checker.mixed_list_forms = Some(&mixed_list_forms);
+        checker.list_forms = Some(&list_forms);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
@@ -727,7 +728,7 @@ struct Checker<'a> {
     loan_producers: loan_producers::Collection,
     #[cfg(feature = "d10-catalog-experiment")]
     analysis_owner: std::sync::Arc<()>,
-    mixed_list_forms: Option<&'a drop_planner::mixed_owned_wrapper::ListForms>,
+    list_forms: Option<&'a list_forms::ListForms>,
     callable_sources: &'a mut callable_provenance::Collection,
     iterations: BTreeMap<
         crate::type_checking::UnitStatementId,
@@ -893,7 +894,7 @@ impl<'a> Checker<'a> {
         Ok(Self {
             #[cfg(feature = "d10-catalog-experiment")]
             loan_producers: loan_producers::Collection::new(loans.len()),
-            mixed_list_forms: None,
+            list_forms: None,
             callable_sources,
             iterations: BTreeMap::new(),
             map_iterations: BTreeMap::new(),

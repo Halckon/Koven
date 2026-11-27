@@ -13,55 +13,46 @@ use crate::{
     },
 };
 
-use crate::ownership_checking::NamedRangeLoopTransfer;
+use crate::ownership_checking::{
+    NamedRangeLoopTransfer, borrow_result::ClosedRangeJoinTerminalMove,
+};
+
+type ClosedRangeControl = (
+    StatementId,
+    ExpressionId,
+    StatementId,
+    UnitSymbolId,
+    UnitSymbolId,
+    ExpressionId,
+    ExpressionId,
+    ExpressionId,
+);
+type TerminalMove = (
+    ExpressionId,
+    ClosedRangeJoinTerminalMove<crate::type_checking::UnitExpressionId, UnitSymbolId>,
+);
 
 impl Checker<'_> {
     pub(super) fn closed_range_join(
         &self,
         elements: &[StatementId],
-    ) -> Option<(
-        StatementId,
-        ExpressionId,
-        StatementId,
-        crate::name_resolution::UnitSymbolId,
-        crate::name_resolution::UnitSymbolId,
-        ExpressionId,
-        ExpressionId,
-        ExpressionId,
-    )> {
+    ) -> Option<(ClosedRangeControl, Option<TerminalMove>)> {
         self.closed_range_control(elements, false)
     }
 
     pub(super) fn closed_range_for_reuse(
         &self,
         elements: &[StatementId],
-    ) -> Option<(
-        StatementId,
-        ExpressionId,
-        StatementId,
-        crate::name_resolution::UnitSymbolId,
-        crate::name_resolution::UnitSymbolId,
-        ExpressionId,
-        ExpressionId,
-        ExpressionId,
-    )> {
+    ) -> Option<ClosedRangeControl> {
         self.closed_range_control(elements, true)
+            .map(|(control, _)| control)
     }
 
     fn closed_range_control(
         &self,
         elements: &[StatementId],
         for_reuse: bool,
-    ) -> Option<(
-        StatementId,
-        ExpressionId,
-        StatementId,
-        crate::name_resolution::UnitSymbolId,
-        crate::name_resolution::UnitSymbolId,
-        ExpressionId,
-        ExpressionId,
-        ExpressionId,
-    )> {
+    ) -> Option<(ClosedRangeControl, Option<TerminalMove>)> {
         let ast = self.parsed.ast();
         let expr = |statement| match ast.statements().get(statement).ok()?.payload() {
             Statement::Expression { expression } => Some(*expression),
@@ -242,14 +233,17 @@ impl Checker<'_> {
             }
             let body_control = self.closed_range_for_body(*body, *item)?;
             return Some((
-                *choice,
-                *source,
-                *observe,
-                named,
-                root,
-                body_control,
-                consume,
-                moved,
+                (
+                    *choice,
+                    *source,
+                    *observe,
+                    named,
+                    root,
+                    body_control,
+                    consume,
+                    moved,
+                ),
+                None,
             ));
         }
         let control = expr(*choice)?;
@@ -284,20 +278,30 @@ impl Checker<'_> {
                 return None;
             }
         }
+        let mut terminal_move = None;
         let mut has_return = false;
-        for (index, arm) in [then_branch, other].into_iter().enumerate() {
+        // Verify the continuing opposite arm before a terminal-owner candidate
+        // can open the lazy index. This is matching order, not evaluation order.
+        for (index, arm) in [(1, other), (0, then_branch)] {
             if replacement
                 .as_ref()
                 .is_some_and(|replacement| replacement.moves[index].is_some())
             {
                 continue;
             }
-            let Statement::ControlBody { elements } = ast.statements().get(*arm).ok()?.payload()
+            let Statement::ControlBody { elements: arm } =
+                ast.statements().get(*arm).ok()?.payload()
             else {
                 return None;
             };
-            let [only] = elements.as_slice() else {
-                return None;
+            let only = match arm.as_slice() {
+                [only] => only,
+                [_, _] if index == 0 && !has_return && replacement.is_none() => {
+                    terminal_move =
+                        Some(self.closed_range_join_terminal_move(elements, control, named, root)?);
+                    continue;
+                }
+                _ => return None,
             };
             let arm_expression = expr(*only)?;
             if matches!(
@@ -320,7 +324,121 @@ impl Checker<'_> {
             }
         }
         Some((
-            *choice, *condition, *observe, named, root, control, consume, moved,
+            (
+                *choice, *condition, *observe, named, root, control, consume, moved,
+            ),
+            terminal_move,
+        ))
+    }
+
+    // This is a typed candidate, not authority. The owning product must find
+    // the actual independent Move and selected opposite-arm Drop before issuing
+    // admission; normal last-use and terminal backing rows are still mandatory.
+    fn closed_range_join_terminal_move(
+        &self,
+        statements: &[StatementId],
+        control: ExpressionId,
+        binding: UnitSymbolId,
+        backing: UnitSymbolId,
+    ) -> Option<TerminalMove> {
+        let [other, backing_decl, _, _, _, _] = statements else {
+            return None;
+        };
+        let ast = self.parsed.ast();
+        let statement = |id| ast.statements().get(id).ok();
+        let expression = |id| ast.expressions().get(id).ok();
+        let expression_statement = |id| match statement(id)?.payload() {
+            Statement::Expression { expression } => Some(*expression),
+            _ => None,
+        };
+        let local_list = |id| {
+            let Statement::LocalVariable { declaration } = statement(id)?.payload() else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            let root = self.marker_symbol(*name).copied()?;
+            (root.source_unit() == self.source_unit).then_some((root, *initializer))
+        };
+        let (root, other_init) = local_list(*other)?;
+        let (actual_backing, backing_init) = local_list(*backing_decl)?;
+        if root == binding || root == backing || actual_backing != backing {
+            return None;
+        }
+        let Expression::If { then_branch, .. } = expression(control)?.payload() else {
+            return None;
+        };
+        let Statement::ControlBody { elements } = statement(*then_branch)?.payload() else {
+            return None;
+        };
+        let [consume, returned] = elements.as_slice() else {
+            return None;
+        };
+        let (consume, returned) = (
+            expression_statement(*consume)?,
+            expression_statement(*returned)?,
+        );
+        if !matches!(
+            expression(returned)?.payload(),
+            Expression::Return { value: None, .. }
+        ) {
+            return None;
+        }
+        let Expression::Call { arguments, .. } = expression(consume)?.payload() else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let operand = expression(argument.value)?;
+        if argument.mode_marker.is_some()
+            || argument.named_prefix.is_some()
+            || !matches!(operand.payload(), Expression::Name)
+            || self.reference_symbol(operand.span()) != Some(root)
+        {
+            return None;
+        }
+        let typed = self.typed.call(self.unit_expression(consume))?;
+        let [mapped] = typed.arguments() else {
+            return None;
+        };
+        if typed.aborts()
+            || typed.receiver().is_some()
+            || !matches!(typed.target(), UnitCallTarget::Declaration(_))
+            || typed.result_source() != CallableResultSource::Owned
+            || self.typed.types().get(typed.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || mapped.mode() != ParameterMode::Value
+            || mapped.parameter_index() != 0
+            || mapped.argument_index() != 0
+            || mapped.crosses_thread()
+        {
+            return None;
+        }
+        // Only this fully matched source candidate opens the shared Unit index.
+        let forms = self.indexed_list_forms()?;
+        let (other_type, element_type) = (*forms.get(&self.unit_expression(other_init))?)?;
+        if self.typed.types().get(element_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || forms.get(&self.unit_expression(backing_init))
+                != Some(&Some((other_type, element_type)))
+            || mapped.parameter_type() != other_type
+        {
+            return None;
+        }
+        Some((
+            returned,
+            ClosedRangeJoinTerminalMove {
+                call: self.unit_expression(consume),
+                operand: self.unit_expression(argument.value),
+                root,
+            },
         ))
     }
 

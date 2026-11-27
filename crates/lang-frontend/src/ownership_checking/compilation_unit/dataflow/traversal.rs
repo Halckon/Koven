@@ -343,6 +343,8 @@ impl Checker<'_> {
             .is_empty()
             .then(|| self.closed_range_join(elements))
             .flatten();
+        let terminal_move = closed_if.and_then(|(_, movement)| movement);
+        let closed_if = closed_if.map(|(control, _)| control);
         let closed_for = inherited
             .is_empty()
             .then(|| self.closed_range_for_reuse(elements))
@@ -425,12 +427,14 @@ impl Checker<'_> {
                 && let [end] = &self.borrow_results.ends[first_end..]
                 && end.binding() == binding
             {
+                let terminal = terminal_move
+                    .map(|(exit, _)| exit)
+                    .or_else(|| self.closed_range_join_return(control));
                 self.borrow_results.closed_range_joins.push(
                     crate::ownership_checking::borrow_result::ClosedRangeJoin {
                         control: self.unit_expression(control),
-                        terminal: self
-                            .closed_range_join_return(control)
-                            .map(|id| self.unit_expression(id)),
+                        terminal: terminal.map(|id| self.unit_expression(id)),
+                        terminal_move: terminal_move.map(|(_, movement)| movement),
                         binding,
                         root,
                         end: end.point(),

@@ -329,11 +329,20 @@ impl<E: Copy, S: Copy, T, P: Copy> BorrowCallUseFact<E, S, T, P> {
 pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) control: E,
     pub(crate) terminal: Option<E>,
+    pub(crate) terminal_move: Option<ClosedRangeJoinTerminalMove<E, S>>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) end: P,
     pub(crate) consume: E,
     pub(crate) consumed_operand: E,
+}
+
+/// An exact distinct local owner moved only on the terminal arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
+    pub(crate) call: E,
+    pub(crate) operand: E,
+    pub(crate) root: S,
 }
 
 /// Distinct checked transfer roles for a named Range loop. A continue cannot

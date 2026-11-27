@@ -14,6 +14,7 @@ pub(crate) mod sealed {
 pub struct ClosedRangeJoinControl {
     control: UnitExpressionId,
     terminal: Option<UnitExpressionId>,
+    terminal_move: Option<UnitExpressionId>,
 }
 
 impl ClosedRangeJoinControl {
@@ -24,6 +25,10 @@ impl ClosedRangeJoinControl {
     /// The exact terminal arm expression, if present.
     pub const fn terminal(self) -> Option<UnitExpressionId> {
         self.terminal
+    }
+    /// The certified owner move immediately preceding this terminal arm.
+    pub const fn terminal_move(self) -> Option<UnitExpressionId> {
+        self.terminal_move
     }
 }
 
@@ -184,6 +189,9 @@ impl CompilationUnitOwnership {
             visit(0);
             insert_unique(&mut joins, join.binding, join);
             roots.insert(join.root);
+            if let Some(movement) = join.terminal_move {
+                roots.insert(movement.root);
+            }
         }
         let mut drops = HashMap::new();
         for drop in self.drops() {
@@ -269,6 +277,30 @@ impl CompilationUnitOwnership {
                 } else if drops.contains_key(&join.root) {
                     return None;
                 }
+                if let Some(movement) = join.terminal_move {
+                    let terminal = join.terminal?;
+                    let normal_drop = (*drops.get(&movement.root)?)?;
+                    let delivery = (*moves.get(&movement.root)?)?;
+                    if movement.root == binding
+                        || movement.root == join.root
+                        || movement.root.source_unit() != binding.source_unit()
+                        || movement.call.source_unit() != binding.source_unit()
+                        || movement.operand.source_unit() != binding.source_unit()
+                        || movement.call == terminal
+                        || movement.call == join.consume
+                        || normal_drop.is_conditional_temporary()
+                        || normal_drop.point()
+                            != (UnitDropPoint::BranchExit {
+                                control: join.control,
+                                branch: 1,
+                            })
+                        || delivery.call() != movement.call
+                        || delivery.argument() != movement.operand
+                        || !delivery.place().is_some_and(|place| place.is_root())
+                    {
+                        return None;
+                    }
+                }
                 let fact = bindings.get(&binding).copied().flatten()?;
                 let source = fact.source_loan()?;
                 let loan = loans
@@ -292,6 +324,7 @@ impl CompilationUnitOwnership {
                     ClosedRangeJoinControl {
                         control: join.control,
                         terminal: join.terminal,
+                        terminal_move: join.terminal_move.map(|movement| movement.call),
                     },
                 ))
             })

@@ -4,13 +4,8 @@ use crate::{
     name_resolution::{DeclarationId, UnitReferenceTarget},
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource},
     parser::VariableKind,
-    type_checking::{
-        CallableResultSource, ContainerConstructionKind, SequentialContainerKind, UnitCallTarget,
-    },
+    type_checking::{CallableResultSource, UnitCallTarget},
 };
-
-pub(in crate::ownership_checking::compilation_unit::dataflow) type ListForms =
-    std::cell::OnceCell<BTreeSet<UnitExpressionId>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Site {
@@ -239,19 +234,7 @@ impl Site {
             return None;
         }
         // Only a fully matched structural candidate can trigger the Unit index.
-        let list_forms = checker.mixed_list_forms?.get_or_init(|| {
-            checker
-                .typed
-                .container_constructions()
-                .iter()
-                .filter_map(|desc| {
-                    (desc.kind() == ContainerConstructionKind::ListForm
-                        && desc.container() == SequentialContainerKind::List)
-                        .then_some(desc.expression())
-                })
-                .collect()
-        });
-        if !list_forms.contains(&qual(list)) {
+        if !checker.indexed_list_forms()?.contains_key(&qual(list)) {
             return None;
         }
         Some(Self {

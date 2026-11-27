@@ -929,7 +929,12 @@ pub(crate) fn validate_bindings(
                     if let Some(authority) = closed_range_joins.get(&fact.binding()).copied()
                         && authority.control().source_unit() == fact.binding().source_unit()
                         && authority.terminal().is_none_or(|jump| {
-                            closed_range_join::exact_terminal_arm(file, authority.control(), jump)
+                            closed_range_join::exact_terminal_arm(
+                                file,
+                                authority.control(),
+                                jump,
+                                authority.terminal_move(),
+                            )
                         })
                     {
                         allowed.insert(authority.control().expression().index());

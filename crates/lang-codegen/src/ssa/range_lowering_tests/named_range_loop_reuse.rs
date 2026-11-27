@@ -798,3 +798,135 @@ fun main(): Unit {{ scan({condition}) }}
 "#
     )
 }
+
+const NAMED_TERMINAL_OTHER: &str = r#"package app
+        import koven.algorithms.take
+        fun mark(n: Int): Unit { if (n == 2) { println("normal") } }
+        fun observe(part: View<Int>): Unit {
+            if (part.size == 1) { println("still live") }
+        }
+        fun consume(own list: List<Int>): Unit {
+            if (list.size == 1) { println("other") } else { println("backing") }
+        }
+        fun run(flag: Boolean): Unit {
+            val other = listOf(4)
+            val backing = listOf(7, 9)
+            borrow val part = take(backing, 1)
+            if (flag) { consume(other); return } else { mark(2) }
+            observe(part)
+            consume(backing)
+        }
+        fun main(): Unit {
+            run(true); println("early returned")
+            run(false); println("normal returned")
+        }"#;
+
+#[test]
+fn named_range_terminal_arm_moves_only_the_independent_list_before_backing_end() {
+    use super::{EntityId, Operation, TerminatorKind, unit_with_provider_order};
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+
+    for reverse in [false, true] {
+        let (program, entry) = unit_with_provider_order(NAMED_TERMINAL_OTHER, "", reverse);
+        let module = program.module(entry.module()).unwrap();
+        let run = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains("run"))
+            .unwrap();
+        let root_owners: Vec<_> = run
+            .instructions
+            .iter()
+            .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::ContainerConstruct { .. }, [EntityId::Value(owner)]) => Some(*owner),
+                _ => None,
+            })
+            .collect();
+        let [other, backing] = root_owners.as_slice() else {
+            panic!("two independent real List allocations");
+        };
+        assert_ne!(other, backing);
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &run.blocks[0].terminator.as_ref().unwrap().kind
+        else {
+            panic!("real Boolean fork");
+        };
+        let actions = |from: &super::Edge| {
+            let mut selected = Vec::new();
+            let mut edge = from;
+            let mut seen = std::collections::BTreeSet::new();
+            let mut alias = std::collections::BTreeMap::new();
+            let actual = |id, aliases: &std::collections::BTreeMap<_, _>| {
+                aliases.get(&id).copied().unwrap_or(id)
+            };
+            while seen.insert(edge.target) {
+                let block = run.block(edge.target).unwrap();
+                for (&param, &arg) in block.parameters.iter().zip(&edge.arguments) {
+                    alias.insert(param, actual(arg, &alias));
+                }
+                for id in &block.instructions {
+                    let action = match &run.instruction(*id).unwrap().operation {
+                        Operation::RangeEnd { .. } => "range",
+                        Operation::Drop { owner } => {
+                            match actual(EntityId::Value(*owner), &alias) {
+                                EntityId::Value(id) if id == *other => "drop-other",
+                                EntityId::Value(id) if id == *backing => "drop-backing",
+                                _ => panic!("unexpected owner drop"),
+                            }
+                        }
+                        Operation::DirectCall {
+                            callee, arguments, ..
+                        } => {
+                            let name = &module.function(*callee).unwrap().name;
+                            if name.contains("observe") {
+                                assert!(matches!(arguments.as_slice(), [EntityId::Loan(_)]));
+                                "observe"
+                            } else if name.contains("consume") {
+                                let [argument] = arguments.as_slice() else {
+                                    panic!("one actual owner argument");
+                                };
+                                match actual(*argument, &alias) {
+                                    EntityId::Value(id) if id == *other => "consume-other",
+                                    EntityId::Value(id) if id == *backing => "consume-backing",
+                                    _ => panic!("unexpected owner move"),
+                                }
+                            } else {
+                                continue;
+                            }
+                        }
+                        _ => continue,
+                    };
+                    selected.push(action);
+                }
+                match &block.terminator.as_ref().unwrap().kind {
+                    TerminatorKind::Branch(next) => edge = next,
+                    TerminatorKind::Return { .. } => return selected,
+                    effect => panic!("unexpected branch after the exact fork: {effect:?}"),
+                }
+            }
+            panic!("unexpected cycle after the exact fork");
+        };
+        assert_eq!(
+            actions(when_true),
+            ["consume-other", "range", "drop-backing"]
+        );
+        assert_eq!(
+            actions(when_false),
+            ["drop-other", "observe", "range", "consume-backing"]
+        );
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        if !reverse {
+            let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3]);
+            assert_success(
+                &output,
+                b"other\nearly returned\nnormal\nstill live\nbacking\nnormal returned\n",
+            );
+        }
+    }
+}
+
+#[path = "named_range_terminal_independent_recovery.rs"]
+mod named_range_terminal_independent_recovery;

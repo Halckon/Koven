@@ -8,8 +8,11 @@ pub(super) fn exact_terminal_arm(
     file: &ParsedFile,
     control: UnitExpressionId,
     jump: UnitExpressionId,
+    movement: Option<UnitExpressionId>,
 ) -> bool {
-    if jump.source_unit() != control.source_unit() {
+    if jump.source_unit() != control.source_unit()
+        || movement.is_some_and(|call| call.source_unit() != control.source_unit())
+    {
         return false;
     }
     let ast = file.ast();
@@ -26,15 +29,23 @@ pub(super) fn exact_terminal_arm(
     };
     [*then_branch, *other]
         .iter()
-        .filter(|arm| {
+        .enumerate()
+        .filter(|(index, arm)| {
             (|| {
                 let Statement::ControlBody { elements } =
                     ast.statements().get(**arm).ok()?.payload()
                 else {
                     return None;
                 };
-                let [statement] = elements.as_slice() else {
-                    return None;
+                let statement = match (movement, elements.as_slice()) {
+                    (None, [statement]) => statement,
+                    (Some(call), [prefix, terminal])
+                        if *index == 0
+                            && matches!(ast.statements().get(*prefix).ok()?.payload(),
+                                Statement::Expression { expression } if *expression == call.expression())
+                            && matches!(ast.expressions().get(call.expression()).ok()?.payload(),
+                                Expression::Call { .. }) => terminal,
+                    _ => return None,
                 };
                 let Statement::Expression { expression } =
                     ast.statements().get(*statement).ok()?.payload()
