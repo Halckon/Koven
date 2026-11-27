@@ -223,3 +223,215 @@ fn assert_physical_transport(function: &Function) {
         assert_eq!(f, callable);
     }
 }
+
+#[test]
+fn exact_prior_thin_has_one_exhaustive_physical_capture_graph() {
+    use crate::ssa::model::{
+        ClosureCaptureMode, ClosureCaptureType, EntityType, LoanKind, Ownership, SsaTypeKind,
+    };
+    use std::collections::BTreeSet;
+
+    assert_eq!(SOURCE.len(), 170);
+    for unit in [
+        UnitSource::analyze("prior-thin-graph.ko", SOURCE),
+        UnitSource::analyze_rooted("prior-thin-graph.ko", SOURCE),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("the exact existing default route");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let run = module.function(entry).unwrap();
+        let value = |i: &crate::ssa::model::Instruction| {
+            let [entity @ EntityId::Value(_)] = i.results.as_slice() else {
+                panic!("exact physically defined value");
+            };
+            *entity
+        };
+        let ty = |f: &Function, entity| match f.entity(entity).unwrap().ty {
+            EntityType::Value(ty) => ty,
+            other => panic!("actual Value entity, got {other:?}"),
+        };
+        let [g_origin, f_origin, reset_origin]: [usize; 3] = SOURCE
+            .match_indices("move {}")
+            .map(|(offset, _)| offset)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let mut thunks = [None; 3];
+        let mut observed = [0; 3];
+        for i in &run.instructions {
+            let Operation::FunctionAddress { target } = i.operation else {
+                continue;
+            };
+            let index = [g_origin, f_origin, reset_origin].iter().position(|offset| *offset == i.origin.span().start())
+                .expect("every reachable thin producer comes from one of the three actual source literals");
+            observed[index] += 1;
+            assert!(
+                thunks[index]
+                    .replace(target)
+                    .is_none_or(|previous| previous == target)
+            );
+            let ty = ty(run, value(i));
+            let Some(SsaTypeKind::FunctionPointer { signature }) = module.type_kind(ty) else {
+                panic!("no layout slot on a thin producer");
+            };
+            assert!(
+                signature.parameters.is_empty()
+                    && signature.returns.is_empty()
+                    && !signature.never_returns
+            );
+            assert_eq!(module.type_ownership(ty), Some(Ownership::MoveOnly));
+            let thunk = module.function(target).unwrap();
+            assert!(
+                thunk
+                    .block(thunk.entry_block().unwrap())
+                    .unwrap()
+                    .parameters
+                    .is_empty()
+            );
+            assert!(
+                thunk.instructions.is_empty(),
+                "no actual nested graph behind an empty thin body"
+            );
+        }
+        assert_eq!(
+            observed,
+            [1, 1, 2],
+            "each reset is a distinct emitted Value, sharing only its source thunk"
+        );
+        let ids: BTreeSet<_> = thunks.into_iter().map(Option::unwrap).collect();
+        assert_eq!(
+            ids.len(),
+            3,
+            "the three physical declaration identities are not unified"
+        );
+        let mut concrete = Vec::new();
+        for i in &run.instructions {
+            let Operation::ClosureConstruct {
+                closure,
+                thunk,
+                captures,
+            } = &i.operation
+            else {
+                continue;
+            };
+            assert_eq!(unit.sources().slice(i.origin.span()), Ok("move { g() }"));
+            let [ClosureCaptureOperand::Owned(g)] = captures.as_slice() else {
+                panic!("only one real nested edge");
+            };
+            let g_ty = ty(run, EntityId::Value(*g));
+            let physical = module.type_kind(*closure).unwrap();
+            let SsaTypeKind::ConcreteClosure {
+                environment,
+                captures,
+                ..
+            } = physical
+            else {
+                panic!("actual concrete closure owner");
+            };
+            assert_eq!(ty(run, value(i)), *closure);
+            assert_eq!(
+                captures,
+                &[ClosureCaptureType {
+                    mode: ClosureCaptureMode::Owned,
+                    ty: g_ty
+                }]
+            );
+            assert_eq!(
+                module.aggregate_fields(*environment),
+                Some([g_ty].as_slice())
+            );
+            assert!(matches!(
+                module.type_kind(g_ty),
+                Some(SsaTypeKind::FunctionPointer { .. })
+            ));
+            assert!(
+                !ids.contains(thunk),
+                "the concrete thunk is distinct from all thin targets"
+            );
+            concrete.push((*closure, *thunk, *environment, g_ty));
+        }
+        let [first, steady] = concrete.as_slice() else {
+            panic!("exact two physical formation roles");
+        };
+        assert_eq!(
+            first, steady,
+            "one exhaustive concrete layout, two actual owners"
+        );
+        let (_, target, environment, g_ty) = *first;
+        let thunk = module.function(target).unwrap();
+        let [actual_env @ EntityId::Loan(env)] = thunk
+            .block(thunk.entry_block().unwrap())
+            .unwrap()
+            .parameters
+            .as_slice()
+        else {
+            panic!("one real shared environment input");
+        };
+        assert_eq!(
+            thunk.entity(*actual_env).unwrap().ty,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: environment
+            }
+        );
+        let slots: Vec<_> = thunk
+            .instructions
+            .iter()
+            .filter_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::SharedFieldLoan { base, field }, [EntityId::Loan(slot)]) => {
+                    Some((*base, *field, *slot))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(base, field, slot)] = slots.as_slice() else {
+            panic!("only the actual physical field is reachable");
+        };
+        assert_eq!((*base, *field), (*env, 0));
+        assert_eq!(
+            thunk.entity(EntityId::Loan(*slot)).unwrap().ty,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: g_ty
+            }
+        );
+        let views: Vec<_> = thunk
+            .instructions
+            .iter()
+            .filter_map(|op| match (&op.operation, op.results.as_slice()) {
+                (Operation::CallableViewOf { source }, [EntityId::Loan(view)]) => {
+                    Some((*source, *view))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(source, view)] = views.as_slice() else {
+            panic!("the actual captured field provides one view");
+        };
+        assert_eq!(source, slot);
+        let invokes: Vec<_> = thunk
+            .instructions
+            .iter()
+            .filter_map(|op| match op.operation {
+                Operation::CallableInvokeView { view, .. } => Some((view, op)),
+                _ => None,
+            })
+            .collect();
+        let [(called, call)] = invokes.as_slice() else {
+            panic!("exact one captured invocation");
+        };
+        assert_eq!(called, view);
+        assert_eq!(unit.sources().slice(call.origin.span()), Ok("g()"));
+        assert!(
+            !thunk.instructions.iter().any(|i| matches!(
+                i.operation,
+                Operation::ClosureConstruct { .. } | Operation::FunctionAddress { .. }
+            )),
+            "thunk does not fabricate a replacement or an extra graph node"
+        );
+    }
+}
