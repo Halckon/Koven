@@ -156,15 +156,18 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     let Statement::Block { elements } = stmt(*body)?.payload() else {
         return None;
     };
-    let (marker_decl, xs_decl, g_decl, assignment, jump) = match elements.as_slice() {
+    let (marker_decl, xs_decl, g_decl, assignment, jump, element_type) = match elements.as_slice() {
         [xs, g, set] => {
-            let Statement::Block { elements } = stmt(*set)?.payload() else {
-                return None;
+            let (assignment, element_type) = match stmt(*set)?.payload() {
+                Statement::Block { elements } => {
+                    let [set] = elements.as_slice() else {
+                        return None;
+                    };
+                    (expression_statement(*set)?, BuiltinType::Int)
+                }
+                _ => (expression_statement(*set)?, BuiltinType::Boolean),
             };
-            let [set] = elements.as_slice() else {
-                return None;
-            };
-            (None, *xs, *g, expression_statement(*set)?, None)
+            (None, *xs, *g, assignment, None, element_type)
         }
         [xs, g, set, tail]
             if expression_statement(*tail)
@@ -182,19 +185,26 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
                 *g,
                 expression_statement(*set)?,
                 Some(expression_statement(*tail)?),
+                BuiltinType::Boolean,
             )
         }
-        [marker, xs, g, set] => (Some(*marker), *xs, *g, expression_statement(*set)?, None),
+        [marker, xs, g, set] => (
+            Some(*marker),
+            *xs,
+            *g,
+            expression_statement(*set)?,
+            None,
+            BuiltinType::Int,
+        ),
         _ => return None,
     };
     let breaking = jump
         .and_then(expr)
         .is_some_and(|node| matches!(node.payload(), Expression::Break { .. }));
-    let (kind, point, element_type) = jump.map_or(
+    let (kind, point) = jump.map_or(
         (
             UnitIterationExitKind::Fallthrough,
             UnitDropPoint::AfterStatement(sid(*body)),
-            BuiltinType::Int,
         ),
         |jump| {
             (
@@ -204,7 +214,6 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
                     UnitIterationExitKind::Continue(uid(jump))
                 },
                 UnitDropPoint::ControlTransfer(uid(jump)),
-                BuiltinType::Boolean,
             )
         },
     );
