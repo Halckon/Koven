@@ -147,16 +147,7 @@ impl Builder<'_, '_> {
         }
         self.drops(UnitDropPoint::ControlTransfer(self.unit(expression)))?;
         if !is_break && let Some(seq) = frame.seq_for {
-            let next = self.value(
-                ROp::Binary {
-                    operator: BinaryOperator::Add,
-                    left: seq.cursor,
-                    right: seq.step,
-                },
-                EntityType::Value(seq.int_ty),
-                span,
-            )?;
-            self.push(ROp::Alias { source: next }, vec![seq.cursor], span)?;
+            self.advance_sequential_cursor(seq, span)?;
         }
         if !is_break && let Some(map_for) = frame.map_for {
             let next = self.value(
@@ -804,6 +795,23 @@ impl Builder<'_, '_> {
         };
         self.emit_iteration_cleanup_actions(point, actions)?;
         Ok(true)
+    }
+
+    fn advance_sequential_cursor(
+        &mut self,
+        seq: SeqForFrame,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let next = self.value(
+            ROp::Binary {
+                operator: BinaryOperator::Add,
+                left: seq.cursor,
+                right: seq.step,
+            },
+            EntityType::Value(seq.int_ty),
+            span,
+        )?;
+        self.push(ROp::Alias { source: next }, vec![seq.cursor], span)
     }
 
     pub(super) fn named_range_return_cleanup(

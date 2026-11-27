@@ -387,7 +387,7 @@ impl Builder<'_, '_> {
         {
             return Err(miss());
         }
-        self.advance_owned_carrier_cursor(seq, span)?;
+        self.advance_sequential_cursor(seq, span)?;
         self.goto(steady, span)?;
 
         self.finish_owned_carrier_exhaustion(

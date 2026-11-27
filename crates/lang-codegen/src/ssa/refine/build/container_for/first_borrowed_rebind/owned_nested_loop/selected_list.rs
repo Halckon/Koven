@@ -609,7 +609,7 @@ impl Builder<'_, '_> {
         if live != carried || rows.iter().any(|row| !self.consumed_drops.contains(row)) {
             return Err(miss());
         }
-        self.advance_owned_carrier_cursor(seq, span)?;
+        self.advance_sequential_cursor(seq, span)?;
         self.goto(steady, span)?;
 
         let plan = self
