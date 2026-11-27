@@ -145,14 +145,14 @@ pub(super) struct Builder<'i, 'a> {
     short_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
     expected_nullable: Option<SsaTypeId>,
     nested_borrowed_rebind: first_borrowed_rebind::State,
-    selected_list: Option<super::SelectedListSite>,
+    selected_list: Option<super::OwnedNestedSite>,
 }
 
 pub(super) fn build(
     inputs: &RefineInputs<'_>,
     entities: &[crate::ssa::model::EntityId],
     types: &RefineTypes<'_>,
-    selected_list: Option<super::SelectedListSite>,
+    selected_list: Option<super::OwnedNestedSite>,
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,

@@ -182,9 +182,9 @@ impl PlannedBodyContext<'_> {
                 };
                 crate::ssa::refine::initializer_probe::inspect(&inputs, &entities, &refine_types);
             }
-            if let CallableRoute::Refine | CallableRoute::SelectedList(_) = route {
+            if let CallableRoute::Refine | CallableRoute::OwnedNested(_) = route {
                 let selected = match route {
-                    CallableRoute::SelectedList(site) => Some(site),
+                    CallableRoute::OwnedNested(site) => Some(site),
                     _ => None,
                 };
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;

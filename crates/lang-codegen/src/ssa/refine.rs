@@ -682,7 +682,7 @@ impl RefineInputs<'_> {
 }
 
 mod route;
-pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::SelectedListSite;
+pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNestedSite;
 #[cfg(test)]
 pub(crate) use route::with_per_family_lowering;
 pub(in crate::ssa) use route::{CallableRoute, route};
@@ -794,7 +794,7 @@ pub(in crate::ssa) fn lower_routed(
     entry: BlockId,
     parameters: &[EntityId],
     types: &RefineTypes<'_>,
-    selected_list: Option<SelectedListSite>,
+    selected_list: Option<OwnedNestedSite>,
 ) -> Result<(), LoweringError> {
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::identity_return::expect(inputs);

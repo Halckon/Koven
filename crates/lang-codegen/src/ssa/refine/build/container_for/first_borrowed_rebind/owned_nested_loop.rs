@@ -1,8 +1,21 @@
 //! Finite nested owner carrier: peel the thin entry and keep only owning f in steady state.
 use super::*;
 use lang_frontend::ownership_checking::UnitLoanTarget;
+mod prior_thin;
 mod selected_list;
-pub(in crate::ssa) use selected_list::SelectedListSite;
+pub(in crate::ssa::refine) use prior_thin::checked as prior_thin_site;
+pub(in crate::ssa) enum OwnedNestedSite {
+    SelectedList(selected_list::SelectedListSite),
+    PriorThin(prior_thin::PriorThinSite),
+}
+impl OwnedNestedSite {
+    fn matches(&self, provider: UnitStatementId, body: StatementId) -> bool {
+        match self {
+            Self::SelectedList(site) => site.provider == provider && site.body == body,
+            Self::PriorThin(site) => site.provider == provider && site.body == body,
+        }
+    }
+}
 pub(in crate::ssa::refine) use selected_list::checked_first_body;
 mod site;
 pub(in crate::ssa::refine) use site::accepts;
@@ -20,13 +33,18 @@ impl Builder<'_, '_> {
         if self
             .selected_list
             .as_ref()
-            .is_some_and(|proof| proof.provider == provider && proof.body == body)
+            .is_some_and(|proof| proof.matches(provider, body))
         {
             let proof = self
                 .selected_list
                 .take()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            self.lower_selected_list_complete(proof, span)?;
+            match proof {
+                OwnedNestedSite::SelectedList(proof) => {
+                    self.lower_selected_list_complete(proof, span)?
+                }
+                OwnedNestedSite::PriorThin(proof) => self.lower_prior_thin_carrier(proof, span)?,
+            }
             return Ok(true);
         }
         let Some(site) = site::checked(self.inputs)
@@ -200,6 +218,7 @@ impl Builder<'_, '_> {
             symbol,
             terminal,
             terminal_row,
+            None,
             span,
         )?;
         self.nested_borrowed_rebind.terminal = Some((
@@ -286,6 +305,7 @@ impl Builder<'_, '_> {
         symbol: UnitSymbolId,
         terminal: StatementId,
         terminal_row: Retirement,
+        direct_exit_owner: Option<Retirement>,
         span: Span,
     ) -> Result<(), LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
@@ -299,7 +319,24 @@ impl Builder<'_, '_> {
             let mark = self.enter(block);
             self.leave_unclaimed(mark, span)?;
             let begin = self.body.blocks[block.0].statements.len();
+            let auxiliary = direct_exit_owner
+                .map(|row| {
+                    if row.point != UnitDropPoint::LoopExit(provider) || row.symbol == symbol {
+                        return Err(missing());
+                    }
+                    self.bindings
+                        .get(&row.symbol)
+                        .copied()
+                        .filter(|slot| *slot != owner)
+                        .ok_or_else(missing)
+                })
+                .transpose()?;
             self.drops(UnitDropPoint::LoopExit(provider))?;
+            if direct_exit_owner.is_some_and(|row| {
+                !self.consumed_drops.contains(&row.row) || !self.dead.contains(&row.symbol)
+            }) {
+                return Err(missing());
+            }
             self.loops.pop();
             if self.statement(terminal)? != Lowered::Unit
                 || self.block != Some(block)
@@ -307,8 +344,15 @@ impl Builder<'_, '_> {
             {
                 return Err(missing());
             }
-            let [end, invoke, retire] = &self.body.blocks[block.0].statements[begin..] else {
-                return Err(missing());
+            let (end, invoke, retire) = match (
+                &self.body.blocks[block.0].statements[begin..],
+                auxiliary,
+            ) {
+                ([end, invoke, retire], None) => (end, invoke, retire),
+                ([end, dispose, invoke, retire], Some(aux)) if matches!(dispose.op, ROp::Drop { owner } if owner == aux) => {
+                    (end, invoke, retire)
+                }
+                _ => return Err(missing()),
             };
             if !matches!(end.op, ROp::BorrowEnd { loan } if loan == source)
                 || !matches!(&invoke.op, ROp::CallableInvoke { callable, arguments } if *callable == owner && arguments.is_empty())
