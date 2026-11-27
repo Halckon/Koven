@@ -658,6 +658,7 @@ impl Builder<'_, '_> {
             proof.terminal.statement(),
             row,
             None,
+            false,
             span,
         )?;
         self.nested_borrowed_rebind.terminal = Some((proof.scope, proof.terminal));

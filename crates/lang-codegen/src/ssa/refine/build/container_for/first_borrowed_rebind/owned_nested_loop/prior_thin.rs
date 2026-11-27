@@ -399,6 +399,7 @@ impl Builder<'_, '_> {
             site.terminal.statement(),
             site.exit_f,
             Some(site.exit_g),
+            false,
             span,
         )?;
         self.nested_borrowed_rebind.terminal = Some((site.scope, site.terminal));

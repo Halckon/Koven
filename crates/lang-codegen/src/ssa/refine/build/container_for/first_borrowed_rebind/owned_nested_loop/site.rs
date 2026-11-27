@@ -17,7 +17,7 @@ pub(super) struct Site {
     pub(super) scope: StatementId,
     pub(super) provider: UnitStatementId,
     pub(super) body: StatementId,
-    pub(super) continuing: bool,
+    pub(super) body_exit: UnitIterationExitKind,
     pub(super) terminal: StatementId,
     pub(super) assignment: UnitExpressionId,
     pub(super) symbol: UnitSymbolId,
@@ -169,7 +169,12 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         [xs, g, set, tail]
             if expression_statement(*tail)
                 .and_then(expr)
-                .is_some_and(|node| matches!(node.payload(), Expression::Continue { .. })) =>
+                .is_some_and(|node| {
+                    matches!(
+                        node.payload(),
+                        Expression::Continue { .. } | Expression::Break { .. }
+                    )
+                }) =>
         {
             (
                 None,
@@ -182,6 +187,9 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         [marker, xs, g, set] => (Some(*marker), *xs, *g, expression_statement(*set)?, None),
         _ => return None,
     };
+    let breaking = jump
+        .and_then(expr)
+        .is_some_and(|node| matches!(node.payload(), Expression::Break { .. }));
     let (kind, point, element_type) = jump.map_or(
         (
             UnitIterationExitKind::Fallthrough,
@@ -190,12 +198,26 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         ),
         |jump| {
             (
-                UnitIterationExitKind::Continue(uid(jump)),
+                if breaking {
+                    UnitIterationExitKind::Break(uid(jump))
+                } else {
+                    UnitIterationExitKind::Continue(uid(jump))
+                },
                 UnitDropPoint::ControlTransfer(uid(jump)),
                 BuiltinType::Boolean,
             )
         },
     );
+    let body_actions = [
+        Action::EndElement(provider),
+        Action::FinishProvider(provider),
+        Action::EndSource(provider),
+    ];
+    let body_actions = if breaking {
+        &body_actions[..]
+    } else {
+        &body_actions[..1]
+    };
     if descriptor.source() != uid(*source)
         || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
         || descriptor.binding() != &UnitSequentialIterationBinding::Discard
@@ -206,7 +228,7 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         || !receipt.bindings().is_empty()
         || body_exit.kind() != kind
         || body_exit.point() != point
-        || body_exit.actions() != [Action::EndElement(provider)]
+        || body_exit.actions() != body_actions
         || end.kind() != UnitIterationExitKind::Exhaustion
         || end.point() != UnitDropPoint::LoopExit(provider)
         || end.actions()
@@ -392,7 +414,7 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         scope,
         provider,
         body: *body,
-        continuing: jump.is_some(),
+        body_exit: kind,
         terminal: *terminal,
         assignment: uid(assignment),
         symbol,

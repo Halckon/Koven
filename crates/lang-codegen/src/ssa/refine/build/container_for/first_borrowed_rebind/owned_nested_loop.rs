@@ -65,7 +65,7 @@ impl Builder<'_, '_> {
             physical,
             initial,
             marker,
-            continuing,
+            body_exit,
             ..
         } = site;
         let frame = *self.loops.last().ok_or_else(missing)?;
@@ -144,19 +144,32 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
-        let jump_target = if continuing {
-            let steady = self.body.block();
-            self.loops.last_mut().ok_or_else(missing)?.continue_target = steady;
-            Some(steady)
+        let continuing = matches!(body_exit, UnitIterationExitKind::Continue(_));
+        let breaking = matches!(body_exit, UnitIterationExitKind::Break(_));
+        let jump_target = if continuing || breaking {
+            let target = self.body.block();
+            let frame = self.loops.last_mut().ok_or_else(missing)?;
+            if breaking {
+                frame.exit = target;
+            } else {
+                frame.continue_target = target;
+            }
+            Some(target)
         } else {
             None
         };
-        let from_body = if continuing {
+        let from_body = if continuing || breaking {
             Lowered::Diverged
         } else {
             Lowered::Unit
         };
-        let live_block = |expected| if continuing { None } else { Some(expected) };
+        let live_block = |expected| {
+            if continuing || breaking {
+                None
+            } else {
+                Some(expected)
+            }
+        };
         self.nested_borrowed_rebind.first = Some((assignment, symbol, thin_type, physical.0));
         let first_emit = self.statement(body);
         self.nested_borrowed_rebind.first = None;
@@ -169,6 +182,48 @@ impl Builder<'_, '_> {
         let fresh = *self.bindings.get(&symbol).ok_or_else(missing)?;
         self.verify_owned_construction(current, thin, fresh, physical, names, marker, span)?;
 
+        if breaking {
+            let taken = jump_target.ok_or_else(missing)?;
+            let ops = &self.body.blocks[current.0];
+            let [element, provider_end] = ops
+                .statements
+                .iter()
+                .filter_map(|op| match op.op {
+                    ROp::BorrowEnd { loan } if loan == seq.elem_loan || loan == source => {
+                        Some(loan)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .try_into()
+                .map_err(|_| missing())?;
+            if element != seq.elem_loan
+                || provider_end != source
+                || !matches!(ops.terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == taken)
+            {
+                return Err(missing());
+            }
+            let join = self.body.block();
+            self.finish_owned_carrier_exhaustion(
+                join,
+                provider,
+                source,
+                [(zero, thin), (taken, fresh)],
+                symbol,
+                terminal,
+                terminal_row,
+                None,
+                true,
+                span,
+            )?;
+            self.nested_borrowed_rebind.terminal = Some((
+                UnitStatementId::new(inputs.source_unit, scope),
+                UnitStatementId::new(inputs.source_unit, terminal),
+            ));
+            let mark = self.enter(join);
+            self.leave_unclaimed(mark, span)?;
+            return Ok(true);
+        }
         let steady = jump_target.unwrap_or_else(|| self.body.block());
         let repeat = self.body.block();
         let full = self.body.block();
@@ -257,6 +312,7 @@ impl Builder<'_, '_> {
             terminal,
             terminal_row,
             None,
+            false,
             span,
         )?;
         self.nested_borrowed_rebind.terminal = Some((
@@ -338,6 +394,7 @@ impl Builder<'_, '_> {
         terminal: StatementId,
         terminal_row: Retirement,
         direct_exit_owner: Option<Retirement>,
+        taken_provider_ended: bool,
         span: Span,
     ) -> Result<(), LoweringError> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
@@ -347,7 +404,10 @@ impl Builder<'_, '_> {
                 self.nested_borrowed_rebind.continuation = Some((terminal_row, owner));
             }
             self.bindings.insert(symbol, owner);
-            self.loops.push(frame);
+            let already_ended = index == 1 && taken_provider_ended;
+            if !already_ended {
+                self.loops.push(frame);
+            }
             let mark = self.enter(block);
             self.leave_unclaimed(mark, span)?;
             let begin = self.body.blocks[block.0].statements.len();
@@ -363,13 +423,17 @@ impl Builder<'_, '_> {
                         .ok_or_else(missing)
                 })
                 .transpose()?;
-            self.drops(UnitDropPoint::LoopExit(provider))?;
+            if !already_ended {
+                self.drops(UnitDropPoint::LoopExit(provider))?;
+            }
             if direct_exit_owner.is_some_and(|row| {
                 !self.consumed_drops.contains(&row.row) || !self.dead.contains(&row.symbol)
             }) {
                 return Err(missing());
             }
-            self.loops.pop();
+            if !already_ended {
+                self.loops.pop();
+            }
             if self.statement(terminal)? != Lowered::Unit
                 || self.block != Some(block)
                 || self.nested_borrowed_rebind.continuation.is_some()
@@ -379,14 +443,16 @@ impl Builder<'_, '_> {
             let (end, invoke, retire) = match (
                 &self.body.blocks[block.0].statements[begin..],
                 auxiliary,
+                already_ended,
             ) {
-                ([end, invoke, retire], None) => (end, invoke, retire),
-                ([end, dispose, invoke, retire], Some(aux)) if matches!(dispose.op, ROp::Drop { owner } if owner == aux) => {
-                    (end, invoke, retire)
+                ([invoke, retire], None, true) => (None, invoke, retire),
+                ([end, invoke, retire], None, false) => (Some(end), invoke, retire),
+                ([end, dispose, invoke, retire], Some(aux), false) if matches!(dispose.op, ROp::Drop { owner } if owner == aux) => {
+                    (Some(end), invoke, retire)
                 }
                 _ => return Err(missing()),
             };
-            if !matches!(end.op, ROp::BorrowEnd { loan } if loan == source)
+            if end.is_some_and(|end| !matches!(end.op, ROp::BorrowEnd { loan } if loan == source))
                 || !matches!(&invoke.op, ROp::CallableInvoke { callable, arguments } if *callable == owner && arguments.is_empty())
                 || !matches!(retire.op, ROp::Drop { owner: actual } if actual == owner)
             {

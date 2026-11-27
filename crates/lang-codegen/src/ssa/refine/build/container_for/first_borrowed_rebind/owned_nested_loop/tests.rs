@@ -769,3 +769,213 @@ fn exact_lawful_nested_owned_continue_transports_the_fresh_root() {
         );
     }
 }
+
+#[test]
+fn exact_lawful_nested_owned_break_transports_only_the_taken_root() {
+    use crate::ssa::model::{ClosureCaptureOperand, EntityId, TerminatorKind};
+    const TEXT: &str = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {\nvar f: move () -> Unit = move {}\nfor (_ in flags) { val xs = listOf(1)\nval g: move () -> Unit = move { read(xs) }\nf = move { g() }\nbreak }\nval used = f() }";
+    for unit in [
+        UnitSource::analyze("nested-owned-break.ko", TEXT),
+        UnitSource::analyze_rooted("nested-owned-break.ko", TEXT),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary qualified Break");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let one = |op: &crate::ssa::model::Instruction| {
+            let [EntityId::Value(value)] = op.results.as_slice() else {
+                panic!("one owner")
+            };
+            *value
+        };
+        let captures = run
+            .instructions
+            .iter()
+            .filter_map(|op| {
+                if let Operation::ClosureConstruct { captures, .. } = &op.operation {
+                    let [ClosureCaptureOperand::Owned(child)] = captures.as_slice() else {
+                        panic!("one owned field")
+                    };
+                    Some((op, *child))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let [(g, xs), (f, child)] = captures.as_slice() else {
+            panic!("no steady formation on Break")
+        };
+        assert_eq!(one(g), *child);
+        assert!(run.instructions.iter().all(|op| !matches!(op.operation, Operation::Drop { owner } if owner == *xs || owner == *child)));
+        let thin = run
+            .instructions
+            .iter()
+            .find(|op| matches!(op.operation, Operation::FunctionAddress { .. }))
+            .unwrap();
+        let provider = &TEXT[TEXT.find("for (_").unwrap()..TEXT.find("\nval used = f()").unwrap()];
+        let conditional = run
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let term = block.terminator.as_ref()?;
+                let TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } = &term.kind
+                else {
+                    return None;
+                };
+                Some((block.id, term, *condition, when_true, when_false))
+            })
+            .collect::<Vec<_>>();
+        let [(gate, guard_term, condition, entered, zero)] = conditional.as_slice() else {
+            panic!("one initial gate; no steady guard");
+        };
+        assert_eq!(unit.sources().slice(guard_term.origin.span()), Ok(provider));
+        let def = |entity| {
+            run.instructions
+                .iter()
+                .find(|op| op.results.as_slice() == [entity])
+                .unwrap()
+        };
+        let Operation::Compare { .. } = def(EntityId::Value(*condition)).operation else {
+            panic!("actual provider condition");
+        };
+        let lengths = run
+            .instructions
+            .iter()
+            .filter_map(|op| {
+                if let Operation::ContainerLength { owner } = op.operation {
+                    Some(owner)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let [provider_loan] = lengths.as_slice() else {
+            panic!("one real provider");
+        };
+        let element_places = run
+            .instructions
+            .iter()
+            .filter_map(|op| {
+                let Operation::ContainerElementPlace { owner, .. } = op.operation else {
+                    return None;
+                };
+                let [EntityId::Place(place)] = op.results.as_slice() else {
+                    panic!("real element place");
+                };
+                Some((owner, *place))
+            })
+            .collect::<Vec<_>>();
+        let [(element_provider, place)] = element_places.as_slice() else {
+            panic!("one accessed element");
+        };
+        let element_loan = run
+            .instructions
+            .iter()
+            .find_map(|op| {
+                let Operation::BorrowBegin {
+                    place: loan_place, ..
+                } = op.operation
+                else {
+                    return None;
+                };
+                if loan_place != *place {
+                    return None;
+                }
+                let [EntityId::Loan(loan)] = op.results.as_slice() else {
+                    panic!("real element loan");
+                };
+                Some(*loan)
+            })
+            .unwrap();
+
+        // Respect CFG folding: only the dynamic path, qualified gate and
+        // edge argument mapping matter, not where a successor's operations land.
+        let trace = |first: &crate::ssa::model::Edge| {
+            use std::collections::{BTreeMap, BTreeSet};
+            let mut seen = BTreeSet::from([*gate]);
+            let mut incoming = first;
+            let mut owners = BTreeMap::new();
+            let mut timeline = Vec::new();
+            let resolved =
+                |owners: &BTreeMap<_, _>, entity| owners.get(&entity).copied().unwrap_or(entity);
+            loop {
+                assert!(
+                    seen.insert(incoming.target),
+                    "no backedge/steady cycle on either Break lane"
+                );
+                let block = run.block(incoming.target).unwrap();
+                let next: Vec<_> = block
+                    .parameters
+                    .iter()
+                    .copied()
+                    .zip(incoming.arguments.iter().map(|arg| resolved(&owners, *arg)))
+                    .collect();
+                owners.extend(next);
+                for id in &block.instructions {
+                    let op = run.instruction(*id).unwrap();
+                    let instant = match op.operation {
+                        Operation::Drop { owner } => {
+                            Some(("drop", resolved(&owners, EntityId::Value(owner))))
+                        }
+                        Operation::BorrowEnd { loan } => {
+                            Some(("end", resolved(&owners, EntityId::Loan(loan))))
+                        }
+                        Operation::CallableInvoke { callable, .. } => {
+                            assert_eq!(unit.sources().slice(op.origin.span()), Ok("f()"));
+                            Some(("call", resolved(&owners, EntityId::Value(callable))))
+                        }
+                        Operation::ClosureConstruct { .. } => {
+                            Some(("form", EntityId::Value(one(op))))
+                        }
+                        _ => None,
+                    };
+                    if let Some(instant) = instant {
+                        timeline.push(instant);
+                    }
+                }
+                match &block.terminator.as_ref().unwrap().kind {
+                    TerminatorKind::Branch(edge) => incoming = edge,
+                    TerminatorKind::Return { values } if values.is_empty() => break,
+                    other => panic!("a Break lane cannot contain a second dispatch: {other:?}"),
+                }
+            }
+            (timeline, owners)
+        };
+        let (taken, taken_origins) = trace(entered);
+        let (zero, _) = trace(zero);
+        let provider = *provider_loan;
+        assert_eq!(
+            taken_origins
+                .get(element_provider)
+                .copied()
+                .unwrap_or(*element_provider),
+            provider
+        );
+        let thin = EntityId::Value(one(thin));
+        let fresh = EntityId::Value(one(f));
+        assert_eq!(zero, [("end", provider), ("call", thin), ("drop", thin)]);
+        assert_eq!(
+            taken,
+            [
+                ("form", EntityId::Value(one(g))),
+                ("form", fresh),
+                ("drop", thin),
+                ("end", EntityId::Loan(element_loan)),
+                ("end", provider),
+                ("call", fresh),
+                ("drop", fresh),
+            ]
+        );
+    }
+}
