@@ -1,6 +1,8 @@
 #![allow(unexpected_cfgs)]
 
 mod block;
+#[cfg(kani)]
+mod block_kani;
 mod borrow_result;
 mod boundary;
 mod class;
@@ -32,6 +34,8 @@ mod stops_tests;
 mod tests;
 mod type_ref;
 mod when_boundary;
+#[cfg(kani)]
+mod when_boundary_kani;
 
 use block::unsupported_block_element_kind;
 use boundary::*;
