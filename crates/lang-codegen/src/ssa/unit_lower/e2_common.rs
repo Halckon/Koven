@@ -168,6 +168,7 @@ pub(in crate::ssa) fn publish<'a>(
         callable_plans: &callable_plans,
         guarded_captures: &Default::default(),
         previous_choices: &Default::default(),
+        mixed_owned_breaks: &Default::default(),
         mixed_owned_wrappers: &Default::default(),
         alternative_owned: &Default::default(),
         rotating: &Default::default(),

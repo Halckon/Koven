@@ -266,6 +266,7 @@ pub(in crate::ssa) mod layout {
                 None
             };
             let mixed_proof = mixed_owned_wrapper::proof(parsed, instance, owned);
+            let mixed_break = mixed_owned_wrapper::break_proof(parsed, instance, owned);
             let rotating_site =
                 rotating_outer::checked(instance, parsed, names, typed, owned, &references);
             let lambdas = parsed
@@ -556,6 +557,19 @@ pub(in crate::ssa) mod layout {
                     {
                         return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
                     }
+                    continue;
+                }
+                if let Some(proof) = mixed_break
+                    && id == proof.terminal().0
+                {
+                    mixed.defer_break(
+                        instance,
+                        proof,
+                        source_plan,
+                        typed,
+                        owned,
+                        (*body, return_type, span),
+                    )?;
                     continue;
                 }
                 if let Some(proof) = mixed_proof
@@ -931,6 +945,12 @@ pub(in crate::ssa) mod layout {
                 }
             }
             factory_fields.finish(instance.span())?;
+            if mixed_break.is_some() && !mixed.contains_break(instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
+            }
             if mixed_proof.is_some() && !mixed.contains(instance.source_token()) {
                 return Err(lowering_error(
                     LoweringErrorKind::MissingFact,

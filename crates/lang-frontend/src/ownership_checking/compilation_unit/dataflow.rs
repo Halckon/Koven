@@ -98,6 +98,10 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    pub(super) mixed_owned_breaks: BTreeMap<
+        crate::type_checking::UnitStatementId,
+        crate::ownership_checking::UnitMixedOwnedBreak,
+    >,
     pub(super) mixed_owned_wrappers: drop_planner::mixed_owned_wrapper::Receipts,
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(super) alternative_terminals: Vec<Box<[AlternativeOwnedTerminalPlan; 2]>>,
@@ -302,6 +306,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let mut mixed_break_candidates = Vec::new();
     let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
@@ -409,6 +414,7 @@ pub(super) fn analyze(
         replacement_choices.extend(drop_analysis.replacement_choices);
         previous_picks.extend(drop_analysis.previous_picks);
         mixed_wrapper_candidates.extend(drop_analysis.mixed_owned_wrappers);
+        mixed_break_candidates.extend(drop_analysis.mixed_break_completed);
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
@@ -547,9 +553,11 @@ pub(super) fn analyze(
     } else {
         Default::default()
     };
-    let mixed_owned_wrappers = drop_planner::mixed_owned_wrapper::seal(
+    let (mixed_owned_wrappers, mixed_owned_breaks) = drop_planner::mixed_owned_wrapper::seal_all(
         mixed_wrapper_candidates,
-        (&callable_provenance, typed),
+        mixed_break_candidates,
+        &callable_provenance,
+        typed,
         diagnostics.is_empty() && deferred.is_empty(),
     );
     if !formed_publication::finalize(typed, &diagnostics, &deferred, &mut formed_owned_locals) {
@@ -603,6 +611,7 @@ pub(super) fn analyze(
         common_backing_choices,
         replacement_choices,
         previous_picks,
+        mixed_owned_breaks,
         mixed_owned_wrappers,
         comma_when,
         alternative_terminals,

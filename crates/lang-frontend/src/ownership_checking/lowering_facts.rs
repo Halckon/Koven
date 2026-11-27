@@ -27,6 +27,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact mixed wrapper across a first-trip Break in this qualified scope.
+    fn mixed_owned_break(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedBreak> {
+        None
+    }
+
     /// Exact mixed callable wrapper and its qualified owner boundaries.
     fn mixed_owned_wrapper(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedWrapper> {
         None
@@ -427,6 +432,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
         self.alternative_terminals.get(&scope).map(Box::as_ref)
+    }
+
+    fn mixed_owned_break(&self, scope: UnitStatementId) -> Option<&UnitMixedOwnedBreak> {
+        self.mixed_owned_breaks.get(&scope)
     }
 
     fn mixed_owned_wrapper(&self, scope: UnitStatementId) -> Option<&UnitMixedOwnedWrapper> {

@@ -195,6 +195,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
     pub(in crate::ssa) rotating: Option<&'a crate::ssa::unit_lower::closure::rotating_outer::Plan>,
+    pub(in crate::ssa) mixed_owned_break:
+        Option<&'a crate::ssa::unit_lower::closure::mixed_owned_wrapper::BreakPair>,
     pub(in crate::ssa) mixed_owned_wrapper:
         Option<&'a crate::ssa::unit_lower::closure::mixed_owned_wrapper::Pair>,
     pub(in crate::ssa) alternative_owned:

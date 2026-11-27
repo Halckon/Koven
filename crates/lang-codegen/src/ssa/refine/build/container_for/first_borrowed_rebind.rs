@@ -394,6 +394,40 @@ impl State {
             .is_some()
     }
 
+    pub(super) fn mixed_break_first(
+        &mut self,
+        role: Option<(UnitExpressionId, UnitSymbolId, SsaTypeId, SsaTypeId)>,
+    ) {
+        self.first = role;
+    }
+
+    pub(super) fn mixed_break_terminal_role(
+        &mut self,
+        point: UnitDropPoint,
+        row: usize,
+        symbol: UnitSymbolId,
+        origin: Span,
+        value: Slot,
+    ) {
+        self.continuation = Some((
+            Retirement {
+                point,
+                row,
+                symbol,
+                origin,
+            },
+            value,
+        ));
+    }
+
+    pub(super) fn mixed_break_skip_terminal(
+        &mut self,
+        scope: UnitStatementId,
+        statement: UnitStatementId,
+    ) {
+        self.terminal = Some((scope, statement));
+    }
+
     pub(in crate::ssa::refine) fn first_matches(
         &self,
         assignment: UnitExpressionId,

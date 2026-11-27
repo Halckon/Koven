@@ -191,6 +191,10 @@ impl DropPlanner<'_, '_> {
     }
 
     fn finish_iteration(&mut self, point: PlannerDropPoint, kind: Exit, state: &mut ValueState) {
+        let action_start = self
+            .mixed_break_active
+            .as_ref()
+            .map(|_| self.iteration_actions.break_checkpoint());
         self.end_iteration_element(point, kind, state);
         let Some(frame) = state.iterations.pop() else {
             return;
@@ -200,6 +204,15 @@ impl DropPlanner<'_, '_> {
         if frame.borrowed {
             self.iteration_actions
                 .push((point, Action::EndSource(frame.statement)));
+        }
+        if let (Some(active), Some(action_start)) = (&mut self.mixed_break_active, action_start) {
+            active.exited(
+                frame.statement,
+                kind,
+                point,
+                state,
+                self.iteration_actions.break_cleanup_since(action_start),
+            );
         }
         if let Some((temporary, origin)) = frame.temporary {
             self.push_fact(PlannerDropFact::new(

@@ -19,6 +19,13 @@ pub(in crate::ssa) enum CallableRoute {
 /// Qualify the current callable before choosing a lowering path. The compatibility path
 /// supports mixed bodies whose validated facts do not fit the complete refine subset.
 pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
+    if let Some(pair) = inputs.mixed_owned_break {
+        return if pair.matches(inputs) {
+            CallableRoute::Refine
+        } else {
+            CallableRoute::Compatibility
+        };
+    }
     if let Some(pair) = inputs.mixed_owned_wrapper {
         return if pair.matches(inputs) {
             CallableRoute::Refine

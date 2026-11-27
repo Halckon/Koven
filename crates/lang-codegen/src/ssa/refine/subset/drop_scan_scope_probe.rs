@@ -130,6 +130,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
         let checked = RefineInputs {
             guarded_captures: None,
             previous_choices: None,
+            mixed_owned_break: None,
             mixed_owned_wrapper: None,
             alternative_owned: None,
             rotating: None,

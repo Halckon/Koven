@@ -10,6 +10,7 @@ pub(super) struct DeclaredUnit {
     pub(super) source_plan: crate::ssa::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: callable_abi::CallableAbi,
     pub(super) rotating: closure::rotating_outer::Plans,
+    pub(super) mixed_owned_breaks: closure::mixed_owned_wrapper::BreakPairs,
     pub(super) mixed_owned_wrappers: closure::mixed_owned_wrapper::Pairs,
     pub(super) alternative_owned: closure::alternative_owned::Choices,
     pub(super) previous_choices: closure::previous_choice_preflight::Choices,
@@ -417,7 +418,7 @@ pub(super) fn declare(
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
         }
     }
-    let mixed_owned_wrappers = mixed.finish(
+    let (mixed_owned_wrappers, mixed_owned_breaks) = mixed.finish(
         module,
         &source_plan,
         &callable_layouts,
@@ -465,6 +466,7 @@ pub(super) fn declare(
         callable_abi,
         guarded_plans,
         previous_choices,
+        mixed_owned_breaks,
         mixed_owned_wrappers,
         alternative_owned,
         rotating,

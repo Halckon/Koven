@@ -195,6 +195,11 @@ impl CompilationUnitOwnership {
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
+            mixed_owned_breaks: if successful && dataflow.deferred.is_empty() {
+                dataflow.mixed_owned_breaks
+            } else {
+                Default::default()
+            },
             mixed_owned_wrappers: if successful && dataflow.deferred.is_empty() {
                 dataflow.mixed_owned_wrappers
             } else {

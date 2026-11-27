@@ -266,6 +266,9 @@ impl DropPlanner<'_, '_> {
                         .insert(symbol, closure_asap == Some(true));
                 }
             }
+            if let Some(active) = &mut self.mixed_break_active {
+                active.committed(id, symbol, old.as_ref(), state);
+            }
             self.common_backing.begin(
                 assignment,
                 assignment_value,

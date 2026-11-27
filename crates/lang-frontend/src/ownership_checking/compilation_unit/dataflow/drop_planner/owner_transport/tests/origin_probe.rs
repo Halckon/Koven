@@ -669,3 +669,43 @@ fn ci_only_catalog_authorization_rejects_foreign_inputs() {
         );
     });
 }
+
+#[test]
+fn actual_scoped_mixed_break_transaction_seals_only_complete_origins() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}\nfun make(): move () -> Unit = move {}\nfun run(flags: List<Boolean>) {
+            var f: move () -> Unit = move {}
+            for (flag in flags) {
+                val xs = listOf(1)
+                val g: move () -> Unit = if (flag) (move { read(xs) }) else (make())
+                val next: move () -> Unit = move { val used = g() }
+                f = next
+                break
+            }
+            val used = f()
+        }";
+    let extra = SOURCE.replace(
+        "val used = f()",
+        "val used = f()\n            val again = f()",
+    );
+    for rooted in [false, true] {
+        for (text, expect) in [(SOURCE, true), (extra.as_str(), false)] {
+            let fixture =
+                Fixture::standard_source("mixed-break-scoped-transaction.ko", text, rooted);
+            let owned = fixture.shared();
+            fixture
+                .shared()
+                .validate()
+                .expect("strict independently checked Unit");
+
+            assert_eq!(
+                owned.mixed_owned_breaks.len(),
+                usize::from(expect),
+                "rooted={rooted}"
+            );
+            for proof in owned.mixed_owned_breaks.values() {
+                assert_ne!(proof.producers[0], proof.factory.1);
+                assert!(proof.drops.iter().all(|row| owned.drops().contains(row)));
+            }
+        }
+    }
+}

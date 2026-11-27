@@ -139,6 +139,7 @@ pub(super) fn plan_with_observations(
     Ok(Analysis {
         common_backing_choices: planner.common_backing.into_receipts(),
         mixed_owned_wrappers: planner.mixed_owned_wrappers,
+        mixed_break_completed: planner.mixed_break_completed,
         comma_when: planner.comma_when.into_receipts(),
         alternative_terminals: planner.alternative_terminals,
         replacement_choices: planner

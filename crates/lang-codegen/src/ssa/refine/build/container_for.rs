@@ -1,6 +1,7 @@
 //! Loop statements (`loop`, sequential container `for`, `RangeView` `for`, and
 //! `Map`/`MutableMap` `for`) and ordered exit cleanup in the refined CFG.
 pub(in crate::ssa::refine) mod first_borrowed_rebind;
+mod mixed_break;
 mod retained_provider;
 mod sequential_cursor;
 
@@ -500,6 +501,9 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
+        if self.try_lower_mixed_break(descriptor, loop_body, exhausted, span)? {
+            return Ok(Lowered::Unit);
+        }
         if self.lower_rotating_outer(statement_id, loop_body, span)? {
             return Ok(Lowered::Unit);
         }
@@ -786,12 +790,11 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
     ) -> Result<bool, LoweringError> {
-        let Some(actions) = self
-            .inputs
-            .owned
-            .iteration_cleanup_at(point)
-            .map(<[_]>::to_vec)
-        else {
+        let actions = match self.mixed_break_cleanup(point)? {
+            Some(actions) => actions,
+            None => self.inputs.owned.iteration_cleanup_at(point),
+        };
+        let Some(actions) = actions.map(<[_]>::to_vec) else {
             return Ok(false);
         };
         self.emit_iteration_cleanup_actions(point, actions)?;

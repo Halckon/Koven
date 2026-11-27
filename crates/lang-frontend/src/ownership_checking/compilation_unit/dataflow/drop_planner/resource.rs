@@ -149,6 +149,9 @@ impl DropPlanner<'_, '_> {
             .then(|| state.closures.get(&symbol).copied())
             .flatten();
         let value = state.take(symbol);
+        if let Some(active) = &mut self.mixed_break_active {
+            active.taken(expression, value.as_ref());
+        }
         self.alias_cleanup
             .previous_pick
             .take(qualified, closure, value.as_ref());

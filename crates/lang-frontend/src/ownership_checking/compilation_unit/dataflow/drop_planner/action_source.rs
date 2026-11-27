@@ -474,6 +474,22 @@ impl ActionSource {
         })
     }
 
+    pub(super) fn break_checkpoint(&self) -> usize {
+        self.records.len()
+    }
+
+    pub(super) fn break_cleanup_since(
+        &self,
+        cursor: usize,
+    ) -> impl Iterator<Item = &(PlannerDropPoint, UnitIterationCleanupAction)> {
+        self.records[cursor..]
+            .iter()
+            .filter_map(|record| match record {
+                Record::Cleanup(action) => Some(action),
+                _ => None,
+            })
+    }
+
     pub(super) fn len(&self) -> usize {
         self.cleanups
     }

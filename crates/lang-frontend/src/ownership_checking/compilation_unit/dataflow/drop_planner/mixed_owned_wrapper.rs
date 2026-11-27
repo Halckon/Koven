@@ -33,6 +33,20 @@ impl Site {
         let &[list_stmt, child_stmt, wrapper_stmt, terminal_stmt] = elements else {
             return None;
         };
+        Self::recognize_producers(
+            checker,
+            scope,
+            [list_stmt, child_stmt, wrapper_stmt, terminal_stmt],
+            None,
+        )
+    }
+
+    fn recognize_producers(
+        checker: &Checker<'_>,
+        scope: StatementId,
+        [list_stmt, child_stmt, wrapper_stmt, terminal_stmt]: [StatementId; 4],
+        replacement: Option<(UnitSymbolId, crate::source::Span)>,
+    ) -> Option<Self> {
         let ast = checker.parsed.ast();
         let expr = |id| ast.expressions().get(id).ok();
         let stmt = |id| ast.statements().get(id).ok().map(|node| node.payload());
@@ -160,7 +174,7 @@ impl Site {
             return None;
         };
         let desc = checker.typed.call(qual(terminal))?;
-        if actual_holder != holder
+        if actual_holder != replacement.map_or(holder, |(symbol, _)| symbol)
             || !arguments.is_empty()
             || desc.target() != UnitCallTarget::FunctionValue
             || desc.aborts()
@@ -219,7 +233,9 @@ impl Site {
                     seen[0] = true;
                 }
                 UnitReferenceTarget::Symbol(s) if *s == holder => {
-                    if seen[1] || r.span() != holder_use {
+                    if seen[1]
+                        || r.span() != replacement.map_or(holder_use, |(_, use_span)| use_span)
+                    {
                         return None;
                     }
                     seen[1] = true;
@@ -255,6 +271,9 @@ impl Site {
     }
 }
 
+// Separate closed named-provider Break producer.
+pub(in crate::ownership_checking::compilation_unit) mod mixed_break_site;
+
 /// One in-flight ordinary planner traversal. The final factory return proof is
 /// necessarily checked later, once unit-wide callable provenance has closed.
 pub(super) struct Transaction {
@@ -280,6 +299,19 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Completed {
 }
 
 impl Transaction {
+    pub(super) fn completed_break_prefix(&self) -> bool {
+        !self.poisoned
+            && self.list_complete
+            && self.list_captured
+            && self.factory_complete
+            && self.arm_completed == [true; 2]
+            && self.child_captured
+            && self.invoked
+            && self.list_value.is_some()
+            && self.child_value.is_some()
+            && self.holder_value.is_some()
+    }
+
     pub(super) fn new(site: Site, start: usize) -> Self {
         Self {
             site,
@@ -471,6 +503,15 @@ impl Transaction {
 pub(in crate::ownership_checking::compilation_unit) type Receipts =
     BTreeMap<UnitStatementId, crate::ownership_checking::UnitMixedOwnedWrapper>;
 
+impl Completed {
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn origins(
+        &self,
+    ) -> [UnitExpressionId; 2] {
+        [self.site.factory, self.site.formation]
+            .map(|id| UnitExpressionId::new(self.source_unit, id))
+    }
+}
+
 /// Planner normal-lane events are not sufficient without whole-Unit callable proof.
 pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal(
     candidates: Vec<Completed>,
@@ -479,63 +520,21 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal(
         &crate::type_checking::CompilationUnitTypes,
     ),
     healthy: bool,
+    origins: &BTreeMap<UnitExpressionId, Option<crate::ownership_checking::UnitCallableOrigin>>,
 ) -> Receipts {
-    use crate::{
-        ownership_checking::{
-            UnitCallableOrigin, UnitMixedOwnedWrapper, UnitPointerCallableReturnOrigin,
-        },
-        type_checking::UnitCallableTarget,
-    };
+    use crate::ownership_checking::UnitMixedOwnedWrapper;
     if candidates.is_empty() || !healthy || !typed.has_valid_type_facts() {
         return BTreeMap::new();
-    }
-    let expected: BTreeSet<_> = candidates
-        .iter()
-        .flat_map(|candidate| {
-            [candidate.site.factory, candidate.site.formation]
-                .map(|id| UnitExpressionId::new(candidate.source_unit, id))
-        })
-        .collect();
-    let mut origins = BTreeMap::new();
-    for fact in &facts.origins {
-        if expected.contains(&fact.expression()) {
-            origins
-                .entry(fact.expression())
-                .and_modify(|origin| *origin = None)
-                .or_insert(Some(fact.origin()));
-        }
     }
     let mut out = BTreeMap::new();
     for candidate in candidates {
         let site = candidate.site;
         let q = |id| UnitExpressionId::new(candidate.source_unit, id);
         let stmt = |id| UnitStatementId::new(candidate.source_unit, id);
-        let target = UnitCallableTarget::Declaration(site.factory_target);
-        let index = facts
-            .returns
-            .partition_point(|summary| summary.target() < target);
-        let Some(summary) = facts
-            .returns
-            .get(index)
-            .filter(|summary| summary.target() == target)
+        let Some(returned) = qualified_variants(site, candidate.source_unit, facts, typed, origins)
         else {
             continue;
         };
-        let UnitPointerCallableReturnOrigin::Lambda(returned) = summary.origin() else {
-            continue;
-        };
-        if typed.expression_type(q(site.factory)) != Some(summary.function_type())
-            || origins.get(&q(site.factory))
-                != Some(&Some(UnitCallableOrigin::FactoryResult(q(site.factory))))
-            || origins.get(&q(site.formation))
-                != Some(&Some(UnitCallableOrigin::Lambda(q(site.formation))))
-            || facts
-                .returns
-                .get(index + 1)
-                .is_some_and(|later| later.target() == target)
-        {
-            continue;
-        }
         let scope = stmt(site.scope);
         let plan = UnitMixedOwnedWrapper {
             scope,
@@ -554,4 +553,100 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal(
         }
     }
     out
+}
+
+/// Independently authenticate the actual same-source literal and completed direct
+/// factory against the whole-Unit callable evidence, not against a drop scope.
+fn qualified_variants(
+    site: Site,
+    source_unit: crate::name_resolution::SourceUnitId,
+    facts: &crate::ownership_checking::callable_provenance::UnitCallableFacts,
+    typed: &crate::type_checking::CompilationUnitTypes,
+    origins: &BTreeMap<UnitExpressionId, Option<crate::ownership_checking::UnitCallableOrigin>>,
+) -> Option<UnitExpressionId> {
+    use crate::{
+        ownership_checking::{UnitCallableOrigin, UnitPointerCallableReturnOrigin},
+        type_checking::UnitCallableTarget,
+    };
+    let qualify = |expression| UnitExpressionId::new(source_unit, expression);
+    let target = UnitCallableTarget::Declaration(site.factory_target);
+    let index = facts
+        .returns
+        .partition_point(|summary| summary.target() < target);
+    let summary = facts
+        .returns
+        .get(index)
+        .filter(|summary| summary.target() == target)?;
+    let UnitPointerCallableReturnOrigin::Lambda(returned) = summary.origin() else {
+        return None;
+    };
+    (typed.expression_type(qualify(site.factory)) == Some(summary.function_type())
+        && origins.get(&qualify(site.factory))
+            == Some(&Some(UnitCallableOrigin::FactoryResult(qualify(
+                site.factory,
+            ))))
+        && origins.get(&qualify(site.formation))
+            == Some(&Some(UnitCallableOrigin::Lambda(qualify(site.formation))))
+        && !facts
+            .returns
+            .get(index + 1)
+            .is_some_and(|later| later.target() == target))
+    .then_some(returned)
+}
+
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal_all(
+    mixed_wrapper_candidates: Vec<Completed>,
+    mixed_break_candidates: Vec<mixed_break_site::BreakCompleted>,
+    callable_provenance: &crate::ownership_checking::callable_provenance::UnitCallableFacts,
+    typed: &crate::type_checking::CompilationUnitTypes,
+    healthy: bool,
+) -> (
+    Receipts,
+    BTreeMap<UnitStatementId, crate::ownership_checking::UnitMixedOwnedBreak>,
+) {
+    let mixed_healthy = healthy && typed.has_valid_type_facts();
+    let mut mixed_origins = BTreeMap::new();
+    if mixed_healthy && (!mixed_break_candidates.is_empty() || !mixed_wrapper_candidates.is_empty())
+    {
+        let expected: std::collections::BTreeSet<_> = mixed_break_candidates
+            .iter()
+            .flat_map(|candidate| candidate.origins())
+            .chain(
+                mixed_wrapper_candidates
+                    .iter()
+                    .flat_map(|candidate| candidate.origins()),
+            )
+            .collect();
+        for fact in &callable_provenance.origins {
+            if expected.contains(&fact.expression()) {
+                mixed_origins
+                    .entry(fact.expression())
+                    .and_modify(|origin| *origin = None)
+                    .or_insert(Some(fact.origin()));
+            }
+        }
+    }
+    let mixed_owned_breaks = if mixed_healthy {
+        let mut out = BTreeMap::new();
+        let mut duplicate = std::collections::BTreeSet::new();
+        for candidate in mixed_break_candidates {
+            if let Some(proof) = candidate.seal(callable_provenance, typed, &mixed_origins) {
+                let scope = proof.scope;
+                if out.insert(scope, proof).is_some() {
+                    duplicate.insert(scope);
+                }
+            }
+        }
+        out.retain(|scope, _| !duplicate.contains(scope));
+        out
+    } else {
+        BTreeMap::new()
+    };
+    let mixed_owned_wrappers = seal(
+        mixed_wrapper_candidates,
+        (callable_provenance, typed),
+        mixed_healthy,
+        &mixed_origins,
+    );
+    (mixed_owned_wrappers, mixed_owned_breaks)
 }
