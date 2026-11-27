@@ -161,6 +161,9 @@ impl PlannedBodyContext<'_> {
                     || inputs.previous_choices.is_some()
                     || inputs.alternative_owned.is_some()
                     || inputs.rotating.is_some()
+                    || inputs.single_receiver_facts.is_some_and(|facts| {
+                        facts.requires_member_entry_scalar(inputs.owned, &inputs.parameters)
+                    })
                     || comma_when)
             {
                 return Err(lowering_error(

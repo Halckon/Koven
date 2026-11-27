@@ -2,16 +2,33 @@
 use super::super::{ActiveLoanOwner, ActiveLoanTarget, Checker, State};
 use crate::{
     ast::{ExpressionId, StatementId},
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        LoanKind, UnitLoanTarget, UnitReceiverOwnershipFact, UnitReceiverOwnershipTarget,
+        LoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipContract,
+        UnitCallArgumentOwnershipKind, UnitLoanTarget, UnitOwnershipPlace,
+        UnitReceiverOwnershipFact, UnitReceiverOwnershipTarget,
     },
     parser::{Expression, IntegerLiteralKind, Item, LiteralKind, Statement, VariableKind},
     type_checking::{
         BorrowReturnOrigin, BuiltinType, CallableResultSource, ContainerConstructionKind,
-        ParameterMode, SequentialContainerKind, UnitCallReceiverOrigin, UnitCallTarget,
-        UnitTypeKind,
+        ExpressionCategory, ParameterMode, SequentialContainerKind, UnitCallReceiverOrigin,
+        UnitCallTarget, UnitExpressionId, UnitTypeKind,
     },
 };
+
+struct MemberReturn {
+    control: ExpressionId,
+    exit: ExpressionId,
+    entry: Option<EntryScalar>,
+}
+
+#[derive(Clone, Copy)]
+struct EntryScalar {
+    leaf: ExpressionId,
+    symbol: UnitSymbolId,
+    owner: UnitSymbolId,
+    reader: UnitSymbolId,
+}
 
 impl Checker<'_> {
     pub(in super::super) fn imported_member_return_candidate(
@@ -19,6 +36,15 @@ impl Checker<'_> {
         outer: ExpressionId,
         first: ExpressionId,
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
+        let site = self.imported_member_return(outer, first)?;
+        Some((site.control, site.exit, None))
+    }
+
+    fn imported_member_return(
+        &self,
+        outer: ExpressionId,
+        first: ExpressionId,
+    ) -> Option<MemberReturn> {
         let ast = self.parsed.ast();
         let expr = |id| ast.expressions().get(id).ok();
         let stmt = |id: StatementId| ast.statements().get(id).ok();
@@ -208,14 +234,144 @@ impl Checker<'_> {
         let Statement::Expression { expression: normal } = stmt(*otherwise)?.payload() else {
             return None;
         };
-        (matches!(
+        if !matches!(
             expr(*returned)?.payload(),
             Expression::Return { value: None, .. }
-        ) && matches!(
+        ) || self.typed.expression_type(id(*normal)) != Some(second_map.parameter_type())
+        {
+            return None;
+        }
+        let entry = if let Some(marker) = scope.entry_scalar {
+            let symbol = self.marker_symbol(marker).copied()?;
+            if second_map.mode() != ParameterMode::Borrow
+                || bare_name(*normal) != Some(symbol)
+                || symbol == owner
+                || symbol == reader
+                || self.symbol_kind(symbol) != Some(SymbolKind::ValueParameter)
+                || self.bindings.get(&symbol).map(|binding| binding.kind())
+                    != Some(OwnershipBindingKind::Shared)
+                || self.typed.symbol_type(symbol) != Some(second_map.parameter_type())
+                || self.typed.expression_category(id(*normal)) != Some(ExpressionCategory::Place)
+            {
+                return None;
+            }
+            Some(EntryScalar {
+                leaf: *normal,
+                symbol,
+                owner,
+                reader,
+            })
+        } else if matches!(
             expr(*normal)?.payload(),
             Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-        ) && self.typed.expression_type(id(*normal)) == Some(second_map.parameter_type()))
-        .then_some((second.value, *returned, None))
+        ) {
+            None
+        } else {
+            return None;
+        };
+        Some(MemberReturn {
+            control: second.value,
+            exit: *returned,
+            entry,
+        })
+    }
+
+    fn confirmed_member_entry(
+        &self,
+        call: UnitExpressionId,
+        first: UnitExpressionId,
+        control: UnitExpressionId,
+    ) -> Option<EntryScalar> {
+        if call.source_unit() != first.source_unit()
+            || call.source_unit() != control.source_unit()
+            || call != self.unit_expression(call.expression())
+        {
+            return None;
+        }
+        let (candidate_control, candidate_exit, None) =
+            *self.return_borrow_candidates.get(&(call, first))?
+        else {
+            return None;
+        };
+        let site = self.imported_member_return(call.expression(), first.expression())?;
+        if site.control != candidate_control
+            || site.exit != candidate_exit
+            || self.unit_expression(site.control) != control
+            || !self
+                .normal_member_receivers
+                .get(&(call, first))
+                .is_some_and(Option::is_some)
+        {
+            return None;
+        }
+        site.entry
+    }
+
+    pub(in super::super) fn member_entry_scalar_root(
+        &self,
+        call: UnitExpressionId,
+        first: UnitExpressionId,
+        control: UnitExpressionId,
+    ) -> Option<UnitSymbolId> {
+        Some(self.confirmed_member_entry(call, first, control)?.symbol)
+    }
+
+    pub(in super::super) fn member_entry_scalar_place(
+        &self,
+        contract: UnitCallArgumentOwnershipContract,
+        state: &State,
+    ) -> Option<UnitOwnershipPlace> {
+        if contract.kind() != UnitCallArgumentOwnershipKind::SharedLoan {
+            return None;
+        }
+        let call = contract.call();
+        let Expression::Call { arguments, .. } = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let [first, second] = arguments.as_slice() else {
+            return None;
+        };
+        if self.unit_expression(second.value) != contract.argument() {
+            return None;
+        }
+        let entry = self.confirmed_member_entry(
+            call,
+            self.unit_expression(first.value),
+            contract.argument(),
+        )?;
+        let mut list = 0;
+        let mut reader = 0;
+        for loan in state
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::Call(call))
+        {
+            let ActiveLoanTarget::Place(place) = &loan.target else {
+                return None;
+            };
+            if loan.kind != LoanKind::Shared || loan.reserved || !place.is_root() {
+                return None;
+            }
+            if place.root() == entry.owner {
+                list += 1;
+            } else if place.root() == entry.reader {
+                reader += 1;
+            } else {
+                return None;
+            }
+        }
+        if (list, reader) != (2, 1) || state.moved.contains_key(&entry.symbol) {
+            return None;
+        }
+        let place = self.place(entry.leaf).ok()??;
+        (place.is_root() && place.root() == entry.symbol).then_some(place)
     }
 
     /// Check the actual receiver, transferred List source, and consumer child

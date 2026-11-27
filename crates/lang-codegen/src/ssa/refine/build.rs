@@ -14,6 +14,7 @@ pub(in crate::ssa::refine) mod condition;
 mod conditional_alias;
 mod container;
 mod container_for;
+mod entry_scalar_argument;
 pub(super) use container_for::first_borrowed_rebind;
 mod control_bridge;
 mod copyable_narrowing;

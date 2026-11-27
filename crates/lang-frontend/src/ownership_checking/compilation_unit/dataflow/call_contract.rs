@@ -109,6 +109,10 @@ impl Checker<'_> {
                             })
                     })
                     .flatten();
+                let range_root = range_root.or_else(|| {
+                    self.member_entry_scalar_place(contract, state)
+                        .map(UnitLoanTarget::Place)
+                });
                 let target = if let Some(target) = range_root {
                     if let UnitLoanTarget::Place(place) = &target {
                         if !self.access_place(

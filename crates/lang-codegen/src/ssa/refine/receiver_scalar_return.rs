@@ -16,10 +16,24 @@ use lang_frontend::{
 
 pub(super) struct ReceiverScalarReturn<'a> {
     pub(super) root: UnitSymbolId,
+    pub(super) entry_scalar: Option<EntryScalarArgument>,
     pub(super) receiver: &'a UnitReceiverOwnershipFact,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct EntryScalarArgument {
+    pub(super) symbol: UnitSymbolId,
+    pub(super) control: UnitExpressionId,
+    pub(super) exit: UnitExpressionId,
+    pub(super) leaf: UnitExpressionId,
+}
+
 impl<'a> RefineInputs<'a> {
+    pub(super) fn requires_exact_member_entry_scalar(&self, call: UnitExpressionId) -> bool {
+        self.single_receiver_facts
+            .is_some_and(|index| index.has_entry_scalar_call(self.owned, call))
+    }
+
     /// Ordinary backend authority from the actual single normal transaction.
     pub(super) fn receiver_normal_member_borrow(
         &self,
@@ -100,10 +114,24 @@ impl<'a> RefineInputs<'a> {
         if typed.arguments().len() != arguments.len() {
             return None;
         }
+        let mut entry_scalar = None;
         if let Some(second) = second {
             use lang_frontend::ownership_checking::UnitDropTarget;
-            if self.parameters.len() != 2
-                || second.mode_marker.is_some()
+            let entry = match transaction.member_scalar().map(|scalar| scalar.target()) {
+                Some(UnitLoanTarget::Place(place)) if place.is_root() => Some(place.root()),
+                Some(UnitLoanTarget::Place(_)) => return None,
+                _ => None,
+            };
+            if (match entry {
+                Some(symbol) => {
+                    self.parameters.len() != 3
+                        || self.parameters.get(2) != Some(&symbol)
+                        || self.modes.get(2) != Some(&ParameterMode::Borrow)
+                        || symbol == list.root()
+                        || symbol == root
+                }
+                None => self.parameters.len() != 2,
+            }) || second.mode_marker.is_some()
                 || second.named_prefix.is_some()
                 || self.typed.types().get(self.return_type)
                     != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
@@ -126,15 +154,21 @@ impl<'a> RefineInputs<'a> {
                 return None;
             };
             let control = UnitExpressionId::new(self.source_unit, second.value);
-            match (second_map.mode(), transaction.member_scalar()) {
-                (ParameterMode::Value, None) => {}
-                (ParameterMode::Borrow, Some(scalar))
+            match (entry, second_map.mode(), transaction.member_scalar()) {
+                (None, ParameterMode::Value, None) => {}
+                (None, ParameterMode::Borrow, Some(scalar))
                     if scalar.call() == id
                         && scalar.argument() == control
                         && scalar.kind() == LoanKind::Shared
                         && scalar.target() == &UnitLoanTarget::Temporary(control)
                         && self.typed.expression_category(control)
                             == Some(ExpressionCategory::Temporary) => {}
+                (Some(symbol), ParameterMode::Borrow, Some(scalar))
+                    if scalar.call() == id
+                        && scalar.argument() == control
+                        && scalar.kind() == LoanKind::Shared
+                        && matches!(scalar.target(), UnitLoanTarget::Place(place)
+                            if place.is_root() && place.root() == symbol) => {}
                 _ => return None,
             }
             if early.control() != control
@@ -189,18 +223,40 @@ impl<'a> RefineInputs<'a> {
             else {
                 return None;
             };
+            let leaf = ast.expressions().get(*literal).ok()?;
+            let valid_value = match entry {
+                Some(symbol) => {
+                    let expression = UnitExpressionId::new(self.source_unit, *literal);
+                    matches!(leaf.payload(), Expression::Name)
+                        && self
+                            .references
+                            .get(&(leaf.span().start(), leaf.span().end()))
+                            == Some(&symbol)
+                        && self.typed.expression_type(expression)
+                            == Some(second_map.parameter_type())
+                        && self.typed.expression_category(expression)
+                            == Some(ExpressionCategory::Place)
+                }
+                None => matches!(
+                    leaf.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                ),
+            };
             if *exit != early.exit().expression()
                 || !matches!(
                     ast.expressions().get(*exit).ok()?.payload(),
                     Expression::Return { value: None, .. }
                 )
-                || !matches!(
-                    ast.expressions().get(*literal).ok()?.payload(),
-                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-                )
+                || !valid_value
             {
                 return None;
             }
+            entry_scalar = entry.map(|symbol| EntryScalarArgument {
+                symbol,
+                control,
+                exit: early.exit(),
+                leaf: UnitExpressionId::new(self.source_unit, *literal),
+            });
         }
         let site = self.source_plan.call_site(self.source_token, id)?;
         let dispatch = site.dispatch_key()?;
@@ -247,6 +303,7 @@ impl<'a> RefineInputs<'a> {
         .then_some(ReceiverScalarReturn {
             root,
             receiver: member,
+            entry_scalar,
         })
     }
 }
@@ -408,6 +465,7 @@ impl<'a> RefineInputs<'a> {
         .then_some(ReceiverScalarReturn {
             root,
             receiver: fact,
+            entry_scalar: None,
         })
     }
 }

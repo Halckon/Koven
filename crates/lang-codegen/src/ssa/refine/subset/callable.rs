@@ -729,6 +729,9 @@ impl Checker<'_, '_> {
             .receiver_scalar_return(id)
             .or_else(|| self.inputs.receiver_normal_member_borrow(id))
             .is_some();
+        if !sealed_receiver && self.inputs.requires_exact_member_entry_scalar(id) {
+            return false;
+        }
         let simple = (descriptor.receiver().is_none()
             || is_extension
             || self.receiver_call(expression)

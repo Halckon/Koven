@@ -177,6 +177,19 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some(loan) = self.lower_member_entry_scalar_argument(
+                    call,
+                    value_expression,
+                    parameter_type,
+                    call_arg_span,
+                )?
+            {
+                loans.push(loan);
+                self.pending_call_loans.push(loan);
+                lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, mut created)) = self.lower_conditional_list_argument(
                     call,
                     value_expression,

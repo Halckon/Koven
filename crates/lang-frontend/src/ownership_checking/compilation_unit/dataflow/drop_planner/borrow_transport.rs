@@ -465,7 +465,12 @@ impl DropPlanner<'_, '_> {
                 || loan.call() != consumer.call()
                 || loan.argument() != self.checker.unit_expression(control)
                 || loan.kind() != LoanKind::Shared
-                || loan.target() != &UnitLoanTarget::Temporary(loan.argument())
+                || !self.member_scalar_target(
+                    consumer.call(),
+                    consumer.argument(),
+                    loan.argument(),
+                    loan,
+                )
         }) {
             return None;
         }
@@ -836,8 +841,23 @@ impl DropPlanner<'_, '_> {
             return None;
         };
         (actual.kind() == LoanKind::Shared
-            && actual.target() == &UnitLoanTarget::Temporary(operand))
-            .then_some(Some(slot))
+            && self.member_scalar_target(call, list, operand, actual))
+        .then_some(Some(slot))
+    }
+
+    fn member_scalar_target(
+        &self,
+        call: UnitExpressionId,
+        list: UnitExpressionId,
+        control: UnitExpressionId,
+        row: &UnitLoanFact,
+    ) -> bool {
+        match self.checker.member_entry_scalar_root(call, list, control) {
+            Some(symbol) => {
+                matches!(row.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == symbol)
+            }
+            None => row.target() == &UnitLoanTarget::Temporary(control),
+        }
     }
 
     pub(super) fn consume_normal_member(

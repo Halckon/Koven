@@ -28,6 +28,7 @@ pub(super) struct AdmissionIndex {
 pub(super) struct DirectMemberReturn {
     pub(super) receiver: NameMarker,
     pub(super) selector: NameMarker,
+    pub(super) entry_scalar: Option<NameMarker>,
     pub(super) owner: ItemId,
     pub(super) tail: ExpressionId,
 }
@@ -142,8 +143,12 @@ impl AdmissionIndex {
         else {
             return;
         };
-        let [receiver, selector] = parameters.as_slice() else {
-            return;
+        let (receiver, selector, entry_scalar) = match parameters.as_slice() {
+            [receiver, selector] => (receiver, selector, None),
+            [receiver, selector, scalar] if scalar.mode_marker.is_none() => {
+                (receiver, selector, Some(scalar.name))
+            }
+            _ => return,
         };
         if !type_parameters.is_empty()
             || receiver.mode_marker.is_some()
@@ -196,6 +201,7 @@ impl AdmissionIndex {
                 DirectMemberReturn {
                     receiver: receiver.name,
                     selector: selector.name,
+                    entry_scalar,
                     owner: *declaration,
                     tail: *tail,
                 },

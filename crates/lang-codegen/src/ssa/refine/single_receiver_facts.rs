@@ -36,8 +36,15 @@ fn unique_rows(
 }
 
 #[derive(Default)]
+struct NormalMemberTransports {
+    calls: HashMap<UnitExpressionId, Option<usize>>,
+    entry_roots: HashSet<UnitSymbolId>,
+    entry_calls: HashSet<UnitExpressionId>,
+}
+
+#[derive(Default)]
 pub(in crate::ssa) struct SingleReceiverFacts {
-    normal_member_transports: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    normal_member_transports: OnceCell<NormalMemberTransports>,
     scalar_returns: OnceCell<ScalarReturnReceiverRows>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -57,19 +64,50 @@ impl SingleReceiverFacts {
         if rows.is_empty() {
             return None;
         }
-        let index = self.normal_member_transports.get_or_init(|| {
-            let mut index = HashMap::new();
-            for (ordinal, row) in rows.iter().enumerate() {
+        let index = self.normal_member_index(owned);
+        rows.get((*index.calls.get(&call)?)?)
+    }
+
+    fn normal_member_index(&self, owned: &dyn UnitLoweringFacts) -> &NormalMemberTransports {
+        self.normal_member_transports.get_or_init(|| {
+            let mut index = NormalMemberTransports::default();
+            for (ordinal, row) in owned.normal_member_borrow_transports().iter().enumerate() {
                 if let Some(receiver) = row.member_receiver() {
                     index
+                        .calls
                         .entry(receiver.call())
                         .and_modify(|prior| *prior = None)
                         .or_insert(Some(ordinal));
+                    if let Some(lang_frontend::ownership_checking::UnitLoanTarget::Place(place)) =
+                        row.member_scalar().map(|scalar| scalar.target())
+                    {
+                        index.entry_roots.insert(place.root());
+                        index.entry_calls.insert(receiver.call());
+                    }
                 }
             }
             index
-        });
-        rows.get((*index.get(&call)?)?)
+        })
+    }
+
+    pub(super) fn has_entry_scalar_call(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> bool {
+        !owned.normal_member_borrow_transports().is_empty()
+            && self.normal_member_index(owned).entry_calls.contains(&call)
+    }
+
+    pub(in crate::ssa) fn requires_member_entry_scalar(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        parameters: &[UnitSymbolId],
+    ) -> bool {
+        !owned.normal_member_borrow_transports().is_empty()
+            && parameters
+                .iter()
+                .any(|p| self.normal_member_index(owned).entry_roots.contains(p))
     }
 
     pub(super) fn scalar_return_receiver<'a>(

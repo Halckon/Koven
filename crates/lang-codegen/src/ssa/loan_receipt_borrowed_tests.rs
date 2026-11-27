@@ -977,3 +977,6 @@ fn check_member_argument_return_joint_receipt(shared_scalar: bool) {
 
 #[path = "loan_receipt_borrowed_tests/cross_source_methods.rs"]
 mod cross_source_methods;
+
+#[path = "loan_receipt_borrowed_tests/entry_scalar_frontier.rs"]
+mod entry_scalar_frontier;

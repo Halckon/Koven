@@ -76,6 +76,9 @@ pub(in crate::ssa::refine::build) mod receiver {
                     loans: vec![child],
                 }));
             }
+            if self.inputs.requires_exact_member_entry_scalar(call) {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
             if self
                 .inputs
                 .single_receiver_facts
