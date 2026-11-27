@@ -708,6 +708,9 @@ impl DropPlanner<'_, '_> {
         if continues && scope == id {
             self.finish_pending_temporaries(id, PlannerDropPoint::AfterExpression(id), state);
         }
+        if let Some(active) = &mut self.mixed_owned_wrapper {
+            active.completed_expression(id, usage, continues);
+        }
         self.scalar_entry_call_completed(id, continues);
         self.normal_assignment_completed(id, continues);
         if let Some(choice) = &mut self.owner_choice {

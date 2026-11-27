@@ -18,6 +18,11 @@ impl Builder<'_, '_> {
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
                 let scope = UnitStatementId::new(self.inputs.source_unit, statement);
+                if let Some(pair) = self.inputs.mixed_owned_wrapper
+                    && pair.proof.statements().0 == scope
+                {
+                    return self.lower_mixed_owned_wrapper(pair, scope, &elements, span);
+                }
                 if let Some(plan) = self.inputs.alternative_owned
                     && plan.caller.root == statement
                 {

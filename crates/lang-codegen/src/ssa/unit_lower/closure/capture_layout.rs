@@ -582,3 +582,74 @@ pub(super) fn declared_immutable_thin(
         && module.type_ownership(leaf.callable) == Some(Ownership::MoveOnly))
     .then_some(())
 }
+
+// A function signature does not determine whether the value needs an
+// environment. Require this exact local binding's checked pointer producer.
+pub(super) fn owned_pointer_capture_layout(
+    parsed: &lang_frontend::parser::ParsedFile,
+    facts: (
+        &ValidatedCompilationUnitNames,
+        &lang_frontend::type_checking::CompilationUnitTypes,
+        &dyn UnitLoweringFacts,
+    ),
+    source: &BTreeMap<usize, (Span, Span, VariableKind, ExpressionId)>,
+    symbol: UnitSymbolId,
+    concrete: UnitTypeId,
+    (scope, capture): (Span, Span),
+    mutable: impl FnOnce(Span) -> Option<UnitExpressionId>,
+) -> Option<()> {
+    let (names, typed, owned) = facts;
+    let unit = names
+        .names()
+        .source_units()
+        .get(symbol.source_unit().index())?;
+    let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
+    if declaration.kind() != SymbolKind::Variable {
+        return None;
+    }
+    let UnitTypeKind::Function {
+        parameters,
+        return_type,
+        ..
+    } = typed.types().get(concrete)?
+    else {
+        return None;
+    };
+    if !parameters.is_empty() || builtin_type(typed, *return_type) != Some(BuiltinType::Unit) {
+        return None;
+    }
+    let &(name, binding, kind, initializer) = source.get(&declaration.span().start())?;
+    if name != declaration.span()
+        || !span_contains(scope, binding)
+        || binding.end() > capture.start()
+    {
+        return None;
+    }
+    let checked_pointer = |expression| {
+        let id = UnitExpressionId::new(symbol.source_unit(), expression);
+        let node = parsed.ast().expressions().get(expression).ok()?;
+        (matches!(node.payload(), Expression::Lambda { .. })
+            && typed.expression_type(id) == Some(concrete)
+            && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
+            && owned.closure(id)?.move_owned()
+            && owned.captures_of(id).next().is_none())
+        .then_some(())
+    };
+    checked_pointer(initializer)?;
+    match kind {
+        VariableKind::Val => Some(()),
+        VariableKind::Var => {
+            let write = typed.assignment(mutable(binding)?)?;
+            if write.operator() != lang_frontend::parser::AssignmentOperator::Assign
+                || !write.falls_through()
+                || write.target_type() != concrete
+                || write.value().source_unit() != symbol.source_unit()
+            {
+                return None;
+            }
+            // This proves layout, not a substitution of the initializer.
+            checked_pointer(write.value().expression())
+        }
+        _ => None,
+    }
+}

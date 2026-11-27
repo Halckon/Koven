@@ -23,6 +23,7 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
     pub(super) rotating: &'a closure::rotating_outer::Plans,
+    pub(super) mixed_owned_wrappers: &'a closure::mixed_owned_wrapper::Pairs,
     pub(super) alternative_owned: &'a closure::alternative_owned::Choices,
     pub(super) previous_choices: &'a closure::previous_choice_preflight::CallerIndex,
     pub(super) guarded_captures: &'a closure::guarded_layout::RefineGuardedIndex,
@@ -145,6 +146,7 @@ impl PlannedBodyContext<'_> {
                 callables: &refine_callables,
                 guarded_captures,
                 previous_choices: self.previous_choices.get(&plan.id),
+                mixed_owned_wrapper: self.mixed_owned_wrappers.get(&plan.instance.source_token()),
                 alternative_owned: self.alternative_owned.get(&plan.instance.source_token()),
                 rotating: self.rotating.get(&plan.instance.source_token()),
                 views: callable_abi.views(),
@@ -159,6 +161,7 @@ impl PlannedBodyContext<'_> {
             if compatibility
                 && (guarded_captures.is_some()
                     || inputs.previous_choices.is_some()
+                    || inputs.mixed_owned_wrapper.is_some()
                     || inputs.alternative_owned.is_some()
                     || inputs.rotating.is_some()
                     || inputs.single_receiver_facts.is_some_and(|facts| {

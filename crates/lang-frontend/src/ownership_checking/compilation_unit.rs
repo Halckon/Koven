@@ -473,6 +473,8 @@ struct UnitOwnershipProvenance {
 pub struct CompilationUnitOwnership {
     pub(super) alternative_terminals:
         std::collections::BTreeMap<UnitStatementId, Box<[AlternativeOwnedTerminalPlan; 2]>>,
+    pub(super) mixed_owned_wrappers:
+        std::collections::BTreeMap<UnitStatementId, super::UnitMixedOwnedWrapper>,
     pub(super) comma_when: std::collections::BTreeMap<UnitStatementId, super::UnitCommaWhenCleanup>,
     pub(super) conditional_alias_views:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,

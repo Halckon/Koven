@@ -61,6 +61,22 @@ pub(super) fn collect_field_mutability(
 }
 
 impl Checker<'_> {
+    pub(super) fn is_constant_use(&self, expression: ExpressionId) -> bool {
+        self.constant_use(expression).is_some()
+    }
+
+    pub(super) fn constant_use(
+        &self,
+        expression: ExpressionId,
+    ) -> Option<&crate::type_checking::UnitConstantUseDescriptor> {
+        let uses = self.typed.constants()?.uses();
+        uses.binary_search_by_key(&self.unit_expression(expression), |usage| {
+            usage.expression()
+        })
+        .ok()
+        .map(|index| &uses[index])
+    }
+
     pub(super) fn check_item(
         &mut self,
         id: ItemId,

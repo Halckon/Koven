@@ -15,6 +15,7 @@ mod conditional_alias;
 mod container;
 mod container_for;
 mod entry_scalar_argument;
+mod mixed_owned_wrapper;
 pub(super) use container_for::first_borrowed_rebind;
 mod control_bridge;
 mod copyable_narrowing;

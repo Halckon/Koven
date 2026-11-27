@@ -82,6 +82,9 @@ impl DropPlanner<'_, '_> {
                 declaration: marker_span(name),
                 scope_depth: self.scope_depth,
             });
+            if let Some(active) = &mut self.mixed_owned_wrapper {
+                active.bound(id, initializer, symbol, state);
+            }
             self.bind_replace_consumer(result.replace_consumer, initializer, symbol, state);
             self.bind_normal_header(initializer, symbol, state);
             self.inserted_owner(symbol, initializer);

@@ -115,6 +115,9 @@ impl DropPlanner<'_, '_> {
             then_terminated = !then_result.continues;
             if then_result.continues {
                 self.drop_branch_exit(id, 0, &mut then_state);
+                if let Some(active) = &mut self.mixed_owned_wrapper {
+                    active.arm(id, 0, then_tail, &then_state, self.checker.parsed);
+                }
                 self.computed_callee_arm_finish(id, 0, then_tail, computed);
                 self.finish_named_callable_arm(id, 0, then_tail, &then_state, named);
                 self.finish_callback_cleanup_arm(id, 0, callback);
@@ -173,6 +176,9 @@ impl DropPlanner<'_, '_> {
                 else_terminated = !else_result.continues;
                 if else_result.continues {
                     self.drop_branch_exit(id, 1, &mut else_state);
+                    if let Some(active) = &mut self.mixed_owned_wrapper {
+                        active.arm(id, 1, else_tail, &else_state, self.checker.parsed);
+                    }
                     self.computed_callee_arm_finish(id, 1, else_tail, computed);
                     self.finish_named_callable_arm(id, 1, else_tail, &else_state, named);
                     self.finish_callback_cleanup_arm(id, 1, callback);

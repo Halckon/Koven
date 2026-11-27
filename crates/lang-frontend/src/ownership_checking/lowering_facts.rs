@@ -27,6 +27,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact mixed callable wrapper and its qualified owner boundaries.
+    fn mixed_owned_wrapper(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedWrapper> {
+        None
+    }
+
     /// Exact comma-when terminal ownership for this complete source-qualified scope.
 
     fn comma_when_cleanup(&self, _scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
@@ -422,6 +427,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
         self.alternative_terminals.get(&scope).map(Box::as_ref)
+    }
+
+    fn mixed_owned_wrapper(&self, scope: UnitStatementId) -> Option<&UnitMixedOwnedWrapper> {
+        self.mixed_owned_wrappers.get(&scope)
     }
 
     fn comma_when_cleanup(&self, scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {

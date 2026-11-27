@@ -5,6 +5,7 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(in crate::ssa) mod alternative_owned;
 mod capture_layout;
 mod declaration;
+pub(in crate::ssa) mod mixed_owned_wrapper;
 pub(super) use declaration::refine_thunk;
 pub(super) mod guarded_layout;
 mod nested;
@@ -217,84 +218,11 @@ pub(in crate::ssa) mod layout {
     //! Callable layouts precede source signatures; thunk declarations follow them.
 
     use super::*;
-    use lang_frontend::{
-        ownership_checking::UnitCallableOrigin,
-        parser::{Statement, VariableKind},
-    };
+
+    use lang_frontend::parser::Statement;
 
     mod mutable_pointer_facts;
     use mutable_pointer_facts::MutablePointerLayoutFacts;
-
-    // A function signature does not determine whether the value needs an
-    // environment. Require this exact local binding's checked pointer producer.
-    fn owned_pointer_capture_layout(
-        parsed: &lang_frontend::parser::ParsedFile,
-        facts: (
-            &ValidatedCompilationUnitNames,
-            &lang_frontend::type_checking::CompilationUnitTypes,
-            &dyn UnitLoweringFacts,
-        ),
-        source: &BTreeMap<usize, (Span, Span, VariableKind, ExpressionId)>,
-        symbol: UnitSymbolId,
-        concrete: UnitTypeId,
-        (scope, capture): (Span, Span),
-        mutable: impl FnOnce(Span) -> Option<UnitExpressionId>,
-    ) -> Option<()> {
-        let (names, typed, owned) = facts;
-        let unit = names
-            .names()
-            .source_units()
-            .get(symbol.source_unit().index())?;
-        let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;
-        if declaration.kind() != SymbolKind::Variable {
-            return None;
-        }
-        let UnitTypeKind::Function {
-            parameters,
-            return_type,
-            ..
-        } = typed.types().get(concrete)?
-        else {
-            return None;
-        };
-        if !parameters.is_empty() || builtin_type(typed, *return_type) != Some(BuiltinType::Unit) {
-            return None;
-        }
-        let &(name, binding, kind, initializer) = source.get(&declaration.span().start())?;
-        if name != declaration.span()
-            || !span_contains(scope, binding)
-            || binding.end() > capture.start()
-        {
-            return None;
-        }
-        let checked_pointer = |expression| {
-            let id = UnitExpressionId::new(symbol.source_unit(), expression);
-            let node = parsed.ast().expressions().get(expression).ok()?;
-            (matches!(node.payload(), Expression::Lambda { .. })
-                && typed.expression_type(id) == Some(concrete)
-                && owned.callable_origin(id)?.origin() == UnitCallableOrigin::Lambda(id)
-                && owned.closure(id)?.move_owned()
-                && owned.captures_of(id).next().is_none())
-            .then_some(())
-        };
-        checked_pointer(initializer)?;
-        match kind {
-            VariableKind::Val => Some(()),
-            VariableKind::Var => {
-                let write = typed.assignment(mutable(binding)?)?;
-                if write.operator() != lang_frontend::parser::AssignmentOperator::Assign
-                    || !write.falls_through()
-                    || write.target_type() != concrete
-                    || write.value().source_unit() != symbol.source_unit()
-                {
-                    return None;
-                }
-                // This proves layout, not a substitution of the initializer.
-                checked_pointer(write.value().expression())
-            }
-            _ => None,
-        }
-    }
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::ssa) fn declare(
@@ -310,6 +238,7 @@ pub(in crate::ssa) mod layout {
         previous: &mut previous_choice_preflight::Choices,
         alternative: &mut alternative_owned::Choices,
         rotating: &mut rotating_outer::Plans,
+        mixed: &mut mixed_owned_wrapper::Pending,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
         let mut local_initializers = BTreeMap::new();
@@ -336,6 +265,7 @@ pub(in crate::ssa) mod layout {
             } else {
                 None
             };
+            let mixed_proof = mixed_owned_wrapper::proof(parsed, instance, owned);
             let rotating_site =
                 rotating_outer::checked(instance, parsed, names, typed, owned, &references);
             let lambdas = parsed
@@ -628,6 +558,19 @@ pub(in crate::ssa) mod layout {
                     }
                     continue;
                 }
+                if let Some(proof) = mixed_proof
+                    && id == proof.terminal().0
+                {
+                    mixed.defer(
+                        instance,
+                        proof,
+                        source_plan,
+                        typed,
+                        owned,
+                        (*body, return_type, span),
+                    )?;
+                    continue;
+                }
                 if let Some(site) = &alternative_site
                     && alternative_owned::declare_enclosing(
                         module,
@@ -754,7 +697,7 @@ pub(in crate::ssa) mod layout {
                                     },
                                 )
                                 .or_else(|| {
-                                    owned_pointer_capture_layout(
+                                    capture_layout::owned_pointer_capture_layout(
                                         parsed,
                                         (names, typed, owned),
                                         locals,
@@ -821,7 +764,7 @@ pub(in crate::ssa) mod layout {
                                         symbol,
                                     )
                                     .and_then(|()| {
-                                        owned_pointer_capture_layout(
+                                        capture_layout::owned_pointer_capture_layout(
                                             parsed,
                                             (names, typed, owned),
                                             locals,
@@ -988,6 +931,12 @@ pub(in crate::ssa) mod layout {
                 }
             }
             factory_fields.finish(instance.span())?;
+            if mixed_proof.is_some() && !mixed.contains(instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
+            }
             if alternative_site.is_some() && !alternative.contains_key(&instance.source_token()) {
                 return Err(lowering_error(
                     LoweringErrorKind::MissingFact,

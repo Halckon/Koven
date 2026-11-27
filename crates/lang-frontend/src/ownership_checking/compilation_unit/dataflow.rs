@@ -24,6 +24,7 @@ mod elvis;
 mod escape_witness;
 mod flow;
 mod formed_publication;
+use formed_publication::span_key;
 #[cfg(test)]
 mod formed_tests;
 mod guarded_capture_incoming;
@@ -96,6 +97,7 @@ use flow::{
 };
 
 pub(super) struct Analysis {
+    pub(super) mixed_owned_wrappers: drop_planner::mixed_owned_wrapper::Receipts,
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(super) alternative_terminals: Vec<Box<[AlternativeOwnedTerminalPlan; 2]>>,
     pub(super) common_backing_choices:
@@ -299,6 +301,7 @@ pub(super) fn analyze(
     let mut split_source_catalogs = Vec::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut wrapped_after_child_catalogs = Vec::new();
+    let (mixed_list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
     let mut common_backing_choices = Vec::new();
@@ -389,6 +392,7 @@ pub(super) fn analyze(
         {
             checker.analysis_owner = analysis_owner.clone();
         }
+        checker.mixed_list_forms = Some(&mixed_list_forms);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         let drop_analysis = checker.run()?;
@@ -403,6 +407,7 @@ pub(super) fn analyze(
         ));
         replacement_choices.extend(drop_analysis.replacement_choices);
         previous_picks.extend(drop_analysis.previous_picks);
+        mixed_wrapper_candidates.extend(drop_analysis.mixed_owned_wrappers);
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
@@ -538,6 +543,11 @@ pub(super) fn analyze(
     } else {
         Default::default()
     };
+    let mixed_owned_wrappers = drop_planner::mixed_owned_wrapper::seal(
+        mixed_wrapper_candidates,
+        (&callable_provenance, typed),
+        diagnostics.is_empty() && deferred.is_empty(),
+    );
     if !formed_publication::finalize(typed, &diagnostics, &deferred, &mut formed_owned_locals) {
         nullable_whens.clear();
         borrow_return_origins.clear();
@@ -589,6 +599,7 @@ pub(super) fn analyze(
         common_backing_choices,
         replacement_choices,
         previous_picks,
+        mixed_owned_wrappers,
         comma_when,
         alternative_terminals,
         owned_conditional_aliases,
@@ -716,6 +727,7 @@ struct Checker<'a> {
     loan_producers: loan_producers::Collection,
     #[cfg(feature = "d10-catalog-experiment")]
     analysis_owner: std::sync::Arc<()>,
+    mixed_list_forms: Option<&'a drop_planner::mixed_owned_wrapper::ListForms>,
     callable_sources: &'a mut callable_provenance::Collection,
     iterations: BTreeMap<
         crate::type_checking::UnitStatementId,
@@ -792,22 +804,6 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     /// Only Phase 2 selected uses are values; their namespace is never evaluated.
-    fn is_constant_use(&self, expression: ExpressionId) -> bool {
-        self.constant_use(expression).is_some()
-    }
-
-    fn constant_use(
-        &self,
-        expression: ExpressionId,
-    ) -> Option<&crate::type_checking::UnitConstantUseDescriptor> {
-        let uses = self.typed.constants()?.uses();
-        uses.binary_search_by_key(&self.unit_expression(expression), |usage| {
-            usage.expression()
-        })
-        .ok()
-        .map(|index| &uses[index])
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn new(
         sources: &'a SourceMap,
@@ -897,6 +893,7 @@ impl<'a> Checker<'a> {
         Ok(Self {
             #[cfg(feature = "d10-catalog-experiment")]
             loan_producers: loan_producers::Collection::new(loans.len()),
+            mixed_list_forms: None,
             callable_sources,
             iterations: BTreeMap::new(),
             map_iterations: BTreeMap::new(),
@@ -983,10 +980,6 @@ impl<'a> Checker<'a> {
             nullable_whens: Default::default(),
         })
     }
-}
-
-const fn span_key(span: Span) -> (usize, usize) {
-    (span.start(), span.end())
 }
 
 #[cfg(test)]

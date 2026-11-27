@@ -256,6 +256,8 @@ pub use preflight::{ClosedRangeJoinControl, UnitPreflightFacts};
 #[cfg(test)]
 mod legacy_map_replacement_tests;
 
+mod mixed_owned_wrapper;
+pub use mixed_owned_wrapper::UnitMixedOwnedWrapper;
 mod comma_when_cleanup;
 pub use comma_when_cleanup::{UnitCommaWhenCleanup, UnitCommaWhenPath};
 

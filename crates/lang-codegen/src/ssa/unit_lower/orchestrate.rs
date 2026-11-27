@@ -141,6 +141,7 @@ fn lower_unit_roots_impl(
         callable_abi,
         guarded_plans,
         previous_choices,
+        mixed_owned_wrappers,
         alternative_owned,
         rotating,
         callable_plans,
@@ -197,6 +198,7 @@ fn lower_unit_roots_impl(
         callable_plans: &callable_plans,
         guarded_captures: &guarded_captures,
         previous_choices: &previous_choice_callers,
+        mixed_owned_wrappers: &mixed_owned_wrappers,
         alternative_owned: &alternative_owned,
         rotating: &rotating,
     };
@@ -223,6 +225,12 @@ fn lower_unit_roots_impl(
         rotating
             .values()
             .flat_map(|plan| &plan.thunks)
+            .map(|plan| (plan, false)),
+    );
+    let thunks = thunks.chain(
+        mixed_owned_wrappers
+            .values()
+            .flat_map(|pair| &pair.plans)
             .map(|plan| (plan, false)),
     );
     for (plan, guarded) in thunks {
@@ -340,6 +348,7 @@ fn emit_thunk(
         callables: &refine_callables,
         guarded_captures: None,
         previous_choices: None,
+        mixed_owned_wrapper: None,
         alternative_owned: None,
         rotating: None,
         views: context.callable_abi.views(),

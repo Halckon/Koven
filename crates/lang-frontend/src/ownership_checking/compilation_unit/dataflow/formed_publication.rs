@@ -18,3 +18,7 @@ pub(super) fn finalize(
         true
     }
 }
+
+pub(super) const fn span_key(span: crate::source::Span) -> (usize, usize) {
+    (span.start(), span.end())
+}

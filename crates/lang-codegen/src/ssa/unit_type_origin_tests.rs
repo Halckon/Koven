@@ -510,6 +510,7 @@ mod lambda_preflight_tests {
                 &mut Default::default(),
                 &mut Default::default(),
                 &mut Default::default(),
+                &mut Default::default(),
             )
             .expect("real callable layouts");
             let _abi = callable_abi::CallableAbi::declare(

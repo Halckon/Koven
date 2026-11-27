@@ -38,6 +38,7 @@ mod loan_receiver_region;
 mod loan_region;
 mod loop_invariant_capture;
 mod map;
+pub(super) mod mixed_owned_wrapper;
 mod mixed_range;
 mod model;
 pub(in crate::ownership_checking::compilation_unit) mod named_callable_cleanup;
@@ -84,6 +85,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(super) alternative_terminals: Vec<Box<[alternative_terminal_lane::Plan; 2]>>,
     pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
@@ -193,6 +195,8 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
+    mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     comma_when: when_terminal_take::Plans,
     alternative_terminal: Option<alternative_terminal_lane::Lane>,
     alternative_site: Option<alternative_terminal_lane::Site>,
@@ -322,6 +326,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             origin_probe: None,
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             producer_catalog: None,
+            mixed_owned_wrapper: None,
+            mixed_owned_wrappers: Vec::new(),
             comma_when: Default::default(),
             alternative_terminal: None,
             alternative_site: None,
@@ -444,6 +450,16 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             Statement::Block { elements }
             | Statement::LambdaBody { elements }
             | Statement::ControlBody { elements } => {
+                let mixed = self.scope_depth == 0
+                    && state.lambda.is_none()
+                    && state.this.is_none()
+                    && self.loop_boundaries.is_empty();
+                if mixed {
+                    self.mixed_owned_wrapper =
+                        mixed_owned_wrapper::Site::recognize(self.checker, id, &elements).map(
+                            |site| mixed_owned_wrapper::Transaction::new(site, self.facts.len()),
+                        );
+                }
                 let comma_when = self.scope_depth == 0
                     && state.lambda.is_none()
                     && state.this.is_none()
@@ -455,12 +471,22 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     if !self.statement(element, state)? {
                         self.scope_depth -= 1;
                         self.comma_when.end(comma_when, false);
+                        if mixed {
+                            self.mixed_owned_wrapper = None;
+                        }
                         return Ok(false);
                     }
                 }
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
                 self.scope_depth -= 1;
                 self.comma_when.end(comma_when, true);
+                if mixed
+                    && let Some(active) = self.mixed_owned_wrapper.take()
+                    && active.scope() == id
+                    && let Some(complete) = active.finish(self.checker, &self.facts)
+                {
+                    self.mixed_owned_wrappers.push(complete);
+                }
                 Ok(true)
             }
             Statement::LocalVariable { declaration } => self.local_variable(id, declaration, state),

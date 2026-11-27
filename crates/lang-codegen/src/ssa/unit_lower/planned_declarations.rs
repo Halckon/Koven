@@ -10,6 +10,7 @@ pub(super) struct DeclaredUnit {
     pub(super) source_plan: crate::ssa::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: callable_abi::CallableAbi,
     pub(super) rotating: closure::rotating_outer::Plans,
+    pub(super) mixed_owned_wrappers: closure::mixed_owned_wrapper::Pairs,
     pub(super) alternative_owned: closure::alternative_owned::Choices,
     pub(super) previous_choices: closure::previous_choice_preflight::Choices,
     pub(super) guarded_plans: closure::guarded_layout::GuardedPlans,
@@ -72,6 +73,7 @@ pub(super) fn declare(
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
     let mut previous_choices = closure::previous_choice_preflight::Choices::new();
     let mut alternative_owned = closure::alternative_owned::Choices::new();
+    let mut mixed = closure::mixed_owned_wrapper::Pending::default();
     let mut rotating = closure::rotating_outer::Plans::new();
     let mut guarded_plans = closure::guarded_layout::GuardedPlans::new();
     let callable_layouts = closure::layout::declare(
@@ -87,6 +89,7 @@ pub(super) fn declare(
         &mut previous_choices,
         &mut alternative_owned,
         &mut rotating,
+        &mut mixed,
     )?;
     let mut callable_abi = callable_abi::CallableAbi::declare(
         module,
@@ -414,6 +417,13 @@ pub(super) fn declare(
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
         }
     }
+    let mixed_owned_wrappers = mixed.finish(
+        module,
+        &source_plan,
+        &callable_layouts,
+        &function_ids,
+        &callable_returns,
+    )?;
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
     for plan in callable_plans.values() {
         type_plan::intern_lambda_formed_nullable_map_types(
@@ -455,6 +465,7 @@ pub(super) fn declare(
         callable_abi,
         guarded_plans,
         previous_choices,
+        mixed_owned_wrappers,
         alternative_owned,
         rotating,
         callable_plans,
