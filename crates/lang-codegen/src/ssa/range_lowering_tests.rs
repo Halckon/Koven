@@ -6,7 +6,7 @@ use lang_frontend::{
 };
 
 mod named_range_loop_reuse;
-
+mod named_range_terminal_pair;
 mod temporary {
     //! Healthy trusted std take sources; allocator identities observe normal releases.
     use super::*;

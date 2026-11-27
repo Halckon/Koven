@@ -345,6 +345,13 @@ pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
     pub(crate) root: S,
 }
 
+/// The two cuts of one selected, not independently publishable, scoped pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangePair<E, S, P> {
+    pub(crate) lanes: [ClosedRangeJoin<E, S, P>; 2],
+    pub(crate) initializers: [E; 2],
+}
+
 /// Distinct checked transfer roles for a named Range loop. A continue cannot
 /// consume the provider/source retirement assigned to a break.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -379,6 +386,7 @@ pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
     pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
+    pub(crate) closed_range_pairs: Vec<ClosedRangePair<E, S, P>>,
     pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
     pub(crate) forwarded: Vec<BorrowSourceLoan<E>>,
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
@@ -391,6 +399,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             bindings: Vec::new(),
             ends: Vec::new(),
             closed_range_joins: Vec::new(),
+            closed_range_pairs: Vec::new(),
             named_range_loop_reuses: Vec::new(),
             forwarded: Vec::new(),
             range_returns: Vec::new(),

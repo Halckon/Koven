@@ -495,6 +495,9 @@ pub(super) fn analyze(
             .closed_range_joins
             .extend(checker.borrow_results.closed_range_joins);
         borrow_results
+            .closed_range_pairs
+            .extend(checker.borrow_results.closed_range_pairs);
+        borrow_results
             .named_range_loop_reuses
             .extend(checker.borrow_results.named_range_loop_reuses);
         #[cfg(feature = "d10-catalog-experiment")]

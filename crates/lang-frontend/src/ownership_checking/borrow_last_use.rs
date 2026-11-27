@@ -27,7 +27,7 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
         parsed: &ParsedFile,
         elements: &[StatementId],
         mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
-        closed_control: Option<(StatementId, ExpressionId, StatementId)>,
+        closed_control: Option<(StatementId, ExpressionId, &[StatementId])>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
         let mut declares_borrow = false;
         for &statement in elements {
@@ -70,7 +70,7 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                 }
                 _ => return Ok(None),
             };
-            if closed_control.is_none_or(|(_, _, last_read)| statement == last_read) {
+            if closed_control.is_none_or(|(_, _, last_reads)| last_reads.contains(&statement)) {
                 after.insert(statement.index(), future.clone());
             }
             let expression = match closed_control {

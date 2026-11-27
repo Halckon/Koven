@@ -33,6 +33,58 @@ type TerminalMove = (
 );
 
 impl Checker<'_> {
+    pub(super) fn verified_closed_range_binding(
+        &self,
+        first_binding: usize,
+        binding: UnitSymbolId,
+        root: UnitSymbolId,
+    ) -> bool {
+        use crate::ownership_checking::{BorrowBindingStorage, UnitLoanTarget};
+        self.borrow_results
+            .bindings
+            .get(first_binding..)
+            .is_some_and(|local| {
+                let mut matching = local.iter().filter(|fact| fact.binding() == binding);
+                matching.next().is_some_and(|fact| {
+                    fact.storage() == BorrowBindingStorage::NewRangeDescriptor
+                        && fact.source_loan().is_some()
+                        && matches!(fact.origin(), UnitLoanTarget::Place(place)
+                        if place.is_root() && place.root() == root)
+                }) && matching.next().is_none()
+            })
+    }
+
+    pub(super) fn verified_closed_range_loop(
+        &self,
+        statement: StatementId,
+        source: ExpressionId,
+        binding: UnitSymbolId,
+        root: UnitSymbolId,
+        checked: &Flows,
+    ) -> bool {
+        let loop_id = crate::type_checking::UnitStatementId::new(self.source_unit, statement);
+        let Some(plan) = self.iterations.get(&loop_id) else {
+            return false;
+        };
+        let Some(state) = checked.next.as_ref() else {
+            return false;
+        };
+        plan.descriptor().source() == self.unit_expression(source)
+            && matches!(plan.source(), Some(crate::ownership_checking::UnitLoanTarget::Place(place))
+                if place.is_root() && place.root() == binding)
+            && state.borrow_bindings.contains_key(&binding)
+            && state.loans.iter().any(|loan| {
+                loan.owner == ActiveLoanOwner::BorrowBinding(binding)
+                    && matches!(&loan.target, ActiveLoanTarget::Place(place)
+                        if place.is_root() && place.root() == root)
+            })
+            && !state.loans.iter().any(|loan| {
+                matches!(loan.owner,
+                ActiveLoanOwner::IterationSource(id) | ActiveLoanOwner::IterationElement(id)
+                    if id == loop_id)
+            })
+    }
+
     pub(super) fn closed_range_join(
         &self,
         elements: &[StatementId],

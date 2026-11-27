@@ -180,12 +180,22 @@ impl CompilationUnitOwnership {
         mut visit: impl FnMut(usize),
     ) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {
         let results = self.borrow_results();
-        if results.closed_range_joins.is_empty() {
+        let candidates = results.closed_range_joins.iter();
+        let pairs = &results.closed_range_pairs;
+        let candidates = candidates.chain(pairs.iter().flat_map(|pair| pair.lanes.iter()));
+        if candidates.clone().next().is_none() {
             return HashMap::new();
         }
+        let pair_points: HashSet<_> = pairs
+            .iter()
+            .flat_map(|pair| pair.lanes.iter().filter_map(|lane| lane.terminal))
+            .map(UnitDropPoint::ControlTransfer)
+            .collect();
+        let mut pair_early_drops = HashMap::<_, Vec<_>>::new();
+        let mut pair_early_ends = HashMap::<_, Vec<_>>::new();
         let mut joins = HashMap::new();
         let mut roots = HashSet::new();
-        for join in &results.closed_range_joins {
+        for join in candidates {
             visit(0);
             insert_unique(&mut joins, join.binding, join);
             roots.insert(join.root);
@@ -196,6 +206,12 @@ impl CompilationUnitOwnership {
         let mut drops = HashMap::new();
         for drop in self.drops() {
             visit(1);
+            if pair_points.contains(&drop.point()) {
+                pair_early_drops
+                    .entry(drop.point())
+                    .or_default()
+                    .push(drop.target());
+            }
             if let UnitDropTarget::Named(root) = drop.target()
                 && roots.contains(&root)
             {
@@ -207,6 +223,12 @@ impl CompilationUnitOwnership {
         let mut unexpected_ends = HashSet::new();
         for end in results.ends() {
             visit(2);
+            if pair_points.contains(&end.point()) {
+                pair_early_ends
+                    .entry(end.point())
+                    .or_default()
+                    .push(end.binding());
+            }
             if let Some(Some(join)) = joins.get(&end.binding()) {
                 if end.point() == join.end {
                     insert_unique(&mut ends, end.binding(), end.point());
@@ -249,7 +271,7 @@ impl CompilationUnitOwnership {
                 insert_unique(&mut moves, place.root(), delivery);
             }
         }
-        joins
+        let authorities: HashMap<_, _> = joins
             .into_iter()
             .filter_map(|(binding, join)| {
                 visit(6);
@@ -328,7 +350,49 @@ impl CompilationUnitOwnership {
                     },
                 ))
             })
-            .collect()
+            .collect();
+        let authorities = {
+            let mut authorities = authorities;
+            for pair in pairs {
+                let [left, right] = pair.lanes;
+                let shape = || {
+                    let exit = left.terminal?;
+                    let source = left.control.source_unit();
+                    let point = UnitDropPoint::ControlTransfer(exit);
+                    (self.diagnostics().is_empty() && self.deferred().is_empty()
+                        && source == exit.source_unit()
+                        && left.control == right.control
+                        && right.terminal == Some(exit)
+                        && left.binding != right.binding && left.root != right.root
+                        && left.end != right.end && left.consume != right.consume
+                        && left.consumed_operand != right.consumed_operand
+                        && pair.initializers[0] != pair.initializers[1]
+                        && pair_early_ends.get(&point).is_some_and(|rows| rows.as_slice() == [right.binding, left.binding])
+                        && pair_early_drops.get(&point).is_some_and(|rows| rows.as_slice() == [UnitDropTarget::Named(right.root), UnitDropTarget::Named(left.root)])
+                        && pair.lanes.into_iter().zip(pair.initializers).all(|(lane, init)| {
+                            [left.binding, right.binding].iter().all(|id| *id != lane.root)
+                                && lane.binding.source_unit() == source && lane.root.source_unit() == source
+                                && lane.consume.source_unit() == source && lane.consumed_operand.source_unit() == source
+                                && init.source_unit() == source
+                                && lane.terminal_move.is_none()
+                                && matches!(lane.end, UnitDropPoint::AfterStatement(stmt) if stmt.source_unit() == source)
+                                && authorities.contains_key(&lane.binding)
+                                && bindings.get(&lane.binding).copied().flatten().is_some_and(|fact| {
+                                    fact.initializer() == init && fact.parent().is_none()
+                                        && fact.upstream_range_source().is_none()
+                                        && fact.source_loan().is_some_and(|loan| loan.call() == init && loan.argument().source_unit() == source)
+                                })
+                        }))
+                        .then_some(())
+                };
+                if shape().is_none() {
+                    authorities.remove(&left.binding);
+                    authorities.remove(&right.binding);
+                }
+            }
+            authorities
+        };
+        authorities
     }
 }
 
