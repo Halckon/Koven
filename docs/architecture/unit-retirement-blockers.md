@@ -181,7 +181,7 @@ E2-01 的具名分支切片已进入本地候选 `1d71f538`。普通 Unit 只接
 原列表。实际 SSA 顺序为 `observe → EndRange → Move`；标准库和应用交换输入顺序的两次
 macOS 原生执行各只释放一次原列表。提前移动、错根、分支内改写或提前退出不获准入；直接
 Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/16 个真实函数的用例验证
-各表访问量最多翻倍，无候选时不读事实表。一个分支裸 `return`、另一个继续到最后一次 `observe` 再移动原列表的窄切片已进入本地普通路径（`dbcba6c5`）。两种布局、两臂互换均通过前端、SSA/LLVM 与 macOS native：提前路径不调用 observer 或 consumer，唯一释放原列表；正常路径把存活的原列表交给 consumer，之后唯一释放。额外语句和提前移动仍不准入，无实验开关或新 ABI。
+各表访问量最多翻倍，无候选时不读事实表。一个分支裸 `return`、另一个继续到最后一次 `observe` 再移动原列表的窄切片已进入本地普通路径（`dbcba6c5`）。两种布局、两臂互换均通过前端、SSA/LLVM 与 macOS native：提前路径不调用 observer 或 consumer，唯一释放原列表；正常路径把存活的原列表交给 consumer，之后唯一释放。额外语句和提前移动仍不准入，无实验开关或新 ABI。 本地 `3e29a31f` 进一步支持真臂先移动独立的局部 `List<Int>` 再裸 `return`：真边先移交这份独立列表，再结束 Range 并释放实际 backing；假边只在其自身出口释放未移交的独立列表，随后 `observe → RangeEnd → consume(backing)`。两布局 SSA/LLVM 和 macOS 原生验证四个原始分配各释放一次；同根和额外语句仍拒绝。
 
 直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
 [前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)保留唯一末尾跳转的旧合同；`6635a7ba` 另验证唯一前置 `if (stop) { continue }; observe(item)`：实际 continue 不调用 observer、只结束本轮元素并回到原循环头，另一臂正常观察。两种输入顺序验证实际 SSA/LLVM；Mac 原生区分零轮、正常读取 7／9 与全跳过，各原 List 唯一释放。带 else 或计算条件的前置跳转仍不准入；
