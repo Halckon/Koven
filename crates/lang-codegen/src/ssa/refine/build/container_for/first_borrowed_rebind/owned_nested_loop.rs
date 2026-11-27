@@ -65,6 +65,7 @@ impl Builder<'_, '_> {
             physical,
             initial,
             marker,
+            continuing,
             ..
         } = site;
         let frame = *self.loops.last().ok_or_else(missing)?;
@@ -84,16 +85,6 @@ impl Builder<'_, '_> {
             || pd.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
             || pd.binding()
                 != &lang_frontend::type_checking::UnitSequentialIterationBinding::Discard
-            || inputs.typed.types().get(pd.element_type())
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            || !plan
-                .exits()
-                .iter()
-                .any(|edge| edge.kind() == UnitIterationExitKind::Fallthrough)
-            || !plan
-                .exits()
-                .iter()
-                .any(|edge| edge.kind() == UnitIterationExitKind::Exhaustion)
         {
             return Err(missing());
         }
@@ -153,11 +144,24 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
+        let jump_target = if continuing {
+            let steady = self.body.block();
+            self.loops.last_mut().ok_or_else(missing)?.continue_target = steady;
+            Some(steady)
+        } else {
+            None
+        };
+        let from_body = if continuing {
+            Lowered::Diverged
+        } else {
+            Lowered::Unit
+        };
+        let live_block = |expected| if continuing { None } else { Some(expected) };
         self.nested_borrowed_rebind.first = Some((assignment, symbol, thin_type, physical.0));
         let first_emit = self.statement(body);
         self.nested_borrowed_rebind.first = None;
-        if first_emit? != Lowered::Unit
-            || self.block != Some(current)
+        if first_emit? != from_body
+            || self.block != live_block(current)
             || !self.consumed_drops.contains(&first.row)
         {
             return Err(missing());
@@ -165,17 +169,46 @@ impl Builder<'_, '_> {
         let fresh = *self.bindings.get(&symbol).ok_or_else(missing)?;
         self.verify_owned_construction(current, thin, fresh, physical, names, marker, span)?;
 
-        let steady = self.body.block();
+        let steady = jump_target.unwrap_or_else(|| self.body.block());
         let repeat = self.body.block();
         let full = self.body.block();
         let join = self.body.block();
-        self.enter_owned_carrier_steady(
-            seq,
-            length,
-            [steady, repeat, full],
-            &[fresh, source],
-            span,
-        )?;
+        let verify_jump = |builder: &Self,
+                           block: crate::ssa::refine::body::BlockRef,
+                           element: Slot| {
+            let block = &builder.body.blocks[block.0];
+            matches!(block.terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == steady)
+                && block
+                    .statements
+                    .iter()
+                    .filter(|op| matches!(op.op, ROp::BorrowEnd { loan } if loan == element))
+                    .count()
+                    == 1
+                && !block
+                    .statements
+                    .iter()
+                    .any(|op| matches!(op.op, ROp::BorrowEnd { loan } if loan == source))
+        };
+        if continuing && !verify_jump(self, current, seq.elem_loan) {
+            return Err(missing());
+        }
+        if continuing {
+            self.enter_linked_owned_carrier_steady(
+                seq,
+                length,
+                [steady, repeat, full],
+                &[fresh, source],
+                span,
+            )?;
+        } else {
+            self.enter_owned_carrier_steady(
+                seq,
+                length,
+                [steady, repeat, full],
+                &[fresh, source],
+                span,
+            )?;
+        }
         let element = self.value(
             ROp::ContainerElementPlace {
                 owner: source,
@@ -200,15 +233,20 @@ impl Builder<'_, '_> {
             .ok_or_else(missing)?
             .elem_loan = loan;
         self.nested_borrowed_rebind.continuation = Some((first, fresh));
-        if self.statement(body)? != Lowered::Unit
-            || self.block != Some(repeat)
+        if self.statement(body)? != from_body
+            || self.block != live_block(repeat)
             || self.nested_borrowed_rebind.continuation.is_some()
         {
             return Err(missing());
         }
         self.verify_owned_construction(repeat, fresh, fresh, physical, names, marker, span)?;
-        self.advance_sequential_cursor(seq, span)?;
-        self.goto(steady, span)?;
+        if continuing && !verify_jump(self, repeat, loan) {
+            return Err(missing());
+        }
+        if !continuing {
+            self.advance_sequential_cursor(seq, span)?;
+            self.goto(steady, span)?;
+        }
 
         self.finish_owned_carrier_exhaustion(
             join,
@@ -237,6 +275,19 @@ impl Builder<'_, '_> {
         &mut self,
         seq: SeqForFrame,
         length: Slot,
+        blocks: [crate::ssa::refine::body::BlockRef; 3],
+        carried: &[Slot],
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.advance_sequential_cursor(seq, span)?;
+        self.goto(blocks[0], span)?;
+        self.enter_linked_owned_carrier_steady(seq, length, blocks, carried, span)
+    }
+
+    fn enter_linked_owned_carrier_steady(
+        &mut self,
+        seq: SeqForFrame,
+        length: Slot,
         [steady, repeat, exhausted]: [crate::ssa::refine::body::BlockRef; 3],
         carried: &[Slot],
         span: Span,
@@ -247,8 +298,6 @@ impl Builder<'_, '_> {
                 .extend(carried.iter().copied());
         }
         self.body.blocks[steady.0].preserve_header = true;
-        self.advance_sequential_cursor(seq, span)?;
-        self.goto(steady, span)?;
         let mark = self.enter(steady);
         self.leave_unclaimed(mark, span)?;
         let boolean = self

@@ -17,6 +17,7 @@ pub(super) struct Site {
     pub(super) scope: StatementId,
     pub(super) provider: UnitStatementId,
     pub(super) body: StatementId,
+    pub(super) continuing: bool,
     pub(super) terminal: StatementId,
     pub(super) assignment: UnitExpressionId,
     pub(super) symbol: UnitSymbolId,
@@ -147,22 +148,65 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     let [left, right] = receipt.exits() else {
         return None;
     };
-    let (fall, end) = if left.kind() == UnitIterationExitKind::Fallthrough {
-        (left, right)
-    } else {
+    let (body_exit, end) = if left.kind() == UnitIterationExitKind::Exhaustion {
         (right, left)
+    } else {
+        (left, right)
     };
+    let Statement::Block { elements } = stmt(*body)?.payload() else {
+        return None;
+    };
+    let (marker_decl, xs_decl, g_decl, assignment, jump) = match elements.as_slice() {
+        [xs, g, set] => {
+            let Statement::Block { elements } = stmt(*set)?.payload() else {
+                return None;
+            };
+            let [set] = elements.as_slice() else {
+                return None;
+            };
+            (None, *xs, *g, expression_statement(*set)?, None)
+        }
+        [xs, g, set, tail]
+            if expression_statement(*tail)
+                .and_then(expr)
+                .is_some_and(|node| matches!(node.payload(), Expression::Continue { .. })) =>
+        {
+            (
+                None,
+                *xs,
+                *g,
+                expression_statement(*set)?,
+                Some(expression_statement(*tail)?),
+            )
+        }
+        [marker, xs, g, set] => (Some(*marker), *xs, *g, expression_statement(*set)?, None),
+        _ => return None,
+    };
+    let (kind, point, element_type) = jump.map_or(
+        (
+            UnitIterationExitKind::Fallthrough,
+            UnitDropPoint::AfterStatement(sid(*body)),
+            BuiltinType::Int,
+        ),
+        |jump| {
+            (
+                UnitIterationExitKind::Continue(uid(jump)),
+                UnitDropPoint::ControlTransfer(uid(jump)),
+                BuiltinType::Boolean,
+            )
+        },
+    );
     if descriptor.source() != uid(*source)
         || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
         || descriptor.binding() != &UnitSequentialIterationBinding::Discard
         || inputs.typed.types().get(descriptor.element_type())
-            != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            != Some(&UnitTypeKind::Builtin(element_type))
         || !matches!(receipt.source(), Some(UnitLoanTarget::Place(place)) if place.is_root() && place.root() == *flags)
         || receipt.source_access() != UnitIterationSourceAccess::Shared
         || !receipt.bindings().is_empty()
-        || fall.kind() != UnitIterationExitKind::Fallthrough
-        || fall.point() != UnitDropPoint::AfterStatement(sid(*body))
-        || fall.actions() != [Action::EndElement(provider)]
+        || body_exit.kind() != kind
+        || body_exit.point() != point
+        || body_exit.actions() != [Action::EndElement(provider)]
         || end.kind() != UnitIterationExitKind::Exhaustion
         || end.point() != UnitDropPoint::LoopExit(provider)
         || end.actions()
@@ -174,22 +218,6 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         return None;
     }
 
-    let Statement::Block { elements } = stmt(*body)?.payload() else {
-        return None;
-    };
-    let (marker_decl, xs_decl, g_decl, assignment) = match elements.as_slice() {
-        [xs, g, set] => {
-            let Statement::Block { elements } = stmt(*set)?.payload() else {
-                return None;
-            };
-            let [set] = elements.as_slice() else {
-                return None;
-            };
-            (None, *xs, *g, expression_statement(*set)?)
-        }
-        [marker, xs, g, set] => (Some(*marker), *xs, *g, expression_statement(*set)?),
-        _ => return None,
-    };
     let (xs_name, xs) = decl(xs_decl, VariableKind::Val)?;
     let (g_name, g) = decl(g_decl, VariableKind::Val)?;
     let init = inputs.typed.container_construction(uid(xs))?;
@@ -201,7 +229,8 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
     };
     if init.kind() != ContainerConstructionKind::ListForm
         || init.container() != SequentialContainerKind::List
-        || init.element_type() != descriptor.element_type()
+        || inputs.typed.types().get(init.element_type())
+            != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
         || !matches!(
             expr(element.value)?.payload(),
             Expression::Literal(LiteralKind::Integer(_))
@@ -363,6 +392,7 @@ pub(super) fn checked(inputs: &RefineInputs<'_>) -> Option<Site> {
         scope,
         provider,
         body: *body,
+        continuing: jump.is_some(),
         terminal: *terminal,
         assignment: uid(assignment),
         symbol,

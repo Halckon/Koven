@@ -739,3 +739,33 @@ val ignored = g() }
         );
     }
 }
+
+#[test]
+fn exact_lawful_nested_owned_continue_transports_the_fresh_root() {
+    const TEXT: &str = "fun read(xs: List<Int>) {}\nfun run(flags: List<Boolean>) {\nvar f: move () -> Unit = move {}\nfor (_ in flags) { val xs = listOf(1)\nval g: move () -> Unit = move { read(xs) }\nf = move { g() }\ncontinue }\nval used = f() }";
+    for unit in [
+        UnitSource::analyze("nested-owned-continue.ko", TEXT),
+        UnitSource::analyze_rooted("nested-owned-continue.ko", TEXT),
+    ] {
+        let unit = unit.unwrap();
+        unit.assert_frontend_clean();
+        let (program, run) = unit
+            .lower_entry(unit.declaration("run", SymbolKind::Function))
+            .expect("ordinary qualified Continue");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module(run.module()).unwrap();
+        let function = module.function(run).unwrap();
+        assert_original_root_carrier(&unit, module, function);
+        assert_eq!(
+            function
+                .blocks
+                .iter()
+                .filter(|block| block
+                    .terminator
+                    .as_ref()
+                    .is_some_and(|term| unit.sources().slice(term.origin.span()) == Ok("continue")))
+                .count(),
+            2
+        );
+    }
+}
