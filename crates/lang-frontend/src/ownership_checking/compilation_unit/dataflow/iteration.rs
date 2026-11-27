@@ -347,11 +347,27 @@ impl Checker<'_> {
             body_flows.continues.as_ref().map(|state| &state.origins),
             body_flows.breaks.as_ref().map(|state| &state.origins),
         );
+        let witness_count = (!next.escape_witnesses.mutable_bindings.is_empty())
+            .then(|| self.nullable_witness_list_count(source))
+            .flatten();
+        let selected_witnesses = match witness_count {
+            // The body traversal serves other analyses; its zero-provider
+            // diagnostic witnesses do not replace those from the only real exit.
+            Some(0) => Some(std::mem::take(&mut next.escape_witnesses.mutable_bindings)),
+            Some(1) => {
+                next.escape_witnesses.mutable_bindings.clear();
+                None
+            }
+            _ => None,
+        };
         for state in [body_flows.next, body_flows.breaks, body_flows.continues]
             .into_iter()
             .flatten()
         {
             merge_state(&mut next, state);
+        }
+        if let Some(witnesses) = selected_witnesses {
+            next.escape_witnesses.mutable_bindings = witnesses;
         }
         next.origins = origins;
         next.loans.retain(|loan| {

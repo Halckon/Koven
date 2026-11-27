@@ -297,7 +297,7 @@ impl Checker<'_> {
         let alias_witnesses = if matches!(expression, Expression::Name) {
             self.references_by_span
                 .get(&super::span_key(span))
-                .and_then(|symbol| state.escape_witnesses.bindings.get(symbol))
+                .and_then(|symbol| state.escape_witnesses.binding(*symbol))
                 .cloned()
                 .unwrap_or_default()
         } else {

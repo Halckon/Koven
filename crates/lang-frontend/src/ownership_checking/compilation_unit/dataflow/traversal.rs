@@ -111,7 +111,7 @@ impl Checker<'_> {
                     },
                 )?;
                 if let Some(next) = flows.next.as_mut() {
-                    if kind == super::VariableKind::Val
+                    if matches!(kind, super::VariableKind::Val | super::VariableKind::Var)
                         && self.diagnostics.len() == diagnostic_count
                         && let Some(symbol) = self.marker_symbol(name).copied()
                     {

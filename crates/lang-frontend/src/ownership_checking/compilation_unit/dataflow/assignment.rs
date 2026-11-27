@@ -191,6 +191,7 @@ impl Checker<'_> {
                     }
                     self.replacement_choice
                         .after_commit(assignment, root, state);
+                    self.store_nullable_mutable_witness(root, value, state)?;
                 }
                 self.bind_callable_symbol(root, state);
                 state.moved.remove(&root);
