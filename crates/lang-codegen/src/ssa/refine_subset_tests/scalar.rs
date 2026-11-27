@@ -752,7 +752,8 @@ fun main(): Unit { f(Node()); f(null) }
         "            observe(x)\n            x = null",
     );
     read_then_clear::check_read_then_clear_frontend_facts(&payload_first);
-    let (result, routes) = super::routing::routes_from_entry(&payload_first, "main");
+    let grouped = payload_first.replace("if (x != null)", "if ((x != null))");
+    let (result, routes) = super::routing::routes_from_entry(&grouped, "main");
     let program = result.expect("payload-read neighbor still lowers");
     let function = program.modules[0]
         .functions

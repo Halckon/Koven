@@ -1,4 +1,6 @@
 //! Admit the final clear only with a genuine same-generation observation retirement.
+#[path = "read_then_clear/fresh_guard.rs"]
+mod fresh_guard;
 use super::*;
 use lang_frontend::{
     ownership_checking::{LoanKind as SourceLoanKind, UnitDropTarget},
@@ -33,7 +35,7 @@ pub(in crate::ssa::refine) fn owned_class_observe_then_clear_target(
     let [read] = plan.uses() else {
         return None;
     };
-    let [observe, clear] = direct_arm_pair(inputs, arm.body())?;
+    let ([observe, clear], tail) = direct_arm(inputs, arm.body())?;
     let id = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let ast = inputs.parsed.ast();
     let call_node = ast.expressions().get(observe).ok()?;
@@ -52,7 +54,7 @@ pub(in crate::ssa::refine) fn owned_class_observe_then_clear_target(
     let operand = id(argument.value);
     let call_id = id(observe);
     let call = typed.call(call_id)?;
-    let UnitCallTarget::Declaration(target) = call.target() else {
+    let UnitCallTarget::Declaration(observer) = call.target() else {
         return None;
     };
     let [formal] = call.arguments() else {
@@ -81,7 +83,7 @@ pub(in crate::ssa::refine) fn owned_class_observe_then_clear_target(
         || formal.crosses_thread()
         || inputs.concrete(formal.parameter_type()) != Some(inner)
         || !site.delegation().is_empty()
-        || dispatch.target() != UnitCallableTarget::Declaration(target)
+        || dispatch.target() != UnitCallableTarget::Declaration(observer)
         || !inputs.function_ids.contains_key(dispatch)
         || read.kind() != UnitNullableWhenUseKind::Observe
         || read.call() != call_id
@@ -186,25 +188,37 @@ pub(in crate::ssa::refine) fn owned_class_observe_then_clear_target(
     };
     let (ordinal, origin) = named_at(point)?;
     let (_, null_origin) = named_at(UnitDropPoint::BranchExit { control, branch: 0 })?;
-    (end.preceding_drops() <= ordinal
-        && origin == null_origin
-        && origin.source_id() == call_node.span().source_id()
-        && origin.end() <= call_node.span().start())
-    .then_some(id(*target))
+    if end.preceding_drops() > ordinal
+        || origin != null_origin
+        || origin.source_id() != call_node.span().source_id()
+        || origin.end() > call_node.span().start()
+    {
+        return None;
+    }
+    if let Some([guard, print]) = tail {
+        fresh_guard::check(inputs, desc, observer, root, control, guard, print)?;
+    }
+    Some(id(*target))
 }
 
-fn direct_arm_pair(inputs: &RefineInputs<'_>, body: UnitStatementId) -> Option<[ExpressionId; 2]> {
+type ClearArm = ([ExpressionId; 2], Option<[ExpressionId; 2]>);
+
+fn direct_arm(inputs: &RefineInputs<'_>, body: UnitStatementId) -> Option<ClearArm> {
     let statements = inputs.parsed.ast().statements();
     let Statement::ControlBody { elements } = statements.get(body.statement()).ok()?.payload()
     else {
-        return None;
-    };
-    let [read, write] = elements.as_slice() else {
         return None;
     };
     let expression = |statement| match statements.get(statement).ok()?.payload() {
         Statement::Expression { expression } => Some(*expression),
         _ => None,
     };
-    Some([expression(*read)?, expression(*write)?])
+    match elements.as_slice() {
+        [read, write] => Some(([expression(*read)?, expression(*write)?], None)),
+        [read, write, guard, print] => Some((
+            [expression(*read)?, expression(*write)?],
+            Some([expression(*guard)?, expression(*print)?]),
+        )),
+        _ => None,
+    }
 }

@@ -240,3 +240,278 @@ fn verify_real_observe_then_clear(
         .unwrap();
     assert!(call_at < close_at && close_at < drop_at && drop_at < clear_at);
 }
+
+#[test]
+fn ordinary_longer_read_then_clear_preserves_real_fresh_guard_and_old_owner() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+    use lang_frontend::{name_resolution::SymbolKind, type_checking::UnitExpressionId};
+
+    const SOURCE: &str = r#"
+class Node {}
+fun observe(value: Node): Unit { println("unexpected node") }
+fun f(own input: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> { println("skip") }
+        else -> {
+            observe(x)
+            x = null
+            if (x != null) { observe(x) }
+            println("clear")
+        }
+    }
+}
+fun main(): Unit { f(Node()); f(null) }
+"#;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("fresh-read-after-clear.ko", SOURCE)
+        } else {
+            UnitSource::analyze("fresh-read-after-clear.ko", SOURCE)
+        }
+        .unwrap();
+        let (typed, owned) = (unit.types(), unit.ownership());
+        let [plan] = owned.nullable_whens() else {
+            panic!("one source When")
+        };
+        let desc = plan.descriptor();
+        let root = desc.stable_symbol().unwrap();
+        let ast = unit.parsed().ast();
+        let expression = |start: usize, text: &str| {
+            let nodes = ast
+                .expressions()
+                .iter()
+                .filter(|(_, node)| {
+                    node.span().start() == start && unit.sources().slice(node.span()) == Ok(text)
+                })
+                .collect::<Vec<_>>();
+            let [(id, _)] = nodes.as_slice() else {
+                panic!("one actual {text} at {start}")
+            };
+            UnitExpressionId::new(desc.expression().source_unit(), *id)
+        };
+        let assignment = typed
+            .assignment(expression(SOURCE.find("x = null").unwrap(), "x = null"))
+            .unwrap();
+        let condition = expression(SOURCE.find("x != null").unwrap(), "x != null");
+        let fresh_call = expression(SOURCE.rfind("observe(x)").unwrap(), "observe(x)");
+        let fresh_arg = expression(SOURCE.rfind("observe(x)").unwrap() + "observe(".len(), "x");
+        let compare = typed.null_comparison(condition).unwrap();
+        assert!(compare.non_null_when_true());
+        assert_eq!(
+            (compare.symbol(), compare.nullable_type()),
+            (root, desc.nullable_type())
+        );
+        let narrowed = typed.non_null_use(fresh_arg).unwrap();
+        assert_eq!(
+            (
+                narrowed.symbol(),
+                narrowed.declared_type(),
+                narrowed.narrowed_type()
+            ),
+            (root, desc.nullable_type(), desc.inner_type())
+        );
+        assert!(typed.nullable_when_use(fresh_arg).is_none());
+        assert!(owned.nullable_when_use(fresh_arg).is_none());
+        let fresh_loans = owned
+            .loans()
+            .iter()
+            .filter(|l| l.call() == fresh_call && l.argument() == fresh_arg)
+            .collect::<Vec<_>>();
+        let [fresh_loan] = fresh_loans.as_slice() else {
+            panic!("unique actual fresh Shared loan");
+        };
+        use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+        assert_eq!(fresh_loan.kind(), LoanKind::Shared);
+        assert!(
+            matches!(fresh_loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == root)
+        );
+        let [old] = plan.uses() else {
+            panic!("original When has only its actual first observation")
+        };
+        assert_ne!(old.call(), fresh_call);
+        let write = typed.nullable_when_use(assignment.target()).unwrap();
+        assert_eq!(write.control(), desc.expression());
+        assert_eq!(write.symbol(), root);
+        assert_eq!(Some(write.source_generation()), desc.source_generation());
+
+        let entry = unit.declaration("main", SymbolKind::Function);
+        let (result, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
+        let (program, entry) =
+            result.unwrap_or_else(|err| panic!("rooted={rooted} {routes:?}: {err:?}"));
+        let module = program.module(entry.module()).unwrap();
+        let f = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&f.name));
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+
+        let [clear] = f
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::NullableNull { .. }))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one physical clear")
+        };
+        let [storage @ EntityId::Value(_)] = clear.results.as_slice() else {
+            panic!("fresh wrapper value");
+        };
+        let observer = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".observe.d"))
+            .unwrap();
+        let call_span =
+            |id: UnitExpressionId| ast.expressions().get(id.expression()).unwrap().span();
+        let [old_call] = f
+            .instructions
+            .iter()
+            .filter(|i| {
+                matches!(i.operation, Operation::DirectCall { callee, .. } if callee == observer.id)
+                    && i.origin.span() == call_span(old.call())
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("actual original call");
+        };
+        let Operation::DirectCall { arguments, .. } = &old_call.operation else {
+            unreachable!()
+        };
+        let [EntityId::Loan(old_loan)] = arguments.as_slice() else {
+            panic!("actual old borrowed projection");
+        };
+        let old_block = f.block(old_call.block).unwrap();
+        let (old_owner, old_edge) = f
+            .blocks
+            .iter()
+            .find_map(|block| {
+                let term = block.terminator.as_ref()?;
+                let TerminatorKind::NullableBranch {
+                    owner,
+                    when_non_null,
+                    view,
+                    ..
+                } = &term.kind
+                else {
+                    return None;
+                };
+                let member = *old_loan == *view
+                    || old_block
+                        .parameters
+                        .iter()
+                        .position(|p| *p == EntityId::Loan(*old_loan))
+                        .is_some_and(|slot| when_non_null.arguments[slot] == EntityId::Loan(*view));
+                (term.origin.span() == call_span(desc.expression())
+                    && when_non_null.target == old_block.id
+                    && member)
+                    .then_some((*owner, when_non_null))
+            })
+            .expect("original When projects the specific old owner");
+
+        let effects = old_block
+            .instructions
+            .iter()
+            .map(|&i| f.instruction(i).unwrap())
+            .collect::<Vec<_>>();
+        let obs = effects.iter().position(|i| i.id == old_call.id).unwrap();
+        let end = effects
+            .iter()
+            .position(|i| i.operation == Operation::BorrowEnd { loan: *old_loan })
+            .unwrap();
+        let drop = effects
+            .iter()
+            .position(|i| {
+                matches!(i.operation, Operation::Drop { owner }
+                if owner == old_owner || old_block.parameters.iter()
+                    .position(|p| *p == EntityId::Value(owner))
+                    .is_some_and(|slot| old_edge.arguments[slot] == EntityId::Value(old_owner)))
+            })
+            .expect("actual old owner is released");
+        let cleared = effects.iter().position(|i| i.id == clear.id).unwrap();
+        assert!(obs < end && end < drop && drop < cleared);
+        let (guard, fresh_view) = f
+            .blocks
+            .iter()
+            .find_map(|block| {
+                let term = block.terminator.as_ref()?;
+                let TerminatorKind::NullableBranch {
+                    owner,
+                    when_non_null,
+                    view,
+                    ..
+                } = &term.kind
+                else {
+                    return None;
+                };
+                let span = term.origin.span();
+                let condition_span = call_span(condition);
+                (span.source_id() == condition_span.source_id()
+                    && span.start() <= condition_span.start()
+                    && span.end() >= condition_span.end()
+                    && span.start() > clear.origin.span().start())
+                .then_some(((*owner, *view), when_non_null))
+            })
+            .expect("real fresh nullable guard, not a folded Boolean");
+        let guard_value = EntityId::Value(guard.0);
+        // A direct value or one explicit incoming CFG block parameter may carry the new wrapper.
+        let carries_storage = guard_value == *storage || f.blocks.iter().any(|block| {
+            let Some(index) = block.parameters.iter().position(|p| *p == guard_value) else { return false; };
+            f.blocks.iter().any(|predecessor| {
+                matches!(&predecessor.terminator.as_ref().unwrap().kind,
+                    TerminatorKind::Branch(edge) if edge.target == block.id && edge.arguments[index] == *storage)
+            })
+        });
+        assert!(
+            carries_storage,
+            "actual guard must consume the newly installed wrapper"
+        );
+        let [fresh] = f.instructions.iter().filter(|i| i.origin.span() == call_span(fresh_call) &&
+            matches!(i.operation, Operation::DirectCall { callee, .. } if callee == observer.id))
+            .collect::<Vec<_>>()[..] else { panic!("real fresh non-null successor observes the fresh projection"); };
+        let Operation::DirectCall { arguments, .. } = &fresh.operation else {
+            unreachable!()
+        };
+        let [EntityId::Loan(observed)] = arguments.as_slice() else {
+            panic!("fresh receiver loan");
+        };
+        assert_ne!(*observed, *old_loan);
+        let fresh_block = f.block(fresh.block).unwrap();
+        assert_eq!(fresh_view.target, fresh.block);
+        assert!(
+            *observed == guard.1
+                || fresh_block
+                    .parameters
+                    .iter()
+                    .position(|param| { *param == EntityId::Loan(*observed) })
+                    .is_some_and(|i| fresh_view.arguments[i] == EntityId::Loan(guard.1))
+        );
+        // Native proves actual behavior and the original pointer's one release;
+        // the SSA oracle above, not the skipped branch, proves loan freshness.
+        use crate::native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order,
+        };
+        let output = run_counted_allocations_in_order(&llvm, &[0]);
+        assert_success(&output, b"unexpected node\nclear\nskip\n");
+    }
+    let extra = SOURCE.replace(
+        "            println(\"clear\")",
+        "            println(\"extra\")\n            println(\"clear\")",
+    );
+    let (result, routes) = super::super::routing::routes_from_entry(&extra, "main");
+    let program = result.expect("extra statement remains a legal Compatibility control");
+    let caller = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert!(
+        !routes.contains(&caller.name),
+        "extra unrelated continuation cannot borrow the proof"
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+}

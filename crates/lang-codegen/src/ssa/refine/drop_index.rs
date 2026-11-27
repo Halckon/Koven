@@ -19,8 +19,9 @@ use lang_frontend::{
     },
     source::{SourceId, Span},
     type_checking::{
-        UnitAssignmentDescriptor, UnitExpressionId, UnitNullableWhenDescriptor,
-        UnitNullableWhenUseWitness, UnitStatementId,
+        UnitAssignmentDescriptor, UnitExpressionId, UnitNonNullUseDescriptor,
+        UnitNullComparisonDescriptor, UnitNullableWhenDescriptor, UnitNullableWhenUseWitness,
+        UnitStatementId,
     },
 };
 use std::{
@@ -62,6 +63,8 @@ pub(in crate::ssa) struct RefineDropIndex {
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     direct_unwinds: OnceCell<UnwindIndex>,
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
+    fresh_null_comparisons: OnceCell<HashMap<UnitExpressionId, usize>>,
+    fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     direct_call_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
@@ -449,6 +452,26 @@ impl RefineDropIndex {
             index
         });
         index.get(&point).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn fresh_null_comparison<'a>(
+        &self,
+        expression: UnitExpressionId,
+        facts: &'a [UnitNullComparisonDescriptor],
+    ) -> Option<&'a UnitNullComparisonDescriptor> {
+        first_expression_fact(&self.fresh_null_comparisons, expression, facts, |fact| {
+            fact.expression()
+        })
+    }
+
+    pub(super) fn fresh_non_null_use<'a>(
+        &self,
+        expression: UnitExpressionId,
+        facts: &'a [UnitNonNullUseDescriptor],
+    ) -> Option<&'a UnitNonNullUseDescriptor> {
+        first_expression_fact(&self.fresh_non_null_uses, expression, facts, |fact| {
+            fact.expression()
+        })
     }
 
     /// Index checked assignments in published order, retaining the original
@@ -898,4 +921,25 @@ fn subset_drop_candidates_keep_ordinals_and_refuse_foreign_physical_origin() {
         .is_none()
     );
     assert!(build(&[source, second], [(1, at(3, 4))].into_iter()).is_none());
+}
+
+fn first_expression_fact<'a, T>(
+    cache: &OnceCell<HashMap<UnitExpressionId, usize>>,
+    expression: UnitExpressionId,
+    facts: &'a [T],
+    key: impl Fn(&T) -> UnitExpressionId,
+) -> Option<&'a T> {
+    if facts.is_empty() {
+        return None;
+    }
+    let rows = cache.get_or_init(|| {
+        let mut rows = HashMap::with_capacity(facts.len());
+        for (index, fact) in facts.iter().enumerate() {
+            rows.entry(key(fact)).or_insert(index);
+        }
+        rows
+    });
+    facts
+        .get(*rows.get(&expression)?)
+        .filter(|fact| key(fact) == expression)
 }
