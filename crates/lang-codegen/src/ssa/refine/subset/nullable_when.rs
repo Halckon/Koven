@@ -265,6 +265,14 @@ impl Checker<'_, '_> {
                 self.inputs,
                 source.plan,
             );
+        let observe_then_clear = (!source.copyable_scalar && source.loan_kind.is_none())
+            .then(|| {
+                super::super::nullable_when::owned_class_observe_then_clear_target(
+                    self.inputs,
+                    source.plan,
+                )
+            })
+            .flatten();
         let supported = if source.copyable_scalar {
             self.copyability_of(nullable) == Copyability::Copyable
                 && self.copyability_of(inner) == Copyability::Copyable
@@ -364,6 +372,7 @@ impl Checker<'_, '_> {
                                         == reference
                             }));
                     write_only != Some(reference)
+                        && observe_then_clear != Some(reference)
                         && !self.string_when_reads.contains(&reference)
                         && !direct_call
                         && !exclusive_operation

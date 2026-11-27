@@ -126,29 +126,117 @@ pub(super) fn check_read_then_clear_frontend_facts(source: &str) {
 }
 
 #[test]
-fn mixed_nullable_read_before_clear_retains_compatibility_container_operations() {
+fn mixed_nullable_read_then_clear_refines_with_actual_observation_retirement() {
     use super::{MIXED_NULLABLE_REPLACEMENT_SOURCE, assert_mixed_container_operations};
-
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
     let source = MIXED_NULLABLE_REPLACEMENT_SOURCE.replace(
         "            x = replacement\n            if (((x) != null)) { observe((x)) }",
         "            observe(x)\n            x = null",
     );
     assert_ne!(source, MIXED_NULLABLE_REPLACEMENT_SOURCE);
-    let (result, routes) = super::super::routing::routes_from_entry(&source, "main");
-    let program = result.expect("mixed read-before-clear source lowers");
-    let function = program.modules[0]
-        .functions
-        .iter()
-        .find(|f| f.name.starts_with("koven.p.f.d"))
-        .expect("the mixed caller is emitted");
-    assert!(!routes.contains(&function.name), "{routes:?}");
-    assert_mixed_container_operations(function);
-    crate::ssa::verify::verify_program(&program).unwrap();
-    crate::llvm::render_verified_program(&program).unwrap();
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("mixed-read-before-clear.ko", &source)
+        } else {
+            UnitSource::analyze("mixed-read-before-clear.ko", &source)
+        }
+        .unwrap();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (result, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(main));
+        let (program, entry) = result.expect("ordinary mixed read-before-clear lowers");
+        let [module] = program.modules.as_slice() else {
+            panic!("single mixed-source module")
+        };
+        let function = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let observer = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".observe.d"))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        assert_mixed_container_operations(function);
+        verify_real_observe_then_clear(function, observer.id);
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
     let output =
         crate::native_tests::emit_link_and_run("mixed-read-before-clear.ko", &source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
         &output,
         b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nnode\nmap-empty\nlist-two\n",
     );
+}
+
+fn verify_real_observe_then_clear(
+    function: &crate::ssa::model::Function,
+    observer: crate::ssa::model::FunctionId,
+) {
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+    let [call] = function
+        .instructions
+        .iter()
+        .filter(
+            |i| matches!(i.operation, Operation::DirectCall { callee, .. } if callee == observer),
+        )
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual observation call on non-null arm")
+    };
+    let Operation::DirectCall { arguments, .. } = &call.operation else {
+        unreachable!()
+    };
+    let [EntityId::Loan(loan)] = arguments.as_slice() else {
+        panic!("actual argument loan")
+    };
+    let block = function.block(call.block).unwrap();
+    let origin = |entity| block.parameters.iter().position(|p| *p == entity);
+    let actual = function
+        .blocks
+        .iter()
+        .find_map(|b| {
+            let TerminatorKind::NullableBranch {
+                owner,
+                when_non_null,
+                view,
+                ..
+            } = &b.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            (when_non_null.target == block.id
+                && (*loan == *view
+                    || origin(EntityId::Loan(*loan))
+                        .is_some_and(|at| when_non_null.arguments[at] == EntityId::Loan(*view))))
+            .then_some((*owner, when_non_null))
+        })
+        .expect("same nullable branch provides the view loan");
+    let same_owner = |owner| {
+        owner == actual.0
+            || origin(EntityId::Value(owner))
+                .is_some_and(|at| actual.1.arguments[at] == EntityId::Value(actual.0))
+    };
+    let effects = block
+        .instructions
+        .iter()
+        .map(|&id| function.instruction(id).unwrap())
+        .collect::<Vec<_>>();
+    let call_at = effects.iter().position(|i| i.id == call.id).unwrap();
+    let close_at = effects
+        .iter()
+        .position(|i| i.operation == Operation::BorrowEnd { loan: *loan })
+        .unwrap();
+    let drop_at = effects
+        .iter()
+        .position(|i| matches!(i.operation, Operation::Drop { owner } if same_owner(owner)))
+        .unwrap();
+    let clear_at = effects
+        .iter()
+        .position(|i| matches!(i.operation, Operation::NullableNull { .. }))
+        .unwrap();
+    assert!(call_at < close_at && close_at < drop_at && drop_at < clear_at);
 }

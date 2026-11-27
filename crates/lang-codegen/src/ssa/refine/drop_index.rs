@@ -14,11 +14,13 @@ use lang_frontend::{
     ownership_checking::{
         BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, NamedRangeLoopTransfer,
         RangeUseFact, RangeUseSite, UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan,
-        UnitDropFact, UnitDropPoint, UnitDropTarget, UnitIterationOwnershipPlan, UnitLoanTarget,
+        UnitDirectCallLoanEndFact, UnitDropFact, UnitDropPoint, UnitDropTarget,
+        UnitIterationOwnershipPlan, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
-        UnitExpressionId, UnitNullableWhenDescriptor, UnitNullableWhenUseWitness, UnitStatementId,
+        UnitAssignmentDescriptor, UnitExpressionId, UnitNullableWhenDescriptor,
+        UnitNullableWhenUseWitness, UnitStatementId,
     },
 };
 use std::{
@@ -54,6 +56,8 @@ pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
+    direct_call_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
@@ -439,6 +443,49 @@ impl RefineDropIndex {
             index
         });
         index.get(&point).map_or(&[], Vec::as_slice)
+    }
+
+    /// Index checked assignments in published order, retaining the original
+    /// descriptor lookup's first match if an expression occurs more than once.
+    pub(super) fn indexed_assignment<'a>(
+        &self,
+        expression: UnitExpressionId,
+        facts: &'a [UnitAssignmentDescriptor],
+    ) -> Option<&'a UnitAssignmentDescriptor> {
+        if facts.is_empty() {
+            return None;
+        }
+        let rows = self.assignments.get_or_init(|| {
+            let mut rows = HashMap::with_capacity(facts.len());
+            for (ordinal, fact) in facts.iter().enumerate() {
+                rows.entry(fact.expression()).or_insert(ordinal);
+            }
+            rows
+        });
+        facts
+            .get(*rows.get(&expression)?)
+            .filter(|fact| fact.expression() == expression)
+    }
+
+    /// Keep the real direct end sequence and point-relative drop counts.
+    pub(super) fn direct_call_end_rows(
+        &self,
+        point: UnitDropPoint,
+        facts: &[UnitDirectCallLoanEndFact],
+    ) -> &[usize] {
+        if facts.is_empty() {
+            return &[];
+        }
+        self.direct_call_ends
+            .get_or_init(|| {
+                let mut rows = HashMap::<_, Vec<_>>::new();
+                for (ordinal, fact) in facts.iter().enumerate() {
+                    rows.entry(fact.point()).or_default().push(ordinal);
+                }
+                rows
+            })
+            .get(&point)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Borrow binding retirement can share a point with other ends. Preserve
