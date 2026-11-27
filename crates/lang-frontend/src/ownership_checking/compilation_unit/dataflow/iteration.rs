@@ -226,26 +226,25 @@ impl Checker<'_> {
             let symbol = binding.symbol();
             base.moved.remove(&symbol);
             if !numeric {
-                base.non_owning.insert(symbol, binding.declaration_span());
-                base.loans.push(ActiveLoan {
-                    owner: if map_descriptor.is_some() {
-                        ActiveLoanOwner::MapIterationBinding {
-                            statement,
-                            source: self.unit_expression(source),
-                            component: if index == 0 {
-                                crate::ownership_checking::MapIterationComponent::Key
-                            } else {
-                                crate::ownership_checking::MapIterationComponent::Value
-                            },
-                        }
-                    } else {
-                        ActiveLoanOwner::IterationElement(statement)
-                    },
-                    target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(symbol, Vec::new())),
-                    kind: LoanKind::Shared,
-                    reserved: false,
-                    origin: binding.declaration_span(),
-                });
+                let owner = if map_descriptor.is_some() {
+                    ActiveLoanOwner::MapIterationBinding {
+                        statement,
+                        source: self.unit_expression(source),
+                        component: if index == 0 {
+                            crate::ownership_checking::MapIterationComponent::Key
+                        } else {
+                            crate::ownership_checking::MapIterationComponent::Value
+                        },
+                    }
+                } else {
+                    ActiveLoanOwner::IterationElement(statement)
+                };
+                Self::register_shared_iteration_binding(
+                    base,
+                    symbol,
+                    binding.declaration_span(),
+                    owner,
+                );
             }
         }
         if let Some(descriptor) = map_descriptor {
@@ -366,6 +365,24 @@ impl Checker<'_> {
         }
         prefix.next = Some(next);
         Ok(prefix)
+    }
+
+    /// Register an already resolved non-consuming provider binding in this state.
+    /// Its source-qualified owner describes the static role, not a new runtime occurrence.
+    fn register_shared_iteration_binding(
+        state: &mut State,
+        symbol: UnitSymbolId,
+        origin: Span,
+        owner: ActiveLoanOwner,
+    ) {
+        state.non_owning.insert(symbol, origin);
+        state.loans.push(ActiveLoan {
+            owner,
+            target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(symbol, Vec::new())),
+            kind: LoanKind::Shared,
+            reserved: false,
+            origin,
+        });
     }
 
     fn reject_surviving_iteration_capture(
