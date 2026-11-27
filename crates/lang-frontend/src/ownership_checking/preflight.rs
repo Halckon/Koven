@@ -6,6 +6,8 @@ use crate::ownership_checking::borrow_result::UnitBorrowResults;
 use crate::type_checking::UnitExpressionId;
 use std::collections::{HashMap, HashSet};
 
+mod continuing_range_pair;
+pub use continuing_range_pair::ContinuingRangePair;
 mod named_range_loop_continuation;
 pub use named_range_loop_continuation::NamedRangeLoopContinuation;
 
@@ -83,6 +85,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     fn named_range_observer_continuations(
         &self,
     ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
+        HashMap::new()
+    }
+
+    /// Authority derived from real paired lexical cuts and owner moves.
+    fn continuing_range_pairs(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, ContinuingRangePair> {
         HashMap::new()
     }
 
@@ -454,6 +463,12 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         &self,
     ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
         named_range_loop_continuation::certify(self)
+    }
+
+    fn continuing_range_pairs(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, ContinuingRangePair> {
+        continuing_range_pair::certify(self)
     }
 
     fn binding_kind(&self, symbol: UnitSymbolId) -> Option<OwnershipBindingKind> {

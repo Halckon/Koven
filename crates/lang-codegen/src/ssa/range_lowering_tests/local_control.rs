@@ -73,7 +73,6 @@ mod ownership {
         let one_scan = format!("a\nb\na\na\nb\na\nb\na\na\nb\nconsume\n{drops}");
         run_unmodified(&program, entry, &label, one_scan.repeat(2).as_bytes());
     }
-
     macro_rules! ownership_tests {
         ($single:ident, $unit:ident, $reversed:ident, $payload:ident) => {
             #[test]
@@ -90,7 +89,6 @@ mod ownership {
             }
         };
     }
-
     ownership_tests!(
         range_local_control_string_siblings_single,
         range_local_control_string_siblings_unit,
@@ -109,7 +107,6 @@ mod ownership {
         range_local_control_resource_siblings_unit_reversed,
         Resource
     );
-
     pub(super) fn carrier_scope_layout(case: &str, binding: &str, body: &str, expected: &[u8]) {
         let consumer = format!(
             r#"
@@ -124,7 +121,6 @@ mod ownership {
         );
         run_carrier_layouts(case, &consumer, binding, expected);
     }
-
     pub(super) fn run_carrier_layouts(case: &str, consumer: &str, binding: &str, expected: &[u8]) {
         for (variant, suffix) in [
             ("plain", ""),
@@ -142,7 +138,6 @@ mod ownership {
             }
         }
     }
-
     #[test]
     fn range_carrier_gate_descriptor_stays_live_across_one_arm_if() {
         carrier_scope_layout(
@@ -400,7 +395,7 @@ mod boundary {
     }
 
     #[test]
-    fn range_local_control_rejects_different_roots_in_the_same_scope() {
+    fn ordinary_two_root_continuing_branch_accepts_original_two_layouts() {
         let expression = "if(flag){read(part)}else{read(part)}";
         let consumer = format!(
             r#"
@@ -422,7 +417,10 @@ mod boundary {
     fun main():Unit{{scan(true)}}
     "#
         );
-        reject("different-roots", &consumer, expression);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, expression, pipeline)
+                .require_success("original distinct lexical roots");
+        }
     }
 
     #[test]

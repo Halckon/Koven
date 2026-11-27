@@ -309,3 +309,6 @@ fn ordinary_named_branch_child_range_retires_its_own_binding() {
         }
     }
 }
+
+#[path = "local_control_continuing_pair.rs"]
+mod continuing_pair;

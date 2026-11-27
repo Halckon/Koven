@@ -1,5 +1,7 @@
 //! Named counterpart of the anonymous child. No authority from fact order.
 use super::*;
+#[path = "branch_continuing_pair.rs"]
+mod continuing_pair;
 use lang_frontend::{
     ast::StatementId,
     parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement},
@@ -16,17 +18,17 @@ pub(super) fn prepare<'a>(
     owned: &'a dyn UnitPreflightFacts,
 ) -> ScopeIndexes<'a> {
     let bindings = owned.borrow_results().bindings();
-    // A named pair requires two real descriptor rows tied to one original root.
-    // Avoid opening syntax or constructing more indexes for sources without them.
-    let mut roots = HashSet::new();
+    // Both exact lexical contracts require two potential descriptors in the
+    // same source. Check this in one pass before walking any callable syntax.
+    let mut sources = HashSet::new();
     let mut possible_sources = HashSet::new();
+    let continuing_pairs = std::cell::OnceCell::new();
     for binding in bindings {
         if binding.storage() == BorrowBindingStorage::NewRangeDescriptor
             && binding.parent().is_none()
             && binding.source_loan().is_some()
-            && let UnitLoanTarget::Place(place) = binding.origin()
-            && place.is_root()
-            && !roots.insert((binding.marker_span().source_id(), place.root()))
+            && matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root())
+            && !sources.insert(binding.marker_span().source_id())
         {
             possible_sources.insert(binding.marker_span().source_id());
         }
@@ -127,11 +129,31 @@ pub(super) fn prepare<'a>(
                 else {
                     return None;
                 };
-                Some(elements.iter().copied())
+                Some(
+                    elements
+                        .iter()
+                        .enumerate()
+                        .map(|(i, stmt)| (*stmt, &elements[i + 1..])),
+                )
             })
             .flatten();
-        for scope in scopes {
-            if let Some((parent, child, control)) = find(scope) {
+        for (scope, _suffix) in scopes {
+            let named = find(scope);
+            let named = named.or_else(|| {
+                continuing_pair::find(
+                    (file, scope, _suffix),
+                    names,
+                    typed,
+                    binding_at_marker,
+                    || {
+                        indexes
+                            .branch_children
+                            .get_or_init(|| branch_child::Index::build(names, owned))
+                    },
+                    || continuing_pairs.get_or_init(|| owned.continuing_range_pairs()),
+                )
+            });
+            if let Some((parent, child, control)) = named {
                 for member in [parent, child] {
                     indexes
                         .named_branches
