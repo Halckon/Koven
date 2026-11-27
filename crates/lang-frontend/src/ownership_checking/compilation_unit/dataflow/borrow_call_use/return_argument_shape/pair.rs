@@ -83,38 +83,10 @@ impl Checker<'_> {
             Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
             _ => return None,
         };
-        let root_for = |inner: ExpressionId| {
-            let [source] = self.plain_call_arguments(inner)? else {
-                return None;
-            };
-            let inner_id = self.unit_expression(inner);
-            let typed = self.typed.call(inner_id)?;
-            let [mapping] = typed.arguments() else {
-                return None;
-            };
-            if typed.aborts()
-                || typed.receiver().is_some()
-                || !matches!(typed.target(), UnitCallTarget::Declaration(_))
-                || typed.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
-                || mapping.mode() != ParameterMode::Borrow
-                || mapping.crosses_thread()
-                || mapping.argument_index() != 0
-                || mapping.parameter_index() != 0
-                || mapping.parameter_type() != list
-                || self.typed.expression_type(inner_id) != Some(list)
-                || !matches!(self.probe_expression(source.value), Some(Expression::Name))
-            {
-                return None;
-            }
-            let place = self.place(source.value).ok()??;
-            let root = place.root();
-            let kind = self.symbol_kind(root);
-            (place.is_root()
-                && (kind == Some(SymbolKind::Variable) || kind == Some(SymbolKind::ValueParameter))
-                && self.typed.symbol_type(root) == Some(list))
-            .then_some(root)
-        };
-        let (x, y) = (root_for(left.value)?, root_for(right.value)?);
+        let (x, y) = (
+            self.qualified_list_return_root(left.value, list)?,
+            self.qualified_list_return_root(right.value, list)?,
+        );
         if x == y {
             return None;
         }
@@ -267,6 +239,43 @@ impl Checker<'_> {
             control: control.value,
             exit: returned,
         })
+    }
+    // Resolve an actual single List operand. This does not grant its
+    // lifetime at the consumer; the joint caller still owns that proof.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn qualified_list_return_root(
+        &self,
+        inner: ExpressionId,
+        list: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        let [source] = self.plain_call_arguments(inner)? else {
+            return None;
+        };
+        let inner_id = self.unit_expression(inner);
+        let typed = self.typed.call(inner_id)?;
+        let [mapping] = typed.arguments() else {
+            return None;
+        };
+        if typed.aborts()
+            || typed.receiver().is_some()
+            || !matches!(typed.target(), UnitCallTarget::Declaration(_))
+            || typed.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
+            || mapping.mode() != ParameterMode::Borrow
+            || mapping.crosses_thread()
+            || mapping.argument_index() != 0
+            || mapping.parameter_index() != 0
+            || mapping.parameter_type() != list
+            || self.typed.expression_type(inner_id) != Some(list)
+            || !matches!(self.probe_expression(source.value), Some(Expression::Name))
+        {
+            return None;
+        }
+        let place = self.place(source.value).ok()??;
+        let root = place.root();
+        let kind = self.symbol_kind(root);
+        (place.is_root()
+            && (kind == Some(SymbolKind::Variable) || kind == Some(SymbolKind::ValueParameter))
+            && self.typed.symbol_type(root) == Some(list))
+        .then_some(root)
     }
 }
 

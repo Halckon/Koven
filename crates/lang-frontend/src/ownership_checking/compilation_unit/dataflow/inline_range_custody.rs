@@ -10,6 +10,7 @@ use crate::{
     },
 };
 
+pub(super) mod mixed_return;
 mod paired_return;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,16 @@ impl Checker<'_> {
         argument: ExpressionId,
         carrier: ExpressionId,
     ) -> Option<Scope> {
+        if self
+            .mixed_range_returns
+            .get(&self.unit_expression(consumer))
+            .and_then(Option::as_ref)
+            .is_some_and(|site| {
+                site.carrier == self.unit_expression(argument) && argument == carrier
+            })
+        {
+            return self.inline_range_carrier(carrier, Destination::Call(consumer), None);
+        }
         let outer = self.typed.call(self.unit_expression(consumer))?;
         if argument == carrier
             && let Some(([first, second], _, _)) = self.paired_range_return_site(consumer)

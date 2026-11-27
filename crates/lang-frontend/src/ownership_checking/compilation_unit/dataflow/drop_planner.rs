@@ -38,6 +38,7 @@ mod loan_receiver_region;
 mod loan_region;
 mod loop_invariant_capture;
 mod map;
+mod mixed_range;
 mod model;
 pub(in crate::ownership_checking::compilation_unit) mod named_callable_cleanup;
 mod nested_forward_scope;
@@ -229,6 +230,7 @@ struct DropPlanner<'a, 'checker> {
     )>,
     iteration_scope_depths: BTreeMap<UnitStatementId, usize>,
     borrow_binding_transports: Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
+    mixed_ranges: mixed_range::MixedRanges,
     paired_range_terminals: BTreeMap<
         crate::type_checking::UnitExpressionId,
         Vec<super::super::paired_range_retirement::Terminal>,
@@ -341,6 +343,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_scope_depths: BTreeMap::new(),
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
+            mixed_ranges: mixed_range::MixedRanges::new(&checker.mixed_range_returns),
             paired_range_terminals: BTreeMap::new(),
             pending_borrow_handoffs: Vec::new(),
             borrow_source_unwind_actions: std::collections::BTreeSet::new(),

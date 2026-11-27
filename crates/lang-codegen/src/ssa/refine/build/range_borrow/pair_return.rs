@@ -26,6 +26,30 @@ impl Builder<'_, '_> {
         if rows.iter().all(Option::is_none) {
             return Ok(());
         }
+        if let [Some((producer, row)), None] = rows
+            && let Some(proof) = self.inputs.paired_range_proof(call, arguments)
+            && proof.is_mixed()
+            && let Some(list) = self
+                .inputs
+                .synchronous_borrow_use(call, self.unit(left.value))
+            && let UnitLoanTarget::Place(place) = list.origin()
+        {
+            let [consumer, source] = row.ended_loans();
+            if producer != self.unit(left.value)
+                || row.peer().is_some()
+                || row.control() != proof.control()
+                || row.exit() != proof.exit()
+                || consumer != &proof.children()[0]
+                || (source.call(), source.argument())
+                    != (list.source_loan().call(), list.source_loan().argument())
+                || source.target() != list.origin()
+                || row.owner_drop().point() != UnitDropPoint::ControlTransfer(proof.exit())
+                || row.owner_drop().target() != UnitDropTarget::Named(place.root())
+            {
+                return Err(reject());
+            }
+            return Ok(());
+        }
         let [Some((x, a)), Some((y, b))] = rows else {
             return Err(reject());
         };

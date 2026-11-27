@@ -923,3 +923,13 @@ impl DropPlanner<'_, '_> {
 
 #[cfg(test)]
 mod tests;
+
+impl PendingTransport {
+    pub(super) fn mixed_range_source(
+        &self,
+        outer: UnitExpressionId,
+        operand: UnitExpressionId,
+    ) -> Option<&UnitLoanFact> {
+        (self.consumer == outer && self.argument == operand).then_some(&self.source)
+    }
+}

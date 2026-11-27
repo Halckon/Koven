@@ -12,6 +12,7 @@ pub(in crate::ownership_checking) struct Terminal {
 /// Both argument dependencies were present on both actual terminal edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedRangeRetirement {
+    mixed: bool,
     outer: UnitExpressionId,
     control: UnitExpressionId,
     exit: UnitExpressionId,
@@ -34,6 +35,16 @@ impl PairedRangeRetirement {
     /// The two actual outer operand loans in source evaluation order.
     pub const fn children(&self) -> &[UnitLoanFact; 2] {
         &self.children
+    }
+
+    /// True when the first member is an ordinary List borrow and only the second is Range.
+    pub const fn is_mixed(&self) -> bool {
+        self.mixed
+    }
+
+    pub(super) fn into_mixed(mut self) -> Self {
+        self.mixed = true;
+        self
     }
 
     pub(super) fn join(
@@ -68,6 +79,7 @@ impl PairedRangeRetirement {
                     UnitDropTarget::Named(left_root.root()),
                 ])
         .then(|| Self {
+            mixed: false,
             outer,
             control: early.control,
             exit,

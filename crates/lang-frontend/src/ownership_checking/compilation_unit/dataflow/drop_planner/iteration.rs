@@ -264,6 +264,7 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) {
         let point = PlannerDropPoint::ControlTransfer(expression);
+        self.capture_mixed_range_terminal(point.into_unit(self.checker.source_unit), state);
         self.consume_paired_range_terminal(point.into_unit(self.checker.source_unit), state);
         self.end_iteration_pending_loans(point, state, 0);
         while let Some(frame) = state.iterations.last().cloned() {

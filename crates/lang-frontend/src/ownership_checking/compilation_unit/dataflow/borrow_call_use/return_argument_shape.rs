@@ -26,6 +26,14 @@ impl Checker<'_> {
         outer: ExpressionId,
         argument: ExpressionId,
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
+        if let Some(site) = self
+            .mixed_range_returns
+            .get(&self.unit_expression(outer))
+            .and_then(Option::as_ref)
+            && site.left == self.unit_expression(argument)
+        {
+            return Some((site.control.expression(), site.exit.expression(), None));
+        }
         if let Some(candidate) = self.imported_member_return_candidate(outer, argument) {
             return Some(candidate);
         }

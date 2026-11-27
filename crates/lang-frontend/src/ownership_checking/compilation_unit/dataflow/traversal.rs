@@ -555,6 +555,9 @@ impl Checker<'_> {
         arguments: &[crate::parser::CallArgument],
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if arguments.len() == 3 {
+            self.consider_mixed_range_return(id, &state);
+        }
         let diagnostic_count = self.diagnostics.len();
         let call = self.unit_expression(id);
         let contracts = self

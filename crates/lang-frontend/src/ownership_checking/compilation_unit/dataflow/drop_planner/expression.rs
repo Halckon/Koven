@@ -605,6 +605,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.transport_borrow_binding_source(id, state);
                 self.transport_borrow_forward_source(id, state);
                 if !self.consume_normal_member(id, state) {
+                    self.capture_mixed_range_terminal(
+                        crate::ownership_checking::UnitDropPoint::CallReturn(
+                            self.checker.unit_expression(id),
+                        ),
+                        state,
+                    );
                     self.finish_borrow_call_transports(id, state);
                     self.finish_call_pending_loans(id, state, |_| {});
                 }

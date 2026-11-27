@@ -118,12 +118,37 @@ impl Checker<'_> {
     ) -> Option<UnitExpressionId> {
         use crate::ownership_checking::{PairedRangeRetirement, RangeUseSite};
         use std::collections::BTreeMap;
+        let mut mixed = BTreeMap::new();
+        for proof in proofs.iter().filter(|proof| proof.is_mixed()) {
+            let Some(Some(site)) = self.mixed_range_returns.get(&proof.outer()) else {
+                return Some(proof.outer());
+            };
+            if mixed.insert(proof.outer(), proof).is_some()
+                || site.outer.source_unit() != self.source_unit
+                || proof.control() != site.control
+                || proof.exit() != site.exit
+                || proof.children().each_ref().map(|child| child.argument())
+                    != [site.left, site.carrier]
+            {
+                return Some(proof.outer());
+            }
+        }
+        if let Some((&outer, _)) = self
+            .mixed_range_returns
+            .iter()
+            .find(|(outer, _)| !mixed.contains_key(outer))
+        {
+            return Some(outer);
+        }
         let mut sites = BTreeMap::<_, [Option<&_>; 2]>::new();
         for fact in &self.borrow_results.range_uses {
             let RangeUseSite::Call(outer) = fact.site() else {
                 continue;
             };
             if outer.source_unit() != self.source_unit {
+                continue;
+            }
+            if mixed.contains_key(&outer) {
                 continue;
             }
             let Some((prefix, _, _)) = self.paired_range_return_site(outer.expression()) else {
@@ -142,7 +167,7 @@ impl Checker<'_> {
         }
 
         let mut proven = BTreeMap::<_, &PairedRangeRetirement>::new();
-        for proof in proofs {
+        for proof in proofs.iter().filter(|proof| !proof.is_mixed()) {
             if !sites.contains_key(&proof.outer()) || proven.insert(proof.outer(), proof).is_some()
             {
                 return Some(proof.outer());

@@ -221,7 +221,7 @@ impl DropPlanner<'_, '_> {
         &mut self,
         drops: &[crate::ownership_checking::UnitDropFact],
     ) -> Vec<PairedRangeRetirement> {
-        if self.paired_range_terminals.is_empty() {
+        if self.paired_range_terminals.is_empty() && !self.has_mixed_range_edges() {
             return Vec::new();
         }
         let mut by_exit = BTreeMap::<_, Vec<_>>::new();
@@ -230,7 +230,7 @@ impl DropPlanner<'_, '_> {
                 by_exit.entry(exit).or_default().push(drop.target());
             }
         }
-        std::mem::take(&mut self.paired_range_terminals)
+        let mut proofs: Vec<_> = std::mem::take(&mut self.paired_range_terminals)
             .into_iter()
             .filter_map(|(outer, edges)| {
                 let [early, normal] = edges.as_slice() else {
@@ -241,6 +241,23 @@ impl DropPlanner<'_, '_> {
                 };
                 PairedRangeRetirement::join(outer, exit, early, normal, by_exit.get(&exit)?)
             })
-            .collect()
+            .collect();
+        proofs.extend(self.finish_mixed_ranges(&by_exit));
+        proofs
+    }
+}
+
+impl Associations {
+    pub(super) fn mixed_range_member(
+        &self,
+        outer: UnitExpressionId,
+        carrier: UnitExpressionId,
+    ) -> Option<[&UnitLoanFact; 3]> {
+        let row = self.0.get(&(outer, carrier))?.as_ref()?;
+        Some([
+            row.outer.as_ref()?,
+            row.source.as_ref()?,
+            row.upstream.as_ref()?,
+        ])
     }
 }

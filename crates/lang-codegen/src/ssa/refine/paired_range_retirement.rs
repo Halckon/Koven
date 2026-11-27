@@ -1,14 +1,16 @@
 //! Only a complete, immutable two-edge receipt admits a paired short Range.
 use super::RefineInputs;
 use lang_frontend::{
-    ownership_checking::{BorrowSourceLoan, PairedRangeRetirement, RangeUseSite},
+    ownership_checking::{BorrowSourceLoan, PairedRangeRetirement, RangeUseSite, UnitDropPoint},
     parser::{CallArgument, Expression, Statement},
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, ParameterMode, UnitExpressionId, UnitTypeKind,
+    },
 };
 use std::collections::BTreeSet;
 
 impl RefineInputs<'_> {
-    fn paired_range_proof(
+    pub(in crate::ssa) fn paired_range_proof(
         &self,
         outer: UnitExpressionId,
         arguments: &[CallArgument],
@@ -27,7 +29,7 @@ impl RefineInputs<'_> {
             return None;
         }
         let call = self.typed.call(outer)?;
-        let [_, _, scalar] = call.arguments() else {
+        let [first, second, scalar] = call.arguments() else {
             return None;
         };
         if scalar.argument_index() != 2
@@ -37,11 +39,36 @@ impl RefineInputs<'_> {
             || self.typed.types().get(scalar.parameter_type())
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
             || self.typed.expression_type(proof.control()) != Some(scalar.parameter_type())
-            || !self.exact_inline_range_parameter_prefix(call.arguments(), &arguments[..2])
+            || if proof.is_mixed() {
+                ![first, second].iter().zip([IntrinsicTypeConstructor::List, IntrinsicTypeConstructor::View])
+                    .enumerate().all(|(i, (mapping, expected))| {
+                        mapping.argument_index() == i && mapping.parameter_index() == i
+                            && mapping.mode() == ParameterMode::Borrow && !mapping.crosses_thread()
+                            && self.typed.expression_type(prefix[i]) == Some(mapping.parameter_type())
+                            && matches!(self.typed.types().get(mapping.parameter_type()),
+                                Some(UnitTypeKind::Intrinsic{constructor, arguments})
+                                    if *constructor == expected && matches!(arguments.as_slice(), [element]
+                                        if self.typed.types().get(*element) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
+                    })
+            } else {
+                !self.exact_inline_range_parameter_prefix(call.arguments(), &arguments[..2])
+            }
         {
             return None;
         }
-        for child in proof.children() {
+        if proof.is_mixed() {
+            let left = self.synchronous_borrow_use(outer, prefix[0])?;
+            if left.origin() != proof.children()[0].target()
+                || left.expression() != prefix[0]
+                || left.end_point() != UnitDropPoint::CallReturn(outer)
+                || left.source_loan().call() != prefix[0]
+                || left.source_loan().argument().source_unit() != self.source_unit
+            {
+                return None;
+            }
+        }
+        let first_range = usize::from(proof.is_mixed());
+        for child in &proof.children()[first_range..] {
             let fact = self.unique_inline_range_use(child.argument())?;
             let source = fact.source_loan();
             let upstream = fact.upstream_source_loan()?;
@@ -92,8 +119,7 @@ impl RefineInputs<'_> {
         args: &[CallArgument],
     ) -> bool {
         self.paired_range_proof(outer, args).is_some_and(|proof| {
-            proof
-                .children()
+            proof.children()[usize::from(proof.is_mixed())..]
                 .iter()
                 .any(|child| child.argument() == carrier)
         })

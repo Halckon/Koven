@@ -692,6 +692,9 @@ struct Checker<'a> {
     #[cfg(test)]
     last_use_binding_visits: std::cell::Cell<usize>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
+    mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
+    mixed_range_returns:
+        BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
     list_return_pairs: std::cell::RefCell<
         BTreeMap<UnitExpressionId, Option<borrow_call_use::return_argument_shape::pair::Pair>>,
     >,
@@ -936,6 +939,8 @@ impl<'a> Checker<'a> {
             guarded_capture_site: None,
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
+            mixed_range_tails: std::cell::OnceCell::new(),
+            mixed_range_returns: BTreeMap::new(),
             list_return_pairs: std::cell::RefCell::default(),
             direct_return_borrow_callers: std::cell::OnceCell::new(),
             return_borrow_candidates: BTreeMap::new(),

@@ -377,6 +377,10 @@ fn ordinary_carrier_pair_receipt_keeps_both_actual_terminal_dependencies() {
         let proof = owned
             .paired_range_retirement(call)
             .unwrap_or_else(|| panic!("missing pair: {:?}", owned.diagnostics()));
+        assert!(
+            !proof.is_mixed(),
+            "homogeneous Range receipts stay distinct"
+        );
         assert_eq!(proof.exit(), exit);
         assert_eq!(
             proof.children().each_ref().map(|loan| loan.argument()),
@@ -740,3 +744,120 @@ fn ordinary_carrier_pair_releases_actual_native_backings_on_both_paths() {
         b"early returned\nleft-seven\nright-seventeen\nleft moved\nright moved\nnormal returned\n",
     );
 }
+
+#[test]
+fn ordinary_mixed_borrow_and_range_arguments_keep_real_cleanup_on_both_paths() {
+    use crate::ssa::unit_lower::lower_owned_unit_with_entry;
+    use lang_frontend::{
+        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
+        ownership_checking::{
+            UnitPreflightFacts, check_compilation_unit_ownership, owned_compilation_unit_view,
+        },
+        type_checking::{
+            UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
+        },
+    };
+    let text = PAIRED_RANGE_RETURN_PROGRAM
+        .replace("fun paired(a: View<Int>", "fun paired(a: List<Int>")
+        .replace("paired(take(id(xs), n),", "paired(id(xs),");
+    for (reverse, kind) in [(false, 0), (true, 0), (false, 1), (false, 2)] {
+        let text = match kind {
+            1 => text.replace("take(id(ys), n)", "take(id(xs), n)"),
+            2 => text
+                .replace("a: List<Int>, b: View<Int>", "a: View<Int>, b: List<Int>")
+                .replace(
+                    "paired(id(xs), take(id(ys), n),",
+                    "paired(take(id(ys), n), id(xs),",
+                ),
+            _ => text.clone(),
+        };
+
+        let mut sources = SourceMap::new();
+        let parse = crate::ssa::unit_lower_test_support::parsed;
+        let (p, provider) = parse(
+            &mut sources,
+            "ranges.ko",
+            include_str!("../../../../lang-std/koven/algorithms/ranges.ko"),
+        );
+        let (q, app) = parse(&mut sources, "main.ko", &text);
+        let mut inputs = [
+            SourceUnitInput::new("std", "koven/algorithms/ranges.ko", p, &provider),
+            SourceUnitInput::new("app", "app/main.ko", q, &app),
+        ];
+        if reverse {
+            inputs.reverse();
+        }
+        let (environment, mut types) = standard_environments();
+        types.authorize_range_source(&sources, p).unwrap();
+        types.authorize_range_extension_source(&sources, p).unwrap();
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let source = index
+            .source_units()
+            .iter()
+            .find(|unit| unit.source_id() == q)
+            .unwrap()
+            .id();
+        let lookup = |needle| {
+            let mut matches = app
+                .ast()
+                .expressions()
+                .iter()
+                .filter(|(_, node)| sources.slice(node.span()).ok() == Some(needle));
+            let (expression, _) = matches.next().unwrap();
+            assert!(matches.next().is_none());
+            UnitExpressionId::new(source, expression)
+        };
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw).unwrap();
+        let typed = raw.validate().unwrap();
+        let owned =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        if kind != 0 {
+            assert!(
+                owned
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == "L0164"),
+                "negative layout {kind}: {:?}",
+                owned.diagnostics()
+            );
+            continue;
+        }
+        let outer = lookup("paired(id(xs), take(id(ys), n), if (stop) { return } else 1)");
+        let operands = [lookup("id(xs)"), lookup("take(id(ys), n)")];
+        let paired = owned
+            .paired_range_retirement(outer)
+            .unwrap_or_else(|| panic!("no ordinary mixed receipt: {:?}", owned.diagnostics()));
+        assert!(paired.is_mixed());
+        assert_eq!(
+            paired.children().each_ref().map(|loan| loan.argument()),
+            operands
+        );
+        let exit = paired.exit();
+        assert!(owned.paired_range_retirement(operands[1]).is_none());
+        let checked = owned.validate().unwrap();
+        let unit = owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
+            .unwrap();
+        let entry = crate::ssa::unit_lower_test_support::declaration(&names, "app", "main");
+        let (program, entry) =
+            lower_owned_unit_with_entry(&unit, entry).expect("ordinary mixed route");
+        let span =
+            |id: UnitExpressionId| app.ast().expressions().get(id.expression()).unwrap().span();
+        verify_program(&program).unwrap();
+        mixed_cleanup::assert_cleanup(
+            &program,
+            entry,
+            span(operands[0]),
+            span(operands[1]),
+            span(exit),
+        );
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[path = "shared_backing_pair/mixed_cleanup.rs"]
+mod mixed_cleanup;

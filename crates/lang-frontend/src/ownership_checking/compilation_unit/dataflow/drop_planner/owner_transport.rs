@@ -316,6 +316,10 @@ impl DropPlanner<'_, '_> {
         expression: ExpressionId,
         value: Option<OwnedValue>,
     ) -> Option<UnitOwnerId> {
+        if let Some(value) = &value {
+            self.mixed_ranges
+                .moved(self.checker.unit_expression(expression), value.symbol);
+        }
         #[cfg(any(test, feature = "d10-catalog-experiment"))]
         if let Some(value) = &value {
             self.origin_moved(expression, value.symbol);
