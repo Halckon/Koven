@@ -57,6 +57,76 @@ pub(super) fn thunk(
     Ok(thunk)
 }
 
+/// Declare one zero-argument Unit variant with already authenticated owned fields.
+/// Source receipt, lane selection and body lowering remain the caller's responsibility.
+pub(super) fn owned_unit_variant(
+    module: &mut Module,
+    identity: &str,
+    signature: CallableSignature,
+    source: (
+        crate::ssa::lowering_support::callable_instances::SourceToken,
+        UnitExpressionId,
+    ),
+    body: StatementId,
+    return_type: UnitTypeId,
+    span: Span,
+    captures: Vec<CapturePlan>,
+) -> Result<CallablePlan, LoweringError> {
+    let invalid = || lowering_error(LoweringErrorKind::InvalidModel, span);
+    if !signature.parameters.is_empty()
+        || !signature.returns.is_empty()
+        || signature.never_returns
+        || captures.is_empty()
+        || captures.iter().any(|capture| {
+            capture.mode != ClosureCaptureMode::Owned
+                || capture.effect != ClosureCaptureEffect::Move
+                || capture.storage != capture.ty
+        })
+    {
+        return Err(invalid());
+    }
+    let fields: Vec<_> = captures.iter().map(|capture| capture.storage).collect();
+    let (callable, environment, parameters) = environment(
+        module,
+        identity,
+        signature,
+        vec![],
+        fields.clone(),
+        fields
+            .iter()
+            .copied()
+            .map(|ty| ClosureCaptureType {
+                mode: SsaCaptureMode::Owned,
+                ty,
+            })
+            .collect(),
+        span,
+    )?;
+    let thunk = thunk(module, identity, callable, vec![], parameters, span)?;
+    if module.aggregate_fields(environment) != Some(fields.as_slice()) {
+        return Err(invalid());
+    }
+    Ok(CallablePlan {
+        scope: thunk,
+        enclosing: None,
+        source_token: source.0,
+        source_unit: source.1.source_unit(),
+        expression: source.1,
+        callable,
+        environment: Some(environment),
+        thunk,
+        body,
+        span,
+        parameter_symbols: vec![],
+        parameter_modes: vec![],
+        return_type,
+        result_expression: None,
+        captures,
+        substitutions: BTreeMap::new(),
+        static_self: None,
+    })
+}
+
 /// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
 pub(in crate::ssa) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
     crate::ssa::refine::RefineThunk {

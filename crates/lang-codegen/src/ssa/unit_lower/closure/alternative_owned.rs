@@ -402,7 +402,6 @@ pub(super) fn declare_enclosing(
     ];
     let mut declared = Vec::new();
     for (side, recipe) in recipes.into_iter().enumerate() {
-        let mut types = Vec::new();
         let mut captures = Vec::new();
         for (id, declared_capture) in recipe.into_iter().zip([left, right]) {
             let planned = layouts.get(&(site.token, id)).ok_or_else(missing)?;
@@ -415,7 +414,6 @@ pub(super) fn declare_enclosing(
             {
                 return Err(invalid());
             }
-            types.push(planned.callable);
             captures.push(CapturePlan {
                 symbol,
                 unit_ty: declared_capture.ty(),
@@ -433,45 +431,16 @@ pub(super) fn declare_enclosing(
             site.control.source_unit().index(),
             site.control.expression().index()
         );
-        let (callable, environment, parameters) = declaration::environment(
+        declared.push(declaration::owned_unit_variant(
             module,
             &identity,
             signature.clone(),
-            vec![],
-            types.clone(),
-            types
-                .iter()
-                .copied()
-                .map(|ty| ClosureCaptureType {
-                    mode: SsaCaptureMode::Owned,
-                    ty,
-                })
-                .collect(),
-            span,
-        )?;
-        let thunk = declaration::thunk(module, &identity, callable, vec![], parameters, span)?;
-        if module.aggregate_fields(environment) != Some(types.as_slice()) {
-            return Err(invalid());
-        }
-        declared.push(CallablePlan {
-            scope: thunk,
-            enclosing: None,
-            source_token: site.token,
-            source_unit: site.control.source_unit(),
-            expression,
-            callable,
-            environment: Some(environment),
-            thunk,
+            (site.token, expression),
             body,
-            span,
-            parameter_symbols: vec![],
-            parameter_modes: vec![],
             return_type,
-            result_expression: None,
+            span,
             captures,
-            substitutions: BTreeMap::new(),
-            static_self: None,
-        });
+        )?);
     }
     let plans: [CallablePlan; 2] = declared.try_into().map_err(|_| invalid())?;
     if plans[0].thunk == plans[1].thunk
