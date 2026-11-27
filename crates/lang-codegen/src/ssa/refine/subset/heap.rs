@@ -223,7 +223,7 @@ impl Checker<'_, '_> {
         }
         let mut arguments = descriptor.arguments().iter().collect::<Vec<_>>();
         arguments.sort_by_key(|argument| argument.evaluation_index());
-        let mixed_exit = type_arguments.is_empty()
+        let checked_arms = type_arguments.is_empty()
             && typed.is_resource_type(result) == Some(false)
             && fields.len() == 2
             && fields.iter().all(|ty| {
@@ -233,7 +233,7 @@ impl Checker<'_, '_> {
                     ))
             })
             && matches!(arguments.as_slice(), [prefix, last]
-                if self.mixed_constructor_exit(id, prefix.argument(), last.argument()));
+                if self.checked_constructor_arms_route(id, prefix.argument(), last.argument()));
         let supported = arguments
             .into_iter()
             .zip(plan.deliveries().to_vec())
@@ -253,7 +253,7 @@ impl Checker<'_, '_> {
                     && self.adaptable(value.expression(), parameter)
                     && self.expression(value.expression())
             });
-        self.migrated |= supported && mixed_exit;
+        self.migrated |= supported && checked_arms;
         supported
     }
 

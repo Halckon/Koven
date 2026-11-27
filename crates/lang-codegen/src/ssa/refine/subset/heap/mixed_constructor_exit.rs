@@ -21,7 +21,7 @@ enum ConstructorArms {
 impl Checker<'_, '_> {
     /// This only selects the route; the normal constructor check proves deliveries
     /// and the ordinary control-flow builder emits both actual edges.
-    pub(super) fn mixed_constructor_exit(
+    pub(super) fn checked_constructor_arms_route(
         &self,
         construction: UnitExpressionId,
         prefix: UnitExpressionId,
@@ -29,7 +29,7 @@ impl Checker<'_, '_> {
     ) -> bool {
         matches!(
             self.constructor_arms(construction, prefix, last),
-            Some(ConstructorArms::EarlyReturnAndBreak)
+            Some(ConstructorArms::EarlyReturnAndBreak | ConstructorArms::BreakAndBreak)
         )
     }
 

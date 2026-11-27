@@ -25,14 +25,15 @@ fn independently_anchored_mixed_constructor_preserves_both_native_edges_on_refin
 }
 
 #[test]
-fn ordinary_if_with_two_locally_completing_loops_keeps_compatibility() {
-    let source =
-        TERMINATING_CONSTRUCTOR_PREFIX.replace("while (true) { return }", "loop { break }");
+fn grouped_constructor_condition_keeps_compatibility_with_two_continuing_loops() {
+    let source = TERMINATING_CONSTRUCTOR_PREFIX
+        .replace("while (true) { return }", "loop { break }")
+        .replace("if (flag)", "if ((flag))");
     assert_eq!(source.matches("loop { break }").count(), 2);
     let (lowered, refined) = route(&source);
     assert!(
         !refined,
-        "a pair of loops alone must not enable the mixed route"
+        "a grouped condition must not enable the exact constructor route"
     );
     let program = lowered.expect("ordinary continuing constructor lowers");
     crate::ssa::verify::verify_program(&program).unwrap();
@@ -40,7 +41,7 @@ fn ordinary_if_with_two_locally_completing_loops_keeps_compatibility() {
 }
 
 #[test]
-fn ordinary_two_continuing_constructor_arms_preserve_fields_on_compatibility() {
+fn ordinary_two_continuing_constructor_arms_preserve_fields_on_refine() {
     use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
 
     let source = TERMINATING_CONSTRUCTOR_PREFIX
@@ -77,7 +78,27 @@ fn ordinary_two_continuing_constructor_arms_preserve_fields_on_compatibility() {
             .iter()
             .find(|f| f.name.starts_with("koven.p.f.d"))
             .expect("ordinary constructor caller is emitted");
-        assert!(!routed.contains(&function.name), "{routed:?}");
+        assert!(routed.contains(&function.name), "{routed:?}");
+        let prefix_function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".firstArgument.d"))
+            .unwrap();
+        let [prefix] = function.instructions.iter().filter(|i| matches!(
+            i.operation, Operation::DirectCall { callee, .. } if callee == prefix_function.id
+        )).collect::<Vec<_>>()[..] else { panic!("one real prefix dispatch before the split") };
+        let [allocation] = function
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::HeapAllocate { .. }))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real construction after join")
+        };
+        let [EntityId::Value(owner)] = allocation.results.as_slice() else {
+            panic!("constructed owner")
+        };
+        check_two_continuing_values(function, prefix, allocation, *owner);
         crate::ssa::verify::verify_program(&program).unwrap();
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         if index == 0 {
@@ -115,11 +136,6 @@ fn check_constructor(anchored: bool, both_continue: bool) {
             "            })\n            println(\"constructed\")\n        }",
         );
     assert_eq!(original.matches("println(\"constructed\")").count(), 1);
-    if both_continue {
-        let (raw, refined) = route(&original);
-        assert!(!refined, "the suffix does not enable Refine");
-        raw.expect("ordinary unanchored construction lowers on Compatibility");
-    }
     let original = if anchored {
         let marked = original.replacen(
             "fun f(flag: Boolean): Unit {",
