@@ -6,6 +6,9 @@ use crate::ownership_checking::borrow_result::UnitBorrowResults;
 use crate::type_checking::UnitExpressionId;
 use std::collections::{HashMap, HashSet};
 
+mod named_range_loop_continuation;
+pub use named_range_loop_continuation::NamedRangeLoopContinuation;
+
 pub(crate) mod sealed {
     pub trait Sealed {}
 }
@@ -73,6 +76,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
             Option<NamedRangeLoopTransfer<UnitExpressionId>>,
         ),
     > {
+        HashMap::new()
+    }
+
+    /// Minimal named Range observer continuation proof; no raw lowering records.
+    fn named_range_observer_continuations(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
         HashMap::new()
     }
 
@@ -438,6 +448,12 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         ),
     > {
         CompilationUnitOwnership::named_range_loop_reuse_controls(self)
+    }
+
+    fn named_range_observer_continuations(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
+        named_range_loop_continuation::certify(self)
     }
 
     fn binding_kind(&self, symbol: UnitSymbolId) -> Option<OwnershipBindingKind> {

@@ -930,3 +930,6 @@ fn named_range_terminal_arm_moves_only_the_independent_list_before_backing_end()
 
 #[path = "named_range_terminal_independent_recovery.rs"]
 mod named_range_terminal_independent_recovery;
+
+#[path = "named_range_loop_observers.rs"]
+mod loop_observers;

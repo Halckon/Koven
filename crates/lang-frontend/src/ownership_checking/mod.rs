@@ -251,6 +251,7 @@ pub use lowering_facts::UnitLoweringFacts;
 mod preflight;
 #[cfg(feature = "d10-catalog-experiment")]
 pub use compilation_unit::d10_catalog_experiment;
+pub use preflight::NamedRangeLoopContinuation;
 pub use preflight::{ClosedRangeJoinControl, UnitPreflightFacts};
 
 #[cfg(test)]

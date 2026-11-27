@@ -8,6 +8,7 @@ mod lexical_end;
 mod lexical_end_work;
 mod lexical_marker;
 mod local_range_binding;
+mod loop_observers;
 #[cfg(test)]
 mod marker_scope_work;
 mod named_range_tail;
@@ -18,13 +19,14 @@ mod parsed_source_work;
 #[cfg(test)]
 mod prefix_scan_work;
 mod range_prefix;
-
-pub(in crate::ssa) use entry_string::forwards_string_entry;
-use entry_string::string_entry_block_return;
-use local_range_binding::{exact_range_loop_transfer_arm, is_local_range_binding};
-
+use super::{
+    bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
+    single_continuation_declaration,
+};
 use crate::ssa::borrow_result_support::{CallAccess, local_if, ordinary_local};
 use crate::ssa::unit_lower::*;
+pub(in crate::ssa) use entry_string::forwards_string_entry;
+use entry_string::string_entry_block_return;
 use lang_frontend::ownership_checking::UnitPreflightFacts;
 use lang_frontend::{
     ownership_checking::{
@@ -36,11 +38,7 @@ use lang_frontend::{
         UnitAggregateProjectionReceiver, UnitCallDescriptor, UnitCallTarget, UnitCallableSignature,
     },
 };
-
-use super::{
-    bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
-    single_continuation_declaration,
-};
+use local_range_binding::{exact_range_loop_transfer_arm, is_local_range_binding};
 pub(in crate::ssa) fn validate_declarations(
     parsed: &[&lang_frontend::parser::ParsedFile],
     names: &ValidatedCompilationUnitNames,
@@ -96,7 +94,6 @@ pub(in crate::ssa) fn validate_declarations(
     }
     Ok(())
 }
-
 // These binding shapes have dedicated lowering checks. Other bindings still require
 // the older whole-function CFG frontier, including RangeView and carrier aliases.
 fn has_dedicated_binding_path(
@@ -199,7 +196,6 @@ fn has_dedicated_binding_path(
             && typed.map_iteration(statement).is_some()
     }))
 }
-
 /// The canonical string operations observe the existing result loan. A return
 /// may cross the binding only at a frontend-published loan end.
 fn admit_string_result_observers(
@@ -209,7 +205,6 @@ fn admit_string_result_observers(
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
 ) -> Option<std::collections::BTreeSet<usize>> {
     use lang_frontend::parser::{BinaryOperator, WhenCondition};
-
     let mut allowed = std::collections::BTreeSet::new();
     let builtin = |expression| {
         let id = UnitExpressionId::new(fact.binding().source_unit(), expression);
@@ -293,7 +288,6 @@ fn admit_string_result_observers(
     }
     Some(allowed)
 }
-
 fn extend_observer_returns(
     file: &lang_frontend::parser::ParsedFile,
     owned: &dyn UnitPreflightFacts,
@@ -476,6 +470,16 @@ fn validate_binding<'facts>(
         allowed.insert(control.index());
     }
     branch_child_named::allow(scope_indexes, fact.binding(), &mut allowed_controls);
+    loop_observers::allow((
+        file,
+        names,
+        typed,
+        owned,
+        fact,
+        scope,
+        scope_indexes,
+        &mut allowed_controls,
+    ));
     let builtin = |expression| match typed
         .expression_type(UnitExpressionId::new(
             fact.binding().source_unit(),
@@ -844,7 +848,6 @@ impl UnitExpressionLowerer<'_> {
         Ok(())
     }
 }
-
 fn binding_parsed_sources<'a>(
     parsed: &[&'a ParsedFile],
 ) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {

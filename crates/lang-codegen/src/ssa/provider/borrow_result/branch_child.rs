@@ -14,8 +14,9 @@ type Use = RangeUseFact<UnitExpressionId, UnitLoanTarget>;
 #[derive(Default)]
 pub(super) struct Index<'a> {
     uses: HashMap<UnitExpressionId, Option<&'a Use>>,
-    shared: HashMap<(UnitExpressionId, UnitExpressionId), Option<&'a UnitLoanTarget>>,
-    symbols: HashMap<(SourceUnitId, Span), Option<UnitSymbolId>>,
+    pub(super) shared: HashMap<(UnitExpressionId, UnitExpressionId), Option<&'a UnitLoanTarget>>,
+    pub(super) symbols: HashMap<(SourceUnitId, Span), Option<UnitSymbolId>>,
+    pub(super) loop_evidence: std::cell::OnceCell<super::loop_observers::Continuations>,
 }
 
 impl<'a> Index<'a> {

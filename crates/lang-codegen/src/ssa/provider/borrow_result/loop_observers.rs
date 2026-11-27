@@ -1,0 +1,237 @@
+//! Bounded preflight for ordinary reads of a named Range inside its own iteration.
+use super::*;
+use lang_frontend::{
+    ast::{ExpressionId, StatementId},
+    ownership_checking::NamedRangeLoopContinuation,
+    parser::{Expression, ParsedFile, Statement},
+};
+use std::collections::{BTreeSet, HashMap};
+
+type Binding = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
+pub(super) type Continuations = HashMap<UnitStatementId, NamedRangeLoopContinuation>;
+
+type Context<'a, 'r> = (
+    &'r ParsedFile,
+    &'r ValidatedCompilationUnitNames,
+    &'r CompilationUnitTypes,
+    &'a dyn UnitPreflightFacts,
+    &'r Binding,
+    Option<StatementId>,
+    Option<&'r ScopeIndexes<'a>>,
+    &'r mut Option<BTreeSet<usize>>,
+);
+pub(super) fn allow(context: Context<'_, '_>) {
+    let (file, names, typed, owned, fact, scope, indexes, controls) = context;
+    if let (Some(scope), Some(indexes), Some(controls)) = (scope, indexes, controls)
+        && let Some(shape) = shape(file, scope, fact)
+        && admitted(
+            file,
+            names,
+            typed,
+            fact,
+            indexes
+                .branch_children
+                .get_or_init(|| branch_child::Index::build(names, owned)),
+            shape,
+            owned,
+        )
+    {
+        controls.insert(shape.control.index());
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shape {
+    scope: StatementId,
+    iteration: StatementId,
+    body: StatementId,
+    source: ExpressionId,
+    control: ExpressionId,
+    condition: ExpressionId,
+    reads: [ExpressionId; 3],
+}
+
+fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape> {
+    let ast = file.ast();
+    let read = |stmt| match ast.statements().get(stmt).ok()?.payload() {
+        Statement::Expression { expression } => Some(*expression),
+        _ => None,
+    };
+    let Statement::Block { elements } = ast.statements().get(scope).ok()?.payload() else {
+        return None;
+    };
+    let [binder, iteration, later] = elements.as_slice() else {
+        return None;
+    };
+    if local_if::binding_marker(file, *binder) != Some(fact.marker_span()) {
+        return None;
+    }
+    let Statement::For { source, body, .. } = ast.statements().get(*iteration).ok()?.payload()
+    else {
+        return None;
+    };
+    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    let [only] = elements.as_slice() else {
+        return None;
+    };
+    let control = read(*only)?;
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch: Some(no),
+        ..
+    } = ast.expressions().get(control).ok()?.payload()
+    else {
+        return None;
+    };
+    let arm = |body| {
+        let Statement::ControlBody { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [only] = elements.as_slice() else {
+            return None;
+        };
+        read(*only)
+    };
+    Some(Shape {
+        scope,
+        iteration: *iteration,
+        body: *body,
+        source: *source,
+        control,
+        condition: *condition,
+        reads: [arm(*then_branch)?, arm(*no)?, read(*later)?],
+    })
+}
+
+fn admitted(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    fact: &Binding,
+    index: &branch_child::Index<'_>,
+    shape: Shape,
+    owned: &dyn UnitPreflightFacts,
+) -> bool {
+    (|| {
+        let ast = file.ast();
+        let unit = fact.binding().source_unit();
+        let id = |e| UnitExpressionId::new(unit, e);
+        let stmt = |s| UnitStatementId::new(unit, s);
+        let symbol = |e, expected| {
+            let node = ast.expressions().get(e).ok()?;
+            (matches!(node.payload(), Expression::Name)
+                && index.symbols.get(&(unit, node.span())).copied().flatten() == Some(expected))
+            .then_some(())
+        };
+        if fact.storage() != BorrowBindingStorage::NewRangeDescriptor
+            || fact.parent().is_some()
+            || fact.upstream_range_source().is_some()
+        {
+            return None;
+        }
+        let UnitLoanTarget::Place(root) = fact.origin() else {
+            return None;
+        };
+        if !root.is_root() {
+            return None;
+        }
+        symbol(shape.source, fact.binding())?;
+        let carrier = fact.source_loan()?;
+        if carrier.call() != fact.initializer()
+            || index
+                .shared
+                .get(&(carrier.call(), carrier.argument()))
+                .copied()
+                .flatten()
+                != Some(fact.origin())
+            || typed
+                .expression_type(id(shape.control))
+                .and_then(|ty| typed.types().get(ty))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || typed
+                .expression_type(id(shape.condition))
+                .and_then(|ty| typed.types().get(ty))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            || !matches!(
+                ast.expressions().get(shape.condition).ok()?.payload(),
+                Expression::Name
+            )
+        {
+            return None;
+        }
+        let call = typed.call(carrier.call())?;
+        let UnitCallTarget::Declaration(provider) = call.target() else {
+            return None;
+        };
+        let declarations = names.names().index();
+        let declared = declarations.declarations().get(provider.index())?;
+        if declared.source_unit() == unit
+            || declared.name() != "take"
+            || declarations
+                .packages()
+                .get(declared.package().index())?
+                .name()?
+                .segments()
+                != ["koven", "algorithms"]
+            || !matches!(call.result_source(), CallableResultSource::Carrier(_))
+        {
+            return None;
+        }
+        let mut target = None;
+        for read in shape.reads {
+            let call = typed.call(id(read))?;
+            let UnitCallTarget::Declaration(decl) = call.target() else {
+                return None;
+            };
+            let [arg] = call.arguments() else {
+                return None;
+            };
+            let Expression::Call { arguments, .. } = ast.expressions().get(read).ok()?.payload()
+            else {
+                return None;
+            };
+            let [source] = arguments.as_slice() else {
+                return None;
+            };
+            symbol(source.value, fact.binding())?;
+            if target
+                .replace(decl)
+                .is_some_and(|previous| previous != decl)
+                || call.aborts()
+                || call.receiver().is_some()
+                || arg.mode() != ParameterMode::Borrow
+                || arg.crosses_thread()
+                || source.mode_marker.is_some()
+                || source.named_prefix.is_some()
+                || call.result_source() != CallableResultSource::Owned
+                || typed.types().get(call.return_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || index
+                    .shared
+                    .get(&(id(read), id(source.value)))
+                    .copied()
+                    .flatten()
+                    != Some(fact.origin())
+            {
+                return None;
+            }
+        }
+        let proof = index
+            .loop_evidence
+            .get_or_init(|| owned.named_range_observer_continuations())
+            .get(&stmt(shape.iteration))?;
+        proof
+            .matches(
+                fact.binding(),
+                id(shape.source),
+                stmt(shape.body),
+                stmt(shape.scope),
+                ast.statements().get(shape.scope).ok()?.span(),
+            )
+            .then_some(())
+    })()
+    .is_some()
+}

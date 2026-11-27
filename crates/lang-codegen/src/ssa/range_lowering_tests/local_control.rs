@@ -384,11 +384,18 @@ mod boundary {
     #[test]
     fn range_local_control_rejects_if_nested_in_a_loop() {
         let expression = "if(flag){read(part)}else{read(part)}";
-        for (label, statement) in [
-            ("while-if", format!("while(flag){{{expression}}}")),
-            ("for-if", format!("for(item in part){{{expression}}}")),
-        ] {
-            reject(label, &scoped(&statement), expression);
+        reject(
+            "while-if",
+            &scoped(&format!("while(flag){{{expression}}}")),
+            expression,
+        );
+    }
+    #[test]
+    fn ordinary_named_range_loop_observers_accept_original_two_layouts() {
+        let expression = "if(flag){read(part)}else{read(part)}";
+        let consumer = scoped(&format!("for(item in part){{{expression}}}"));
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, expression, pipeline).require_success("original for-if");
         }
     }
 
