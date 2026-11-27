@@ -140,19 +140,7 @@ impl Builder<'_, '_> {
             self.body.blocks[b.0].pinned.extend([fresh, source]);
         }
         self.body.blocks[steady.0].preserve_header = true;
-        let advance = |builder: &mut Self| -> Result<(), LoweringError> {
-            let next = builder.value(
-                ROp::Binary {
-                    operator: BinaryOperator::Add,
-                    left: seq.cursor,
-                    right: seq.step,
-                },
-                EntityType::Value(seq.int_ty),
-                span,
-            )?;
-            builder.push(ROp::Alias { source: next }, vec![seq.cursor], span)
-        };
-        advance(self)?;
+        self.advance_owned_carrier_cursor(seq, span)?;
         self.goto(steady, span)?;
         let mark = self.enter(steady);
         self.leave_unclaimed(mark, span)?;
@@ -211,11 +199,60 @@ impl Builder<'_, '_> {
             return Err(missing());
         }
         self.verify_owned_construction(repeat, fresh, fresh, physical, names, marker, span)?;
-        advance(self)?;
+        self.advance_owned_carrier_cursor(seq, span)?;
         self.goto(steady, span)?;
 
+        self.finish_owned_carrier_exhaustion(
+            join,
+            provider,
+            source,
+            [(zero, thin), (full, fresh)],
+            symbol,
+            terminal,
+            terminal_row,
+            span,
+        )?;
+        self.nested_borrowed_rebind.terminal = Some((
+            UnitStatementId::new(inputs.source_unit, scope),
+            UnitStatementId::new(inputs.source_unit, terminal),
+        ));
+        let mark = self.enter(join);
+        self.leave_unclaimed(mark, span)?;
+        Ok(true)
+    }
+
+    fn advance_owned_carrier_cursor(
+        &mut self,
+        seq: SeqForFrame,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let next = self.value(
+            ROp::Binary {
+                operator: BinaryOperator::Add,
+                left: seq.cursor,
+                right: seq.step,
+            },
+            EntityType::Value(seq.int_ty),
+            span,
+        )?;
+        self.push(ROp::Alias { source: next }, vec![seq.cursor], span)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_owned_carrier_exhaustion(
+        &mut self,
+        join: crate::ssa::refine::body::BlockRef,
+        provider: UnitStatementId,
+        source: Slot,
+        roles: [(crate::ssa::refine::body::BlockRef, Slot); 2],
+        symbol: UnitSymbolId,
+        terminal: StatementId,
+        terminal_row: Retirement,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let missing = || error(LoweringErrorKind::MissingFact, span);
         let frame = self.loops.pop().ok_or_else(missing)?;
-        for (index, (block, owner)) in [(zero, thin), (full, fresh)].into_iter().enumerate() {
+        for (index, (block, owner)) in roles.into_iter().enumerate() {
             if index == 1 {
                 self.nested_borrowed_rebind.continuation = Some((terminal_row, owner));
             }
@@ -243,13 +280,7 @@ impl Builder<'_, '_> {
             }
             self.goto(join, span)?;
         }
-        self.nested_borrowed_rebind.terminal = Some((
-            UnitStatementId::new(inputs.source_unit, scope),
-            UnitStatementId::new(inputs.source_unit, terminal),
-        ));
-        let mark = self.enter(join);
-        self.leave_unclaimed(mark, span)?;
-        Ok(true)
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
