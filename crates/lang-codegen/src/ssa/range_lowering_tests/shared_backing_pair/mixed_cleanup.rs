@@ -303,14 +303,9 @@ fn ordinary_conditional_carrier_real_producer_reuses_verified_builder() {
                 run(false); println("normal returned")
             }"#,
         );
-    for (reverse, case) in [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3)] {
+    for (reverse, case) in [(false, 0), (true, 0), (false, 1), (false, 3)] {
         let text = match case {
             1 => text.replace("take(id(ys), n)", "take(id(xs), n)"),
-            2 => text
-                .replace("a: List<Int>, b: View<Int>", "a: View<Int>, b: List<Int>")
-                .replace("a[0]", "b[0]")
-                .replace("for (item in b)", "for (item in a)")
-                .replace(ARGS, "take(id(xs), n), if (stop) { return } else id(ys)"),
             3 => text.replace("if (stop) { return } else", "if (stop) { 0; return } else"),
             _ => text.clone(),
         };
@@ -689,4 +684,258 @@ fn inspect_between_operand_operations(
         ]
     );
     eprintln!("actual ID-qualified early/normal cleanup: {early:?} / {normal:?}");
+}
+
+#[path = "mixed_cleanup/reverse_cleanup.rs"]
+mod reverse_cleanup;
+
+#[test]
+fn ordinary_range_first_before_conditional_list_borrow() {
+    ordinary_range_first(false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ordinary_range_first_native_releases_original_owners_per_path() {
+    ordinary_range_first(true);
+}
+
+fn ordinary_range_first(native: bool) {
+    use crate::ssa::unit_lower::lower_owned_unit_with_entry;
+    use lang_frontend::{
+        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
+        ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitPreflightFacts, check_compilation_unit_ownership,
+            owned_compilation_unit_view,
+        },
+        type_checking::{
+            UnitExpressionId, check_compilation_unit_types, complete_compilation_unit_types,
+        },
+    };
+    const APP: &str = r#"package app
+import koven.algorithms.take
+fun id(xs: List<Int>): borrow List<Int> from xs = xs
+fun paired(a: View<Int>, b: List<Int>): Unit {}
+fun consume(own xs: List<Int>): Unit {}
+fun inspect(view: View<Int>): Unit {}
+fun inspectList(list: List<Int>): Unit {}
+fun realOwned(stop: Boolean): Unit {
+    inspectList(if (stop) { listOf(31) } else listOf(41))
+}
+fun separate(): Unit {
+    val zs = listOf(31, 41)
+    inspect(take(id(zs), 1))
+    consume(zs)
+}
+fun run(stop: Boolean): Unit {
+    val xs = listOf(7, 9)
+    val ys = listOf(17, 23)
+    val n: Int = 1
+    paired(take(id(xs), n), if (stop) { return } else id(ys))
+    consume(xs)
+    consume(ys)
+}
+fun main(): Unit { run(true); run(false) }
+"#;
+    const OUTER: &str = "paired(take(id(xs), n), if (stop) { return } else id(ys))";
+    const WRAPPER: &str = "if (stop) { return } else id(ys)";
+    let native_app;
+    let (app_text, variants): (_, &[(bool, u8)]) = if native {
+        native_app = APP
+            .replace(
+                "fun paired(a: View<Int>, b: List<Int>): Unit {}",
+                r#"fun paired(a: View<Int>, b: List<Int>): Unit {
+                    for (item in a) { if (item == 7) { println("left-seven") } }
+                    if (b[0] == 17) { println("right-seventeen") }
+                }"#,
+            )
+            .replace(
+                "fun consume(own xs: List<Int>): Unit {}",
+                r#"fun consume(own xs: List<Int>): Unit {
+                    if (xs.size == 2) { println("left moved") }
+                    else if (xs.size == 3) { println("right moved") }
+                    else { println("unexpected List") }
+                }"#,
+            )
+            .replace("listOf(17, 23)", "listOf(17, 23, 29)")
+            .replace(
+                "fun main(): Unit { run(true); run(false) }",
+                r#"fun main(): Unit {
+                    run(true); println("early returned")
+                    run(false); println("normal returned")
+                }"#,
+            );
+        (native_app.as_str(), &[(false, 0)])
+    } else {
+        (APP, &[(false, 0), (true, 0), (false, 1), (false, 2)])
+    };
+    for &(reverse, variant) in variants {
+        let text = match variant {
+            1 => app_text.replace("else id(ys)", "else id(xs)"),
+            2 => app_text.replace("if (stop) { return } else", "if (stop) { 0; return } else"),
+            _ => app_text.to_owned(),
+        };
+        let mut sources = SourceMap::new();
+        let parse = crate::ssa::unit_lower_test_support::parsed;
+        let (sid, provider) = parse(
+            &mut sources,
+            "ranges.ko",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../lang-std/koven/algorithms/ranges.ko"
+            )),
+        );
+        let (aid, app) = parse(&mut sources, "main.ko", &text);
+        let mut inputs = [
+            SourceUnitInput::new("std", "koven/algorithms/ranges.ko", sid, &provider),
+            SourceUnitInput::new("app", "app/main.ko", aid, &app),
+        ];
+        if reverse {
+            inputs.reverse();
+        }
+        let (environment, mut types) = standard_environments();
+        types.authorize_range_source(&sources, sid).unwrap();
+        types
+            .authorize_range_extension_source(&sources, sid)
+            .unwrap();
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let source = index
+            .source_units()
+            .iter()
+            .find(|unit| unit.source_id() == aid)
+            .unwrap()
+            .id();
+        let lookup = |text| {
+            let [(id, _)] = app
+                .ast()
+                .expressions()
+                .iter()
+                .filter(|(_, node)| sources.slice(node.span()).ok() == Some(text))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("expected one {text}")
+            };
+            UnitExpressionId::new(source, id)
+        };
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw).unwrap();
+        let typed = raw.validate().unwrap();
+        let raw =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        if variant != 0 {
+            let seen: Vec<_> = raw
+                .diagnostics()
+                .iter()
+                .map(|row| {
+                    (
+                        row.code().to_string(),
+                        sources.slice(row.primary_span()).unwrap(),
+                    )
+                })
+                .collect();
+            assert!(seen.contains(&("L0164".into(), "id(xs)")));
+            assert!(seen.contains(&(
+                "L0163".into(),
+                if variant == 1 { "id(xs)" } else { "id(ys)" }
+            )));
+            assert!(raw.validate().is_err());
+            continue;
+        }
+        let checked = raw.validate().expect("ordinary reverse proof");
+        let carrier = lookup("take(id(xs), n)");
+        let decoy = lookup("take(id(zs), 1)");
+        let outer = lookup(OUTER);
+        let wrapper = lookup(WRAPPER);
+        let exit = lookup("return");
+        let right = lookup("id(ys)");
+        let owned_if = lookup("if (stop) { listOf(31) } else listOf(41)");
+        let owned_call = lookup("inspectList(if (stop) { listOf(31) } else listOf(41))");
+        let drops = checked.ownership().drops();
+        assert!(
+            !drops
+                .iter()
+                .any(|row| row.point() == UnitDropPoint::CallReturn(outer)
+                    && row.target() == UnitDropTarget::Temporary(wrapper))
+        );
+        assert_eq!(
+            drops
+                .iter()
+                .filter(|row| row.point() == UnitDropPoint::CallReturn(owned_call)
+                    && row.target() == UnitDropTarget::Temporary(owned_if))
+                .count(),
+            1
+        );
+        assert_eq!(
+            typed.types().expression_type(carrier),
+            typed.types().expression_type(decoy)
+        );
+        let unit = owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
+            .unwrap();
+        let seal = unit.ownership().conditional_range_custody(outer).unwrap();
+        assert_eq!(seal.operands(), [carrier, wrapper, right]);
+        assert_eq!(seal.early_exit(), exit);
+        assert!(seal.range_first().is_some() && seal.early_left().is_none());
+        assert!(unit.ownership().conditional_range_custody(decoy).is_none());
+        assert!(
+            unit.ownership()
+                .conditional_range_custody(wrapper)
+                .is_none()
+        );
+        let entry = crate::ssa::unit_lower_test_support::declaration(&names, "app", "main");
+        let (program, entry) =
+            lower_owned_unit_with_entry(&unit, entry).expect("ordinary verified reverse SSA");
+        let ids = [lookup("id(xs)"), carrier, exit, right, outer];
+        reverse_cleanup::inspect(
+            &program,
+            entry,
+            ids.map(|id| app.ast().expressions().get(id.expression()).unwrap().span()),
+        );
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry)
+            .expect("ordinary LLVM");
+        if native {
+            let module = program.module(entry.module()).unwrap();
+            let runs = module
+                .function(entry)
+                .unwrap()
+                .instructions
+                .iter()
+                .filter_map(|inst| match inst.operation {
+                    Operation::DirectCall { callee, .. }
+                        if module.function(callee).unwrap().name.contains("run") =>
+                    {
+                        Some(callee)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let [early, normal] = runs.as_slice() else {
+                panic!("two real run invocations");
+            };
+            assert_eq!(early, normal);
+            let formations = module
+                .function(*early)
+                .unwrap()
+                .instructions
+                .iter()
+                .filter_map(|inst| match &inst.operation {
+                    Operation::ContainerConstruct { elements, .. } => Some(elements.len()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                formations,
+                [2, 3],
+                "original List allocations by real source identity"
+            );
+            let output = run_counted_allocations_in_order(&llvm, &[1, 0, 2, 3]);
+            assert_success(&output, b"early returned\nleft-seven\nright-seventeen\nleft moved\nright moved\nnormal returned\n");
+            eprintln!(
+                "ordinary Range-first native: four original pointers freed once in [1,0,2,3]"
+            );
+        }
+    }
 }

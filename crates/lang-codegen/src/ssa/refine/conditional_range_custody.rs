@@ -116,8 +116,55 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        if let Some((range, list, drops)) = seal.range_first() {
+            let borrow = self.synchronous_borrow_use(outer, control)?;
+            let fact = self.unique_inline_range_use(left)?;
+            let upstream = fact.upstream_source_loan()?;
+            let [protection, range_source, original] = range;
+            let [child, source] = list;
+            let UnitLoanTarget::Place(left_root) = fact.origin() else {
+                return None;
+            };
+            let UnitLoanTarget::Place(right_root) = borrow.origin() else {
+                return None;
+            };
+            let same = |row: &lang_frontend::ownership_checking::UnitLoanFact, origin| {
+                row.kind() == LoanKind::Shared
+                    && row.target() == origin
+                    && row.call().source_unit() == self.source_unit
+                    && row.argument().source_unit() == self.source_unit
+            };
+            return (left_root.is_root()
+                && right_root.is_root()
+                && left_root != right_root
+                && fact.site() == RangeUseSite::Call(outer)
+                && (protection.call(), protection.argument()) == (outer, left)
+                && (fact.source_loan().call(), fact.source_loan().argument())
+                    == (left, upstream.call())
+                && (range_source.call(), range_source.argument()) == (left, upstream.call())
+                && [original.call(), original.argument()] == seal.source_pair()
+                && (original.call(), original.argument())
+                    == (upstream.call(), upstream.argument())
+                && range.iter().all(|row| same(row, fact.origin()))
+                && borrow.expression() == carrier
+                && borrow.end_point() == UnitDropPoint::CallReturn(outer)
+                && (child.call(), child.argument()) == (outer, control)
+                && (source.call(), source.argument())
+                    == (borrow.source_loan().call(), borrow.source_loan().argument())
+                && source.call() == carrier
+                && list.iter().all(|row| same(row, borrow.origin()))
+                && drops
+                    .iter()
+                    .all(|row| row.point() == UnitDropPoint::ControlTransfer(exit))
+                && drops.map(|row| row.target())
+                    == [
+                        UnitDropTarget::Named(right_root.root()),
+                        UnitDropTarget::Named(left_root.root()),
+                    ])
+            .then_some(seal);
+        }
         let borrow = self.synchronous_borrow_use(outer, left)?;
-        let ([child, source], drop) = seal.early_left();
+        let ([child, source], drop) = seal.early_left()?;
         let UnitLoanTarget::Place(place) = borrow.origin() else {
             return None;
         };
@@ -150,8 +197,9 @@ impl RefineInputs<'_> {
         outer: UnitExpressionId,
         wrapper: UnitExpressionId,
     ) -> Option<UnitExpressionId> {
-        let [_, control, carrier] = self.conditional_range_context(outer)?.operands();
-        (wrapper == control).then_some(carrier)
+        let seal = self.conditional_range_context(outer)?;
+        let [_, control, carrier] = seal.operands();
+        (wrapper == control && seal.range_first().is_none()).then_some(carrier)
     }
 
     pub(super) fn checked_between_operand_return(
@@ -160,7 +208,7 @@ impl RefineInputs<'_> {
         wrapper: UnitExpressionId,
     ) -> Option<UnitExpressionId> {
         let seal = self.conditional_range_context(outer)?;
-        (wrapper == seal.operands()[1]).then_some(seal.early_exit())
+        (wrapper == seal.operands()[1] && seal.range_first().is_none()).then_some(seal.early_exit())
     }
 
     pub(super) fn scoped_between_operand_left_controls(
@@ -172,7 +220,7 @@ impl RefineInputs<'_> {
     ) -> Option<BTreeSet<usize>> {
         let seal = self.conditional_range_context(outer)?;
         let [left, control, _] = seal.operands();
-        let ([_, authentic], _) = seal.early_left();
+        let ([_, authentic], _) = seal.early_left()?;
         (operand == left
             && (source.call(), source.argument()) == (authentic.call(), authentic.argument())
             && origin == authentic.target())
@@ -195,7 +243,8 @@ impl RefineInputs<'_> {
         };
         let seal = self.conditional_range_context(outer)?;
         let [_, control, actual] = seal.operands();
-        (actual == carrier
+        (seal.range_first().is_none()
+            && actual == carrier
             && [source.call(), source.argument()] == seal.source_pair()
             && fact.upstream_source_loan() == Some(source))
         .then(|| {
@@ -203,6 +252,60 @@ impl RefineInputs<'_> {
                 control.expression().index(),
                 seal.early_exit().expression().index(),
             ])
+        })
+    }
+
+    pub(super) fn selected_continuing_list(
+        &self,
+        outer: UnitExpressionId,
+        wrapper: UnitExpressionId,
+    ) -> Option<(
+        UnitExpressionId,
+        UnitExpressionId,
+        UnitExpressionId,
+        BorrowSourceLoan<UnitExpressionId>,
+    )> {
+        let seal = self.conditional_range_context(outer)?;
+        seal.range_first()?;
+        let [range, control, list] = seal.operands();
+        let usage = self.synchronous_borrow_use(outer, wrapper)?;
+        (wrapper == control).then_some((range, seal.early_exit(), list, usage.source_loan()))
+    }
+
+    pub(super) fn range_first_controls(
+        &self,
+        carrier: UnitExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+    ) -> Option<BTreeSet<usize>> {
+        let fact = self.unique_inline_range_use(carrier)?;
+        let RangeUseSite::Call(outer) = fact.site() else {
+            return None;
+        };
+        let seal = self.conditional_range_context(outer)?;
+        seal.range_first()?;
+        let [left, control, _] = seal.operands();
+        (left == carrier
+            && fact.upstream_source_loan() == Some(source)
+            && seal.source_pair() == [source.call(), source.argument()])
+        .then(|| {
+            BTreeSet::from([
+                control.expression().index(),
+                seal.early_exit().expression().index(),
+            ])
+        })
+    }
+
+    pub(super) fn accepts_range_first_inline_source(
+        &self,
+        outer: UnitExpressionId,
+        carrier: UnitExpressionId,
+        argument: UnitExpressionId,
+        source: UnitExpressionId,
+    ) -> bool {
+        self.conditional_range_context(outer).is_some_and(|seal| {
+            seal.range_first().is_some()
+                && seal.operands()[0] == carrier
+                && seal.source_pair() == [argument, source]
         })
     }
 

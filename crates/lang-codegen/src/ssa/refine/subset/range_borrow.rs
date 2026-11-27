@@ -691,6 +691,29 @@ impl Checker<'_, '_> {
             && self.short_range_argument(carrier.expression(), parameter)
     }
 
+    pub(super) fn check_conditional_list_argument(
+        &mut self,
+        wrapper: ExpressionId,
+        list: UnitExpressionId,
+        source: lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(wrapper) else {
+            return false;
+        };
+        let Expression::If { condition, .. } = node.payload() else {
+            return false;
+        };
+        let condition = *condition;
+        let accepted = [wrapper, list.expression()].into_iter().all(|expr| {
+            self.expression_type(expr)
+                .is_some_and(|ty| self.c(ty) == parameter)
+        }) && self.expression(condition)
+            && self.result_call(list.expression(), source);
+        self.migrated |= accepted;
+        accepted
+    }
+
     pub(super) fn nested_borrow_argument(
         &mut self,
         call: ExpressionId,

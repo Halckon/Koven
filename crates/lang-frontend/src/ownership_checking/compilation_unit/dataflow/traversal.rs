@@ -812,8 +812,8 @@ impl Checker<'_> {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     let acquired = self.research_body_acquiring(id, argument.value, next);
                     self.apply_contract(contract, copy_to_nullable, next)?;
-                    if index == 0 && self.diagnostics.len() == diagnostic_count {
-                        self.capture_conditional_left(call, loan_start);
+                    if self.diagnostics.len() == diagnostic_count {
+                        self.capture_conditional_left(call, loan_start, index);
                     }
                     if self.diagnostics.len() == diagnostic_count
                         && let (Some(receiver), Some((_, false))) =

@@ -130,7 +130,13 @@ impl Checker<'_> {
                 checker.allowed_borrow_call = previous_allowed;
                 result?
             } else if let Some(body) = body {
-                checker.check_control_body(body, state, branch_usage, escaping)?
+                if let Some((outer, right)) =
+                    checker.range_first_list_arm(control, index, body, &state)
+                {
+                    checker.check_range_first_list_arm(outer, control, right, body, state)?
+                } else {
+                    checker.check_control_body(body, state, branch_usage, escaping)?
+                }
             } else {
                 Flows::next(state)
             };

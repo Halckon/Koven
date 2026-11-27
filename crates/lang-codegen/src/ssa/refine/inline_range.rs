@@ -114,6 +114,12 @@ impl RefineInputs<'_> {
                         arguments,
                     );
                     conditional
+                        || self.accepts_range_first_inline_source(
+                            consumer,
+                            carrier,
+                            argument,
+                            upstream.argument(),
+                        )
                         || self.accepts_paired_range_retirement(consumer, carrier, arguments)
                         || matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
                         || self.is_inline_derived_range_consumer(

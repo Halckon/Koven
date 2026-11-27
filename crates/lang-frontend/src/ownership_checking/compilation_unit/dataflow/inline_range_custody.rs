@@ -41,6 +41,9 @@ impl Checker<'_> {
         argument: ExpressionId,
         carrier: ExpressionId,
     ) -> Option<Scope> {
+        if argument == carrier && self.qualified_conditional_range_first(consumer, carrier) {
+            return self.inline_range_carrier(carrier, Destination::Call(consumer), None);
+        }
         if self
             .mixed_range_returns
             .get(&self.unit_expression(consumer))

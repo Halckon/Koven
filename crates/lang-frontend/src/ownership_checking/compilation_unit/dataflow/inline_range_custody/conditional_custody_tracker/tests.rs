@@ -107,8 +107,9 @@ fun run(stop: Boolean): Unit {
     let operand = use_.source_loan().argument();
     let upstream = range.upstream_source_loan().unwrap();
     let site = Site {
+        range_first: false,
         outer,
-        left: [left, operand],
+        list: [left, operand],
         control,
         exit,
         carrier,

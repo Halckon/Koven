@@ -122,6 +122,7 @@ impl Checker<'_> {
         let early = (!copies)
             .then(|| self.early_borrow_return_candidate(call, argument))
             .flatten();
+        let exact_wrapper = self.qualified_range_first_list_delivery(call, argument, expression);
         let source_loan = source.and_then(|argument| {
             let call_id = self.unit_expression(expression);
             let argument_id = self.unit_expression(argument);
@@ -136,6 +137,11 @@ impl Checker<'_> {
             // with one stable argument contract. Its begin span does not vary
             // if the same source node has already been visited. Other providers
             // and absent or ambiguous appends retain the existing lookup.
+            if exact_wrapper {
+                let mut rows = self.loans.get(loan_start..)?.iter().filter(matches);
+                let one = rows.next()?;
+                return rows.next().is_none().then_some(one);
+            }
             if early.is_some()
                 && let Some(window) = self.loans.get(loan_start..)
             {

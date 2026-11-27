@@ -8,13 +8,24 @@ use crate::ownership_checking::{
 use crate::type_checking::UnitExpressionId as Expr;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// Verified ownership for an ordinary List operand followed by a conditional Range.
+/// Verified ownership for a synchronous List and Range with an early return between operands.
 pub struct Seal {
     pub(super) site: Site,
-    pub(super) left: [UnitLoanFact; 2],
-    pub(super) right: [UnitLoanFact; 3],
+    operands: Operands,
     pub(super) range: RangeUse,
     pub(super) drops: [UnitDropFact; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Operands {
+    ListFirst {
+        list: [UnitLoanFact; 2],
+        range: [UnitLoanFact; 3],
+    },
+    RangeFirst {
+        range: [UnitLoanFact; 3],
+        list: [UnitLoanFact; 2],
+    },
 }
 
 impl Seal {
@@ -24,19 +35,50 @@ impl Seal {
     }
     /// The real first operand, actual conditional, and actual continuing carrier.
     pub const fn operands(&self) -> [Expr; 3] {
-        [self.site.left[0], self.site.control, self.site.carrier]
+        if self.site.range_first {
+            [self.site.carrier, self.site.control, self.site.list[0]]
+        } else {
+            [self.site.list[0], self.site.control, self.site.carrier]
+        }
     }
     /// The exact bare Return before any second operand is formed.
     pub const fn early_exit(&self) -> Expr {
         self.site.exit
     }
     /// The sole already acquired owner chain and its exact owner drop.
-    pub fn early_left(&self) -> (&[UnitLoanFact; 2], UnitDropFact) {
-        (&self.left, self.drops[1])
+    pub fn early_left(&self) -> Option<(&[UnitLoanFact; 2], UnitDropFact)> {
+        let Operands::ListFirst { list, .. } = &self.operands else {
+            return None;
+        };
+        Some((list, self.drops[1]))
     }
     /// The actual normal carrier upstream loan from the checked source.
     pub fn source_pair(&self) -> [Expr; 2] {
-        [self.right[2].call(), self.right[2].argument()]
+        self.site.upstream
+    }
+
+    /// Proof whose Range is active before evaluating the second operand.
+    pub fn range_first(
+        &self,
+    ) -> Option<(&[UnitLoanFact; 3], &[UnitLoanFact; 2], &[UnitDropFact; 2])> {
+        let Operands::RangeFirst { range, list } = &self.operands else {
+            return None;
+        };
+        Some((range, list, &self.drops))
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn matches_range_first(
+        &self,
+        outer: Expr,
+        site: &Site,
+        prefix: &[UnitLoanFact; 3],
+        list: &[UnitLoanFact; 2],
+    ) -> bool {
+        self.site.outer == outer
+            && site == &self.site
+            && self
+                .range_first()
+                .is_some_and(|(range, right, _)| range == prefix && right == list)
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn matches(
@@ -51,7 +93,7 @@ impl Seal {
         };
         self.site.outer == outer
             && site == &self.site
-            && left == &self.left
+            && matches!(&self.operands, Operands::ListFirst {list, ..} if list == left)
             && range == &self.range
             && self
                 .drops
@@ -76,8 +118,19 @@ pub(super) struct Capture {
 #[derive(Debug)]
 struct Terminal {
     point: UnitDropPoint,
-    left: [UnitLoanFact; 2],
-    right: Option<[UnitLoanFact; 3]>,
+    operands: TerminalOperands,
+}
+
+#[derive(Debug)]
+enum TerminalOperands {
+    ListFirst {
+        list: [UnitLoanFact; 2],
+        range: Option<[UnitLoanFact; 3]>,
+    },
+    RangeFirst {
+        range: [UnitLoanFact; 3],
+        list: Option<[UnitLoanFact; 2]>,
+    },
 }
 
 impl Capture {
@@ -134,6 +187,9 @@ impl DropPlanner<'_, '_> {
             };
             state.position(root.root())?;
         }
+        if site.range_first {
+            return Self::qualified_range_first(site, point, early, state);
+        }
         let mut pending = state
             .pending_loans
             .iter()
@@ -147,12 +203,12 @@ impl DropPlanner<'_, '_> {
         let mut sources = state
             .borrow_call_transports
             .iter()
-            .filter_map(|p| p.mixed_range_source(site.outer, site.left[0]));
+            .filter_map(|p| p.mixed_range_source(site.outer, site.list[0]));
         let source = sources.next()?;
         if sources.next().is_some()
-            || left.argument() != site.left[0]
+            || left.argument() != site.list[0]
             || left.target() != &site.origins[0]
-            || (source.call(), source.argument()) != (site.left[0], site.left[1])
+            || (source.call(), source.argument()) != (site.list[0], site.list[1])
             || source.target() != left.target()
             || [left, source]
                 .iter()
@@ -193,9 +249,124 @@ impl DropPlanner<'_, '_> {
         };
         Some(Terminal {
             point,
-            left: [left.clone(), source.clone()],
-            right,
+            operands: TerminalOperands::ListFirst {
+                list: [left.clone(), source.clone()],
+                range: right,
+            },
         })
+    }
+
+    fn qualified_range_first(
+        site: &Site,
+        point: UnitDropPoint,
+        early: bool,
+        state: &ValueState,
+    ) -> Option<Terminal> {
+        if state.pending_temporaries.iter().any(|pending| {
+            pending.holds_borrowed_temporary(site.outer.expression(), site.control.expression())
+        }) {
+            return None;
+        }
+        let [protection, source, upstream] = state
+            .paired_range_associations
+            .mixed_range_member(site.outer, site.carrier)?;
+        let origin = |row: &UnitLoanFact, n| {
+            row.kind() == LoanKind::Shared
+                && row.target() == &site.origins[n]
+                && row.call().source_unit() == site.outer.source_unit()
+                && row.argument().source_unit() == site.outer.source_unit()
+        };
+        if (protection.call(), protection.argument()) != (site.outer, site.carrier)
+            || (source.call(), source.argument()) != (site.carrier, site.upstream[0])
+            || [upstream.call(), upstream.argument()] != site.upstream
+            || ![protection, source, upstream]
+                .into_iter()
+                .all(|loan| origin(loan, 0))
+        {
+            return None;
+        }
+        let mut pending = state.pending_loans.iter().filter_map(|row| match &row.0 {
+            UnitIterationCleanupAction::EndCallLoan(loan) if loan.call() == site.outer => {
+                Some(loan)
+            }
+            _ => None,
+        });
+        if pending.next()? != protection {
+            return None;
+        }
+        let mut sources = state
+            .borrow_call_transports
+            .iter()
+            .filter_map(|row| row.mixed_range_source(site.outer, site.control));
+        let list = if early {
+            if pending.next().is_some() || sources.next().is_some() {
+                return None;
+            }
+            None
+        } else {
+            let child = pending.next()?;
+            let right = sources.next()?;
+            if pending.next().is_some()
+                || sources.next().is_some()
+                || child.argument() != site.control
+                || [right.call(), right.argument()] != site.list
+                || ![child, right].into_iter().all(|loan| origin(loan, 1))
+            {
+                return None;
+            }
+            Some([child.clone(), right.clone()])
+        };
+        Some(Terminal {
+            point,
+            operands: TerminalOperands::RangeFirst {
+                range: [protection.clone(), source.clone(), upstream.clone()],
+                list,
+            },
+        })
+    }
+
+    /// The already evaluated conditional delivers only its actual borrowed source.
+    /// Return true iff pending loan registration has taken place in this method.
+    pub(super) fn register_conditional_borrow_operand(
+        &mut self,
+        call: crate::ast::ExpressionId,
+        argument: crate::ast::ExpressionId,
+        kind: UnitCallArgumentOwnershipKind,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if kind != UnitCallArgumentOwnershipKind::SharedLoan {
+            return Ok(false);
+        }
+        let outer = self.checker.unit_expression(call);
+        let control = self.checker.unit_expression(argument);
+        let Some(site) = self
+            .conditional_ranges
+            .sites
+            .get(&outer)
+            .filter(|site| site.range_first && site.control == control)
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        if state
+            .pending_temporaries
+            .iter()
+            .any(|p| p.holds_borrowed_temporary(call, argument))
+        {
+            return Ok(false);
+        }
+        let start = state.pending_loans.len();
+        self.register_iteration_pending_loans(call, argument, state);
+        let appended = matches!(&state.pending_loans[start..], [row]
+            if matches!(&row.0, UnitIterationCleanupAction::EndCallLoan(loan)
+                if (loan.call(), loan.argument()) == (outer, control)
+                    && loan.kind() == LoanKind::Shared && loan.target() == &site.origins[1]));
+        if !appended || site.origins.iter().any(|origin| !matches!(origin,UnitLoanTarget::Place(p) if state.position(p.root()).is_some()))
+            || Self::qualified_range_first(&site, UnitDropPoint::CallReturn(outer), false, state).is_none()
+        {
+            self.register_borrow_temporary_argument(call,argument,kind,state)?;
+        }
+        Ok(true)
     }
 
     pub(super) fn seal_conditional_ranges(&self, drops: &[UnitDropFact]) -> Vec<Seal> {
@@ -236,14 +407,40 @@ impl DropPlanner<'_, '_> {
                 let [early, normal] = observed.terminals.get(outer)?.as_slice() else {
                     return None;
                 };
-                let right = normal.right.as_ref()?;
-                if early.right.is_some()
-                    || early.left != normal.left
-                    || early.point != UnitDropPoint::ControlTransfer(site.exit)
+                if early.point != UnitDropPoint::ControlTransfer(site.exit)
                     || normal.point != UnitDropPoint::CallReturn(site.outer)
                 {
                     return None;
                 }
+                let operands = match (&early.operands, &normal.operands) {
+                    (
+                        TerminalOperands::ListFirst {
+                            list: a,
+                            range: None,
+                        },
+                        TerminalOperands::ListFirst {
+                            list: b,
+                            range: Some(range),
+                        },
+                    ) if !site.range_first && a == b => Operands::ListFirst {
+                        list: a.clone(),
+                        range: range.clone(),
+                    },
+                    (
+                        TerminalOperands::RangeFirst {
+                            range: a,
+                            list: None,
+                        },
+                        TerminalOperands::RangeFirst {
+                            range: b,
+                            list: Some(list),
+                        },
+                    ) if site.range_first && a == b => Operands::RangeFirst {
+                        range: a.clone(),
+                        list: list.clone(),
+                    },
+                    _ => return None,
+                };
                 let range = self.range_use(site.carrier.expression())?;
                 let [
                     UnitLoanTarget::Place(left),
@@ -253,7 +450,7 @@ impl DropPlanner<'_, '_> {
                     return None;
                 };
                 if range.site() != RangeUseSite::Call(site.outer)
-                    || range.origin() != &site.origins[1]
+                    || range.origin() != &site.origins[usize::from(!site.range_first)]
                     || left == right_root
                 {
                     return None;
@@ -284,8 +481,7 @@ impl DropPlanner<'_, '_> {
                 }
                 Some(Seal {
                     site: site.clone(),
-                    left: early.left.clone(),
-                    right: right.clone(),
+                    operands,
                     range: range.clone(),
                     drops,
                 })

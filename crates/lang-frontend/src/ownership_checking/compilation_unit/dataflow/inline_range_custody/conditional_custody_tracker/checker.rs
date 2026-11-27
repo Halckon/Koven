@@ -5,6 +5,7 @@ use crate::parser::Statement;
 
 struct ConditionalSite {
     left: ExpressionId,
+    range_first: bool,
     control: ExpressionId,
     continuing: StatementId,
     exit: ExpressionId,
@@ -56,8 +57,11 @@ impl Checker<'_> {
             matches!(self.typed.types().get(ty), Some(UnitTypeKind::Intrinsic { constructor, arguments })
             if *constructor == expected && matches!(arguments.as_slice(), [elem] if self.typed.types().get(*elem) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
         };
-        if !int_shape(a.parameter_type(), IntrinsicTypeConstructor::List)
-            || !int_shape(b.parameter_type(), IntrinsicTypeConstructor::View)
+        let range_first = int_shape(a.parameter_type(), IntrinsicTypeConstructor::View)
+            && int_shape(b.parameter_type(), IntrinsicTypeConstructor::List);
+        if !range_first
+            && !(int_shape(a.parameter_type(), IntrinsicTypeConstructor::List)
+                && int_shape(b.parameter_type(), IntrinsicTypeConstructor::View))
         {
             return None;
         }
@@ -98,22 +102,41 @@ impl Checker<'_> {
         else {
             return None;
         };
-        let carrier_id = self.unit_expression(*carrier);
-        if self.typed.expression_type(carrier_id) != Some(b.parameter_type())
+        let [list_operand, range_operand] = if range_first {
+            [*carrier, left.value]
+        } else {
+            [left.value, *carrier]
+        };
+        let list_ty = if range_first {
+            b.parameter_type()
+        } else {
+            a.parameter_type()
+        };
+        if self.typed.expression_type(self.unit_expression(left.value)) != Some(a.parameter_type())
             || self
                 .typed
                 .expression_type(self.unit_expression(right.value))
                 != Some(b.parameter_type())
-            || self.typed.call(carrier_id)?.range_construction().is_some()
+            || self.typed.expression_type(self.unit_expression(*carrier))
+                != Some(b.parameter_type())
+            || self
+                .typed
+                .call(self.unit_expression(range_operand))?
+                .range_construction()
+                .is_some()
         {
             return None;
         }
-        let first = self.qualified_list_return_root(left.value, a.parameter_type())?;
-        let range = self.inline_range_carrier(*carrier, Destination::Call(outer), None)?;
+        let list = self.qualified_list_return_root(list_operand, list_ty)?;
+        let range = self.inline_range_carrier(range_operand, Destination::Call(outer), None)?;
         let place = self
             .place(self.borrowed_call_source(range.producer)?)
             .ok()??;
-        let second = place.root();
+        let [first, second] = if range_first {
+            [place.root(), list]
+        } else {
+            [list, place.root()]
+        };
         if first == second
             || !place.is_root()
             || [first, second]
@@ -122,9 +145,10 @@ impl Checker<'_> {
         {
             return None;
         }
-        let moves = self.mixed_range_tail(call, [first, second], a.parameter_type())?;
+        let moves = self.mixed_range_tail(call, [first, second], list_ty)?;
         Some(ConditionalSite {
-            left: left.value,
+            left: list_operand,
+            range_first,
             control: right.value,
             continuing: *continuing,
             exit: *exit,
@@ -167,12 +191,18 @@ impl Checker<'_> {
         actual: &[crate::ownership_checking::compilation_unit::dataflow::drop_planner::conditional_custody::Seal],
     ) -> bool {
         expected.len() == actual.len()
-            && expected.iter().zip(actual).all(|((outer, row), seal)| {
-                let Phase::Delivered { left, range } = &row.phase else {
-                    return false;
-                };
-                seal.matches(*outer, &row.site, left, range)
-            })
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|((outer, row), seal)| match &row.phase {
+                    Phase::Delivered { left, range } => {
+                        seal.matches(*outer, &row.site, left, range)
+                    }
+                    Phase::RangeFirstDelivered { prefix, list } => {
+                        seal.matches_range_first(*outer, &row.site, prefix, list)
+                    }
+                    _ => false,
+                })
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn conditional_checked_range(
@@ -184,7 +214,11 @@ impl Checker<'_> {
             .as_ref()
             .and_then(|scope| scope.rows.get(&outer))
             .is_some_and(|row| {
-                row.site.carrier == carrier && matches!(row.phase, Phase::Delivered { .. })
+                row.site.carrier == carrier
+                    && matches!(
+                        row.phase,
+                        Phase::Delivered { .. } | Phase::RangeFirstDelivered { .. }
+                    )
             })
     }
 
@@ -220,10 +254,11 @@ impl Checker<'_> {
             return false;
         };
         let site = Site {
+            range_first: actual.range_first,
             outer: call,
             control,
             exit: self.unit_expression(actual.exit),
-            left: [
+            list: [
                 self.unit_expression(actual.left),
                 self.unit_expression(left_arg),
             ],
@@ -257,7 +292,9 @@ impl Checker<'_> {
             .as_ref()
             .and_then(|scope| scope.rows.get(&call))
             .is_some_and(|row| {
-                row.site.left[0] == self.unit_expression(operand) && row.phase == Phase::Pending
+                !row.site.range_first
+                    && row.site.list[0] == self.unit_expression(operand)
+                    && row.phase == Phase::Pending
             })
     }
 
@@ -265,11 +302,20 @@ impl Checker<'_> {
         &mut self,
         call: Expr,
         loan_start: usize,
+        index: usize,
     ) {
         if let Some(transaction) = self.conditional_scope.as_mut()
             && transaction.rows.contains_key(&call)
         {
-            transaction.observe_left(call, &self.loans[loan_start..]);
+            let fresh = &self.loans[loan_start..];
+            match (transaction.rows[&call].site.range_first, index) {
+                (false, 0) => {
+                    transaction.observe_left(call, fresh);
+                }
+                (true, 0) => transaction.range_prefix(call, fresh),
+                (true, 1) => transaction.range_first_delivered(call, fresh),
+                _ => {}
+            }
         }
     }
 
@@ -334,7 +380,12 @@ impl Checker<'_> {
             .conditional_scope
             .as_ref()
             .and_then(|tracker| tracker.rows.get(&call))
-            .is_some_and(|row| matches!(row.phase, Phase::Delivered { .. }));
+            .is_some_and(|row| {
+                matches!(
+                    row.phase,
+                    Phase::Delivered { .. } | Phase::RangeFirstDelivered { .. }
+                )
+            });
         if succeeded && delivered {
             return Ok(());
         }

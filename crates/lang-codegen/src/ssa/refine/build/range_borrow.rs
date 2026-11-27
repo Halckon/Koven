@@ -678,7 +678,8 @@ impl Builder<'_, '_> {
                         .then_some(Policy::Scoped);
                     let controls = self.inputs.paired_range_source_controls(call, source);
                     let controls = controls
-                        .or_else(|| self.inputs.scoped_continuing_source_controls(call, source));
+                        .or_else(|| self.inputs.scoped_continuing_source_controls(call, source))
+                        .or_else(|| self.inputs.range_first_controls(call, source));
 
                     self.lower_result_call(
                         value_expr,

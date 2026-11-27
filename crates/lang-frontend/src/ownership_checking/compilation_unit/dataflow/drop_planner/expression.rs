@@ -560,6 +560,14 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                 )? {
                                     return Ok(false);
                                 }
+                                if self.register_conditional_borrow_operand(
+                                    id,
+                                    argument.value,
+                                    kind,
+                                    state,
+                                )? {
+                                    continue;
+                                }
                                 self.register_borrow_temporary_argument(
                                     id,
                                     argument.value,

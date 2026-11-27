@@ -216,3 +216,105 @@ impl Builder<'_, '_> {
         Ok(Some(metadata))
     }
 }
+
+impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn lower_conditional_list_argument(
+        &mut self,
+        outer: UnitExpressionId,
+        expression: ExpressionId,
+        parameter: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        use lang_frontend::ownership_checking::UnitDropPoint;
+        let control = self.unit(expression);
+        let Some((carrier, exit, actual, source)) =
+            self.inputs.selected_continuing_list(outer, control)
+        else {
+            return Ok(None);
+        };
+        let (
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            },
+            _,
+        ) = self.node(expression)?
+        else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let Some((view, protecting, ancestors)) = self.short_ranges.get(&carrier).cloned() else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let prefix = &self.pending_call_loans;
+        if prefix.len() != ancestors.len() + 2
+            || !prefix.starts_with(&ancestors)
+            || prefix[ancestors.len()] != protecting
+            || prefix.last().is_none_or(|metadata| {
+                *metadata == view || prefix[..prefix.len() - 1].contains(metadata)
+            })
+            || self.short_ranges.len() != 1
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !matches!(
+                self.node(exit.expression())?.0,
+                Expression::Return { value: None, .. }
+            )
+            || !matches!(self.node(condition)?.0, Expression::Name)
+            || self.c(self.expression_type(actual.expression())?) != self.c(parameter)
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let left = prefix.clone();
+        let temporaries = self.temporaries.clone();
+        let [early, normal] = [self.body.block(), self.body.block()];
+        self.body.blocks[early.0].origin = Some(self.statement_span(then_branch)?);
+        self.body.blocks[normal.0].origin = Some(self.statement_span(else_branch)?);
+        self.condition_for_control(condition, early, normal, span)?;
+        if !self.body.blocks[early.0].has_predecessor
+            || !self.body.blocks[normal.0].has_predecessor
+            || !self.pending_views.is_empty()
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+
+        let mark = self.enter(early);
+        self.drops(UnitDropPoint::BranchEntry { control, branch: 0 })?;
+        // Ordinary Return drains the exact actual metadata / Range / source prefix
+        // before it visits either owner drop. No right expression is evaluated here.
+        if self.expression(exit.expression())? != super::super::Lowered::Diverged
+            || !self.pending_call_loans.is_empty()
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        self.leave(mark, span)?;
+        self.unreachable_drop_points
+            .push(UnitDropPoint::BranchExit { control, branch: 0 });
+
+        self.pending_call_loans = left;
+        self.temporaries = temporaries;
+        let mark = self.enter(normal);
+        self.drops(UnitDropPoint::BranchEntry { control, branch: 1 })?;
+        let controls = std::collections::BTreeSet::from([
+            control.expression().index(),
+            exit.expression().index(),
+        ]);
+        self.body
+            .loan_plans
+            .enter(outer, control, source, &self.bindings, span)?;
+        let (loan, ancestors) = self
+            .lower_result_call(
+                actual.expression(),
+                source,
+                span,
+                None,
+                None,
+                Some(&controls),
+            )?
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        self.leave(mark, span)?;
+        self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        Ok(Some((loan, ancestors)))
+    }
+}
