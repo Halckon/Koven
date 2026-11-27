@@ -331,3 +331,37 @@ fun run(own xs: List<Int>) {
         assert!(facts.validate().is_err());
     }
 }
+
+#[test]
+fn exact_factory_selected_idle_parent_rejects_second_move() {
+    const SOURCE: &str = "fun make(): move () -> Unit = move {}\nfun run(flag: Boolean) {\nval base: move () -> Unit = if (flag) (move {}) else (make())\nval outer: move () -> Unit = move { var f: move () -> Unit = move { base() }\nfor (_ in listOf(1)) {}\nval used = f() }\nval used = outer() }";
+    assert_eq!(SOURCE.len(), 263);
+    for rooted in [false, true] {
+        let fixture =
+            Fixture::standard_source("factory-thin-parent-second-move.ko", SOURCE, rooted);
+        let facts = fixture.shared();
+        let [error] = facts.diagnostics() else {
+            panic!(
+                "expected only the readonly capture error, rooted={rooted}: {:?}",
+                facts.diagnostics()
+            );
+        };
+        assert_eq!(error.code().to_string(), "L0138");
+        let primary = error.primary_span();
+        assert_eq!(fixture.sources.slice(primary), Ok("base"));
+        assert_eq!((primary.start(), primary.end()), (193, 197));
+        let [DiagnosticDetail::Label(label)] = error.details() else {
+            panic!(
+                "expected only the actual owning declaration label: {:?}",
+                error.details()
+            );
+        };
+        assert_eq!(fixture.sources.slice(label.span()), Ok("base"));
+        assert_eq!(label.span().start(), SOURCE.find("val base:").unwrap() + 4);
+        assert!(facts.deferred().is_empty());
+        assert!(facts.drops().is_empty());
+        assert!(facts.iterations().is_empty());
+        assert!(facts.value_deliveries().is_empty());
+        assert!(facts.validate().is_err());
+    }
+}
