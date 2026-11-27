@@ -44,6 +44,7 @@ fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
         borrow_bindings,
         pending_borrow_results,
         borrow_initializer_sources,
+        paired_range_associations: _,
         pending_loans,
         borrow_call_transports,
         borrow_binding_transports,

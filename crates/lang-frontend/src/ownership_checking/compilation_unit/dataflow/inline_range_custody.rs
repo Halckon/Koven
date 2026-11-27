@@ -10,6 +10,8 @@ use crate::{
     },
 };
 
+mod paired_return;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Destination {
     Call(ExpressionId),
@@ -39,6 +41,11 @@ impl Checker<'_> {
         carrier: ExpressionId,
     ) -> Option<Scope> {
         let outer = self.typed.call(self.unit_expression(consumer))?;
+        if argument == carrier
+            && let Some(([first, second], _, _)) = self.paired_range_return_site(consumer)
+        {
+            return self.inline_range_pair(consumer, carrier, first, second, true);
+        }
         if outer.aborts()
             || outer.receiver().is_some()
             || !matches!(outer.target(), UnitCallTarget::Declaration(_))
@@ -72,6 +79,17 @@ impl Checker<'_> {
         let [first, second] = arguments.as_slice() else {
             return None;
         };
+        self.inline_range_pair(consumer, carrier, first, second, false)
+    }
+
+    fn inline_range_pair(
+        &self,
+        consumer: ExpressionId,
+        carrier: ExpressionId,
+        first: &crate::parser::CallArgument,
+        second: &crate::parser::CallArgument,
+        require_distinct: bool,
+    ) -> Option<Scope> {
         if first.value == second.value || ![first.value, second.value].contains(&carrier) {
             return None;
         }
@@ -100,7 +118,8 @@ impl Checker<'_> {
         let (first_scope, left) = pair_member(0, first)?;
         let (second_scope, right) = pair_member(1, second)?;
         if left == right
-            && (first_scope.producer == second_scope.producer
+            && (require_distinct
+                || first_scope.producer == second_scope.producer
                 || !self.proven_complementary_range_pair(first.value, second.value))
         {
             return None;

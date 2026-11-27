@@ -106,7 +106,8 @@ impl RefineInputs<'_> {
                     .get(consumer.expression())
                     .ok()?;
                 if let lang_frontend::parser::Expression::Call { arguments, .. } = node.payload() {
-                    matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
+                    self.accepts_paired_range_retirement(consumer, carrier, arguments)
+                        || matches!(arguments.as_slice(), [arg] if arg.value == carrier.expression())
                         || self.is_inline_derived_range_consumer(
                             consumer,
                             carrier,
@@ -145,7 +146,7 @@ impl RefineInputs<'_> {
             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root()))
         .then_some(upstream)
     }
-    fn unique_inline_range_use(
+    pub(super) fn unique_inline_range_use(
         &self,
         carrier: UnitExpressionId,
     ) -> Option<&super::drop_index::RangeContinuation> {
@@ -235,7 +236,7 @@ impl RefineInputs<'_> {
 
     /// Match the real positional Borrow View operands, independent of the
     /// caller's separate terminal/arity proof. The supplied AST slice is a prefix.
-    fn exact_inline_range_parameter_prefix(
+    pub(super) fn exact_inline_range_parameter_prefix(
         &self,
         mappings: &[lang_frontend::type_checking::UnitCallArgumentDescriptor],
         prefix: &[lang_frontend::parser::CallArgument],

@@ -123,6 +123,8 @@ pub use map_iteration::*;
 #[cfg(test)]
 mod iteration_validation_tests;
 pub use iteration::*;
+mod paired_range_retirement;
+pub use paired_range_retirement::PairedRangeRetirement;
 mod dataflow;
 pub use dataflow::AlternativeOwnedTerminalPlan;
 mod field_replace;
@@ -544,6 +546,7 @@ pub struct CompilationUnitOwnership {
     direct_call_loan_ends: Vec<UnitDirectCallLoanEndFact>,
     borrow_call_handoffs: Vec<UnitBorrowCallHandoffFact>,
     borrow_call_transports: Vec<UnitBorrowCallTransportFact>,
+    paired_range_retirements: Vec<PairedRangeRetirement>,
     return_borrow_retirements: Vec<loan::ReturnBorrowRetirement>,
     borrow_binding_transports: Vec<UnitBorrowBindingTransportFact>,
     borrow_forward_transports: Vec<UnitBorrowForwardTransportFact>,

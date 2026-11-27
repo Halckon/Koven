@@ -412,6 +412,15 @@ impl CompilationUnitOwnership {
             } else {
                 Vec::new()
             },
+            paired_range_retirements: if successful && dataflow.deferred.is_empty() {
+                let mut facts = dataflow.paired_range_retirements;
+                // Each planner contributes at most one row per qualified call.
+                // Keep duplicate keys unqueryable rather than choosing one.
+                facts.sort_by_key(PairedRangeRetirement::outer);
+                facts
+            } else {
+                Vec::new()
+            },
             return_borrow_retirements: if successful && dataflow.deferred.is_empty() {
                 let mut retirements = dataflow.return_borrow_retirements;
                 retirements.sort_by_key(|fact| fact.source.call());
@@ -607,6 +616,18 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact] {
         &self.borrow_call_handoffs
+    }
+
+    /// A unique completed paired Range retirement for this exact consumer.
+    pub(in crate::ownership_checking) fn paired_range_retirement(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&PairedRangeRetirement> {
+        let rows = &self.paired_range_retirements;
+        let first = rows.partition_point(|row| row.outer() < outer);
+        let row = rows.get(first)?;
+        (row.outer() == outer && rows.get(first + 1).is_none_or(|next| next.outer() != outer))
+            .then_some(row)
     }
 
     /// Sealed cleanup of this producer's returned borrow before consumer dispatch.

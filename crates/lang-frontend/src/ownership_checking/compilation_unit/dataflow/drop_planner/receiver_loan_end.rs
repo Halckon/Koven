@@ -256,6 +256,11 @@ impl DropPlanner<'_, '_> {
         mut on_removed_receiver: impl FnMut(&UnitReceiverOwnershipFact),
     ) {
         let call = self.checker.unit_expression(call);
+        self.consume_paired_range_terminal(
+            crate::ownership_checking::UnitDropPoint::CallReturn(call),
+            state,
+        );
+        state.paired_range_associations.discard_call(call);
         for super::model::PendingLoan(action, _, acquisition) in
             state
                 .pending_loans
@@ -285,6 +290,10 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    self.observe_range_producer_removal(
+                        &loan,
+                        &mut state.paired_range_associations,
+                    );
                     self.observe_alias_view_end(
                         PlannerDropPoint::CallReturn(call.expression()),
                         &loan,

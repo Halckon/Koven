@@ -137,6 +137,22 @@ impl Checker<'_> {
                         return Ok(super::drop_planner::Analysis::default());
                     }
                 }
+                if let Some(missing) =
+                    self.mismatched_paired_range_retirement(&plan.paired_range_retirements)
+                {
+                    let span = self
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(missing.expression())?
+                        .span();
+                    self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "paired Range continuation is not proven on both exits",
+                        span,
+                    )?;
+                    return Ok(super::drop_planner::Analysis::default());
+                }
                 if plan.deferred.is_empty()
                     && plan.return_borrow_retirements.len() != self.return_borrow_candidates.len()
                 {

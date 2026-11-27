@@ -171,6 +171,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<super::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<super::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<super::UnitBorrowCallTransportFact>,
+    pub(super) paired_range_retirements: Vec<super::PairedRangeRetirement>,
     pub(super) return_borrow_retirements: Vec<super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports: Vec<super::UnitBorrowBindingTransportFact>,
     pub(super) borrow_forward_transports: Vec<super::UnitBorrowForwardTransportFact>,
@@ -256,6 +257,7 @@ pub(super) fn analyze(
     let mut borrow_call_prefix_ends = Vec::new();
     let mut borrow_call_handoffs = Vec::new();
     let mut borrow_call_transports = Vec::new();
+    let mut paired_range_retirements = Vec::new();
     let mut return_borrow_retirements = Vec::new();
     let mut borrow_binding_transports = Vec::new();
     let mut borrow_forward_transports = Vec::new();
@@ -442,6 +444,7 @@ pub(super) fn analyze(
         string_clone_loan_ends.extend(drop_analysis.string_clone_loan_ends);
         borrow_call_handoffs.extend(drop_analysis.borrow_call_handoffs);
         borrow_call_transports.extend(drop_analysis.borrow_call_transports);
+        paired_range_retirements.extend(drop_analysis.paired_range_retirements);
         return_borrow_retirements.extend(drop_analysis.return_borrow_retirements);
         borrow_binding_transports.extend(drop_analysis.borrow_binding_transports);
         borrow_forward_transports.extend(drop_analysis.borrow_forward_transports);
@@ -544,6 +547,7 @@ pub(super) fn analyze(
         receiver_call_return_ends.clear();
         string_clone_loan_ends.clear();
         borrow_call_transports.clear();
+        paired_range_retirements.clear();
         return_borrow_retirements.clear();
         borrow_binding_transports.clear();
         borrow_results = Default::default();
@@ -642,6 +646,7 @@ pub(super) fn analyze(
         string_clone_loan_ends,
         borrow_call_handoffs,
         borrow_call_transports,
+        paired_range_retirements,
         return_borrow_retirements,
         borrow_binding_transports,
         borrow_forward_transports,

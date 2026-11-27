@@ -264,6 +264,7 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) {
         let point = PlannerDropPoint::ControlTransfer(expression);
+        self.consume_paired_range_terminal(point.into_unit(self.checker.source_unit), state);
         self.end_iteration_pending_loans(point, state, 0);
         while let Some(frame) = state.iterations.last().cloned() {
             // Each pending owner belongs to the loop depth where evaluation formed it.
@@ -319,6 +320,7 @@ impl DropPlanner<'_, '_> {
         for &loan in loans {
             #[cfg(test)]
             super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
+            self.associate_range_outer_loan(loan, state);
             let acquisition = self.iteration_actions.begin(loan.clone());
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Some(probe) = &mut self.origin_probe {

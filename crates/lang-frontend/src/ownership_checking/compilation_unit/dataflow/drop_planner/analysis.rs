@@ -26,7 +26,7 @@ pub(super) fn plan_with_observations(
     planner.enable_split_wrapper_probe();
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
-    let planner = planner.run()?;
+    let mut planner = planner.run()?;
     if let Some(assignment) = planner.common_backing.failure() {
         deferred.push(UnitOwnershipDeferredFact::new(
             assignment,
@@ -106,11 +106,11 @@ pub(super) fn plan_with_observations(
     let split_source_catalog = planner.split_source_pending();
     #[cfg(feature = "d10-catalog-experiment")]
     let wrapped_after_child_catalog = planner.wrapped_after_child_pending();
-    let drops = planner
-        .facts
+    let drops: Vec<_> = std::mem::take(&mut planner.facts)
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
+    let paired_range_retirements = planner.paired_range_retirements(&drops);
     let conditional_receiver_drops = planner
         .conditional_receiver_facts
         .into_iter()
@@ -219,6 +219,7 @@ pub(super) fn plan_with_observations(
         borrow_call_handoffs,
         borrow_call_transports,
         return_borrow_retirements,
+        paired_range_retirements,
         borrow_binding_transports: planner.borrow_binding_transports,
         borrow_forward_transports,
         exclusive_call_prefix_ends,

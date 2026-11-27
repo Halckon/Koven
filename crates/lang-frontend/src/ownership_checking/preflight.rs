@@ -77,6 +77,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     fn borrow_call_prefix_ends(&self) -> &[UnitBorrowCallPrefixEndFact];
     /// Original borrow forward transports query; no fact reconstruction.
     fn borrow_forward_transports(&self) -> &[UnitBorrowForwardTransportFact];
+    /// A completed paired Range retirement, or no authority to admit it.
+    fn paired_range_retirement(
+        &self,
+        _outer: UnitExpressionId,
+    ) -> Option<&super::PairedRangeRetirement> {
+        None
+    }
     /// Original borrow results query; no fact reconstruction.
     fn borrow_results(&self) -> &UnitBorrowResults;
     /// Original borrow return origins query; no fact reconstruction.
@@ -316,6 +323,13 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     fn borrow_forward_transports(&self) -> &[UnitBorrowForwardTransportFact] {
         CompilationUnitOwnership::borrow_forward_transports(self)
     }
+    fn paired_range_retirement(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&super::PairedRangeRetirement> {
+        CompilationUnitOwnership::paired_range_retirement(self, outer)
+    }
+
     fn borrow_results(&self) -> &UnitBorrowResults {
         CompilationUnitOwnership::borrow_results(self)
     }

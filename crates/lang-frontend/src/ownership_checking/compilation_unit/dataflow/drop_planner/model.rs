@@ -303,6 +303,7 @@ pub(super) struct ValueState {
     )>,
     /// 实际已求值的实参loan与建立时loop深度；未求值后缀不得参与退出清理。
     pub(super) pending_loans: Vec<PendingLoan>,
+    pub(super) paired_range_associations: super::paired_range_association::Associations,
     pub(super) borrow_call_transports: Vec<super::borrow_transport::PendingTransport>,
     pub(super) borrow_binding_transports:
         Vec<super::borrow_binding_transport::PendingBindingTransport>,
@@ -417,6 +418,9 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
         for state in &states {
             pending.reconcile(&state.pending_loans);
         }
+    }
+    if !states.is_empty() {
+        merged.paired_range_associations.clear();
     }
     merged.borrow_forward_transports.retain(|transport| {
         states

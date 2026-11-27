@@ -45,6 +45,7 @@ pub(super) mod no_carry_exit;
 mod nullable_comparison;
 mod owner_cleanup;
 mod owner_transport;
+mod paired_range_association;
 mod pending_call;
 mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
@@ -153,6 +154,7 @@ pub(super) struct Analysis {
     pub(super) borrow_call_prefix_ends: Vec<crate::ownership_checking::UnitBorrowCallPrefixEndFact>,
     pub(super) borrow_call_handoffs: Vec<crate::ownership_checking::UnitBorrowCallHandoffFact>,
     pub(super) borrow_call_transports: Vec<crate::ownership_checking::UnitBorrowCallTransportFact>,
+    pub(super) paired_range_retirements: Vec<super::super::paired_range_retirement::PairedRangeRetirement>,
     pub(super) return_borrow_retirements: Vec<super::super::loan::ReturnBorrowRetirement>,
     pub(super) borrow_binding_transports:
         Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
@@ -227,6 +229,10 @@ struct DropPlanner<'a, 'checker> {
     )>,
     iteration_scope_depths: BTreeMap<UnitStatementId, usize>,
     borrow_binding_transports: Vec<crate::ownership_checking::UnitBorrowBindingTransportFact>,
+    paired_range_terminals: BTreeMap<
+        crate::type_checking::UnitExpressionId,
+        Vec<super::super::paired_range_retirement::Terminal>,
+    >,
     pending_borrow_handoffs: Vec<borrow_call_handoff::PendingHandoff>,
     borrow_source_unwind_actions: std::collections::BTreeSet<usize>,
     iteration_actions: action_source::ActionSource,
@@ -335,6 +341,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_scope_depths: BTreeMap::new(),
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
+            paired_range_terminals: BTreeMap::new(),
             pending_borrow_handoffs: Vec::new(),
             borrow_source_unwind_actions: std::collections::BTreeSet::new(),
             iteration_exits: Vec::new(),

@@ -676,7 +676,15 @@ impl Builder<'_, '_> {
                     // operand check without the generic function-wide loop ban.
                     let policy = matches!(context, SourceOperandContext::Iteration(_))
                         .then_some(Policy::Scoped);
-                    self.lower_result_call(value_expr, source, call_arg_span, policy, None, None)?
+                    let controls = self.inputs.paired_range_source_controls(call, source);
+                    self.lower_result_call(
+                        value_expr,
+                        source,
+                        call_arg_span,
+                        policy,
+                        None,
+                        controls.as_ref(),
+                    )?
                 } else {
                     self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
                 };
