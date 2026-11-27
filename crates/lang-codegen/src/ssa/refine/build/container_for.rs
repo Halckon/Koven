@@ -434,27 +434,15 @@ impl Builder<'_, '_> {
         )?;
 
         let mark = self.enter(body_block);
-        let elem_place_op = if is_range_view {
-            ROp::RangeElementPlace {
-                view: source_loan,
-                index: cursor,
-            }
-        } else {
-            ROp::ContainerElementPlace {
-                owner: source_loan,
-                index: cursor,
-            }
-        };
-        let elem_place = self.value(elem_place_op, EntityType::Place(elem_ssa_ty), span)?;
-        let elem_loan = self.value(
-            ROp::BorrowBegin {
-                place: elem_place,
-                kind: LoanKind::Shared,
-            },
+        let elem_loan = self.deliver_shared_sequential_element(
+            source_loan,
+            cursor,
+            elem_ssa_ty,
             EntityType::Loan {
                 kind: LoanKind::Shared,
                 target: elem_ssa_ty,
             },
+            is_range_view,
             span,
         )?;
         match descriptor.binding() {

@@ -13,6 +13,39 @@ pub(super) struct GuardedListDelivery {
 }
 
 impl Builder<'_, '_> {
+    // Used only after the caller has entered the authenticated true successor.
+    // The same actual source, cursor, and element type feed place and loan.
+    pub(super) fn deliver_shared_sequential_element(
+        &mut self,
+        source: Slot,
+        cursor: Slot,
+        element_ty: SsaTypeId,
+        loan_type: EntityType,
+        range_view: bool,
+        at: Span,
+    ) -> Result<Slot, LoweringError> {
+        let projection = if range_view {
+            ROp::RangeElementPlace {
+                view: source,
+                index: cursor,
+            }
+        } else {
+            ROp::ContainerElementPlace {
+                owner: source,
+                index: cursor,
+            }
+        };
+        let place = self.value(projection, EntityType::Place(element_ty), at)?;
+        self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            },
+            loan_type,
+            at,
+        )
+    }
+
     pub(super) fn guard_advanced_list_delivery(
         &mut self,
         provider: UnitStatementId,
@@ -72,20 +105,12 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
-        let element = self.value(
-            ROp::ContainerElementPlace {
-                owner: seq.source_loan,
-                index: seq.cursor,
-            },
-            EntityType::Place(element_ty),
-            at,
-        )?;
-        let loan = self.value(
-            ROp::BorrowBegin {
-                place: element,
-                kind: LoanKind::Shared,
-            },
+        let loan = self.deliver_shared_sequential_element(
+            seq.source_loan,
+            seq.cursor,
+            element_ty,
             self.body.slots[seq.elem_loan.0],
+            false,
             at,
         )?;
         self.loops
