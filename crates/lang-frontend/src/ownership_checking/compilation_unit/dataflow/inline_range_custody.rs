@@ -275,7 +275,16 @@ impl Checker<'_> {
         };
         let (only, stop) = match elements.as_slice() {
             [only] => (only, None),
-            [only, stop] => (only, Some(self.inline_range_iteration_jump(*stop)?)),
+            [first, second] => {
+                if let Some(stop) = self.inline_range_iteration_jump(*second, false) {
+                    (first, Some(stop))
+                } else {
+                    (
+                        second,
+                        Some(self.inline_range_iteration_jump(*first, true)?),
+                    )
+                }
+            }
             _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
@@ -351,12 +360,13 @@ impl Checker<'_> {
         self.inline_range_carrier(carrier, Destination::Iteration, None)
     }
 
-    // Admit one bare conditional break, continue, or return as the final body statement.
-    // The condition is a typed Boolean name, and the branch contains no other
-    // evaluation. All other jumps and conditional bodies remain blocked.
+    // The existing tail jump may break, continue, or return. The only supported
+    // prefix jump is a bare continue with no else before the proved consumer.
+    // Both require a typed Boolean name and no other branch evaluation.
     fn inline_range_iteration_jump(
         &self,
         statement: StatementId,
+        prefix_continue: bool,
     ) -> Option<(Span, Span, Option<ExpressionId>)> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
@@ -386,7 +396,8 @@ impl Checker<'_> {
             return None;
         }
         let jump_arm = if let Some(other) = else_branch {
-            if !matches!(ast.statements().get(*then_branch).ok()?.payload(),
+            if prefix_continue
+                || !matches!(ast.statements().get(*then_branch).ok()?.payload(),
                 Statement::ControlBody { elements } if elements.is_empty())
             {
                 return None;
@@ -407,6 +418,9 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
+        if prefix_continue && !matches!(jump.payload(), Expression::Continue { .. }) {
+            return None;
+        }
         let valued = match jump.payload() {
             Expression::Return {
                 value: Some(value), ..

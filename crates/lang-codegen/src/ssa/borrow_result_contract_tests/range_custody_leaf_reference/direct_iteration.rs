@@ -23,6 +23,13 @@ fn direct_inline_range_iteration_continue_retires_only_its_element() {
 }
 
 #[test]
+fn direct_inline_range_iteration_prefix_continue_skips_observe_and_retires_only_its_element() {
+    for app_first in [true, false] {
+        assert_direct_iteration_shape(Some("continue"), app_first, false, true);
+    }
+}
+
+#[test]
 fn direct_inline_range_iteration_early_return_ends_ephemeral_range_and_owner() {
     assert_direct_iteration(Some("return"), true);
     assert_direct_iteration(Some("return"), false);
@@ -257,6 +264,15 @@ fn assert_direct_iteration(jump: Option<&str>, app_first: bool) {
 }
 
 fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bool) {
+    assert_direct_iteration_shape(jump, app_first, else_arm, false);
+}
+
+fn assert_direct_iteration_shape(
+    jump: Option<&str>,
+    app_first: bool,
+    else_arm: bool,
+    prefix_continue: bool,
+) {
     let source = "package app
         import koven.algorithms.take
         fun id(xs: List<Int>): borrow List<Int> from xs = xs
@@ -267,7 +283,12 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
             for (item in take(id(xs), n)) { observe(item) }
         }
         fun main(): Unit { run(0); run(2) }";
-    let source = if let Some(jump) = jump {
+    let source = if prefix_continue {
+        source
+            .replace("run(count: Int)", "run(count: Int, stop: Boolean)")
+            .replace("{ observe(item) }", "{ if (stop) { continue }; observe(item) }")
+            .replace("run(0); run(2)", "run(0, true); println(\"zero\"); run(2, false); println(\"full\"); run(2, true); println(\"jump\")")
+    } else if let Some(jump) = jump {
         source
             .replace("run(count: Int)", "run(count: Int, stop: Boolean)")
             .replace("{ observe(item) }", &format!("{{ observe(item); if (stop) {{ {jump} }} }}"))
@@ -759,6 +780,22 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
                 leaving.iter().all(|op| retirement(op).is_none()),
                 "the picked continue must not end its Range, provider or backing List"
             );
+            if prefix_continue {
+                let observes = |op: &Operation| {
+                    matches!(op, Operation::DirectCall { callee, .. }
+                        if module.function(*callee).is_some_and(|f| f.name.contains("observe")))
+                };
+                assert!(!entered.iter().chain(&leaving).any(|op| observes(op)));
+                let [observe] = continued
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, op)| observes(op).then_some(index))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("only the fallthrough path calls observe once");
+                };
+                assert!(observe < continued.iter().position(|op| ends_element(op)).unwrap());
+            }
         }
         assert!(continued.iter().all(|op| retirement(op).is_none()));
         assert_eq!(continued.iter().filter(|op| ends_element(op)).count(), 1);
@@ -793,7 +830,9 @@ fn assert_direct_iteration_arm(jump: Option<&str>, app_first: bool, else_arm: bo
             &[0, 1, 2]
         };
         let output = run_counted_allocations_in_order(&llvm, releases);
-        let expected: &[u8] = if jump == "break" {
+        let expected: &[u8] = if prefix_continue {
+            b"zero\n7\n9\nfull\njump\n"
+        } else if jump == "break" {
             b"zero\n7\n9\nfull\n7\njump\n"
         } else if dynamic_return {
             b"9\nzero\n7\n9\n9\nfull\n7\n17\n7\n23\njump\n"
@@ -891,7 +930,9 @@ fn direct_inline_range_iteration_rejects_unproved_control_transfers() {
         "continue",
         "return",
         "observe(item); if (!stop) { continue }",
-        "if (stop) { continue }; observe(item)",
+        "if (stop) { break }; observe(item)",
+        "if (!stop) { continue }; observe(item)",
+        "if (stop) { continue } else {}; observe(item)",
         "observe(item); if (!stop) { return }",
         "observe(item); if (!stop) {} else { return }",
         "observe(item); if (stop) { observe(item) } else { return }",

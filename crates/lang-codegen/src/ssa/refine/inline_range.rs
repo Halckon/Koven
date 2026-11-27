@@ -417,22 +417,30 @@ impl RefineInputs<'_> {
             };
             let stop = match elements.as_slice() {
                 [_] => None,
-                [_, stop] => {
-                    let Statement::Expression { expression } =
-                        ast.statements().get(*stop).ok()?.payload()
-                    else {
-                        return None;
-                    };
+                [first, second] => {
+                    let expression =
+                        |statement| match ast.statements().get(statement).ok()?.payload() {
+                            Statement::Expression { expression } => Some(*expression),
+                            _ => None,
+                        };
+                    let tail = expression(*second)?;
+                    let (choice, prefix_continue) =
+                        match ast.expressions().get(tail).ok()?.payload() {
+                            Expression::If { .. } => (tail, false),
+                            Expression::Call { .. } => (expression(*first)?, true),
+                            _ => return None,
+                        };
                     let Expression::If {
                         then_branch,
                         else_branch,
                         ..
-                    } = ast.expressions().get(*expression).ok()?.payload()
+                    } = ast.expressions().get(choice).ok()?.payload()
                     else {
                         return None;
                     };
                     let jump_arm = if let Some(other) = else_branch {
-                        if !matches!(ast.statements().get(*then_branch).ok()?.payload(),
+                        if prefix_continue
+                            || !matches!(ast.statements().get(*then_branch).ok()?.payload(),
                             Statement::ControlBody { elements } if elements.is_empty())
                         {
                             return None;
@@ -497,6 +505,9 @@ impl RefineInputs<'_> {
                         }
                         _ => return None,
                     };
+                    if prefix_continue && !matches!(kind, Exit::Continue(_)) {
+                        return None;
+                    }
                     Some((jump, kind))
                 }
                 _ => return None,
