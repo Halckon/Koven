@@ -165,7 +165,7 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役。
 本地 `46bb895d` 将原 `c200c909` [混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)迁到普通 Refine：非空臂恰为 `observe(x); x = null`，同一真实投影先观察、结束借用，再释放原对象并清空。双布局 SSA/LLVM 保留四项 Map/List/Rc 操作；Mac 原生核对两次观察、空输入跳过及三次正确尺寸。本地 `7da6aa51` 另迁入精确四句非空臂：`observe(x); x = null; if (x != null) { observe(x) }; println("clear")`。原 Shared 借用在第一次观察返回时结束，再释放同一原 owner 并写入新 nullable SSA 值；后续真实判空使用新值，非空边产生不同的 Shared 投影及实际调用返回结束凭据，不依赖常量折叠或运行时跳过。无 feature 定向 3/3（含原短形态及覆盖对照）；双布局 SSA/LLVM 与 Mac 原生核对旧值只观察一次、刷新后跳过并唯一释放原分配。分组判空与再加无关语句仍走 Compatibility；证据不外推其他路由或远端 CI。
 
-当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 分别恢复两个旧守卫，较早的无触发条件用例各走 Compatibility 而失败；未对当前用例重跑变异验证。
+当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 已验证旧用例。在本地 `f88d69e2` 临时组合恢复两个互不干扰的历史路由限制（借用 Map 别名、带非空视图的 while），当前两例均可完成 lowering，但在各自的 `expected refine routing` 断言处按预期失败。补丁已撤回；未重跑无变异基线，不改变默认路由。
 
 历史回归 `ccfb8edc` 的三个 SSA 对照显示：当时非空分支内替换（含新判空）仍走 Compatibility，前置替换已走 Refine。
 当前已迁移的固定写回形态见下文，不能沿用历史结论覆盖整类写回。
