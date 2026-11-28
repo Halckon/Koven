@@ -181,12 +181,12 @@ impl Checker<'_> {
                 self.access_place(&place, AccessKind::Read, target_span, None, state)?;
             }
             let accepted = if place.is_root()
+                && let Some(capture) = state.immutable_captures.get(&place.root()).copied()
+                && capture.exclusive_assignment.is_some()
                 && self
                     .typed
                     .assignment(self.unit_expression(assignment))
                     .is_some()
-                && let Some(capture) = state.immutable_captures.get(&place.root()).copied()
-                && capture.exclusive_assignment.is_some()
             {
                 if capture.write_allowed {
                     // The environment owns this permission. Preserve the
