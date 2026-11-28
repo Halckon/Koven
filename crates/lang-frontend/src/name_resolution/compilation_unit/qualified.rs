@@ -54,7 +54,7 @@ impl UnitResolver<'_> {
             if !self.try_relative_static_path(source, &spans, Namespace::Type)?
                 && !self.has_external_root(source, spans[0])
             {
-                self.try_absolute_qualified_path(source, &spans, Namespace::Type)?;
+                self.try_absolute_qualified_path(source, &spans, Namespace::Type, false)?;
             }
         }
         Ok(())
@@ -126,6 +126,14 @@ impl UnitResolver<'_> {
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
+        let call_callees = ast
+            .expressions()
+            .iter()
+            .filter_map(|(_, node)| match node.payload() {
+                Expression::Call { callee, .. } => Some(callee.index()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
         let roots = ast
             .expressions()
             .iter()
@@ -136,10 +144,11 @@ impl UnitResolver<'_> {
                     return None;
                 }
                 flatten_member_path(ast, id)
+                    .map(|spans| (call_callees.contains(&id.index()), spans))
             })
             .collect::<Vec<_>>();
         let source = source_unit_id(source_index);
-        for spans in roots {
+        for (allow_type_fallback, spans) in roots {
             if self.has_lexical_root(source, spans[0]) {
                 self.resolve_local_constant_path(source, &spans)?;
                 continue;
@@ -147,7 +156,12 @@ impl UnitResolver<'_> {
             if !self.try_relative_static_path(source, &spans, Namespace::Value)?
                 && !self.has_external_root(source, spans[0])
             {
-                self.try_absolute_qualified_path(source, &spans, Namespace::Value)?;
+                self.try_absolute_qualified_path(
+                    source,
+                    &spans,
+                    Namespace::Value,
+                    allow_type_fallback,
+                )?;
             }
         }
         Ok(())
@@ -331,6 +345,7 @@ impl UnitResolver<'_> {
         source: SourceUnitId,
         spans: &[Span],
         namespace: Namespace,
+        allow_type_fallback: bool,
     ) -> Result<(), CompilationUnitNameError> {
         let names = spans
             .iter()
@@ -347,12 +362,12 @@ impl UnitResolver<'_> {
         };
         let terminal = &names[prefix_len];
         let remaining = &names[prefix_len + 1..];
-        let selected_namespace = if remaining.is_empty() {
+        let mut selected_namespace = if remaining.is_empty() {
             namespace
         } else {
             Namespace::Type
         };
-        let Some(binding) = self
+        let binding = self
             .declarations
             .get(&(
                 package,
@@ -360,7 +375,17 @@ impl UnitResolver<'_> {
                 terminal.clone(),
             ))
             .cloned()
-        else {
+            .or_else(|| {
+                (remaining.is_empty() && namespace == Namespace::Value && allow_type_fallback)
+                    .then(|| {
+                        self.declarations
+                            .get(&(package, namespace_rank(Namespace::Type), terminal.clone()))
+                            .cloned()
+                    })
+                    .flatten()
+                    .inspect(|_| selected_namespace = Namespace::Type)
+            });
+        let Some(binding) = binding else {
             self.replace_qualified_root_with_error(source, spans, prefix_len)?;
             return Ok(());
         };

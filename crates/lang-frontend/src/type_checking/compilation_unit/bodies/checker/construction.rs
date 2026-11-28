@@ -242,6 +242,7 @@ impl BodyChecker<'_> {
             .map_err(TypeCheckingError::from)?;
         let lookup_span = match node.payload() {
             Expression::Member {
+                receiver,
                 name_span,
                 safe: false,
                 ..
@@ -249,7 +250,24 @@ impl BodyChecker<'_> {
                 if let Some(case) = self.enum_case_by_value_symbol(source, *name_span) {
                     return Ok(Some(Target::EnumCase(case)));
                 }
-                return Ok(None);
+                let qualifier_node = self
+                    .file(source)
+                    .ast()
+                    .expressions()
+                    .get(*receiver)
+                    .map_err(TypeCheckingError::from)?;
+                let qualifier_span = match qualifier_node.payload() {
+                    Expression::Member { name_span, .. } => *name_span,
+                    _ => qualifier_node.span(),
+                };
+                if !self.names.references().iter().any(|reference| {
+                    reference.source_unit() == source
+                        && reference.span() == qualifier_span
+                        && matches!(reference.target(), UnitReferenceTarget::Package(_))
+                }) {
+                    return Ok(None);
+                }
+                *name_span
             }
             Expression::Name => node.span(),
             _ => return Ok(None),

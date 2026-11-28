@@ -16432,3 +16432,41 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 
 
 
+### 579. E5 多包完全限定分类器构造调用（R1/R2 合同修复）
+
+在未导入目标包而直接通过包前缀构造跨包类或值类时（例如 `lib.Impl()`、
+`lib.Marker()`、`lib.Boxed<Int>(7)` 或多段包前缀 `lib.deep.Pair(second = 2, first = 1)`），
+此前存在两处跨阶段断口：
+- Phase 1（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）：
+  `try_absolute_qualified_path` 在 `remaining.is_empty()` 且 `namespace == Namespace::Value`
+  时仅查 `Namespace::Value`，未像裸调用 `Impl()`（`names.rs::type_fallback_spans`）
+  那样对 `Expression::Call { callee }` 回退到 `Namespace::Type`，导致合法包限定构造调用
+  误报 `L0080 unresolved qualified name`；
+- Phase 2（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`）：
+  `construction_target` 对 `Expression::Member` 仅识别 `enum_case_by_value_symbol` 后即
+  直接返回 `Ok(None)`，未对包限定接收者（`UnitReferenceTarget::Package(_)`）的 `name_span`
+  继续进入 `Namespace::Type` 分类器构造目标解析。
+
+最小修复：
+- `qualified.rs`：`resolve_qualified_expression_paths` 标记 `Expression::Call { callee }`
+  位置并传入 `try_absolute_qualified_path(..., allow_type_fallback)`；仅在调用位置且
+  `remaining.is_empty()` 且 `Namespace::Value` 无命中时回退查询 `Namespace::Type`，
+  保持非调用值位置（如 `val x = lib.Impl`）仍报 `L0080`，私有类仍报 `L0149`；
+- `construction.rs`：`construction_target` 在 `Expression::Member { receiver, name_span, safe: false }`
+  未命中 enum case 时，若 `receiver` 对应 `UnitReferenceTarget::Package(_)`，则以 `name_span`
+  继续走常规 `Namespace::Type` 分类器构造目标识别（接口仍报 `L0143`，实参个数错报 `L0121`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::package_qualified_source_constructions_resolve_and_preserve_diagnostics`：
+  修前红测复现 `L0080`，修后覆盖单段/多段包限定类与值类构造、显式泛型实参与预期类型推导、
+  通过 `validate()` 终审，并锁定 `val x = lib.Impl`（`L0080`）、私有类 `lib.Secret()`（`L0149`）、
+  接口 `lib.Service()`（`L0143`）与参数个数错误 `lib.deep.Pair(1)`（`L0121`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 306 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking`，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 `super<lib.Base>.greet()`、
+  `Delegated(lib.Impl()).greet()`、`lib.Boxed<Int>(7)` 与 `lib.deep.Pair(second = 2, first = 1)`，
+  退出 0 且 stdout 为 `base-impl-7-1-2`；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+

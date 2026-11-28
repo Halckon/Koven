@@ -328,3 +328,115 @@ fn cross_file_constructor_overload_trials_are_transactional_and_ignore_candidate
         1
     );
 }
+
+#[test]
+fn package_qualified_source_constructions_resolve_and_preserve_diagnostics() {
+    let mut sources = SourceMap::new();
+    let (models_source, models) = parsed(
+        &mut sources,
+        "models.ko",
+        "package lib\n\
+         class Impl {}\n\
+         class Marker<T> {}\n\
+         value class Boxed<T>(val value: T)\n\
+         private class Secret {}\n\
+         interface Service",
+    );
+    let (deep_source, deep) = parsed(
+        &mut sources,
+        "deep.ko",
+        "package lib.deep\n\
+         value class Pair<T>(val first: T, val second: T)",
+    );
+    let (uses_source, uses) = parsed(
+        &mut sources,
+        "uses.ko",
+        "package app\n\
+         fun makeImpl(): lib.Impl = lib.Impl()\n\
+         fun makeMarker(): lib.Marker<Int> = lib.Marker()\n\
+         fun makeExplicit(): lib.Boxed<Int> = lib.Boxed<Int>(7)\n\
+         fun makeDeep(): lib.deep.Pair<Int> = lib.deep.Pair(second = 2, first = 1)",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "app/uses.ko", uses_source, &uses),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("package-qualified constructions type check internally");
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    assert!(typed.calls().is_empty());
+    assert_eq!(typed.constructions().len(), 4);
+    assert_eq!(
+        typed.constructions()[0].target(),
+        UnitConstructionTarget::Nominal(declaration(&names, "Impl"))
+    );
+    assert_eq!(
+        typed.constructions()[3].target(),
+        UnitConstructionTarget::Nominal(declaration(&names, "Pair"))
+    );
+    let validated = typed
+        .validate()
+        .expect("package-qualified constructions pass final type admission");
+    assert_eq!(validated.types().constructions().len(), 4);
+
+    // Non-call value position stays L0080, private class is L0149, interface is L0143, bad arity is L0121.
+    let (bad_source, bad) = parsed(
+        &mut sources,
+        "bad.ko",
+        "package app\n\
+         fun nonCall(): Unit { val x = lib.Impl }\n\
+         fun hidden(): Unit { lib.Secret() }\n\
+         fun iface(): Unit { lib.Service() }\n\
+         fun badArity(): Unit { lib.deep.Pair(1) }",
+    );
+    let bad_inputs = [
+        SourceUnitInput::new("root", "app/bad.ko", bad_source, &bad),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let index = index_compilation_unit(&sources, &bad_inputs).expect("index bad inputs");
+    let raw_names =
+        resolve_compilation_unit_names(&sources, &bad_inputs, &index, &name_environment)
+            .expect("resolve bad inputs");
+    assert_eq!(
+        raw_names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0080", "L0149"]
+    );
+    let (bad_type_source, bad_type) = parsed(
+        &mut sources,
+        "bad_type.ko",
+        "package app\n\
+         fun iface(): Unit { lib.Service() }\n\
+         fun badArity(): Unit { lib.deep.Pair(1) }",
+    );
+    let bad_type_inputs = [
+        SourceUnitInput::new("root", "app/bad_type.ko", bad_type_source, &bad_type),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let bad_type_names = validated_names(&sources, &bad_type_inputs, &name_environment);
+    let bad_typed = check_compilation_unit_types(
+        &sources,
+        &bad_type_inputs,
+        &bad_type_names,
+        &type_environment,
+    )
+    .expect("package-qualified construction errors remain recoverable");
+    assert_eq!(
+        bad_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0143", "L0121"]
+    );
+    assert!(bad_typed.constructions().is_empty());
+    assert!(bad_typed.validate().is_err());
+}
