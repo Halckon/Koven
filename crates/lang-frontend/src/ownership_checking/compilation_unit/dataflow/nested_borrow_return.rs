@@ -29,6 +29,7 @@ pub(super) struct Returns {
 pub(super) struct LocalSite {
     pub(super) outer: UnitExpressionId,
     pub(super) initializer: UnitExpressionId,
+    pub(super) factory: Option<crate::name_resolution::DeclarationId>,
     pub(super) binding: UnitSymbolId,
     pub(super) receipt_end: crate::type_checking::UnitStatementId,
     pub(super) take: UnitExpressionId,
@@ -291,7 +292,7 @@ impl Checker<'_> {
         ty: crate::type_checking::UnitTypeId,
     ) -> Option<LocalSite> {
         use crate::parser::{
-            Expression, FunctionBody, FunctionForm, Item, Statement, StringPart, VariableKind,
+            Expression, FunctionBody, FunctionForm, Item, Statement, VariableKind,
         };
         let active = self.active_same_backing_item?;
         let ast = self.parsed.ast();
@@ -352,19 +353,11 @@ impl Checker<'_> {
             return None;
         }
         let initializer = self.unit_expression(*initializer);
-        let clone = self.typed.string_operation(initializer)?;
-        if clone.receiver().source_unit() != self.source_unit
-            || clone.kind() != crate::type_checking::StringOperationKind::Clone
-            || clone.result_type() != ty
-            || !self
-                .typed
-                .expression_falls_through(initializer)
-                .unwrap_or(false)
-            || !matches!(ast.expressions().get(clone.receiver().expression()).ok()?.payload(),
-                Expression::String { parts } if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
-        {
-            return None;
-        }
+        let factory = if self.literal_clone_birth(self.parsed, initializer, ty) {
+            None
+        } else {
+            Some(self.exact_nullary_owned_string_factory(initializer, ty)?)
+        };
         let call = |node, symbol, mode| {
             let Statement::Expression { expression } = ast.statements().get(node).ok()?.payload()
             else {
@@ -427,10 +420,99 @@ impl Checker<'_> {
         Some(LocalSite {
             outer,
             initializer,
+            factory,
             binding,
             receipt_end: crate::type_checking::UnitStatementId::new(self.source_unit, *observer),
             take: operand,
         })
+    }
+
+    fn literal_clone_birth(
+        &self,
+        file: &crate::parser::ParsedFile,
+        initializer: UnitExpressionId,
+        ty: crate::type_checking::UnitTypeId,
+    ) -> bool {
+        use crate::parser::{Expression, StringPart};
+        self.typed.string_operation(initializer).is_some_and(|clone| {
+            clone.expression() == initializer
+                && clone.receiver().source_unit() == initializer.source_unit()
+                && clone.kind() == crate::type_checking::StringOperationKind::Clone
+                && clone.result_type() == ty
+                && self.typed.expression_falls_through(initializer) == Some(true)
+                && matches!(file.ast().expressions().get(clone.receiver().expression()).ok().map(|n| n.payload()),
+                    Some(Expression::String { parts }) if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+        })
+    }
+
+    fn exact_nullary_owned_string_factory(
+        &self,
+        initializer: UnitExpressionId,
+        ty: crate::type_checking::UnitTypeId,
+    ) -> Option<crate::name_resolution::DeclarationId> {
+        use crate::parser::{Expression, FunctionBody, FunctionForm, Item};
+        let ast = self.parsed.ast();
+        let Expression::Call {
+            callee,
+            arguments,
+            type_arguments,
+            ..
+        } = ast
+            .expressions()
+            .get(initializer.expression())
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let call = self.typed.call(initializer)?;
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return None;
+        };
+        if !arguments.is_empty()
+            || !type_arguments.is_empty()
+            || !matches!(
+                ast.expressions().get(*callee).ok()?.payload(),
+                Expression::Name
+            )
+            || !call.arguments().is_empty()
+            || !call.instance().type_arguments().is_empty()
+            || call.receiver().is_some()
+            || call.aborts()
+            || call.return_type() != ty
+            || call.result_source() != CallableResultSource::Owned
+            || !self.entered_calls.contains(&initializer)
+            || self.call_dispatch.get(&initializer) != Some(&true)
+            || self.typed.expression_falls_through(initializer) != Some(true)
+        {
+            return None;
+        }
+        let declaration = self.names.index().declarations().get(target.index())?;
+        let file = *self
+            .parsed_sources?
+            .get(&declaration.name_span().source_id())?;
+        let Item::Function {
+            parameters,
+            type_parameters,
+            extension_receiver: None,
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Expression { expression, .. },
+                    ..
+                },
+            ..
+        } = file.ast().items().get(declaration.root()).ok()?.payload()
+        else {
+            return None;
+        };
+        (parameters.is_empty()
+            && type_parameters.is_empty()
+            && self.literal_clone_birth(
+                file,
+                UnitExpressionId::new(declaration.source_unit(), *expression),
+                ty,
+            ))
+        .then_some(target)
     }
 
     pub(super) fn is_nested_return_argument(

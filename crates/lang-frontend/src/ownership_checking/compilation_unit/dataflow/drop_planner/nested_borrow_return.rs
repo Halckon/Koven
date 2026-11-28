@@ -77,7 +77,7 @@ pub(super) struct LocalCustody {
 }
 
 impl DropPlanner<'_, '_> {
-    pub(super) fn record_selected_nested_local_clone_birth(
+    pub(super) fn record_selected_nested_local_birth(
         &mut self,
         root: UnitSymbolId,
         initializer: ExpressionId,
@@ -88,6 +88,19 @@ impl DropPlanner<'_, '_> {
         };
         if site.initializer != self.checker.unit_expression(initializer)
             || !self.loop_boundaries.is_empty()
+        {
+            return;
+        }
+        if let Some(factory) = site.factory
+            && (!self.checker.entered_calls.contains(&site.initializer)
+                || self.checker.call_dispatch.get(&site.initializer) != Some(&true)
+                || self
+                    .checker
+                    .typed
+                    .call(site.initializer)
+                    .is_none_or(|call| {
+                        call.target() != crate::type_checking::UnitCallTarget::Declaration(factory)
+                    }))
         {
             return;
         }

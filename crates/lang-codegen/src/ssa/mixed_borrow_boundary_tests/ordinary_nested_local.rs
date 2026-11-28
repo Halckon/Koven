@@ -14,6 +14,15 @@ use lang_frontend::{
 
 #[test]
 fn ordinary_nested_shared_local_uses_original_owner_and_retires_three_real_loans() {
+    exercise_nested_local(false);
+}
+
+#[test]
+fn ordinary_nested_shared_local_uses_the_real_factory_result_and_retires_three_loans() {
+    exercise_nested_local(true);
+}
+
+fn exercise_nested_local(factory: bool) {
     const PROVIDER: &str = "fun view(source: String): borrow String from source = source";
     const APP: &str = r#"
 fun sink(own value: String): Unit {}
@@ -24,13 +33,17 @@ fun run(): Unit {
 }
 "#;
     let (names_env, env) = standard_environments();
-    for (rooted, early, foreign) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (true, true, false),
-        (true, false, true),
-    ] {
+    let mut cases = vec![
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+    ];
+    if factory {
+        cases.push((true, false, false, true));
+    }
+    for (rooted, early, foreign, invalid_factory) in cases {
         let mut sources = SourceMap::new();
         let app_source = if early {
             APP.replace("    sink(source)\n", "")
@@ -38,14 +51,32 @@ fun run(): Unit {
         } else {
             APP.to_string()
         };
-        let text = if rooted {
-            format!("package q\nimport p.view\n{app_source}")
+        let factory_body = if invalid_factory {
+            "\"kept\""
         } else {
-            format!("{PROVIDER}\n{app_source}")
+            "\"kept\".clone()"
+        };
+        let provider_text = if factory {
+            format!("{PROVIDER}\nfun make(): String = {factory_body}")
+        } else {
+            PROVIDER.to_string()
+        };
+        let app_source = if factory {
+            app_source.replace("\"kept\".clone()", "make()")
+        } else {
+            app_source
+        };
+        let text = if rooted {
+            format!("package q\nimport p.*\n{app_source}")
+        } else {
+            format!("{provider_text}\n{app_source}")
         };
         let (source, app) = parsed(&mut sources, "q/app.ko", &text);
-        let (provider_source, provider) =
-            parsed(&mut sources, "p/view.ko", &format!("package p\n{PROVIDER}"));
+        let (provider_source, provider) = parsed(
+            &mut sources,
+            "p/view.ko",
+            &format!("package p\n{provider_text}"),
+        );
         let (foreign_source, invalid) = parsed(
             &mut sources,
             "r/invalid.ko",
@@ -107,7 +138,7 @@ fun run(): Unit {
         let sink_call = locate("sink(source)");
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if early || foreign {
+        if early || foreign || invalid_factory {
             let (code, diagnostic_source) = if foreign {
                 ("L0131", foreign_source)
             } else {
@@ -235,6 +266,56 @@ fun run(): Unit {
             app.ast().items().get(sink.root()).unwrap().span()
         );
         assert_eq!(arguments.as_slice(), [EntityId::Value(owner)]);
+        if factory {
+            use crate::ssa::model::TerminatorKind;
+            let made = actual(locate("make()").1);
+            let Operation::DirectCall {
+                callee,
+                receiver: None,
+                arguments,
+            } = &made.operation
+            else {
+                panic!("real owner-producing direct call");
+            };
+            assert!(arguments.is_empty());
+            assert_eq!(made.results.as_slice(), [EntityId::Value(owner)]);
+            let maker = module.function(*callee).unwrap();
+            let provider_file = if rooted { &provider } else { &app };
+            assert_eq!(
+                maker.origin.span(),
+                provider_file
+                    .ast()
+                    .items()
+                    .get(declaration("make").root())
+                    .unwrap()
+                    .span()
+            );
+            let produced = maker
+                .instructions
+                .iter()
+                .find(|row| matches!(row.operation, Operation::StringClone { .. }))
+                .unwrap();
+            let [EntityId::Value(value)] = produced.results.as_slice() else {
+                panic!("one actual clone owner");
+            };
+            let [body] = maker.blocks.as_slice() else {
+                panic!("single exact maker body");
+            };
+            assert_eq!(
+                body.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Return {
+                    values: vec![*value]
+                }
+            );
+            assert!(
+                !module
+                    .function(run_fn)
+                    .unwrap()
+                    .instructions
+                    .iter()
+                    .any(|row| matches!(row.operation, Operation::StringClone { .. }))
+            );
+        }
         assert!(
             !body
                 .instructions

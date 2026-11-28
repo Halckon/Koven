@@ -240,14 +240,18 @@ pub(super) fn analyze(
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
         crate::ownership_checking::range_producer::collect_unit(sources, inputs, names, typed)?;
+    let mut parsed_sources = std::collections::HashMap::new();
+    for input in inputs {
+        parsed_sources
+            .entry(input.source_id())
+            .or_insert(input.parsed());
+    }
     for source in names.index().source_units() {
-        let input = inputs
-            .iter()
-            .copied()
-            .find(|input| input.source_id() == source.source_id())
-            .ok_or(OwnershipCheckingError::InvalidUnitSource {
+        let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
+            OwnershipCheckingError::InvalidUnitSource {
                 source_unit: source.id().index(),
-            })?;
+            },
+        )?;
         #[cfg(feature = "d10-catalog-experiment")]
         let source_start = (
             loans.len(),
@@ -258,7 +262,7 @@ pub(super) fn analyze(
         );
         let mut checker = Checker::new(
             sources,
-            input.parsed(),
+            parsed,
             source.id(),
             names,
             typed,
@@ -298,6 +302,7 @@ pub(super) fn analyze(
             checker.analysis_owner = analysis_owner.clone();
         }
         checker.list_forms = Some(&list_forms);
+        checker.parsed_sources = Some(&parsed_sources);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
         checker.test_state.named_direct_requested =
@@ -706,6 +711,7 @@ struct Checker<'a> {
         BTreeMap<UnitExpressionId, super::constant::UnitConstantMaterializationPlan>,
     sources: &'a SourceMap,
     parsed: &'a ParsedFile,
+    parsed_sources: Option<&'a std::collections::HashMap<crate::source::SourceId, &'a ParsedFile>>,
     source_unit: SourceUnitId,
     names: &'a CompilationUnitNames,
     typed: &'a CompilationUnitTypes,
@@ -876,6 +882,7 @@ impl<'a> Checker<'a> {
             constant_materializations: BTreeMap::new(),
             sources,
             parsed,
+            parsed_sources: None,
             source_unit,
             names,
             typed,

@@ -94,7 +94,7 @@ impl DropPlanner<'_, '_> {
             self.bind_replace_consumer(result.replace_consumer, initializer, symbol, state);
             self.bind_normal_header(initializer, symbol, state);
             if kind == crate::parser::VariableKind::Val {
-                self.record_selected_nested_local_clone_birth(symbol, initializer, state);
+                self.record_selected_nested_local_birth(symbol, initializer, state);
             }
             self.inserted_owner(symbol, initializer);
             self.observe_alias_insert(id, symbol, state);

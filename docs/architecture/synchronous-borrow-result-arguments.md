@@ -102,6 +102,12 @@ LLVM 核对外层确实接收内层返回的 loan，最终返回外层 loan，�
 原 String。两布局普通 SSA 和 LLVM 均验证；Mac Rooted 原生输出 `kept`，唯一堆分配仅释放一次。
 提前移交的近例仍拒绝，独立源码错误不发布所有权产物。
 
+同一普通路径另可由真实无参、非泛型直接工厂创建这个局部 owner。只承认经类型检查选中
+的拥有式 String 返回，其实际表达式体是内建字面量 `clone()`。两布局的真实 DirectCall
+结果与后续 RootPlace 和拥有式移交是同一个值；调用方不额外 clone 或析构。两布局通过
+普通 SSA/LLVM，Mac Rooted 原生输出 `kept`，一次堆分配对应一次释放。其他工厂、提前
+移交及独立源码错误仍拒绝。
+
 其他嵌套局部形态、块式或更深返回未由此放开；错来源仍报 L0162，块式近例仍报 L0164。temporary 来源、其余 actual receiver/Inout 来源、间接/内建特殊调用、跨线程、
 上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。
 
