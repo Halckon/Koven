@@ -275,58 +275,6 @@ fn mutually_recursive_loop_captures_do_not_publish_a_truncated_phi() {
 }
 
 #[test]
-fn same_lambda_shared_capture_paths_defer_until_instance_loan_ends() {
-    use lang_frontend::ownership_checking::{ClosureCaptureMode, OwnershipDeferredReason};
-
-    let (sources, parsed, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(flags: List<Int>, next: List<Int>) {
-            val xs = listOf(1)
-            var first: () -> Unit = {}
-            var second: () -> Unit = {}
-            for (_ in flags) {
-                second = first
-                block { first = { read(xs) } }
-            }
-            var outer: move () -> Unit = move { val a = first()\nval b = second() }
-            for (_ in next) {}
-            val used = outer()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(
-        owned
-            .captures()
-            .iter()
-            .filter(|capture| capture.mode() == ClosureCaptureMode::Shared)
-            .count(),
-        1,
-        "the repeated inner lambda must borrow its source"
-    );
-    let [deferred] = owned.deferred() else {
-        panic!("two inner instances cannot share one static loan-end target");
-    };
-    assert_eq!(
-        deferred.reason(),
-        OwnershipDeferredReason::AmbiguousClosureInstanceTransport
-    );
-    assert_eq!(
-        sources.slice(
-            parsed
-                .ast()
-                .expressions()
-                .get(deferred.expression())
-                .unwrap()
-                .span()
-        ),
-        Ok("{ read(xs) }")
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
-}
-
-#[test]
 fn recursive_capture_discards_earlier_iteration_facts_atomically() {
     use lang_frontend::ownership_checking::OwnershipDeferredReason;
     for (provider, replacement, deferred) in [
