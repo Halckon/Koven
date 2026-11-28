@@ -59,6 +59,7 @@ mod owner_transport;
 pub(in crate::ownership_checking::compilation_unit) mod paired_range_association;
 mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
+pub(super) mod nested_range_binding;
 mod pending_call;
 pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
 mod receiver_loan_end;
@@ -99,6 +100,7 @@ use model::{
 pub(super) struct Analysis {
     pub(super) pending_owned_aborts: Vec<pending_owned_abort::UnitPendingOwnedCallable>,
     pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
+    pub(super) nested_range: Option<(UnitSymbolId, crate::ownership_checking::NestedRangeBinding)>,
     pub(super) direct_shared: Option<Box<(Box<direct_replacement::Receipt>, direct_replacement::Projection)>>,
     pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
@@ -238,6 +240,11 @@ type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 struct DropPlanner<'a, 'checker> {
     pending_owned_abort: pending_owned_abort::Tracker,
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
+    nested_range_seal: Option<(
+        UnitExpressionId,
+        UnitSymbolId,
+        crate::ownership_checking::NestedRangeBinding,
+    )>,
     nested_local_planner: BTreeMap<UnitSymbolId, nested_borrow_return::LocalCustody>,
     nested_local_births: BTreeMap<UnitSymbolId, Option<model::OwnedValue>>,
     nested_local_ended: BTreeMap<UnitSymbolId, model::OwnedValue>,
@@ -376,6 +383,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         }
         Self {
             nested_return_seals: BTreeMap::new(),
+            nested_range_seal: None,
             nested_local_planner: BTreeMap::new(),
             nested_local_births: BTreeMap::new(),
             nested_local_ended: BTreeMap::new(),

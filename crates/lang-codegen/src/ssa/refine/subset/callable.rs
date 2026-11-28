@@ -805,6 +805,18 @@ impl Checker<'_, '_> {
         values: &[ExpressionId],
         iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
     ) -> bool {
+        self.arguments_with_nested_range(call, values, iteration, &[])
+    }
+
+    pub(super) fn arguments_with_nested_range(
+        &mut self,
+        call: ExpressionId,
+        values: &[ExpressionId],
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+        nested: &[lang_frontend::ownership_checking::BorrowSourceLoan<
+            lang_frontend::type_checking::UnitExpressionId,
+        >],
+    ) -> bool {
         let Some(descriptor) = self.inputs.typed.call(self.id(call)) else {
             return false;
         };
@@ -839,6 +851,14 @@ impl Checker<'_, '_> {
             let Some(value) = index.map_or(extension_rec, |i| values.get(i).copied()) else {
                 return false;
             };
+            if let Some((source, rest)) = nested.split_first()
+                && index == Some(0)
+            {
+                return mode == ParameterMode::Borrow
+                    && self.id(value) == source.call()
+                    && self.expression_type(value) == Some(parameter)
+                    && self.result_call_with_sources(value, *source, rest);
+            }
             if descriptor.prints_line()
                 && mode == ParameterMode::Borrow
                 && self.string(parameter)

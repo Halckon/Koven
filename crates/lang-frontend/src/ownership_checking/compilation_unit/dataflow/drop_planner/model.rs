@@ -282,6 +282,8 @@ pub(super) struct MultiMerge {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ValueState {
+    pub(super) nested_range_held: Option<super::nested_range_binding::Held>,
+    pub(super) nested_range_ended: Option<super::nested_range_binding::Ended>,
     /// Pure observation scope; never part of value availability or owner eligibility.
     pub(super) forward_scope: Option<super::borrow_forward_transport::ForwardScope>,
     pub(super) multi_continuation: Option<super::action_source::MultiState>,
@@ -404,6 +406,8 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
     }
     // Nested lineage never survives a live continuation merge, even a single survivor.
     merged.nested_forward = None;
+    merged.nested_range_held = None;
+    merged.nested_range_ended = None;
     merged.bounded_forward = None;
     merged.multi_continuation = None;
     merged.multi_merge = multi_merge;

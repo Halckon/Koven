@@ -2,6 +2,13 @@
 use super::*;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn nested_range_binding(
+        &self,
+        binding: crate::name_resolution::UnitSymbolId,
+    ) -> Option<&NestedRangeBinding> {
+        self.nested_ranges.get(&binding)
+    }
+
     fn alternative_owned_terminal(
         &self,
         scope: UnitStatementId,

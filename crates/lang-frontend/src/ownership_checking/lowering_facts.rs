@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Source-qualified handoff present only on a fully validated ordinary Unit.
+    fn nested_range_binding(
+        &self,
+        _binding: crate::name_resolution::UnitSymbolId,
+    ) -> Option<&NestedRangeBinding> {
+        None
+    }
+
     #[doc(hidden)]
     fn alternative_owned_terminal(
         &self,

@@ -34,6 +34,7 @@ type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
 #[derive(Clone, Copy)]
 enum SourceOperandContext<'a> {
     Ordinary,
+    NestedRange(&'a [BorrowSourceLoan<UnitExpressionId>]),
     Reborrow(UnitExpressionId),
     DeclaredEntry(
         crate::ssa::provider::borrow_result::nullable_entry_return::DeclaredOperand,
@@ -160,6 +161,27 @@ impl Builder<'_, '_> {
         forwarded_entry: Option<Slot>,
         early_controls: Option<&BTreeSet<usize>>,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        self.lower_result_call_with_operand(
+            expression,
+            source,
+            span,
+            local_policy,
+            forwarded_entry,
+            early_controls,
+            &[],
+        )
+    }
+
+    fn lower_result_call_with_operand(
+        &mut self,
+        expression: ExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        span: Span,
+        local_policy: Option<Policy>,
+        forwarded_entry: Option<Slot>,
+        early_controls: Option<&BTreeSet<usize>>,
+        nested_range: &[BorrowSourceLoan<UnitExpressionId>],
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let actual = self.ungrouped_expr(expression)?;
         let id = self.unit(actual);
         self.body.forward_plans.source_call(id, source, span)?;
@@ -239,6 +261,11 @@ impl Builder<'_, '_> {
                 SourceOperandContext::Ordinary,
                 SourceOperandContext::Reborrow,
             ),
+        };
+        let context = if nested_range.is_empty() {
+            context
+        } else {
+            SourceOperandContext::NestedRange(nested_range)
         };
         let Some((lowered_args, mut arg_loans, created_loans, view_reads)) = self
             .lower_source_call_arguments(id, &arguments, &descriptor, index, context, call_span)?
@@ -694,6 +721,26 @@ impl Builder<'_, '_> {
                     }
                     forwarded
                 } else if param_slot == source_index
+                    && let SourceOperandContext::NestedRange(chain) = context
+                {
+                    let Some((source, rest)) = chain.split_first() else {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    };
+                    if source.call() != arg_id {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    }
+                    // Do not open the synchronous consumer plan for this operand:
+                    // the actual returned Loan and its parents belong to the Range.
+                    self.lower_result_call_with_operand(
+                        value_expr,
+                        *source,
+                        call_arg_span,
+                        Some(Policy::Scoped),
+                        None,
+                        None,
+                        rest,
+                    )?
+                } else if param_slot == source_index
                     && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))
                     && let Some(source) = self.inputs.inline_range_source(
                         call,
@@ -873,6 +920,28 @@ impl Builder<'_, '_> {
             ),
             span,
         )
+    }
+
+    pub(super) fn lower_nested_range_binding(
+        &mut self,
+        expression: ExpressionId,
+        sources: [BorrowSourceLoan<UnitExpressionId>; 3],
+        span: Span,
+    ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
+        let result = self.lower_range_call_in_context(
+            expression,
+            SourceOperandContext::NestedRange(&sources[1..]),
+            span,
+        )?;
+        if result.as_ref().is_some_and(|(_, _, continued)| {
+            let [entry, first, second] = continued.as_slice() else {
+                return true;
+            };
+            entry == first || entry == second || first == second
+        }) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(result)
     }
 
     fn lower_range_call_in_context(

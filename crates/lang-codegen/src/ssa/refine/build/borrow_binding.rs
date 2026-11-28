@@ -307,8 +307,21 @@ impl Builder<'_, '_> {
             .borrow_binding_initializer(initializer, Some(symbol))
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let nested = self.inputs.owned.nested_range_binding(symbol).is_some();
+        if nested && fact.storage() != BorrowBindingStorage::NewRangeDescriptor {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
         if fact.storage() == BorrowBindingStorage::NewRangeDescriptor {
-            let Some((view, loan, created)) = self.lower_range_call(initializer, span)? else {
+            let result = if nested {
+                let sources = self
+                    .inputs
+                    .nested_range_sources(&fact)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                self.lower_nested_range_binding(initializer, sources, span)?
+            } else {
+                self.lower_range_call(initializer, span)?
+            };
+            let Some((view, loan, created)) = result else {
                 return Ok(Lowered::Diverged);
             };
             self.range_views.insert(symbol, view);
@@ -491,6 +504,14 @@ impl Builder<'_, '_> {
         // still holds them (SPEC-0393).
         let transfer = matches!(point, UnitDropPoint::ControlTransfer(_));
         for fact in ends {
+            if self
+                .inputs
+                .owned
+                .nested_range_binding(fact.binding())
+                .is_some_and(|receipt| receipt.end() != point || transfer)
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
+            }
             let loan = if transfer {
                 self.borrowed.get(&fact.binding()).copied()
             } else {

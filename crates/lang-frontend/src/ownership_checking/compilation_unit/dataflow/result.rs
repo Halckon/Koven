@@ -145,6 +145,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) string_clone_loan_ends:
         Vec<crate::ownership_checking::UnitStringCloneLoanEndFact>,
     pub(in crate::ownership_checking::compilation_unit) loans: Vec<UnitLoanFact>,
+    pub(in crate::ownership_checking::compilation_unit) nested_ranges:
+        BTreeMap<UnitSymbolId, crate::ownership_checking::NestedRangeBinding>,
     pub(in crate::ownership_checking::compilation_unit) borrow_results:
         crate::ownership_checking::borrow_result::UnitBorrowResults,
     pub(in crate::ownership_checking::compilation_unit) value_deliveries:
@@ -256,6 +258,7 @@ impl Analysis {
             string_clone_loan_ends: Default::default(),
             loans: Default::default(),
             borrow_results: Default::default(),
+            nested_ranges: Default::default(),
             value_deliveries: Default::default(),
             receiver_facts: Default::default(),
             conditional_receiver_deliveries: Default::default(),

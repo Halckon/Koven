@@ -599,3 +599,96 @@ impl RefineInputs<'_> {
             })
     }
 }
+
+impl RefineInputs<'_> {
+    /// Shared preflight/Builder intake for the binding-keyed, exact three-link
+    /// authority. Never recover a link from generic synchronous call facts.
+    pub(super) fn nested_range_sources(
+        &self,
+        binding: &super::drop_index::BindingFact,
+    ) -> Option<[lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>; 3]> {
+        use lang_frontend::{
+            ownership_checking::BorrowBindingStorage,
+            parser::Expression,
+            type_checking::{
+                BorrowReturnOrigin, CallableResultSource, ParameterMode, UnitCallTarget,
+            },
+        };
+
+        let symbol = binding.binding();
+        let receipt = self.owned.nested_range_binding(symbol)?;
+        let [carrier, second, first] = receipt.source_chain();
+        let root = receipt.root();
+        let consumed = receipt.consumed_operand();
+        let ast = self.parsed.ast().expressions();
+        let root_reference = |id: UnitExpressionId| {
+            if id.source_unit() != self.source_unit {
+                return None;
+            }
+            let expression = ast.get(id.expression()).ok()?;
+            let span = expression.span();
+            matches!(expression.payload(), Expression::Name)
+                .then(|| self.references.get(&(span.start(), span.end())).copied())
+                .flatten()
+        };
+        if binding.storage() != BorrowBindingStorage::NewRangeDescriptor
+            || symbol.source_unit() != self.source_unit
+            || root.source_unit() != self.source_unit
+            || !matches!(binding.origin(), UnitLoanTarget::Place(place)
+                if place.is_root() && place.root() == root)
+            || binding.initializer() != carrier.call()
+            || binding.source_loan() != Some(carrier)
+            || carrier.argument() != second.call()
+            || second.argument() != first.call()
+            || consumed.source_unit() != self.source_unit
+            || root_reference(first.argument()) != Some(root)
+            || root_reference(consumed) != Some(root)
+        {
+            return None;
+        }
+        for (index, source) in [carrier, second, first].into_iter().enumerate() {
+            let id = source.call();
+            if id.source_unit() != self.source_unit
+                || source.argument().source_unit() != self.source_unit
+                || id == source.argument()
+            {
+                return None;
+            }
+            let Expression::Call { arguments, .. } = ast.get(id.expression()).ok()?.payload()
+            else {
+                return None;
+            };
+            let call = self.typed.call(id)?;
+            let source_formal = call
+                .arguments()
+                .iter()
+                .find(|arg| arg.parameter_index() == 0)?;
+            let selected = arguments.get(source_formal.argument_index())?;
+            if source_formal.mode() != ParameterMode::Borrow
+                || source_formal.argument_index() != 0
+                || selected.value != source.argument().expression()
+                || call.receiver().is_some()
+            {
+                return None;
+            }
+            if index == 0 {
+                if !matches!(call.result_source(), CallableResultSource::Carrier(contract)
+                    if contract.origin() == BorrowReturnOrigin::Parameter(0))
+                {
+                    return None;
+                }
+            } else if arguments.len() != 1
+                || call.arguments().len() != 1
+                || !matches!(call.target(), UnitCallTarget::Declaration(_))
+                || call.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
+                || !self
+                    .source_plan
+                    .call_site(self.source_token, id)
+                    .is_some_and(|site| self.function_ids.contains_key(site.key()))
+            {
+                return None;
+            }
+        }
+        Some([carrier, second, first])
+    }
+}

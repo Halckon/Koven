@@ -188,6 +188,29 @@ impl Checker<'_> {
             call: self.unit_expression(expression),
             argument: source_loan.argument(),
         };
+        let scoped = !copies
+            && super::inline_range_custody::nested_range_binding::is_transport_edge(
+                self,
+                self.unit_expression(call),
+                self.unit_expression(argument),
+                source_loan,
+            );
+        if scoped
+            && state
+                .loans
+                .iter()
+                .filter(|loan| {
+                    loan.owner == ActiveLoanOwner::Call(source_loan.call()) && loan.origin == begin
+                })
+                .count()
+                != 1
+        {
+            return self.emit_borrow_binding_diagnostic(
+                codes::UNSUPPORTED_BORROW_FLOW,
+                "selected borrow transport requires exactly one original active loan",
+                self.parsed.ast().expressions().get(expression)?.span(),
+            );
+        }
         let mut transferred = false;
         state.loans.retain_mut(|loan| {
             if loan.owner != ActiveLoanOwner::Call(self.unit_expression(expression))
@@ -215,6 +238,17 @@ impl Checker<'_> {
                 "borrow argument source handoff is not proven",
                 self.parsed.ast().expressions().get(expression)?.span(),
             );
+        }
+        if scoped {
+            super::inline_range_custody::nested_range_binding::record_transport(
+                self,
+                state,
+                self.unit_expression(call),
+                source_loan,
+                LoanTarget::Place(origin),
+                begin,
+            );
+            return Ok(());
         }
         if let Some(control) = early {
             self.return_borrow_candidates.insert(

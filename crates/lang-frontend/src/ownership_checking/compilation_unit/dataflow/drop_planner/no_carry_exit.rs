@@ -45,6 +45,8 @@ fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
         pending_borrow_results,
         borrow_initializer_sources,
         paired_range_associations: _,
+        nested_range_held,
+        nested_range_ended,
         pending_loans,
         borrow_call_transports,
         borrow_binding_transports,
@@ -67,6 +69,8 @@ fn resources(state: &ValueState) -> Option<&[OwnedValue]> {
         && pending_borrow_results.is_empty()
         && borrow_initializer_sources.is_empty()
         && pending_loans.is_empty()
+        && nested_range_held.is_none()
+        && nested_range_ended.is_none()
         && borrow_call_transports.is_empty()
         && borrow_binding_transports.is_empty()
         && borrow_forward_transports.is_empty()

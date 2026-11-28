@@ -181,6 +181,7 @@ pub(super) fn analyze(
     let mut field_replacements = Vec::new();
     let mut borrow_return_origins = Vec::new();
     let mut no_carry = super::loop_no_carry::CompletedNoCarry::default();
+    let mut nested_ranges = BTreeMap::new();
     let mut borrow_results = crate::ownership_checking::borrow_result::UnitBorrowResults::default();
     #[cfg(feature = "d10-catalog-experiment")]
     let mut catalogs = Vec::new();
@@ -448,6 +449,9 @@ pub(super) fn analyze(
             .forwarded
             .extend(checker.borrow_results.forwarded);
         borrow_results.ends.extend(drop_analysis.no_carry.ends);
+        if let Some((binding, receipt)) = drop_analysis.nested_range {
+            nested_ranges.insert(binding, receipt);
+        }
         borrow_results
             .closed_range_joins
             .extend(checker.borrow_results.closed_range_joins);
@@ -623,6 +627,7 @@ pub(super) fn analyze(
         wrapped_after_child_catalogs,
         no_carry,
         borrow_results,
+        nested_ranges,
         borrow_return_origins,
         callable_provenance,
         iteration_conditional_scopes,
@@ -745,6 +750,7 @@ struct Checker<'a> {
     current_receiver: Option<ReceiverContext>,
     checking_borrow_return: bool,
     nested_borrow_returns: nested_borrow_return::Returns,
+    nested_range: inline_range_custody::nested_range_binding::Selection,
     allowed_borrow_call: Option<ExpressionId>,
     inline_range: Option<inline_range_custody::Scope>,
     no_carry: Option<no_carry::Session>,
@@ -921,6 +927,7 @@ impl<'a> Checker<'a> {
             current_receiver: None,
             checking_borrow_return: false,
             nested_borrow_returns: Default::default(),
+            nested_range: Default::default(),
             allowed_borrow_call: None,
             inline_range: None,
             no_carry: None,

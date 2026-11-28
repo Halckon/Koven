@@ -223,6 +223,7 @@ impl DropPlanner<'_, '_> {
             };
             let record_index = self.iteration_actions.break_checkpoint();
             let binding_end = self.iteration_actions.end_borrow_binding(fact);
+            super::nested_range_binding::end(self, binding, point, state, &binding_end);
             self.checker.fresh_list_body.binding_end(
                 binding,
                 point.into_unit(self.checker.source_unit),

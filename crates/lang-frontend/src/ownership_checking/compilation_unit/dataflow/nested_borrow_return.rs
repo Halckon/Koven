@@ -103,6 +103,39 @@ impl Checker<'_> {
         std::mem::replace(&mut self.nested_borrow_returns.active, selected)
     }
 
+    pub(super) fn select_list_range_pair(
+        &mut self,
+        outer: ExpressionId,
+        root: UnitSymbolId,
+        ty: crate::type_checking::UnitTypeId,
+    ) -> bool {
+        let Some(scope) = self.qualified_nested_string_pair(outer, root, ty) else {
+            return false;
+        };
+        if self.nested_borrow_returns.active.is_some()
+            || self
+                .nested_borrow_returns
+                .expected
+                .contains_key(&scope.outer)
+            || self.nested_borrow_returns.calls.contains_key(&scope.outer)
+            || self.nested_borrow_returns.calls.contains_key(&scope.inner)
+        {
+            return false;
+        }
+        // Only the existing evaluator's exact real two-fact capture can fill this.
+        self.nested_borrow_returns
+            .expected
+            .insert(scope.outer, None);
+        self.nested_borrow_returns
+            .calls
+            .insert(scope.outer, scope.outer);
+        self.nested_borrow_returns
+            .calls
+            .insert(scope.inner, scope.outer);
+        self.nested_borrow_returns.active = Some(scope);
+        true
+    }
+
     pub(super) fn restore_nested_borrow_return(&mut self, prior: Option<Scope>) {
         self.nested_borrow_returns.active = prior;
     }
@@ -533,6 +566,13 @@ impl Checker<'_> {
         outer: UnitExpressionId,
         state: &State,
     ) -> Option<Span> {
+        if let Some(extra) =
+            super::inline_range_custody::nested_range_binding::extra_at_carrier_completion(
+                self, outer, state,
+            )
+        {
+            return Some(extra);
+        }
         let s = self
             .nested_borrow_returns
             .active
@@ -543,14 +583,28 @@ impl Checker<'_> {
             loan.kind() == LoanKind::Shared
                 && matches!(loan.target(), UnitLoanTarget::Place(p) if p.is_root() && p.root() == s.root)
         };
-        let use_fact = self.borrow_results.call_uses.last().filter(|row| {
-            row.call() == s.outer && row.argument() == s.inner && row.expression() == s.inner
-        })?;
+        let synchronous = self.borrow_results.call_uses.last().is_some_and(|row| {
+            row.call() == s.outer
+                && row.argument() == s.inner
+                && row.expression() == s.inner
+                && (row.source_loan().call(), row.source_loan().argument()) == (s.inner, s.operand)
+        });
+        let synchronous = if super::inline_range_custody::nested_range_binding::selected_inner(
+            self, s.outer, s.inner,
+        ) {
+            !synchronous
+                && super::inline_range_custody::nested_range_binding::transport_root(
+                    self, state, s.outer, s.inner,
+                )
+                .is_some()
+        } else {
+            synchronous
+        };
 
         if !root(upstream) || !root(child) || upstream.begin_span() == child.begin_span()
             || (upstream.call(), upstream.argument()) != (s.inner, s.operand)
             || (child.call(), child.argument()) != (s.outer, s.inner)
-            || (use_fact.source_loan().call(), use_fact.source_loan().argument()) != (s.inner, s.operand)
+            || !synchronous
             || state.loans.len() != 2
             || rows.iter().any(|row| !state.loans.iter().any(|live|
                 live.owner == ActiveLoanOwner::Call(outer) && live.kind == LoanKind::Shared && !live.reserved

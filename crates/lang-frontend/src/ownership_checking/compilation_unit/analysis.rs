@@ -201,6 +201,9 @@ pub(super) fn analyze_inner_with_policy(
 
     // No alternate body is published on rejected or incomplete Units.
     let mut owned = owned;
+    if !owned.nested_ranges.is_empty() && !owned.has_valid_ownership_model() {
+        owned.nested_ranges.clear();
+    }
     if let Some(request) = nullable_recurrence {
         if let Some(sealed) = request.seal(&owned, typed) {
             owned.nullable_owned_loop = Some(sealed);

@@ -336,6 +336,11 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
+            nested_ranges: if successful && dataflow.deferred.is_empty() {
+                dataflow.nested_ranges
+            } else {
+                Default::default()
+            },
             borrow_results: if successful && dataflow.deferred.is_empty() {
                 dataflow.borrow_results
             } else {

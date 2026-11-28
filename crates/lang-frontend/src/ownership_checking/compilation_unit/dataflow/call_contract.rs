@@ -114,6 +114,18 @@ impl Checker<'_> {
                     })
                     .flatten();
                 let range_root = range_root.or_else(|| {
+                    (kind == LoanKind::Shared)
+                        .then(|| {
+                            super::inline_range_custody::nested_range_binding::transport_root(
+                                self,
+                                state,
+                                contract.call(),
+                                contract.argument(),
+                            )
+                        })
+                        .flatten()
+                });
+                let range_root = range_root.or_else(|| {
                     self.member_entry_scalar_place(contract, state)
                         .map(UnitLoanTarget::Place)
                 });

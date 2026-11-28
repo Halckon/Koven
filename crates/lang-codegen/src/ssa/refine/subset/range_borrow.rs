@@ -326,8 +326,24 @@ impl Checker<'_, '_> {
         if place.element().is_some() {
             return false;
         }
+        let nested = self.inputs.owned.nested_range_binding(symbol).is_some();
+        if nested && fact.storage() != BorrowBindingStorage::NewRangeDescriptor {
+            return false;
+        }
         if fact.storage() == BorrowBindingStorage::NewRangeDescriptor {
-            if fact.source_loan().is_none() || !place.is_root() || !self.range_call(initializer) {
+            if fact.source_loan().is_none() || !place.is_root() {
+                return false;
+            }
+            let admitted = if nested {
+                self.inputs
+                    .nested_range_sources(&fact)
+                    .is_some_and(|chain| {
+                        self.range_call_with_sources(initializer, None, &chain[1..])
+                    })
+            } else {
+                self.range_call(initializer)
+            };
+            if !admitted {
                 return false;
             }
             self.known.insert(symbol);
@@ -442,6 +458,15 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         source: BorrowSourceLoan<UnitExpressionId>,
     ) -> bool {
+        self.result_call_with_sources(expression, source, &[])
+    }
+
+    pub(super) fn result_call_with_sources(
+        &mut self,
+        expression: ExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        nested: &[BorrowSourceLoan<UnitExpressionId>],
+    ) -> bool {
         let actual = self.ungrouped(expression);
         let id = self.id(actual);
         if source.call() != id {
@@ -494,7 +519,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments(actual, &values)
+        self.arguments_with_nested_range(actual, &values, None, nested)
     }
 
     fn map_require_value(
@@ -563,6 +588,15 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
     ) -> bool {
+        self.range_call_with_sources(expression, iteration, &[])
+    }
+
+    fn range_call_with_sources(
+        &mut self,
+        expression: ExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+        nested: &[BorrowSourceLoan<UnitExpressionId>],
+    ) -> bool {
         let actual = self.ungrouped(expression);
         let id = self.id(actual);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
@@ -600,10 +634,14 @@ impl Checker<'_, '_> {
             // Only the distinct Carrier fact admits an inline borrowed source.
             return (self.container_element(src_ty) == Some(elem_ty)
                 || self.range_view_element(src_ty) == Some(elem_ty))
-                && (inline_source.is_some_and(|source| self.result_call(src, source))
-                    || self.borrowed_move_only_name(src, src_ty)
-                    || self.short_range_argument(src, src_ty)
-                    || self.expression(src))
+                && (if let Some((source, rest)) = nested.split_first() {
+                    self.result_call_with_sources(src, *source, rest)
+                } else {
+                    inline_source.is_some_and(|source| self.result_call(src, source))
+                        || self.borrowed_move_only_name(src, src_ty)
+                        || self.short_range_argument(src, src_ty)
+                        || self.expression(src)
+                })
                 && self.expression(arguments[1].value)
                 && self.expression(arguments[2].value);
         } else if !self
@@ -615,7 +653,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments_at(actual, &values, iteration)
+        self.arguments_with_nested_range(actual, &values, iteration, nested)
     }
 
     pub(super) fn range_size(&mut self, expression: ExpressionId) -> bool {

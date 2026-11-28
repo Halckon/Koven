@@ -45,6 +45,7 @@ impl DropPlanner<'_, '_> {
                     .retain(|pending| *pending != binding);
                 if continues {
                     self.take_selected_nested_local_binding(binding, initializer, state);
+                    super::nested_range_binding::bind(self, binding, initializer, state);
                 }
                 self.commit_borrow_call_handoff(binding, continues, state);
                 if continues {

@@ -75,7 +75,8 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         // 循环动态实例运输尚未有普通结果证明；不把静态绑定 identity 当作循环实例。
-        let selected_fresh = super::fresh_list_body::allows(self, name, initializer, marker, &state);
+        let selected_fresh =
+            super::fresh_list_body::allows(self, name, initializer, marker, &state);
         if !selected_fresh
             && !self.no_carry_allows(name, initializer, marker)
             && self.loop_spans.contains(self.parsed, marker)
@@ -131,9 +132,19 @@ impl Checker<'_> {
         let saved_inline = inline_scope.map(|scope| self.inline_range.replace(scope));
         let selected_nested =
             self.enter_exact_nested_local_binding(marker, name, initializer, actual, &state);
+        let nested_range_binding =
+            call.filter(|carrier| *carrier == initializer)
+                .is_some_and(|carrier| {
+                    super::inline_range_custody::nested_range_binding::arm(
+                        self, name, carrier, actual, &state,
+                    )
+                });
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
+        let pair_inline = nested_range_binding
+            .then(|| super::inline_range_custody::nested_range_binding::disarm(self))
+            .flatten();
         let nested_pair = selected_nested.and_then(|(prior, outer)| {
             self.restore_nested_borrow_return(prior);
             self.nested_borrow_returns.pair(outer).cloned()
@@ -146,6 +157,7 @@ impl Checker<'_> {
                 .filter(|scope| scope.carrier == initializer)
                 .and_then(|scope| scope.loan)
         });
+        let inline = inline.or(pair_inline);
         let mut flows = checked?;
         if self.diagnostics.len() != before {
             return Ok(flows);
@@ -283,6 +295,9 @@ impl Checker<'_> {
                 )?;
                 return Ok(flows);
             }
+            let nested_upstream = nested_upstream.or_else(|| {
+                super::inline_range_custody::nested_range_binding::bind_extra(self, binding, next)
+            });
             let mut transferred = false;
             for loan in &mut next.loans {
                 if loan.owner == ActiveLoanOwner::Call(source.call)

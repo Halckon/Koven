@@ -478,3 +478,5 @@ mod callee_operand_retention;
 mod iteration_local_replay;
 mod read_only_environment;
 mod read_only_environment_transfer;
+
+pub(super) mod nested_list_range;

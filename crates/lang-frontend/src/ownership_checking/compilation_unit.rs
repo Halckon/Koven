@@ -531,6 +531,8 @@ pub struct CompilationUnitOwnership {
     no_carry: loop_no_carry::CompletedNoCarry,
     pub(super) callable_provenance: super::callable_provenance::UnitCallableFacts,
     pub(super) borrow_results: super::borrow_result::UnitBorrowResults,
+    pub(super) nested_ranges:
+        std::collections::BTreeMap<crate::name_resolution::UnitSymbolId, NestedRangeBinding>,
     pub(super) borrow_return_origins:
         Vec<super::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
     iteration_conditional_scopes: Vec<(UnitConditionalReceiverDropFact, Vec<UnitStatementId>)>,
@@ -603,6 +605,14 @@ pub struct CompilationUnitOwnership {
 pub struct ValidatedCompilationUnitOwnership(CompilationUnitOwnership);
 
 impl ValidatedCompilationUnitOwnership {
+    /// Qualified exact nested Range binding authority from the validated Unit.
+    pub fn nested_range_binding(
+        &self,
+        binding: crate::name_resolution::UnitSymbolId,
+    ) -> Option<&NestedRangeBinding> {
+        self.0.nested_ranges.get(&binding)
+    }
+
     /// 返回 recovery product 的只读视图。
     #[must_use]
     pub const fn ownership(&self) -> &CompilationUnitOwnership {
@@ -619,8 +629,10 @@ impl ValidatedCompilationUnitOwnership {
 pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
 pub use dataflow::ConditionalRangeCustody;
+mod nested_range_binding;
 #[doc(hidden)]
 pub use dataflow::drop_planner::nullable_recurrence::SealedNullableLoop;
+pub use nested_range_binding::NestedRangeBinding;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;

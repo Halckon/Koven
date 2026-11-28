@@ -256,6 +256,8 @@ impl DropPlanner<'_, '_> {
         );
         state.paired_range_associations.discard_call(call);
         let selected_nested = self.nested_return_loan_to_keep(call, state);
+        let selected_nested = selected_nested
+            .or_else(|| super::nested_range_binding::retain_carrier(self, call, state));
         for super::model::PendingLoan(action, _, acquisition) in
             state
                 .pending_loans

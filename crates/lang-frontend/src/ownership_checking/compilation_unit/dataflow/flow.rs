@@ -66,6 +66,8 @@ pub(super) struct State {
     pub(super) moved: BTreeMap<UnitSymbolId, Span>,
     pub(super) this_moved: Option<Span>,
     pub(super) loans: Vec<ActiveLoan>,
+    pub(super) selected_range_transport:
+        Option<super::inline_range_custody::nested_range_binding::Transport>,
     pub(super) closures: BTreeMap<UnitSymbolId, BTreeSet<UnitExpressionId>>,
     pub(super) closure_results: BTreeMap<UnitExpressionId, BTreeSet<UnitExpressionId>>,
     /// Freeze captured environments at formation; later source rebinding cannot change them.
@@ -137,6 +139,9 @@ pub(super) fn merge_optional_state(target: &mut Option<State>, source: Option<St
 }
 
 pub(super) fn merge_state(target: &mut State, source: State) {
+    if target.selected_range_transport != source.selected_range_transport {
+        target.selected_range_transport = None;
+    }
     target.origins.merge(&source.origins);
     target.escape_witnesses.merge(source.escape_witnesses);
     target.loop_escape_shadow.merge(source.loop_escape_shadow);

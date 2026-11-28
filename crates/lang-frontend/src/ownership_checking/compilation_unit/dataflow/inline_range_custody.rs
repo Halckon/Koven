@@ -671,6 +671,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn inline_range_argument(&self, call: ExpressionId, argument: ExpressionId) -> bool {
+        if nested_range_binding::selected(self, call, argument) {
+            return true;
+        }
         self.inline_range.as_ref().is_some_and(|scope| {
             scope.carrier == call && scope.producer == argument && scope.loan.is_none()
         })
@@ -683,6 +686,9 @@ impl Checker<'_> {
         loan_start: usize,
         flows: &mut Flows,
     ) -> Result<(), OwnershipCheckingError> {
+        if nested_range_binding::handover(self, carrier, producer, loan_start, flows)? {
+            return Ok(());
+        }
         let Some(next) = flows.next.as_mut() else {
             return Ok(());
         };
@@ -747,3 +753,4 @@ impl Checker<'_> {
 }
 
 pub(in crate::ownership_checking::compilation_unit) mod conditional_custody_tracker;
+pub(super) mod nested_range_binding;

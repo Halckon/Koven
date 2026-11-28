@@ -232,7 +232,24 @@ pub(super) fn finish_analyzed_planner(
             })
         })
         .collect();
+    let nested_range = planner
+        .nested_range_seal
+        .take()
+        .and_then(|(call, binding, receipt)| {
+            use std::collections::btree_map::Entry;
+            match planner.nested_return_seals.entry(call) {
+                Entry::Vacant(slot) => {
+                    slot.insert(true);
+                    Some((binding, receipt))
+                }
+                Entry::Occupied(mut slot) => {
+                    slot.insert(false);
+                    None
+                }
+            }
+        });
     Ok(Analysis {
+        nested_range,
         nested_return_seals: planner
             .nested_return_seals
             .into_iter()
