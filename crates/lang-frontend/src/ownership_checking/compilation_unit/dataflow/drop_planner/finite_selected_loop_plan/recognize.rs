@@ -29,11 +29,28 @@ pub(in super::super::super) enum ShapeRejection {
     FinalQualification,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Completion {
+    Fallthrough,
+    Break(ExpressionId),
+    Continue(ExpressionId),
+}
+
+impl Completion {
+    fn matches(self, id: ExpressionId, expression: &Expression) -> bool {
+        match (self, expression) {
+            (Self::Break(expected), Expression::Break { .. }) => expected == id,
+            (Self::Continue(expected), Expression::Continue { .. }) => expected == id,
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn recognize(
     checker: &Checker<'_>,
     declaration: DeclarationId,
     item: UnitItemId,
-    jump: Option<ExpressionId>,
+    completion: Completion,
 ) -> Result<(Site, StatementId), ShapeRejection> {
     use ShapeRejection::*;
     let mut phase = QualifiedDeclaration;
@@ -114,16 +131,13 @@ pub(super) fn recognize(
             return None;
         };
         let replace = match elements.as_slice() {
-            [replace] => {
-                if jump.is_some() {
-                    return None;
-                }
-                replace
-            }
+            [replace] if matches!(completion, Completion::Fallthrough) => replace,
             [replace, end]
-                if matches!(stmt(*end)?.payload(), Statement::Expression { expression }
-                if Some(*expression) == jump
-                    && matches!(expr(*expression).map(|node| node.payload()), Some(Expression::Break { .. }))) =>
+                if matches!(
+                    stmt(*end)?.payload(),
+                    Statement::Expression { expression }
+                        if completion.matches(*expression, expr(*expression)?.payload())
+                ) =>
             {
                 replace
             }

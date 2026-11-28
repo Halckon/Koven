@@ -11,9 +11,11 @@ pub(in super::super::super) struct ArmedSite {
     site: Site,
     tail: StatementId,
     jump: Option<ExpressionId>,
+    continue_jump: Option<ExpressionId>,
 }
 
 mod check;
+pub(super) mod continue_cut;
 pub(in super::super::super) use check::{Collector, Ready, Stage};
 #[derive(Clone, Debug)]
 struct OnArm {
@@ -25,6 +27,7 @@ struct OnArm {
 
 pub(in super::super) struct Transaction {
     armed: ArmedSite,
+    continue_watch: Option<continue_cut::Watch>,
     arms: [Option<OnArm>; 2],
     commit: Option<(OwnedValue, UnitDropFact, [ActionHandle; 2])>,
     break_prefix: Option<Result<BreakPrefix, &'static str>>,
@@ -42,6 +45,7 @@ impl Transaction {
     pub(in super::super::super) fn new(armed: ArmedSite) -> Self {
         Self {
             armed,
+            continue_watch: None,
             arms: [None, None],
             commit: None,
             break_prefix: None,
@@ -272,8 +276,14 @@ impl DropPlanner<'_, '_> {
         let Some(txn) = self.selected_loop.take() else {
             return;
         };
-        self.completed_selected_loop =
-            Some(self.seal_selected_provider(txn, provider, incoming, completed, normal));
+        self.completed_selected_loop = Some(self.seal_selected_provider(
+            txn,
+            provider,
+            incoming,
+            completed,
+            normal,
+            Backedge::Fallthrough,
+        ));
     }
 
     fn seal_selected_provider(
@@ -283,6 +293,7 @@ impl DropPlanner<'_, '_> {
         incoming: &ValueState,
         completed: &ValueState,
         normal: [ActionHandle; 2],
+        backedge: Backedge,
     ) -> Result<Plan, PlannerRejection> {
         let matching_provider = txn.provider(provider);
         let site = txn.armed.site;
@@ -332,6 +343,7 @@ impl DropPlanner<'_, '_> {
         Plan::seal(
             self.checker.typed,
             site,
+            backedge,
             &self.iteration_actions,
             prior,
             [[&first[0], &first[1]], [&normal[0], &normal[1]]],
@@ -356,7 +368,9 @@ impl DropPlanner<'_, '_> {
 
 impl DropPlanner<'_, '_> {
     pub(in super::super) fn arm_finite_mode(&mut self, ready: Ready) {
-        self.selected_loop = Some(Box::new(Transaction::new(ready.armed)));
+        let mut transaction = Transaction::new(ready.armed);
+        transaction.arm_continue(self.checker);
+        self.selected_loop = Some(Box::new(transaction));
     }
 
     pub(in super::super) fn finite_mode_seal(

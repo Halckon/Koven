@@ -23,6 +23,7 @@ pub(super) struct CheckerMode {
 pub(super) struct Candidate {
     declaration: DeclarationId,
     item: UnitItemId,
+    jump: Option<crate::type_checking::UnitExpressionId>,
 }
 
 pub(super) struct Completed {
@@ -82,31 +83,42 @@ pub(super) fn select_if_needed(
             ))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let mut result = None;
+    let mut natural = None;
+    let mut explicit = None;
+    let mut explicit_collision = false;
     for declaration in names.index().declarations() {
         let Some((parsed, roots)) = source_roots.get(&declaration.source_unit()) else {
             continue;
         };
-        if !roots.contains(&declaration.root().index())
-            || !potential_site(parsed, declaration.root())
-        {
+        if !roots.contains(&declaration.root().index()) {
             continue;
         }
+        let Some(jump) = potential_site(parsed, declaration.root()) else {
+            continue;
+        };
         let item = UnitItemId::new(declaration.source_unit(), declaration.root());
-        if result
-            .replace(Candidate {
-                declaration: declaration.id(),
-                item,
-            })
-            .is_some()
-        {
+        let jump =
+            jump.map(|id| crate::type_checking::UnitExpressionId::new(item.source_unit(), id));
+        let candidate = Candidate {
+            declaration: declaration.id(),
+            item,
+            jump,
+        };
+        if jump.is_some() {
+            explicit_collision |= explicit.replace(candidate).is_some();
+        } else if natural.replace(candidate).is_some() {
             return None;
         }
     }
-    result
+    // Don't let a new lexical lookalike disqualify an existing natural route.
+    // Only one distinct explicit candidate may arm when no natural route was selected.
+    natural.or(if explicit_collision { None } else { explicit })
 }
 
-fn potential_site(parsed: &ParsedFile, root: crate::ast::ItemId) -> bool {
+fn potential_site(
+    parsed: &ParsedFile,
+    root: crate::ast::ItemId,
+) -> Option<Option<crate::ast::ExpressionId>> {
     (|| {
         let ast = parsed.ast();
         let Item::Function {
@@ -143,8 +155,23 @@ fn potential_site(parsed: &ParsedFile, root: crate::ast::ItemId) -> bool {
         let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
             return None;
         };
-        let [inner] = elements.as_slice() else {
-            return None;
+        let (inner, jump) = match elements.as_slice() {
+            [inner] => (inner, None),
+            [inner, end] => {
+                let Statement::Expression { expression } =
+                    ast.statements().get(*end).ok()?.payload()
+                else {
+                    return None;
+                };
+                if !matches!(
+                    ast.expressions().get(*expression).ok()?.payload(),
+                    Expression::Continue { .. }
+                ) {
+                    return None;
+                }
+                (inner, Some(*expression))
+            }
+            _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*inner).ok()?.payload()
         else {
@@ -162,9 +189,8 @@ fn potential_site(parsed: &ParsedFile, root: crate::ast::ItemId) -> bool {
                 ..
             }
         )
-        .then_some(())
+        .then_some(jump)
     })()
-    .is_some()
 }
 
 // End the candidate setup frame before recursive ordinary checking.
@@ -181,10 +207,22 @@ pub(super) fn arm(
             super::super::finite_route::TestPolicy::DisableCandidate
         )
     });
-    if let Some(candidate) =
+    let Some(candidate) =
         candidate.filter(|candidate| candidate.item.source_unit() == checker.source_unit)
-        && let Ok(collector) = Collector::begin(checker, candidate.declaration, candidate.item)
-    {
+    else {
+        return;
+    };
+    let collector = if let Some(jump) = candidate.jump {
+        Collector::begin_continue(
+            checker,
+            candidate.declaration,
+            candidate.item,
+            jump.expression(),
+        )
+    } else {
+        Collector::begin(checker, candidate.declaration, candidate.item)
+    };
+    if let Ok(collector) = collector {
         checker.test_state.finite_mode = Some(CheckerMode::default());
         checker.test_state.selected_owned_loop = Some(Box::new(collector));
     }

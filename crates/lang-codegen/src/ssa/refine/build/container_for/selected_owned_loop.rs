@@ -5,8 +5,8 @@ use crate::ssa::{
     refine::body::{Slot, holder_child::HolderChild},
 };
 use lang_frontend::ownership_checking::{
-    ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource, UnitSelectedOwnedLoop,
-    UnitSelectedOwnedLoopRole as Role,
+    ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
+    UnitIterationExitKind as Exit, UnitSelectedOwnedLoop, UnitSelectedOwnedLoopRole as Role,
 };
 use lang_frontend::type_checking::{SequentialContainerKind, UnitItemId, UnitTypeId};
 
@@ -85,7 +85,7 @@ impl Builder<'_, '_> {
         {
             return Err(missing());
         }
-        let end = UnitDropPoint::AfterStatement(body);
+        let (end, complete_at) = self.selected_owned_completion(sealed, body, rhs, span)?;
         if sealed.normal()
             != [
                 (
@@ -210,6 +210,7 @@ impl Builder<'_, '_> {
             leaves,
             roles,
             select_at,
+            complete_at,
             seed: SeqForFrame {
                 source_loan: seed.source_loan,
                 elem_loan: loan,
@@ -247,6 +248,62 @@ impl Builder<'_, '_> {
         self.finish_selected_owned_terminals(sealed, &phase, zero, thin, span)?;
         self.consumed_finite_provider = Some(provider);
         Ok(true)
+    }
+
+    fn selected_owned_completion(
+        &self,
+        sealed: &UnitSelectedOwnedLoop,
+        body: UnitStatementId,
+        rhs: lang_frontend::type_checking::UnitExpressionId,
+        fallback: Span,
+    ) -> Result<(UnitDropPoint, Span), LoweringError> {
+        use lang_frontend::parser::{AssignmentOperator, Statement};
+        let missing = || error(LoweringErrorKind::MissingFact, fallback);
+        let (kind, point) = sealed.completed_edge();
+        match (kind, point) {
+            (Exit::Fallthrough, UnitDropPoint::AfterStatement(actual)) if actual == body => {
+                Ok((point, fallback))
+            }
+            (Exit::Continue(jump), UnitDropPoint::ControlTransfer(actual))
+                if actual == jump
+                    && jump.source_unit() == self.inputs.source_unit
+                    && body.source_unit() == jump.source_unit()
+                    && rhs.source_unit() == jump.source_unit() =>
+            {
+                let ast = self.inputs.parsed.ast();
+                let stmt = |id| {
+                    ast.statements()
+                        .get(id)
+                        .map(|node| node.payload())
+                        .map_err(|_| missing())
+                };
+                let Statement::Block { elements } = stmt(body.statement())? else {
+                    return Err(missing());
+                };
+                let [replace, edge] = elements.as_slice() else {
+                    return Err(missing());
+                };
+                let (
+                    Statement::Expression { expression: assign },
+                    Statement::Expression { expression: actual },
+                ) = (stmt(*replace)?, stmt(*edge)?)
+                else {
+                    return Err(missing());
+                };
+                if *actual != jump.expression()
+                    || !matches!(self.node(*assign)?.0,
+                    Expression::Assignment { operator: AssignmentOperator::Assign, value, .. } if value == rhs.expression())
+                {
+                    return Err(missing());
+                }
+                let (expression, at) = self.node(jump.expression())?;
+                if !matches!(expression, Expression::Continue { .. }) {
+                    return Err(missing());
+                }
+                Ok((point, at))
+            }
+            _ => Err(missing()),
+        }
     }
 
     fn finish_selected_owned_terminals(
@@ -453,9 +510,12 @@ impl Builder<'_, '_> {
             if self.borrowed.remove(&phase.binding) != Some(loan) {
                 return Err(missing());
             }
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-            self.advance_sequential_cursor(phase.seed, span)?;
-            self.goto(role.header, span)?;
+            // Continue consumes only the current named element. The fresh
+            // holder and child aliases are already installed, with both roots
+            // and the unchanged provider pinned at the destination header.
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), phase.complete_at)?;
+            self.advance_sequential_cursor(phase.seed, phase.complete_at)?;
+            self.goto(role.header, phase.complete_at)?;
         }
         Ok(())
     }
@@ -478,5 +538,6 @@ struct BodyPhase {
     leaves: [lang_frontend::type_checking::UnitExpressionId; 2],
     roles: [RoleCarrier; 2],
     select_at: Span,
+    complete_at: Span,
     seed: SeqForFrame,
 }

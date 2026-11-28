@@ -177,6 +177,7 @@ impl DropPlanner<'_, '_> {
                 self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
             }
         }
+        self.seal_selected_continue(statement_id, state);
         self.observe_direct_continue(statement_id, state);
         self.observe_break_zero(statement_id, state);
         self.seal_direct_break(statement_id, state);
@@ -367,6 +368,7 @@ impl DropPlanner<'_, '_> {
         let point = PlannerDropPoint::ControlTransfer(expression);
         let expression_id = self.checker.unit_expression(expression);
         let observed = self.begin_completed_continue(expression_id, state);
+        let selected = self.begin_selected_continue(expression_id, state);
         let broken = self.begin_completed_break(expression_id, state);
         match self
             .checker
@@ -396,6 +398,9 @@ impl DropPlanner<'_, '_> {
                 }
             }
             _ => {}
+        }
+        if let Some(start) = selected {
+            self.end_selected_continue(state, start);
         }
         if let Some(start) = observed {
             self.end_completed_continue(state, start);

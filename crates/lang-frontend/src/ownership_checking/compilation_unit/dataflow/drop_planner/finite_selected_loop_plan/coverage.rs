@@ -34,7 +34,8 @@ impl FiniteCoverage {
         let [binding] = template.bindings() else {
             return None;
         };
-        let fell = UnitDropPoint::AfterStatement(site.body);
+        let backedge = sealed.backedge.point(site);
+        let kind = sealed.backedge.kind();
         let exhausted = UnitDropPoint::LoopExit(provider);
         let continued = UnitDropPoint::CallReturn(site.terminal);
         if descriptor.statement() != provider
@@ -54,7 +55,7 @@ impl FiniteCoverage {
             || observed.bindings() != template.bindings()
             || expected
                 != [
-                    (provider, Exit::Fallthrough, fell),
+                    (provider, kind, backedge),
                     (provider, Exit::Exhaustion, exhausted),
                 ]
         {
@@ -63,9 +64,9 @@ impl FiniteCoverage {
         let [common, ordinary_empty] = observed.exits() else {
             return None;
         };
-        if common.kind() != Exit::Fallthrough || common.point() != fell
+        if common.kind() != kind || common.point() != backedge
             || !common.actions().iter().eq(sealed.normal.iter().map(|(point, action)| {
-                debug_assert_eq!(*point, fell);
+                debug_assert_eq!(*point, backedge);
                 action
             }))
             || ordinary_empty.kind() != Exit::Exhaustion

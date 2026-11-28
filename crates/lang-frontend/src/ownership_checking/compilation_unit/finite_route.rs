@@ -35,6 +35,10 @@ impl Projection<'_> {
         if body_end != same {
             return false;
         }
+        let (kind, expected_point) = plan.completed_edge();
+        if expected_point != *body_end {
+            return false;
+        }
         let loop_exit = UnitDropPoint::LoopExit(provider);
         let returned = UnitDropPoint::CallReturn(plan.terminal_inputs().2);
         let first = plan.retire_first();
@@ -67,7 +71,7 @@ impl Projection<'_> {
                 .iter()
                 .any(|(_, scopes)| scopes.contains(&provider))
             || !self.iteration_required_exits.iter().eq([
-                (provider, UnitIterationExitKind::Fallthrough, *body_end),
+                (provider, kind, *body_end),
                 (provider, UnitIterationExitKind::Exhaustion, loop_exit),
             ]
             .iter())

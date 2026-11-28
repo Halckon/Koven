@@ -360,7 +360,7 @@ fn verify_actual_break_roles_and_negative(
 }
 
 #[inline(never)]
-fn run_counted_native(program: &Program, entry: FunctionId, rooted: bool) {
+pub(super) fn run_counted_native(program: &Program, entry: FunctionId, rooted: bool) {
     use crate::native_tests::TestDirectory;
     use std::{fs, process::Command};
     let function = program

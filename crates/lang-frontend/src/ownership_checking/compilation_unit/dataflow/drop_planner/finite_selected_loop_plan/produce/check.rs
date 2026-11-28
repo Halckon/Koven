@@ -1,5 +1,6 @@
 //! One non-replaying, scope-owned finite checklist for the real Checker visits.
 use super::super::super::super::{ActiveLoanOwner, ActiveLoanTarget, Flows, State};
+use super::super::recognize::Completion;
 use super::*;
 use crate::name_resolution::DeclarationId;
 
@@ -14,7 +15,7 @@ pub(in super::super::super::super) enum Stage {
     Ready,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super::super::super) enum Rejection {
     OutOfOrder(Stage),
     NonNormal(Stage),
@@ -34,6 +35,7 @@ pub(in super::super::super::super) struct Ready {
 
 pub(in super::super::super::super) struct Collector {
     armed: ArmedSite,
+    completion: Completion,
     owner: Arc<()>,
     next: Stage,
     failed: Option<Rejection>,
@@ -46,7 +48,7 @@ impl Collector {
         declaration: DeclarationId,
         item: UnitItemId,
     ) -> Result<Self, super::super::recognize::ShapeRejection> {
-        Self::begin_mode(checker, declaration, item, None)
+        Self::begin_mode(checker, declaration, item, Completion::Fallthrough)
     }
 
     pub(in super::super::super::super) fn begin_break(
@@ -55,18 +57,40 @@ impl Collector {
         item: UnitItemId,
         jump: crate::ast::ExpressionId,
     ) -> Result<Self, super::super::recognize::ShapeRejection> {
-        Self::begin_mode(checker, declaration, item, Some(jump))
+        Self::begin_mode(checker, declaration, item, Completion::Break(jump))
+    }
+
+    pub(in super::super::super::super) fn begin_continue(
+        checker: &Checker<'_>,
+        declaration: DeclarationId,
+        item: UnitItemId,
+        jump: crate::ast::ExpressionId,
+    ) -> Result<Self, super::super::recognize::ShapeRejection> {
+        Self::begin_mode(checker, declaration, item, Completion::Continue(jump))
     }
 
     fn begin_mode(
         checker: &Checker<'_>,
         declaration: DeclarationId,
         item: UnitItemId,
-        jump: Option<crate::ast::ExpressionId>,
+        completion: Completion,
     ) -> Result<Self, super::super::recognize::ShapeRejection> {
-        let (site, tail) = super::super::recognize::recognize(checker, declaration, item, jump)?;
+        let (site, tail) =
+            super::super::recognize::recognize(checker, declaration, item, completion)?;
         Ok(Self {
-            armed: ArmedSite { site, tail, jump },
+            armed: ArmedSite {
+                site,
+                tail,
+                continue_jump: match completion {
+                    Completion::Continue(jump) => Some(jump),
+                    _ => None,
+                },
+                jump: match completion {
+                    Completion::Break(id) => Some(id),
+                    _ => None,
+                },
+            },
+            completion,
             owner: checker.typed.analysis_owner().clone(),
             next: Stage::Entry,
             failed: None,
@@ -91,13 +115,16 @@ impl Collector {
             .next
             .as_ref()
             .filter(|_| flows.breaks.is_none() && flows.continues.is_none());
-        let state = if self.armed.jump.is_some() && stage == Stage::Completed {
-            flows
+        let state = match (self.completion, stage) {
+            (Completion::Break(_), Stage::Completed) => flows
                 .breaks
                 .as_ref()
-                .filter(|_| flows.next.is_none() && flows.continues.is_none())
-        } else {
-            state
+                .filter(|_| flows.next.is_none() && flows.continues.is_none()),
+            (Completion::Continue(_), Stage::Completed) => flows
+                .continues
+                .as_ref()
+                .filter(|_| flows.next.is_none() && flows.breaks.is_none()),
+            _ => state,
         };
         if let Some(state) = state {
             self.state(stage, state);
@@ -220,18 +247,21 @@ impl Collector {
     }
 
     pub(in super::super::super::super) fn finish(self) -> Result<Ready, Rejection> {
-        if let Some(failed) = self.failed {
-            return Err(failed);
+        Ok(Ready {
+            obstruction: self.verify_completed()?,
+            armed: self.armed,
+            owner: self.owner,
+        })
+    }
+
+    fn verify_completed(&self) -> Result<Span, Rejection> {
+        if let Some(failed) = &self.failed {
+            return Err(failed.clone());
         }
         if self.next != Stage::Ready {
             return Err(Rejection::Incomplete(self.next));
         }
-        Ok(Ready {
-            armed: self.armed,
-            owner: self.owner,
-            obstruction: self
-                .obstruction
-                .ok_or(Rejection::MissingOrConflictingObstruction)?,
-        })
+        self.obstruction
+            .ok_or(Rejection::MissingOrConflictingObstruction)
     }
 }

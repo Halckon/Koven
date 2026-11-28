@@ -362,3 +362,273 @@ fn assert_selected_carrier(source: &str, run: &crate::ssa::model::Function) {
     assert_ne!(x.5, y.5);
     assert_eq!(x.6, y.6);
 }
+
+#[test]
+fn ordinary_exact_conditional_continue_application_keeps_backedge_roles_and_retires_roots() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitIterationExitKind};
+    use lang_frontend::type_checking::{UnitExpressionId, complete_compilation_unit_types};
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) { var f: () -> Unit = {}
+for (flag in flags) { f = if (flag) ({ read(xs) }) else ({ read(ys) })
+continue }
+val used = f() }";
+    const MAIN: &str = "fun main(): Unit {
+val none = listOf<Boolean>(); run(listOf(11), listOf(22), none)
+val yes = listOf(false, true); run(listOf(33), listOf(44), yes)
+val no = listOf(true, false); run(listOf(55), listOf(66), no) }";
+    const BAD: &str = "package z
+fun consume(own value: String): String = value
+fun bad(value: String): Unit { val took = consume(value) }";
+    assert_eq!(SOURCE.len(), 218);
+    for (rooted, near, bad) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, false, true),
+    ] {
+        let text = format!("{SOURCE}\n{MAIN}");
+        let text = if near {
+            text.replace("continue }", "val extra = listOf(1); continue }")
+        } else {
+            text
+        };
+        let text = if rooted {
+            format!("package a\n{text}")
+        } else {
+            text
+        };
+        let mut sources = SourceMap::new();
+        let path = if rooted {
+            "a/a.ko"
+        } else {
+            "finite-continue.ko"
+        };
+        let (id, parsed) = crate::ssa::unit_lower_test_support::parsed(&mut sources, path, &text);
+        let other =
+            bad.then(|| crate::ssa::unit_lower_test_support::parsed(&mut sources, "z/z.ko", BAD));
+        let mut inputs = vec![if rooted {
+            SourceUnitInput::new("src", path, id, &parsed)
+        } else {
+            SourceUnitInput::memory_document(id, &parsed)
+        }];
+        if let Some((id, parsed)) = &other {
+            inputs.push(SourceUnitInput::new("src", "z/z.ko", *id, parsed));
+        }
+        let (names_env, types) = standard_environments();
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed).unwrap();
+        let typed = typed.validate().unwrap();
+        let find = |name| {
+            names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .find(|decl| decl.name() == name)
+                .unwrap()
+        };
+        let run = find("run");
+        let item = UnitItemId::new(run.source_unit(), run.root());
+        let (jump_id, jump_node) = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| sources.slice(node.span()) == Ok("continue"))
+            .unwrap();
+        let jump = UnitExpressionId::new(run.source_unit(), jump_id);
+        let checked =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        if near || bad {
+            assert!(
+                checked
+                    .diagnostics()
+                    .iter()
+                    .any(|row| row.code().to_string() == "L0164")
+            );
+            if bad {
+                assert!(
+                    checked
+                        .diagnostics()
+                        .iter()
+                        .any(|row| row.code().to_string() == "L0133")
+                );
+            }
+            assert!(checked.loans().is_empty() && checked.drops().is_empty());
+            assert!(checked.selected_owned_function(item).is_none());
+            assert!(checked.validate().is_err());
+            continue;
+        }
+        let checked = checked.validate().unwrap_or_else(|why| {
+            panic!(
+                "ordinary checked Continue rooted={rooted}: {:?}",
+                why.diagnostics()
+            )
+        });
+        let view = owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &checked)
+            .unwrap();
+        let receipt = view
+            .ownership()
+            .selected_owned_function(item)
+            .expect("ordinary typed plan");
+        assert_eq!(
+            receipt.completed_edge(),
+            (
+                UnitIterationExitKind::Continue(jump),
+                UnitDropPoint::ControlTransfer(jump)
+            )
+        );
+        let (program, entry) =
+            crate::ssa::unit_lower::lower_owned_unit_with_entry(&view, find("main").id())
+                .unwrap_or_else(|why| panic!("ordinary Continue rooted={rooted}: {why:?}"));
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let function = ordinary_continue_instance(&program, entry);
+        assert_selected_carrier(&text, function);
+        assert_continue_edge_origins(function, jump_node.span());
+        super::conditional_break_intake::run_counted_native(&program, entry, rooted);
+    }
+}
+
+fn ordinary_continue_instance(program: &Program, entry: FunctionId) -> &Function {
+    use crate::ssa::model::Operation;
+    let module = program.module(entry.module()).unwrap();
+    let app = module.function(entry).unwrap();
+    let calls = app
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::DirectCall { callee, .. } => Some(callee),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [run, y_then_x, x_then_y] = calls.as_slice() else {
+        panic!("three ordinary source main calls")
+    };
+    assert_eq!(run, y_then_x);
+    assert_eq!(run, x_then_y);
+    let function = module.function(*run).unwrap();
+    let thunks = function
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::ClosureConstruct { thunk, .. } => Some(thunk),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let [left, right] = thunks.as_slice() else {
+        panic!("two actual normal thunk instances")
+    };
+    let readers = [left, right].map(|id| {
+        let thunk = module.function(*id).unwrap();
+        let targets = thunk
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::DirectCall { callee, .. } => Some(callee),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [reader] = targets.as_slice() else {
+            panic!("actual normal reader declaration")
+        };
+        *reader
+    });
+    assert_eq!(readers[0], readers[1]);
+    assert_ne!(readers[0], *run);
+    assert!(module.function(readers[0]).is_some());
+    function
+}
+
+fn assert_continue_edge_origins(function: &Function, at: Span) {
+    use crate::ssa::model::{
+        BinaryOperator, ClosureCaptureOperand, EntityId, Operation, Origin, TerminatorKind,
+    };
+    let origin = Origin::Source(at);
+    let mut actual = 0;
+    for formation in &function.instructions {
+        let Operation::ClosureConstruct { captures, .. } = &formation.operation else {
+            continue;
+        };
+        let [ClosureCaptureOperand::Shared(child)] = captures.as_slice() else {
+            panic!("actual Shared child")
+        };
+        let block = function.block(formation.block).unwrap();
+        let terminator = block.terminator.as_ref().unwrap();
+        assert_eq!(terminator.origin, origin);
+        let TerminatorKind::Branch(edge) = &terminator.kind else {
+            panic!("Continue must branch")
+        };
+        let [holder] = formation.results.as_slice() else {
+            panic!("real holder")
+        };
+        assert!(
+            edge.arguments.contains(holder) && edge.arguments.contains(&EntityId::Loan(*child))
+        );
+        let header = function.block(edge.target).unwrap();
+        let TerminatorKind::Conditional { when_true, .. } =
+            &header.terminator.as_ref().unwrap().kind
+        else {
+            panic!("receiving role actually guards next delivery")
+        };
+        let delivery = function.block(when_true.target).unwrap();
+        let provider = delivery
+            .instructions
+            .iter()
+            .find_map(|id| {
+                let inst = function.instruction(*id).unwrap();
+                match inst.operation {
+                    Operation::ContainerElementPlace { owner, .. } => Some(owner),
+                    _ => None,
+                }
+            })
+            .expect("existing real provider delivers");
+        let delivered_column = delivery
+            .parameters
+            .iter()
+            .position(|entity| *entity == provider)
+            .unwrap();
+        let header_column = header
+            .parameters
+            .iter()
+            .position(|entity| *entity == when_true.arguments[delivered_column])
+            .unwrap();
+        let carried_provider = edge.arguments[header_column];
+        assert!(
+            matches!(carried_provider, EntityId::Loan(_))
+                && carried_provider != EntityId::Loan(*child)
+        );
+        let edge_ops = block
+            .instructions
+            .iter()
+            .filter_map(|id| {
+                let inst = function.instruction(*id).unwrap();
+                (inst.origin == origin).then_some(inst)
+            })
+            .collect::<Vec<_>>();
+        let [end, advance] = edge_ops.as_slice() else {
+            panic!("Continue must only EndElement then advance the genuine cursor");
+        };
+        assert!(matches!(end.operation, Operation::BorrowEnd { loan }
+            if EntityId::Loan(loan) != carried_provider && loan != *child
+            && !edge.arguments.contains(&EntityId::Loan(loan))));
+        assert!(matches!(
+            advance.operation,
+            Operation::Binary {
+                operator: BinaryOperator::Add,
+                ..
+            }
+        ));
+        let [cursor] = advance.results.as_slice() else {
+            panic!("real new cursor")
+        };
+        assert!(edge.arguments.contains(cursor));
+        actual += 1;
+    }
+    assert_eq!(actual, 6, "two first and four steady exact Continue edges");
+}

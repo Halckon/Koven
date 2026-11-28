@@ -127,6 +127,29 @@ pub(super) struct WorkerLane<'a> {
     pub(super) source: &'a ActionSource,
 }
 
+/// Authentication of the completed body edge, distinct from exhaustion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backedge {
+    Fallthrough,
+    Continue(UnitExpressionId),
+}
+impl Backedge {
+    fn point(self, site: Site) -> UnitDropPoint {
+        match self {
+            Self::Fallthrough => UnitDropPoint::AfterStatement(site.body),
+            Self::Continue(jump) => UnitDropPoint::ControlTransfer(jump),
+        }
+    }
+
+    fn kind(self) -> crate::ownership_checking::UnitIterationExitKind {
+        use crate::ownership_checking::UnitIterationExitKind as Exit;
+        match self {
+            Self::Fallthrough => Exit::Fallthrough,
+            Self::Continue(jump) => Exit::Continue(jump),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Exact finite source-qualified role coverage; frontend-issued only.
 pub struct Plan {
@@ -134,6 +157,7 @@ pub struct Plan {
     typed_owner: Arc<()>,
     site: Site,
     prior: UnitDropFact,
+    backedge: Backedge,
     normal: [LocatedAction; 2],
     zero: [LocatedAction; 5],
     selected: [[LocatedAction; 6]; 2],
@@ -172,6 +196,7 @@ impl Plan {
     pub(super) fn seal(
         typed: &CompilationUnitTypes,
         site: Site,
+        backedge: Backedge,
         parent: &ActionSource,
         prior: UnitDropFact,
         cuts: [[&ActionHandle; 2]; 2],
@@ -195,7 +220,7 @@ impl Plan {
         }
         let source = site.function.source_unit();
         let old_point = PlannerDropPoint::AfterExpression(site.rhs.expression());
-        let body_point = PlannerDropPoint::AfterStatement(site.body.statement());
+        let body_point = backedge.point(site);
         let old_uses = parent.exact_cleanup_cut::<1>(cuts[0], source)?;
         let normal = parent.exact_cleanup_cut::<2>(cuts[1], source)?;
         #[cfg(test)]
@@ -215,16 +240,13 @@ impl Plan {
             || normal
                 != [
                     (
-                        body_point.into_unit(source),
+                        body_point,
                         Action::EndBinding {
                             statement: site.provider,
                             symbol: site.element,
                         },
                     ),
-                    (
-                        body_point.into_unit(source),
-                        Action::EndElement(site.provider),
-                    ),
+                    (body_point, Action::EndElement(site.provider)),
                 ]
         {
             return None;
@@ -252,6 +274,7 @@ impl Plan {
             template: None,
             typed_owner: typed.analysis_owner().clone(),
             site,
+            backedge,
             prior,
             normal,
             zero,
@@ -314,7 +337,17 @@ impl Plan {
         self.prior
     }
 
-    /// The exact shared ordinary iteration fallthrough actions.
+    /// Exact checked body completion; tagged independently of provider exhaustion.
+    pub fn completed_edge(
+        &self,
+    ) -> (
+        crate::ownership_checking::UnitIterationExitKind,
+        UnitDropPoint,
+    ) {
+        (self.backedge.kind(), self.backedge.point(self.site))
+    }
+
+    /// The exact shared cleanup for the checked body-completion edge.
     pub fn normal(&self) -> &[(UnitDropPoint, Action)] {
         &self.normal
     }
