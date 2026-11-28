@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "local_control_derived_branch.rs"]
 mod derived_branch;
+#[path = "local_control_abort_evidence.rs"]
+mod abort_evidence;
 #[path = "local_control_metadata.rs"]
 mod metadata;
 pub(in crate::ssa) use self::short_circuit::boundary::local_control_support as support;
@@ -332,7 +334,7 @@ mod boundary {
         }
     }
 
-    fn scoped(statement: &str) -> String {
+    pub(super) fn scoped(statement: &str) -> String {
         format!(
             r#"
     fun check(flag:Boolean):Unit{{if(flag){{println("true")}}else{{println("false")}}}}
@@ -368,12 +370,6 @@ mod boundary {
         let inner = "if(flag){read(part)}else{read(part)}";
         let outer = format!("if(flag){{{inner}}}else{{read(part)}}");
         reject("nested-if", &scoped(&outer), inner);
-    }
-
-    #[test]
-    fn range_local_control_rejects_abort_arm() {
-        let expression = "if(flag){error(\"stop\")}else{read(part)}";
-        reject("abort-arm", &scoped(expression), expression);
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod closed_range_join;
 mod derived_break;
 pub(in crate::ssa) use derived_break::DerivedReturns;
 mod entry_string;
+mod fatal_range_arm;
 mod lexical_end;
 #[cfg(test)]
 mod lexical_end_work;
@@ -266,6 +267,7 @@ struct ScopeIndexes<'facts> {
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
+    fatal_bodies: fatal_range_arm::Bodies,
 }
 fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
@@ -409,6 +411,13 @@ fn validate_binding<'facts>(
         scope_indexes,
         &mut allowed_controls,
     ));
+    if let (Some(scope), Some(indexes), Some(allowed)) =
+        (scope, scope_indexes, &mut allowed_controls)
+        && let Some(control) =
+            fatal_range_arm::admit(file, names, typed, fact, scope, &indexes.fatal_bodies)
+    {
+        allowed.insert(control.index());
+    }
     let builtin = |expression| match typed
         .expression_type(UnitExpressionId::new(
             fact.binding().source_unit(),
