@@ -602,7 +602,11 @@ fn edge_to(function: &Function, from: BlockId, to: BlockId) -> &Edge {
     .unwrap()
 }
 
-fn linear(function: &Function, mut from: BlockId, stop: Option<BlockId>) -> Vec<BlockId> {
+pub(super) fn linear(
+    function: &Function,
+    mut from: BlockId,
+    stop: Option<BlockId>,
+) -> Vec<BlockId> {
     let mut path = vec![];
     while Some(from) != stop {
         assert!(!path.contains(&from));
@@ -623,7 +627,7 @@ fn linear(function: &Function, mut from: BlockId, stop: Option<BlockId>) -> Vec<
     path
 }
 
-fn origins(function: &Function, entity: EntityId) -> BTreeSet<EntityId> {
+pub(super) fn origins(function: &Function, entity: EntityId) -> BTreeSet<EntityId> {
     let mut origins = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![entity];

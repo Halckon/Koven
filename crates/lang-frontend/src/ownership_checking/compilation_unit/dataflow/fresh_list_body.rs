@@ -13,6 +13,7 @@ use crate::{
 };
 use std::{cell::RefCell, collections::BTreeSet};
 mod guarded;
+mod terminal;
 
 #[derive(Clone, Copy)]
 pub(super) struct Site {
@@ -28,6 +29,7 @@ pub(super) struct Site {
     start: usize,
     ends: usize,
     guard: Option<guarded::Site>,
+    terminal: Option<terminal::Site>,
 }
 
 impl Site {
@@ -103,12 +105,16 @@ pub(super) fn begin(
     let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
         return None;
     };
-    let (local, observe) = match elements.as_slice() {
+    let terminal = terminal::shape(checker, statement, body, elements);
+    let elements = terminal
+        .as_ref()
+        .map_or(elements.as_slice(), |site| &site.local[..]);
+    let (local, observe) = match elements {
         [local, observe] => (local, observe),
         [local, observe, _] => (local, observe),
         _ => return None,
     };
-    let guard = match elements.as_slice() {
+    let guard = match elements {
         [_, _, tail] => Some(guarded::shape(checker, *tail, body)?),
         _ => None,
     };
@@ -200,7 +206,11 @@ pub(super) fn begin(
         return None;
     }
     let condition = guard.map(|shape| shape.condition);
+    let condition = terminal.as_ref().map(|site| site.condition).or(condition);
     let sink = exact_owner_cuts(checker, statement, owner, provider, condition)?;
+    if let Some(terminal) = &terminal {
+        terminal.confirm_sink(checker, owner, sink)?;
+    }
     let site = Site {
         statement,
         binding,
@@ -214,6 +224,7 @@ pub(super) fn begin(
         start: checker.borrow_results.bindings.len(),
         ends: checker.borrow_results.ends.len(),
         guard,
+        terminal,
     };
     Some(site)
 }
@@ -507,6 +518,24 @@ impl Session {
                 row.guarded_cuts.element(site, kind, point, record_index);
                 return;
             }
+            if let Some(terminal) = row.site.terminal {
+                let edge = if kind == UnitIterationExitKind::Return(terminal.jump)
+                    && point == UnitDropPoint::ControlTransfer(terminal.jump)
+                {
+                    2
+                } else if kind == UnitIterationExitKind::Fallthrough
+                    && point == UnitDropPoint::AfterStatement(terminal.body)
+                {
+                    4
+                } else {
+                    0
+                };
+                row.order = row
+                    .order
+                    .filter(|order| edge != 0 && order & 1 != 0 && order & edge == 0)
+                    .map(|order| order | edge);
+                return;
+            }
             row.order =
                 (row.order == Some(1) && kind == UnitIterationExitKind::Fallthrough).then_some(2);
         }
@@ -542,6 +571,32 @@ pub(super) fn settle(
         let witness = witness.borrow();
         let site = witness.site;
         let guarded_jump = site.guarded_jump();
+        if let Some(terminal) = site.terminal {
+            let dropped =
+                dropped_owners.get_or_insert_with(|| dropped_owner_roots(&analysis.drops));
+            if terminal.observed(
+                checker,
+                site,
+                witness.body && witness.order == Some(7),
+                plan,
+                &moves,
+                dropped,
+            ) {
+                provided.insert(expected);
+                plan.fresh_local_borrow = Some(super::super::iteration::FreshLocalBorrow {
+                    binding: site.binding,
+                    initializer: site.initializer,
+                    owner: site.owner,
+                    control: Some(terminal.control),
+                    terminal: Some(super::super::iteration::FreshLocalTerminal {
+                        jump: terminal.jump,
+                        early: terminal.early,
+                        tail: site.sink,
+                    }),
+                });
+            }
+            continue;
+        }
         if witness.body
             && witness.cleanup_complete()
             && checker.entered_calls.contains(&site.sink)
@@ -563,18 +618,7 @@ pub(super) fn settle(
                                 Action::EndSource(expected),
                             ]
                             && !dropped_owners
-                                .get_or_insert_with(|| {
-                                    analysis
-                                        .drops
-                                        .iter()
-                                        .filter_map(|drop| match drop.target() {
-                                            crate::ownership_checking::UnitDropTarget::Named(
-                                                owner,
-                                            ) => Some(owner),
-                                            _ => None,
-                                        })
-                                        .collect::<BTreeSet<_>>()
-                                })
+                                .get_or_insert_with(|| dropped_owner_roots(&analysis.drops))
                                 .contains(&site.owner);
                     }
                     exit.actions() == &[Action::EndElement(expected)]
@@ -601,6 +645,7 @@ pub(super) fn settle(
                 initializer: site.initializer,
                 owner: site.owner,
                 control: site.guard.map(|guard| guard.control),
+                terminal: None,
             });
         }
     }
@@ -614,4 +659,16 @@ pub(super) fn settle(
         }
     }
     Ok(())
+}
+
+fn dropped_owner_roots(
+    drops: &[crate::ownership_checking::UnitDropFact],
+) -> BTreeSet<UnitSymbolId> {
+    drops
+        .iter()
+        .filter_map(|drop| match drop.target() {
+            crate::ownership_checking::UnitDropTarget::Named(owner) => Some(owner),
+            _ => None,
+        })
+        .collect()
 }

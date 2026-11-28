@@ -658,6 +658,14 @@ fn validate_binding<'facts>(
             .get_or_insert_with(Default::default)
             .insert(guard.expression().index());
     }
+    // A terminal is eligible only with the same sealed binding and two distinct Move sites.
+    if let Some((jump, early, tail)) = fresh.and_then(|plan| {
+        plan.fresh_local_borrow_terminal(fact.binding(), fact.initializer(), fact.origin())
+    }) && early != tail
+        && [jump, early, tail].into_iter().all(|id| id.source_unit() == fact.binding().source_unit())
+    {
+        allowed_controls.get_or_insert_with(Default::default).insert(jump.expression().index());
+    }
     crate::ssa::borrow_result_support::binding(
         file,
         fact.marker_span(),
