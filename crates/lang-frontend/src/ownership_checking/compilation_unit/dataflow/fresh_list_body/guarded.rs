@@ -1,4 +1,4 @@
-//! Exact per-lane retirement for a scalar guard with a single real tail continue.
+//! Exact per-lane retirement for a scalar guard with one real tail transfer.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -7,6 +7,7 @@ pub(super) struct Site {
     pub(super) control: UnitExpressionId,
     pub(super) jump: UnitExpressionId,
     pub(super) body: UnitStatementId,
+    pub(super) transfer: UnitIterationExitKind,
 }
 
 #[derive(Default)]
@@ -45,7 +46,7 @@ impl Cuts {
         index: usize,
     ) {
         let lane = match kind {
-            UnitIterationExitKind::Continue(jump) if jump == site.jump => Some(0),
+            transfer if transfer == site.transfer => Some(0),
             UnitIterationExitKind::Fallthrough => Some(1),
             _ => None,
         };
@@ -107,16 +108,17 @@ pub(super) fn shape(checker: &Checker<'_>, tail: StatementId, body: StatementId)
     let Statement::Expression { expression } = ast.statements().get(*jump).ok()?.payload() else {
         return None;
     };
-    if !matches!(
-        ast.expressions().get(*expression).ok()?.payload(),
-        Expression::Continue { .. }
-    ) {
-        return None;
-    }
+    let jump = checker.unit_expression(*expression);
+    let transfer = match ast.expressions().get(*expression).ok()?.payload() {
+        Expression::Continue { .. } => UnitIterationExitKind::Continue(jump),
+        Expression::Break { .. } => UnitIterationExitKind::Break(jump),
+        _ => return None,
+    };
     Some(Site {
         condition,
         control,
-        jump: checker.unit_expression(*expression),
+        jump,
         body: UnitStatementId::new(checker.source_unit, body),
+        transfer,
     })
 }

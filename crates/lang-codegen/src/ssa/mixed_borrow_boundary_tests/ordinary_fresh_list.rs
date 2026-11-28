@@ -170,7 +170,7 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             |id| module.function(id).unwrap().origin.span(),
             sink_span,
             provider_span,
-            false,
+            None,
         );
         if rooted {
             use crate::native_tests::boxed_enum_tests::{
@@ -192,8 +192,10 @@ fn assert_physical_loop(
     declaration_span: impl Fn(crate::ssa::model::FunctionId) -> lang_frontend::source::Span,
     sink_span: lang_frontend::source::Span,
     provider_span: lang_frontend::source::Span,
-    guarded: bool,
+    guard_breaks: Option<bool>,
 ) {
+    let guarded = guard_breaks.is_some();
+    let guard_breaks = guard_breaks == Some(true);
     use crate::ssa::model::{EntityType, PlaceAccess};
     use EntityId::{Loan, Place, Value};
     let entry = scan.entry_block().unwrap();
@@ -313,6 +315,11 @@ fn assert_physical_loop(
         single_origin("actual owning sink operand", *arg),
         owner_entity
     );
+    if guard_breaks {
+        assert!(scan.instructions.iter().all(|row| !matches!(row.operation,
+            Operation::Drop { owner } if origins(scan, Value(owner)) == BTreeSet::from([owner_entity])
+        )), "the original String only moves into the verified tail sink");
+    }
 
     let elem_place = unique("element place on checked loop", &|row| {
         matches!(row.operation, Operation::ContainerElementPlace { .. })
@@ -423,12 +430,24 @@ fn assert_physical_loop(
         };
         let mut prefix = linear(scan, when_true.target, Some(guard_block.id));
         prefix.push(guard_block.id);
-        let lanes = [take, fallthrough].map(|arm| {
-            let mut path = prefix.clone();
-            path.extend(linear(scan, arm.target, Some(header.id)));
-            path
-        });
-        assert_ne!(lanes[0].last(), lanes[1].last(), "distinct real backedges");
+        let lanes = [take, fallthrough]
+            .into_iter()
+            .enumerate()
+            .map(|(index, arm)| {
+                let mut path = prefix.clone();
+                path.extend(linear(
+                    scan,
+                    arm.target,
+                    (!(guard_breaks && index == 0)).then_some(header.id),
+                ));
+                path
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(
+            lanes[0].last(),
+            lanes[1].last(),
+            "distinct real cleanup edges"
+        );
         lanes.into_iter().collect::<Vec<_>>()
     } else {
         vec![linear(scan, when_true.target, Some(header.id))]
@@ -475,7 +494,7 @@ fn assert_physical_loop(
     // actual incoming lane and true delivery must trace to its one original.
     // Otherwise verify_program proved direct dominance and live ownership.
     let mut retired_by_lane = Vec::new();
-    for body in bodies {
+    for (lane, body) in bodies.into_iter().enumerate() {
         let body_ids = ids(&body);
         let at = |id| body_ids.iter().position(|&row| row == id).unwrap();
         let [result_end] = ends(&body_ids, *result)[..] else {
@@ -493,7 +512,22 @@ fn assert_physical_loop(
                 && at(result_end) < at(root_end)
                 && at(root_end) < at(element_end)
         );
-        assert!(ends(&body_ids, *provider).is_empty());
+        let exits_loop = guard_breaks && lane == 0;
+        if exits_loop {
+            let [break_provider_end] = ends(&body_ids, *provider)[..] else {
+                panic!("one provider End on the actual Break");
+            };
+            assert_ne!(break_provider_end, provider_end);
+            assert!(
+                at(element_end) < at(break_provider_end) && at(break_provider_end) < at(sink.id)
+            );
+            assert!(
+                !body.contains(&header.id),
+                "true Break cannot revisit the header"
+            );
+        } else {
+            assert!(ends(&body_ids, *provider).is_empty());
+        }
         for id in [
             elem_place.id,
             element_end,
@@ -507,14 +541,16 @@ fn assert_physical_loop(
         }
 
         retired_by_lane.push([result_end, root_end, element_end]);
-        let backedge = edge_to(scan, *body.last().unwrap(), header.id);
         assert!(!body.contains(&acquire.block) && !exhausted.contains(&acquire.block));
-        if header
-            .parameters
-            .iter()
-            .any(|&arg| origins(scan, arg) == BTreeSet::from([*provider]))
-        {
-            assert!(carried(backedge));
+        if !exits_loop {
+            let backedge = edge_to(scan, *body.last().unwrap(), header.id);
+            if header
+                .parameters
+                .iter()
+                .any(|&arg| origins(scan, arg) == BTreeSet::from([*provider]))
+            {
+                assert!(carried(backedge));
+            }
         }
     }
     if guarded {
@@ -619,6 +655,15 @@ fn origins(function: &Function, entity: EntityId) -> BTreeSet<EntityId> {
 
 #[test]
 fn ordinary_guarded_fresh_list_continue_retires_each_real_backedge() {
+    exercise_guarded_fresh_list(false);
+}
+
+#[test]
+fn ordinary_guarded_fresh_list_break_retires_true_provider_only() {
+    exercise_guarded_fresh_list(true);
+}
+
+fn exercise_guarded_fresh_list(breaks: bool) {
     use lang_frontend::{
         ownership_checking::{
             UnitDropPoint as Point, UnitIterationCleanupAction as Action,
@@ -655,12 +700,13 @@ fun entry(): Unit {
 }
 "#;
     let (names_env, env) = standard_environments();
+    let expected_jump = if breaks { "break" } else { "continue" };
     for (rooted, early, jump, foreign) in [
-        (false, "", "continue", false),
-        (true, "", "continue", false),
-        (false, "", "break", false),
-        (false, "sink(text); ", "continue", false),
-        (true, "", "continue", true),
+        (false, "", expected_jump, false),
+        (true, "", expected_jump, false),
+        (false, "", "if (skip) { break }", false),
+        (false, "sink(text); ", expected_jump, false),
+        (true, "", expected_jump, true),
     ] {
         let mut sources = SourceMap::new();
         let native = rooted && early.is_empty() && jump == "continue" && !foreign;
@@ -707,7 +753,7 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             .unwrap();
         let raw =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if foreign || !early.is_empty() || jump == "break" {
+        if foreign || !early.is_empty() || jump != expected_jump {
             let (code, origin) = if foreign {
                 ("L0131", bad)
             } else {
@@ -753,7 +799,8 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             .expressions()
             .iter()
             .filter_map(|(id, row)| {
-                matches!(row.payload(), Expression::Continue { .. })
+                (matches!(row.payload(), Expression::Continue { .. }) && !breaks
+                    || matches!(row.payload(), Expression::Break { .. }) && breaks)
                     .then_some(UnitExpressionId::new(unit, id))
             })
             .collect::<Vec<_>>()[..]
@@ -782,20 +829,31 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
                     .unwrap()
                     .span()
             ),
-            Ok("if (skip) { continue }")
+            Ok(format!("if (skip) {{ {expected_jump} }}").as_str())
         );
+        let mut true_actions = vec![Action::EndElement(for_id)];
+        let kind = if breaks {
+            true_actions.extend([Action::FinishProvider(for_id), Action::EndSource(for_id)]);
+            Exit::Break(jump)
+        } else {
+            Exit::Continue(jump)
+        };
         let points = [
-            (Exit::Continue(jump), Point::ControlTransfer(jump)),
-            (Exit::Fallthrough, Point::AfterStatement(body)),
+            (kind, Point::ControlTransfer(jump), true_actions),
+            (
+                Exit::Fallthrough,
+                Point::AfterStatement(body),
+                vec![Action::EndElement(for_id)],
+            ),
         ];
-        for (kind, point) in points {
+        for (kind, point, actions) in points {
             let edge = plan
                 .exits()
                 .iter()
                 .find(|edge| edge.kind() == kind)
                 .unwrap();
             assert_eq!(edge.point(), point);
-            assert_eq!(edge.actions(), &[Action::EndElement(for_id)]);
+            assert_eq!(edge.actions(), actions);
             assert_eq!(
                 owned
                     .borrow_results()
@@ -840,7 +898,7 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             |id| module.function(id).unwrap().origin.span(),
             span("sink"),
             provider_span,
-            true,
+            Some(breaks),
         );
         if native {
             use crate::native_tests::boxed_enum_tests::{

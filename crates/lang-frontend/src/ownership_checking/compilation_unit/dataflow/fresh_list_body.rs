@@ -405,13 +405,18 @@ pub(super) fn finish(
             && !state.moved.contains_key(&site.owner)
             && state.loans.iter().all(|loan| !matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == site.owner))
     };
-    if flow.breaks.is_none()
-        && match site.guarded_jump() {
-            None => flow.continues.is_none(),
-            Some(_) => flow.continues.as_ref().is_some_and(|continued| {
-                no_local_state(continued) && incoming.loans == continued.loans
-            }),
+    let cleaned = |edge: &State| no_local_state(edge) && incoming.loans == edge.loans;
+    let abrupt = match site.guard.map(|guard| guard.transfer) {
+        None => flow.breaks.is_none() && flow.continues.is_none(),
+        Some(UnitIterationExitKind::Continue(_)) => {
+            flow.breaks.is_none() && flow.continues.as_ref().is_some_and(cleaned)
         }
+        Some(UnitIterationExitKind::Break(_)) => {
+            flow.continues.is_none() && flow.breaks.as_ref().is_some_and(cleaned)
+        }
+        _ => false,
+    };
+    if abrupt
         && binding.binding() == site.binding
         && binding.initializer() == site.initializer
         && binding.storage() == BorrowBindingStorage::BorrowedStorage
@@ -528,6 +533,7 @@ pub(super) fn settle(
         }
     }
     let mut provided = BTreeSet::new();
+    let mut dropped_owners = None;
     for plan in &mut analysis.iterations {
         let expected = plan.descriptor().statement();
         let Some(witness) = primary.get(&expected) else {
@@ -542,11 +548,36 @@ pub(super) fn settle(
             && checker.call_dispatch.get(&site.sink) == Some(&true)
             && moves.get(&(site.sink, site.owner)) == Some(&1)
             && plan.exits().len() == if guarded_jump.is_some() { 3 } else { 2 }
-            && guarded_jump.is_none_or(|jump| {
+            && site.guard.is_none_or(|guard| {
                 plan.exits().iter().any(|exit| {
-                    exit.kind() == Kind::Continue(jump)
-                        && exit.point() == UnitDropPoint::ControlTransfer(jump)
-                        && exit.actions() == &[Action::EndElement(expected)]
+                    if exit.kind() != guard.transfer
+                        || exit.point() != UnitDropPoint::ControlTransfer(guard.jump)
+                    {
+                        return false;
+                    }
+                    if matches!(guard.transfer, Kind::Break(_)) {
+                        return exit.actions()
+                            == &[
+                                Action::EndElement(expected),
+                                Action::FinishProvider(expected),
+                                Action::EndSource(expected),
+                            ]
+                            && !dropped_owners
+                                .get_or_insert_with(|| {
+                                    analysis
+                                        .drops
+                                        .iter()
+                                        .filter_map(|drop| match drop.target() {
+                                            crate::ownership_checking::UnitDropTarget::Named(
+                                                owner,
+                                            ) => Some(owner),
+                                            _ => None,
+                                        })
+                                        .collect::<BTreeSet<_>>()
+                                })
+                                .contains(&site.owner);
+                    }
+                    exit.actions() == &[Action::EndElement(expected)]
                 })
             })
             && plan.exits().iter().any(|exit| {
