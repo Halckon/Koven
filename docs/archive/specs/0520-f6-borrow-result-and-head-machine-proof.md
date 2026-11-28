@@ -1,10 +1,10 @@
 # SPEC-0520：F6 第二十片 `borrow_result` 与 `declaration_head` 借用返回、局部借用守卫与扩展接收者前瞻双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第二十片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
 | 前置 Spec | [SPEC-0519](0519-f6-lambda-body-machine-proof.md) |
@@ -40,4 +40,4 @@
 
 - [x] `F6BorrowResult.lean` 零告警构建与 5 条定理核心公理白名单本机通过（仅依赖 `propext`）
 - [x] `verify_explicit_result_action_and_borrow_local_contract`、`verify_borrow_local_start_tail_exhaustive` 与 `verify_extension_receiver_head_exhaustive` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`borrow_result_tests`（5/5，含两个生产入口端到端用例）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（20 片 / 132 定理 / 53 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（20 片 / 132 定理 / 53 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

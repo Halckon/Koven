@@ -1,10 +1,10 @@
 # SPEC-0524：F6 第二十四片 `class` 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十四片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第二十四片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
 | 前置 Spec | [SPEC-0523](0523-f6-expression-machine-proof.md) |
@@ -39,4 +39,4 @@
 
 - [x] `F6Class.lean` 零告警构建与 5 条定理核心公理白名单本机通过（零外部公理）
 - [x] `verify_classifier_kind_and_member_context_policies_exhaustive`、`verify_classifier_name_boundary_and_enum_body_stop_exhaustive` 与 `verify_class_field_and_enum_param_invalid_prefix_exhaustive` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`class::kernel_tests`（4/4）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（24 片 / 152 定理 / 65 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（24 片 / 152 定理 / 65 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

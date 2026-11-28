@@ -1,10 +1,10 @@
 # SPEC-0525：F6 第二十五片 `core` 递归守卫、逆向有效词法扫描与上下文传播双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十五片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第二十五片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
 | 前置 Spec | [SPEC-0524](0524-f6-class-machine-proof.md) |
@@ -41,4 +41,4 @@
 
 - [x] `F6Core.lean` 零告警构建与 5 条定理核心公理白名单本机通过（仅依赖 `propext`）
 - [x] `verify_recursion_depth_and_body_context_propagation`、`verify_previous_significant_end_len_6` 与 `verify_if_else_tail_and_recovery_boundary_guards_exhaustive` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`core_tests`（4/4）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（25 片 / 157 定理 / 68 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（25 片 / 157 定理 / 68 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

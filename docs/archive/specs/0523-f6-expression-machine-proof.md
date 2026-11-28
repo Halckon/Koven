@@ -1,10 +1,10 @@
 # SPEC-0523：F6 第二十三片 `expression` 前缀运算符、`when` 条件分派、`return` 守卫、括号分组尾与字符串闭合双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十三片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第二十三片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
 | 前置 Spec | [SPEC-0522](0522-f6-operator-machine-proof.md) |
@@ -39,4 +39,4 @@
 
 - [x] `F6Expression.lean` 零告警构建与 5 条定理核心公理白名单本机通过（零外部公理）
 - [x] `verify_prefix_operator_and_when_condition_dispatch_exhaustive`、`verify_return_value_and_string_missing_closer_guards` 与 `verify_group_non_poison_tail_action_exhaustive` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`expression_tests`（4/4）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（23 片 / 147 定理 / 62 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（23 片 / 147 定理 / 62 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

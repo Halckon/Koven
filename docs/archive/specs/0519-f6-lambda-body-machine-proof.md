@@ -1,17 +1,17 @@
 # SPEC-0519：F6 第十九片 `lambda` 块体循环分派、分号跳过、缺失闭合与 `const val` 守卫双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第十九片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第十九片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
-| 前置 Spec | [SPEC-0518](../../archive/specs/0518-f6-type-ref-machine-proof.md) |
+| 前置 Spec | [SPEC-0518](0518-f6-type-ref-machine-proof.md) |
 | 基线 | `main@f7ad5fd7` |
 | 分支 | `feature/spec-0519-f6-lambda-body` |
 
-本 Spec 承接 [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) 与 [SPEC-0518](../../archive/specs/0518-f6-type-ref-machine-proof.md)，
+本 Spec 承接 [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) 与 [SPEC-0518](0518-f6-type-ref-machine-proof.md)，
 对 [lambda.rs](../../../crates/lang-frontend/src/parser/engine/lambda.rs) 中的 lambda 体循环动作分派（`Stop`/`SkipSemicolon`/`ParseElement`）、连续分号跳过、不支持符号识别（`,`/`->`）、缺失右花括号诊断守卫与不支持形式 `const val` 双词法单元消费内核交付 **Lean 4（模型定理：2 条 `unbounded` + 4 条 `complete finite domain`）+ Kani（零堆分配生产 Rust 符号检验）** 双轨证明，并接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml)。
 生产解析行为与公开 Rust API 零变化，不引入 Cargo 生产依赖，不宣称全输入生产 G4。
 
@@ -42,4 +42,4 @@
 
 - [x] `F6LambdaBody.lean` 零告警构建与 6 条定理核心公理白名单本机通过（仅依赖 `propext`、`Quot.sound`）
 - [x] `verify_lambda_body_loop_action_and_unsupported_symbol`、`verify_lambda_body_missing_closer_and_const_val_guards` 与 `verify_lambda_body_semicolon_skip_len_6` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`lambda_tests`（4/4，含生产入口 `lambda_body_production_entry_skips_consecutive_semicolons_and_parses_element`）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（19 片 / 127 定理 / 50 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（19 片 / 127 定理 / 50 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

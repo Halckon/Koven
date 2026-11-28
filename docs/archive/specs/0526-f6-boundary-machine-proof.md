@@ -1,10 +1,10 @@
 # SPEC-0526：F6 第二十六片 `boundary` 起始集层级、`NameContext` 停止一致性与修饰符/恢复映射双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十六片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done（历史归档） · **读取时机**：实施或验收 F6 第二十六片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 1 局部形式化验证（F6 延伸） |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
 | 前置 Spec | [SPEC-0525](0525-f6-core-machine-proof.md) |
@@ -12,7 +12,7 @@
 | 分支 | `feature/spec-0519-f6-lambda-body` |
 
 本 Spec 承接 [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) 与 [SPEC-0525](0525-f6-core-machine-proof.md)，
-对 [boundary.rs](../../../crates/lang-frontend/src/parser/engine/boundary.rs) 中此前未被 [SPEC-0508](../../archive/specs/0508-f6-stops-lattice-machine-proof.md) 覆盖的核心纯逻辑——词法起始集包含与互斥层级、`NameContext::is_stop_kind` 与 `NameContext::recovery_stops` 双向一致性、`declaration_modifier_start` 三路可选偏移最小值、`DeclarationStops::keeps_unproved_angle_comma` 以及 `TypeStops::supertype_element_recovery` 归属映射——交付 **Lean 4（模型定理：1 条 `unbounded` + 4 条 `complete finite domain`）+ Kani（零堆分配生产 Rust 符号检验）** 双轨证明，并接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml)。
+对 [boundary.rs](../../../crates/lang-frontend/src/parser/engine/boundary.rs) 中此前未被 [SPEC-0508](0508-f6-stops-lattice-machine-proof.md) 覆盖的核心纯逻辑——词法起始集包含与互斥层级、`NameContext::is_stop_kind` 与 `NameContext::recovery_stops` 双向一致性、`declaration_modifier_start` 三路可选偏移最小值、`DeclarationStops::keeps_unproved_angle_comma` 以及 `TypeStops::supertype_element_recovery` 归属映射——交付 **Lean 4（模型定理：1 条 `unbounded` + 4 条 `complete finite domain`）+ Kani（零堆分配生产 Rust 符号检验）** 双轨证明，并接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml)。
 生产解析行为与公开 Rust API 零变化，不引入 Cargo 生产依赖，不宣称全输入生产 G4。
 
 ## 1. 交付合同
@@ -41,4 +41,4 @@
 
 - [x] `F6Boundary.lean` 零告警构建与 5 条定理核心公理白名单本机通过（仅依赖 `propext`、`Classical.choice`、`Quot.sound`）
 - [x] `verify_boundary_starter_hierarchy_and_disjointness_exhaustive`、`verify_name_context_stop_and_recovery_alignment_exhaustive` 与 `verify_modifier_start_min_and_angle_comma_and_supertype_recovery` 本机 Kani 0.68.0 实跑通过（3/3 harnesses, 0 failures），`boundary_tests`（4/4）单测、`cargo fmt --check` 与 `cargo clippy --all-targets` 通过
-- [ ] 接入 `parser-formal-f6.yml`（26 片 / 162 定理 / 71 harness），待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 接入 `parser-formal-f6.yml`（26 片 / 162 定理 / 71 harness），经 PR #499 远端主 CI 与 F6 双轨作业实跑验收合入 `main@e428bc5d` 并归档

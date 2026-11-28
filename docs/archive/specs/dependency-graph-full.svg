@@ -6,7 +6,7 @@
   </defs>
   <rect width="54216" height="9664" fill="#ffffff"/>
   <rect x="40" y="30" width="49648" height="9562" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="24864" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，486 份）</text>
+  <text x="24864" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，494 份）</text>
   <rect x="49752" y="30" width="2128" height="6982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="50816" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="51944" y="8118" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1087,14 +1087,14 @@
   <path d="M 3612 312 C 3612 344, 2292 344, 2292 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2292 468 C 2292 500, 1500 500, 1500 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 624 C 1500 656, 972 656, 972 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1092 734 C 25432 734, 25432 890, 49772 890" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 936 C 49892 968, 49892 968, 49892 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1092 C 49892 1124, 49892 1124, 49892 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1248 C 49892 1280, 49892 1280, 49892 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1404 C 49892 1436, 49892 1436, 49892 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1560 C 49892 1592, 49892 1592, 49892 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1716 C 49892 1748, 49892 1748, 49892 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 49892 1872 C 49892 1904, 49892 1904, 49892 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 972 780 C 972 812, 708 812, 708 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 708 936 C 708 968, 708 968, 708 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 708 1092 C 708 1124, 444 1124, 444 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 444 1248 C 444 1280, 708 1280, 708 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 708 1404 C 708 1436, 444 1436, 444 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 444 1560 C 444 1592, 708 1592, 708 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 708 1716 C 708 1748, 444 1748, 444 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 444 1872 C 444 1904, 1764 1904, 1764 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3275,44 +3275,44 @@
   <text x="972" y="729" text-anchor="middle" font-size="13">F6 第十八片 type_r</text>
   <text x="972" y="747" text-anchor="middle" font-size="13">ef 函数类型起始、扩展接收</text>
   <text x="972" y="765" text-anchor="middle" font-size="13">者点号停止、proven_…</text>
-  <rect x="49772" y="844" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0519</text>
-  <text x="49892" y="885" text-anchor="middle" font-size="13">F6 第十九片 lambda</text>
-  <text x="49892" y="903" text-anchor="middle" font-size="13"> 块体循环分派、分号跳过、缺</text>
-  <text x="49892" y="921" text-anchor="middle" font-size="13">失闭合与 const va…</text>
-  <rect x="49772" y="1000" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0520</text>
-  <text x="49892" y="1041" text-anchor="middle" font-size="13">F6 第二十片 borrow</text>
-  <text x="49892" y="1059" text-anchor="middle" font-size="13">_result 与 decl</text>
-  <text x="49892" y="1077" text-anchor="middle" font-size="13">aration_head …</text>
-  <rect x="49772" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0521</text>
-  <text x="49892" y="1197" text-anchor="middle" font-size="13">F6 第二十一片 decla</text>
-  <text x="49892" y="1215" text-anchor="middle" font-size="13">ration 常量恢复、函数</text>
-  <text x="49892" y="1233" text-anchor="middle" font-size="13">返回分派、参数模式前瞻与值…</text>
-  <rect x="49772" y="1312" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0522</text>
-  <text x="49892" y="1353" text-anchor="middle" font-size="13">F6 第二十二片 opera</text>
-  <text x="49892" y="1371" text-anchor="middle" font-size="13">tor 非法相邻运算符、表达</text>
-  <text x="49892" y="1389" text-anchor="middle" font-size="13">式/类型起始、毒化层级与中…</text>
-  <rect x="49772" y="1468" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0523</text>
-  <text x="49892" y="1509" text-anchor="middle" font-size="13">F6 第二十三片 expre</text>
-  <text x="49892" y="1527" text-anchor="middle" font-size="13">ssion 前缀运算符、wh</text>
-  <text x="49892" y="1545" text-anchor="middle" font-size="13">en 条件分派、retur…</text>
-  <rect x="49772" y="1624" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1647" text-anchor="middle" font-size="13" font-weight="600">SPEC-0524</text>
-  <text x="49892" y="1665" text-anchor="middle" font-size="13">F6 第二十四片 class</text>
-  <text x="49892" y="1683" text-anchor="middle" font-size="13"> 分类器策略、成员上下文规则</text>
-  <text x="49892" y="1701" text-anchor="middle" font-size="13">、名称/枚举边界与非法前缀…</text>
-  <rect x="49772" y="1780" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1803" text-anchor="middle" font-size="13" font-weight="600">SPEC-0525</text>
-  <text x="49892" y="1821" text-anchor="middle" font-size="13">F6 第二十五片 core </text>
-  <text x="49892" y="1839" text-anchor="middle" font-size="13">递归守卫、逆向有效词法扫描与</text>
-  <text x="49892" y="1857" text-anchor="middle" font-size="13">上下文传播双轨证明</text>
-  <rect x="49772" y="1936" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="49892" y="1959" text-anchor="middle" font-size="13" font-weight="600">SPEC-0526</text>
-  <text x="49892" y="1977" text-anchor="middle" font-size="13">F6 第二十六片 bound</text>
-  <text x="49892" y="1995" text-anchor="middle" font-size="13">ary 起始集层级、Name</text>
-  <text x="49892" y="2013" text-anchor="middle" font-size="13">Context 停止一致性…</text>
+  <rect x="588" y="844" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="708" y="867" text-anchor="middle" font-size="13">SPEC-0519</text>
+  <text x="708" y="885" text-anchor="middle" font-size="13">F6 第十九片 lambda</text>
+  <text x="708" y="903" text-anchor="middle" font-size="13"> 块体循环分派、分号跳过、缺</text>
+  <text x="708" y="921" text-anchor="middle" font-size="13">失闭合与 const va…</text>
+  <rect x="588" y="1000" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="708" y="1023" text-anchor="middle" font-size="13">SPEC-0520</text>
+  <text x="708" y="1041" text-anchor="middle" font-size="13">F6 第二十片 borrow</text>
+  <text x="708" y="1059" text-anchor="middle" font-size="13">_result 与 decl</text>
+  <text x="708" y="1077" text-anchor="middle" font-size="13">aration_head …</text>
+  <rect x="324" y="1156" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="444" y="1179" text-anchor="middle" font-size="13">SPEC-0521</text>
+  <text x="444" y="1197" text-anchor="middle" font-size="13">F6 第二十一片 decla</text>
+  <text x="444" y="1215" text-anchor="middle" font-size="13">ration 常量恢复、函数</text>
+  <text x="444" y="1233" text-anchor="middle" font-size="13">返回分派、参数模式前瞻与值…</text>
+  <rect x="588" y="1312" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="708" y="1335" text-anchor="middle" font-size="13">SPEC-0522</text>
+  <text x="708" y="1353" text-anchor="middle" font-size="13">F6 第二十二片 opera</text>
+  <text x="708" y="1371" text-anchor="middle" font-size="13">tor 非法相邻运算符、表达</text>
+  <text x="708" y="1389" text-anchor="middle" font-size="13">式/类型起始、毒化层级与中…</text>
+  <rect x="324" y="1468" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="444" y="1491" text-anchor="middle" font-size="13">SPEC-0523</text>
+  <text x="444" y="1509" text-anchor="middle" font-size="13">F6 第二十三片 expre</text>
+  <text x="444" y="1527" text-anchor="middle" font-size="13">ssion 前缀运算符、wh</text>
+  <text x="444" y="1545" text-anchor="middle" font-size="13">en 条件分派、retur…</text>
+  <rect x="588" y="1624" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="708" y="1647" text-anchor="middle" font-size="13">SPEC-0524</text>
+  <text x="708" y="1665" text-anchor="middle" font-size="13">F6 第二十四片 class</text>
+  <text x="708" y="1683" text-anchor="middle" font-size="13"> 分类器策略、成员上下文规则</text>
+  <text x="708" y="1701" text-anchor="middle" font-size="13">、名称/枚举边界与非法前缀…</text>
+  <rect x="324" y="1780" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="444" y="1803" text-anchor="middle" font-size="13">SPEC-0525</text>
+  <text x="444" y="1821" text-anchor="middle" font-size="13">F6 第二十五片 core </text>
+  <text x="444" y="1839" text-anchor="middle" font-size="13">递归守卫、逆向有效词法扫描与</text>
+  <text x="444" y="1857" text-anchor="middle" font-size="13">上下文传播双轨证明</text>
+  <rect x="1644" y="1936" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="1959" text-anchor="middle" font-size="13">SPEC-0526</text>
+  <text x="1764" y="1977" text-anchor="middle" font-size="13">F6 第二十六片 bound</text>
+  <text x="1764" y="1995" text-anchor="middle" font-size="13">ary 起始集层级、Name</text>
+  <text x="1764" y="2013" text-anchor="middle" font-size="13">Context 停止一致性…</text>
 </svg>
