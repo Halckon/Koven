@@ -3,6 +3,15 @@ use super::*;
 
 #[test]
 fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
+    assert_indexed_nullable_entry_returns(false);
+}
+
+#[test]
+fn indexed_nullable_entry_returns_forward_declared_storage_after_narrowing() {
+    assert_indexed_nullable_entry_returns(true);
+}
+
+fn assert_indexed_nullable_entry_returns(narrowed: bool) {
     // Same declaration/interplay as the published dual-layout frontend positive.
     let text = r#"
         fun view(source: Int?): borrow Int? from source = source
@@ -18,6 +27,8 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
         fun run(source: Int?, flag: Boolean) { observe(wrap((source), flag)) }
         fun entry(): Unit { run(null, true); run(7, false); run(7, true); run(null, false) }
     "#;
+    let guarded = text.replace("if (flag)", "if (source != null)");
+    let text = if narrowed { guarded.as_str() } else { text };
     let mut sources = SourceMap::new();
     let (source, parsed) =
         crate::ssa::unit_lower_test_support::parsed(&mut sources, "nullable-mixed-return.ko", text);
@@ -74,13 +85,18 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
         else {
             panic!("actual entry carries source then Boolean guard")
         };
-        let TerminatorKind::Conditional {
-            when_true,
-            when_false,
-            ..
-        } = &wrapper.blocks[0].terminator.as_ref().unwrap().kind
-        else {
-            panic!("actual typed Boolean split")
+        let (when_true, when_false) = match &wrapper.blocks[0].terminator.as_ref().unwrap().kind {
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } if !narrowed => (when_true, when_false),
+            TerminatorKind::NullableBranch {
+                when_non_null,
+                when_null,
+                ..
+            } if narrowed => (when_non_null, when_null),
+            other => panic!("expected actual qualified return split: {other:?}"),
         };
         for (mut edge, forward) in [(when_true, true), (when_false, false)] {
             let mut origin = *initial;
@@ -102,6 +118,12 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
                     .iter()
                     .filter(|inst| inst.block == block.id)
                 {
+                    if narrowed
+                        && forward
+                        && matches!(instruction.operation, Operation::NullableTake { .. })
+                    {
+                        continue; // Copyable nullable guard may open/consume its own proof.
+                    }
                     let Operation::BorrowCall {
                         callee,
                         source,
@@ -139,7 +161,7 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
             assert!(returned, "branch must reach actual BorrowReturn");
         }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-        if layout != 0 {
+        if layout != 0 && !narrowed {
             continue;
         }
         let directory = crate::native_tests::TestDirectory::create();
@@ -159,13 +181,15 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
             b"null\nseven\nseven\nnull\n",
         );
     }
-    // Opt-in proof is still absent when the source itself is smart-cast.
-    let narrowed = text.replace("if (flag)", "if (source != null)");
+    // A null-guarded true edge does not prove the payload is present.
+    let unsupported = text
+        .replace("if (source != null)", "if (source == null)")
+        .replace("if (flag)", "if (source == null)");
     let mut sources = SourceMap::new();
     let (input, parsed) = crate::ssa::unit_lower_test_support::parsed(
         &mut sources,
         "nullable-mixed-narrowed-negative.ko",
-        &narrowed,
+        &unsupported,
     );
     let inputs = [SourceUnitInput::memory_document(input, &parsed)];
     let (names, typed, owned) =
@@ -182,12 +206,12 @@ fn indexed_nullable_entry_returns_reach_default_unit_verifier() {
         &sources, &inputs, &names, &types, &typed, &owned, entry,
     )
     .err()
-    .expect("nullable smart cast cannot use whole-entry proof");
+    .expect("opposite guard cannot authorize the exact narrowed path");
     assert_eq!(blocked.kind, LoweringErrorKind::UnsupportedNode);
-    let marker = narrowed.find("fun wrap").unwrap();
+    let marker = unsupported.find("fun wrap").unwrap();
     assert_eq!(
         blocked.span.unwrap().start(),
-        marker + narrowed[marker..].find("borrow").unwrap()
+        marker + unsupported[marker..].find("borrow").unwrap()
     );
 
     let wrong = text

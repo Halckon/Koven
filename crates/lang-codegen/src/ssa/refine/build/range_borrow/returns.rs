@@ -1,7 +1,33 @@
 //! Borrow-return and carrier-return lowering in the refined CFG.
 use super::*;
+use crate::ssa::refine::body::BlockRef;
 
 impl Builder<'_, '_> {
+    // Ordinary forwarding cannot return its source loan across an argument branch yet.
+    // Gotos on the single execution path can be coalesced by the emitter.
+    pub(super) fn require_straight_line_result_arguments(
+        &self,
+        mut block: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let exit = self.current(span)?;
+        for _ in 0..self.body.blocks.len() {
+            if block == exit {
+                return Ok(());
+            }
+            let current = &self.body.blocks[block.0];
+            let (terminator, split_span) = current
+                .terminator
+                .as_ref()
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+            match terminator {
+                RTerm::Goto(next) if !current.folded_condition => block = *next,
+                _ => return Err(error(LoweringErrorKind::UnsupportedNode, *split_span)),
+            }
+        }
+        Err(error(LoweringErrorKind::InvalidModel, span))
+    }
+
     pub(in crate::ssa::refine::build) fn lower_borrow_return(
         &mut self,
         control_expr: ExpressionId,

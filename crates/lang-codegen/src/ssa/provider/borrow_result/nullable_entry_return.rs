@@ -6,7 +6,9 @@ use lang_frontend::{
     ownership_checking::{
         BorrowReturnOriginFact, LoanKind, UnitBorrowForwardTransportFact, UnitLoanFact,
     },
-    parser::{Expression, FunctionBody, FunctionForm, Item, Statement},
+    parser::{
+        BinaryOperator, Expression, FunctionBody, FunctionForm, Item, LiteralKind, Statement,
+    },
 };
 use std::collections::HashMap;
 
@@ -23,6 +25,7 @@ struct NullableEntryReturnProof {
     forwarded_return: UnitExpressionId,
     forwarded_value: UnitExpressionId,
     source: BorrowSourceLoan<UnitExpressionId>,
+    declared_operand: Option<DeclaredOperand>,
 }
 
 struct ReturnSite {
@@ -31,7 +34,15 @@ struct ReturnSite {
     forwarded: Option<BorrowSourceLoan<UnitExpressionId>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct DeclaredOperand {
+    pub(in crate::ssa) argument: UnitExpressionId,
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) target: UnitTypeId,
+}
+
 pub(in crate::ssa) struct Plans {
+    declared_operands: HashMap<UnitExpressionId, DeclaredOperand>,
     declarations: HashMap<DeclarationId, NullableEntryReturnProof>,
     returns: HashMap<UnitExpressionId, ReturnSite>,
 }
@@ -48,7 +59,15 @@ impl Plans {
             return None;
         }
         let mut returns = HashMap::new();
+        let mut declared_operands = HashMap::new();
         for proof in declarations.values() {
+            if let Some(operand) = proof.declared_operand
+                && declared_operands
+                    .insert(proof.forwarded_value, operand)
+                    .is_some()
+            {
+                return None;
+            }
             for (key, value, forward) in [
                 (
                     proof.forwarded_return,
@@ -75,7 +94,15 @@ impl Plans {
         Some(Self {
             declarations,
             returns,
+            declared_operands,
         })
+    }
+
+    pub(in crate::ssa) fn declared_operand(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<DeclaredOperand> {
+        self.declared_operands.get(&call).copied()
     }
 
     pub(in crate::ssa) fn admits(&self, declaration: DeclarationId) -> bool {
@@ -106,6 +133,9 @@ struct Candidate {
     call: UnitExpressionId,
     argument: UnitExpressionId,
     leaf_operand: UnitExpressionId,
+    narrowed_guard: Option<UnitExpressionId>,
+    declared: UnitTypeId,
+    inner: UnitTypeId,
 }
 
 fn shape(
@@ -120,6 +150,10 @@ fn shape(
     };
     let root = parameter.symbol()?;
     let ty = parameter.ty();
+    let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty) else {
+        return None;
+    };
+    let inner = *inner;
     if contract.origin() != BorrowReturnOrigin::Parameter(0)
         || parameter.mode() != ParameterMode::Borrow
         || flag.mode() != ParameterMode::Borrow
@@ -127,8 +161,7 @@ fn shape(
         || callable.return_type() != ty
         || callable.receiver().is_some()
         || !callable.type_parameters().is_empty()
-        || !matches!(typed.types().get(ty), Some(UnitTypeKind::Nullable(inner))
-            if typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+        || typed.types().get(inner) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
     {
         return None;
     }
@@ -193,6 +226,23 @@ fn shape(
     {
         return None;
     }
+    let (guard_name, guard_symbol, narrowed_guard) =
+        match ast.expressions().get(*condition).ok()?.payload() {
+            Expression::Name => (*condition, flag_symbol, None),
+            Expression::Binary {
+                left,
+                operator: BinaryOperator::NotEqual,
+                right,
+                ..
+            } if matches!(
+                ast.expressions().get(*right).ok()?.payload(),
+                Expression::Literal(LiteralKind::Null)
+            ) =>
+            {
+                (*left, root, Some(id(*condition)))
+            }
+            _ => return None,
+        };
     let Statement::ControlBody { elements } = ast.statements().get(*then_branch).ok()?.payload()
     else {
         return None;
@@ -234,9 +284,10 @@ fn shape(
     }
     let whole_operand = id(argument.value);
     let leaf_operand = id(ungroup(argument.value)?);
+    let operand_type = if narrowed_guard.is_some() { inner } else { ty };
     if typed.symbol_type(root) != Some(ty)
-        || typed.expression_type(whole_operand) != Some(ty)
-        || typed.expression_type(leaf_operand) != Some(ty)
+        || typed.expression_type(whole_operand) != Some(operand_type)
+        || typed.expression_type(leaf_operand) != Some(operand_type)
     {
         return None;
     }
@@ -244,7 +295,7 @@ fn shape(
         declaration,
         marker: key(unit, contract.marker_span()),
         names: [
-            (key(unit, name_span(*condition)?), flag_symbol),
+            (key(unit, name_span(guard_name)?), guard_symbol),
             (key(unit, name_span(direct_value)?), root),
             (key(unit, name_span(leaf_operand.expression())?), root),
         ],
@@ -255,6 +306,9 @@ fn shape(
         call,
         argument: whole_operand,
         leaf_operand,
+        narrowed_guard,
+        declared: ty,
+        inner,
     })
 }
 
@@ -350,24 +404,58 @@ fn collect(
 
     // Shape discovery must not perform a linear non_null_use lookup per
     // operand: unrelated smart casts may occupy most of this table.
-    let narrowed_operands: std::collections::HashSet<_> = typed
-        .non_null_uses()
-        .iter()
-        .map(|fact| {
-            visit(6);
-            fact.expression()
-        })
-        .collect();
+    let mut narrowed_operands = HashMap::new();
+    for fact in typed.non_null_uses() {
+        visit(6);
+        unique(&mut narrowed_operands, fact.expression(), *fact);
+    }
+    let mut guards = HashMap::new();
+    if candidates.iter().any(|c| c.narrowed_guard.is_some()) {
+        for fact in typed.null_comparisons() {
+            visit(8);
+            unique(&mut guards, fact.expression(), *fact);
+        }
+    }
 
     candidates
         .into_iter()
         .filter_map(|c| {
             visit(7);
-            if narrowed_operands.contains(&c.argument)
-                || narrowed_operands.contains(&c.leaf_operand)
+            let declared_operand = if let Some(guard) = c.narrowed_guard {
+                let comparison = guards.get(&guard).copied().flatten()?;
+                let same_read = |id| {
+                    narrowed_operands
+                        .get(&id)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|row| {
+                            row.symbol() == c.root
+                                && row.declared_type() == c.declared
+                                && row.narrowed_type() == c.inner
+                        })
+                };
+                // Group may not itself publish a use, but cannot conflict with
+                // the authenticated leaf or alter its checked effective type.
+                if comparison.symbol() != c.root
+                    || comparison.nullable_type() != c.declared
+                    || !comparison.non_null_when_true()
+                    || !same_read(c.leaf_operand)
+                    || (narrowed_operands.contains_key(&c.argument) && !same_read(c.argument))
+                {
+                    return None;
+                }
+                Some(DeclaredOperand {
+                    argument: c.argument,
+                    root: c.root,
+                    target: c.declared,
+                })
+            } else if narrowed_operands.contains_key(&c.argument)
+                || narrowed_operands.contains_key(&c.leaf_operand)
             {
                 return None;
-            }
+            } else {
+                None
+            };
             if !c.names.iter().all(|(at, symbol)| {
                 references.get(at).copied().flatten() == Some(&UnitReferenceTarget::Symbol(*symbol))
             }) {
@@ -417,6 +505,7 @@ fn collect(
                     forwarded_return: c.forwarded_return,
                     forwarded_value: c.call,
                     source,
+                    declared_operand,
                 },
             ))
         })
@@ -466,7 +555,7 @@ fn nullable_entry_return_collector_reads_real_unit_rows_once() {
         ];
         let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
         let owned = owned.ownership();
-        let mut visits = [0; 8];
+        let mut visits = [0; 9];
         let parsed = crate::ssa::lowering_support::parsed_by_source_unit(&inputs, &names).unwrap();
         let proofs = collect(&parsed, &names, typed.types(), owned, |table| {
             visits[table] += 1
@@ -488,6 +577,7 @@ fn nullable_entry_return_collector_reads_real_unit_rows_once() {
                 owned.borrow_forward_transports().len(),
                 typed.types().non_null_uses().len(),
                 count * 2,
+                0,
             ]
         );
         for proof in proofs.values() {

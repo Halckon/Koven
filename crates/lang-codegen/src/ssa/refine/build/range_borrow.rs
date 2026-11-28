@@ -26,7 +26,7 @@ use crate::ssa::{
     borrow_result_support::ordinary_local::Policy,
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeKind},
-    refine::body::{BlockRef, ROp, RTerm, Slot},
+    refine::body::{ROp, RTerm, Slot},
 };
 
 type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
@@ -35,6 +35,10 @@ type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
 enum SourceOperandContext<'a> {
     Ordinary,
     Reborrow(UnitExpressionId),
+    DeclaredEntry(
+        crate::ssa::provider::borrow_result::nullable_entry_return::DeclaredOperand,
+        Slot,
+    ),
     Iteration(&'a lang_frontend::ownership_checking::UnitIterationOwnershipPlan),
     CarrierReturn {
         upstream: BorrowSourceLoan<UnitExpressionId>,
@@ -223,18 +227,21 @@ impl Builder<'_, '_> {
         let target = self.ssa_type(self.expression_type(actual)?, span)?;
         let argument_entry = self.current(call_span)?;
         let proof_source = reborrow_proof.then_some(source.argument());
+        let context = match (
+            forwarded_entry,
+            self.inputs
+                .drop_index
+                .and_then(|index| index.nullable_entry_returns())
+                .and_then(|plans| plans.declared_operand(id)),
+        ) {
+            (Some(entry), Some(operand)) => SourceOperandContext::DeclaredEntry(operand, entry),
+            _ => proof_source.map_or(
+                SourceOperandContext::Ordinary,
+                SourceOperandContext::Reborrow,
+            ),
+        };
         let Some((lowered_args, mut arg_loans, created_loans, view_reads)) = self
-            .lower_source_call_arguments(
-                id,
-                &arguments,
-                &descriptor,
-                index,
-                proof_source.map_or(
-                    SourceOperandContext::Ordinary,
-                    SourceOperandContext::Reborrow,
-                ),
-                call_span,
-            )?
+            .lower_source_call_arguments(id, &arguments, &descriptor, index, context, call_span)?
         else {
             return Ok(None);
         };
@@ -360,31 +367,6 @@ impl Builder<'_, '_> {
             }
         }
         Ok(Some(controls))
-    }
-
-    // Ordinary forwarding cannot return its source loan across an argument branch yet.
-    // Gotos on the single execution path can be coalesced by the emitter.
-    fn require_straight_line_result_arguments(
-        &self,
-        mut block: BlockRef,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let exit = self.current(span)?;
-        for _ in 0..self.body.blocks.len() {
-            if block == exit {
-                return Ok(());
-            }
-            let current = &self.body.blocks[block.0];
-            let (terminator, split_span) = current
-                .terminator
-                .as_ref()
-                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
-            match terminator {
-                RTerm::Goto(next) if !current.folded_condition => block = *next,
-                _ => return Err(error(LoweringErrorKind::UnsupportedNode, *split_span)),
-            }
-        }
-        Err(error(LoweringErrorKind::InvalidModel, span))
     }
 
     fn lower_map_require_result(
@@ -618,6 +600,24 @@ impl Builder<'_, '_> {
         let mut delivered = Vec::new();
         for (param_slot, value_expr, call_arg_span, mode, param_ty) in call_args {
             let arg_id = self.unit(value_expr);
+            if let SourceOperandContext::DeclaredEntry(operand, entry) = context {
+                if mode != ParameterMode::Borrow
+                    || param_slot != source_index
+                    || arg_id != operand.argument
+                    || self.c(param_ty) != self.c(operand.target)
+                    || self.borrowed.get(&operand.root) != Some(&entry)
+                    || self.body.slots.get(entry.0)
+                        != Some(&EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: self.ssa_type(self.c(param_ty), call_arg_span)?,
+                        })
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
+                }
+                lowered_slots[param_slot] = Some(entry);
+                arg_loans.insert(arg_id, Vec::new());
+                continue;
+            }
             if mode == ParameterMode::Borrow {
                 if source_index == 0
                     && param_slot == 1
