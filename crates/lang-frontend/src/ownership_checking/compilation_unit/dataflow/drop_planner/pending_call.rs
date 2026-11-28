@@ -30,6 +30,7 @@ pub(super) struct PendingTemporary {
     pub(super) loop_depth: usize,
     prior_symbols: Vec<UnitSymbolId>,
     closure: Option<ExpressionId>,
+    owned_callable_carrier: Option<std::sync::Arc<super::pending_owned_abort::Carrier>>,
     iteration_scopes: Vec<crate::type_checking::UnitStatementId>,
 }
 
@@ -312,6 +313,25 @@ impl DropPlanner<'_, '_> {
         })
     }
 
+    pub(super) fn attach_owned_callable_carrier(
+        &self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        carrier: Option<std::sync::Arc<super::pending_owned_abort::Carrier>>,
+        state: &mut ValueState,
+    ) {
+        if let Some(carrier) = carrier
+            && let Some(pending) = state.pending_temporaries.last_mut()
+            && pending.control == call
+            && pending.target == PendingOwner::Temporary(argument)
+            && pending.transfers_at_call
+            && pending.closure.is_none()
+            && pending.owner.is_none()
+        {
+            pending.owned_callable_carrier = Some(carrier);
+        }
+    }
+
     pub(super) fn register_pending_temporary(
         &self,
         control: ExpressionId,
@@ -451,6 +471,20 @@ impl DropPlanner<'_, '_> {
                 fact.conditional_temporary =
                     pending.rc_projection == Some(RcProjectionLifetime::Conditional);
                 self.push_fact(fact);
+                if let Some(carrier) = pending.owned_callable_carrier.as_ref()
+                    && pending.transfers_at_call
+                    && pending.owner.is_none()
+                    && pending.closure.is_none()
+                {
+                    self.pending_owned_abort.abandoned(
+                        self.checker,
+                        pending.control,
+                        expression,
+                        point,
+                        carrier,
+                        &self.facts[before..],
+                    );
+                }
                 self.observe_callback_temporary(point, &pending, before);
             }
             PendingOwner::This(receiver) => {
@@ -493,6 +527,7 @@ impl DropPlanner<'_, '_> {
             loop_depth: self.loop_boundaries.len(),
             prior_symbols: state.values.iter().map(|value| value.symbol).collect(),
             closure,
+            owned_callable_carrier: None,
             iteration_scopes: state
                 .iterations
                 .iter()
@@ -512,6 +547,13 @@ impl DropPlanner<'_, '_> {
                 continue;
             }
             let mut pending = state.pending_temporaries.remove(index);
+            if let Some(carrier) = pending.owned_callable_carrier.as_ref()
+                && pending.transfers_at_call
+                && let PendingOwner::Temporary(operand) = pending.target
+            {
+                self.pending_owned_abort
+                    .delivered(self.checker, control, operand, point, carrier);
+            }
             if pending.transfers_at_call
                 && let PendingOwner::Temporary(argument) = pending.target
                 && let Some(carrier) = pending.replace_call_consumer.take()

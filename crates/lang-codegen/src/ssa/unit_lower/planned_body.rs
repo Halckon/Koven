@@ -202,6 +202,37 @@ impl PlannedBodyContext<'_> {
                 plan.instance.span(),
             ));
         }
+        let pending_owned_callee = source_plan.is_pending_owned_instance(plan.instance.key());
+        let pending_owned_body = pending_owned_callee
+            || source_plan.has_pending_owned_calls(plan.instance.source_token());
+        if pending_owned_body && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        if pending_owned_callee {
+            let missing = || lowering_error(LoweringErrorKind::MissingFact, plan.instance.span());
+            let [(0, token)] = plan.instance.key().callable_arguments() else {
+                return Err(missing());
+            };
+            let expected = callable_abi.token_type(source_plan, *token, plan.instance.span())?;
+            let Some((_, parameters, modes, _, _)) = refine_entry.as_ref() else {
+                return Err(missing());
+            };
+            let [first, _] = parameters.as_slice() else {
+                return Err(missing());
+            };
+            if modes != &[ParameterMode::Value, ParameterMode::Borrow]
+                || module
+                    .function(plan.id)
+                    .and_then(|func| func.entity(*first))
+                    .map(|value| value.ty)
+                    != Some(EntityType::Value(expected))
+            {
+                return Err(missing());
+            }
+        }
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -258,6 +289,12 @@ impl PlannedBodyContext<'_> {
                 carrier_return,
             };
             let route = crate::ssa::refine::route(&inputs);
+            if pending_owned_body && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             compatibility = matches!(route, CallableRoute::Compatibility);
             if same_backing && !matches!(route, CallableRoute::Refine) {
                 return Err(lowering_error(

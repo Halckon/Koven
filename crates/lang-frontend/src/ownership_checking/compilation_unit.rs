@@ -116,6 +116,7 @@ pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeClean
 pub use conditional_alias_cleanup::{
     UnitConditionalAliasCleanup, UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup,
 };
+pub use dataflow::drop_planner::pending_owned_abort::UnitPendingOwnedCallable;
 pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
 pub use replacement_choice_cleanup::UnitReplacementChoiceCleanup;
 mod iteration;
@@ -516,6 +517,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitStatementId, UnitNestedCallableCleanup>,
     pub(super) conditional_alias_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
+    pub(super) pending_owned_aborts:
+        std::collections::BTreeMap<UnitExpressionId, UnitPendingOwnedCallable>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
     pub(super) named_callable_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,

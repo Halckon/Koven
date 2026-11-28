@@ -253,7 +253,7 @@ pub(super) fn declare(
                 typed.types().get(concrete),
                 Some(UnitTypeKind::Function { .. })
             ) {
-                {
+                if parameter.mode() == ParameterMode::Borrow {
                     let view = callable_abi::view_type(
                         module,
                         typed,
@@ -263,6 +263,33 @@ pub(super) fn declare(
                     )?;
                     callable_abi.record_view(concrete, view);
                     view
+                } else if parameter.mode() == ParameterMode::Value
+                    && parameter_types.is_empty()
+                    && source_plan.is_pending_owned_instance(instance.key())
+                {
+                    let [(0, token)] = instance.key().callable_arguments() else {
+                        return Err(lowering_error(
+                            LoweringErrorKind::MissingFact,
+                            parameter.span(),
+                        ));
+                    };
+                    let physical =
+                        callable_abi.token_type(&source_plan, *token, parameter.span())?;
+                    if !matches!(module.type_kind(physical),
+                        Some(crate::ssa::model::SsaTypeKind::ConcreteClosure { captures, .. })
+                        if matches!(captures.as_slice(), [field] if field.mode == crate::ssa::model::ClosureCaptureMode::Owned))
+                    {
+                        return Err(lowering_error(
+                            LoweringErrorKind::InvalidModel,
+                            parameter.span(),
+                        ));
+                    }
+                    physical
+                } else {
+                    return Err(lowering_error(
+                        LoweringErrorKind::UnsupportedNode,
+                        parameter.span(),
+                    ));
                 }
             } else {
                 types.intern(module, typed, concrete, parameter.span())?

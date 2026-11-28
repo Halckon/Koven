@@ -16,6 +16,7 @@ mod container;
 mod container_for;
 mod entry_scalar_argument;
 mod mixed_owned_wrapper;
+mod pending_owned_prefix;
 pub(super) use container_for::first_borrowed_rebind;
 mod control_bridge;
 mod copyable_narrowing;
@@ -163,6 +164,7 @@ pub(super) fn build(
     entities: &[crate::ssa::model::EntityId],
     types: &RefineTypes<'_>,
     selected_list: Option<super::OwnedNestedSite>,
+    pending_owned_formal: Option<(UnitSymbolId, SsaTypeId)>,
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,
@@ -280,7 +282,7 @@ pub(super) fn build(
         builder.body.parameters.push(slot);
         builder.receiver = Some(slot);
     }
-    builder.bind_parameters(entities)?;
+    builder.bind_parameters(entities, pending_owned_formal)?;
     builder.fresh_loop_parameters(inputs.span)?;
     let function_item = inputs
         .function_item
@@ -521,6 +523,7 @@ impl Builder<'_, '_> {
     pub(super) fn bind_parameters(
         &mut self,
         entities: &[crate::ssa::model::EntityId],
+        pending_owned_formal: Option<(UnitSymbolId, SsaTypeId)>,
     ) -> Result<(), LoweringError> {
         if self.inputs.modes.len() != self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
@@ -532,7 +535,10 @@ impl Builder<'_, '_> {
             .zip(entities)
             .zip(&self.inputs.modes)
         {
-            let ty = self.symbol_ssa_type(*symbol, self.inputs.span)?;
+            let ty = match pending_owned_formal {
+                Some((owned, ty)) if *symbol == owned => ty,
+                _ => self.symbol_ssa_type(*symbol, self.inputs.span)?,
+            };
             match (entity, loan_kind(*mode)) {
                 (crate::ssa::model::EntityId::Value(_), None) => {
                     let slot = self.body.slot(EntityType::Value(ty));

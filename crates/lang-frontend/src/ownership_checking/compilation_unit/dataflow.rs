@@ -202,6 +202,7 @@ pub(super) fn analyze(
     let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
+    let mut pending_owned_aborts = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
     let mut previous_picks = Vec::new();
@@ -378,6 +379,7 @@ pub(super) fn analyze(
         wrapped_dual_catalogs.extend(drop_analysis.wrapped_dual_catalog);
         #[cfg(feature = "d10-catalog-experiment")]
         split_source_catalogs.extend(drop_analysis.split_source_catalog);
+        pending_owned_aborts.extend(drop_analysis.pending_owned_aborts);
         #[cfg(feature = "d10-catalog-experiment")]
         wrapped_after_child_catalogs.extend(drop_analysis.wrapped_after_child_catalog);
         no_carry.extend(checker.finish_no_carry_proofs(&drop_analysis.no_carry)?);
@@ -554,6 +556,7 @@ pub(super) fn analyze(
         previous_picks.clear();
         comma_when.clear();
         alternative_terminals.clear();
+        pending_owned_aborts.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
         conditional_aliases.clear();
@@ -585,6 +588,7 @@ pub(super) fn analyze(
         mixed_owned_wrappers,
         comma_when,
         alternative_terminals,
+        pending_owned_aborts,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,

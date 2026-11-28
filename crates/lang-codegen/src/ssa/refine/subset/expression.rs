@@ -414,6 +414,14 @@ impl Checker<'_, '_> {
             }
             Expression::Call { arguments, .. } => {
                 let values: Vec<_> = arguments.iter().map(|argument| argument.value).collect();
+                if self
+                    .inputs
+                    .owned
+                    .pending_owned_callable_at(self.id(expression))
+                    .is_some()
+                {
+                    return self.pending_owned_prefix(expression, &values);
+                }
                 let function_value = self
                     .inputs
                     .typed

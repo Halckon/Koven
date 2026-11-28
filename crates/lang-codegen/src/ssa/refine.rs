@@ -78,7 +78,7 @@ use lang_frontend::{
 
 use super::{
     lowering_support::{LoweringError, callable_instances::SourceToken},
-    model::{BlockId, EntityId, Function, FunctionId, SsaTypeId},
+    model::{BlockId, EntityId, EntityType, Function, FunctionId, SsaTypeId},
     unit_plan::{UnitCallablePlan, UnitFunctionInstanceKey},
 };
 
@@ -830,7 +830,62 @@ pub(in crate::ssa) fn lower_routed(
     crate::ssa::d10_project_audit::later_aux_consumption::expect(inputs, types);
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::interleaved_aux_consumption::expect(inputs, types);
-    let body = build::build(inputs, parameters, types, selected_list)?;
+    let pending_owned_formal = if let Some(key) = inputs.source_plan.source(inputs.source_token)
+        && inputs.source_plan.is_pending_owned_instance(key)
+    {
+        let missing = || {
+            crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                inputs.span,
+            )
+        };
+        let [owner, _] = inputs.parameters.as_slice() else {
+            return Err(missing());
+        };
+        let [first @ EntityId::Value(_), EntityId::Loan(_)] = parameters else {
+            return Err(missing());
+        };
+        let [(0, token)] = key.callable_arguments() else {
+            return Err(missing());
+        };
+        if !matches!(
+            inputs.source_plan.callable(*token),
+            Some(crate::ssa::lowering_support::callable_instances::CallableKey::Lambda { .. })
+        ) || inputs.function_ids.get(key) != Some(&function.id())
+            || inputs.modes
+                != [
+                    lang_frontend::type_checking::ParameterMode::Value,
+                    lang_frontend::type_checking::ParameterMode::Borrow,
+                ]
+            || inputs.receiver.is_some()
+            || function
+                .block(entry)
+                .is_none_or(|block| block.parameters.as_slice() != parameters)
+        {
+            return Err(missing());
+        }
+        let Some(EntityType::Value(concrete)) = function.entity(*first).map(|value| value.ty)
+        else {
+            return Err(missing());
+        };
+        if !matches!(types.ssa_types.get(concrete.index()),
+            Some(super::model::SsaTypeKind::ConcreteClosure { captures, .. })
+            if matches!(captures.as_slice(), [capture]
+                if capture.mode == super::model::ClosureCaptureMode::Owned))
+        {
+            return Err(missing());
+        }
+        Some((*owner, concrete))
+    } else {
+        None
+    };
+    let body = build::build(
+        inputs,
+        parameters,
+        types,
+        selected_list,
+        pending_owned_formal,
+    )?;
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
     emit::emit(&body, function, entry, parameters, inputs.span)?;

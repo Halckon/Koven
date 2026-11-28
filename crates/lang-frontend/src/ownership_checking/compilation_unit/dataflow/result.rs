@@ -2,6 +2,8 @@
 use super::*;
 
 pub(in crate::ownership_checking::compilation_unit) struct Analysis {
+    pub(in crate::ownership_checking::compilation_unit) pending_owned_aborts:
+        Vec<super::drop_planner::pending_owned_abort::UnitPendingOwnedCallable>,
     pub(in crate::ownership_checking::compilation_unit) conditional_break_pending:
         Option<Box<super::conditional_break::Pending>>,
     pub(in crate::ownership_checking::compilation_unit) named_direct:
@@ -174,6 +176,7 @@ impl Analysis {
         diagnostic: Diagnostic,
     ) -> Self {
         Self {
+            pending_owned_aborts: Vec::new(),
             conditional_break_pending: Default::default(),
             named_direct: Default::default(),
             rotation: Default::default(),

@@ -22,6 +22,9 @@ impl Builder<'_, '_> {
         if descriptor.receiver().is_none() {
             self.require_linked_borrow_return(call, arguments, span)?;
         }
+        if let Some(receipt) = self.inputs.owned.pending_owned_callable_at(call).cloned() {
+            return self.lower_pending_owned_prefix(expression, &receipt, span);
+        }
         if let Some(receipt) = self.inputs.owned.callback_cleanup(call).cloned() {
             return self.lower_callback_prefix(expression, &receipt, span);
         }

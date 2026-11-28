@@ -475,6 +475,7 @@ fn suppress_failed_execution_facts(
         if !dataflow.diagnostics.is_empty() || !typed.has_valid_type_facts() {
             dataflow.callable_provenance = Default::default();
         }
+        dataflow.pending_owned_aborts.clear();
         dataflow.formed_owned_locals.clear();
         dataflow.receiver_facts.clear();
         dataflow.conditional_receiver_deliveries.clear();

@@ -60,6 +60,7 @@ pub(in crate::ownership_checking::compilation_unit) mod paired_range_association
 mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
 mod pending_call;
+pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
 mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
 mod resource;
@@ -96,6 +97,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) pending_owned_aborts: Vec<pending_owned_abort::UnitPendingOwnedCallable>,
     pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
     pub(super) direct_shared: Option<Box<(Box<direct_replacement::Receipt>, direct_replacement::Projection)>>,
     pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
@@ -234,6 +236,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    pending_owned_abort: pending_owned_abort::Tracker,
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
     nested_local_planner: BTreeMap<UnitSymbolId, nested_borrow_return::LocalCustody>,
     nested_local_births: BTreeMap<UnitSymbolId, Option<model::OwnedValue>>,
@@ -402,6 +405,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             mixed_owned_wrappers: Vec::new(),
             comma_when: Default::default(),
             alternative_terminal: None,
+            pending_owned_abort: Default::default(),
             alternative_site: None,
             alternative_terminals: Vec::new(),
             scalar_entry: None,

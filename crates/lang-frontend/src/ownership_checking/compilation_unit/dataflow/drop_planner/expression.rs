@@ -543,6 +543,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     }
                 }
                 self.begin_callback_cleanup(id);
+                let two_arguments = arguments.len() == 2;
                 for (index, argument) in arguments.into_iter().enumerate() {
                     let kind = contracts
                         .and_then(|contracts| contracts.get(index))
@@ -550,15 +551,32 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         .unwrap_or(UnitCallArgumentOwnershipKind::SharedLoan);
                     match kind {
                         UnitCallArgumentOwnershipKind::Value => {
+                            let armed = index == 0
+                                && two_arguments
+                                && self
+                                    .pending_owned_abort
+                                    .begin(self.checker, id, argument.value);
                             let result = self.evaluate_owner_expression(
                                 argument.value,
                                 DropExpressionUse::Consume,
                                 state,
                             )?;
                             if !result.continues {
+                                if armed {
+                                    self.pending_owned_abort.attach(false);
+                                }
                                 return Ok(false);
                             }
                             self.register_value_argument(id, argument.value, state)?;
+                            if armed {
+                                let carrier = self.pending_owned_abort.attach(result.continues);
+                                self.attach_owned_callable_carrier(
+                                    id,
+                                    argument.value,
+                                    carrier,
+                                    state,
+                                );
+                            }
                             self.register_pending_identity(id, argument.value, result.owner, state);
                             self.register_replace_call_consumer(
                                 id,

@@ -228,6 +228,23 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     }) {
         checker.migrated = true;
     }
+    let pending_owned_parameter = inputs
+        .source_plan
+        .source(inputs.source_token)
+        .filter(|key| inputs.source_plan.is_pending_owned_instance(key))
+        .and_then(
+            |_| match (inputs.parameters.as_slice(), inputs.modes.as_slice()) {
+                ([owner, _], [ParameterMode::Value, ParameterMode::Borrow])
+                    if inputs.receiver.is_none() =>
+                {
+                    Some(*owner)
+                }
+                _ => None,
+            },
+        );
+    if let Some(owner) = pending_owned_parameter {
+        checker.callables.insert(owner);
+    }
     // Copyable Borrow parameters are read by copy, except String when subjects read the
     // loan. An Inout parameter's storage is accessed through the caller's exclusive loan.
     let signature = inputs.parameters.len() == inputs.modes.len()
@@ -239,6 +256,15 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 checker.symbol_type(*symbol).is_some_and(|ty| {
                     // ADR-0034: a Borrow function parameter is a callable view.
                     (checker.unit(ty) && *mode != ParameterMode::Inout)
+                        || (pending_owned_parameter == Some(*symbol)
+                            && *mode == ParameterMode::Value
+                            && matches!(
+                                checker.kind(ty),
+                                Some(UnitTypeKind::Function {
+                                    move_only: true,
+                                    ..
+                                })
+                            ))
                         || (*mode == ParameterMode::Borrow && checker.view_function(ty))
                         || checker.storage_type(ty)
                             && match mode {

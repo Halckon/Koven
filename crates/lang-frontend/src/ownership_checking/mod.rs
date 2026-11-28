@@ -282,3 +282,5 @@ pub use compilation_unit::ScopedNestedCallableReceipt;
 
 #[doc(hidden)]
 pub use compilation_unit::SealedNullableLoop;
+
+pub use compilation_unit::UnitPendingOwnedCallable;

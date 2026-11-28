@@ -217,6 +217,28 @@ impl CompilationUnitOwnership {
                 Default::default()
             },
             comma_when,
+            pending_owned_aborts: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .pending_owned_aborts
+                    .into_iter()
+                    .filter(|proof| {
+                        let (call, _, first, scalar, _) = proof.points();
+                        dataflow.callable_provenance.entered_calls.contains(&call)
+                            && dataflow.callable_provenance.call_dispatch.get(&call) == Some(&true)
+                            && dataflow
+                                .callable_provenance
+                                .completed_arguments
+                                .contains(&first)
+                            && dataflow
+                                .callable_provenance
+                                .completed_arguments
+                                .contains(&scalar)
+                    })
+                    .map(|proof| (proof.points().0, proof))
+                    .collect()
+            } else {
+                Default::default()
+            },
             alternative_terminals: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .alternative_terminals

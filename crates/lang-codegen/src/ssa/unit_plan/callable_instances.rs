@@ -1,5 +1,7 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
+mod pending_owned;
 mod route_plan;
+use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
 
 use runtime_callback_scope::RuntimeCallbackScope;
@@ -57,6 +59,8 @@ impl UnitPlannedCallableReturn {
 pub(crate) struct UnitCallablePlan {
     arena: CallableArena<UnitFunctionInstanceKey, UnitExpressionId>,
     routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
+    pending_owned: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, [PendingOwnedArm; 2]>>,
+    pending_owned_instances: BTreeSet<UnitFunctionInstanceKey>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -230,6 +234,20 @@ impl<'a> CallablePlanner<'a> {
                     .iter()
                     .map(|(_, token)| *token)
             })
+            .chain(
+                self.plan
+                    .pending_owned
+                    .get(&source)
+                    .into_iter()
+                    .flat_map(|by_call| by_call.values())
+                    .flat_map(|arms| arms.iter())
+                    .flat_map(|arm| {
+                        arm.key()
+                            .callable_arguments()
+                            .iter()
+                            .map(|(_, token)| *token)
+                    }),
+            )
             .chain(self.plan.runtime_callbacks_for(source))
             .chain(self.plan.borrowed_arguments(source))
             .chain(
@@ -306,7 +324,19 @@ impl<'a> CallablePlanner<'a> {
         }
         let callable = unit_callable_signature(self.typed, key.target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        for parameter in callable.parameters() {
+        let pending = self.plan.is_pending_owned_instance(key);
+        let specialized = if pending {
+            let [(0, token)] = key.callable_arguments() else {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            };
+            if !matches!(self.plan.callable(*token), Some(CallableKey::Lambda { .. })) {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            true
+        } else {
+            false
+        };
+        for (index, parameter) in callable.parameters().iter().enumerate() {
             // ADR-0034: a Borrow function parameter is a view, never a specialization slot.
             if self
                 .function_type(
@@ -317,6 +347,7 @@ impl<'a> CallablePlanner<'a> {
                 )?
                 .is_some()
                 && parameter.mode() != ParameterMode::Borrow
+                && !(specialized && index == 0 && parameter.mode() == ParameterMode::Value)
             {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
@@ -324,7 +355,7 @@ impl<'a> CallablePlanner<'a> {
                 ));
             }
         }
-        if !key.callable_arguments().is_empty() {
+        if !pending && !key.callable_arguments().is_empty() {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }
         Ok(())
@@ -339,6 +370,14 @@ impl<'a> CallablePlanner<'a> {
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<bool, LoweringError> {
+        if self
+            .plan_pending_owned(caller, substitutions, call, resolved, pending, span)?
+            .is_some()
+        {
+            // The two authenticated instances are already queued; never queue
+            // the unspecialized resolved key or publish a joined ordinary route.
+            return Ok(false);
+        }
         let dispatches = self.owned.call_may_dispatch(call.expression()) != Some(false);
         let current = self
             .plan
