@@ -203,6 +203,10 @@ E2-01 的派生具名 Range 循环另已接入普通 Refine 的窄形态：以�
 验证子 Range 的临时元数据借用在构造处已结束；提前路径依次结束迭代借用、子 Range、父 Range 和父 Range 保留的 List 借用，唯一释放原 List，不调用后续消费者；耗尽路径仍走实际观察和唯一所有权移交。Mac 原生验证两路径释放顺序；额外早退臂语句和提前移动保持拒绝。
 同一父子具名来源的裸 `continue` 也已验证：两条真实回边都只结束本轮元素，携带同一子 Range 的迭代借用和游标；耗尽后才结束迭代借用，分别观察、结束子和父 Range，再唯一传递原 List。双布局 Mac 原生和严格拒绝对照通过。
 
+
+E2-02 已覆盖窄形态的混合实参提前返回：无状态单例的共享接收者、已求值的 Rc 工厂临时值、不可变本地 List 的借用返回，以及最后一个实参中的裸 `return`。
+[普通 Refine 回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/singleton_borrow_prefix.rs)在两布局核对实际清理：提前路径不调用目标函数，依次结束 List 子借用、List 来源借用、Rc 临时借用和接收者借用，再释放 Rc 和原 List。正常分支走实际调用并唯一移交原 List。Mac 原生用两条路径确认六份实际分配各释放一次；可变 List 本地绑定或提前臂额外语句仍不准入。
+
 E2 逃逸回归（本地 `f8d21da9`）：[原样断言](../../crates/lang-frontend/tests/ownership_nullable_alias_escape.rs) 修复单元素 List 的 `break`／`continue` 可绕过清空而使可空借用闭包漏报。两种布局共 20 个对照：真实绕过、零轮及按 SPEC-0392 保留结构边的 `if(false)` 都在 `optional!!` 报 L0137并保留原闭包标签；无借用及无条件清空通过严格所有权验证。近邻测试合计 7/7；未改变运行时所有权、SSA 或一般常量条件规则。 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给

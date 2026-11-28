@@ -241,7 +241,7 @@ impl DropPlanner<'_, '_> {
         false
     }
 
-    fn is_named_singleton_prefix(
+    pub(super) fn is_named_singleton_prefix(
         &self,
         call: &UnitCallDescriptor,
         expression: UnitExpressionId,

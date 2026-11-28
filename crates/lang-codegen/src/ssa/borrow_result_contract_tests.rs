@@ -932,3 +932,5 @@ mod range_custody_leaf_reference;
 mod nullable_entry_return;
 
 mod pair_argument_return;
+
+mod singleton_borrow_prefix;

@@ -46,7 +46,14 @@ impl Checker<'_> {
         let source = self.borrowed_call_source(expression)?;
         let outer = self.typed.call(self.unit_expression(call))?;
         if outer.result_source() != CallableResultSource::Owned
-            || (outer.receiver().is_some() && !scoped_member)
+            || (outer.receiver().is_some()
+                && !scoped_member
+                && self
+                    .singleton_borrow_prefix(
+                        self.unit_expression(call),
+                        self.unit_expression(argument),
+                    )
+                    .is_none())
             || !matches!(
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)

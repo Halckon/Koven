@@ -15,6 +15,7 @@ use crate::{
     type_checking::{CallableResultSource, UnitCallTarget, UnitExpressionId},
 };
 use std::collections::BTreeMap;
+mod singleton_prefix;
 
 type ConsumerUse = crate::ownership_checking::BorrowCallUseFact<
     UnitExpressionId,
@@ -152,7 +153,17 @@ impl DropPlanner<'_, '_> {
                     self.qualify_normal_member_transport(use_fact, receiver, state)
                 });
             let scoped_member = member.is_some();
-            if (consumer.receiver().is_some() && !scoped_member)
+            let singleton = consumer.receiver().is_some()
+                && self
+                    .checker
+                    .return_borrow_candidates
+                    .contains_key(&(use_fact.call(), use_fact.argument()))
+                && self
+                    .checker
+                    .singleton_borrow_prefix(use_fact.call(), use_fact.argument())
+                    .is_some()
+                && self.is_named_singleton_prefix(consumer, use_fact.call());
+            if (consumer.receiver().is_some() && !scoped_member && !singleton)
                 || !matches!(
                     consumer.target(),
                     UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
@@ -500,6 +511,29 @@ impl DropPlanner<'_, '_> {
                 return None;
             }
         }
+        let singleton = expected_receiver.is_none()
+            && self
+                .checker
+                .singleton_borrow_prefix(consumer.call(), consumer.argument())
+                .is_some();
+        let mut singleton_receiver = if singleton {
+            if normal_tail.is_some() {
+                return None;
+            }
+            Some(
+                self.seal_singleton_borrow_prefix(
+                    consumer.call(),
+                    consumer.argument(),
+                    control,
+                    exit,
+                    transaction,
+                    actions,
+                )?
+                .receiver,
+            )
+        } else {
+            None
+        };
         let mut member_early_end = None;
         let mut child = None;
         let mut parent = None;
@@ -530,6 +564,10 @@ impl DropPlanner<'_, '_> {
                 Action::EndReceiverLoan(actual) if actual.call() == consumer.call() => {
                     // The actual ControlTransfer stream, not the normal receipt, supplies
                     // the early receiver token. Same-call mismatches/duplicates poison.
+                    if singleton_receiver.is_some_and(|expected| expected == actual) {
+                        singleton_receiver = None;
+                        continue;
+                    }
                     if Some(actual) != expected_receiver
                         || member_early_end.replace((ordinal, actual)).is_some()
                     {
@@ -549,7 +587,8 @@ impl DropPlanner<'_, '_> {
         else {
             return None;
         };
-        if child >= parent
+        if singleton_receiver.is_some()
+            || child >= parent
             || parent >= released
             || match (expected_receiver, member_early_end) {
                 (None, None) => false,

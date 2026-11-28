@@ -12,6 +12,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) mod pair;
+mod singleton_prefix;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalOwnerForm {
@@ -30,6 +31,11 @@ impl Checker<'_> {
             && site.left == self.unit_expression(argument)
         {
             return Some((site.control.expression(), site.exit.expression(), None));
+        }
+        if let Some(site) = self
+            .singleton_borrow_prefix(self.unit_expression(outer), self.unit_expression(argument))
+        {
+            return Some((site.control, site.exit, None));
         }
         if let Some(candidate) = self.imported_member_return_candidate(outer, argument) {
             return Some(candidate);
