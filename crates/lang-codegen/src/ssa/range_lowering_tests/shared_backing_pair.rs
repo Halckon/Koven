@@ -396,16 +396,17 @@ fn ordinary_carrier_pair_receipt_keeps_both_actual_terminal_dependencies() {
         crate::ssa::verify::verify_program(&program).unwrap();
         let span =
             |id: UnitExpressionId| app.ast().expressions().get(id.expression()).unwrap().span();
-        assert_carrier_pair_cleanup(&program, entry, leaf.map(span), span(exit));
+        assert_carrier_pair_cleanup(&program, entry, leaf.map(span), span(exit), false);
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
 }
 
-fn assert_carrier_pair_cleanup(
+pub(in crate::ssa) fn assert_carrier_pair_cleanup(
     program: &Program,
     entry: FunctionId,
     ranges: [lang_frontend::source::Span; 2],
     exit: lang_frontend::source::Span,
+    same_backing: bool,
 ) {
     use std::collections::{BTreeMap, BTreeSet};
     let module = program.module(entry.module()).unwrap();
@@ -503,11 +504,13 @@ fn assert_carrier_pair_cleanup(
         }).collect::<Vec<_>>()[..] else { panic!("one actual view metadata loan") };
         [EntityId::Value(owner), EntityId::Value(*view), EntityId::Loan(*protection), EntityId::Loan(metadata), EntityId::Loan(forward), EntityId::Loan(source)]
     });
+    assert_eq!(descriptor[0][0] == descriptor[1][0], same_backing);
     assert!(
-        descriptor[0]
+        descriptor[0][1..]
             .iter()
             .all(|entity| !descriptor[1].contains(entity))
     );
+
     for (edge, taking_return) in [(early, true), (normal, false)] {
         let mut edge = edge;
         let mut aliases = BTreeMap::<EntityId, EntityId>::new();
@@ -626,7 +629,7 @@ fn assert_carrier_pair_cleanup(
                     .filter(|(label, _)| *label == "drop")
                     .map(|(_, i)| *i)
                     .collect::<Vec<_>>(),
-                [1, 0]
+                if same_backing { &[0][..] } else { &[1, 0][..] }
             );
             assert!(
                 !actions
@@ -649,16 +652,17 @@ fn assert_carrier_pair_cleanup(
                     .filter(|(label, _)| *label == "consume")
                     .map(|(_, i)| *i)
                     .collect::<Vec<_>>(),
-                [0, 1]
+                if same_backing { &[0][..] } else { &[0, 1][..] }
             );
         }
         for i in 0..2 {
             let end = if taking_return { "drop" } else { "consume" };
             let order = ["metadata", "range", "forward", "source", end].map(|label| {
+                let member = if same_backing && label == end { 0 } else { i };
                 let [position] = actions
                     .iter()
                     .enumerate()
-                    .filter_map(|(pos, &event)| (event == (label, i)).then_some(pos))
+                    .filter_map(|(pos, &event)| (event == (label, member)).then_some(pos))
                     .collect::<Vec<_>>()[..]
                 else {
                     panic!("one {label} of pair member {i}: {actions:?}")
@@ -934,3 +938,6 @@ fn ordinary_mixed_borrow_and_range_arguments_release_original_native_pointers() 
         b"early returned\nleft-seven\nright-seventeen\nleft moved\nright moved\nnormal returned\n",
     );
 }
+
+#[path = "shared_backing_pair/early_same_backing.rs"]
+mod early_same_backing;

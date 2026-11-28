@@ -125,6 +125,8 @@ mod iteration_validation_tests;
 pub use iteration::*;
 mod paired_range_retirement;
 pub use paired_range_retirement::PairedRangeRetirement;
+mod same_backing_range_retirement;
+pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
 mod finite_route;
 pub use dataflow::AlternativeOwnedTerminalPlan;
@@ -182,8 +184,8 @@ use crate::{
     name_resolution::{DeclarationId, UnitSymbolId},
     source::Span,
     type_checking::{
-        CompilationUnitTypes, ExpressionCategory, UnitExpressionId, UnitStatementId, UnitTypeId,
-        ValidatedCompilationUnitTypes,
+        CompilationUnitTypes, ExpressionCategory, UnitExpressionId, UnitItemId, UnitStatementId,
+        UnitTypeId, ValidatedCompilationUnitTypes,
     },
 };
 
@@ -562,6 +564,7 @@ pub struct CompilationUnitOwnership {
     borrow_call_transports: Vec<UnitBorrowCallTransportFact>,
     conditional_range_custody: Vec<ConditionalRangeCustody>,
     paired_range_retirements: Vec<PairedRangeRetirement>,
+    same_backing_ranges: Vec<SameBackingRangeRetirement>,
     return_borrow_retirements: Vec<loan::ReturnBorrowRetirement>,
     borrow_binding_transports: Vec<UnitBorrowBindingTransportFact>,
     borrow_forward_transports: Vec<UnitBorrowForwardTransportFact>,

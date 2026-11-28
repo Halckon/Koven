@@ -94,113 +94,9 @@ use flow::{
     merge_state,
 };
 use std::collections::BTreeMap;
-pub(super) struct Analysis {
-    pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
-    pub(super) mixed_owned_breaks: BTreeMap<
-        crate::type_checking::UnitStatementId,
-        crate::ownership_checking::UnitMixedOwnedBreak,
-    >,
-    pub(super) mixed_owned_wrappers: drop_planner::mixed_owned_wrapper::Receipts,
-    pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
-    pub(super) alternative_terminals: Vec<Box<[AlternativeOwnedTerminalPlan; 2]>>,
-    pub(super) common_backing_choices:
-        Vec<drop_planner::replacement_choice::common_backing::Receipt>,
-    pub(super) replacement_choices: Vec<drop_planner::replacement_choice::Receipt>,
-    pub(super) previous_picks: Vec<drop_planner::conditional_alias_cleanup::PreviousPickReceipt>,
-    pub(super) owned_conditional_aliases:
-        Vec<drop_planner::conditional_alias_cleanup::OwnedReceipt>,
-    pub(super) nested_callable_choices: Vec<drop_planner::conditional_alias_cleanup::NestedReceipt>,
-    pub(super) conditional_aliases: Vec<drop_planner::conditional_alias_cleanup::Receipt>,
-    pub(super) callback_prefixes: Vec<drop_planner::callback_prefix_cleanup::Receipt>,
-    pub(super) named_callable_prefixes: Vec<drop_planner::named_callable_cleanup::Receipt>,
-    pub(super) computed_callee_retirements: Vec<drop_planner::computed_callee_cleanup::Receipt>,
-    pub(super) guarded_capture_inputs: Vec<drop_planner::guarded_teardown::Receipt>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) split_source_catalogs: Vec<super::d10_catalog_experiment::SplitSourcePending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) analysis_owner: std::sync::Arc<()>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) catalogs: Vec<super::d10_catalog_experiment::Pending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) loop_catalogs: Vec<super::d10_catalog_experiment::LoopPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) nested_catalogs: Vec<super::d10_catalog_experiment::NestedPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) dual_nested_catalogs: Vec<super::d10_catalog_experiment::DualNestedPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) after_child_catalogs: Vec<super::d10_catalog_experiment::AfterChildPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) wrapped_dual_catalogs: Vec<super::d10_catalog_experiment::WrappedDualPending>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    pub(super) wrapped_after_child_catalogs:
-        Vec<super::d10_catalog_experiment::WrappedAfterChildPending>,
-    pub(super) no_carry: super::loop_no_carry::CompletedNoCarry,
-    pub(super) borrow_return_origins:
-        Vec<crate::ownership_checking::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
-    pub(super) callable_provenance:
-        crate::ownership_checking::callable_provenance::UnitCallableFacts,
-    pub(super) iteration_conditional_scopes: Vec<(
-        super::UnitConditionalReceiverDropFact,
-        Vec<crate::type_checking::UnitStatementId>,
-    )>,
-    pub(super) iteration_owner_scopes: Vec<(
-        crate::type_checking::UnitStatementId,
-        crate::ownership_checking::UnitDropTarget,
-        bool,
-    )>,
-    pub(super) iteration_loan_ends: Vec<(
-        crate::ownership_checking::UnitDropPoint,
-        crate::ownership_checking::UnitIterationCleanupAction,
-    )>,
-    pub(super) iterations: Vec<crate::ownership_checking::UnitIterationOwnershipPlan>,
-    pub(super) map_iterations: Vec<crate::ownership_checking::UnitMapIterationOwnershipPlan>,
-    pub(super) map_iteration_templates:
-        Vec<crate::ownership_checking::UnitMapIterationOwnershipPlan>,
-    pub(super) iteration_templates: Vec<crate::ownership_checking::UnitIterationOwnershipPlan>,
-    pub(super) iteration_required_exits: Vec<(
-        crate::type_checking::UnitStatementId,
-        crate::ownership_checking::UnitIterationExitKind,
-        crate::ownership_checking::UnitDropPoint,
-    )>,
-    pub(super) visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
-    pub(super) short_circuits: Option<Vec<super::constant::UnitShortCircuitPlan>>,
-    pub(super) constant_materializations: Vec<super::constant::UnitConstantMaterializationPlan>,
-    pub(super) diagnostics: Vec<Diagnostic>,
-    pub(super) formed_owned_locals: Vec<UnitSymbolId>,
-    pub(super) owner_observations: Vec<super::UnitOwnerObservation>,
-    pub(super) receiver_call_prefix_ends: Vec<super::UnitReceiverCallPrefixEndFact>,
-    pub(super) receiver_call_return_ends: Vec<super::UnitReceiverCallReturnEndFact>,
-    pub(super) exclusive_call_prefix_ends: Vec<super::UnitExclusiveCallPrefixEndFact>,
-    pub(super) borrow_call_prefix_ends: Vec<super::UnitBorrowCallPrefixEndFact>,
-    pub(super) borrow_call_handoffs: Vec<super::UnitBorrowCallHandoffFact>,
-    pub(super) borrow_call_transports: Vec<super::UnitBorrowCallTransportFact>,
-    pub(super) conditional_range_seals: Vec<ConditionalRangeCustody>,
-    pub(super) paired_range_retirements: Vec<super::PairedRangeRetirement>,
-    pub(super) return_borrow_retirements: Vec<super::loan::ReturnBorrowRetirement>,
-    pub(super) borrow_binding_transports: Vec<super::UnitBorrowBindingTransportFact>,
-    pub(super) borrow_forward_transports: Vec<super::UnitBorrowForwardTransportFact>,
-    pub(super) loan_action_observations: Vec<super::UnitLoanActionObservation>,
-    pub(super) direct_call_loan_ends: Vec<super::UnitDirectCallLoanEndFact>,
-    pub(super) class_result_argument_unwinds: Vec<super::UnitDirectCallLoanEndFact>,
-    pub(super) string_clone_loan_ends: Vec<crate::ownership_checking::UnitStringCloneLoanEndFact>,
-    pub(super) loans: Vec<UnitLoanFact>,
-    pub(super) borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
-    pub(super) value_deliveries: Vec<UnitValueDeliveryFact>,
-    pub(super) receiver_facts: Vec<UnitReceiverOwnershipFact>,
-    pub(super) conditional_receiver_deliveries: Vec<UnitConditionalReceiverDeliveryFact>,
-    pub(super) rc_effects: Vec<UnitRcOwnershipEffect>,
-    pub(super) construction_plans: Vec<UnitConstructionOwnershipPlan>,
-    pub(super) non_null_assertions: Vec<UnitNonNullAssertionOwnershipPlan>,
-    pub(super) nullable_whens: Vec<super::UnitNullableWhenOwnershipPlan>,
-    pub(super) field_replacements: Vec<crate::ownership_checking::UnitFieldReplaceOwnershipPlan>,
-    pub(super) ownership_primitives:
-        Vec<crate::ownership_checking::UnitOwnershipPrimitiveOwnershipPlan>,
-    pub(super) drops: Vec<UnitDropFact>,
-    pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
-    pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
-}
+
+mod result;
+pub(super) use result::Analysis;
 mod inputs;
 pub use drop_planner::conditional_custody::Seal as ConditionalRangeCustody;
 use inputs::Codes;
@@ -254,6 +150,7 @@ pub(super) fn analyze(
         codes::catalog()?.resolve(codes::NON_TRANSFERABLE_DELIVERY)?;
     let mut callable_sources = callable_provenance::Collection::default();
     let mut diagnostics = Vec::new();
+    let mut same_backing_ranges = Vec::new();
     let mut formed_owned_locals = Vec::new();
     let mut constant_materializations = Vec::new();
     let mut short_circuits = Vec::new();
@@ -410,6 +307,13 @@ pub(super) fn analyze(
             finite_policy,
         )?;
         finite = selected.or(finite);
+        if let Some(receipt) = checker
+            .same_backing_range
+            .as_ref()
+            .and_then(|scope| scope.take_sealed())
+        {
+            same_backing_ranges.push(receipt);
+        }
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -537,6 +441,9 @@ pub(super) fn analyze(
         ));
     }
     let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
+    if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
+        same_backing_ranges.clear();
+    }
     let diagnostics: Vec<Diagnostic> =
         ordered_unit_diagnostics(sources, names.index().source_units(), &diagnostics)?
             .into_iter()
@@ -622,6 +529,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        same_backing_ranges,
         common_backing_choices,
         replacement_choices,
         previous_picks,
@@ -722,6 +630,7 @@ struct Checker<'a> {
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     test_state: flow::CheckerTestState,
+    same_backing_range: Option<drop_planner::SameBackingScope>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
     mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
@@ -946,6 +855,7 @@ impl<'a> Checker<'a> {
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
             test_state: Default::default(),
+            same_backing_range: None,
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
             replacement_choice: Default::default(),

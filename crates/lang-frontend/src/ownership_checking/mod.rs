@@ -246,6 +246,8 @@ pub mod two_source_experiment {
     };
 }
 
+pub use compilation_unit::SameBackingRangeRetirement;
+
 mod lowering_facts;
 pub use lowering_facts::UnitLoweringFacts;
 mod preflight;

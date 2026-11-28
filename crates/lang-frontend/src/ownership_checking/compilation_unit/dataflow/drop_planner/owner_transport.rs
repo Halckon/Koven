@@ -324,6 +324,11 @@ impl DropPlanner<'_, '_> {
         if let Some(value) = &value {
             self.origin_moved(expression, value.symbol);
         }
+        if let Some(value) = &value
+            && let Some(scope) = &self.checker.same_backing_range
+        {
+            scope.move_owner(self.checker.unit_expression(expression), value.symbol);
+        }
         if self.is_string_expression(expression) {
             self.owner_loop
                 .segment_move(self.checker.unit_expression(expression), value.as_ref());

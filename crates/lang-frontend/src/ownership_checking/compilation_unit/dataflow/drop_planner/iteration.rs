@@ -439,6 +439,9 @@ impl DropPlanner<'_, '_> {
                 let super::model::PendingLoan(action, _, _) = state.pending_loans.remove(index);
                 if let Action::EndCallLoan(loan) = &action {
                     self.observe_callback_end(point, loan);
+                    if let Some(scope) = &self.checker.same_backing_range {
+                        scope.end(point.into_unit(self.checker.source_unit), loan);
+                    }
                 }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Action::EndCallLoan(loan) = &action

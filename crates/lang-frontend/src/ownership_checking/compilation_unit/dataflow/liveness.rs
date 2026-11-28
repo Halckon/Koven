@@ -91,6 +91,9 @@ impl Checker<'_> {
         for (item, _) in self.parsed.ast().items().iter() {
             self.collect_mutability(item)?;
         }
+        if !self.constant_control {
+            self.same_backing_range = self.same_backing_candidate();
+        }
         let liveness = build(self, false)?;
         self.expression_live_after = liveness.expression_after;
         self.if_branch_live_in = liveness.if_branch_live_in;

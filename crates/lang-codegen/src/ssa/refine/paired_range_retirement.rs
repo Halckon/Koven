@@ -118,6 +118,12 @@ impl RefineInputs<'_> {
         carrier: UnitExpressionId,
         args: &[CallArgument],
     ) -> bool {
+        if self
+            .selected_same_backing_range(outer, carrier, args, None)
+            .is_some()
+        {
+            return true;
+        }
         self.paired_range_proof(outer, args).is_some_and(|proof| {
             proof.children()[usize::from(proof.is_mixed())..]
                 .iter()
@@ -144,6 +150,11 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
+        if let Some(controls) =
+            self.selected_same_backing_range(outer, carrier, arguments, Some(upstream))
+        {
+            return Some(controls);
+        }
         let proof = self.paired_range_proof(outer, arguments)?;
         proof
             .children()
@@ -155,5 +166,96 @@ impl RefineInputs<'_> {
                     proof.exit().expression().index(),
                 ])
             })
+    }
+}
+
+impl RefineInputs<'_> {
+    // Same exact actual call-site and AST mappings as the planned Refine
+    // transaction. The ordinary paired proof (distinct roots) stays unchanged.
+    fn selected_same_backing_range(
+        &self,
+        outer: UnitExpressionId,
+        carrier: UnitExpressionId,
+        arguments: &[CallArgument],
+        expected: Option<BorrowSourceLoan<UnitExpressionId>>,
+    ) -> Option<BTreeSet<usize>> {
+        use lang_frontend::ownership_checking::{LoanKind, UnitDropTarget, UnitLoanTarget};
+        let proof =
+            self.owned
+                .same_backing_range(lang_frontend::type_checking::UnitItemId::new(
+                    self.source_unit,
+                    self.function_item?,
+                ))?;
+        if outer != proof.consumer()
+            || outer.source_unit() != self.source_unit
+            || carrier.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        self.source_plan.call_site(self.source_token, outer)?;
+        let [left, right, scalar] = arguments else {
+            return None;
+        };
+        let prefix =
+            [left, right].map(|operand| UnitExpressionId::new(self.source_unit, operand.value));
+        let checked = self.typed.call(outer)?;
+        let [_, _, third] = checked.arguments() else {
+            return None;
+        };
+        if !self.exact_inline_range_parameter_prefix(checked.arguments(), &arguments[..2])
+            || third.argument_index() != 2
+            || third.parameter_index() != 2
+            || third.mode() != ParameterMode::Value
+            || third.crosses_thread()
+            || self.typed.types().get(third.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || self.typed.expression_type(proof.control()) != Some(third.parameter_type())
+            || proof.control() != UnitExpressionId::new(self.source_unit, scalar.value)
+            || proof.normal_point() != UnitDropPoint::CallReturn(outer)
+        {
+            return None;
+        }
+        let UnitDropPoint::ControlTransfer(exit) = proof.early_point() else {
+            return None;
+        };
+        if exit.source_unit() != self.source_unit
+            || proof.owner_drop().point() != proof.early_point()
+        {
+            return None;
+        }
+        let owner = match proof.owner_drop().target() {
+            UnitDropTarget::Named(root) => root,
+            _ => return None,
+        };
+        let mut authorized = false;
+        for (operand, chain) in prefix.into_iter().zip(proof.chains()) {
+            let [upstream, source, child] = chain;
+            let fact = self.unique_inline_range_use(operand)?;
+            let actual_upstream = fact.upstream_source_loan()?;
+            let actual_source = fact.source_loan();
+            if fact.site() != RangeUseSite::Call(outer)
+                || !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == owner)
+                || child.call() != outer
+                || child.argument() != operand
+                || source.call() != operand
+                || actual_source.call() != source.call()
+                || actual_source.argument() != source.argument()
+                || actual_upstream.call() != upstream.call()
+                || actual_upstream.argument() != upstream.argument()
+                || chain
+                    .iter()
+                    .any(|loan| loan.kind() != LoanKind::Shared || loan.target() != fact.origin())
+            {
+                return None;
+            }
+            authorized |=
+                operand == carrier && expected.is_none_or(|source| source == actual_upstream);
+        }
+        authorized.then(|| {
+            BTreeSet::from([
+                proof.control().expression().index(),
+                exit.expression().index(),
+            ])
+        })
     }
 }

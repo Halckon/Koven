@@ -58,7 +58,11 @@ impl Checker<'_> {
         if argument == carrier
             && let Some(([first, second], _, _)) = self.paired_range_return_site(consumer)
         {
-            return self.inline_range_pair(consumer, carrier, first, second, true);
+            let distinct = !self
+                .same_backing_range
+                .as_ref()
+                .is_some_and(|scope| scope.consumer() == self.unit_expression(consumer));
+            return self.inline_range_pair(consumer, carrier, first, second, distinct);
         }
         if outer.aborts()
             || outer.receiver().is_some()
@@ -135,6 +139,13 @@ impl Checker<'_> {
             && (require_distinct
                 || first_scope.producer == second_scope.producer
                 || !self.proven_complementary_range_pair(first.value, second.value))
+        {
+            return None;
+        }
+        if left == right
+            && let Some(scope) = self.same_backing_range.as_ref()
+            && scope.consumer() == self.unit_expression(consumer)
+            && !scope.bind_owner(left)
         {
             return None;
         }

@@ -31,14 +31,18 @@ impl Checker<'_> {
                 let Some((kind, source)) = self.value_delivery(contract, state)? else {
                     return Ok(());
                 };
-                self.value_deliveries.push(UnitValueDeliveryFact::new(
+                let delivery = UnitValueDeliveryFact::new(
                     contract.call(),
                     contract.argument(),
                     source,
                     kind,
                     contract.argument_span(),
                     contract.parameter_span(),
-                ));
+                );
+                if let Some(scope) = &self.same_backing_range {
+                    scope.checked_delivery(&delivery);
+                }
+                self.value_deliveries.push(delivery);
                 self.record_nullable_when_delivery(contract, state)?;
             }
             UnitCallArgumentOwnershipKind::SharedLoan

@@ -115,6 +115,13 @@ pub(super) fn plan_with_observations(
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
     let paired_range_retirements = planner.paired_range_retirements(&drops);
+    if deferred.is_empty()
+        && let Some(scope) = &checker.same_backing_range
+        && checker.diagnostics.is_empty()
+        && checker.checker_deferred.is_empty()
+    {
+        scope.seal();
+    }
     let conditional_range_seals = planner.seal_conditional_ranges(&drops);
     let conditional_receiver_drops = planner
         .conditional_receiver_facts

@@ -47,6 +47,14 @@ impl ClosedRangeJoinControl {
 /// impl UnitPreflightFacts for Forged {}
 /// ```
 pub trait UnitPreflightFacts: sealed::Sealed {
+    /// At most one exact complementary pair, on this original qualified body.
+    fn same_backing_range(
+        &self,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&SameBackingRangeRetirement> {
+        None
+    }
+
     /// Test-only-domain selection; ordinary facts never grant this experimental admission.
     #[cfg(any(feature = "e2-two-source-test-support", feature = "two-source-unit"))]
     fn experimental_two_source_binding(
@@ -439,6 +447,13 @@ impl CompilationUnitOwnership {
 
 impl sealed::Sealed for CompilationUnitOwnership {}
 impl UnitPreflightFacts for CompilationUnitOwnership {
+    fn same_backing_range(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&SameBackingRangeRetirement> {
+        self.same_backing_range_at(item)
+    }
+
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
         self.index_closed_range_join_controls(|_| {})
     }

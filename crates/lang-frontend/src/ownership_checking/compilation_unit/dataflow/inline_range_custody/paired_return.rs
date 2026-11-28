@@ -174,10 +174,37 @@ impl Checker<'_> {
             }
         }
         for (outer, members) in sites {
-            let Some(proof) = proven.get(&outer) else {
+            let Some((_, control, exit)) = self.paired_range_return_site(outer.expression()) else {
                 return Some(outer);
             };
-            let Some((_, control, exit)) = self.paired_range_return_site(outer.expression()) else {
+            if !proven.contains_key(&outer)
+                && let Some(scope) = &self.same_backing_range
+                && scope.matches_seal(outer, |receipt| {
+                    receipt.early.control == control
+                        && receipt.early.point
+                            == crate::ownership_checking::UnitDropPoint::ControlTransfer(exit)
+                        && members
+                            .into_iter()
+                            .zip(&receipt.early.chains)
+                            .all(|(row, chain)| {
+                                let Some(row) = row else { return false };
+                                let [upstream, source, child] = chain;
+                                row.expression() == child.argument()
+                                    && child.call() == outer
+                                    && child.target() == row.origin()
+                                    && source.target() == row.origin()
+                                    && row.source_loan().call() == source.call()
+                                    && row.source_loan().argument() == source.argument()
+                                    && row.upstream_source_loan().is_some_and(|loan| {
+                                        loan.call() == upstream.call()
+                                            && loan.argument() == upstream.argument()
+                                    })
+                            })
+                })
+            {
+                continue;
+            }
+            let Some(proof) = proven.get(&outer) else {
                 return Some(outer);
             };
             if proof.control() != control || proof.exit() != exit {
@@ -202,5 +229,80 @@ impl Checker<'_> {
             }
         }
         None
+    }
+}
+
+impl Checker<'_> {
+    /// One lexical pass per source, after local kinds are known. Possible
+    /// collisions do not authorize a competing site; ordinary shapes remain
+    /// on their old route. Runtime checking still needs the formed root/count.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn same_backing_candidate(
+        &self,
+    ) -> Option<super::super::drop_planner::SameBackingScope> {
+        use crate::{
+            parser::{FunctionBody, FunctionForm, Item},
+            type_checking::UnitItemId,
+        };
+        let ast = self.parsed.ast();
+        let expression = |statement| match ast.statements().get(statement).ok()?.payload() {
+            Statement::Expression { expression } => Some(*expression),
+            _ => None,
+        };
+        let mut candidates = self.parsed.roots().iter().filter_map(|&item| {
+            let Item::Function {
+                extension_receiver: None, type_parameters, parameters,
+                form: FunctionForm::Explicit { body: FunctionBody::Block(body), .. }, ..
+            } = ast.items().get(item).ok()?.payload() else { return None };
+            if !type_parameters.is_empty() || parameters.len() != 1 { return None; }
+            let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload()
+            else { return None; };
+            let [formed, count, pair, tail] = elements.as_slice() else { return None };
+            if ![formed, count].iter().all(|id| matches!(ast.statements().get(**id).ok().map(|node| node.payload()),
+                Some(Statement::LocalVariable { .. }))) { return None; }
+            let outer = expression(*pair)?;
+            let ([first, second], _, _) = self.paired_range_return_site(outer)?;
+            self.complementary_range_count(first.value, second.value)?;
+            let backing = |carrier| {
+                // At lexical selection time the count declaration has not
+                // executed. Match the checked carrier origin only; the real
+                // inline Range admission still requires the formed count.
+                let producer = self.borrowed_call_source(carrier)?;
+                let argument = self.borrowed_call_source(producer)?;
+                let place = self.place(argument).ok()??;
+                place.is_root().then_some((place.root(), producer))
+            };
+            let (root, lhs) = backing(first.value)?;
+            let (right, rhs) = backing(second.value)?;
+            if root != right || lhs == rhs { return None; }
+            let list = self.typed.symbol_type(root)?;
+            if !matches!(self.typed.types().get(list),
+                Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::List, arguments })
+                if matches!(arguments.as_slice(), [inner]
+                    if self.typed.types().get(*inner)==Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
+            { return None; }
+            let tail = expression(*tail)?;
+            let Expression::Call { arguments, .. } = ast.expressions().get(tail).ok()?.payload()
+            else { return None; };
+            let [argument] = arguments.as_slice() else { return None };
+            let checked = self.typed.call(self.unit_expression(tail))?;
+            let [mapping] = checked.arguments() else { return None };
+            let place = self.place(argument.value).ok()??;
+            if !matches!(checked.target(), UnitCallTarget::Declaration(_))
+                || checked.aborts() || checked.receiver().is_some()
+                || !checked.instance().type_arguments().is_empty()
+                || checked.result_source() != CallableResultSource::Owned
+                || self.typed.types().get(checked.return_type()) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || mapping.mode() != ParameterMode::Value || mapping.crosses_thread()
+                || mapping.argument_index()!=0 || mapping.parameter_index()!=0 || mapping.parameter_type()!=list
+                || argument.mode_marker.is_some() || argument.named_prefix.is_some()
+                || !matches!(ast.expressions().get(argument.value).ok()?.payload(), Expression::Name)
+                || !place.is_root() || place.root()!=root
+            { return None; }
+            let scope = super::super::drop_planner::SameBackingScope::new(
+                self.unit_expression(outer), self.unit_expression(argument.value), UnitItemId::new(self.source_unit,item));
+            scope.bind_owner(root).then_some(scope)
+        });
+        let choice = candidates.next()?;
+        candidates.next().is_none().then_some(choice)
     }
 }

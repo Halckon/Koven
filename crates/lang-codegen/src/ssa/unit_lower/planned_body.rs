@@ -57,6 +57,12 @@ impl PlannedBodyContext<'_> {
             plan.instance.source_unit(),
             plan.function_item,
         ));
+        let same_backing = owned
+            .same_backing_range(UnitItemId::new(
+                plan.instance.source_unit(),
+                plan.function_item,
+            ))
+            .is_some();
         let refine_entry = {
             let function = &module.functions[plan.id.index()];
             let entry = function
@@ -98,6 +104,12 @@ impl PlannedBodyContext<'_> {
         };
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
         let guarded_captures = self.guarded_captures.get(&plan.id);
+        if same_backing && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
         if (guarded_captures.is_some() || finite.is_some()) && refine_entry.is_none() {
             return Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
@@ -161,6 +173,12 @@ impl PlannedBodyContext<'_> {
             };
             let route = crate::ssa::refine::route(&inputs);
             compatibility = matches!(route, CallableRoute::Compatibility);
+            if same_backing && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             let comma_when = matches!(inputs.body, crate::ssa::refine::RefineBody::Block(body)
                 if inputs.owned.comma_when_cleanup(lang_frontend::type_checking::UnitStatementId::new(
                     inputs.source_unit, body)).is_some());

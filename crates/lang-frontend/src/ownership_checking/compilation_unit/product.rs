@@ -434,6 +434,13 @@ impl CompilationUnitOwnership {
             } else {
                 Vec::new()
             },
+            same_backing_ranges: if successful && dataflow.deferred.is_empty() {
+                let mut rows = dataflow.same_backing_ranges;
+                rows.sort_unstable_by_key(SameBackingRangeRetirement::item);
+                rows
+            } else {
+                Vec::new()
+            },
             paired_range_retirements: if successful && dataflow.deferred.is_empty() {
                 let mut facts = dataflow.paired_range_retirements;
                 // Each planner contributes at most one row per qualified call.
@@ -671,6 +678,22 @@ impl CompilationUnitOwnership {
             && seals
                 .get(index + 1)
                 .is_none_or(|next| next.outer() != outer))
+        .then_some(found)
+    }
+
+    pub(in crate::ownership_checking) fn same_backing_range_at(
+        &self,
+        item: UnitItemId,
+    ) -> Option<&SameBackingRangeRetirement> {
+        let index = self
+            .same_backing_ranges
+            .partition_point(|row| row.item() < item);
+        let found = self.same_backing_ranges.get(index)?;
+        (found.item() == item
+            && self
+                .same_backing_ranges
+                .get(index + 1)
+                .is_none_or(|next| next.item() != item))
         .then_some(found)
     }
 

@@ -1,6 +1,8 @@
 //! Scoped dependency association only. The producer rows still retire normally.
 //! Only actual pending rows contribute; optional loan-action observation handles
 //! are deliberately not part of the product or its eligibility.
+pub(in crate::ownership_checking::compilation_unit) mod same_backing;
+
 use super::model::PendingLoan;
 use super::{DropPlanner, ValueState};
 use crate::{
@@ -176,6 +178,7 @@ impl DropPlanner<'_, '_> {
         if state.paired_range_associations.0.is_empty() {
             return;
         }
+        self.trace_same_backing_terminal(point, state);
         let call = match point {
             UnitDropPoint::CallReturn(call) => call,
             UnitDropPoint::ControlTransfer(_) => {

@@ -290,6 +290,12 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    if let Some(scope) = &self.checker.same_backing_range {
+                        scope.end(
+                            crate::ownership_checking::UnitDropPoint::CallReturn(call),
+                            &loan,
+                        );
+                    }
                     self.observe_range_producer_removal(
                         &loan,
                         &mut state.paired_range_associations,

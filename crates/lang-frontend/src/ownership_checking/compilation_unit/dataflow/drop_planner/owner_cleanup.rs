@@ -350,6 +350,9 @@ impl DropPlanner<'_, '_> {
             self.facts.push(fact);
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_dropped(fact);
+            if let Some(scope) = &self.checker.same_backing_range {
+                scope.drop_owner(fact.into_unit(self.checker.source_unit));
+            }
             self.drop_root_old_token(fact);
             self.iteration_actions.push_with_binding_drop(
                 (
