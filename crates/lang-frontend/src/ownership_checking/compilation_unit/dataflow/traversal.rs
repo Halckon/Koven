@@ -903,11 +903,15 @@ impl Checker<'_> {
                     &state.loans,
                     super::ActiveLoanOwner::Call(call),
                 );
+                let nested_upstream = completes
+                    .then(|| self.capture_nested_return_upstream(call, state))
+                    .flatten();
                 state.loans.retain(|loan| {
                     loan.owner != super::ActiveLoanOwner::Call(call)
                         || completes
                             && (source_origin == Some(loan.origin)
-                                || inline_upstream == Some(loan.origin))
+                                || inline_upstream == Some(loan.origin)
+                                || nested_upstream == Some(loan.origin))
                 });
                 if completes {
                     self.close_alias_view(call, alias_view, state);

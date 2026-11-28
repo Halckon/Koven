@@ -17,6 +17,7 @@ pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
+mod nested_borrow_return;
 
 mod completed_break;
 mod completed_continue;
@@ -92,6 +93,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
     pub(super) direct_shared: Option<Box<(Box<direct_replacement::Receipt>, direct_replacement::Projection)>>,
     pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
@@ -229,6 +231,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    nested_return_seals: BTreeMap<UnitExpressionId, bool>,
     completed_break: Option<Box<completed_break::Watch>>,
     completed_continue: Option<Box<completed_continue::Watch>>,
     skipped_direct: Option<Box<skipped_direct::Watch>>,
@@ -361,6 +364,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             };
         }
         Self {
+            nested_return_seals: BTreeMap::new(),
             #[cfg(test)]
             return_lookup_probe: Default::default(),
             #[cfg(test)]

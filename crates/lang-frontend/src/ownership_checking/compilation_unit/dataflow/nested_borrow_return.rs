@@ -1,0 +1,236 @@
+//! Exact two-call return rooted in one inherited, shared String parameter.
+use super::*;
+use crate::type_checking::{
+    BorrowReturnOrigin, BuiltinType, CallableResultSource, ParameterMode, UnitCallTarget,
+    UnitTypeKind, UnitTypeRefId,
+};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy)]
+pub(super) struct Scope {
+    outer: UnitExpressionId,
+    inner: UnitExpressionId,
+    operand: UnitExpressionId,
+    root: UnitSymbolId,
+    first_loan: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Returns {
+    active: Option<Scope>,
+    expected: BTreeMap<UnitExpressionId, Option<[UnitLoanFact; 2]>>,
+    calls: BTreeMap<UnitExpressionId, UnitExpressionId>,
+}
+
+impl Returns {
+    pub(super) fn pair(&self, call: UnitExpressionId) -> Option<&[UnitLoanFact; 2]> {
+        self.expected.get(self.calls.get(&call)?)?.as_ref()
+    }
+
+    pub(super) fn first_unsealed(
+        &self,
+        sealed: &BTreeSet<UnitExpressionId>,
+    ) -> Option<UnitExpressionId> {
+        self.expected
+            .iter()
+            .find_map(|(id, proof)| (proof.is_none() || !sealed.contains(id)).then_some(*id))
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn veto_nested_borrow_returns(
+        &mut self,
+        sealed: &BTreeSet<UnitExpressionId>,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let Some(missing) = self.nested_borrow_returns.first_unsealed(sealed) else {
+            return Ok(false);
+        };
+        let span = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(missing.expression())?
+            .span();
+        self.emit_borrow_binding_diagnostic(
+            crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+            "nested borrow return custody is not proven",
+            span,
+        )?;
+        Ok(true)
+    }
+
+    pub(super) fn enter_nested_borrow_return(
+        &mut self,
+        expression: ExpressionId,
+        state: &State,
+    ) -> Option<Scope> {
+        let selected = self
+            .nested_borrow_return_scope(expression, state)
+            .filter(|s| {
+                !self.nested_borrow_returns.expected.contains_key(&s.outer)
+                    && !self.nested_borrow_returns.calls.contains_key(&s.inner)
+            });
+        if let Some(s) = selected {
+            self.nested_borrow_returns.expected.insert(s.outer, None);
+            self.nested_borrow_returns.calls.insert(s.outer, s.outer);
+            self.nested_borrow_returns.calls.insert(s.inner, s.outer);
+        }
+        std::mem::replace(&mut self.nested_borrow_returns.active, selected)
+    }
+
+    pub(super) fn restore_nested_borrow_return(&mut self, prior: Option<Scope>) {
+        self.nested_borrow_returns.active = prior;
+    }
+
+    // Root item is already recorded by the same source's regular Checker walk.
+    // Do not rescan the tree or guess from the returned expression spelling.
+    fn nested_borrow_return_scope(&self, expression: ExpressionId, state: &State) -> Option<Scope> {
+        use crate::parser::{Expression, FunctionBody, FunctionForm, Item};
+        let source = self.current_borrow_return?;
+        let root = source.symbol?;
+        if self.constant_control
+            || source.new_range
+            || self.current_receiver.is_some()
+            || self.symbol_kind(root) != Some(SymbolKind::ValueParameter)
+            || self.bindings.get(&root)?.kind() != OwnershipBindingKind::Shared
+            || state.moved.contains_key(&root)
+            || state.borrow_bindings.contains_key(&root)
+            || !state.loans.is_empty()
+        {
+            return None;
+        }
+        let item = self.active_same_backing_item?;
+        let ast = self.parsed.ast();
+        let Item::Function {
+            extension_receiver: None,
+            parameters,
+            type_parameters,
+            form:
+                FunctionForm::Explicit {
+                    body:
+                        FunctionBody::Expression {
+                            expression: body, ..
+                        },
+                    ..
+                },
+            ..
+        } = ast.items().get(item.item()).ok()?.payload()
+        else {
+            return None;
+        };
+        let [parameter] = parameters.as_slice() else {
+            return None;
+        };
+        if *body != expression
+            || !type_parameters.is_empty()
+            || self.marker_symbol(parameter.name).copied() != Some(root)
+        {
+            return None;
+        }
+        let ty = self.typed.symbol_type(root)?;
+        if self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            || self
+                .typed
+                .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))
+                != Some(ty)
+        {
+            return None;
+        }
+        let call = |expr| {
+            let node = ast.expressions().get(expr).ok()?;
+            let Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                ..
+            } = node.payload()
+            else {
+                return None;
+            };
+            let [argument] = arguments.as_slice() else {
+                return None;
+            };
+            let descriptor = self.typed.call(self.unit_expression(expr))?;
+            let [map] = descriptor.arguments() else {
+                return None;
+            };
+            (matches!(ast.expressions().get(*callee).ok()?.payload(), Expression::Name)
+                && type_arguments.is_empty() && descriptor.instance().type_arguments().is_empty()
+                && argument.mode_marker.is_none() && argument.named_prefix.is_none()
+                && descriptor.receiver().is_none() && !descriptor.aborts()
+                && self.typed.expression_falls_through(self.unit_expression(expr)) == Some(true)
+                && matches!(descriptor.target(), UnitCallTarget::Declaration(_))
+                && matches!(descriptor.result_source(), CallableResultSource::Borrow(c) if c.origin() == BorrowReturnOrigin::Parameter(0))
+                && descriptor.return_type() == ty && map.parameter_type() == ty
+                && map.argument_index() == 0 && map.parameter_index() == 0 && map.mode() == ParameterMode::Borrow && !map.crosses_thread()).then_some(argument.value)
+        };
+        let inner = call(expression)?;
+        let operand = call(inner)?;
+        let place = self.place(operand).ok()??;
+        if !matches!(
+            ast.expressions().get(operand).ok()?.payload(),
+            Expression::Name
+        ) || !place.is_root()
+            || place.root() != root
+        {
+            return None;
+        }
+        Some(Scope {
+            outer: self.unit_expression(expression),
+            inner: self.unit_expression(inner),
+            operand: self.unit_expression(operand),
+            root,
+            first_loan: self.loans.len(),
+        })
+    }
+
+    pub(super) fn is_nested_return_argument(
+        &self,
+        call: ExpressionId,
+        inner: ExpressionId,
+        source: ExpressionId,
+    ) -> bool {
+        self.nested_borrow_returns.active.is_some_and(|s| {
+            s.outer.expression() == call
+                && s.inner.expression() == inner
+                && s.operand.expression() == source
+        })
+    }
+
+    pub(super) fn capture_nested_return_upstream(
+        &mut self,
+        outer: UnitExpressionId,
+        state: &State,
+    ) -> Option<Span> {
+        let s = self
+            .nested_borrow_returns
+            .active
+            .filter(|s| s.outer == outer)?;
+        let rows = self.loans.get(s.first_loan..)?;
+        let [upstream, child] = rows else { return None };
+        let root = |loan: &UnitLoanFact| {
+            loan.kind() == LoanKind::Shared
+                && matches!(loan.target(), UnitLoanTarget::Place(p) if p.is_root() && p.root() == s.root)
+        };
+        let use_fact = self.borrow_results.call_uses.last().filter(|row| {
+            row.call() == s.outer && row.argument() == s.inner && row.expression() == s.inner
+        })?;
+
+        if !root(upstream) || !root(child) || upstream.begin_span() == child.begin_span()
+            || (upstream.call(), upstream.argument()) != (s.inner, s.operand)
+            || (child.call(), child.argument()) != (s.outer, s.inner)
+            || (use_fact.source_loan().call(), use_fact.source_loan().argument()) != (s.inner, s.operand)
+            || state.loans.len() != 2
+            || rows.iter().any(|row| !state.loans.iter().any(|live|
+                live.owner == ActiveLoanOwner::Call(outer) && live.kind == LoanKind::Shared && !live.reserved
+                && live.origin == row.begin_span()
+                && matches!(&live.target, ActiveLoanTarget::Place(p) if p.is_root() && p.root() == s.root)))
+        { return None; }
+        let mark = self.nested_borrow_returns.expected.get_mut(&outer)?;
+        if mark.is_some() {
+            return None;
+        }
+        *mark = Some([upstream.clone(), child.clone()]);
+        Some(upstream.begin_span())
+    }
+}

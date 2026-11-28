@@ -45,7 +45,8 @@ impl Checker<'_> {
         // A nullable conversion cannot be handed off as a stable source loan.
         let source = self.borrowed_call_source(expression)?;
         let outer = self.typed.call(self.unit_expression(call))?;
-        if outer.result_source() != CallableResultSource::Owned
+        let nested_return = self.is_nested_return_argument(call, expression, source);
+        if (outer.result_source() != CallableResultSource::Owned && !nested_return)
             || (outer.receiver().is_some()
                 && !scoped_member
                 && self
@@ -58,7 +59,7 @@ impl Checker<'_> {
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
             )
-            || !self.borrow_call_shape_allows(call, argument)
+            || (!nested_return && !self.borrow_call_shape_allows(call, argument))
         {
             return None;
         }
@@ -130,6 +131,8 @@ impl Checker<'_> {
             .then(|| self.early_borrow_return_candidate(call, argument))
             .flatten();
         let exact_wrapper = self.qualified_range_first_list_delivery(call, argument, expression);
+        let nested_return =
+            source.is_some_and(|source| self.is_nested_return_argument(call, expression, source));
         let source_loan = source.and_then(|argument| {
             let call_id = self.unit_expression(expression);
             let argument_id = self.unit_expression(argument);
@@ -144,7 +147,7 @@ impl Checker<'_> {
             // with one stable argument contract. Its begin span does not vary
             // if the same source node has already been visited. Other providers
             // and absent or ambiguous appends retain the existing lookup.
-            if exact_wrapper {
+            if exact_wrapper || nested_return {
                 let mut rows = self.loans.get(loan_start..)?.iter().filter(matches);
                 let one = rows.next()?;
                 return rows.next().is_none().then_some(one);

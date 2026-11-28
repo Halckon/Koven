@@ -13,6 +13,7 @@ mod closure_lifecycle_probe;
 mod construction;
 mod loan_producers;
 mod loop_spans;
+mod nested_borrow_return;
 pub(super) mod replacement_choice;
 #[cfg(test)]
 use construction::collect_construction_descriptors;
@@ -698,6 +699,7 @@ struct Checker<'a> {
     receiver_contracts_by_call: BTreeMap<UnitExpressionId, UnitCallReceiverOwnershipContract>,
     current_receiver: Option<ReceiverContext>,
     checking_borrow_return: bool,
+    nested_borrow_returns: nested_borrow_return::Returns,
     allowed_borrow_call: Option<ExpressionId>,
     inline_range: Option<inline_range_custody::Scope>,
     no_carry: Option<no_carry::Session>,
@@ -867,6 +869,7 @@ impl<'a> Checker<'a> {
             receiver_contracts_by_call,
             current_receiver: None,
             checking_borrow_return: false,
+            nested_borrow_returns: Default::default(),
             allowed_borrow_call: None,
             inline_range: None,
             no_carry: None,

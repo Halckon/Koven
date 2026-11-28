@@ -255,11 +255,14 @@ impl DropPlanner<'_, '_> {
             state,
         );
         state.paired_range_associations.discard_call(call);
+        let selected_nested = self.nested_return_loan_to_keep(call, state);
         for super::model::PendingLoan(action, _, acquisition) in
             state
                 .pending_loans
                 .extract_if(.., |super::model::PendingLoan(action, _, _)| match action {
-                    Action::EndCallLoan(loan) => loan.call() == call,
+                    Action::EndCallLoan(loan) => {
+                        loan.call() == call && selected_nested.as_ref() != Some(loan)
+                    }
                     Action::EndReceiverLoan(receiver) => receiver.call() == call,
                     _ => false,
                 })

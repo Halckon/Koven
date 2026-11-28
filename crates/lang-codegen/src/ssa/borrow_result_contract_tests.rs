@@ -934,3 +934,5 @@ mod nullable_entry_return;
 mod pair_argument_return;
 
 mod singleton_borrow_prefix;
+
+mod nested_string_return;

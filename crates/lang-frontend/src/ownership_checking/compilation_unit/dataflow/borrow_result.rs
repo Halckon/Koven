@@ -240,7 +240,9 @@ impl Checker<'_> {
         let previous = std::mem::replace(&mut self.checking_borrow_return, true);
         let call = self.borrow_result_call(expression);
         let allowed = std::mem::replace(&mut self.allowed_borrow_call, call);
+        let nested = self.enter_nested_borrow_return(expression, &state);
         let checked = self.check_expression(expression, state, ExpressionUse::Read);
+        self.restore_nested_borrow_return(nested);
         self.checking_borrow_return = previous;
         self.allowed_borrow_call = allowed;
         let inline = previous_inline

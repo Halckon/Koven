@@ -217,6 +217,11 @@ pub(super) fn plan_with_named_observation(
         })
         .collect();
     Ok(Analysis {
+        nested_return_seals: planner
+            .nested_return_seals
+            .into_iter()
+            .filter_map(|(key, unique)| unique.then_some(key))
+            .collect(),
         direct_shared,
         finite_loop,
         common_backing_choices: planner.common_backing.into_receipts(),

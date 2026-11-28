@@ -146,6 +146,9 @@ impl Checker<'_> {
                     Some(site) => super::drop_planner::plan_direct(self, site)?,
                     None => super::drop_planner::plan(self)?,
                 };
+                if self.veto_nested_borrow_returns(&plan.nested_return_seals)? {
+                    return Ok(super::drop_planner::Analysis::default());
+                }
                 if let Some(missing) =
                     self.conditional_family_mismatch(&plan.conditional_range_seals)
                 {

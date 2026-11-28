@@ -454,7 +454,7 @@ fn owned_and_unproved_continuations_clear_call_uses_atomically() {
             "view(source)",
         ),
         (
-            "fun wrap(source: String): borrow String from source = view(view(source))",
+            "fun wrap(source: String): borrow String from source { return view(view(source)) }",
             "L0164",
             "view(source)",
         ),
