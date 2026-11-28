@@ -855,3 +855,6 @@ pub(in crate::ssa) mod map_iteration_local {
         }
     }
 }
+
+#[path = "mixed_borrow_boundary_tests/ordinary_nested_local.rs"]
+mod ordinary_nested_local;

@@ -215,6 +215,7 @@ impl DropPlanner<'_, '_> {
                 continue;
             }
             state.borrow_bindings.remove(index);
+            self.end_selected_nested_local_binding(binding, point, state);
             let transport = self.finish_borrow_binding_transport(binding, point, state);
             let fact = BorrowBindingEndFact {
                 binding,

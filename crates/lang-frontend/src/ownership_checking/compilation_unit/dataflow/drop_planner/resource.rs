@@ -160,6 +160,9 @@ impl DropPlanner<'_, '_> {
                 .take(qualified, selected, value.as_ref());
         }
         self.observe_alias_take(expression, value.as_ref());
+        if let Some(value) = &value {
+            self.observe_selected_nested_local_take(qualified, value);
+        }
         value
     }
 

@@ -127,9 +127,16 @@ impl Checker<'_> {
             self.inline_range_binding_scope(binding, initializer, carrier, &state)
         });
         let saved_inline = inline_scope.map(|scope| self.inline_range.replace(scope));
+        let selected_nested =
+            self.enter_exact_nested_local_binding(marker, name, initializer, actual, &state);
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
+        let nested_pair = selected_nested.and_then(|(prior, outer)| {
+            self.restore_nested_borrow_return(prior);
+            self.nested_borrow_returns.pair(outer).cloned()
+        });
+
         let inline = saved_inline.and_then(|previous| {
             // When a child consumes an anonymous parent, the parent's inline
             // loan belongs to that immediate call, not to this child binding.
@@ -247,8 +254,41 @@ impl Checker<'_> {
                     return Ok(flows);
                 }
             }
+            let nested_upstream = nested_pair.as_ref().and_then(|[parent, child]| {
+                if child.call() != source.call
+                    || child.argument() != source.argument
+                    || source_span != Some(child.begin_span())
+                {
+                    return None;
+                }
+                let authentic = |span| {
+                    next.loans.iter().filter(|loan| {
+                        loan.owner == ActiveLoanOwner::Call(source.call)
+                            && loan.origin == span
+                            && matches!(&loan.target, ActiveLoanTarget::Place(place) if place == &origin)
+                            && loan.kind == LoanKind::Shared
+                            && !loan.reserved
+                    }).count() == 1
+                };
+                (authentic(parent.begin_span()) && authentic(child.begin_span()))
+                    .then_some(parent.begin_span())
+            });
+            if selected_nested.is_some() && nested_upstream.is_none() {
+                self.emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "selected nested binding has no authenticated two-loan handoff",
+                    marker,
+                )?;
+                return Ok(flows);
+            }
             let mut transferred = false;
             for loan in &mut next.loans {
+                if loan.owner == ActiveLoanOwner::Call(source.call)
+                    && Some(loan.origin) == nested_upstream
+                {
+                    loan.owner = ActiveLoanOwner::BorrowBinding(binding);
+                    continue;
+                }
                 if loan.owner == ActiveLoanOwner::Call(source.call)
                     && Some(loan.origin) == source_span
                 {

@@ -20,11 +20,35 @@ pub(super) struct Returns {
     active: Option<Scope>,
     expected: BTreeMap<UnitExpressionId, Option<[UnitLoanFact; 2]>>,
     calls: BTreeMap<UnitExpressionId, UnitExpressionId>,
+    locals: BTreeMap<UnitExpressionId, LocalSite>,
+    roots: BTreeMap<UnitSymbolId, UnitExpressionId>,
+    bindings: BTreeMap<UnitSymbolId, UnitExpressionId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LocalSite {
+    pub(super) outer: UnitExpressionId,
+    pub(super) initializer: UnitExpressionId,
+    pub(super) binding: UnitSymbolId,
+    pub(super) receipt_end: crate::type_checking::UnitStatementId,
+    pub(super) take: UnitExpressionId,
 }
 
 impl Returns {
     pub(super) fn pair(&self, call: UnitExpressionId) -> Option<&[UnitLoanFact; 2]> {
         self.expected.get(self.calls.get(&call)?)?.as_ref()
+    }
+
+    pub(super) fn local_root(&self, root: UnitSymbolId) -> Option<LocalSite> {
+        self.locals.get(self.roots.get(&root)?).copied()
+    }
+
+    pub(super) fn is_local(&self, outer: UnitExpressionId) -> bool {
+        self.locals.contains_key(&outer)
+    }
+
+    pub(super) fn local_binding(&self, binding: UnitSymbolId) -> Option<LocalSite> {
+        self.locals.get(self.bindings.get(&binding)?).copied()
     }
 
     pub(super) fn first_unsealed(
@@ -85,7 +109,7 @@ impl Checker<'_> {
     // Root item is already recorded by the same source's regular Checker walk.
     // Do not rescan the tree or guess from the returned expression spelling.
     fn nested_borrow_return_scope(&self, expression: ExpressionId, state: &State) -> Option<Scope> {
-        use crate::parser::{Expression, FunctionBody, FunctionForm, Item};
+        use crate::parser::{FunctionBody, FunctionForm, Item};
         let source = self.current_borrow_return?;
         let root = source.symbol?;
         if self.constant_control
@@ -136,6 +160,17 @@ impl Checker<'_> {
         {
             return None;
         }
+        self.qualified_nested_string_pair(expression, root, ty)
+    }
+
+    fn qualified_nested_string_pair(
+        &self,
+        expression: ExpressionId,
+        root: UnitSymbolId,
+        ty: crate::type_checking::UnitTypeId,
+    ) -> Option<Scope> {
+        use crate::parser::Expression;
+        let ast = self.parsed.ast();
         let call = |expr| {
             let node = ast.expressions().get(expr).ok()?;
             let Expression::Call {
@@ -181,6 +216,220 @@ impl Checker<'_> {
             operand: self.unit_expression(operand),
             root,
             first_loan: self.loans.len(),
+        })
+    }
+
+    pub(super) fn enter_exact_nested_local_binding(
+        &mut self,
+        marker: Span,
+        name: crate::parser::NameMarker,
+        expression: ExpressionId,
+        operand: Option<ExpressionId>,
+        state: &State,
+    ) -> Option<(Option<Scope>, UnitExpressionId)> {
+        if self.current_borrow_return.is_some()
+            || self.current_receiver.is_some()
+            || self.constant_control
+            || !state.loans.is_empty()
+            || self.nested_borrow_returns.active.is_some()
+        {
+            return None;
+        }
+        let place = self.place(operand?).ok()??;
+        let root = place.root();
+        let binding = self.marker_symbol(name).copied()?;
+        let ty = self.typed.symbol_type(root)?;
+        if !place.is_root()
+            || binding == root
+            || self.symbol_kind(root) != Some(SymbolKind::Variable)
+            || !self.is_move_only_variable(root)
+            || state.moved.contains_key(&root)
+            || state.non_owning.contains_key(&root)
+            || state.borrow_bindings.contains_key(&root)
+            || self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        {
+            return None;
+        }
+        let scope = self.qualified_nested_string_pair(expression, root, ty)?;
+        let site = self.exact_nested_local_site(root, binding, marker, scope.outer, ty)?;
+        if self
+            .nested_borrow_returns
+            .expected
+            .contains_key(&scope.outer)
+            || self.nested_borrow_returns.calls.contains_key(&scope.inner)
+            || self.nested_borrow_returns.roots.contains_key(&root)
+            || self.nested_borrow_returns.bindings.contains_key(&binding)
+        {
+            return None;
+        }
+        self.nested_borrow_returns
+            .expected
+            .insert(scope.outer, None);
+        self.nested_borrow_returns
+            .calls
+            .insert(scope.outer, scope.outer);
+        self.nested_borrow_returns
+            .calls
+            .insert(scope.inner, scope.outer);
+        self.nested_borrow_returns.locals.insert(scope.outer, site);
+        self.nested_borrow_returns.roots.insert(root, scope.outer);
+        self.nested_borrow_returns
+            .bindings
+            .insert(binding, scope.outer);
+        Some((
+            self.nested_borrow_returns.active.replace(scope),
+            scope.outer,
+        ))
+    }
+
+    fn exact_nested_local_site(
+        &self,
+        root: UnitSymbolId,
+        binding: UnitSymbolId,
+        marker: Span,
+        outer: UnitExpressionId,
+        ty: crate::type_checking::UnitTypeId,
+    ) -> Option<LocalSite> {
+        use crate::parser::{
+            Expression, FunctionBody, FunctionForm, Item, Statement, StringPart, VariableKind,
+        };
+        let active = self.active_same_backing_item?;
+        let ast = self.parsed.ast();
+        let Item::Function {
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(body),
+                    ..
+                },
+            parameters,
+            type_parameters,
+            extension_receiver: None,
+            ..
+        } = ast.items().get(active.item()).ok()?.payload()
+        else {
+            return None;
+        };
+        if !parameters.is_empty() || !type_parameters.is_empty() {
+            return None;
+        }
+        let block = |node| match ast.statements().get(node).ok()?.payload() {
+            Statement::Block { elements } => Some(elements.as_slice()),
+            _ => None,
+        };
+        let variable = |node| match ast.statements().get(node).ok()?.payload() {
+            Statement::LocalVariable { declaration } => ast.items().get(*declaration).ok(),
+            _ => None,
+        };
+        let [first, inner, sink] = block(*body)? else {
+            return None;
+        };
+        let [local, observer] = block(*inner)? else {
+            return None;
+        };
+        let Item::Variable {
+            name,
+            kind: VariableKind::Val,
+            initializer,
+            ..
+        } = variable(*first)?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable {
+            name: local_name,
+            kind: VariableKind::BorrowVal(local_marker),
+            initializer: actual,
+            ..
+        } = variable(*local)?.payload()
+        else {
+            return None;
+        };
+        if self.marker_symbol(*name).copied() != Some(root)
+            || self.marker_symbol(*local_name).copied() != Some(binding)
+            || *local_marker != marker
+            || self.unit_expression(*actual) != outer
+        {
+            return None;
+        }
+        let initializer = self.unit_expression(*initializer);
+        let clone = self.typed.string_operation(initializer)?;
+        if clone.receiver().source_unit() != self.source_unit
+            || clone.kind() != crate::type_checking::StringOperationKind::Clone
+            || clone.result_type() != ty
+            || !self
+                .typed
+                .expression_falls_through(initializer)
+                .unwrap_or(false)
+            || !matches!(ast.expressions().get(clone.receiver().expression()).ok()?.payload(),
+                Expression::String { parts } if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+        {
+            return None;
+        }
+        let call = |node, symbol, mode| {
+            let Statement::Expression { expression } = ast.statements().get(node).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                ..
+            } = ast.expressions().get(*expression).ok()?.payload()
+            else {
+                return None;
+            };
+            let [arg] = arguments.as_slice() else {
+                return None;
+            };
+            let call = self.typed.call(self.unit_expression(*expression))?;
+            let [parameter] = call.arguments() else {
+                return None;
+            };
+            let operand = ast.expressions().get(arg.value).ok()?;
+            if !type_arguments.is_empty()
+                || arg.mode_marker.is_some()
+                || arg.named_prefix.is_some()
+                || !matches!(operand.payload(), Expression::Name)
+                || !matches!(
+                    ast.expressions().get(*callee).ok()?.payload(),
+                    Expression::Name
+                )
+                || self.reference_symbol(operand.span()) != Some(symbol)
+                || parameter.mode() != mode
+                || parameter.parameter_type() != ty
+                || parameter.argument_index() != 0
+                || parameter.parameter_index() != 0
+                || parameter.crosses_thread()
+                || !call.instance().type_arguments().is_empty()
+                || call.receiver().is_some()
+                || call.aborts()
+                || call.result_source() != CallableResultSource::Owned
+                || self.typed.types().get(call.return_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || self
+                    .typed
+                    .expression_falls_through(self.unit_expression(*expression))
+                    != Some(true)
+            {
+                return None;
+            }
+            Some((call, self.unit_expression(arg.value)))
+        };
+        let (read, _) = call(*observer, binding, ParameterMode::Borrow)?;
+        let (take, operand) = call(*sink, root, ParameterMode::Value)?;
+        if !read.prints_line()
+            || !matches!(read.target(), UnitCallTarget::External(_))
+            || !matches!(take.target(), UnitCallTarget::Declaration(_))
+        {
+            return None;
+        }
+        Some(LocalSite {
+            outer,
+            initializer,
+            binding,
+            receipt_end: crate::type_checking::UnitStatementId::new(self.source_unit, *observer),
+            take: operand,
         })
     }
 

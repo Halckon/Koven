@@ -234,6 +234,9 @@ type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
+    nested_local_planner: BTreeMap<UnitSymbolId, nested_borrow_return::LocalCustody>,
+    nested_local_births: BTreeMap<UnitSymbolId, Option<model::OwnedValue>>,
+    nested_local_ended: BTreeMap<UnitSymbolId, model::OwnedValue>,
     completed_break: Option<Box<completed_break::Watch>>,
     completed_continue: Option<Box<completed_continue::Watch>>,
     skipped_direct: Option<Box<skipped_direct::Watch>>,
@@ -368,6 +371,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         }
         Self {
             nested_return_seals: BTreeMap::new(),
+            nested_local_planner: BTreeMap::new(),
+            nested_local_births: BTreeMap::new(),
+            nested_local_ended: BTreeMap::new(),
             #[cfg(test)]
             return_lookup_probe: Default::default(),
             #[cfg(test)]

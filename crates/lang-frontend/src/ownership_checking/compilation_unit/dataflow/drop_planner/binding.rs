@@ -43,6 +43,9 @@ impl DropPlanner<'_, '_> {
                 state
                     .pending_borrow_results
                     .retain(|pending| *pending != binding);
+                if continues {
+                    self.take_selected_nested_local_binding(binding, initializer, state);
+                }
                 self.commit_borrow_call_handoff(binding, continues, state);
                 if continues {
                     state.borrow_bindings.push(binding);
@@ -90,6 +93,9 @@ impl DropPlanner<'_, '_> {
             }
             self.bind_replace_consumer(result.replace_consumer, initializer, symbol, state);
             self.bind_normal_header(initializer, symbol, state);
+            if kind == crate::parser::VariableKind::Val {
+                self.record_selected_nested_local_clone_birth(symbol, initializer, state);
+            }
             self.inserted_owner(symbol, initializer);
             self.observe_alias_insert(id, symbol, state);
             if let Some(closure) = closure {
