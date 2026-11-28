@@ -73,6 +73,7 @@ impl Checker<'_> {
             } => {
                 let errors = self.diagnostics.len();
                 let mut state = state;
+                state.begin_loop_escape_shadow();
                 state.origins.attach(&self.callable_sources.arena);
                 #[cfg(any(test, feature = "loan-observation-test-support"))]
                 let _zero = self.research_zero_header(id, body, &state);
@@ -80,13 +81,17 @@ impl Checker<'_> {
                 let prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
                 let (can_enter, can_skip) = self.ordinary_condition_outcomes(condition);
                 if can_enter {
-                    let flows =
+                    let (mut flows, no_backedge) =
                         self.check_maybe_loop(prefix, body, id, errors, &headers, can_skip)?;
+                    flows
+                        .finish_loop_escape_shadow(no_backedge && self.diagnostics.len() == errors);
                     if !can_skip && flows.next.is_none() {
                         self.non_fallthrough_whiles.insert(id.index());
                     }
                     Ok(flows)
                 } else {
+                    let mut prefix = prefix;
+                    prefix.finish_loop_escape_shadow(self.diagnostics.len() == errors);
                     Ok(prefix)
                 }
             }
@@ -94,6 +99,7 @@ impl Checker<'_> {
                 let errors = self.diagnostics.len();
                 let body_id = body;
                 let mut state = state;
+                state.begin_loop_escape_shadow();
                 state.origins.attach(&self.callable_sources.arena);
                 let headers = state.origins.begin_loop();
                 let entry = state.clone();
@@ -107,10 +113,13 @@ impl Checker<'_> {
                 }
                 // Preserve the analyzed successor, not the presence of a syntactic break.
                 self.loop_has_exit.insert(id.index(), body.breaks.is_some());
-                Ok(Flows {
+                let no_backedge = body.next.is_none() && body.continues.is_none();
+                let mut flows = Flows {
                     next: body.breaks,
                     ..Flows::default()
-                })
+                };
+                flows.finish_loop_escape_shadow(no_backedge && self.diagnostics.len() == errors);
+                Ok(flows)
             }
             Statement::Expression { expression } => {
                 let mut flows = self.check_expression(expression, state, ExpressionUse::Read)?;
@@ -119,5 +128,19 @@ impl Checker<'_> {
             }
         };
         self.finish_checked_statement(id, loop_exit, checked?)
+    }
+
+    pub(super) fn finish_checked_statement(
+        &mut self,
+        id: StatementId,
+        loop_exit: bool,
+        mut flows: Flows,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        self.no_carry_update_after(id, &flows);
+        self.prefix_init_after(id, &flows);
+        if loop_exit && let Some(state) = &mut flows.next {
+            self.release_dead_exclusive_captures(&self.statement_live_after[id.index()], state);
+        }
+        Ok(flows)
     }
 }

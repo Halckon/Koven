@@ -23,6 +23,7 @@ impl Checker<'_> {
         source: ExpressionId,
         body: StatementId,
         state: State,
+        witness_count: Option<usize>,
     ) -> Result<Flows, OwnershipCheckingError> {
         let statement_id = UnitStatementId::new(self.source_unit, statement);
         #[cfg(test)]
@@ -39,7 +40,9 @@ impl Checker<'_> {
             };
             base.origins.attach(&self.callable_sources.arena);
             let headers = base.origins.begin_loop();
-            return self.check_maybe_loop(prefix, body, body, errors, &headers, true);
+            return self
+                .check_maybe_loop(prefix, body, body, errors, &headers, true)
+                .map(|(flows, _)| flows);
         }
         if !crate::type_checking::map_iteration_validation::validate_unit_map_iteration_facts(
             self.parsed,
@@ -112,7 +115,9 @@ impl Checker<'_> {
         if map_descriptor.is_some() && self.diagnostics.len() != errors {
             base.origins.attach(&self.callable_sources.arena);
             let headers = base.origins.begin_loop();
-            return self.check_maybe_loop(prefix, body, body, errors, &headers, true);
+            return self
+                .check_maybe_loop(prefix, body, body, errors, &headers, true)
+                .map(|(flows, _)| flows);
         }
         let statement = UnitStatementId::new(self.source_unit, statement);
         let descriptor = self
@@ -374,27 +379,29 @@ impl Checker<'_> {
             body_flows.continues.as_ref().map(|state| &state.origins),
             body_flows.breaks.as_ref().map(|state| &state.origins),
         );
-        let witness_count = (!next.escape_witnesses.mutable_bindings.is_empty())
-            .then(|| self.nullable_witness_list_count(source))
-            .flatten();
+        let body_edges = [body_flows.next, body_flows.breaks, body_flows.continues];
         let selected_witnesses = match witness_count {
-            // The body traversal serves other analyses; its zero-provider
-            // diagnostic witnesses do not replace those from the only real exit.
-            Some(0) => Some(std::mem::take(&mut next.escape_witnesses.mutable_bindings)),
-            Some(1) => {
-                next.escape_witnesses.mutable_bindings.clear();
-                None
-            }
+            // The body is still traversed for all other analyses. Only select
+            // diagnostic facts from edges reachable for this exact List count.
+            Some(0) => Some(next.mutable_for_exit()),
+            Some(1) => Some(
+                body_edges
+                    .iter()
+                    .flatten()
+                    .map(State::mutable_for_exit)
+                    .reduce(|mut left, right| {
+                        left.merge(right);
+                        left
+                    })
+                    .unwrap_or_default(),
+            ),
             _ => None,
         };
-        for state in [body_flows.next, body_flows.breaks, body_flows.continues]
-            .into_iter()
-            .flatten()
-        {
+        for state in body_edges.into_iter().flatten() {
             merge_state(&mut next, state);
         }
         if let Some(witnesses) = selected_witnesses {
-            next.escape_witnesses.mutable_bindings = witnesses;
+            next.select_mutable_for_exit(witnesses);
         }
         next.origins = origins;
         next.loans.retain(|loan| {

@@ -424,7 +424,7 @@ impl Checker<'_> {
                 if self.diagnostics.len() == diagnostics
                     && let Some(next) = &flows.next
                 {
-                    self.reject_named_result_escape_witness(expression, next)?;
+                    self.reject_result_escape_witness(expression, next)?;
                 }
                 Ok(flows)
             }

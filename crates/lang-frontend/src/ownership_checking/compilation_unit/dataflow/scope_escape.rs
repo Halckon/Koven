@@ -61,9 +61,11 @@ impl Checker<'_> {
         ] {
             let Some(state) = state else { continue };
             state
+                .loop_escape_shadow
+                .retain(|symbol| !locals.contains_key(symbol));
+            state
                 .escape_witnesses
-                .bindings
-                .retain(|symbol, _| !locals.contains_key(symbol));
+                .retain_bindings(|symbol| !locals.contains_key(symbol));
             let roots = state
                 .closures
                 .iter()

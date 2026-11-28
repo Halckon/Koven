@@ -88,6 +88,8 @@ impl Checker<'_> {
                     .entry(call)
                     .or_default()
                     .extend(origins);
+                #[cfg(test)]
+                super::super::closure_lifecycle_probe::record("held", call, state);
             }
         }
         Ok(())
@@ -130,6 +132,8 @@ impl Checker<'_> {
             (&mut flows.continues, false),
         ] {
             let Some(state) = state else { continue };
+            #[cfg(test)]
+            super::super::closure_lifecycle_probe::record("before_finish", call, state);
             if let Some(origins) = state.pending_closure_calls.remove(&call) {
                 for origin in origins {
                     self.release_unheld_closure_with(origin, &BTreeSet::new(), state, |loan| {
@@ -151,6 +155,8 @@ impl Checker<'_> {
                     });
                 }
             }
+            #[cfg(test)]
+            super::super::closure_lifecycle_probe::record("after_finish", call, state);
         }
         self.finish_nested_choice_retirement(call, nested_watch, flows);
         self.finish_conditional_alias_retirement(call, alias_watch, flows);

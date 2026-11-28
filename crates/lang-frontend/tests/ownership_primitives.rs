@@ -3,8 +3,8 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        CompilationUnitOwnership, LoanKind, OwnershipPrimitiveValueTransfer, UnitDropPoint,
-        UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
+        CompilationUnitOwnership, OwnershipPrimitiveValueTransfer, UnitDropPoint, UnitDropTarget,
+        check_compilation_unit_ownership,
     },
     parser::parse_file,
     source::SourceMap,
@@ -15,6 +15,13 @@ use lang_frontend::{
 };
 
 fn checked(text: &str) -> CompilationUnitOwnership {
+    checked_with_assertions(text, |_| {})
+}
+
+fn checked_with_assertions(
+    text: &str,
+    assert_unit: impl Fn(&CompilationUnitOwnership),
+) -> CompilationUnitOwnership {
     let mut sources = SourceMap::new();
     let source = sources.add_source("primitive.ko", text).unwrap();
     let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
@@ -93,6 +100,7 @@ fn checked(text: &str) -> CompilationUnitOwnership {
         for fact in owned.deferred() {
             assert_eq!(fact.expression().source_unit(), source_unit);
         }
+        assert_unit(&owned);
         observations.push((owned, complete));
     }
     let [(unit, complete), (memory, memory_complete)] = observations.as_slice() else {
@@ -251,42 +259,55 @@ fn root_copyable_temporary_has_no_unique_drop_obligation() {
 }
 
 #[test]
-fn root_return_cleans_loan_before_original_owner() {
-    let unit = checked(
+fn root_return_cleans_loan_before_original_owner_and_abort_does_not_unwind() {
+    checked_with_assertions(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, return)\n}",
+        |unit| {
+            use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+            assert!(unit.diagnostics().is_empty());
+            assert!(unit.deferred().is_empty());
+            unit.clone().validate().unwrap();
+            assert!(unit.ownership_primitives().is_empty());
+            let [drop] = unit.drops() else {
+                panic!("one original owner drop")
+            };
+            let [end] = unit.exclusive_call_prefix_ends() else {
+                panic!("one actual exclusive prefix end")
+            };
+            let loan = end.loan();
+            assert!(unit.loans().contains(loan));
+            assert_eq!(loan.kind(), LoanKind::Exclusive);
+            let UnitLoanTarget::Place(place) = loan.target() else {
+                panic!("owned root")
+            };
+            assert!(place.is_root());
+            assert!(unit.formed_owned_locals().contains(&place.root()));
+            assert_eq!(loan.call().source_unit(), place.root().source_unit());
+            assert_eq!(loan.argument().source_unit(), loan.call().source_unit());
+            assert_eq!(drop.target(), UnitDropTarget::Named(place.root()));
+            assert_eq!(drop.point(), end.point());
+            let UnitDropPoint::ControlTransfer(transfer) = end.point() else {
+                panic!("actual return, not CallReturn")
+            };
+            assert_eq!(transfer.source_unit(), loan.call().source_unit());
+            assert_eq!(end.preceding_drops(), 0);
+            assert_eq!(end.preceding_call_loan_ends(), 0);
+        },
     );
-    assert!(unit.diagnostics().is_empty());
-    assert!(unit.deferred().is_empty());
-    assert!(unit.ownership_primitives().is_empty());
-    let [drop] = unit.drops() else {
-        panic!("the original owner is dropped exactly once")
-    };
-    let [end] = unit.exclusive_call_prefix_ends() else {
-        panic!("one actual aborted prefix loan end")
-    };
-    assert!(matches!(end.point(), UnitDropPoint::ControlTransfer(_)));
-    assert_eq!(drop.point(), end.point());
-    assert_eq!(end.preceding_drops(), 0);
-    assert_eq!(end.loan().kind(), LoanKind::Exclusive);
-    let UnitLoanTarget::Place(place) = end.loan().target() else {
-        panic!("the primitive reserved the local root")
-    };
-    assert!(place.fields().is_empty() && place.elements().is_empty());
-    assert_eq!(drop.target(), UnitDropTarget::Named(place.root()));
-    assert!(unit.validate().is_ok());
-}
-
-#[test]
-fn root_abort_does_not_unwind_or_commit() {
-    let unit = checked(
+    checked_with_assertions(
         "class Item(val n: Int)\nfun run(): Unit {\nvar a = Item(1)\nreplace(&a, error(\"stop\"))\n}",
-    );
-    assert!(unit.ownership_primitives().is_empty());
-    assert!(unit.exclusive_call_prefix_ends().is_empty());
-    assert!(
-        unit.drops()
-            .iter()
-            .all(|drop| !matches!(drop.target(), UnitDropTarget::Named(_)))
+        |unit| {
+            assert!(unit.diagnostics().is_empty());
+            assert!(unit.deferred().is_empty());
+            unit.clone().validate().unwrap();
+            assert!(unit.ownership_primitives().is_empty());
+            assert!(unit.exclusive_call_prefix_ends().is_empty());
+            assert!(
+                unit.drops()
+                    .iter()
+                    .all(|drop| !matches!(drop.target(), UnitDropTarget::Named(_)))
+            );
+        },
     );
 }
 
@@ -361,12 +382,16 @@ fn root_unit_identity_and_order_are_source_qualified() {
 
 #[test]
 fn root_commit_coalesces_complete_nonclosure_branch_values_before_drop() {
-    for text in [
+    for (index, text) in [
         "fun run(flag: Boolean): Unit {\nvar a = \"old\"\nval old = replace(&a, if (flag) \"new\" else \"other\")\n}",
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"old\" else \"other\"\nval old = replace(&a, \"new\")\n}",
         "fun run(flag: Boolean): Unit {\nvar a = if (flag) \"first\" else \"second\"\nvar b = \"other\"\nswap(&a, &b)\n}",
-    ] {
-        let unit = checked(text);
+    ].into_iter().enumerate() {
+        let unit = checked_with_assertions(text, |unit| {
+            if index == 1 {
+                assert_selected_root_cleanup(unit);
+            }
+        });
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
         assert!(unit.deferred().is_empty());
         let [plan] = unit.ownership_primitives() else {
@@ -450,4 +475,82 @@ fn root_commit_transports_plain_owner_identity_before_later_capture() {
     assert!(unit.validate().is_ok());
     // The same fixture's Codegen test follows both actual RootReplace outputs
     // into the two environment slots, rather than reconstructing owner lineage.
+}
+
+// Same source as the middle legacy case, observed in both existing Unit layouts.
+// A common suffix is replayed on both Choice edges; this is not the ordinary
+// observation's Complete contract or a general cleanup-condition projection.
+fn assert_selected_root_cleanup(unit: &CompilationUnitOwnership) {
+    use lang_frontend::ownership_checking::{
+        UnitOwnerObservationStatus, UnitOwnerOrigin, UnitOwnerValueEventV1 as Event,
+        UnitOwnerValueV1 as Value,
+    };
+    assert!(unit.diagnostics().is_empty());
+    let [plan] = unit.ownership_primitives() else {
+        panic!("one replace");
+    };
+    let call = plan.descriptor().expression();
+    let argument = plan.descriptor().operands()[1];
+    let root = plan.places()[0].root();
+    let [observation] = unit.owner_observations() else {
+        panic!("one function");
+    };
+    assert!(matches!(
+        observation.status(),
+        UnitOwnerObservationStatus::Unsupported { .. }
+    ));
+    assert!(observation.definitions().is_empty() && observation.events().is_empty());
+    let graph = observation
+        .value_observation_v1()
+        .expect("existing sealed Choice replace");
+    assert!(graph.is_consistent());
+    let choice = graph.choice().expect("original initializer If");
+    let installed = graph
+        .producers()
+        .definitions()
+        .iter()
+        .filter(|definition| definition.origin() == UnitOwnerOrigin::String(argument))
+        .collect::<Vec<_>>();
+    let [installed] = installed.as_slice() else {
+        panic!("unique incoming producer");
+    };
+    // Neither selected branch drops its value early. Both drops are in the
+    // unconditional continuation, not in either conditional branch trace.
+    assert!(
+        graph
+            .prefix()
+            .iter()
+            .chain(choice.events().iter().flatten())
+            .all(|event| !matches!(event, Event::Drop(..)))
+    );
+    let cleanup = graph
+        .suffix()
+        .iter()
+        .filter_map(|event| match event {
+            Event::Drop(point, symbol, value) => Some((*point, *symbol, value)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [
+        (installed_point, installed_root, Value::Definition(incoming)),
+        (selected_point, selected_root, Value::Choice(previous)),
+    ] = cleanup.as_slice()
+    else {
+        panic!("two real named cleanups: {cleanup:?}");
+    };
+    assert_eq!(*installed_point, UnitDropPoint::CallReturn(call));
+    assert_eq!(*installed_root, root);
+    assert_eq!(*incoming, installed.id());
+    assert_eq!(previous, choice.id());
+    assert_ne!(*selected_root, root);
+    assert!(matches!(selected_point, UnitDropPoint::AfterStatement(_)));
+    assert!(graph.suffix().iter().any(|event| matches!(event,
+        Event::Bind(symbol, expression, Value::Choice(value))
+        if symbol == selected_root && *expression == call && value == choice.id())));
+    assert_eq!(unit.drops().len(), cleanup.len());
+    for ((point, symbol, _), fact) in cleanup.into_iter().zip(unit.drops()) {
+        assert_eq!(fact.point(), point);
+        assert_eq!(fact.target(), UnitDropTarget::Named(symbol));
+    }
+    assert!(unit.clone().validate().is_ok());
 }

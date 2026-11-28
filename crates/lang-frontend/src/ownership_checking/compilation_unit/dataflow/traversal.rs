@@ -115,7 +115,7 @@ impl Checker<'_> {
                         && self.diagnostics.len() == diagnostic_count
                         && let Some(symbol) = self.marker_symbol(name).copied()
                     {
-                        self.bind_escape_witness(symbol, initializer, next)?;
+                        self.bind_local_escape_witness(kind, symbol, initializer, next)?;
                     }
                     self.mark_available(name, next);
                     if let Some(symbol) = self.marker_symbol(name).copied() {
@@ -303,25 +303,16 @@ impl Checker<'_> {
                 self.finish_checked_statement(id, false, checked)
             }
             Statement::For { source, body, .. } => {
-                let checked = self.check_iteration(id, source, body, state)?;
+                let mut state = state;
+                let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
+                let mut checked = self.check_iteration(id, source, body, state, count)?;
+                if opaque {
+                    checked.finish_loop_escape_shadow(false);
+                }
                 self.finish_checked_statement(id, true, checked)
             }
             other => self.check_non_scope_statement(id, other, state),
         }
-    }
-
-    fn finish_checked_statement(
-        &mut self,
-        id: StatementId,
-        loop_exit: bool,
-        mut flows: Flows,
-    ) -> Result<Flows, OwnershipCheckingError> {
-        self.no_carry_update_after(id, &flows);
-        self.prefix_init_after(id, &flows);
-        if loop_exit && let Some(state) = &mut flows.next {
-            self.release_dead_exclusive_captures(&self.statement_live_after[id.index()], state);
-        }
-        Ok(flows)
     }
 
     pub(super) fn check_elements(
@@ -823,7 +814,7 @@ impl Checker<'_> {
                 } else if escaping {
                     self.reject_borrowed_closure_escape(argument.value, next)?;
                     if self.diagnostics.len() == diagnostic_count {
-                        self.reject_named_result_escape_witness(argument.value, next)?;
+                        self.reject_result_escape_witness(argument.value, next)?;
                     }
                 }
                 if self.diagnostics.len() == diagnostic_count {

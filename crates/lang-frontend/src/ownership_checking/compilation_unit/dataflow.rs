@@ -8,6 +8,8 @@ mod call_contract;
 mod callable_provenance;
 pub(super) mod callback_prefix;
 mod closure;
+#[cfg(test)]
+mod closure_lifecycle_probe;
 mod construction;
 mod loan_producers;
 mod loop_spans;

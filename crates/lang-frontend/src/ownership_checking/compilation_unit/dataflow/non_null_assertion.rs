@@ -50,7 +50,7 @@ impl Checker<'_> {
         );
         let mut alias_witnesses = if escaping && !direct_control {
             self.expression_root_symbol(operand)?
-                .and_then(|symbol| state.escape_witnesses.binding(symbol).cloned())
+                .and_then(|symbol| state.escape_witnesses.bindings.get(&symbol).cloned())
                 .unwrap_or_default()
         } else {
             Default::default()
