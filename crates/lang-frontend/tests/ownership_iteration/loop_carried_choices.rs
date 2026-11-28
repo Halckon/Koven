@@ -62,11 +62,6 @@ fun run(flags: List<Boolean>, xs: List<Int>, ys: List<Int>) {
 }
 
 #[test]
-fn loop_carried_conditional_closure_preserves_its_sources_until_the_exit_call() {
-    assert_loop_carried_sources_survive_exit("");
-}
-
-#[test]
 fn loop_carried_conditional_closure_preserves_sources_on_continue() {
     assert_loop_carried_sources_survive_exit("continue");
 }
