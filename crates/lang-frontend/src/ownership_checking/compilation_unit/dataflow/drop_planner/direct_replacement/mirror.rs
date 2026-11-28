@@ -121,9 +121,20 @@ impl Receipt {
         let [delivery, exhaustion] = plan.exits() else {
             return None;
         };
+        let delivery_matches = {
+            let broken = self.break_teardown.as_ref();
+            if let Some(broken) = broken {
+                delivery
+                    .actions()
+                    .iter()
+                    .eq(broken.iter().map(|(_, action)| action))
+            } else {
+                delivery.actions() == std::slice::from_ref(&self.element_end.1)
+            }
+        };
         if delivery.kind() != self.completion.exit()
             || delivery.point() != self.element_end.0
-            || delivery.actions() != std::slice::from_ref(&self.element_end.1)
+            || !delivery_matches
             || exhaustion.kind() != Exit::Exhaustion
             || exhaustion.point() != UnitDropPoint::LoopExit(provider)
             || !exhaustion.actions().iter().eq(zero

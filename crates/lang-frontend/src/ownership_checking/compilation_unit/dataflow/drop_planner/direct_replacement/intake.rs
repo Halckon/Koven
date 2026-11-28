@@ -106,10 +106,12 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn recognize(
             let Statement::Expression { expression: jump } = stmt(*jump_stmt)? else {
                 return None;
             };
-            if !matches!(expr(*jump)?, Expression::Continue { .. }) {
-                return None;
-            }
-            (*update, Completion::Continue(unit(*jump)))
+            let completion = match expr(*jump)? {
+                Expression::Continue { .. } => Completion::Continue(unit(*jump)),
+                Expression::Break { .. } => Completion::Break(unit(*jump)),
+                _ => return None,
+            };
+            (*update, completion)
         }
         _ => return None,
     };

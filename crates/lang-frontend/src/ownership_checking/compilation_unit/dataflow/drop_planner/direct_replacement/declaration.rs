@@ -114,6 +114,18 @@ impl DirectShared {
                 }
                 *update
             }
+            ([update, jump], super::Completion::Break(expected)) => {
+                let Statement::Expression { expression } = stmt(*jump)? else {
+                    return None;
+                };
+                if unit(*expression) != expected
+                    || !matches!(expr(*expression)?, Expression::Break { .. })
+                    || watch.outer.is_some()
+                {
+                    return None;
+                }
+                *update
+            }
             _ => return None,
         };
         let Statement::Expression { expression: assign } = stmt(update)? else {

@@ -166,6 +166,8 @@ impl DropPlanner<'_, '_> {
             }
         }
         self.observe_direct_continue(statement_id, state);
+        self.observe_break_zero(statement_id, state);
+        self.seal_direct_break(statement_id, state);
         self.loop_boundaries.pop();
         // Exhaustion is a separate path, not a cleanup continuation of break.
         self.finish_iteration(
@@ -353,6 +355,7 @@ impl DropPlanner<'_, '_> {
         let point = PlannerDropPoint::ControlTransfer(expression);
         let expression_id = self.checker.unit_expression(expression);
         let observed = self.begin_completed_continue(expression_id, state);
+        let broken = self.begin_completed_break(expression_id, state);
         match self
             .checker
             .parsed
@@ -384,6 +387,9 @@ impl DropPlanner<'_, '_> {
         }
         if let Some(start) = observed {
             self.end_completed_continue(state, start);
+        }
+        if let Some(start) = broken {
+            self.end_completed_break(state, start);
         }
         Ok(())
     }

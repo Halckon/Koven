@@ -55,6 +55,26 @@ pub(super) fn plan_with_named_observation(
             continued: None,
         }));
     }
+    if let Some(watch) = &direct
+        && let direct_replacement::Completion::Break(jump) = watch.completion
+        && let Some(template) = checker.iterations.get(&watch.provider)
+        && let Some(crate::ownership_checking::UnitLoanTarget::Place(source)) = template.source()
+        && source.is_root()
+    {
+        planner.completed_break = Some(Box::new(super::completed_break::Watch {
+            jump,
+            provider: watch.provider,
+            flags: source.root(),
+            holder: watch.holder,
+            roots: watch.roots,
+            forms: watch.formations,
+            tail: watch.tail,
+            terminal: watch.terminal,
+            zero: false,
+            start: None,
+            result: None,
+        }));
+    }
     planner.direct_exhaustion = direct.map(Box::new);
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_producer_catalog();

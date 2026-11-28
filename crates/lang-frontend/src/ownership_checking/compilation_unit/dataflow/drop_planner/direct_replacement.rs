@@ -12,6 +12,7 @@ pub type Row = (UnitDropPoint, Action);
 pub(super) enum Completion {
     Fallthrough,
     Continue(UnitExpressionId),
+    Break(UnitExpressionId),
 }
 
 impl Completion {
@@ -20,6 +21,7 @@ impl Completion {
         match self {
             Self::Fallthrough => Exit::Fallthrough,
             Self::Continue(jump) => Exit::Continue(jump),
+            Self::Break(jump) => Exit::Break(jump),
         }
     }
 }
@@ -47,6 +49,7 @@ pub struct Receipt {
     first: [Row; 3],
     element_end: Row,
     completion: Completion,
+    break_teardown: Option<Box<[Row; 3]>>,
     exhaustion: [Vec<Row>; 2],
     provider: crate::ownership_checking::UnitIterationOwnershipPlan,
     forms: [UnitExpressionId; 2],
@@ -214,7 +217,23 @@ impl Receipt {
         match self.completion {
             Completion::Fallthrough => None,
             Completion::Continue(jump) => Some(jump),
+            Completion::Break(_) => None,
         }
+    }
+
+    /// Actual three actions for one explicit typed Break; terminal rows are
+    /// already control-separated in the ordinary named action query.
+    pub fn break_actions(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+        owner: crate::name_resolution::DeclarationId,
+    ) -> Option<(UnitExpressionId, &[Row; 3])> {
+        self.authenticated_identity(typed, item, owner)?;
+        let Completion::Break(jump) = self.completion else {
+            return None;
+        };
+        Some((jump, self.break_teardown.as_deref()?))
     }
 
     /// The actual first retirement, current element end and separate exhaustion rows.
@@ -283,7 +302,13 @@ impl DropPlanner<'_, '_> {
                     Err("fallthrough element end")
                 } else {
                     let [element_end] = normal.expect("exactly one observed element end");
-                    self.seal_direct_exhaustion(&watch, &start, element_end, [zero, current])
+                    self.seal_direct_exhaustion(
+                        &watch,
+                        &start,
+                        element_end,
+                        [Some(zero), Some(current)],
+                        None,
+                    )
                 }
             });
         }
@@ -317,9 +342,55 @@ impl DropPlanner<'_, '_> {
                     .continued
                     .take()
                     .ok_or("missing authenticated Continue cut")?;
-                self.seal_direct_exhaustion(&watch, &start, element_end, [zero, &current])
+                self.seal_direct_exhaustion(
+                    &watch,
+                    &start,
+                    element_end,
+                    [Some(zero), Some(&current)],
+                    None,
+                )
             })());
         }
+        self.direct_exhaustion = Some(watch);
+    }
+
+    pub(super) fn seal_direct_break(&mut self, provider: UnitStatementId, zero: &ValueState) {
+        if !self.direct_exhaustion.as_ref().is_some_and(|watch| {
+            watch.provider == provider && matches!(watch.completion, Completion::Break(_))
+        }) {
+            return;
+        }
+        let Some(mut watch) = self.direct_exhaustion.take() else {
+            return;
+        };
+        watch.result = Some((|| {
+            let Completion::Break(jump) = watch.completion else {
+                return Err("Break mode");
+            };
+            let mut cut = self.completed_break.take().ok_or("actual Break watcher")?;
+            if watch.result.is_some()
+                || !cut.zero
+                || cut.jump != jump
+                || cut.provider != provider
+                || cut.forms != watch.formations
+                || cut.roots != watch.roots
+                || cut.holder != watch.holder
+                || cut.tail != watch.tail
+                || cut.terminal != watch.terminal
+                || watch.outer.is_some()
+            {
+                return Err("exact separate Break role identities");
+            }
+            let start = cut.start.take().ok_or("real Break start")?;
+            let checked = cut.result.take().ok_or("real Break terminal")??;
+            self.seal_direct_exhaustion(
+                &watch,
+                &start,
+                checked.teardown[0].clone(),
+                [Some(zero), None],
+                Some(checked),
+            )
+        })());
         self.direct_exhaustion = Some(watch);
     }
 
@@ -328,7 +399,8 @@ impl DropPlanner<'_, '_> {
         watch: &Watch,
         element_start: &super::action_source::ActionHandle,
         element_end: Row,
-        lanes: [&ValueState; 2],
+        lanes: [Option<&ValueState>; 2],
+        broken: Option<super::completed_break::Receipt>,
     ) -> Result<Box<Receipt>, &'static str> {
         let provider = watch.provider;
         let source = provider.source_unit();
@@ -419,8 +491,10 @@ impl DropPlanner<'_, '_> {
                 source: UnitClosureCaptureSource::Symbol(watch.roots[0]),
             },
         );
-        let old_holder = origin(lanes[0], watch.holder).ok_or("zero holder origin")?;
-        let old_root = origin(lanes[0], watch.roots[0]).ok_or("zero xs origin")?;
+        let old_holder =
+            origin(lanes[0].ok_or("real zero lane")?, watch.holder).ok_or("zero holder origin")?;
+        let old_root =
+            origin(lanes[0].ok_or("real zero lane")?, watch.roots[0]).ok_or("zero xs origin")?;
         let valid_first = |rows: &[Row; 3], point, xs| {
             point == rhs
                 && rows[0] == first_child
@@ -451,6 +525,15 @@ impl DropPlanner<'_, '_> {
         }
         let mut exhaustion = [Vec::new(), Vec::new()];
         for (side, state) in lanes.into_iter().enumerate() {
+            if side == 1
+                && let Some(entered) = &broken
+            {
+                // Taken Break independently reached this original terminal;
+                // no provider is available to a nonzero exhaustion worker.
+                exhaustion[1] = entered.terminal.to_vec();
+                continue;
+            }
+            let state = state.ok_or("actual normal completed lane")?;
             let formation = watch.formations[side];
             let selected = watch.roots[side];
             let unselected = watch.roots[1 - side];
@@ -531,6 +614,7 @@ impl DropPlanner<'_, '_> {
             first: (*rows).clone(),
             element_end,
             completion: watch.completion,
+            break_teardown: broken.map(|entered| Box::new(entered.teardown)),
             exhaustion,
             provider: provider_template,
             forms: watch.formations,
