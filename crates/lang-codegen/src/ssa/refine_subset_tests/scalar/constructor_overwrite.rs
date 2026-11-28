@@ -179,7 +179,7 @@ fn ordinary_factory_overwrite_refines_with_exact_old_owner_frontier() {
         )
         .replace("x = Node()", "x = make()");
     for rooted in [false, true] {
-        assert_effectful_overwrite(&effectful, rooted, None);
+        assert_effectful_overwrite(&effectful, rooted, "make()", None);
     }
 }
 
@@ -191,11 +191,27 @@ fn ordinary_factory_literal_overwrite_preserves_real_old_and_fresh_owners() {
             "fun make(own n: Int): Node { if (n == 7) { println(\"rhs\") }; return Node() }\nfun observe",
         )
         .replace("x = Node()", "x = make(7)");
-    let computed = source.replace("x = make(7)", "x = make(3 + 4)");
-    assert_ne!(computed, source);
     for rooted in [false, true] {
-        assert_effectful_overwrite(&source, rooted, Some(7));
-        assert_computed_factory_stays_compatible(&computed, rooted);
+        assert_effectful_overwrite(&source, rooted, "make(7)", Some(7));
+    }
+}
+
+#[test]
+fn ordinary_factory_safe_int_add_preserves_checked_rhs_and_distinct_owners() {
+    let source = OVERWRITE_SOURCE
+        .replace(
+            "fun observe",
+            "fun three(): Int = 3\nfun make(own n: Int): Node { if (n == 7) { println(\"rhs\") }; return Node() }\nfun observe",
+        )
+        .replace("x = Node()", "x = make(3 + 4)");
+    let overflow = source.replace("3 + 4", "2147483647 + 1");
+    let call = source.replace("3 + 4", "three() + 4");
+    assert_ne!(overflow, source);
+    assert_ne!(call, source);
+    for rooted in [false, true] {
+        assert_effectful_overwrite(&source, rooted, "make(3 + 4)", Some(7));
+        assert_computed_factory_stays_compatible(&overflow, rooted);
+        assert_computed_factory_stays_compatible(&call, rooted);
     }
 }
 
@@ -223,7 +239,7 @@ fn assert_computed_factory_stays_compatible(source: &str, rooted: bool) {
     crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
 }
 
-fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>) {
+fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value: Option<i128>) {
     use crate::{
         native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
@@ -255,7 +271,6 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
             .span()
     };
     let source_text = |id| unit.sources().slice(span(id)).unwrap();
-    let rhs_text = literal.map_or_else(|| "make()".to_owned(), |n| format!("make({n})"));
     let assignment_text = format!("x = {rhs_text}");
     let assignment = typed
         .assignments()
@@ -280,7 +295,7 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
     assert_eq!(call.result_source(), CallableResultSource::Owned);
     assert_eq!(call.return_type(), descriptor.inner_type());
     assert!(call.receiver().is_none() && !call.aborts());
-    if literal.is_some() {
+    if value.is_some() {
         let [argument] = call.arguments() else {
             panic!("one mapped value argument");
         };
@@ -373,7 +388,8 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
         panic!("one actual factory call")
     };
     assert_eq!(rhs_call.origin.span(), span(rhs));
-    if let Some(expected) = literal {
+    let mut add = None;
+    if let Some(expected) = value {
         let Operation::DirectCall {
             receiver: None,
             arguments,
@@ -385,10 +401,35 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
         let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
             panic!("one physical value operand");
         };
-        assert!(f.instructions.iter().any(|instruction| {
-            instruction.results.as_slice() == [*argument]
-                && instruction.operation == Operation::Constant(ScalarConstant::Integer(expected))
-        }));
+        if rhs_text == "make(3 + 4)" {
+            use crate::ssa::model::CheckedArithmeticOperator;
+            let operation = unique_incoming_value_definition(f, *argument);
+            let Operation::CheckedArithmetic {
+                operator: CheckedArithmeticOperator::Add,
+                left,
+                right,
+            } = operation.operation
+            else {
+                panic!("real checked Add before the factory");
+            };
+            for (operand, expected) in [(left, 3), (right, 4)] {
+                assert!(f.instructions.iter().any(|instruction| {
+                    instruction.results.as_slice() == [EntityId::Value(operand)]
+                        && instruction.operation
+                            == Operation::Constant(ScalarConstant::Integer(expected))
+                }));
+            }
+            let [_, EntityId::Value(failed)] = operation.results.as_slice() else {
+                panic!("checked addition yields a failure flag");
+            };
+            add = Some((operation.block, *failed));
+        } else {
+            assert!(f.instructions.iter().any(|instruction| {
+                instruction.results.as_slice() == [*argument]
+                    && instruction.operation
+                        == Operation::Constant(ScalarConstant::Integer(expected))
+            }));
+        }
         let factory_entry = factory.block(factory.entry_block().unwrap()).unwrap();
         assert!(matches!(
             factory_entry.parameters.as_slice(),
@@ -474,10 +515,28 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
         if seen_rhs && seen_drop {
             break;
         }
-        let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
-            panic!("present-arm cleanup and factory must precede its next conditional")
+        edge = match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(next) => next,
+            TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } if add == Some((block.id, *condition)) => {
+                assert!(!reaches(when_true.target, rhs_call.block));
+                assert!(matches!(
+                    f.block(when_true.target)
+                        .unwrap()
+                        .terminator
+                        .as_ref()
+                        .unwrap()
+                        .kind,
+                    TerminatorKind::Abort
+                ));
+                assert!(reaches(when_false.target, rhs_call.block));
+                when_false
+            }
+            _ => panic!("present-arm cleanup and factory must precede its next conditional"),
         };
-        edge = next;
     }
     assert!(
         f.instructions.iter().any(
@@ -490,4 +549,95 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>)
         &run_counted_allocations_in_order(&llvm, &[0, 1]),
         b"rhs\nfresh\nskip\n",
     );
+}
+
+/// Trace a real SSA value through Copy or reachable incoming edge arguments,
+/// requiring every predecessor to resolve to the same physical definition.
+fn unique_incoming_value_definition(
+    function: &crate::ssa::model::Function,
+    value: crate::ssa::model::EntityId,
+) -> &crate::ssa::model::Instruction {
+    use crate::ssa::model::{Edge, EntityId, Operation, TerminatorKind};
+    let edges = |term: &TerminatorKind| -> Vec<Edge> {
+        match term {
+            TerminatorKind::Branch(edge) => vec![edge.clone()],
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                vec![when_true.clone(), when_false.clone()]
+            }
+            TerminatorKind::NullableBranch {
+                when_null,
+                when_non_null,
+                ..
+            }
+            | TerminatorKind::NullableLoanBranch {
+                when_null,
+                when_non_null,
+                ..
+            } => {
+                vec![when_null.clone(), when_non_null.clone()]
+            }
+            _ => vec![],
+        }
+    };
+    let mut reachable = std::collections::BTreeSet::new();
+    let mut pending = vec![function.entry_block().unwrap()];
+    let mut incoming = Vec::new();
+    while let Some(id) = pending.pop() {
+        if reachable.insert(id) {
+            let block = function.block(id).unwrap();
+            for edge in edges(&block.terminator.as_ref().unwrap().kind) {
+                pending.push(edge.target);
+                incoming.push(edge);
+            }
+        }
+    }
+    let mut pending = vec![value];
+    let mut visited = std::collections::BTreeSet::new();
+    let mut definitions = std::collections::BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        if !visited.insert(value) {
+            continue;
+        }
+        assert!(matches!(value, EntityId::Value(_)));
+        if let Some(instruction) = function
+            .instructions
+            .iter()
+            .find(|row| row.results.contains(&value))
+        {
+            assert!(reachable.contains(&instruction.block));
+            if let Operation::Copy { source } = instruction.operation {
+                pending.push(EntityId::Value(source));
+            } else {
+                definitions.insert(instruction.id);
+            }
+        } else {
+            let (block, slot) = function
+                .blocks
+                .iter()
+                .find_map(|block| {
+                    block
+                        .parameters
+                        .iter()
+                        .position(|&parameter| parameter == value)
+                        .map(|slot| (block.id, slot))
+                })
+                .unwrap_or_else(|| panic!("missing physical definition for {value:?}"));
+            let mut found = false;
+            for edge in incoming.iter().filter(|edge| edge.target == block) {
+                found = true;
+                pending.push(edge.arguments[slot]);
+            }
+            assert!(found, "unbound physical value {value:?}");
+        }
+    }
+    assert_eq!(
+        definitions.len(),
+        1,
+        "{value:?} resolved to {definitions:?}"
+    );
+    function.instruction(*definitions.first().unwrap()).unwrap()
 }

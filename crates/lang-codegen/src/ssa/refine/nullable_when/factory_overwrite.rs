@@ -102,10 +102,10 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
             use lang_frontend::parser::IntegerLiteralKind;
             if argument.mode_marker.is_some()
                 || argument.named_prefix.is_some()
-                || !matches!(
+                || !(matches!(
                     ast.expressions().get(argument.value).ok()?.payload(),
                     Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
-                )
+                ) || safe_int_literal_add(inputs, argument.value, mapped.parameter_type()))
                 || mapped.argument_index() != 0
                 || mapped.parameter_index() != 0
                 || mapped.mode() != lang_frontend::type_checking::ParameterMode::Value
@@ -199,4 +199,52 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
         return None;
     }
     Some(target_id)
+}
+
+fn safe_int_literal_add(
+    inputs: &RefineInputs<'_>,
+    argument: lang_frontend::ast::ExpressionId,
+    int: lang_frontend::type_checking::UnitTypeId,
+) -> bool {
+    use lang_frontend::{
+        parser::{BinaryOperator, IntegerLiteralKind},
+        type_checking::integer_literal_magnitude,
+    };
+    let ast = inputs.parsed.ast();
+    let Ok(argument) = ast.expressions().get(argument) else {
+        return false;
+    };
+    let Expression::Binary {
+        operator: BinaryOperator::Add,
+        left,
+        right,
+        ..
+    } = argument.payload()
+    else {
+        return false;
+    };
+    let magnitude = |id| {
+        let expr = ast.expressions().get(id).ok()?;
+        let Expression::Literal(LiteralKind::Integer(kind @ IntegerLiteralKind::Unsuffixed)) =
+            expr.payload()
+        else {
+            return None;
+        };
+        if inputs
+            .typed
+            .expression_type(UnitExpressionId::new(inputs.source_unit, id))
+            != Some(int)
+        {
+            return None;
+        }
+        i32::try_from(integer_literal_magnitude(
+            inputs.sources.slice(expr.span()).ok()?,
+            *kind,
+        )?)
+        .ok()
+    };
+    magnitude(*left)
+        .zip(magnitude(*right))
+        .and_then(|(left, right)| left.checked_add(right))
+        .is_some()
 }
