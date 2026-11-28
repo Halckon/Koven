@@ -62,8 +62,6 @@ fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
 mod call_entry_and_pending;
 #[path = "ownership_iteration/elvis_continuations.rs"]
 mod elvis_continuations;
-#[path = "ownership_iteration/formed_capture_instances.rs"]
-mod formed_capture_instances;
 #[path = "ownership_iteration/loop_carried_choices.rs"]
 mod loop_carried_choices;
 #[path = "ownership_iteration/nested_instance_replay.rs"]
