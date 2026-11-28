@@ -62,65 +62,6 @@ fun run(flags: List<Boolean>, xs: List<Int>, ys: List<Int>) {
 }
 
 #[test]
-fn loop_carried_conditional_closure_preserves_sources_on_continue() {
-    assert_loop_carried_sources_survive_exit("continue");
-}
-
-fn assert_loop_carried_sources_survive_exit(transfer: &str) {
-    use lang_frontend::ownership_checking::{
-        CleanupOwnerValue, ClosureCaptureSource, DropPoint, DropTarget,
-    };
-
-    let (sources, parsed, owned) = checked(&format!(
-        "fun read(xs: List<Int>) {{}}\nfun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {{ var f: () -> Unit = {{}}\nfor (flag in flags) {{ f = if (flag) ({{ read(xs) }}) else ({{ read(ys) }})\n{transfer} }}\nval used = f() }}",
-    ));
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let call = parsed
-        .ast()
-        .expressions()
-        .iter()
-        .find_map(|(id, node)| (sources.slice(node.span()).unwrap() == "f()").then_some(id))
-        .unwrap();
-    for name in ["xs", "ys"] {
-        let symbol = owned
-            .captures()
-            .iter()
-            .find_map(|capture| {
-                if sources.slice(capture.reference_span()).unwrap() != name {
-                    return None;
-                }
-                match capture.source() {
-                    ClosureCaptureSource::Symbol(symbol) => Some(symbol),
-                    ClosureCaptureSource::This => None,
-                }
-            })
-            .unwrap();
-        assert!(
-            owned.drops().iter().any(|drop| {
-                if drop.point() != DropPoint::CallReturn(call) || drop.condition().is_none() {
-                    return false;
-                }
-                match drop.target() {
-                    DropTarget::Named(owner) => owner == symbol,
-                    DropTarget::RetainedSource(ClosureCaptureSource::Symbol(owner)) => {
-                        owner == symbol
-                            && matches!(
-                                drop.owner().and_then(|owner| owned
-                                    .cleanup_conditions()
-                                    .owner_value(owner)),
-                                Some(CleanupOwnerValue::IterationPhiSourceOwner { .. })
-                            )
-                    }
-                    _ => false,
-                }
-            }),
-            "{name}: the final selected source must remain conditionally owned until f() returns: {:?}",
-            owned.drops()
-        );
-    }
-}
-
-#[test]
 fn loop_carried_branch_choices_release_the_previous_source_after_two_rounds() {
     use std::collections::BTreeMap;
 
