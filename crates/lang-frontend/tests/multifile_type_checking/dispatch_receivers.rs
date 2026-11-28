@@ -775,3 +775,145 @@ fn cross_package_bare_imported_singleton_member_calls_preserve_receiver_and_obje
         .expect("final admission accepts bare imported singleton member calls");
     }
 }
+
+#[test]
+fn bare_singleton_calls_resolve_inherited_interface_defaults_and_reject_private_or_missing() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib_file) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         public interface Root<T> {\n\
+             fun echo(value: T): T = value\n\
+         }\n\
+         public interface Base: Root<Int> {\n\
+             fun greet(): Int = 42\n\
+         }\n\
+         public object Counter: Base {\n\
+             fun localUse(): Int = Counter.greet() + Counter.echo(7)\n\
+             private fun hidden(): Int = 9\n\
+         }",
+    );
+    let (app_source, app_file) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         import lib.Counter\n\
+         fun crossUse(): Int = Counter.greet() + Counter.echo(5)\n\
+         fun qualifiedUse(): Int = lib.Counter.greet()",
+    );
+    let (name_environment, type_environment) = standard_environments();
+    let forward = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app_file),
+    ];
+    let reverse = [forward[1], forward[0]];
+
+    for inputs in [forward, reverse] {
+        let names = validated_names(&sources, &inputs, &name_environment);
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+            .expect("inherited interface defaults on named singletons type check");
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+
+        let lib_unit = source_unit(&names, lib_source);
+        let app_unit = source_unit(&names, app_source);
+        let counter_type = typed
+            .signatures()
+            .declaration(declaration(&names, "Counter"))
+            .expect("Counter signature")
+            .ty();
+
+        for (unit, file, call_text) in [
+            (lib_unit, &lib_file, "Counter.greet()"),
+            (lib_unit, &lib_file, "Counter.echo(7)"),
+            (app_unit, &app_file, "Counter.greet()"),
+            (app_unit, &app_file, "Counter.echo(5)"),
+            (app_unit, &app_file, "lib.Counter.greet()"),
+        ] {
+            let call_expr = expression_with_text(&sources, file, call_text);
+            let descriptor = typed
+                .call(UnitExpressionId::new(unit, call_expr))
+                .unwrap_or_else(|| panic!("expected call descriptor for {call_text}"));
+            let receiver = descriptor
+                .receiver()
+                .unwrap_or_else(|| panic!("expected receiver for {call_text}"));
+            assert_eq!(receiver.mode(), ParameterMode::Borrow, "{call_text}");
+            assert_eq!(receiver.ty(), counter_type, "{call_text}");
+        }
+
+        let validated = typed.validate().expect("clean inherited singleton calls");
+        lang_frontend::type_checking::complete_compilation_unit_types(
+            &sources,
+            &inputs,
+            &names,
+            &type_environment,
+            validated.types(),
+        )
+        .expect("final admission accepts inherited singleton interface calls");
+    }
+
+    // Negative controls: private and missing members on a singleton with supertypes stay rejected.
+    let (bad_private_source, bad_private_file) = parsed(
+        &mut sources,
+        "bad_private.ko",
+        "package bad\nimport lib.Counter\nfun fail(): Int = Counter.hidden()",
+    );
+    let private_inputs = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new(
+            "root",
+            "bad/bad_private.ko",
+            bad_private_source,
+            &bad_private_file,
+        ),
+    ];
+    let private_names = validated_names(&sources, &private_inputs, &name_environment);
+    let private_typed =
+        check_compilation_unit_types(&sources, &private_inputs, &private_names, &type_environment)
+            .expect("private singleton member remains recoverable");
+    assert_eq!(
+        private_typed
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0080"]
+    );
+
+    let (bad_missing_source, bad_missing_file) = parsed(
+        &mut sources,
+        "bad_missing.ko",
+        "package bad\nimport lib.Counter\nfun fail(): Int = Counter.missing()",
+    );
+    let missing_inputs = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new(
+            "root",
+            "bad/bad_missing.ko",
+            bad_missing_source,
+            &bad_missing_file,
+        ),
+    ];
+    let missing_names = validated_names(&sources, &missing_inputs, &name_environment);
+    let missing_typed =
+        check_compilation_unit_types(&sources, &missing_inputs, &missing_names, &type_environment)
+            .expect("missing singleton member remains recoverable");
+    let err = lang_frontend::type_checking::complete_compilation_unit_types(
+        &sources,
+        &missing_inputs,
+        &missing_names,
+        &type_environment,
+        &missing_typed,
+    )
+    .expect_err("missing member on singleton with supertypes must fail final admission");
+    let lang_frontend::type_checking::FinalTypeAdmissionError::Diagnostics(diagnostics) = err
+    else {
+        panic!("expected user diagnostics for missing singleton member, got {err:?}");
+    };
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().to_string() == "L0165"),
+        "{diagnostics:?}"
+    );
+}

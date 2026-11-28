@@ -203,7 +203,9 @@ impl UnitResolver<'_> {
         );
         // Local owner visibility belongs to the type checker; private functions are not missing.
         if targets.is_empty() {
-            self.replace_qualified_root_with_error(source, spans, 1)?;
+            if !self.object_has_supertypes(declaration.id()) {
+                self.replace_qualified_root_with_error(source, spans, 1)?;
+            }
             return Ok(());
         }
         if let [target] = targets.as_slice()
@@ -427,6 +429,16 @@ impl UnitResolver<'_> {
                 self.static_members(root, member, member_namespace, allow_direct, false)
             });
             if resolved.is_empty() || (index + 1 < spans.len() && resolved.len() != 1) {
+                if resolved.is_empty()
+                    && allow_direct
+                    && index + 1 == spans.len()
+                    && member_namespace == Namespace::Value
+                    && root_declaration
+                        .is_some_and(|declaration| self.object_has_supertypes(declaration))
+                {
+                    // Inherited interface members on a named singleton are resolved in Phase 2.
+                    return Ok(true);
+                }
                 self.replace_qualified_root_with_error(source, spans, index)?;
                 return Ok(false);
             }
@@ -547,30 +559,36 @@ impl UnitResolver<'_> {
         true
     }
 
-    fn is_object(&self, declaration: DeclarationId) -> bool {
+    fn object_classifier(
+        &self,
+        declaration: DeclarationId,
+    ) -> Option<&crate::parser::ClassifierDeclaration> {
         let declaration = &self.index.declarations()[declaration.index()];
         let ast = self.inputs[declaration.source_unit().index()].ast();
-        let Ok(mut item) = ast
-            .items()
-            .get(declaration.root())
-            .map(|node| node.payload())
-        else {
-            return false;
-        };
+        let mut item = ast.items().get(declaration.root()).ok()?.payload();
         while let Item::Modified {
             declaration: inner, ..
         } = item
         {
-            let Ok(node) = ast.items().get(*inner) else {
-                return false;
-            };
-            item = node.payload();
+            item = ast.items().get(*inner).ok()?.payload();
         }
-        matches!(
-            item,
+        match item {
             Item::Classifier(classifier)
-                if matches!(classifier.kind, ClassifierKind::Object { .. })
-        )
+                if matches!(classifier.kind, ClassifierKind::Object { .. }) =>
+            {
+                Some(classifier)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_object(&self, declaration: DeclarationId) -> bool {
+        self.object_classifier(declaration).is_some()
+    }
+
+    fn object_has_supertypes(&self, declaration: DeclarationId) -> bool {
+        self.object_classifier(declaration)
+            .is_some_and(|classifier| !classifier.supertypes.is_empty())
     }
 
     fn replace_qualified_root_with_invisible(

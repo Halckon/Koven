@@ -16373,3 +16373,26 @@ SourceMap 的 UTF-16 反查仅修剪真实 CRLF 中的 CR。短用例
   （2844 文件，2 个既有例外）与 `python3 scripts/check_docs.py` 通过。
   本批未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+## 577. R1/R2 带父接口具名单例的继承默认方法解析
+
+在 `159b7c75` 上复现同文件与跨包具名单例的相邻边界：`interface Base { fun greet(): Int = 42 }`、
+`object Counter: Base {}` 时，分组 `(Counter).greet()` 可编译运行，裸写
+`Counter.greet()`（同文件与跨包导入）及 `lib.Counter.greet()` 均在 Phase 1
+因 `static_members` 仅扫描自身 `Classifier`/`Companion` 作用域而误报 `L0080`。
+
+最小修复在 `qualified.rs` 新增 `object_has_supertypes` 判定：仅当 `object`
+声明了父类型且末端 `Namespace::Value` 成员未在自身作用域命中时，跳过 Phase 1
+的早报 `L0080`，交由 Phase 2 `member_call_candidates` 完成继承接口（含泛型
+与多跳父接口）默认方法解析，同时保留私有成员的 `L0080` 与缺失成员的 `L0165`
+拒绝，以及无父接口 `object` 的既有 Phase 1 合同。
+
+本机验收：
+- `dispatch_receivers::bare_singleton_calls_resolve_inherited_interface_defaults_and_reject_private_or_missing`
+  修前红测复现 `L0080`，修后在正反文件顺序下通过（覆盖同文件、跨包导入、完全限定、
+  泛型/多跳父接口、私有 `L0080` 与缺失 `L0165` 负控）；
+- `multifile_type_checking` 305 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项均通过，零失败、零忽略；
+- `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与
+  `check_docs.py` 通过。原生端到端与 Clippy 随下一批一并复验。
+
+
