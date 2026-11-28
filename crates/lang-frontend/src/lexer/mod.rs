@@ -1,6 +1,11 @@
 //! Koven v1 的确定性词法模型与入口。
 #![allow(unexpected_cfgs)]
 
+mod kernel;
+#[cfg(kani)]
+mod kernel_kani;
+#[cfg(test)]
+mod kernel_tests;
 mod scanner;
 #[cfg(test)]
 mod test_support;

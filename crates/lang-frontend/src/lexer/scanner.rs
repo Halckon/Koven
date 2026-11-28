@@ -3,6 +3,11 @@ use crate::{
     source::{SourceId, SourceMap},
 };
 
+use super::kernel::{
+    EofDiagnosticKind, InterpolationBraceAction, LexerModeTag, StringEscapeAction,
+    char_literal_sets_terminal_eof, classify_string_escape, eof_mode_diagnostic,
+    interpolation_close_brace_action, is_common_escape, is_valid_char_literal_finish,
+};
 use super::{
     FloatLiteralSuffix, IntegerLiteralSuffix, InvalidKind, Keyword, LexedFile, Lexeme, LexemeKind,
     LexerInternalError, ReservedWord, Symbol, TokenKind, TriviaKind,
@@ -106,20 +111,19 @@ impl Scanner<'_> {
             }
         }
 
-        if !self.terminal_error_at_eof {
-            match self.current_mode() {
-                Mode::String { start } => {
-                    self.add_diagnostic(LexicalError::UnterminatedString, start, self.offset)?;
+        let (mode_tag, mode_start) = match self.current_mode() {
+            Mode::Normal => (LexerModeTag::Normal, self.offset),
+            Mode::String { start } => (LexerModeTag::String, start),
+            Mode::Interpolation { start, .. } => (LexerModeTag::Interpolation, start),
+        };
+        if let Some(eof_diag) = eof_mode_diagnostic(mode_tag, self.terminal_error_at_eof) {
+            let error = match eof_diag {
+                EofDiagnosticKind::UnterminatedString => LexicalError::UnterminatedString,
+                EofDiagnosticKind::UnterminatedInterpolation => {
+                    LexicalError::UnterminatedInterpolation
                 }
-                Mode::Interpolation { start, .. } => {
-                    self.add_diagnostic(
-                        LexicalError::UnterminatedInterpolation,
-                        start,
-                        self.offset,
-                    )?;
-                }
-                Mode::Normal => {}
-            }
+            };
+            self.add_diagnostic(error, mode_start, self.offset)?;
         }
         self.emit(LexemeKind::Eof, self.offset, self.offset)
     }
@@ -165,12 +169,16 @@ impl Scanner<'_> {
         if self.in_interpolation() && rest.starts_with('}') {
             let depth = self.interpolation_depth();
             self.offset += 1;
-            if depth == 0 {
-                self.modes.pop();
-                return self.emit_token(TokenKind::InterpolationEnd, start);
-            }
-            self.set_interpolation_depth(depth - 1);
-            return self.emit_symbol(Symbol::RightBrace, start);
+            return match interpolation_close_brace_action(depth) {
+                InterpolationBraceAction::CloseInterpolation => {
+                    self.modes.pop();
+                    self.emit_token(TokenKind::InterpolationEnd, start)
+                }
+                InterpolationBraceAction::DecrementBrace(next_depth) => {
+                    self.set_interpolation_depth(next_depth);
+                    self.emit_symbol(Symbol::RightBrace, start)
+                }
+            };
         }
         if self.in_interpolation() && rest.starts_with('{') {
             let depth = self.interpolation_depth();
@@ -447,10 +455,10 @@ impl Scanner<'_> {
             }
         }
 
-        if closed && valid && scalar_count == 1 {
+        if is_valid_char_literal_finish(closed, valid, scalar_count) {
             return self.emit_token(TokenKind::CharLiteral, start);
         }
-        if !closed && self.offset == self.text.len() {
+        if char_literal_sets_terminal_eof(closed, self.offset == self.text.len()) {
             self.terminal_error_at_eof = true;
         }
         self.emit_invalid(InvalidKind::InvalidCharLiteral, start)?;
@@ -472,33 +480,55 @@ impl Scanner<'_> {
 
             let escape_start = self.offset;
             let after_slash = self.offset + 1;
-            let Some(escaped) = self.text[after_slash..].chars().next() else {
-                self.emit_string_text(text_start, escape_start)?;
-                self.offset = after_slash;
-                self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-                self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-                self.modes.pop();
-                self.terminal_error_at_eof = true;
-                return Ok(());
-            };
-            if matches!(escaped, '\r' | '\n') {
-                self.emit_string_text(text_start, escape_start)?;
-                self.offset = after_slash;
-                self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-                self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-                self.modes.pop();
-                return Ok(());
+            let escaped = self.text[after_slash..].chars().next();
+            match classify_string_escape(escaped) {
+                StringEscapeAction::TerminalAtEof => {
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash;
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    self.modes.pop();
+                    self.terminal_error_at_eof = true;
+                    return Ok(());
+                }
+                StringEscapeAction::TerminateOnNewline => {
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash;
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    self.modes.pop();
+                    return Ok(());
+                }
+                StringEscapeAction::ValidEscape => {
+                    let Some(escaped) = escaped else {
+                        unreachable!();
+                    };
+                    self.offset = after_slash + escaped.len_utf8();
+                    continue;
+                }
+                StringEscapeAction::InvalidInPlace => {
+                    let Some(escaped) = escaped else {
+                        unreachable!();
+                    };
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash + escaped.len_utf8();
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    return Ok(());
+                }
             }
-            if is_string_escape(escaped) {
-                self.offset = after_slash + escaped.len_utf8();
-                continue;
-            }
-
-            self.emit_string_text(text_start, escape_start)?;
-            self.offset = after_slash + escaped.len_utf8();
-            self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-            self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-            return Ok(());
         }
 
         if self.offset > text_start {
@@ -627,14 +657,6 @@ fn is_identifier_start(byte: u8) -> bool {
 
 fn is_identifier_continue(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn is_common_escape(character: char) -> bool {
-    matches!(character, '\\' | '\'' | '"' | 'n' | 'r' | 't' | '0')
-}
-
-fn is_string_escape(character: char) -> bool {
-    is_common_escape(character) || character == '$'
 }
 
 fn compound_word_symbol(text: &str) -> Option<(Symbol, usize)> {
