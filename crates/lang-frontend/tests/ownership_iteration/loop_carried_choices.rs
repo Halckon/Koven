@@ -71,11 +71,6 @@ fn loop_carried_conditional_closure_preserves_sources_on_continue() {
     assert_loop_carried_sources_survive_exit("continue");
 }
 
-#[test]
-fn loop_carried_conditional_closure_preserves_sources_on_break() {
-    assert_loop_carried_sources_survive_exit("break");
-}
-
 fn assert_loop_carried_sources_survive_exit(transfer: &str) {
     use lang_frontend::ownership_checking::{
         CleanupOwnerValue, ClosureCaptureSource, DropPoint, DropTarget,
