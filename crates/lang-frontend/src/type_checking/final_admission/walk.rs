@@ -834,10 +834,11 @@ impl<F: Facts> Checker<'_, F> {
                             && self.static_candidate(id)?)
                         || (matches!(member_shape, Some(Shape::Error))
                             && self.rejected_static_member(*name_span)?));
-                if (selection.as_ref().is_some_and(|s| s.qualifier)
-                    || rejected_case
-                    || failed_static_member)
-                    && self.facts.static_qualifier(qualifier_span)
+                if self.facts.package_qualifier(qualifier_span)
+                    || (selection.as_ref().is_some_and(|s| s.qualifier)
+                        || rejected_case
+                        || failed_static_member)
+                        && self.facts.static_qualifier(qualifier_span)
                 {
                     complete &= self.selector(*receiver)?;
                 } else {

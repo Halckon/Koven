@@ -60,6 +60,9 @@ pub(super) trait Facts {
     }
 
     fn static_qualifier(&self, span: Span) -> bool;
+    fn package_qualifier(&self, _span: Span) -> bool {
+        false
+    }
     fn static_candidate(&self, span: Span) -> bool;
     fn ownership_primitive_candidate(&self, span: Span) -> bool;
     fn rejected_function_overload(&self, callee_span: Span, no_match_code: DiagnosticCode) -> bool;
@@ -781,6 +784,13 @@ impl Facts for Unit<'_> {
                                 | UnitReferenceTarget::Symbol(_)
                                 | UnitReferenceTarget::External(_)
                         )))
+        })
+    }
+    fn package_qualifier(&self, span: Span) -> bool {
+        self.names.names().references().iter().any(|r| {
+            r.span() == span
+                && r.source_unit() == self.source
+                && matches!(r.target(), UnitReferenceTarget::Package(_))
         })
     }
     fn static_candidate(&self, span: Span) -> bool {

@@ -107,6 +107,7 @@ impl BodyChecker<'_> {
     pub(super) fn symbol_candidate(
         &mut self,
         symbol: UnitSymbolId,
+        allow_implicit_receiver: bool,
     ) -> Result<Option<CallCandidate>, CompilationUnitTypeError> {
         let declarations = self.signatures.declarations().to_vec();
         for declaration in declarations {
@@ -123,6 +124,9 @@ impl BodyChecker<'_> {
                     UnitCallTarget::Symbol(symbol),
                     callable,
                 )));
+            }
+            if !allow_implicit_receiver {
+                continue;
             }
             let Some(callable) = nominal
                 .members()

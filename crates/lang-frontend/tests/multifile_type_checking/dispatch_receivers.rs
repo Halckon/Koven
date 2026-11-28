@@ -622,3 +622,156 @@ fn object_rejects_non_borrow_receiver_at_the_marker() {
         "inout"
     );
 }
+
+#[test]
+fn cross_package_bare_imported_singleton_member_calls_preserve_receiver_and_object_value_role() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib_file) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         public object Counter {\n\
+             fun ping(value: Int): Int = value\n\
+             fun open(value: Int): Int = value\n\
+             fun open(value: String): Int = 2\n\
+             private fun open(value: Boolean): Int = 3\n\
+         }\n\
+         public class Host {\n\
+             companion {\n\
+                 fun make(): Int = 9\n\
+             }\n\
+         }",
+    );
+    let (app_source, app_file) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         import lib.Counter\n\
+         import lib.Counter as AliasCounter\n\
+         import lib.Host\n\
+         class Caller {\n\
+             fun fromMethod(): Int = Counter.ping(7)\n\
+         }\n\
+         fun bare(): Int = Counter.ping(1)\n\
+         fun aliased(): Int = AliasCounter.ping(2)\n\
+         fun grouped(): Int = (Counter).ping(3)\n\
+         fun qualified(): Int = lib.Counter.ping(4)\n\
+         fun overloaded(): Int = Counter.open(5) + Counter.open(\"ok\")\n\
+         fun companionCall(): Int = Host.make() + lib.Host.make()",
+    );
+    let (name_environment, type_environment) = standard_environments();
+    let forward = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app_file),
+    ];
+    let reverse = [forward[1], forward[0]];
+
+    for inputs in [forward, reverse] {
+        let names = validated_names(&sources, &inputs, &name_environment);
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+            .expect("cross-package singleton member calls must not fail with missing declaration");
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+
+        let app_unit = source_unit(&names, app_source);
+        let counter_decl = declaration(&names, "Counter");
+        let counter_type = typed
+            .signatures()
+            .declaration(counter_decl)
+            .expect("Counter declaration signature")
+            .ty();
+        let caller_decl = declaration(&names, "Caller");
+        let caller_type = typed
+            .signatures()
+            .declaration(caller_decl)
+            .expect("Caller declaration signature")
+            .ty();
+
+        for call_text in [
+            "Counter.ping(7)",
+            "Counter.ping(1)",
+            "AliasCounter.ping(2)",
+            "(Counter).ping(3)",
+            "lib.Counter.ping(4)",
+            "Counter.open(5)",
+            "Counter.open(\"ok\")",
+        ] {
+            let call_expr = expression_with_text(&sources, &app_file, call_text);
+            let call_id = UnitExpressionId::new(app_unit, call_expr);
+            let descriptor = typed
+                .call(call_id)
+                .unwrap_or_else(|| panic!("expected call descriptor for {call_text}"));
+            let receiver = descriptor
+                .receiver()
+                .unwrap_or_else(|| panic!("expected receiver for {call_text}"));
+            assert_eq!(receiver.mode(), ParameterMode::Borrow, "{call_text}");
+            assert_eq!(receiver.ty(), counter_type, "{call_text}");
+            assert_ne!(receiver.ty(), caller_type, "{call_text}");
+            let UnitCallReceiverOrigin::Expression(receiver_id) = receiver.origin() else {
+                panic!("expected explicit receiver expression for {call_text}");
+            };
+            assert_eq!(
+                typed.expression_type(receiver_id),
+                Some(counter_type),
+                "{call_text}"
+            );
+            if matches!(
+                call_text,
+                "Counter.ping(7)"
+                    | "Counter.ping(1)"
+                    | "AliasCounter.ping(2)"
+                    | "Counter.open(5)"
+                    | "Counter.open(\"ok\")"
+            ) {
+                let receiver_span = app_file
+                    .ast()
+                    .expressions()
+                    .get(receiver_id.expression())
+                    .expect("receiver AST node")
+                    .span();
+                let value_ref = names
+                    .names()
+                    .references()
+                    .iter()
+                    .find(|reference| {
+                        reference.source_unit() == app_unit
+                            && reference.span() == receiver_span
+                            && reference.namespace()
+                                == Some(lang_frontend::name_resolution::Namespace::Value)
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("expected ObjectValue Namespace::Value reference for {call_text}")
+                    });
+                let UnitReferenceTarget::Declaration(value_decl) = value_ref.target() else {
+                    panic!("expected Declaration target for {call_text}: {value_ref:?}");
+                };
+                assert_eq!(
+                    names.names().index().declarations()[value_decl.index()].kind(),
+                    lang_frontend::name_resolution::SymbolKind::ObjectValue,
+                    "{call_text}"
+                );
+            }
+        }
+
+        for companion_text in ["Host.make()", "lib.Host.make()"] {
+            let call_expr = expression_with_text(&sources, &app_file, companion_text);
+            let descriptor = typed
+                .call(UnitExpressionId::new(app_unit, call_expr))
+                .unwrap_or_else(|| {
+                    panic!("expected companion call descriptor for {companion_text}")
+                });
+            assert!(descriptor.receiver().is_none(), "{companion_text}");
+        }
+
+        let validated = typed
+            .validate()
+            .expect("clean cross-package singleton calls validate");
+        lang_frontend::type_checking::complete_compilation_unit_types(
+            &sources,
+            &inputs,
+            &names,
+            &type_environment,
+            validated.types(),
+        )
+        .expect("final admission accepts bare imported singleton member calls");
+    }
+}

@@ -16328,3 +16328,48 @@ L0084。显式 super 使用隐式 receiver，预扫描现按源码顺序
 SourceMap 的 UTF-16 反查仅修剪真实 CRLF 中的 CR。短用例
 校验 `"x\r"` 的 EOF 往返，长行对照同时涵盖 CRLF、孤立 CR、
 补充平面字符和越界位置。故障注入仍由 CI 执行。
+
+## 576. R2 跨包裸写导入具名单例成员调用的声明映射与接收者角色
+
+在主干 `e428bc5d` 上复现 §574 登记的前端问题：跨包导入具名单例
+后裸写 `Counter.ping(...)`、`AliasCounter.ping(...)`、`lib.Counter.ping(...)`
+以及在其他类方法中调用 `Counter.ping(...)` 时，Phase 1 的
+`resolve_static_tail` 会把 `object` 成员解析为 `Namespace::Value`
+符号引用，导致 Phase 2 `check_call` 走入 `symbol_candidate` 并把
+显式成员调用当作隐式 `this` 调用：顶层上下文因缺少 `current_receiver`
+报 `MissingDeclarationSymbol`，类方法上下文则会误用外层类的接收者。
+同时，`try_relative_static_path` 仅在接收者 `Counter` 上发布
+`Namespace::Type` 引用并抑制了 `Namespace::Value` 解析，使所有权
+`names_singleton` 与后端 `object_name` 无法识别跨包裸写单例。
+
+最小修复分三处：
+- `calls.rs` 与 `calls/member.rs`：显式 `Expression::Member` 调用不
+  从 `symbol_candidate` 接收需要隐式接收者的实例成员（保留 companion
+  静态成员），统一落入 `member_call_candidates` 检查显式接收者并发布
+  `UnitCallReceiverOrigin::Expression`；
+- `qualified.rs`：`try_relative_static_path` 对已解析的 `object` 根
+  额外保留对应的 `Namespace::Value`（`SymbolKind::ObjectValue`）引用，
+  与同文件具名单例限定符双角色合同保持一致；
+- `final_admission/adapters.rs` 与 `final_admission/walk.rs`：对真实
+  `UnitReferenceTarget::Package` 前缀调用 `selector` 而非要求包名具备
+  运行时表达式类型，使完全限定 `lib.Counter.ping(...)` 同样通过最终类型准入。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）在 `fix/spec-0392-imported-singleton-member-call`
+验证：
+- 新增 `dispatch_receivers::cross_package_bare_imported_singleton_member_calls_preserve_receiver_and_object_value_role`
+  修前实跑复现 `MissingDeclarationSymbol`，修后在正反文件顺序下全部通过
+  （覆盖裸导入、别名导入、分组对照、完全限定、类方法内调用、重载与 companion 对照、
+  `ObjectValue` 角色与 `complete_compilation_unit_types`）；
+- `lang-frontend` 回归：`multifile_type_checking` 304 项、`final_type_admission`、
+  `multifile_name_resolution`、`multifile_ownership_checking`、`lang-frontend --lib`、
+  `unit_direct_call_loan_ends` 364 项均通过，零失败、零忽略；
+- `lang-cli --test check_cli` 12 项与 `lang-codegen --lib native_local_object_constant_qualifier_tests`
+  均通过；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖裸导入、
+  别名导入、类方法内调用、重载以及 §572/§573 借用返回转发（含提前退出 String
+  临时实参），均退出 0 且输出精确匹配 `ok / held / temp / dispatch / held`；
+- `cargo clippy --locked --offline -p lang-frontend --all-targets -- -D warnings`、
+  `cargo fmt --all -- --check`、`python3 scripts/check_rust_sizes.py --base e428bc5d`
+  （2844 文件，2 个既有例外）与 `python3 scripts/check_docs.py` 通过。
+  本批未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
