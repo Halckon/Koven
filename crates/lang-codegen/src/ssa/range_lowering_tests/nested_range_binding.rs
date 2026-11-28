@@ -1,9 +1,10 @@
 //! The lexical descriptor keeps both genuine returned source loans live.
 use super::*;
 
-#[test]
-fn nested_shared_list_range_binding_keeps_both_borrow_calls_until_owner_delivery() {
-    const CORE: &str = "
+#[cfg(target_os = "macos")]
+mod native;
+
+const CORE: &str = "
 fun first(source: List<Int>): borrow List<Int> from source = source
 fun second(source: List<Int>): borrow List<Int> from source = source
 fun observe(view: View<Int>) { val n = view.size }
@@ -14,6 +15,9 @@ fun main() {
     observe(part)
     consume(xs)
 }";
+
+#[test]
+fn nested_shared_list_range_binding_keeps_both_borrow_calls_until_owner_delivery() {
     let rooted = format!("package app\nimport koven.algorithms.take\n{CORE}");
     for (mut program, entry) in [memory_unit_with_entry(CORE), unit_with_entry(&rooted)] {
         let module = program.module(entry.module()).unwrap();
