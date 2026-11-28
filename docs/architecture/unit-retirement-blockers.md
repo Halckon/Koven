@@ -190,6 +190,11 @@ Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/
 [Refine](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)要求实际 `continue` 边精确结束本轮绑定和元素，不提前结束 provider、Range 或 backing。
 真实 SSA 的真假两边均回到原循环头，原生验证零轮和真假两种两轮路径都只释放原 List 一次。相同窄形态的裸 `return` 也已本地通过：真实早退顺序结束元素、provider、Range 及上游借用，再唯一释放原 List，且不执行循环后代码；正常和零轮继续。同一合同也覆盖 `if (stop) {} else { break/continue/return }` 的实际假边（每次只写一种跳转）；要求空真臂、具名 Boolean 和单一跳转。假边 break 结束本轮及上游借用；continue 只结束本轮并返回原循环头。两布局和 macOS 原生分别验证，正常和零轮继续。非空真臂、计算条件、额外语句、无条件跳转及上述窄 continue 以外的前置跳转未扩展。 同一窄形态另支持条件为真（无 else），或真臂为空时条件为假，可提前返回无符号前缀、无后缀的 `Int` 字面量（含 `0`），要求循环直接处于函数体且后接另一同类型字面返回。两种 provider 顺序核对实际 `ret` 常量；macOS 原生将两轮输入上的早退值 `0` 与零轮、正常耗尽的尾返回 `9` 区分，每次原列表只释放一次。假边单独验证实际返回 `7`、正常或零轮返回 `9`。不放宽负数、计算值、非空真臂或额外嵌套。 两种边均可在同一形状下直接返回本函数一个独立、无模式标记的 `Int` 入口参数；Refine 核对从入口 loan 读取的真实返回值，原生分别返回 `17`／`23`、尾部 `9`。不准入其他局部或计算表达式。本地 `09c19341` 另接纳无 else 的真边直接返回本轮借用交付的 Copyable `Int` 元素，SSA 从真实元素借用先复制返回值，再结束元素、provider、Range 和上游借用并释放原列表；两布局及 macOS 原生区分早退 17 与正常／零轮 9。本地 `99fd58d5` 也以同一合同接纳空真臂、唯一跳转的假边；两布局及 macOS 原生核对真实假边、同一读值与清理次序。非空真臂、计算式和非 Copyable 元素仍不准入。
 
+
+E2-01 的派生具名 Range 循环另已接入普通 Refine 的窄形态：以子 Range 迭代时从分支直接裸 `return`。
+[双布局原样回归](../../crates/lang-codegen/src/ssa/range_lowering_tests/named_derived_range_break.rs)
+验证子 Range 的临时元数据借用在构造处已结束；提前路径依次结束迭代借用、子 Range、父 Range 和父 Range 保留的 List 借用，唯一释放原 List，不调用后续消费者；耗尽路径仍走实际观察和唯一所有权移交。Mac 原生验证两路径释放顺序；额外早退臂语句和提前移动保持拒绝。
+
 E2 逃逸回归（本地 `f8d21da9`）：[原样断言](../../crates/lang-frontend/tests/ownership_nullable_alias_escape.rs) 修复单元素 List 的 `break`／`continue` 可绕过清空而使可空借用闭包漏报。两种布局共 20 个对照：真实绕过、零轮及按 SPEC-0392 保留结构边的 `if(false)` 都在 `optional!!` 报 L0137并保留原闭包标签；无借用及无条件清空通过严格所有权验证。近邻测试合计 7/7；未改变运行时所有权、SSA 或一般常量条件规则。 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
 backing owner，且没有外层调用；正常边调用 consumer、结束同一借用链、再把原 owner 移给

@@ -1,10 +1,27 @@
-//! Authorize a child descriptor's own exact break without retiring either named View.
+//! Authenticate either a derived child's exact break or a paired function return.
 use super::*;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    ownership_checking::DerivedNamedRangeReturn,
     parser::{CallArgument, Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement},
 };
 use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy)]
+pub(super) struct Control {
+    control: UnitExpressionId,
+    jump: Option<UnitExpressionId>,
+}
+
+#[derive(Default)]
+pub(in crate::ssa) struct DerivedReturns {
+    by_jump: HashMap<UnitExpressionId, Option<DerivedNamedRangeReturn>>,
+}
+impl DerivedReturns {
+    pub(in crate::ssa) fn at(&self, jump: UnitExpressionId) -> Option<DerivedNamedRangeReturn> {
+        self.by_jump.get(&jump).copied().flatten()
+    }
+}
 
 type Binding = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
 
@@ -20,7 +37,9 @@ pub(super) fn prepare<'a>(
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     owned: &'a dyn UnitPreflightFacts,
-) {
+    allow_return: bool,
+) -> DerivedReturns {
+    let mut result = DerivedReturns::default();
     let bindings = owned.borrow_results().bindings();
     let mut possible = HashSet::new();
     let mut sources = HashSet::new();
@@ -32,8 +51,13 @@ pub(super) fn prepare<'a>(
         }
     }
     if possible.is_empty() {
-        return;
+        return result;
     }
+    let returns = if allow_return {
+        owned.derived_named_range_returns()
+    } else {
+        Default::default()
+    };
     let units = names
         .names()
         .index()
@@ -58,7 +82,7 @@ pub(super) fn prepare<'a>(
             continue;
         };
         for &root in file.roots() {
-            let Some((parent, child, control)) = prove(
+            let Some((parent, child, control, returned)) = prove(
                 file,
                 names,
                 typed,
@@ -68,13 +92,18 @@ pub(super) fn prepare<'a>(
                 ends,
                 facts,
                 owned,
+                &returns,
             ) else {
                 continue;
             };
             unique(&mut indexes.derived_breaks, parent, control);
             unique(&mut indexes.derived_breaks, child, control);
+            if let Some((jump, proof)) = returned {
+                unique(&mut result.by_jump, jump, proof);
+            }
         }
     }
+    result
 }
 
 pub(super) fn allow(
@@ -86,7 +115,10 @@ pub(super) fn allow(
         .and_then(|index| index.derived_breaks.get(&binding))
         .zip(controls.as_mut())
     {
-        controls.insert(control.expression().index());
+        controls.insert(control.control.expression().index());
+        if let Some(jump) = control.jump {
+            controls.insert(jump.expression().index());
+        }
     }
 }
 
@@ -101,7 +133,13 @@ fn prove<'a>(
     ends: &lexical_end::LexicalEnds,
     facts: &branch_child::Index<'_>,
     owned: &dyn UnitPreflightFacts,
-) -> Option<(UnitSymbolId, UnitSymbolId, UnitExpressionId)> {
+    returns: &HashMap<UnitStatementId, DerivedNamedRangeReturn>,
+) -> Option<(
+    UnitSymbolId,
+    UnitSymbolId,
+    Control,
+    Option<(UnitExpressionId, DerivedNamedRangeReturn)>,
+)> {
     let ast = file.ast();
     let id = |expression| UnitExpressionId::new(unit, expression);
     let stmt = |statement| UnitStatementId::new(unit, statement);
@@ -173,14 +211,6 @@ fn prove<'a>(
         || parent.origin() != child.origin()
         || child.binding().source_unit() != unit
         || parent.binding().source_unit() != unit
-        || !ends.ends_at(
-            parent.binding(),
-            UnitDropPoint::AfterStatement(stmt(*parent_scope)),
-        )
-        || !ends.ends_at(
-            child.binding(),
-            UnitDropPoint::AfterStatement(stmt(*child_scope)),
-        )
     {
         return None;
     }
@@ -292,14 +322,35 @@ fn prove<'a>(
         return None;
     };
     let jump = id(expression(*jump)?);
-    if !exact_range_loop_transfer_arm(
+    let returned = if exact_range_loop_transfer_arm(
         file,
         typed,
         id(control),
         NamedRangeLoopTransfer::Break(jump),
     ) {
+        if !ends.ends_at(
+            parent.binding(),
+            UnitDropPoint::AfterStatement(stmt(*parent_scope)),
+        ) || !ends.ends_at(
+            child.binding(),
+            UnitDropPoint::AfterStatement(stmt(*child_scope)),
+        ) {
+            return None;
+        }
+        None
+    } else if exact_range_loop_transfer_arm(
+        file,
+        typed,
+        id(control),
+        NamedRangeLoopTransfer::Return(jump),
+    ) && matches!(
+        ast.expressions().get(jump.expression()).ok()?.payload(),
+        Expression::Return { value: None, .. }
+    ) {
+        Some(*returns.get(&loop_id)?)
+    } else {
         return None;
-    }
+    };
     let inspect = |statement: StatementId,
                    symbol,
                    mode: Option<ParameterMode>,
@@ -351,22 +402,41 @@ fn prove<'a>(
         Some(parent.origin()),
     )?;
     let (consume, operand) = inspect(*consume, root.root(), Some(ParameterMode::Value), None)?;
-    let element = facts
-        .loop_evidence
-        .get_or_init(|| owned.named_range_observer_continuations())
-        .get(&loop_id)?
-        .break_element(
-            child.binding(),
+    let element = if let Some(proof) = returned {
+        proof.element_for(
             id(*source),
             stmt(*body),
-            stmt(*child_scope),
             jump,
-            consume,
-            operand,
-        )?;
+            [child.binding(), parent.binding()],
+            [stmt(*child_scope), stmt(*parent_scope)],
+            (consume, operand),
+        )?
+    } else {
+        facts
+            .loop_evidence
+            .get_or_init(|| owned.named_range_observer_continuations())
+            .get(&loop_id)?
+            .break_element(
+                child.binding(),
+                id(*source),
+                stmt(*body),
+                stmt(*child_scope),
+                jump,
+                consume,
+                operand,
+            )?
+    };
     let (_, item) = inspect(*read_item, element, None, None)?;
     if !builtin(item.expression(), BuiltinType::Int) {
         return None;
     }
-    Some((parent.binding(), child.binding(), id(control)))
+    Some((
+        parent.binding(),
+        child.binding(),
+        Control {
+            control: id(control),
+            jump: returned.map(|_| jump),
+        },
+        returned.map(|proof| (jump, proof)),
+    ))
 }

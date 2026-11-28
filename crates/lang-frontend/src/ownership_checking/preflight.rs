@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 mod continuing_range_pair;
 pub use continuing_range_pair::ContinuingRangePair;
+mod derived_named_range_return;
+pub use derived_named_range_return::DerivedNamedRangeReturn;
 mod named_range_loop_continuation;
 pub use named_range_loop_continuation::NamedRangeLoopContinuation;
 
@@ -93,6 +95,13 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     fn named_range_observer_continuations(
         &self,
     ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
+        HashMap::new()
+    }
+
+    /// Authority over a derived child iteration and exact ordered paired terminal cuts.
+    fn derived_named_range_returns(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, DerivedNamedRangeReturn> {
         HashMap::new()
     }
 
@@ -478,6 +487,12 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         &self,
     ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {
         named_range_loop_continuation::certify(self)
+    }
+
+    fn derived_named_range_returns(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, DerivedNamedRangeReturn> {
+        derived_named_range_return::certify(self)
     }
 
     fn continuing_range_pairs(

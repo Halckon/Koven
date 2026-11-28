@@ -95,12 +95,13 @@ fn lower_unit_roots_impl(
             typed,
             owned,
         );
-    super::preflight::validate_ordinary(
+    let derived_returns = super::preflight::validate_ordinary(
         &parsed_by_source,
         names,
         typed,
         owned,
         nullable_entry_returns.as_ref(),
+        true,
     )?;
     let instance_plan = if top_level_only {
         super::super::unit_plan::plan_unit_root_set_from_facts(
@@ -188,11 +189,10 @@ fn lower_unit_roots_impl(
         owned_receiver_sequence_facts: Default::default(),
         single_receiver_receipts: Default::default(),
         single_receiver_facts: Default::default(),
-        drop_index: Some(
-            crate::ssa::refine::RefineDropIndex::with_nullable_entry_returns(
-                nullable_entry_returns,
-            ),
-        ),
+        drop_index: Some(crate::ssa::refine::RefineDropIndex::with_preflight_returns(
+            nullable_entry_returns,
+            derived_returns,
+        )),
         constant_owned,
         function_ids: &function_ids,
         callable_returns: &callable_returns,

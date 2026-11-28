@@ -3,6 +3,7 @@ mod branch_child;
 mod branch_child_named;
 mod closed_range_join;
 mod derived_break;
+pub(in crate::ssa) use derived_break::DerivedReturns;
 mod entry_string;
 mod lexical_end;
 #[cfg(test)]
@@ -261,7 +262,7 @@ fn scope_has_binding(
 struct ScopeIndexes<'facts> {
     branch_children: std::cell::OnceCell<branch_child::Index<'facts>>,
     named_branches: branch_child_named::Authorities,
-    derived_breaks: branch_child_named::Authorities,
+    derived_breaks: std::collections::HashMap<UnitSymbolId, Option<derived_break::Control>>,
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
@@ -789,6 +790,7 @@ fn binding_parsed_sources<'a>(
     by_source
 }
 
+#[cfg(test)]
 pub(crate) fn validate_bindings(
     parsed: &[&lang_frontend::parser::ParsedFile],
     names: &ValidatedCompilationUnitNames,
@@ -796,6 +798,17 @@ pub(crate) fn validate_bindings(
     owned: &dyn UnitPreflightFacts,
     legacy_gate: bool,
 ) -> Result<(), LoweringError> {
+    validate_bindings_for_ordinary(parsed, names, typed, owned, legacy_gate, false).map(drop)
+}
+
+pub(in crate::ssa) fn validate_bindings_for_ordinary(
+    parsed: &[&ParsedFile],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitPreflightFacts,
+    legacy_gate: bool,
+    allow_derived_returns: bool,
+) -> Result<DerivedReturns, LoweringError> {
     let mut files_by_source = None;
     let bindings: Vec<_> = owned
         .borrow_results()
@@ -832,7 +845,14 @@ pub(crate) fn validate_bindings(
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
     let mut scope_indexes =
         branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
-    derived_break::prepare(&mut scope_indexes, parsed, names, typed, owned);
+    let derived_returns = derived_break::prepare(
+        &mut scope_indexes,
+        parsed,
+        names,
+        typed,
+        owned,
+        allow_derived_returns,
+    );
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
@@ -930,5 +950,5 @@ pub(crate) fn validate_bindings(
             _ => {}
         }
     }
-    Ok(())
+    Ok(derived_returns)
 }

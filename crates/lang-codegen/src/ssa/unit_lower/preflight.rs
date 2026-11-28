@@ -10,7 +10,7 @@ pub(in crate::ssa) fn validate(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
 ) -> Result<(), LoweringError> {
-    validate_ordinary(parsed_by_source, names, typed, owned, None)
+    validate_ordinary(parsed_by_source, names, typed, owned, None, false).map(drop)
 }
 
 pub(super) fn validate_ordinary(
@@ -19,7 +19,8 @@ pub(super) fn validate_ordinary(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
     plans: Option<&crate::ssa::provider::borrow_result::nullable_entry_return::Plans>,
-) -> Result<(), LoweringError> {
+    allow_derived_returns: bool,
+) -> Result<super::borrow_result::DerivedReturns, LoweringError> {
     // Callers must have checked the complete frontend identity chain before this query-only gate.
     // Declarations are validated unconditionally for every unit.
     super::borrow_result::validate_declarations(parsed_by_source, names, typed, owned, plans)?;
@@ -27,12 +28,13 @@ pub(super) fn validate_ordinary(
     // borrow-binding CFG frontier for bindings without dedicated lowering checks.
     let unit_has_refine_constructs =
         !owned.field_replacements().is_empty() || !typed.ownership_primitives().is_empty();
-    super::borrow_result::validate_bindings(
+    let derived_returns = super::borrow_result::validate_bindings_for_ordinary(
         parsed_by_source,
         names,
         typed,
         owned,
         !unit_has_refine_constructs,
+        allow_derived_returns,
     )?;
     // Runtime global initialization is not lowered yet. Check every source root,
     // including unused declarations, before reachability can discard its initializer.
@@ -51,7 +53,7 @@ pub(super) fn validate_ordinary(
             }
         }
     }
-    Ok(())
+    Ok(derived_returns)
 }
 
 #[cfg(test)]

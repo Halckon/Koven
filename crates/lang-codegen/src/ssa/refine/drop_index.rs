@@ -12,10 +12,10 @@ mod range_use_work;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
-        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, NamedRangeLoopTransfer,
-        RangeUseFact, RangeUseSite, UnitConditionalReceiverDropFact, UnitConstructionOwnershipPlan,
-        UnitDirectCallLoanEndFact, UnitDropFact, UnitDropPoint, UnitDropTarget,
-        UnitIterationOwnershipPlan, UnitLoanFact, UnitLoanTarget,
+        BorrowBindingEndFact, BorrowBindingFact, BorrowCallUseFact, DerivedNamedRangeReturn,
+        NamedRangeLoopTransfer, RangeUseFact, RangeUseSite, UnitConditionalReceiverDropFact,
+        UnitConstructionOwnershipPlan, UnitDirectCallLoanEndFact, UnitDropFact, UnitDropPoint,
+        UnitDropTarget, UnitIterationOwnershipPlan, UnitLoanFact, UnitLoanTarget,
     },
     source::{SourceId, Span},
     type_checking::{
@@ -50,12 +50,15 @@ type InvariantLoops = HashMap<UnitStatementId, (usize, bool)>;
 
 use crate::ssa::{
     borrow_result_support::frontier::Frontier,
-    provider::borrow_result::nullable_entry_return::Plans as NullableEntryReturns,
+    provider::borrow_result::{
+        DerivedReturns, nullable_entry_return::Plans as NullableEntryReturns,
+    },
 };
 
 #[derive(Default)]
 pub(in crate::ssa) struct RefineDropIndex {
     nullable_entry_returns: Option<NullableEntryReturns>,
+    derived_returns: DerivedReturns,
     borrow_frontiers: RefCell<HashMap<(SourceUnitId, SourceId), Frontier>>,
     ordinary_iterations: OnceCell<HashMap<UnitStatementId, usize>>,
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
@@ -82,9 +85,13 @@ pub(in crate::ssa) struct RefineDropIndex {
 }
 
 impl RefineDropIndex {
-    pub(in crate::ssa) fn with_nullable_entry_returns(plans: Option<NullableEntryReturns>) -> Self {
+    pub(in crate::ssa) fn with_preflight_returns(
+        plans: Option<NullableEntryReturns>,
+        derived_returns: DerivedReturns,
+    ) -> Self {
         Self {
             nullable_entry_returns: plans,
+            derived_returns,
             ..Self::default()
         }
     }
@@ -135,6 +142,13 @@ impl RangeRole {
 }
 
 impl super::RefineInputs<'_> {
+    pub(super) fn sealed_derived_named_range_return(
+        &self,
+        jump: UnitExpressionId,
+    ) -> Option<DerivedNamedRangeReturn> {
+        self.drop_index?.derived_returns.at(jump)
+    }
+
     pub(super) fn sealed_named_range_return(&self, jump: UnitExpressionId) -> Option<UnitSymbolId> {
         let index = self.drop_index?;
         index
