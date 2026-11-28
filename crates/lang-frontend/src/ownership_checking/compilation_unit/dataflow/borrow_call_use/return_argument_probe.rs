@@ -526,3 +526,87 @@ fun method{i}(reader: Reader): Unit {{
         "one appended source per real qualified site"
     );
 }
+
+#[test]
+fn ordinary_pending_loan_registration_work_is_linear_across_sources() {
+    for count in [8, 16] {
+        let texts = (0..count).map(|index| {
+            let package = format!("p{index:02}");
+            let source = format!(
+                "package {package}\nfun inspect(item: String): Unit {{}}\nfun run(): Unit {{ val owner = \"kept\"; inspect(owner) }}"
+            );
+            (format!("{package}/source.ko"), source)
+        }).collect::<Vec<_>>();
+        for reversed in [false, true] {
+            let mut inputs = texts
+                .iter()
+                .map(|(path, code)| (path.as_str(), code.as_str()))
+                .collect::<Vec<_>>();
+            if reversed {
+                inputs.reverse();
+            }
+            let fixture = Fixture::new(&inputs);
+            let work = measure_registration_work(|| {
+                let owned = fixture.shared();
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+                let owned = owned.validate().expect("ordinary validated ownership");
+                let facts = owned.ownership();
+                assert_eq!(facts.loans().len(), count);
+                assert_eq!(facts.direct_call_loan_ends().len(), count);
+                let mut calls = std::collections::BTreeSet::new();
+                let mut targets = std::collections::BTreeSet::new();
+                for i in 0..count {
+                    let unit = fixture.source(i);
+                    let call = UnitExpressionId::new(unit, fixture.expression(i, "inspect(owner)"));
+                    let operand = UnitExpressionId::new(unit, fixture.expression(i, "owner"));
+                    let root = fixture.symbol(i, "owner");
+                    let [loan] = facts
+                        .loans()
+                        .iter()
+                        .filter(|loan| loan.call() == call)
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("unique actual qualified loan");
+                    };
+                    assert_eq!(loan.argument(), operand);
+                    assert_eq!(loan.kind(), LoanKind::Shared);
+                    assert!(
+                        matches!(loan.target(), LoanTarget::Place(place) if place.is_root() && place.root() == root)
+                    );
+                    let [end] = facts
+                        .direct_call_loan_ends()
+                        .iter()
+                        .filter(|row| row.loan() == loan)
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("unique actual loan end");
+                    };
+                    assert_eq!(end.point(), DropPoint::CallReturn(call));
+                    assert_eq!(end.preceding_drops(), 0);
+                    assert_eq!(end.preceding_call_loan_ends(), 0);
+                    assert!(calls.insert(call));
+                    assert!(targets.insert(root));
+                }
+                assert_eq!(
+                    calls
+                        .iter()
+                        .map(|call| call.expression().index())
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len(),
+                    1,
+                    "coincident bare AST IDs must never cross source contexts"
+                );
+            });
+            eprintln!(
+                "ordinary loan registration row visits at {count} sources, reversed={reversed}: {}",
+                work[0]
+            );
+            assert_eq!(
+                work[0],
+                2 * count,
+                "one index and one actual lookup visit per local row"
+            );
+        }
+    }
+}

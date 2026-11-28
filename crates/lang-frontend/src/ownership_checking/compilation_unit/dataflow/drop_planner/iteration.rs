@@ -332,14 +332,20 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) {
         let checker = self.checker;
-        if checker.loans.is_empty() {
+        // Rollbacks use a checkpoint captured by this Checker after it
+        // acquired the aggregate Vec, so they can trim only this suffix.
+        let source_loans = checker
+            .loans
+            .get(checker.source_loan_base..)
+            .expect("loan rollback must preserve the preceding source prefix");
+        if source_loans.is_empty() {
             return;
         }
         let by_operand = self.pending_loan_registrations.get_or_init(|| {
             let mut index = ArgumentRegistrations::new();
             // These checker rows are now stable after rollback. Appending
             // in original order preserves every matching occurrence, including duplicates.
-            for loan in checker.loans.iter() {
+            for loan in source_loans {
                 #[cfg(test)]
                 super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
                 if loan.call().source_unit() == checker.source_unit

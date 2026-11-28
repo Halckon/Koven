@@ -706,6 +706,8 @@ struct Checker<'a> {
     codes: Codes,
     diagnostics: &'a mut Vec<Diagnostic>,
     formed_owned_locals: Vec<UnitSymbolId>,
+    // This Checker alone appends loans while analyzing one source.
+    source_loan_base: usize,
     loans: &'a mut Vec<UnitLoanFact>,
     value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
     receiver_facts: &'a mut Vec<UnitReceiverOwnershipFact>,
@@ -807,9 +809,11 @@ impl<'a> Checker<'a> {
                 });
             }
         }
+        let source_loan_base = loans.len();
         Ok(Self {
+            source_loan_base,
             #[cfg(feature = "d10-catalog-experiment")]
-            loan_producers: loan_producers::Collection::new(loans.len()),
+            loan_producers: loan_producers::Collection::new(source_loan_base),
             list_forms: None,
             callable_sources,
             iterations: BTreeMap::new(),
