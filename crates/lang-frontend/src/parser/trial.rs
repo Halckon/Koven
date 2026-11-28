@@ -1,3 +1,4 @@
+#![allow(unexpected_cfgs)]
 //! 调用点类型实参的无副作用严格预索引。
 //!
 //! 索引只保存识别结果，不构造 AST 或诊断。所有依赖都指向更靠后的 significant lexeme，
@@ -13,6 +14,9 @@ use super::{MAX_RECURSION_DEPTH, ParserInternalError};
 
 mod kernel;
 mod recovery;
+
+#[cfg(any(test, kani))]
+pub(super) use recovery::{RecoveryTypeListAction, recovery_type_list_action};
 
 /// 一个调用点类型实参候选的严格识别结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
