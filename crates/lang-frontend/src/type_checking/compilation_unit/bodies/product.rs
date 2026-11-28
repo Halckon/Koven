@@ -39,11 +39,18 @@ impl CompilationUnitTypes {
             analysis_owner: Arc::new(()),
         };
         // Build after trial rollback; keep the existing iteration order and first match.
+        let mut assignment_positions = BTreeMap::new();
+        for (position, assignment) in parts.assignments.iter().enumerate() {
+            assignment_positions
+                .entry(assignment.expression())
+                .or_insert(position);
+        }
         let mut call_positions = BTreeMap::new();
         for (position, call) in parts.calls.iter().enumerate() {
             call_positions.entry(call.expression()).or_insert(position);
         }
         Self {
+            assignment_positions,
             call_positions,
             recovery_ownership: parts.recovery_ownership,
             resource_classifications: crate::type_checking::resource::ResourceCache::new(),
@@ -178,10 +185,10 @@ impl CompilationUnitTypes {
     /// 查询一个成功普通替换赋值 expression 的 descriptor。
     #[must_use]
     pub fn assignment(&self, expression: UnitExpressionId) -> Option<UnitAssignmentDescriptor> {
-        self.assignments
-            .iter()
+        self.assignment_positions
+            .get(&expression)
+            .and_then(|&position| self.assignments.get(position))
             .copied()
-            .find(|descriptor| descriptor.expression() == expression)
     }
 
     /// 返回源码稳定顺序的成功 call facts。
@@ -455,5 +462,81 @@ impl CompilationUnitTypes {
         } else {
             Err(Box::new(self))
         }
+    }
+}
+
+
+#[cfg(test)]
+mod assignment_index_tests {
+    use super::*;
+    use crate::{
+        lexer::lex,
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        parser::parse_file,
+        source::SourceMap,
+        type_checking::{check_compilation_unit_types, standard_environments},
+    };
+
+    #[test]
+    fn assignment_lookup_uses_source_qualified_first_row_index() {
+        let mut sources = SourceMap::new();
+        let x = sources
+            .add_source("x.ko", "package x\nfun main(): Unit { var n = 0; n = 1 }")
+            .unwrap();
+        let y = sources
+            .add_source("y.ko", "package y\nfun main(): Unit { var n = 0; n = 1 }")
+            .unwrap();
+        let x_file = parse_file(&sources, &lex(&sources, x).unwrap()).unwrap();
+        let y_file = parse_file(&sources, &lex(&sources, y).unwrap()).unwrap();
+        let inputs = [
+            SourceUnitInput::new("app", "x/x.ko", x, &x_file),
+            SourceUnitInput::new("app", "y/y.ko", y, &y_file),
+        ];
+        let (names_environment, types_environment) = standard_environments();
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let base = check_compilation_unit_types(&sources, &inputs, &names, &types_environment)
+            .unwrap();
+        let [first, second] = base.assignments() else {
+            panic!("one real assignment per source");
+        };
+        assert_eq!(first.expression().expression(), second.expression().expression());
+        assert_ne!(first.expression().source_unit(), second.expression().source_unit());
+
+        // Model duplicate publication with a different payload; preserve iteration
+        // order and first-wins lookup, without relying on how trial facts arise.
+        let duplicate = UnitAssignmentDescriptor::new(
+            first.expression(),
+            first.target(),
+            first.value(),
+            first.operator(),
+            first.target_type(),
+            !first.falls_through(),
+        );
+        let rows = vec![*first, *second, duplicate];
+        let mut indexed = CompilationUnitTypes::new(
+            base.signatures().clone(),
+            CompilationUnitTypeParts {
+                assignments: rows.clone(),
+                ..Default::default()
+            },
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(indexed.assignments(), rows);
+        assert_eq!(indexed.assignment(first.expression()), Some(*first));
+        assert_eq!(indexed.assignment(second.expression()), Some(*second));
+
+        // Deliberately break only the private index in this test: the Vec rows
+        // remain. A linear lookup or a fallback scan would still return first.
+        assert_eq!(indexed.assignment_positions.remove(&first.expression()), Some(0));
+        assert_eq!(indexed.assignment(first.expression()), None);
+        assert_eq!(indexed.assignment(second.expression()), Some(*second));
+        assert_eq!(indexed.assignments(), rows);
     }
 }

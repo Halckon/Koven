@@ -512,6 +512,7 @@ pub struct CompilationUnitTypes {
     symbol_types: BTreeMap<UnitSymbolId, UnitTypeId>,
     parameter_modes: BTreeMap<UnitSymbolId, ParameterMode>,
     assignments: Vec<UnitAssignmentDescriptor>,
+    assignment_positions: BTreeMap<UnitExpressionId, usize>,
     calls: Vec<UnitCallDescriptor>,
     call_positions: BTreeMap<UnitExpressionId, usize>,
     aggregate_projections: Vec<UnitAggregateProjectionDescriptor>,
