@@ -933,3 +933,6 @@ mod named_range_terminal_independent_recovery;
 
 #[path = "named_range_loop_observers.rs"]
 mod loop_observers;
+
+#[path = "named_derived_range_break.rs"]
+mod derived_break;

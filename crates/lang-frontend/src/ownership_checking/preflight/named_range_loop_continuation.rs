@@ -14,7 +14,10 @@ pub struct NamedRangeLoopContinuation {
     body: UnitStatementId,
     enclosing: UnitStatementId,
     owner_operand: Span,
-    tail_continue: Option<UnitExpressionId>,
+    owner_call: UnitExpressionId,
+    owner_argument: UnitExpressionId,
+    element: UnitSymbolId,
+    transfer: Option<NamedRangeLoopTransfer<UnitExpressionId>>,
 }
 
 impl NamedRangeLoopContinuation {
@@ -32,9 +35,33 @@ impl NamedRangeLoopContinuation {
             && self.source == source
             && self.body == body
             && self.enclosing == enclosing
-            && self.tail_continue == tail_continue
+            && self.transfer == tail_continue.map(NamedRangeLoopTransfer::Continue)
             && self.owner_operand.source_id() == enclosing_span.source_id()
             && self.owner_operand.start() > enclosing_span.end()
+    }
+
+    /// Verify one exact derived-descriptor loop break and actual later owning
+    /// delivery. Syntax and the two separately acquired descriptors must
+    /// still be independently checked by the consumer.
+    #[expect(clippy::too_many_arguments, reason = "match all qualified identities")]
+    pub fn break_element(
+        self,
+        binding: UnitSymbolId,
+        source: UnitExpressionId,
+        body: UnitStatementId,
+        enclosing: UnitStatementId,
+        jump: UnitExpressionId,
+        owner_call: UnitExpressionId,
+        owner_operand: UnitExpressionId,
+    ) -> Option<UnitSymbolId> {
+        (self.binding == binding
+            && self.source == source
+            && self.body == body
+            && self.enclosing == enclosing
+            && self.transfer == Some(NamedRangeLoopTransfer::Break(jump))
+            && self.owner_call == owner_call
+            && self.owner_argument == owner_operand)
+            .then_some(self.element)
     }
 }
 
@@ -119,19 +146,37 @@ pub(super) fn certify(
                 },
                 Action::EndElement(statement),
             ];
-            let (backedge, exhaustion, tail_continue) = match plan.exits() {
+            let (backedge, exhaustion, transfer) = match plan.exits() {
                 [backedge, exhaustion] => (backedge, exhaustion, None),
                 [transfer, backedge, exhaustion] => {
-                    let Exit::Continue(jump) = transfer.kind() else {
+                    let verified = match transfer.kind() {
+                        Exit::Continue(jump) if transfer.actions() == end_element => {
+                            NamedRangeLoopTransfer::Continue(jump)
+                        }
+                        Exit::Break(jump)
+                            if transfer.actions()
+                                == [
+                                    end_element[0].clone(),
+                                    end_element[1].clone(),
+                                    Action::FinishProvider(statement),
+                                    Action::EndSource(statement),
+                                ] =>
+                        {
+                            NamedRangeLoopTransfer::Break(jump)
+                        }
+                        _ => return None,
+                    };
+                    let (NamedRangeLoopTransfer::Continue(jump)
+                    | NamedRangeLoopTransfer::Break(jump)) = verified
+                    else {
                         return None;
                     };
                     if jump.source_unit() != unit
                         || transfer.point() != UnitDropPoint::ControlTransfer(jump)
-                        || transfer.actions() != end_element
                     {
                         return None;
                     }
-                    (backedge, exhaustion, Some(jump))
+                    (backedge, exhaustion, Some(verified))
                 }
                 _ => return None,
             };
@@ -169,7 +214,10 @@ pub(super) fn certify(
                     body,
                     enclosing,
                     owner_operand: owner_move.span(),
-                    tail_continue,
+                    owner_call: owner_move.call(),
+                    owner_argument: owner_move.argument(),
+                    element: element.symbol(),
+                    transfer,
                 },
             ))
         })

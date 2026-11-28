@@ -2,6 +2,7 @@
 mod branch_child;
 mod branch_child_named;
 mod closed_range_join;
+mod derived_break;
 mod entry_string;
 mod lexical_end;
 #[cfg(test)]
@@ -260,6 +261,7 @@ fn scope_has_binding(
 struct ScopeIndexes<'facts> {
     branch_children: std::cell::OnceCell<branch_child::Index<'facts>>,
     named_branches: branch_child_named::Authorities,
+    derived_breaks: branch_child_named::Authorities,
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
@@ -395,6 +397,7 @@ fn validate_binding<'facts>(
         allowed.insert(control.index());
     }
     branch_child_named::allow(scope_indexes, fact.binding(), &mut allowed_controls);
+    derived_break::allow(scope_indexes, fact.binding(), &mut allowed_controls);
     loop_observers::allow((
         file,
         names,
@@ -827,8 +830,9 @@ pub(crate) fn validate_bindings(
     let closed_range_joins = owned.closed_range_join_authorities();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
-    let scope_indexes =
+    let mut scope_indexes =
         branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
+    derived_break::prepare(&mut scope_indexes, parsed, names, typed, owned);
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;

@@ -89,7 +89,7 @@ pub trait UnitPreflightFacts: sealed::Sealed {
         HashMap::new()
     }
 
-    /// Minimal named Range observer continuation proof; no raw lowering records.
+    /// Minimal named Range continuation for exact observer tails or direct break; no raw facts.
     fn named_range_observer_continuations(
         &self,
     ) -> HashMap<crate::type_checking::UnitStatementId, NamedRangeLoopContinuation> {

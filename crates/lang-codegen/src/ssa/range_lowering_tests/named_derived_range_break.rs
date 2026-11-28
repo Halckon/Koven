@@ -1,0 +1,578 @@
+//! Real derived Range storage through its own provider and lexical parent lifetime.
+use crate::ssa::unit_lower_test_support::{declaration, parsed};
+use lang_frontend::{
+    name_resolution::{
+        SourceUnitInput, UnitReferenceTarget, index_compilation_unit,
+        resolve_compilation_unit_names,
+    },
+    ownership_checking::{
+        BorrowBindingStorage, LoanKind, UnitDropPoint, UnitDropTarget,
+        UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
+        UnitIterationSourceAccess, UnitLoanTarget, UnitValueDeliveryKind,
+        check_compilation_unit_ownership, owned_compilation_unit_view,
+    },
+    parser::{Expression, Statement},
+    source::SourceMap,
+    type_checking::{
+        BorrowReturnOrigin, CallableResultSource, IterationProvider, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitStatementId, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
+    },
+};
+
+const APP: &str = r#"package app
+import koven.algorithms.take
+import koven.algorithms.drop
+fun readItem(item: Int): Unit { if(item == 9) { println("nine") } else { println("eleven") } }
+fun readChild(part: View<Int>): Unit { if(part.size == 2) { println("child") } }
+fun readParent(part: View<Int>): Unit { if(part.size == 3) { println("parent") } }
+fun consume(own xs: List<Int>): Unit { if(xs.size == 3) { println("owner") } }
+fun scan(stop: Boolean): Unit {
+    val xs=listOf(7,9,11)
+    block {
+        borrow val parent=take(xs,3)
+        block {
+            borrow val child=drop(parent,1)
+            for(item in child){readItem(item);if(stop){break}}
+            readChild(child)
+        }
+        readParent(parent)
+    }
+    consume(xs)
+}
+fun main(): Unit { scan(true); scan(false) }
+"#;
+
+#[test]
+fn ordinary_named_derived_range_break_keeps_both_named_borrows_live() {
+    let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
+    for variant in ["wrong-move", "extra-arm-effect", "exact"] {
+        for reverse in [false, true] {
+            let source = if variant == "wrong-move" {
+                APP.replace(
+                    "        readParent(parent)",
+                    "        consume(xs)\n        readParent(parent)",
+                )
+                .replace("\n    consume(xs)\n", "\n")
+            } else if variant == "extra-arm-effect" {
+                APP.replace("if(stop){break}", r#"if(stop){println("extra");break}"#)
+            } else {
+                APP.to_owned()
+            };
+            let mut sources = SourceMap::new();
+            let (std_id, library) = parsed(&mut sources, "ranges.ko", std);
+            let (app_id, app) = parsed(&mut sources, "app.ko", &source);
+            let mut inputs = [
+                SourceUnitInput::new("std", "koven/algorithms/ranges.ko", std_id, &library),
+                SourceUnitInput::new("app", "app/main.ko", app_id, &app),
+            ];
+            if reverse {
+                inputs.reverse();
+            }
+            let (environment, mut types) = standard_environments();
+            types.authorize_range_source(&sources, std_id).unwrap();
+            types
+                .authorize_range_extension_source(&sources, std_id)
+                .unwrap();
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let unit = index
+                .source_units()
+                .iter()
+                .find(|item| item.source_id() == app_id)
+                .unwrap()
+                .id();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+                .unwrap()
+                .validate()
+                .expect("actual names");
+            let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+            complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw).unwrap();
+            let typed = raw.validate().expect("actual complete types");
+            let raw = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+                .unwrap();
+            let diagnostic_spans = raw
+                .diagnostics()
+                .iter()
+                .map(|row| {
+                    (
+                        row.code().to_string(),
+                        sources.slice(row.primary_span()).ok(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if variant == "wrong-move" {
+                assert!(
+                    diagnostic_spans.contains(&("L0135".into(), Some("xs"))),
+                    "{diagnostic_spans:?}"
+                );
+                assert!(raw.validate().is_err());
+                continue;
+            }
+            let Ok(owned) = raw.validate() else {
+                panic!(
+                    "first boundary strict ordinary ownership: {diagnostic_spans:?}, reversed={reverse}"
+                );
+            };
+            if variant == "extra-arm-effect" {
+                let view =
+                    owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &owned)
+                        .unwrap();
+                let entry = declaration(&names, "app", "main");
+                let Err(error) = crate::ssa::unit_lower::lower_owned_unit_with_entry(&view, entry)
+                else {
+                    panic!("extra-effect control exceeded the exact derived loop shape");
+                };
+                assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+                assert_eq!(
+                    error.span.and_then(|span| sources.slice(span).ok()),
+                    Some(r#"if(stop){println("extra");break}"#)
+                );
+                continue;
+            }
+            let expr = |text| {
+                let mut matches = app
+                    .ast()
+                    .expressions()
+                    .iter()
+                    .filter(|(_, row)| sources.slice(row.span()).ok() == Some(text));
+                let (node, _) = matches.next().expect("actual unique expression");
+                assert!(matches.next().is_none(), "{text}");
+                UnitExpressionId::new(unit, node)
+            };
+            let plans = owned
+                .ownership()
+                .iterations()
+                .iter()
+                .filter(|plan| plan.descriptor().statement().source_unit() == unit)
+                .collect::<Vec<_>>();
+            let [plan] = plans.as_slice() else {
+                panic!("first missing row: actual child iteration plan: {plans:?}");
+            };
+            let loop_id = plan.descriptor().statement();
+            assert_eq!(plan.descriptor().provider(), IterationProvider::RangeView);
+            assert_eq!(plan.source_access(), UnitIterationSourceAccess::Shared);
+            let UnitLoanTarget::Place(source) = plan.source().expect("real child source target")
+            else {
+                panic!("named child");
+            };
+            let facts = owned.ownership().borrow_results();
+            let binding = |initializer| {
+                let id = expr(initializer);
+                let mut matches = facts
+                    .bindings()
+                    .iter()
+                    .filter(|row| row.initializer() == id);
+                let fact = matches.next().unwrap_or_else(|| {
+                    panic!("first missing row: qualified {initializer} binding")
+                });
+                assert!(matches.next().is_none());
+                fact
+            };
+            let parent = binding("take(xs,3)");
+            let child = binding("drop(parent,1)");
+            assert_eq!(source.root(), child.binding());
+            // A newly materialized View has independent metadata, not alias
+            // storage. Authenticate the supplying parent through the actual
+            // carrier SourceLoan and resolved typed argument, not parent().
+            assert_eq!(child.storage(), BorrowBindingStorage::NewRangeDescriptor);
+            assert_eq!(parent.storage(), BorrowBindingStorage::NewRangeDescriptor);
+            assert!(source.is_root() && child.parent().is_none() && parent.parent().is_none());
+            let child_source = child.source_loan().expect("actual child source");
+            let parent_source = parent.source_loan().expect("actual parent source");
+            assert_ne!(child_source, parent_source);
+            let call = typed
+                .types()
+                .call(child.initializer())
+                .expect("checked drop call");
+            let UnitCallTarget::Declaration(provider) = call.target() else {
+                panic!("real library callable");
+            };
+            let provider = index.declarations().get(provider.index()).unwrap();
+            assert_eq!(provider.name(), "drop");
+            assert_ne!(provider.source_unit(), unit);
+            let CallableResultSource::Carrier(result) = call.result_source() else {
+                panic!("actual carrier result");
+            };
+            assert_eq!(result.origin(), BorrowReturnOrigin::Parameter(0));
+            let [mapping, _] = call.arguments() else {
+                panic!("source and count");
+            };
+            assert_eq!(mapping.mode(), ParameterMode::Borrow);
+            assert_eq!(
+                (mapping.argument_index(), mapping.parameter_index()),
+                (0, 0)
+            );
+            assert!(!mapping.crosses_thread());
+            let syntax = app
+                .ast()
+                .expressions()
+                .get(child.initializer().expression())
+                .unwrap();
+            let Expression::Call { arguments, .. } = syntax.payload() else {
+                panic!("actual syntax");
+            };
+            let parent_argument = UnitExpressionId::new(unit, arguments[0].value);
+            assert_eq!(child_source.call(), child.initializer());
+            assert_eq!(child_source.argument(), parent_argument);
+            let input = app
+                .ast()
+                .expressions()
+                .get(parent_argument.expression())
+                .unwrap();
+            assert!(matches!(input.payload(), Expression::Name));
+            let refs = names
+                .names()
+                .references()
+                .iter()
+                .filter(|row| row.span() == input.span())
+                .collect::<Vec<_>>();
+            let [reference] = refs.as_slice() else {
+                panic!("unique resolved parent use");
+            };
+            assert_eq!(
+                reference.target(),
+                &UnitReferenceTarget::Symbol(parent.binding())
+            );
+            for (binding, loan) in [(parent, parent_source), (child, child_source)] {
+                let matches = owned
+                    .ownership()
+                    .loans()
+                    .iter()
+                    .filter(|fact| fact.call() == loan.call() && fact.argument() == loan.argument())
+                    .collect::<Vec<_>>();
+                let [checked] = matches.as_slice() else {
+                    panic!("unique checked source loan for {:?}", binding.initializer());
+                };
+                assert_eq!(checked.kind(), LoanKind::Shared);
+                assert_eq!(checked.target(), binding.origin());
+            }
+            let UnitLoanTarget::Place(owner) = parent.origin() else {
+                panic!("concrete List owner");
+            };
+            assert!(owner.is_root());
+            assert_eq!(child.origin(), parent.origin());
+            let Statement::For { body, .. } = app
+                .ast()
+                .statements()
+                .get(loop_id.statement())
+                .unwrap()
+                .payload()
+            else {
+                panic!("actual for");
+            };
+            let loop_body = UnitStatementId::new(unit, *body);
+            let [element] = plan.bindings() else {
+                panic!("one actual element");
+            };
+            let element_actions = [
+                Action::EndBinding {
+                    statement: loop_id,
+                    symbol: element.symbol(),
+                },
+                Action::EndElement(loop_id),
+            ];
+            let provider = [Action::FinishProvider(loop_id), Action::EndSource(loop_id)];
+            let check = |kind, point, actions: &[Action]| {
+                let mut matches = plan.exits().iter().filter(|row| row.kind() == kind);
+                let row = matches.next().unwrap_or_else(|| {
+                    panic!("first missing actual {kind:?} row, got {:?}", plan.exits())
+                });
+                assert!(matches.next().is_none());
+                assert_eq!(row.point(), point);
+                assert_eq!(row.actions(), actions, "{kind:?}");
+            };
+            let jump = expr("break");
+            assert_eq!(plan.exits().len(), 3);
+            check(
+                Exit::Break(jump),
+                UnitDropPoint::ControlTransfer(jump),
+                &[element_actions.as_slice(), provider.as_slice()].concat(),
+            );
+            check(
+                Exit::Fallthrough,
+                UnitDropPoint::AfterStatement(loop_body),
+                &element_actions,
+            );
+            check(
+                Exit::Exhaustion,
+                UnitDropPoint::LoopExit(loop_id),
+                &provider,
+            );
+            let exp_span =
+                |id: UnitExpressionId| app.ast().expressions().get(id.expression()).unwrap().span();
+            let exact_end = |binding| {
+                let mut rows = facts.ends().iter().filter(|row| row.binding() == binding);
+                let row = rows.next().expect("actual lexical binding End");
+                assert!(rows.next().is_none());
+                let UnitDropPoint::AfterStatement(statement) = row.point() else {
+                    panic!("child/parent binding must outlive provider exit");
+                };
+                app.ast()
+                    .statements()
+                    .get(statement.statement())
+                    .unwrap()
+                    .span()
+                    .end()
+            };
+            let child_end = exact_end(child.binding());
+            let parent_end = exact_end(parent.binding());
+            assert!(exp_span(expr("readChild(child)")).end() < child_end);
+            assert!(child_end < exp_span(expr("readParent(parent)")).start());
+            assert!(exp_span(expr("readParent(parent)")).end() < parent_end);
+            let move_call = expr("consume(xs)");
+            assert!(parent_end < exp_span(move_call).start());
+            let actual_moves = owned
+                .ownership()
+                .value_deliveries()
+                .iter()
+                .filter(|row| {
+                    row.kind() == UnitValueDeliveryKind::Move && row.place() == Some(owner)
+                })
+                .map(|row| row.call())
+                .collect::<Vec<_>>();
+            assert_eq!(actual_moves, [move_call]);
+            assert!(
+                owned
+                    .ownership()
+                    .drops()
+                    .iter()
+                    .all(|row| row.target() != UnitDropTarget::Named(owner.root()))
+            );
+            let view =
+                owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &owned)
+                    .unwrap();
+            let entry = declaration(&names, "app", "main");
+            let (program, entry) =
+                crate::ssa::unit_lower::lower_owned_unit_with_entry(&view, entry)
+                    .expect("ordinary derived provider Refine lowering");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            assert_physical_loop(
+                &program,
+                entry,
+                exp_span(expr("take(xs,3)")),
+                exp_span(expr("drop(parent,1)")),
+                exp_span(jump),
+            );
+            let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+            use crate::native_tests::boxed_enum_tests::{
+                assert_success, run_counted_allocations_in_order,
+            };
+            assert_success(
+                &run_counted_allocations_in_order(&llvm, &[0, 1]),
+                b"nine\nchild\nparent\nowner\nnine\neleven\nchild\nparent\nowner\n",
+            );
+        }
+    }
+}
+
+fn assert_physical_loop(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+    parent_span: lang_frontend::source::Span,
+    child_span: lang_frontend::source::Span,
+    break_span: lang_frontend::source::Span,
+) {
+    use crate::ssa::model::*;
+    use std::collections::BTreeSet;
+    let module = program.module(entry.module()).unwrap();
+    let called = |callee| module.function(callee).unwrap().name.as_str();
+    let scans = module
+        .function(entry)
+        .unwrap()
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::DirectCall { callee, .. } if called(callee).contains("scan") => Some(callee),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [first, second] = scans.as_slice() else {
+        panic!("two real scan invocations");
+    };
+    assert_eq!(first, second);
+    let scan = module.function(*first).unwrap();
+    let owned = scan
+        .instructions
+        .iter()
+        .filter_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::ContainerConstruct { elements, .. }, [EntityId::Value(owner)])
+                if elements.len() == 3 =>
+            {
+                Some(*owner)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [owner] = owned.as_slice() else {
+        panic!("one original backing List");
+    };
+    let forms = [parent_span, child_span].map(|span| {
+        let formed = scan
+            .instructions
+            .iter()
+            .find(|inst| {
+                inst.origin.span() == span && matches!(inst.operation, Operation::RangeCall { .. })
+            })
+            .expect("real exact provider descriptor");
+        let [EntityId::Value(view), EntityId::Loan(protection)] = formed.results.as_slice() else {
+            panic!("owned descriptor and shared protection");
+        };
+        (*view, *protection)
+    });
+    assert_ne!(forms[0], forms[1]);
+    let branch = scan
+        .blocks
+        .iter()
+        .find(|block| block.terminator.as_ref().unwrap().origin.span() == break_span)
+        .expect("real local break terminator");
+    let TerminatorKind::Branch(target) = &branch.terminator.as_ref().unwrap().kind else {
+        panic!("break jumps to local loop exit");
+    };
+    assert!(branch.instructions.iter().any(|id| matches!(
+        scan.instruction(*id).unwrap().operation,
+        Operation::BorrowEnd { .. }
+    )));
+    assert!(branch.instructions.iter().all(|id| !matches!(
+        scan.instruction(*id).unwrap().operation,
+        Operation::RangeEnd { .. } | Operation::Drop { .. }
+    )));
+    let mut end_entities = BTreeSet::new();
+    let mut scan_events = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut edge = target.clone();
+    let inputs = actual_block_inputs(scan);
+    let physical = |entity| original_transport(entity, &inputs);
+    loop {
+        assert!(visited.insert(edge.target));
+        let successor = scan.block(edge.target).unwrap();
+        for inst in successor
+            .instructions
+            .iter()
+            .map(|id| scan.instruction(*id).unwrap())
+        {
+            match &inst.operation {
+                Operation::RangeEnd { view, source } => {
+                    let pair = (
+                        physical(EntityId::Value(*view)),
+                        physical(EntityId::Loan(*source)),
+                    );
+                    let at = forms
+                        .iter()
+                        .position(|&(v, l)| pair == (EntityId::Value(v), EntityId::Loan(l)))
+                        .unwrap_or_else(|| panic!(
+                            "RangeEnd raw=({view:?},{source:?}) resolves to {pair:?}, expected qualified parent={:?} child={:?}; actual incoming={inputs:?}",
+                            forms[0], forms[1]
+                        ));
+                    assert!(end_entities.insert(at));
+                    scan_events.push(if at == 0 { "end-parent" } else { "end-child" });
+                }
+                Operation::DirectCall {
+                    callee, arguments, ..
+                } if called(*callee).contains("readChild") => {
+                    assert_eq!(arguments.len(), 1);
+                    scan_events.push("read-child");
+                }
+                Operation::DirectCall {
+                    callee, arguments, ..
+                } if called(*callee).contains("readParent") => {
+                    assert_eq!(arguments.len(), 1);
+                    scan_events.push("read-parent");
+                }
+                Operation::DirectCall {
+                    callee, arguments, ..
+                } if called(*callee).contains("consume") => {
+                    assert_eq!(
+                        arguments.iter().copied().map(physical).collect::<Vec<_>>(),
+                        [EntityId::Value(*owner)]
+                    );
+                    scan_events.push("move-owner");
+                }
+                Operation::Drop { owner: dropped } => {
+                    assert_ne!(physical(EntityId::Value(*dropped)), EntityId::Value(*owner))
+                }
+                _ => {}
+            }
+        }
+        match &successor.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Branch(next) => edge = next.clone(),
+            TerminatorKind::Return { .. } => break,
+            other => panic!("break must reach shared nonloop continuation: {other:?}"),
+        }
+    }
+    assert_eq!(
+        scan_events,
+        [
+            "read-child",
+            "end-child",
+            "read-parent",
+            "end-parent",
+            "move-owner"
+        ]
+    );
+    assert_eq!(
+        scan.instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::RangeEnd { .. }))
+            .count(),
+        2,
+        "normal exhaustion and break must share the same two physical lexical retirements"
+    );
+}
+
+// Follow actual predecessor edges even before the selected break block. For
+// invariant carriers, the loop recurrence contributes no new physical root;
+// every genuine entry path must agree on the single originating entity.
+fn actual_block_inputs(
+    caller: &crate::ssa::model::Function,
+) -> std::collections::BTreeMap<crate::ssa::model::EntityId, Vec<crate::ssa::model::EntityId>> {
+    use crate::ssa::model::*;
+    let mut inputs = std::collections::BTreeMap::<EntityId, Vec<EntityId>>::new();
+    for predecessor in &caller.blocks {
+        let term = &predecessor.terminator.as_ref().unwrap().kind;
+        let edges: &[&Edge] = match term {
+            TerminatorKind::Branch(edge) => &[edge],
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => &[when_true, when_false],
+            TerminatorKind::Return { .. } => &[],
+            other => panic!("unexpected fixture CFG predecessor: {other:?}"),
+        };
+        for edge in edges {
+            let destination = caller.block(edge.target).unwrap();
+            assert_eq!(destination.parameters.len(), edge.arguments.len());
+            for (&parameter, &argument) in destination.parameters.iter().zip(&edge.arguments) {
+                inputs.entry(parameter).or_default().push(argument);
+            }
+        }
+    }
+    inputs
+}
+
+fn original_transport(
+    entity: crate::ssa::model::EntityId,
+    inputs: &std::collections::BTreeMap<
+        crate::ssa::model::EntityId,
+        Vec<crate::ssa::model::EntityId>,
+    >,
+) -> crate::ssa::model::EntityId {
+    let mut pending = vec![entity];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut originals = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if seen.insert(id) {
+            if let Some(incoming) = inputs.get(&id) {
+                pending.extend(incoming.iter().copied());
+            } else {
+                originals.insert(id);
+            }
+        }
+    }
+    assert_eq!(
+        originals.len(),
+        1,
+        "physical {entity:?} must have exactly one origin: {originals:?}; real aliases {seen:?}"
+    );
+    originals.into_iter().next().unwrap()
+}
