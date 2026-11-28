@@ -65,6 +65,10 @@ D10-03 另有一个需分开判断的旧用例：`call_entry_transports_owned_op
 | 完整 RHS 安装 | `snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` | 已有原样来源诊断对照；它没有证明选中整值安装到同一 owner 后仅一臂持有本地捕获。需以真实安装状态和选中臂共同验证。 |
 | 嵌套捕获与提前退出 | `nested_known_and_opaque_capture_defers_until_full_origin_is_saved` | 原样 Unit 验证通过但未给出旧精确延期，且仍有迭代与 drop 事实；不能把后续 Unsupported 当作等价。需在实际 Break/零轮边证明内外 owner 绑定，或在发布不可用的执行事实前正式拒绝。 |
 
+这里的参数来源不等于 owner 身份：[现有 Unit owner 观察器](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport.rs)的 `parameter_owner` 只为内建 `String` 建立身份，其他类型会拒绝该观察路径。不能用闭包来源和 Drop 事实拼出 opaque owner，也不能靠放宽观察器完成迁移。
+
+**先验收直线调用，只覆盖第一条。** 保留原样 `run(own cb) { val used = cb() }`，验证普通路径真实交付拥有值、`cb()` 不消费该值，且正常调用返回后恰好析构同一资源一次。用两个布局不同、析构可观察的闭包，按运行时条件交给同一个普通 `run` 实例；每次只调用并析构选中的环境。按布局专门化多个实例或改用 Borrow view 都只是对照。独立 SSA 校验须拒绝漏析构、重复析构或先析构后调用。其余四条仍各需真实循环携带、交换、RHS 安装或嵌套提前退出的证据。这是退役验收条件，不更改 [ADR-0034 §4](../adr/accepted/0034-refine-closures-and-callable-views.md#4-value-位置保留-concrete-identity) 或 [ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md) 的现有边界。
+
 D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_environment`，只移除对应 Single 测试。
 原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()` 在[严格 Unit 前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/computed_callee.rs)和[默认 Unit 后端](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/computed_callee.rs)双布局验证：只求值一次条件，各臂持有自己的实际借用、调用并析构同一个临时环境，再释放两个 backing owners；只合流 Unit，不发布无守卫的 End。
 SSA/LLVM 已通过，衍生 native 的真、假两臂各读对来源，四次分配各释放一次。同根、常量条件或一般 computed callee 不放宽，也不改 ABI。
