@@ -102,7 +102,7 @@ pub(super) fn plan_with_named_observation(
         let projection = receipt.inspect_mirror(&planner)?;
         Some(Box::new((receipt, projection)))
     });
-    let (direct_call_loan_ends, class_result_argument_unwinds) = planner.direct_call_unwinds();
+    let (direct_call_loan_ends, temporary_argument_unwinds) = planner.direct_call_unwinds();
     let borrow_call_prefix_ends = planner.borrow_call_prefix_ends();
     let exclusive_call_prefix_ends = planner.exclusive_call_prefix_ends();
     let receiver_call_prefix_ends = planner.receiver_call_prefix_ends();
@@ -245,7 +245,7 @@ pub(super) fn plan_with_named_observation(
             .iteration_actions
             .finish(checker.source_unit, checker.parsed.source_id()),
         direct_call_loan_ends,
-        class_result_argument_unwinds,
+        temporary_argument_unwinds,
         string_clone_loan_ends: planner.string_clone_loan_ends,
         borrow_call_prefix_ends,
         borrow_call_handoffs,

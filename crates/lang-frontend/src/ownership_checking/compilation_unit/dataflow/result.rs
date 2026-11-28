@@ -136,8 +136,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::super::UnitLoanActionObservation>,
     pub(in crate::ownership_checking::compilation_unit) direct_call_loan_ends:
         Vec<super::super::UnitDirectCallLoanEndFact>,
-    pub(in crate::ownership_checking::compilation_unit) class_result_argument_unwinds:
-        Vec<super::super::UnitDirectCallLoanEndFact>,
+    pub(in crate::ownership_checking::compilation_unit) temporary_argument_unwinds:
+        super::drop_planner::TemporaryArgumentUnwinds,
     pub(in crate::ownership_checking::compilation_unit) string_clone_loan_ends:
         Vec<crate::ownership_checking::UnitStringCloneLoanEndFact>,
     pub(in crate::ownership_checking::compilation_unit) loans: Vec<UnitLoanFact>,

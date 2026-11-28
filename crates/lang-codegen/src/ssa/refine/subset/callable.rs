@@ -9,7 +9,7 @@ mod joins;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitLoanTarget},
+    ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind},
     parser::Expression,
     source::Span,
     type_checking::{

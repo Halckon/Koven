@@ -18,7 +18,7 @@ use super::super::pending_constraints::PendingConstraints;
 use super::super::type_graph::substitute;
 use super::super::{
     BodyChecker,
-    flow::{FlowKey, FlowVersions},
+    flow::{FlowFacts, FlowVersions},
 };
 use super::{super::copyability::UnitTransferability, CallCandidate};
 
@@ -67,7 +67,7 @@ pub(super) struct PrecheckedArguments {
 }
 
 pub(super) struct ArgumentFlow {
-    pub(super) facts: BTreeMap<FlowKey, UnitTypeId>,
+    pub(super) facts: FlowFacts,
     pub(super) versions: FlowVersions,
 }
 

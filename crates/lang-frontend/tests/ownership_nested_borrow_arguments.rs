@@ -1,4 +1,4 @@
-//! 同步借用结果的双 Unit 合同。
+//! 同步借用结果的双 Unit 合同及旧入口独有的诊断见证。
 use lang_frontend::{
     lexer::lex,
     name_resolution::{
@@ -683,23 +683,87 @@ fn nullable_parent_conflict_reports_the_unit_selected_inout_parameter() {
 
 #[test]
 fn nullable_copy_protects_the_source_from_recursive_call_return_cleanup() {
-    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget};
+    use lang_frontend::{
+        ownership_checking::{
+            ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource,
+            UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+        },
+        type_checking::UnitExpressionId,
+    };
+
     let text = "class Boxed(val value: Int)\nfun view(source: Boxed, aux: () -> Int): borrow Int from source = source.value\nfun observe(value: Int?): Unit {}\nfun run() { val boxed = Boxed(7); val aux: () -> Int = { boxed.value }; observe(view(boxed, aux)) }";
     let checked = unit_checked(text);
-    for unit in [&checked.memory, &checked.rooted] {
+    for ((unit, source_unit), names) in [checked.memory, checked.rooted]
+        .into_iter()
+        .zip(checked.source_units)
+        .zip(&checked.unit_names)
+    {
         assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+        let spell = |id: UnitExpressionId| {
+            assert_eq!(id.source_unit(), source_unit);
+            let node = checked
+                .parsed
+                .ast()
+                .expressions()
+                .get(id.expression())
+                .unwrap();
+            checked.sources.slice(node.span()).unwrap()
+        };
         let [usage] = unit.borrow_results().call_uses() else {
-            panic!("expected one copy")
+            panic!("one result copy");
         };
-        let UnitLoanTarget::Place(place) = usage.origin() else {
-            panic!("expected a source place")
+        let inner = usage.expression();
+        assert_eq!(usage.argument(), inner);
+        assert_eq!(spell(inner), "view(boxed, aux)");
+        assert_eq!(spell(usage.call()), "observe(view(boxed, aux))");
+        let UnitLoanTarget::Place(lender) = usage.origin() else {
+            panic!("original named source place");
         };
-        let points: Vec<_> = unit
-            .drops()
+        let lender_loan = usage.source_loan();
+        assert_eq!(lender_loan.call(), inner);
+        assert_eq!(spell(lender_loan.argument()), "boxed");
+        let mut outer_loans = unit
+            .loans()
             .iter()
-            .filter(|fact| fact.target() == UnitDropTarget::Named(place.root()))
-            .map(|fact| fact.point())
-            .collect();
-        assert_eq!(points, [UnitDropPoint::AfterExpression(usage.argument())]);
+            .filter(|loan| loan.call() == usage.call());
+        let outer_loan = outer_loans
+            .next()
+            .expect("loan of the copied nullable argument");
+        assert!(outer_loans.next().is_none());
+        assert_eq!(outer_loan.kind(), LoanKind::Shared);
+        assert_eq!(outer_loan.argument(), inner);
+        assert_eq!(outer_loan.target(), &UnitLoanTarget::Temporary(inner));
+
+        let [capture] = unit.captures() else {
+            panic!("one auxiliary capture");
+        };
+        assert_eq!(spell(capture.lambda()), "{ boxed.value }");
+        assert_eq!(
+            capture.source(),
+            UnitClosureCaptureSource::Symbol(lender.root())
+        );
+        assert_eq!(capture.mode(), ClosureCaptureMode::Shared);
+        assert_eq!(capture.effect(), ClosureCaptureEffect::Borrow);
+        assert_eq!(capture.borrow_kind(), Some(LoanKind::Shared));
+
+        let [aux, boxed] = unit.drops() else {
+            panic!("one drop for each owner: {:?}", unit.drops());
+        };
+        let UnitDropTarget::Named(auxiliary) = aux.target() else {
+            panic!("named closure owner");
+        };
+        assert_ne!(auxiliary, lender.root());
+        assert_eq!(auxiliary.source_unit(), source_unit);
+        let source_names = &names.names().source_units()[source_unit.index()];
+        let aux_symbol = &source_names.resolution().symbols()[auxiliary.symbol().index()];
+        assert_eq!(checked.sources.slice(aux_symbol.span()), Ok("aux"));
+        assert_eq!(aux.point(), UnitDropPoint::CallReturn(inner));
+        assert_eq!(boxed.target(), UnitDropTarget::Named(lender.root()));
+        assert_eq!(boxed.point(), UnitDropPoint::AfterExpression(inner));
+        assert_eq!(usage.end_point(), boxed.point());
+        assert!(!aux.is_conditional_temporary());
+        assert!(!boxed.is_conditional_temporary());
+        assert!(unit.validate().is_ok());
     }
 }

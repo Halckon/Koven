@@ -170,42 +170,13 @@ fn every_closed_scalar_type_repeats_value_delivery_without_runtime_owners() {
 }
 
 #[test]
-fn rejected_partial_move_clears_constant_materialization_capability() {
-    use lang_frontend::diagnostic::DiagnosticDetail;
-
+fn moving_a_constant_backed_field_does_not_publish_ownership() {
     let text = r#"
 const val TEXT = "hi"
 class Holder(val text: String)
 fun use(): String = Holder(TEXT).text
 "#;
-    for rooted in [false, true] {
-        let (sources, typed, owned) = unit_materialization::analyze(text, rooted);
-        assert!(owned.is_compatible_with(&typed));
-        assert_eq!(typed.constants().uses().len(), 1);
-        let facts = owned.ownership();
-        let [diagnostic] = facts.diagnostics() else {
-            panic!("one field move error: {:?}", facts.diagnostics())
-        };
-        assert_eq!(diagnostic.code().to_string(), "L0132");
-        assert_eq!(
-            diagnostic.primary_span().start(),
-            text.find(".text").unwrap() + 1
-        );
-        assert_eq!(sources.slice(diagnostic.primary_span()), Ok("text"));
-        let [DiagnosticDetail::Label(label)] = diagnostic.details() else {
-            panic!("field declaration label only")
-        };
-        assert_eq!(
-            label.span().start(),
-            text.find("val text:").unwrap() + "val ".len()
-        );
-        assert_eq!(label.message(), "non-Copyable component declared here");
-        assert!(facts.deferred().is_empty());
-        assert!(facts.drops().is_empty());
-        assert!(facts.construction_plans().is_empty());
-        assert!(owned.materializations().is_none());
-        assert!(owned.validate().is_err());
-    }
+    unit_materialization::rejects_moving_constant_backed_field(text);
 }
 
 #[test]
