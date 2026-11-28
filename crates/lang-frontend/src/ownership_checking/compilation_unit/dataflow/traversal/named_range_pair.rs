@@ -350,6 +350,7 @@ impl Site {
                     control,
                     terminal,
                     terminal_move: None,
+                    continuing_move: None,
                     binding,
                     root: self.roots[i],
                     end,

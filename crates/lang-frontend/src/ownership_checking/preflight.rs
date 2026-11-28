@@ -244,6 +244,9 @@ impl CompilationUnitOwnership {
             if let Some(movement) = join.terminal_move {
                 roots.insert(movement.root);
             }
+            if let Some(proof) = join.continuing_move {
+                roots.insert(proof.movement.root);
+            }
         }
         let mut drops = HashMap::new();
         for drop in self.drops() {
@@ -354,6 +357,32 @@ impl CompilationUnitOwnership {
                         || movement.call == join.consume
                         || normal_drop.is_conditional_temporary()
                         || normal_drop.point()
+                            != (UnitDropPoint::BranchExit {
+                                control: join.control,
+                                branch: 1,
+                            })
+                        || delivery.call() != movement.call
+                        || delivery.argument() != movement.operand
+                        || !delivery.place().is_some_and(|place| place.is_root())
+                    {
+                        return None;
+                    }
+                }
+                if let Some(proof) = join.continuing_move {
+                    let movement = proof.movement;
+                    let false_drop = (*drops.get(&movement.root)?)?;
+                    let delivery = (*moves.get(&movement.root)?)?;
+                    if join.terminal.is_some()
+                        || join.terminal_move.is_some()
+                        || movement.root == binding
+                        || movement.root == join.root
+                        || movement.root.source_unit() != binding.source_unit()
+                        || movement.call.source_unit() != binding.source_unit()
+                        || movement.operand.source_unit() != binding.source_unit()
+                        || movement.call == join.consume
+                        || false_drop.is_conditional_temporary()
+                        || false_drop.value_origin() != proof.birth
+                        || false_drop.point()
                             != (UnitDropPoint::BranchExit {
                                 control: join.control,
                                 branch: 1,

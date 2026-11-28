@@ -761,6 +761,7 @@ struct Checker<'a> {
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     normal_member_receivers: borrow_call_use::normal_member::Receivers,
     range_join_arm: Option<traversal::RangeJoinArm>,
+    independent_range_arm: Option<traversal::IndependentRangeArm>,
     current_borrow_return:
         Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
     borrow_return_origins:
@@ -961,6 +962,7 @@ impl<'a> Checker<'a> {
             range_producers: Default::default(),
             normal_member_receivers: Default::default(),
             range_join_arm: None,
+            independent_range_arm: None,
             current_borrow_return: None,
             borrow_return_origins: Vec::new(),
             expression_live_after: Vec::new(),

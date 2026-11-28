@@ -69,6 +69,13 @@ impl Checker<'_> {
             .filter(|arm| arm.control == control && reaches_then && reaches_else)
             .and_then(|arm| arm.original_loan(&base))
             .cloned();
+        let independent_entry = self
+            .independent_range_arm
+            .as_ref()
+            .filter(|arm| arm.control() == control && reaches_then && reaches_else)
+            .and_then(|arm| arm.loan(&base))
+            .cloned();
+        let mut independent_arms = [false; 2];
         let mut range_arms = [false; 2];
         let selected_capture = self
             .guarded_capture_site
@@ -140,6 +147,17 @@ impl Checker<'_> {
             } else {
                 Flows::next(state)
             };
+            if let Some((entry, arm)) = independent_entry
+                .as_ref()
+                .zip(checker.independent_range_arm.as_ref())
+            {
+                independent_arms[index] = arm.verifies(
+                    index,
+                    entry,
+                    &flows,
+                    &checker.value_deliveries[delivery_start..],
+                );
+            }
             if let Some((entry, arm)) = range_entry.as_ref().zip(checker.range_join_arm.as_ref()) {
                 range_arms[index] = arm.verifies_arm(
                     index,
@@ -200,6 +218,14 @@ impl Checker<'_> {
                     .as_ref()
                     .and_then(|state| arm.original_loan(state))
                     == Some(entry);
+        }
+        if let Some((entry, arm)) = independent_entry
+            .as_ref()
+            .zip(self.independent_range_arm.as_mut())
+        {
+            arm.proven = independent_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix.next.as_ref().and_then(|state| arm.loan(state)) == Some(entry);
         }
         if computed.is_some()
             && let Some(site) = &mut self.computed_callee_site

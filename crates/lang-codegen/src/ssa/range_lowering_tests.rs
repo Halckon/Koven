@@ -5,6 +5,7 @@ use lang_frontend::{
     name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
 };
 
+mod named_range_continuing_independent;
 mod named_range_loop_reuse;
 mod named_range_terminal_pair;
 mod nested_range_binding;

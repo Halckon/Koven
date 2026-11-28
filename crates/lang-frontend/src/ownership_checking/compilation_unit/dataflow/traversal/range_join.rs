@@ -330,6 +330,9 @@ impl Checker<'_> {
                 return None;
             }
         }
+        let independent = (!for_reuse && suffix.is_none() && replacement.is_none())
+            .then(|| self.range_join_independent(control, named, root))
+            .flatten();
         let mut terminal_move = None;
         let mut has_return = false;
         // Verify the continuing opposite arm before a terminal-owner candidate
@@ -363,6 +366,14 @@ impl Checker<'_> {
                 if replacement.is_some() || std::mem::replace(&mut has_return, true) {
                     return None;
                 }
+                continue;
+            }
+            if index == 0
+                && !has_return
+                && independent
+                    .as_ref()
+                    .is_some_and(|arm| arm.call() == self.unit_expression(arm_expression))
+            {
                 continue;
             }
             let (argument, ty) = single_arg(arm_expression, ParameterMode::Borrow)?;

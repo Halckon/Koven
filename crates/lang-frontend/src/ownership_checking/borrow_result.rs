@@ -330,6 +330,7 @@ pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) control: E,
     pub(crate) terminal: Option<E>,
     pub(crate) terminal_move: Option<ClosedRangeJoinTerminalMove<E, S>>,
+    pub(crate) continuing_move: Option<ClosedRangeJoinContinuingMove<E, S>>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) end: P,
@@ -343,6 +344,13 @@ pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
     pub(crate) call: E,
     pub(crate) operand: E,
     pub(crate) root: S,
+}
+
+// Exact true-arm move of a distinct owner that reaches the ordinary join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoinContinuingMove<E, S> {
+    pub(crate) movement: ClosedRangeJoinTerminalMove<E, S>,
+    pub(crate) birth: crate::source::Span,
 }
 
 /// The two cuts of one selected, not independently publishable, scoped pair.

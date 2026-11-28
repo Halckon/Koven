@@ -15,6 +15,8 @@ mod named_range_pair;
 mod non_scope_statement;
 mod range_join;
 pub(super) use range_join::RangeJoinArm;
+mod range_join_independent;
+pub(super) use range_join_independent::IndependentRangeArm;
 
 /// Collect declaration-owned permissions once; callers may project fields from any source.
 pub(super) fn collect_field_mutability(
@@ -345,6 +347,10 @@ impl Checker<'_> {
         let replacement_arm = closed_if.and_then(|(_, _, _, binding, root, control, _, _)| {
             self.range_join_replacement(control, binding, root)
         });
+        let independent_arm = closed_if.and_then(|(_, _, _, binding, root, control, _, _)| {
+            self.range_join_independent(control, binding, root)
+        });
+        let mut independent_proven = None;
         let mut replacement_proven = replacement_arm.is_none();
         let closed_scope = closed.as_ref().map(|(choice, condition, observe, ..)| {
             (*choice, *condition, std::slice::from_ref(observe))
@@ -372,17 +378,13 @@ impl Checker<'_> {
             let Some(next) = flows.next.take() else {
                 break;
             };
-            let is_replacement_control = replacement_arm.is_some()
-                && closed_if.is_some_and(|(statement, ..)| element == statement);
-            let mut checked = if is_replacement_control {
-                let prior = std::mem::replace(&mut self.range_join_arm, replacement_arm.clone());
-                let checked = self.check_statement(element, next);
-                replacement_proven = self.range_join_arm.take().is_some_and(|arm| arm.proven);
-                self.range_join_arm = prior;
-                checked?
-            } else {
-                self.check_statement(element, next)?
-            };
+            let mut checked = self.check_range_join_element(
+                element,
+                next,
+                closed_if.is_some_and(|(statement, ..)| element == statement),
+                (&independent_arm, &replacement_arm),
+                (&mut independent_proven, &mut replacement_proven),
+            )?;
             self.conditional_alias_statement(element, &checked);
             self.replacement_choice.observe_statement(element, &checked);
             // The typed candidate never manufactures a source receipt. Only a
@@ -391,6 +393,7 @@ impl Checker<'_> {
                 element == observe
                     && self.verified_closed_range_binding(first_binding, binding, root)
             }) && replacement_proven
+                && (independent_arm.is_none() || independent_proven.is_some())
                 && closed_for.is_none_or(|(loop_statement, source, _, binding, root, ..)| {
                     self.verified_closed_range_loop(loop_statement, source, binding, root, &checked)
                 });
@@ -420,6 +423,7 @@ impl Checker<'_> {
                         control: self.unit_expression(control),
                         terminal: terminal.map(|id| self.unit_expression(id)),
                         terminal_move: terminal_move.map(|(_, movement)| movement),
+                        continuing_move: independent_proven,
                         binding,
                         root,
                         end: end.point(),
