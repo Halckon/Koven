@@ -45,16 +45,21 @@ fun main(): Unit { scan(true); scan(false) }
 
 #[test]
 fn ordinary_named_derived_range_break_keeps_both_named_borrows_live() {
-    assert_exact_derived_loop(false);
+    assert_exact_derived_loop("break");
 }
 
 #[test]
 fn ordinary_named_derived_range_return_retires_child_then_parent_then_backing() {
-    assert_exact_derived_loop(true);
+    assert_exact_derived_loop("return");
 }
 
-fn assert_exact_derived_loop(returned: bool) {
-    let transfer = if returned { "return" } else { "break" };
+#[test]
+fn ordinary_named_derived_range_continue_reuses_both_named_borrows() {
+    assert_exact_derived_loop("continue");
+}
+
+fn assert_exact_derived_loop(transfer: &str) {
+    let returned = transfer == "return";
     let source = APP.replace("if(stop){break}", &format!("if(stop){{{transfer}}}"));
     let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
     for variant in ["wrong-move", "extra-arm-effect", "exact"] {
@@ -138,13 +143,10 @@ fn assert_exact_derived_loop(returned: bool) {
                     panic!("extra-effect control exceeded the exact derived loop shape");
                 };
                 assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+                let whole = format!(r#"if(stop){{println("extra");{transfer}}}"#);
                 assert_eq!(
                     error.span.and_then(|span| sources.slice(span).ok()),
-                    if returned {
-                        Some("return")
-                    } else {
-                        Some(r#"if(stop){println("extra");break}"#)
-                    }
+                    Some(if returned { "return" } else { whole.as_str() })
                 );
                 continue;
             }
@@ -308,7 +310,11 @@ fn assert_exact_derived_loop(returned: bool) {
                 .iter()
                 .filter(|row| row.target() == UnitDropTarget::Named(owner.root()))
                 .collect::<Vec<_>>();
-            let mut actions = [element_actions.as_slice(), provider.as_slice()].concat();
+            let mut actions = if transfer == "continue" {
+                element_actions.to_vec()
+            } else {
+                [element_actions.as_slice(), provider.as_slice()].concat()
+            };
             if returned {
                 let [drop] = drops.as_slice() else {
                     panic!("one backing Drop on the early edge");
@@ -327,10 +333,10 @@ fn assert_exact_derived_loop(returned: bool) {
             }
             assert_eq!(plan.exits().len(), 3);
             check(
-                if returned {
-                    Exit::Return(jump)
-                } else {
-                    Exit::Break(jump)
+                match transfer {
+                    "return" => Exit::Return(jump),
+                    "continue" => Exit::Continue(jump),
+                    _ => Exit::Break(jump),
                 },
                 early,
                 &actions,
@@ -395,7 +401,7 @@ fn assert_exact_derived_loop(returned: bool) {
                 exp_span(expr("take(xs,3)")),
                 exp_span(expr("drop(parent,1)")),
                 exp_span(jump),
-                returned,
+                transfer,
             );
             let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
             use crate::native_tests::boxed_enum_tests::{
@@ -403,10 +409,12 @@ fn assert_exact_derived_loop(returned: bool) {
             };
             assert_success(
                 &run_counted_allocations_in_order(&llvm, &[0, 1]),
-                if returned {
-                    b"nine\nnine\neleven\nchild\nparent\nowner\n"
-                } else {
-                    b"nine\nchild\nparent\nowner\nnine\neleven\nchild\nparent\nowner\n"
+                match transfer {
+                    "return" => b"nine\nnine\neleven\nchild\nparent\nowner\n",
+                    "continue" => {
+                        b"nine\neleven\nchild\nparent\nowner\nnine\neleven\nchild\nparent\nowner\n"
+                    }
+                    _ => b"nine\nchild\nparent\nowner\nnine\neleven\nchild\nparent\nowner\n",
                 },
             );
         }
@@ -419,7 +427,7 @@ fn assert_physical_loop(
     parent_span: lang_frontend::source::Span,
     child_span: lang_frontend::source::Span,
     transfer_span: lang_frontend::source::Span,
-    returned: bool,
+    transfer: &str,
 ) {
     use crate::ssa::model::*;
     use std::collections::BTreeSet;
@@ -479,32 +487,31 @@ fn assert_physical_loop(
         .iter()
         .find(|block| block.terminator.as_ref().unwrap().origin.span() == transfer_span)
         .expect("real local transfer terminator");
-    if returned {
+    let definition = |entity| {
+        let entity = physical(entity);
+        scan.instructions
+            .iter()
+            .find(|inst| inst.results.contains(&entity))
+            .expect("one real producing instruction")
+    };
+    let root_of_shared_loan = |loan| {
+        let Operation::BorrowBegin {
+            place,
+            kind: LoanKind::Shared,
+        } = definition(EntityId::Loan(loan)).operation
+        else {
+            panic!("actual shared acquisition")
+        };
+        let Operation::RootPlace { owner } = definition(EntityId::Place(place)).operation else {
+            panic!("actual owning root")
+        };
+        physical(EntityId::Value(owner))
+    };
+    if transfer == "return" {
         assert!(matches!(
             branch.terminator.as_ref().unwrap().kind,
             TerminatorKind::Return { .. }
         ));
-        let definition = |entity| {
-            let entity = physical(entity);
-            scan.instructions
-                .iter()
-                .find(|inst| inst.results.contains(&entity))
-                .expect("one real producing instruction")
-        };
-        let root_of_shared_loan = |loan| {
-            let Operation::BorrowBegin {
-                place,
-                kind: LoanKind::Shared,
-            } = definition(EntityId::Loan(loan)).operation
-            else {
-                panic!("actual shared acquisition")
-            };
-            let Operation::RootPlace { owner } = definition(EntityId::Place(place)).operation
-            else {
-                panic!("actual owning root")
-            };
-            physical(EntityId::Value(owner))
-        };
         assert_eq!(root_of_shared_loan(forms[0].2), EntityId::Value(*owner));
         assert_eq!(root_of_shared_loan(forms[1].2), EntityId::Value(forms[0].0));
 
@@ -539,37 +546,8 @@ fn assert_physical_loop(
             matches!(inst.operation, Operation::BorrowEnd { loan } if physical(EntityId::Loan(loan)) == EntityId::Loan(forms[1].2))
         }).count(), 1, "child metadata input ends once at formation, not again on Return");
 
-        let projects = scan
-            .instructions
-            .iter()
-            .filter(|inst| matches!(inst.operation, Operation::RangeElementPlace { .. }))
-            .collect::<Vec<_>>();
-        let [project] = projects.as_slice() else {
-            panic!("one real projected element");
-        };
-        let Operation::RangeElementPlace { view: provider, .. } = project.operation else {
-            unreachable!()
-        };
+        let (provider, element) = provider_element(scan);
         assert_eq!(root_of_shared_loan(provider), EntityId::Value(forms[1].0));
-        let elements = scan
-            .instructions
-            .iter()
-            .filter_map(|inst| match inst.operation {
-                Operation::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                } if project.results == [EntityId::Place(place)] => {
-                    let [EntityId::Loan(element)] = inst.results.as_slice() else {
-                        panic!("one real element loan");
-                    };
-                    Some(*element)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let [element] = elements.as_slice() else {
-            panic!("one acquisition of child element");
-        };
 
         let actual = branch
             .instructions
@@ -593,7 +571,7 @@ fn assert_physical_loop(
                     }
                 }
                 Operation::BorrowEnd { loan }
-                    if physical(EntityId::Loan(*loan)) == EntityId::Loan(*element) =>
+                    if physical(EntityId::Loan(*loan)) == EntityId::Loan(element) =>
                 {
                     Some("element")
                 }
@@ -637,21 +615,28 @@ fn assert_physical_loop(
         );
         return;
     }
-    let TerminatorKind::Branch(target) = &branch.terminator.as_ref().unwrap().kind else {
-        panic!("break jumps to local loop exit");
+    let exhausted = if transfer == "continue" {
+        let pair = provider_element(scan);
+        assert_eq!(root_of_shared_loan(pair.0), EntityId::Value(forms[1].0));
+        continuing_exhaustion(scan, transfer_span, pair, physical)
+    } else {
+        let TerminatorKind::Branch(target) = &branch.terminator.as_ref().unwrap().kind else {
+            panic!("break jumps to local loop exit");
+        };
+        assert!(branch.instructions.iter().any(|id| matches!(
+            scan.instruction(*id).unwrap().operation,
+            Operation::BorrowEnd { .. }
+        )));
+        assert!(branch.instructions.iter().all(|id| !matches!(
+            scan.instruction(*id).unwrap().operation,
+            Operation::RangeEnd { .. } | Operation::Drop { .. }
+        )));
+        target.clone()
     };
-    assert!(branch.instructions.iter().any(|id| matches!(
-        scan.instruction(*id).unwrap().operation,
-        Operation::BorrowEnd { .. }
-    )));
-    assert!(branch.instructions.iter().all(|id| !matches!(
-        scan.instruction(*id).unwrap().operation,
-        Operation::RangeEnd { .. } | Operation::Drop { .. }
-    )));
     let mut end_entities = BTreeSet::new();
     let mut scan_events = Vec::new();
     let mut visited = BTreeSet::new();
-    let mut edge = target.clone();
+    let mut edge = exhausted;
     loop {
         assert!(visited.insert(edge.target));
         let successor = scan.block(edge.target).unwrap();
@@ -727,6 +712,207 @@ fn assert_physical_loop(
         2,
         "normal exhaustion and break must share the same two physical lexical retirements"
     );
+}
+
+fn provider_element(
+    scan: &crate::ssa::model::Function,
+) -> (crate::ssa::model::LoanId, crate::ssa::model::LoanId) {
+    use crate::ssa::model::*;
+    let projects = scan
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::RangeElementPlace { .. }))
+        .collect::<Vec<_>>();
+    let [project] = projects.as_slice() else {
+        panic!("one real projected element");
+    };
+    let Operation::RangeElementPlace { view: provider, .. } = project.operation else {
+        unreachable!()
+    };
+    let elements = scan
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            } if project.results == [EntityId::Place(place)] => {
+                let [EntityId::Loan(element)] = inst.results.as_slice() else {
+                    panic!("one real element loan");
+                };
+                Some(*element)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [element] = elements.as_slice() else {
+        panic!("one acquisition of child element");
+    };
+
+    (provider, *element)
+}
+
+fn continuing_exhaustion(
+    scan: &crate::ssa::model::Function,
+    jump: lang_frontend::source::Span,
+    (provider, element): (crate::ssa::model::LoanId, crate::ssa::model::LoanId),
+    physical: impl Fn(crate::ssa::model::EntityId) -> crate::ssa::model::EntityId,
+) -> crate::ssa::model::Edge {
+    use crate::ssa::model::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    let provider = physical(EntityId::Loan(provider));
+    let length = scan
+        .instructions
+        .iter()
+        .find_map(|inst| {
+            let Operation::RangeLength { view } = inst.operation else {
+                return None;
+            };
+            (physical(view) == provider).then_some(inst.results[0])
+        })
+        .expect("range length of the actual provider");
+    let (header, cursor, exhausted) = scan
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let TerminatorKind::Conditional {
+                condition,
+                when_false,
+                ..
+            } = &block.terminator.as_ref()?.kind
+            else {
+                return None;
+            };
+            block.instructions.iter().find_map(|id| {
+                let inst = scan.instruction(*id)?;
+                let Operation::Compare {
+                    operator: ComparisonOperator::LessThan,
+                    left,
+                    right,
+                } = inst.operation
+                else {
+                    return None;
+                };
+                (physical(EntityId::Value(right)) == length
+                    && inst.results == [EntityId::Value(*condition)])
+                .then_some((block.id, EntityId::Value(left), when_false.clone()))
+            })
+        })
+        .expect("exact cursor guard of the checked child provider");
+    let control = scan
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let term = block.terminator.as_ref()?;
+            let TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } = &term.kind
+            else {
+                return None;
+            };
+            let span = term.origin.span();
+            (block.id != header
+                && span.source_id() == jump.source_id()
+                && span.start() < jump.start()
+                && span.end() > jump.end())
+            .then_some([when_true, when_false])
+        })
+        .expect("real if(stop) controlling continue");
+    let walk = |mut edge: Edge, expect_jump| {
+        let mut seen = BTreeSet::new();
+        let mut aliases = BTreeMap::new();
+        let mut ended = Vec::new();
+        let mut advances = Vec::new();
+        let mut jumped = false;
+        loop {
+            let block = scan.block(edge.target).unwrap();
+            assert!(seen.insert(block.id));
+            let forwarded = edge
+                .arguments
+                .iter()
+                .map(|id| aliases.get(id).copied().unwrap_or(*id))
+                .collect::<Vec<_>>();
+            if block.id == header {
+                let slot = block
+                    .parameters
+                    .iter()
+                    .position(|id| *id == cursor)
+                    .expect("actual cursor header phi");
+                let [next] = advances.as_slice() else {
+                    panic!("one cursor advance");
+                };
+                assert_eq!(forwarded[slot], *next);
+                for (&parameter, &argument) in block.parameters.iter().zip(&edge.arguments) {
+                    // The cursor is a real recurrence with multiple origins,
+                    // unlike the invariant provider carried by loan parameters.
+                    if matches!(parameter, EntityId::Loan(_)) && physical(parameter) == provider {
+                        assert_eq!(physical(argument), provider);
+                    }
+                }
+                break;
+            }
+            aliases.extend(block.parameters.iter().copied().zip(forwarded));
+            for inst in block
+                .instructions
+                .iter()
+                .map(|id| scan.instruction(*id).unwrap())
+            {
+                match inst.operation {
+                    Operation::BorrowEnd { loan } => ended.push(physical(EntityId::Loan(loan))),
+                    Operation::Binary {
+                        operator: BinaryOperator::Add,
+                        ..
+                    } => {
+                        let [next] = inst.results.as_slice() else {
+                            panic!("actual advance value");
+                        };
+                        advances.push(*next);
+                    }
+                    Operation::DirectCall { .. }
+                    | Operation::RangeCall { .. }
+                    | Operation::RangeEnd { .. }
+                    | Operation::Drop { .. } => {
+                        panic!(
+                            "no extra dispatch, formation or backing retirement on either backedge"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            let term = block.terminator.as_ref().unwrap();
+            let TerminatorKind::Branch(next) = &term.kind else {
+                panic!("edge must re-enter original header");
+            };
+            if term.origin.span() == jump {
+                assert!(!jumped);
+                jumped = true;
+            }
+            edge = next.clone();
+        }
+        assert_eq!(jumped, expect_jump);
+        assert_eq!(
+            ended,
+            [EntityId::Loan(element)],
+            "only this iteration's actual element ends"
+        );
+    };
+    walk(control[0].clone(), true);
+    walk(control[1].clone(), false);
+    let first = scan.block(exhausted.target).unwrap();
+    let provider_ends = first
+        .instructions
+        .iter()
+        .filter(|id| {
+            matches!(
+                scan.instruction(**id).unwrap().operation,
+                Operation::BorrowEnd { loan } if physical(EntityId::Loan(loan)) == provider
+            )
+        })
+        .count();
+    assert_eq!(provider_ends, 1, "only exhaustion ends actual provider");
+    exhausted
 }
 
 // Follow actual predecessor edges even before the selected break block. For

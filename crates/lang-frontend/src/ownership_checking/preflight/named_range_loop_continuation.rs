@@ -40,17 +40,17 @@ impl NamedRangeLoopContinuation {
             && self.owner_operand.start() > enclosing_span.end()
     }
 
-    /// Verify one exact derived-descriptor loop break and actual later owning
+    /// Verify one exact derived-descriptor loop jump and actual later owning
     /// delivery. Syntax and the two separately acquired descriptors must
     /// still be independently checked by the consumer.
     #[expect(clippy::too_many_arguments, reason = "match all qualified identities")]
-    pub fn break_element(
+    pub fn jump_element(
         self,
         binding: UnitSymbolId,
         source: UnitExpressionId,
         body: UnitStatementId,
         enclosing: UnitStatementId,
-        jump: UnitExpressionId,
+        transfer: NamedRangeLoopTransfer<UnitExpressionId>,
         owner_call: UnitExpressionId,
         owner_operand: UnitExpressionId,
     ) -> Option<UnitSymbolId> {
@@ -58,7 +58,11 @@ impl NamedRangeLoopContinuation {
             && self.source == source
             && self.body == body
             && self.enclosing == enclosing
-            && self.transfer == Some(NamedRangeLoopTransfer::Break(jump))
+            && matches!(
+                transfer,
+                NamedRangeLoopTransfer::Break(_) | NamedRangeLoopTransfer::Continue(_)
+            )
+            && self.transfer == Some(transfer)
             && self.owner_call == owner_call
             && self.owner_argument == owner_operand)
             .then_some(self.element)

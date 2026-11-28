@@ -1,4 +1,4 @@
-//! Authenticate either a derived child's exact break or a paired function return.
+//! Authenticate a derived child's exact loop jump or paired function return.
 use super::*;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -322,34 +322,29 @@ fn prove<'a>(
         return None;
     };
     let jump = id(expression(*jump)?);
-    let returned = if exact_range_loop_transfer_arm(
-        file,
-        typed,
-        id(control),
-        NamedRangeLoopTransfer::Break(jump),
-    ) {
-        if !ends.ends_at(
-            parent.binding(),
-            UnitDropPoint::AfterStatement(stmt(*parent_scope)),
-        ) || !ends.ends_at(
-            child.binding(),
-            UnitDropPoint::AfterStatement(stmt(*child_scope)),
-        ) {
-            return None;
-        }
-        None
-    } else if exact_range_loop_transfer_arm(
-        file,
-        typed,
-        id(control),
-        NamedRangeLoopTransfer::Return(jump),
-    ) && matches!(
-        ast.expressions().get(jump.expression()).ok()?.payload(),
-        Expression::Return { value: None, .. }
-    ) {
-        Some(*returns.get(&loop_id)?)
-    } else {
+    let transfer = match ast.expressions().get(jump.expression()).ok()?.payload() {
+        Expression::Break { .. } => NamedRangeLoopTransfer::Break(jump),
+        Expression::Continue { .. } => NamedRangeLoopTransfer::Continue(jump),
+        Expression::Return { value: None, .. } => NamedRangeLoopTransfer::Return(jump),
+        _ => return None,
+    };
+    if !exact_range_loop_transfer_arm(file, typed, id(control), transfer) {
         return None;
+    }
+    let returned = match transfer {
+        NamedRangeLoopTransfer::Return(_) => Some(*returns.get(&loop_id)?),
+        NamedRangeLoopTransfer::Break(_) | NamedRangeLoopTransfer::Continue(_) => {
+            if !ends.ends_at(
+                parent.binding(),
+                UnitDropPoint::AfterStatement(stmt(*parent_scope)),
+            ) || !ends.ends_at(
+                child.binding(),
+                UnitDropPoint::AfterStatement(stmt(*child_scope)),
+            ) {
+                return None;
+            }
+            None
+        }
     };
     let inspect = |statement: StatementId,
                    symbol,
@@ -416,12 +411,12 @@ fn prove<'a>(
             .loop_evidence
             .get_or_init(|| owned.named_range_observer_continuations())
             .get(&loop_id)?
-            .break_element(
+            .jump_element(
                 child.binding(),
                 id(*source),
                 stmt(*body),
                 stmt(*child_scope),
-                jump,
+                transfer,
                 consume,
                 operand,
             )?

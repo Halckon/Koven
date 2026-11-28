@@ -194,6 +194,7 @@ Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/
 E2-01 的派生具名 Range 循环另已接入普通 Refine 的窄形态：以子 Range 迭代时从分支直接裸 `return`。
 [双布局原样回归](../../crates/lang-codegen/src/ssa/range_lowering_tests/named_derived_range_break.rs)
 验证子 Range 的临时元数据借用在构造处已结束；提前路径依次结束迭代借用、子 Range、父 Range 和父 Range 保留的 List 借用，唯一释放原 List，不调用后续消费者；耗尽路径仍走实际观察和唯一所有权移交。Mac 原生验证两路径释放顺序；额外早退臂语句和提前移动保持拒绝。
+同一父子具名来源的裸 `continue` 也已验证：两条真实回边都只结束本轮元素，携带同一子 Range 的迭代借用和游标；耗尽后才结束迭代借用，分别观察、结束子和父 Range，再唯一传递原 List。双布局 Mac 原生和严格拒绝对照通过。
 
 E2 逃逸回归（本地 `f8d21da9`）：[原样断言](../../crates/lang-frontend/tests/ownership_nullable_alias_escape.rs) 修复单元素 List 的 `break`／`continue` 可绕过清空而使可空借用闭包漏报。两种布局共 20 个对照：真实绕过、零轮及按 SPEC-0392 保留结构边的 `if(false)` 都在 `optional!!` 报 L0137并保留原闭包标签；无借用及无条件清空通过严格所有权验证。近邻测试合计 7/7；未改变运行时所有权、SSA 或一般常量条件规则。 E2-02 的已证明切片纳入本地候选，不扩大到任意 CFG 或 loop。MemoryDocument、Rooted
 以普通入口验证同一提前出口和正常路径。提前边先结束子借用、再结束上游来源、最后释放
