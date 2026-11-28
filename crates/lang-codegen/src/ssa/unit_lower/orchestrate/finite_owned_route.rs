@@ -204,11 +204,30 @@ fn near_shapes_keep_frontend_refusal() {
 fn exact_original_finite_owned_loop_carries_selected_holder_to_exhaustion() {
     assert_eq!(ORIGINAL.len(), 253);
     exact_route(ORIGINAL, |program, run, _| {
-        assert_selected_carrier(program.module(run.module()).unwrap().function(run).unwrap());
+        assert_selected_carrier(
+            ORIGINAL,
+            program.module(run.module()).unwrap().function(run).unwrap(),
+        );
     });
 }
 
-fn assert_selected_carrier(run: &crate::ssa::model::Function) {
+#[test]
+fn exact_legacy_conditional_fallthrough_keeps_the_selected_source_until_terminal() {
+    const SOURCE: &str = "fun read(xs: List<Int>) {}
+fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) { var f: () -> Unit = {}
+for (flag in flags) { f = if (flag) ({ read(xs) }) else ({ read(ys) })
+ }
+val used = f() }";
+    assert_eq!(SOURCE.len(), 210);
+    exact_route(SOURCE, |program, run, _| {
+        assert_selected_carrier(
+            SOURCE,
+            program.module(run.module()).unwrap().function(run).unwrap(),
+        );
+    });
+}
+
+fn assert_selected_carrier(source: &str, run: &crate::ssa::model::Function) {
     use crate::ssa::model::{
         ClosureCaptureOperand, Edge, EntityId, LoanKind, Operation, Origin, TerminatorKind,
     };
@@ -221,7 +240,7 @@ fn assert_selected_carrier(run: &crate::ssa::model::Function) {
         let Origin::Source(span) = form.origin else {
             panic!("selected callable lacks source identity");
         };
-        let side = match &ORIGINAL[span.start()..span.end()] {
+        let side = match &source[span.start()..span.end()] {
             "{ read(xs) }" => 0,
             "{ read(ys) }" => 1,
             syntax => panic!("unexpected callable formation: {syntax}"),
