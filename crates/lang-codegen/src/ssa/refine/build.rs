@@ -29,6 +29,7 @@ mod field_assignment;
 mod guarded_capture;
 mod interpolation;
 mod named_callable;
+pub(super) mod named_rotation;
 mod previous_pick;
 mod receiver_field_replace;
 mod shared_wrapper;

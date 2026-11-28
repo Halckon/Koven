@@ -218,6 +218,7 @@ pub(super) enum AccessKind {
 
 #[derive(Default)]
 pub(super) struct CheckerTestState {
+    pub(super) rotation: Option<Box<super::rotation_candidate::Retention>>,
     #[cfg(test)]
     pub(super) last_use_binding_visits: std::cell::Cell<usize>,
     pub(super) finite_mode: Option<super::finite_mode::CheckerMode>,

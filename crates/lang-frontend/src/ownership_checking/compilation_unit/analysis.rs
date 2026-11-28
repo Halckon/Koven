@@ -99,6 +99,9 @@ pub(super) fn analyze_inner_with_policy(
             &capture.captures,
             &capture.closures,
             &capture.transferabilities,
+        )
+        .with_rotation(
+            (!constant_control).then_some(dataflow::rotation_candidate::Request::Ordinary),
         ),
         #[cfg(test)]
         finite_policy,

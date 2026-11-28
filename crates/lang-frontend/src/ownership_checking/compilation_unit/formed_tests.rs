@@ -278,6 +278,14 @@ impl Fixture {
     }
 
     pub(super) fn dataflow(&self, parts: &Parts) -> dataflow::Analysis {
+        self.dataflow_with_policy(parts, super::finite_route::TestPolicy::Normal)
+    }
+
+    pub(super) fn dataflow_with_policy(
+        &self,
+        parts: &Parts,
+        policy: super::finite_route::TestPolicy,
+    ) -> dataflow::Analysis {
         dataflow::analyze(
             &self.sources,
             &self.inputs(),
@@ -290,13 +298,21 @@ impl Fixture {
                 &parts.capture.captures,
                 &parts.capture.closures,
                 &parts.capture.transferabilities,
+            )
+            .with_rotation(
+                matches!(policy, super::finite_route::TestPolicy::ObserveRotation)
+                    .then_some(dataflow::rotation_candidate::Request::Any),
             ),
-            super::finite_route::TestPolicy::Normal,
+            policy,
         )
         .unwrap()
     }
 
-    fn publish(&self, parts: Parts, dataflow: dataflow::Analysis) -> CompilationUnitOwnership {
+    pub(super) fn publish(
+        &self,
+        parts: Parts,
+        dataflow: dataflow::Analysis,
+    ) -> CompilationUnitOwnership {
         CompilationUnitOwnership::new(
             self.typed.types(),
             parts.bindings.into_values().collect(),

@@ -27,6 +27,23 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exclusive checked shared rotation. A matching caller must use its own
+    /// named Refine declaration and may not fall back to generic lowering.
+    fn shared_rotation(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _declaration: crate::name_resolution::DeclarationId,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<super::UnitRotationDeclaration> {
+        None
+    }
+
+    /// True only at an exclusive named rotation whose flat loop/drop rows
+    /// were partitioned. Generic Refine and Compatibility must refuse it.
+    fn requires_shared_rotation(&self, _item: crate::type_checking::UnitItemId) -> bool {
+        false
+    }
+
     /// Exact finite-loop authorization for the qualified owning function.
     ///
     /// A selected loop has a role-specific cleanup plan. Flat iteration and
@@ -459,6 +476,19 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         scope: UnitStatementId,
     ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
         self.alternative_terminals.get(&scope).map(Box::as_ref)
+    }
+
+    fn shared_rotation(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        declaration: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<super::UnitRotationDeclaration> {
+        self.published_shared_rotation(typed, declaration, item)
+    }
+
+    fn requires_shared_rotation(&self, item: crate::type_checking::UnitItemId) -> bool {
+        self.has_published_shared_rotation(item)
     }
 
     fn selected_owned_function(

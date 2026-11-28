@@ -245,6 +245,12 @@ pub(in crate::ssa) mod layout {
         let mut iteration_elements = None;
         let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
+            if owned.requires_shared_rotation(lang_frontend::type_checking::UnitItemId::new(
+                instance.source_unit(),
+                instance.item(),
+            )) {
+                continue;
+            }
             let mut factory_fields = capture_layout::FactoryParentFields::default();
             let references =
                 super::super::symbol_references(names, instance.source_unit(), Namespace::Value);
@@ -900,23 +906,15 @@ pub(in crate::ssa) mod layout {
                     returns: callable_returns.clone(),
                     never_returns,
                 };
-                let (callable, environment, thunk_parameters) = if captures.is_empty() {
-                    let callable = module
-                        .add_function_pointer_signature(signature)
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    (callable, None, callable_parameter_types)
-                } else {
-                    let (callable, environment, params) = declaration::environment(
-                        module,
-                        &identity,
-                        signature,
-                        callable_parameter_types,
-                        environment_fields,
-                        capture_types,
-                        span,
-                    )?;
-                    (callable, Some(environment), params)
-                };
+                let (callable, environment, thunk_parameters) = declaration::lambda_abi(
+                    module,
+                    &identity,
+                    signature,
+                    callable_parameter_types,
+                    environment_fields,
+                    capture_types,
+                    span,
+                )?;
                 if closures
                     .insert(
                         (instance.source_token(), id),

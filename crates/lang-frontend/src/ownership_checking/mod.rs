@@ -271,3 +271,7 @@ pub use comma_when_cleanup::{UnitCommaWhenCleanup, UnitCommaWhenPath};
 
 #[doc(hidden)]
 pub use compilation_unit::ConditionalRangeCustody;
+
+pub use compilation_unit::{
+    UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
+};

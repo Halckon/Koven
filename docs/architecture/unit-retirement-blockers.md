@@ -83,9 +83,9 @@ ControlTransfer；每条边先结束捕获、清理环境，再释放来源，�
 
 `previous` 快照原样双布局已定位：`pick` 真臂共享借用原环境，假臂实际移动旧环境；普通检查在合流后仍为 `previous` 保留两个子捕获来源，正常返回只结束包装闭包对 `previous` 的借用。必须先证明逐臂移交或结束实际子环境、再释放其来源，不能仅以 CallableView 或作用域外合流替代。单一不可变具体来源的前置在本地 `3ee14f17` 已通过双布局 SSA/LLVM 与 Mac 原生：在调用方从实际 `previous` 生成经验证的 CallableView；先释放包装环境，再结束真实父借用，后释放 `previous` 与 List。未获实际凭据的可变近例仍拒绝，不覆盖两次选择的原 `previous` 旧见证，也不改变 ABI 或 verifier。较近的单具体来源加 `pick` 对照实测：两布局严格前端通过，但真臂分支退出记录 `previous→xs`、假臂也记录 `xs` 的提前清理；末次 `f()` 只有 `f`。无公开 move delivery，普通 SSA 在原 `xs` 捕获处仍拒绝，未发原生。随后本地 `f5d54117` 对单具体来源的两臂用实际逐臂 take 与 cleanup ordinal 发布同一凭据；两布局严格前端、普通 SSA/LLVM、Mac 原生真假均过。只有包装臂建立视图，依次释放 wrapper、结束父借用，再释放 prior 和 List；直传臂无视图，直接调用并释放原闭包，原 List 各一次。可变 prior 不发凭据；两选择的原源码四路已在两种布局通过严格前端，普通 lowering 在 wrapper 捕获 `previous`（246–254）时拒绝：现有捕获布局需要一个唯一具体闭包。首个选择的两臂还须分别认领实际捕获根，再形成各自的 wrapper 布局；`e0e14c1f` 提取收尾后，本地 `6063a987` 已在默认 Unit 两布局对原源码验证整程序 SSA/LLVM；四种原生组合中仅包装臂建 view，八个 List 各释放一次。原 293 字节用例的双布局 SSA 逐臂追踪实际入口参数、捕获 loan 与末次 Drop 的同一 owner；未选 List 仅于首次选择退出清理，第二个选择只在该具体前置环境建立后读。已仅退役对应旧见证，未改变其余分支用例。
 
-D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。严格 MemoryDocument 与
+D10-01／02 另复核六个原本要求 Single 整体延后的环境运输用例。历史严格 MemoryDocument 与
 Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处）报 L0164，不发布迭代、drop
-或 loan。D10-01 的独立 253 B 原样 `loop_phi_layout_uses_distinct_statement_sources_before_body_choices` 原先报 L0164，现由[原样普通 Unit SSA 回归](../../crates/lang-codegen/src/ssa/unit_lower/orchestrate/finite_owned_route.rs) 在两种布局覆盖（`894990a2`、`52bbce1a`）：首轮及两种续轮都把实际新闭包和对应子借用送入各自的循环头； 耗尽结束同一 provider，再调用并释放该边携带的闭包，不重读选择器。原样及可观察近邻验证了 Mac 原生释放与末轮选择； [CLI](../../crates/lang-cli/tests/project_cli/finite_owned_loop.rs)和 [LSP](../../crates/lang-lsp/src/unit_session/tests/finite_owned_loop.rs) 另经真实标准源引导验证，重复候选仍拒绝。仅移除此旧见证。 同一历史批次的其它原样及替代证据如下：
+或 loan；后续普通接入见同一共享捕获一行。D10-01 的独立 253 B 原样 `loop_phi_layout_uses_distinct_statement_sources_before_body_choices` 原先报 L0164，现由[原样普通 Unit SSA 回归](../../crates/lang-codegen/src/ssa/unit_lower/orchestrate/finite_owned_route.rs) 在两种布局覆盖（`894990a2`、`52bbce1a`）：首轮及两种续轮都把实际新闭包和对应子借用送入各自的循环头； 耗尽结束同一 provider，再调用并释放该边携带的闭包，不重读选择器。原样及可观察近邻验证了 Mac 原生释放与末轮选择； [CLI](../../crates/lang-cli/tests/project_cli/finite_owned_loop.rs)和 [LSP](../../crates/lang-lsp/src/unit_session/tests/finite_owned_loop.rs) 另经真实标准源引导验证，重复候选仍拒绝。仅移除此旧见证。 同一历史批次的其它原样及替代证据如下：
 
 | 原测试位置 | 具体形状 | 当前卡点 |
 |---|---|---|
@@ -93,7 +93,7 @@ Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处�
 | [原样默认 SSA/LLVM 与 Mac 原生](../../crates/lang-codegen/src/ssa/unit_lower/closure/mixed_owned_wrapper/break_tests.rs) | 具体 lambda 与函数返回的 callable 混用 | 461 B 原样已迁移；零轮保留薄 `f`，首轮 Break 两臂各把选中包装经实际 `next → f` 传出。先结束 provider，再调用／析构同一物理 holder；无回边或共同 callable phi。两布局的原样驱动及可观察近邻验证选中／未选 List 各唯一释放，额外末次调用仍拒绝。仅移除该旧延后见证，保留 opaque 参数用例 |
 | [recursive_capture_graph.rs](../../crates/lang-frontend/tests/ownership_iteration/recursive_capture_graph.rs) | 同一个 owner 分别进入互斥的两条父环境路径 | 捕获 `base` |
 | 同上 | 同一 lambda 的两次动态形成经两条父环境路径共存 | 捕获 `first` |
-| 同上 | 同一共享捕获经两条父环境路径共存 | 原样仍在 `xs` 报 L0164；[不同形成点的正对照](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/tests/same_root_companion.rs)已验证两布局普通 SSA 和 Mac 原生：同一 List 的两条真实借用移入同一 wrapper 的不同字段，跨独立 provider 后读取两次、释放各分配一次。此对照不证明同一形成点的跨轮共存，不退役原样。 |
+| 同上 | 同一共享捕获经两条父环境路径共存 | [459 B 原样普通入口](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/checked_shared/tests.rs)现用实际闭包与子借用成对运输不同代际；完整验证器拒绝只交换两条同型子借用。双布局 macOS 原生覆盖零、一、二、多轮与独立非空 provider，原 List 各只释放一次，外来借用输入不释放。与同／异源普通循环及 E2 同根混合借用共同通过；真实另源错误仍否决整个产物。不同形成点的[正对照](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/tests/same_root_companion.rs)独立保留；原 459 B 旧延后见证另行退役。 |
 | [原样严格 Unit 见证](../../crates/lang-frontend/src/ownership_checking/compilation_unit/formed_tests/read_only_environment.rs) | 原工厂／字面选择后从 enclosing 只读环境二次 move | 原样双布局 L0138，旧见证已退役；[合法近邻](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mixed_callable_two_fields.rs)只借父槽，真实工厂返回的薄指针与字面指针按实际条件进入同一物理父槽，跨空体 provider 后结束子借用 |
 
 历史五项 SSA 当时均为 `UnsupportedNode`；已迁移的原样以各自新证据为准。前端通过不代表

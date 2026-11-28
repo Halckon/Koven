@@ -32,6 +32,28 @@ pub(super) fn environment(
     Ok((callable, environment, parameters))
 }
 
+pub(super) fn lambda_abi(
+    module: &mut Module,
+    identity: &str,
+    signature: CallableSignature,
+    parameters: Vec<EntityType>,
+    fields: Vec<SsaTypeId>,
+    captures: Vec<ClosureCaptureType>,
+    span: Span,
+) -> Result<(SsaTypeId, Option<SsaTypeId>, Vec<EntityType>), LoweringError> {
+    if captures.is_empty() {
+        let callable = module
+            .add_function_pointer_signature(signature)
+            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+        Ok((callable, None, parameters))
+    } else {
+        let (callable, environment, parameters) = environment(
+            module, identity, signature, parameters, fields, captures, span,
+        )?;
+        Ok((callable, Some(environment), parameters))
+    }
+}
+
 pub(super) fn thunk(
     module: &mut Module,
     identity: &str,

@@ -89,6 +89,10 @@ pub use loan::{
 };
 
 mod analysis;
+mod rotation_declaration;
+pub use rotation_declaration::{
+    UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
+};
 mod binding;
 mod callback_prefix_cleanup;
 mod capture;
@@ -477,6 +481,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    held_rotation: Option<dataflow::rotation_candidate::Ready>,
     // Only validated source-qualified, exclusively routed finite plans.
     pub(super) selected_owned_loops:
         std::collections::BTreeMap<UnitStatementId, UnitSelectedOwnedLoop>,

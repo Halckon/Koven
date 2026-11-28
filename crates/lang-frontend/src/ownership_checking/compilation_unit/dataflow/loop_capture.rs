@@ -121,6 +121,15 @@ impl Checker<'_> {
                 "shared closure capture across a loop requires conditional owner transport",
                 origin,
             )?;
+            if let Some(retention) = &mut self.test_state.rotation
+                && let Some(diagnostic) = self.diagnostics.last()
+            {
+                retention.observe_obstruction(
+                    UnitStatementId::new(self.source_unit, statement),
+                    UnitStatementId::new(self.source_unit, body),
+                    diagnostic,
+                );
+            }
         }
         Ok(())
     }

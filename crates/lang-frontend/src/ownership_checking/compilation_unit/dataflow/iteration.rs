@@ -342,6 +342,11 @@ impl Checker<'_> {
         self.observe_idle_owned_provider(statement.statement(), &body_flows);
         if self.diagnostics.len() == errors {
             self.check_loop_backedge(body, body, &body_flows)?;
+            if let Some(retention) = &mut self.test_state.rotation
+                && let Some(plan) = self.iterations.get(&statement)
+            {
+                retention.observe_provider(plan, &next, &body_flows);
+            }
             self.check_loop_capture_transport(statement.statement(), body, &next, &body_flows)?;
             for state in [&body_flows.next, &body_flows.continues]
                 .into_iter()

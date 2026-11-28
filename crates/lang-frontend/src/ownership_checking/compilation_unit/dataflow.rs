@@ -12,6 +12,7 @@ mod construction;
 mod loan_producers;
 mod loop_spans;
 pub(super) mod replacement_choice;
+#[cfg(test)]
 use construction::collect_construction_descriptors;
 mod computed_callee;
 pub(super) mod conditional_alias;
@@ -56,6 +57,7 @@ mod research_consumer;
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_zero;
 mod resource_state;
+pub(super) mod rotation_candidate;
 mod scope_escape;
 use receiver::ReceiverContext;
 pub(super) mod finite_mode;
@@ -116,27 +118,7 @@ pub(super) fn analyze(
     #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let mut finite = None;
-    let construction_descriptors = collect_construction_descriptors(
-        typed.constructions(),
-        names.index().source_units().len(),
-    )?;
-    for source in names.index().source_units() {
-        let input = inputs
-            .iter()
-            .copied()
-            .find(|input| input.source_id() == source.source_id())
-            .ok_or(OwnershipCheckingError::InvalidUnitSource {
-                source_unit: source.id().index(),
-            })?;
-        if let Some(descriptors) = construction_descriptors.get(&source.id()) {
-            construction::validate_constructions(
-                input.parsed(),
-                source.id(),
-                typed,
-                descriptors.values(),
-            )?;
-        }
-    }
+    let construction_descriptors = construction::collect_validated(inputs, names, typed)?;
     let use_after_move_code = codes::catalog()?.resolve(codes::USE_AFTER_MOVE)?;
     let partial_move_code = codes::catalog()?.resolve(codes::PARTIAL_MOVE)?;
     let borrowed_move_code = codes::catalog()?.resolve(codes::MOVE_FROM_BORROWED_BINDING)?;
@@ -236,6 +218,12 @@ pub(super) fn analyze(
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
     let finite_enabled = !constant_control && !capture_index.is_empty();
     let finite_candidate = finite_mode::select_if_needed(inputs, names, finite_enabled);
+    let mut rotation = rotation_candidate::Observation::select(
+        inputs,
+        names,
+        finite_enabled,
+        closure_inputs.rotation,
+    );
     let empty_construction_descriptors = BTreeMap::new();
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
@@ -300,6 +288,7 @@ pub(super) fn analyze(
         checker.list_forms = Some(&list_forms);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
+        rotation.arm(&mut checker);
         let (drop_analysis, selected) = finite_mode::run(
             &mut checker,
             finite_candidate,
@@ -307,6 +296,7 @@ pub(super) fn analyze(
             finite_policy,
         )?;
         finite = selected.or(finite);
+        rotation.retain(&mut checker);
         if let Some(receipt) = checker
             .same_backing_range
             .as_ref()
@@ -441,6 +431,7 @@ pub(super) fn analyze(
         ));
     }
     let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
+    let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
     if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
         same_backing_ranges.clear();
     }
@@ -529,6 +520,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        rotation,
         same_backing_ranges,
         common_backing_choices,
         replacement_choices,

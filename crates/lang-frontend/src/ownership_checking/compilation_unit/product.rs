@@ -192,6 +192,7 @@ impl CompilationUnitOwnership {
             Default::default()
         };
         Self {
+            held_rotation: dataflow.rotation,
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
@@ -488,6 +489,50 @@ impl CompilationUnitOwnership {
             transferabilities: capture.transferabilities,
             deferred: dataflow.deferred,
         }
+    }
+
+    // Exact named declaration dispatch only. No generic API can read or use
+    // a held candidate while the diagnosed scope lacks a complete emitter.
+    #[cfg(test)]
+    pub(super) fn held_rotation_declaration(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+        declaration: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&dataflow::rotation_candidate::Ready> {
+        if !self.is_compatible_with(typed) {
+            return None;
+        }
+        self.held_rotation.as_ref()?.named(declaration, item)
+    }
+
+    pub(in crate::ownership_checking) fn has_published_shared_rotation(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> bool {
+        self.held_rotation
+            .as_ref()
+            .is_some_and(|ready| ready.published && ready.site.function == item)
+    }
+
+    pub(in crate::ownership_checking) fn published_shared_rotation(
+        &self,
+        typed: &CompilationUnitTypes,
+        declaration: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<super::UnitRotationDeclaration> {
+        if !self.matches_raw_types(typed)
+            || !self.diagnostics.is_empty()
+            || !self.deferred.is_empty()
+        {
+            return None;
+        }
+        super::UnitRotationDeclaration::from_published(
+            self.held_rotation.as_ref()?,
+            typed,
+            declaration,
+            item,
+        )
     }
 
     /// 判断本产物是否来自指定 validated typed unit；克隆 typed/product 保留身份。

@@ -8,6 +8,10 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(crate) mod arm_loop_receipt;
 mod body;
 pub(in crate::ssa) mod build;
+mod named_rotation_entry;
+pub(in crate::ssa) use named_rotation_entry::{
+    NamedRotationInputs, NamedRotationThunkRole, emit_named_rotation, emit_named_rotation_thunk,
+};
 mod callable_rebinding;
 mod child_cycle_receipt;
 mod common_backing_preflight;
@@ -787,6 +791,19 @@ pub(in crate::ssa) fn lower_routed(
     types: &RefineTypes<'_>,
     selected_list: Option<OwnedNestedSite>,
 ) -> Result<(), LoweringError> {
+    if inputs.function_item.is_some_and(|item| {
+        inputs
+            .owned
+            .requires_shared_rotation(lang_frontend::type_checking::UnitItemId::new(
+                inputs.source_unit,
+                item,
+            ))
+    }) {
+        return Err(crate::ssa::lowering_support::error(
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            inputs.span,
+        ));
+    }
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::identity_return::expect(inputs);
     #[cfg(feature = "d10-catalog-experiment")]

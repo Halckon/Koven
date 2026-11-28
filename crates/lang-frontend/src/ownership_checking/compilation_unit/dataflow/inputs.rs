@@ -8,6 +8,7 @@ pub(in crate::ownership_checking::compilation_unit) struct ClosureInputs<'a> {
     pub(super) captures: &'a [UnitClosureCaptureDescriptor],
     pub(super) closures: &'a [UnitClosureDescriptor],
     pub(super) transferabilities: &'a [Transferability],
+    pub(super) rotation: Option<super::rotation_candidate::Request>,
 }
 
 pub(in crate::ownership_checking::compilation_unit) struct CallInputs<'a> {
@@ -37,7 +38,18 @@ impl<'a> ClosureInputs<'a> {
             captures,
             closures,
             transferabilities,
+            rotation: None,
         }
+    }
+}
+
+impl<'a> ClosureInputs<'a> {
+    pub(in crate::ownership_checking::compilation_unit) const fn with_rotation(
+        mut self,
+        request: Option<super::rotation_candidate::Request>,
+    ) -> Self {
+        self.rotation = request;
+        self
     }
 }
 

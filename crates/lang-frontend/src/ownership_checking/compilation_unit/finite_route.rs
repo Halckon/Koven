@@ -95,6 +95,7 @@ pub(super) enum TestPolicy {
     Normal,
     DisableCandidate,
     RemoveMirrorDrop,
+    ObserveRotation,
 }
 
 #[cfg(test)]

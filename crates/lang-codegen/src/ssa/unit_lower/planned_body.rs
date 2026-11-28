@@ -51,7 +51,34 @@ impl PlannedBodyContext<'_> {
         let callable_abi = self.callable_abi;
         let callable_plans = self.callable_plans;
         let parsed = parsed_by_source[plan.instance.source_unit().index()];
+        if let Some(readiness) =
+            closure::rotating_outer::checked_shared::selected(owned, typed, &plan.instance)
+        {
+            // The residue intentionally lacks this scope's provider/drop rows.
+            // A named failure is terminal; there is no compatibility fallback.
+            return closure::rotating_outer::checked_shared::lower(
+                module,
+                sources,
+                parsed,
+                names,
+                typed,
+                source_plan,
+                function_ids,
+                types,
+                plan,
+                readiness,
+            );
+        }
         let references = symbol_references(names, plan.instance.source_unit(), Namespace::Value);
+        if owned.requires_shared_rotation(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        )) {
+            return Err(lowering_error(
+                LoweringErrorKind::MissingFact,
+                plan.instance.span(),
+            ));
+        }
         // ADR-0032: a function wholly inside the migrated subset uses the refinement layer.
         let finite = owned.selected_owned_function(UnitItemId::new(
             plan.instance.source_unit(),

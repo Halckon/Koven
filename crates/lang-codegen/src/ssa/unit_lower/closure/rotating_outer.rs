@@ -1,5 +1,8 @@
 //! Source-qualified plans for the exact rotating pair followed by an owning wrapper.
 use super::*;
+
+pub(in crate::ssa::unit_lower) mod checked_shared;
+mod variant_abi;
 use crate::ssa::{model::CallableSignature, unit_plan::UnitPlannedInstance};
 use lang_frontend::{
     ownership_checking::{
@@ -15,6 +18,7 @@ use lang_frontend::{
         UnitSequentialIterationBinding, UnitStatementId,
     },
 };
+use variant_abi::{VariantAbi, VariantLayouts};
 
 type Token = crate::ssa::lowering_support::callable_instances::SourceToken;
 pub(in crate::ssa) type Plans = BTreeMap<Token, Plan>;
@@ -444,108 +448,39 @@ pub(super) fn declare(
     }
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
     let invalid = || lowering_error(LoweringErrorKind::InvalidModel, span);
-    let a = layouts.get(&(token, site.thin[0])).ok_or_else(missing)?;
-    let b = layouts.get(&(token, site.thin[1])).ok_or_else(missing)?;
-    let made = layouts.get(&(token, site.rhs)).ok_or_else(missing)?;
-    if a.callable != b.callable
-        || a.identity == b.identity
-        || !a.captures.is_empty()
-        || !b.captures.is_empty()
-        || made.environment.is_none()
-        || made.callable == a.callable
-    {
-        return Err(invalid());
-    }
-    let [f, g] = owned
+    let layout =
+        VariantLayouts::resolve(layouts, token, [site.thin[0], site.thin[1], site.rhs], span)?;
+    let fields = owned
         .captures_of(id)
+        .copied()
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| missing())?;
-    let signature = CallableSignature {
-        parameters: vec![],
-        returns: vec![],
-        never_returns: false,
-    };
-    if [a, b, made]
-        .iter()
-        .any(|p| module.callable_signature(p.callable) != Some(&signature))
-    {
-        return Err(invalid());
-    }
-    let view = module
-        .add_callable_view_type(signature.clone())
-        .map_err(|_| invalid())?;
-    let symbol_types = [
-        [a.callable, b.callable],
-        [made.callable, a.callable],
-        [made.callable, made.callable],
-    ];
-    let mut thunks = Vec::new();
-    for (role, fields) in symbol_types.into_iter().enumerate() {
-        let identity = format!(
-            "unit.rotate.s{}.e{}.role{role}",
-            id.source_unit().index(),
-            id.expression().index()
-        );
-        let (callable, environment, parameters) = declaration::environment(
-            module,
-            &identity,
-            signature.clone(),
-            vec![],
-            fields.to_vec(),
-            fields
-                .map(|ty| ClosureCaptureType {
-                    mode: SsaCaptureMode::Owned,
-                    ty,
-                })
-                .to_vec(),
+    let VariantAbi {
+        thunks,
+        thin,
+        captured,
+        symbol_types,
+    } = layout.declare(
+        module,
+        variant_abi::Wrapper {
+            token,
+            id,
             span,
-        )?;
-        let thunk = declaration::thunk(module, &identity, callable, vec![], parameters, span)?;
-        thunks.push(CallablePlan {
-            scope: thunk,
-            enclosing: None,
-            source_token: token,
-            source_unit: id.source_unit(),
-            expression: id,
-            callable,
-            environment: Some(environment),
-            thunk,
             body,
-            span,
-            parameter_symbols: vec![],
-            parameter_modes: vec![],
             return_type,
-            result_expression: None,
-            captures: [f, g]
-                .into_iter()
-                .zip(fields)
-                .zip([site.f, site.g])
-                .map(|((fact, ty), symbol)| CapturePlan {
-                    symbol,
-                    unit_ty: fact.ty(),
-                    ty,
-                    storage: ty,
-                    callable_view: Some(view),
-                    concrete_view_source: None,
-                    mode: ClosureCaptureMode::Owned,
-                    effect: ClosureCaptureEffect::Move,
-                    span: fact.reference_span(),
-                })
-                .collect(),
-            substitutions: BTreeMap::new(),
-            static_self: None,
-        });
-    }
-    let thunks = thunks.try_into().map_err(|_| invalid())?;
+            fields,
+            symbols: [site.f, site.g],
+        },
+    )?;
     if plans
         .insert(
             token,
             Plan {
                 site,
                 thunks,
-                thin: a.callable,
-                captured: made.callable,
+                thin,
+                captured,
                 symbol_types,
             },
         )

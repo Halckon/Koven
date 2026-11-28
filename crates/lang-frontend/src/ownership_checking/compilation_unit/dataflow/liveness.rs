@@ -99,13 +99,16 @@ impl Checker<'_> {
         self.if_branch_live_in = liveness.if_branch_live_in;
         self.when_entry_live_in = liveness.when_entry_live_in;
         self.statement_live_after = liveness.statement_after;
-        let mut obstruction = None;
+        let (mut obstruction, mut rotating) = (None, None);
         let result = (|| {
             for &root in self.parsed.roots() {
                 self.check_item(root, super::State::default())?;
             }
             {
                 obstruction = super::finite_mode::hold_obstruction(self);
+                if obstruction.is_none() {
+                    rotating = super::rotation_candidate::begin_named_plan(self);
+                }
             }
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
                 let plan = super::drop_planner::plan(self)?;
@@ -220,6 +223,11 @@ impl Checker<'_> {
                     .is_ok_and(|plan| plan.deferred.is_empty() && plan.finite_loop.is_some());
             super::finite_mode::finish_obstruction(self, obstruction, valid);
         }
+        let result = if let Some(pending) = rotating {
+            pending.finish(self, result)
+        } else {
+            result
+        };
         self.receiver_activations.clear();
         result
     }

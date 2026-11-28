@@ -2,6 +2,7 @@
 use super::*;
 
 pub(in crate::ownership_checking::compilation_unit) struct Analysis {
+    pub(in crate::ownership_checking::compilation_unit) rotation: Option<rotation_candidate::Ready>,
     pub(in crate::ownership_checking::compilation_unit) same_backing_ranges:
         Vec<super::super::SameBackingRangeRetirement>,
     pub(in crate::ownership_checking::compilation_unit) finite_loop:
