@@ -30,6 +30,23 @@ fun scan(items: List<Int>, stop: Boolean): Unit {
 }
 fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }
 "#;
+    const ENTRY: &str =
+        "fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }";
+    const NATIVE_ENTRY: &str = r#"
+fun entry(): Unit {
+    println("zero false")
+    scan(listOf<Int>(), false)
+    println("zero true")
+    scan(listOf<Int>(), true)
+    val rounds = listOf(11, 22)
+    println("two true")
+    scan(rounds, true)
+    if (rounds[0] == 11) { println("caller first intact") }
+    println("two false")
+    scan(rounds, false)
+    if (rounds[1] == 22) { println("caller second intact") }
+}
+"#;
     let (names_env, env) = standard_environments();
     for (rooted, premature, foreign) in [
         (false, false, false),
@@ -38,10 +55,16 @@ fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }
         (true, false, true),
     ] {
         let mut sources = SourceMap::new();
+        let native = rooted && !premature && !foreign;
         let app_text = if premature {
             APP.replace("println(local)", "sink(text); println(local)")
         } else {
             APP.to_string()
+        };
+        let app_text = if native {
+            app_text.replace(ENTRY, NATIVE_ENTRY)
+        } else {
+            app_text
         };
         let text = if rooted {
             format!("package q\nimport p.view\n{app_text}")
@@ -152,7 +175,7 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
         });
         let (program, entry) = lowered.expect("ordinary guarded terminal lowering");
         verify_program(&program).unwrap();
-        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let module = program.module(entry.module()).unwrap();
         let declaration_span = |id| app.ast().items().get(id).unwrap().span();
         let body = module
@@ -171,6 +194,17 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             call
         });
         assert!(prove_terminal_lanes(body, &sources, actual_sinks));
+        if native {
+            use crate::native_tests::boxed_enum_tests::{
+                assert_success, run_counted_allocations_in_order,
+            };
+            // Zero-sized Lists don't allocate, but their original Strings do.
+            // Both nonempty scans consume their Strings once, not the caller's List.
+            assert_success(
+                &run_counted_allocations_in_order(&llvm, &[0, 1, 3, 4, 2]),
+                b"zero false\nzero true\ntwo true\nkept\ncaller first intact\ntwo false\nkept\nkept\ncaller second intact\n",
+            );
+        }
     }
 }
 
