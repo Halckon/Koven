@@ -236,6 +236,18 @@ impl DropPlanner<'_, '_> {
         &mut self,
         provider: UnitStatementId,
         tail: StatementId,
+        state: ValueState,
+        retired: [UnitSymbolId; 3],
+    ) -> Option<super::action_source::ActionSource> {
+        self.plan_terminal_suffix(Some(provider), tail, state, retired)
+    }
+
+    /// The caller must prove the actual predecessor. A skipped provider has
+    /// no frame and may not synthesize an exhaustion event.
+    pub(super) fn plan_terminal_suffix(
+        &mut self,
+        provider: Option<UnitStatementId>,
+        tail: StatementId,
         mut state: ValueState,
         retired: [UnitSymbolId; 3],
     ) -> Option<super::action_source::ActionSource> {
@@ -248,12 +260,16 @@ impl DropPlanner<'_, '_> {
                 .iter()
                 .map(|value| (value.symbol, value.scope_depth)),
         );
-        lane.finish_iteration(
-            PlannerDropPoint::LoopExit(provider.statement()),
-            Exit::Exhaustion,
-            &mut state,
-        );
-        lane.drop_loop_exit(provider.statement(), &mut state);
+        if let Some(provider) = provider {
+            lane.finish_iteration(
+                PlannerDropPoint::LoopExit(provider.statement()),
+                Exit::Exhaustion,
+                &mut state,
+            );
+            lane.drop_loop_exit(provider.statement(), &mut state);
+        } else if !state.iterations.is_empty() {
+            return None;
+        }
         if !lane.statement(tail, &mut state).ok()?
             || !lane.resource_deferred.is_empty()
             || !state.iterations.is_empty()

@@ -55,13 +55,16 @@ pub(in crate::ssa::unit_lower) fn lower(
     {
         return Err(missing());
     }
-    let [xs, ys, _] = plan.parameter_symbols.as_slice() else {
-        return Err(missing());
-    };
     let (_, roots, provider) = receipt
         .authenticated_identity(typed, item, owner)
         .ok_or_else(missing)?;
-    if roots != [*xs, *ys] || provider.source_unit() != source {
+    let parameters = plan.parameter_symbols.as_slice();
+    let shape_matches = match (parameters, receipt.outer_skip(typed, item, owner)) {
+        ([xs, ys, _], None) => [*xs, *ys] == roots,
+        ([xs, ys, flag, _], Some((_, expected, _))) => [*xs, *ys] == roots && *flag == expected,
+        _ => false,
+    };
+    if !shape_matches || provider.source_unit() != source {
         return Err(missing());
     }
     let readers = receipt

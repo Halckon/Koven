@@ -294,9 +294,16 @@ pub(super) fn analyze(
         checker.test_state.named_direct_requested =
             closure_inputs.named_direct && !constant_control;
         rotation.arm(&mut checker);
-        let (drop_analysis, selected) = finite_mode::run(
+        finite_mode::arm(
             &mut checker,
             finite_candidate,
+            #[cfg(test)]
+            finite_policy,
+        );
+        let mut drop_analysis = checker.run()?;
+        let selected = finite_mode::settle(
+            &mut checker,
+            &mut drop_analysis,
             #[cfg(test)]
             finite_policy,
         )?;

@@ -68,14 +68,23 @@ impl DirectShared {
         else {
             return None;
         };
-        let [xs, ys, provider] = parameters.as_slice() else {
-            return None;
+        let outer = watch.outer;
+        let (xs, ys, provider) = match (parameters.as_slice(), outer) {
+            ([xs, ys, provider], None) => (xs, ys, provider),
+            ([xs, ys, flag, provider], Some(outer))
+                if checker.marker_symbol(flag.name).copied() == Some(outer.flag) =>
+            {
+                (xs, ys, provider)
+            }
+            _ => return None,
         };
         let [first, loop_at, tail] = block(*scope)? else {
             return None;
         };
+        let authorized_middle = watch.provider.statement();
+        let authorized_middle = outer.map_or(authorized_middle, |outer| outer.statement);
         if !type_parameters.is_empty()
-            || *loop_at != watch.provider.statement()
+            || *loop_at != authorized_middle
             || *tail != watch.tail
             || binding(*first, VariableKind::Var)? != (watch.holder, watch.formations[0])
             || binding(*tail, VariableKind::Val)?.1 != watch.terminal
@@ -87,7 +96,7 @@ impl DirectShared {
             source: operand,
             body,
             ..
-        } = stmt(*loop_at)?
+        } = stmt(watch.provider.statement())?
         else {
             return None;
         };
@@ -126,8 +135,17 @@ impl DirectShared {
             return None;
         }
         let signature = checker.typed.signatures().declaration(owner)?.callable()?;
-        let [x, y, flags] = signature.parameters() else {
-            return None;
+        let (x, y, flags) = match (signature.parameters(), outer) {
+            ([x, y, flags], None) => (x, y, flags),
+            ([x, y, flag, flags], Some(outer))
+                if flag.mode() == ParameterMode::Borrow
+                    && checker.typed.types().get(flag.ty())
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+                    && checker.typed.symbol_type(outer.flag) == Some(flag.ty()) =>
+            {
+                (x, y, flags)
+            }
+            _ => return None,
         };
         if x.mode() != ParameterMode::Value
             || y.mode() != ParameterMode::Value

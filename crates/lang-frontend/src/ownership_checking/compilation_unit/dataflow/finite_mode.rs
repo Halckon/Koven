@@ -167,11 +167,13 @@ fn potential_site(parsed: &ParsedFile, root: crate::ast::ItemId) -> bool {
     .is_some()
 }
 
-pub(super) fn run(
+// End the candidate setup frame before recursive ordinary checking.
+#[inline(never)]
+pub(super) fn arm(
     checker: &mut Checker<'_>,
     candidate: Option<Candidate>,
     #[cfg(test)] policy: super::super::finite_route::TestPolicy,
-) -> Result<(drop_planner::Analysis, Option<Completed>), OwnershipCheckingError> {
+) {
     #[cfg(test)]
     let candidate = candidate.filter(|_| {
         !matches!(
@@ -186,20 +188,13 @@ pub(super) fn run(
         checker.test_state.finite_mode = Some(CheckerMode::default());
         checker.test_state.selected_owned_loop = Some(Box::new(collector));
     }
-    let mut after = checker.run()?;
-    let selected = settle(
-        checker,
-        &mut after,
-        #[cfg(test)]
-        policy,
-    )?;
-    Ok((after, selected))
 }
 
 // Settle before any candidate effect leaves its ordinary checker/planner.
 // On failure restore the exact original diagnostic and return the same
 // diagnosed DropPlanner baseline as Checker::run, with no partial publication.
-fn settle(
+#[inline(never)]
+pub(super) fn settle(
     checker: &mut Checker<'_>,
     drops: &mut drop_planner::Analysis,
     #[cfg(test)] policy: super::super::finite_route::TestPolicy,

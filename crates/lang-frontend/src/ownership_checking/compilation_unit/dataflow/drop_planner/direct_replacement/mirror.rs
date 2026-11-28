@@ -6,7 +6,7 @@ use crate::ownership_checking::{UnitDropFact, UnitIterationExitKind as Exit};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Projection {
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) drops:
-        [(usize, UnitDropFact); 5],
+        Vec<(usize, UnitDropFact)>,
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) loan_ends:
         [(usize, Row); 4],
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) provider:
@@ -51,10 +51,13 @@ impl Receipt {
         let [zero, _] = &self.exhaustion;
         // The ordinary single path has only the first commit and actual zero
         // continuation. Nonzero cleanup is never inferred from this flat mirror.
+        let (before_terminal, terminal) = zero.split_at_checked(3)?;
         let expected_drops = self
             .first
             .iter()
-            .chain(zero)
+            .chain(before_terminal)
+            .chain(self.outer_skip.iter().map(|outer| &outer.release))
+            .chain(terminal)
             .filter_map(|(_, action)| match action {
                 Action::Drop(fact) => Some(*fact),
                 _ => None,
@@ -130,7 +133,7 @@ impl Receipt {
             return None;
         }
         Some(Projection {
-            drops: drops.try_into().ok()?,
+            drops,
             loan_ends: loan_ends.try_into().ok()?,
             provider,
         })
@@ -194,5 +197,42 @@ impl Projection {
             .iteration_owner_scopes
             .retain(|(id, _, _)| *id != self.provider);
         Some(actual)
+    }
+}
+
+// Seal the actual independent branch before the ordinary mirror comparison.
+// That comparison must then consume exactly all six measured drop identities.
+impl Receipt {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn seal_scoped_skip(
+        &mut self,
+        outer: super::super::skipped_direct::Outer,
+        skipped: super::super::skipped_direct::Skipped,
+    ) -> Option<()> {
+        let [_, _, (_, Action::Drop(entered_unused)), terminal @ ..] =
+            self.exhaustion[0].as_slice()
+        else {
+            return None;
+        };
+        let (_, Action::Drop(skipped_unused)) = &skipped.released else {
+            return None;
+        };
+        if self.outer_skip.is_some()
+            || entered_unused.target() != skipped_unused.target()
+            || entered_unused.value_origin() != skipped_unused.value_origin()
+            || terminal != skipped.terminal.as_slice()
+            || skipped.released.0
+                != (UnitDropPoint::BranchExit {
+                    control: outer.control,
+                    branch: 1,
+                })
+        {
+            return None;
+        }
+        self.outer_skip = Some(OuterSkip {
+            condition: outer.condition,
+            flag: outer.flag,
+            release: skipped.released,
+        });
+        Some(())
     }
 }

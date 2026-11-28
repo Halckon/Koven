@@ -51,6 +51,7 @@ mod nullable_comparison;
 mod owner_cleanup;
 mod owner_transport;
 pub(in crate::ownership_checking::compilation_unit) mod paired_range_association;
+mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
 mod pending_call;
 mod receiver_loan_end;
@@ -226,6 +227,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    skipped_direct: Option<Box<skipped_direct::Watch>>,
     direct_exhaustion: Option<Box<direct_replacement::Watch>>,
     active_same_backing_scope: Option<&'a SameBackingScope>,
     mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
@@ -369,6 +371,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             mixed_owned_wrapper: None,
 
             direct_exhaustion: None,
+            skipped_direct: None,
             selected_loop: None,
             completed_selected_loop: None,
             mixed_break_active: None,

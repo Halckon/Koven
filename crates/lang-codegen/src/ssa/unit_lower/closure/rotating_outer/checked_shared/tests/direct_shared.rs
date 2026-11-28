@@ -77,7 +77,12 @@ fn check_driver(rooted: bool, flags: &str, first: u8, last: u8) {
     let text = format!(
         "{SOURCE}\nfun drive(): Unit {{ val flags = {flags}; run(listOf(11), listOf(22), flags) }}"
     );
-    let unit = analyze(&text, rooted).unwrap();
+    check_native_driver(&text, rooted, first, last);
+}
+
+#[inline(never)]
+fn check_native_driver(text: &str, rooted: bool, first: u8, last: u8) {
+    let unit = analyze(text, rooted).unwrap();
     let (program, drive) = unit
         .lower_entry(unit.declaration("drive", SymbolKind::Function))
         .unwrap();

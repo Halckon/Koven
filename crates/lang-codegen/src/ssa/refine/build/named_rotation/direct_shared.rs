@@ -1,4 +1,4 @@
-//! Exact named DirectShared experiment, with separate initial and steady roles.
+//! Named direct Shared replacement with independent initial, steady and bypass paths.
 use super::*;
 use crate::ssa::{model::LoanKind, refine::body::holder_child::HolderChild};
 use lang_frontend::{
@@ -41,17 +41,26 @@ pub(in crate::ssa) fn emit_direct_shared(
     {
         return Err(missing());
     }
-    let [x_param, y_param, source] = inputs.parameters else {
-        return Err(missing());
+    let outer = receipt.outer_skip(inputs.typed, item, owner);
+    let (x_param, y_param, flag, source) = match (inputs.parameters, outer) {
+        ([x, y, source], None) => (*x, *y, None, *source),
+        ([x, y, flag, source], Some((_, expected, _))) if *flag == expected => {
+            (*x, *y, Some(*flag), *source)
+        }
+        _ => return Err(missing()),
     };
-    if [*x_param, *y_param] != [xs, ys]
+    if [x_param, y_param] != [xs, ys]
         || !matches!(template.source(), Some(lang_frontend::ownership_checking::UnitLoanTarget::Place(place))
-             if place.is_root() && place.root() == *source)
+             if place.is_root() && place.root() == source)
     {
         return Err(missing());
     }
     let mut builder = NamedBuilder::new(inputs, types);
-    for (symbol, borrowed) in [(xs, false), (ys, false), (*source, true)] {
+    let formals = [(xs, false), (ys, false)]
+        .into_iter()
+        .chain(flag.map(|flag| (flag, true)))
+        .chain([(source, true)]);
+    for (symbol, borrowed) in formals {
         let ty = builder.ssa_type(inputs.typed.symbol_type(symbol).ok_or_else(missing)?, at)?;
         let (entity, bindings) = if borrowed {
             (
@@ -93,6 +102,60 @@ pub(in crate::ssa) fn emit_direct_shared(
     };
     let initial_pair = make(&mut builder, initial, old_root)?;
     let [old, old_child] = initial_pair.slots();
+    // The skipped edge never initializes a provider, cursor, or its loan.
+    // It uses the same already-formed xs holder as an entered empty loop,
+    // but releases ys at its own qualified outer BranchExit.
+    let skipped_block = if let Some((condition, flag, (point, Action::Drop(release)))) = outer {
+        let (condition_node, condition_span) = builder.node(condition.expression())?;
+        if condition.source_unit() != inputs.source_unit
+            || !matches!(condition_node, lang_frontend::parser::Expression::Name)
+            || inputs
+                .references
+                .get(&(condition_span.start(), condition_span.end()))
+                != Some(&flag)
+            || inputs.typed.expression_type(condition)
+                != inputs
+                    .typed
+                    .types()
+                    .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
+            || !matches!(point, UnitDropPoint::BranchExit { control, branch: 1 }
+                if control.source_unit() == inputs.source_unit)
+            || release.point() != *point
+            || release.target() != UnitDropTarget::Named(ys)
+        {
+            return Err(missing());
+        }
+        let flag_slot = *builder.borrowed.get(&flag).ok_or_else(missing)?;
+        let boolean = builder.ssa_type(
+            inputs
+                .typed
+                .expression_type(condition)
+                .ok_or_else(missing)?,
+            condition_span,
+        )?;
+        let condition = builder.value(
+            ROp::ReadLoan { loan: flag_slot },
+            EntityType::Value(boolean),
+            condition_span,
+        )?;
+        let [entered, skipped] = [builder.body.block(), builder.body.block()];
+        builder.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: entered,
+                when_false: skipped,
+            },
+            condition_span,
+        )?;
+        builder.enter(skipped);
+        builder.push(ROp::Drop { owner: new_root }, vec![], condition_span)?;
+        builder.enter(entered);
+        Some(skipped)
+    } else if outer.is_some() {
+        return Err(missing());
+    } else {
+        None
+    };
     let guard = builder.rotation_guarded_first(template, provider.statement())?;
     let (rhs, end_old) = &first[0];
     if *rhs != UnitDropPoint::AfterExpression(rhs_id)
@@ -266,18 +329,27 @@ pub(in crate::ssa) fn emit_direct_shared(
         {
             return Err(missing());
         }
-        builder.push(
-            ROp::CallableInvoke {
-                callable: holder,
-                arguments: vec![],
-            },
-            vec![],
-            call_span,
-        )?;
-        // Dropping the holder retires its contained child; no stand-alone child End.
-        builder.push(ROp::Drop { owner: holder }, vec![], call_span)?;
-        builder.push(ROp::Drop { owner: root }, vec![], call_span)?;
-        builder.terminate(RTerm::Return(None), call_span)?;
+        let emit_terminal = |builder: &mut NamedBuilder<'_>| {
+            builder.push(
+                ROp::CallableInvoke {
+                    callable: holder,
+                    arguments: vec![],
+                },
+                vec![],
+                call_span,
+            )?;
+            // Dropping the holder retires its contained child.
+            builder.push(ROp::Drop { owner: holder }, vec![], call_span)?;
+            builder.push(ROp::Drop { owner: root }, vec![], call_span)?;
+            builder.terminate(RTerm::Return(None), call_span)
+        };
+        emit_terminal(&mut builder)?;
+        if block == first_zero
+            && let Some(skipped) = skipped_block
+        {
+            builder.enter(skipped);
+            emit_terminal(&mut builder)?;
+        }
     }
     let entry = function.entry_block().ok_or_else(missing)?;
     let entities = function
@@ -285,13 +357,10 @@ pub(in crate::ssa) fn emit_direct_shared(
         .ok_or_else(missing)?
         .parameters
         .clone();
+    use crate::ssa::model::EntityId::{Loan, Value};
     if !matches!(
-        entities.as_slice(),
-        [
-            crate::ssa::model::EntityId::Value(_),
-            crate::ssa::model::EntityId::Value(_),
-            crate::ssa::model::EntityId::Loan(_)
-        ]
+        (entities.as_slice(), outer.is_some()),
+        ([Value(_), Value(_), Loan(_)], false) | ([Value(_), Value(_), Loan(_), Loan(_)], true)
     ) {
         return Err(missing());
     }

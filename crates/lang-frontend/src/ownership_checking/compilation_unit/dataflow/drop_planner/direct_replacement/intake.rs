@@ -56,7 +56,48 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn recognize(
     };
     let (holder, initial) = variable(*initial, VariableKind::Var)?;
     let (_, terminal) = variable(*tail, VariableKind::Val)?;
-    let Statement::For { body, .. } = stmt(*provider)? else {
+    let provider = *provider;
+    let (provider, outer) = if let Statement::Expression {
+        expression: control,
+    } = stmt(provider)?
+    {
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = expr(*control)?
+        else {
+            return None;
+        };
+        let [entered] = block(*then_branch)? else {
+            return None;
+        };
+        let condition_node = ast.expressions().get(*condition).ok()?;
+        if !matches!(condition_node.payload(), Expression::Name)
+            || checker.ordinary_condition_outcomes(*condition) != (true, true)
+            || checker.typed.expression_type(unit(*condition))
+                != checker
+                    .typed
+                    .types()
+                    .builtin(crate::type_checking::BuiltinType::Boolean)
+        {
+            return None;
+        }
+        let flag = checker.reference_symbol(condition_node.span())?;
+        (
+            *entered,
+            Some(super::super::skipped_direct::Outer {
+                statement: provider,
+                control: unit(*control),
+                condition: unit(*condition),
+                flag,
+            }),
+        )
+    } else {
+        (provider, None)
+    };
+    let Statement::For { body, .. } = stmt(provider)? else {
         return None;
     };
     let [update] = block(*body)? else { return None };
@@ -86,9 +127,10 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn recognize(
         return None;
     }
     Some(Watch {
+        outer,
         site,
         obstruction: diagnostic.primary_span(),
-        provider: UnitStatementId::new(source, *provider),
+        provider: UnitStatementId::new(source, provider),
         tail: *tail,
         terminal: unit(terminal),
         assignment: unit(*assign),

@@ -25,6 +25,19 @@ pub(super) fn plan_with_named_observation(
         })
         .collect();
     let mut planner = DropPlanner::new(checker, liveness);
+    {
+        planner.skipped_direct = direct.as_ref().and_then(|watch| {
+            Some(Box::new(super::skipped_direct::Watch {
+                control: watch.outer?.control,
+                holder: watch.holder,
+                original: watch.formations[0],
+                roots: watch.roots,
+                tail: watch.tail,
+                call: watch.terminal,
+                result: None,
+            }))
+        });
+    }
     planner.direct_exhaustion = direct.map(Box::new);
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_producer_catalog();
@@ -99,6 +112,10 @@ pub(super) fn plan_with_named_observation(
     let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
         let mut receipt = watch.result?.ok()?;
         receipt.seal_reader_returns(&planner.iteration_actions)?;
+        if let Some(outer) = watch.outer {
+            let skipped = planner.skipped_direct.take()?.result?.ok()?;
+            receipt.seal_scoped_skip(outer, skipped)?;
+        }
         let projection = receipt.inspect_mirror(&planner)?;
         Some(Box::new((receipt, projection)))
     });

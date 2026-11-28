@@ -167,36 +167,7 @@ impl Checker<'_> {
                 right,
                 ..
             } if let Some(selection) = self.elvis_selection(id, left)? => {
-                let errors = self.diagnostics.len();
-                let left_use = if matches!(
-                    selection,
-                    super::super::elvis::ElvisSelection::BorrowedProjection
-                ) {
-                    selection.rhs_use()
-                } else {
-                    ExpressionUse::Read
-                };
-                let mut flows = self.check_expression(left, state, left_use)?;
-                if let Some(next) = flows.next.take() {
-                    if selection.may_skip_rhs() {
-                        let mut selected = next.clone();
-                        if self.diagnostics.len() == errors
-                            && let super::super::elvis::ElvisSelection::Move { expression, .. } =
-                                selection
-                        {
-                            let span = self.parsed.ast().expressions().get(expression)?.span();
-                            self.use_name(expression, span, selection.rhs_use(), &mut selected)?;
-                        }
-                        flows.merge(Flows::next(selected));
-                    }
-                    let right = if escaping {
-                        self.check_escaping_expression(right, next, selection.rhs_use())?
-                    } else {
-                        self.check_expression(right, next, selection.rhs_use())?
-                    };
-                    flows.merge(right);
-                }
-                Ok(flows)
+                self.check_selected_elvis(left, right, state, escaping, selection)
             }
             Expression::Binary {
                 left,
@@ -259,71 +230,7 @@ impl Checker<'_> {
                 receiver,
                 name_span,
                 ..
-            } => {
-                if let ExpressionUse::Consume { parameter_span } = usage
-                    && self
-                        .typed
-                        .expression_type(self.unit_expression(id))
-                        .is_some_and(|ty| {
-                            self.typed.copyability(ty)
-                                == crate::type_checking::Copyability::MoveOnly
-                        })
-                    && let Some(owner) = self.rc_value_receiver(id)?
-                {
-                    let diagnostic_count = self.diagnostics.len();
-                    let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
-                    if flows.next.is_some() && self.diagnostics.len() == diagnostic_count {
-                        self.report_rc_payload_move(owner, name_span, parameter_span)?;
-                    }
-                    return Ok(flows);
-                }
-                let mut state = state;
-                if let Some(place) = self.place(id)? {
-                    match usage {
-                        ExpressionUse::Read => {
-                            self.access_place(
-                                &place,
-                                AccessKind::Read,
-                                name_span,
-                                None,
-                                &mut state,
-                            )?;
-                        }
-                        ExpressionUse::Consume { parameter_span } => {
-                            self.consume_place(&place, id, name_span, parameter_span, &mut state)?;
-                        }
-                        ExpressionUse::Place { parameter_span } => {
-                            self.ensure_available(&place, name_span, parameter_span, &state)?;
-                        }
-                    }
-                    Ok(Flows::next(state))
-                } else if self
-                    .typed
-                    .aggregate_projection(self.unit_expression(id))
-                    .is_some()
-                    && self.element_place_descriptor(receiver)?.is_some()
-                {
-                    // 与单文件所有权检查保持一致：元素后的聚合字段投影仍是 Place，
-                    // 其精确 drop 计划由 liveness 标记为 IndexPlace 暂缓。
-                    self.check_expression(
-                        receiver,
-                        state,
-                        ExpressionUse::Place {
-                            parameter_span: None,
-                        },
-                    )
-                } else {
-                    let diagnostic_count = self.diagnostics.len();
-                    let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
-                    if flows.next.is_some()
-                        && self.diagnostics.len() == diagnostic_count
-                        && let ExpressionUse::Consume { parameter_span } = usage
-                    {
-                        self.reject_unrooted_field_move(id, name_span, parameter_span)?;
-                    }
-                    Ok(flows)
-                }
-            }
+            } => self.check_member_expression(id, receiver, name_span, state, usage),
             Expression::Call {
                 callee, arguments, ..
             } => self.check_call(id, callee, &arguments, state),
@@ -341,6 +248,114 @@ impl Checker<'_> {
                     Ok(Flows::next(state))
                 }
             }
+        }
+    }
+    // Keep the inactive arm temporaries out of each recursive AST dispatch
+    // frame (notably while descending through If, Assignment and Lambda).
+    #[inline(never)]
+    fn check_selected_elvis(
+        &mut self,
+        left: ExpressionId,
+        right: ExpressionId,
+        state: State,
+        escaping: bool,
+        selection: super::super::elvis::ElvisSelection,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let errors = self.diagnostics.len();
+        let left_use = if matches!(
+            selection,
+            super::super::elvis::ElvisSelection::BorrowedProjection
+        ) {
+            selection.rhs_use()
+        } else {
+            ExpressionUse::Read
+        };
+        let mut flows = self.check_expression(left, state, left_use)?;
+        if let Some(next) = flows.next.take() {
+            if selection.may_skip_rhs() {
+                let mut selected = next.clone();
+                if self.diagnostics.len() == errors
+                    && let super::super::elvis::ElvisSelection::Move { expression, .. } = selection
+                {
+                    let span = self.parsed.ast().expressions().get(expression)?.span();
+                    self.use_name(expression, span, selection.rhs_use(), &mut selected)?;
+                }
+                flows.merge(Flows::next(selected));
+            }
+            let right = if escaping {
+                self.check_escaping_expression(right, next, selection.rhs_use())?
+            } else {
+                self.check_expression(right, next, selection.rhs_use())?
+            };
+            flows.merge(right);
+        }
+        Ok(flows)
+    }
+
+    #[inline(never)]
+    fn check_member_expression(
+        &mut self,
+        id: ExpressionId,
+        receiver: ExpressionId,
+        name_span: crate::source::Span,
+        state: State,
+        usage: ExpressionUse,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        if let ExpressionUse::Consume { parameter_span } = usage
+            && self
+                .typed
+                .expression_type(self.unit_expression(id))
+                .is_some_and(|ty| {
+                    self.typed.copyability(ty) == crate::type_checking::Copyability::MoveOnly
+                })
+            && let Some(owner) = self.rc_value_receiver(id)?
+        {
+            let diagnostic_count = self.diagnostics.len();
+            let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
+            if flows.next.is_some() && self.diagnostics.len() == diagnostic_count {
+                self.report_rc_payload_move(owner, name_span, parameter_span)?;
+            }
+            return Ok(flows);
+        }
+        let mut state = state;
+        if let Some(place) = self.place(id)? {
+            match usage {
+                ExpressionUse::Read => {
+                    self.access_place(&place, AccessKind::Read, name_span, None, &mut state)?;
+                }
+                ExpressionUse::Consume { parameter_span } => {
+                    self.consume_place(&place, id, name_span, parameter_span, &mut state)?;
+                }
+                ExpressionUse::Place { parameter_span } => {
+                    self.ensure_available(&place, name_span, parameter_span, &state)?;
+                }
+            }
+            Ok(Flows::next(state))
+        } else if self
+            .typed
+            .aggregate_projection(self.unit_expression(id))
+            .is_some()
+            && self.element_place_descriptor(receiver)?.is_some()
+        {
+            // 与单文件所有权检查保持一致：元素后的聚合字段投影仍是 Place，
+            // 其精确 drop 计划由 liveness 标记为 IndexPlace 暂缓。
+            self.check_expression(
+                receiver,
+                state,
+                ExpressionUse::Place {
+                    parameter_span: None,
+                },
+            )
+        } else {
+            let diagnostic_count = self.diagnostics.len();
+            let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
+            if flows.next.is_some()
+                && self.diagnostics.len() == diagnostic_count
+                && let ExpressionUse::Consume { parameter_span } = usage
+            {
+                self.reject_unrooted_field_move(id, name_span, parameter_span)?;
+            }
+            Ok(flows)
         }
     }
 }

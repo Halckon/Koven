@@ -232,3 +232,5 @@ fn check_terminal(run: &Function, edge: &Edge, holder: EntityId, provider: Entit
     assert_eq!((*callable, *owner), (holder, holder));
     assert!(arguments.is_empty());
 }
+
+mod skipped;

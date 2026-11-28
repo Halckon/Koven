@@ -99,17 +99,35 @@ impl Checker<'_> {
         self.if_branch_live_in = liveness.if_branch_live_in;
         self.when_entry_live_in = liveness.when_entry_live_in;
         self.statement_live_after = liveness.statement_after;
+        if let Err(error) = self.check_roots_before_drop_planning() {
+            self.receiver_activations.clear();
+            return Err(error);
+        }
+        self.plan_checked_roots()
+    }
+
+    // Do not keep Planner result/receipt slots live during recursive
+    // ownership traversal. This is the original source-order root loop.
+    #[inline(never)]
+    fn check_roots_before_drop_planning(&mut self) -> Result<(), OwnershipCheckingError> {
+        for &root in self.parsed.roots() {
+            self.active_same_backing_item = Some(crate::type_checking::UnitItemId::new(
+                self.source_unit,
+                root,
+            ));
+            let checked = self.check_item(root, super::State::default());
+            self.active_same_backing_item = None;
+            checked?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn plan_checked_roots(
+        &mut self,
+    ) -> Result<super::drop_planner::Analysis, OwnershipCheckingError> {
         let (mut obstruction, mut rotating, mut direct_obstruction) = (None, None, None);
         let result = (|| {
-            for &root in self.parsed.roots() {
-                self.active_same_backing_item = Some(crate::type_checking::UnitItemId::new(
-                    self.source_unit,
-                    root,
-                ));
-                let checked = self.check_item(root, super::State::default());
-                self.active_same_backing_item = None;
-                checked?;
-            }
             {
                 obstruction = super::finite_mode::hold_obstruction(self);
                 if obstruction.is_none() {

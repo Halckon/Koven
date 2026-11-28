@@ -27,6 +27,7 @@ pub struct Receipt {
     reader_returns: Option<[Row; 2]>,
     site: crate::type_checking::UnitItemId,
     token: std::sync::Arc<()>,
+    outer_skip: Option<OuterSkip>,
     first: [Row; 3],
     element_end: Row,
     exhaustion: [Vec<Row>; 2],
@@ -34,7 +35,27 @@ pub struct Receipt {
     forms: [UnitExpressionId; 2],
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OuterSkip {
+    condition: UnitExpressionId,
+    flag: UnitSymbolId,
+    release: Row,
+}
+
 impl Receipt {
+    /// Optional qualified outer false cleanup, separate from an entered loop.
+    pub fn outer_skip(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+        owner: crate::name_resolution::DeclarationId,
+    ) -> Option<(UnitExpressionId, UnitSymbolId, &Row)> {
+        self.authenticated_identity(typed, item, owner)?;
+        self.outer_skip
+            .as_ref()
+            .map(|skip| (skip.condition, skip.flag, &skip.release))
+    }
+
     pub(in crate::ownership_checking) fn owner_item(&self) -> crate::type_checking::UnitItemId {
         self.site
     }
@@ -182,6 +203,7 @@ impl Receipt {
 }
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
+    pub(super) outer: Option<super::skipped_direct::Outer>,
     pub(super) site: crate::type_checking::UnitItemId,
     pub(super) obstruction: crate::source::Span,
     pub(super) provider: UnitStatementId,
@@ -435,6 +457,7 @@ impl DropPlanner<'_, '_> {
             declaration: DirectShared::collect(self.checker, watch)
                 .ok_or("named callable declarations")?,
             reader_returns: None,
+            outer_skip: None,
             site: watch.site,
             token: self.checker.typed.analysis_owner().clone(),
 

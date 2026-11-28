@@ -244,9 +244,17 @@ impl DropPlanner<'_, '_> {
                 }
                 self.conditional_break_implicit(id, false, &implicit);
                 self.conditional_return_implicit(id, false, &implicit);
+                let skipped = self
+                    .skipped_direct
+                    .as_ref()
+                    .filter(|watch| watch.control.expression() == id)
+                    .map(|_| self.iteration_actions.finite_cleanup_checkpoint());
                 self.drop_branch_entry(id, 1, &[], &mut implicit);
                 self.drop_branch_exit(id, 1, &mut implicit);
                 self.conditional_break_implicit(id, true, &implicit);
+                if let Some(start) = skipped {
+                    self.observe_skipped_direct(start, &implicit);
+                }
                 self.conditional_return_implicit(id, true, &implicit);
                 self.observe_single_hole(&implicit);
                 self.observe_multi_hole(&implicit);
