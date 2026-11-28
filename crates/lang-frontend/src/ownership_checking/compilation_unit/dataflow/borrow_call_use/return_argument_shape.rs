@@ -26,10 +26,7 @@ impl Checker<'_> {
         outer: ExpressionId,
         argument: ExpressionId,
     ) -> Option<(ExpressionId, ExpressionId, Option<ExpressionId>)> {
-        if let Some(site) = self
-            .mixed_range_returns
-            .get(&self.unit_expression(outer))
-            .and_then(Option::as_ref)
+        if let Some(site) = self.mixed_site(self.unit_expression(outer))
             && site.left == self.unit_expression(argument)
         {
             return Some((site.control.expression(), site.exit.expression(), None));

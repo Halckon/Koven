@@ -157,6 +157,7 @@ fn ordinary_same_backing_pair_early_return_moves_or_frees_the_one_list() {
             &program,
             entry,
             pair.chains()
+                .expect("homogeneous receipt")
                 .each_ref()
                 .map(|chain| span(chain[2].argument())),
             span(exit),

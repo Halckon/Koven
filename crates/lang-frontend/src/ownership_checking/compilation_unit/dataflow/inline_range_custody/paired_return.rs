@@ -140,6 +140,65 @@ impl Checker<'_> {
         {
             return Some(outer);
         }
+        let mut selected_mixed = None;
+        if let Some(site) = self.mixed_single_backing_site.as_ref() {
+            let authenticate = || {
+                let scope = self.same_backing_range.as_ref()?;
+                let mut left = self
+                    .borrow_results
+                    .call_uses
+                    .iter()
+                    .filter(|fact| fact.call() == site.outer && fact.argument() == site.left);
+                let list_use = left.next()?;
+                let mut right = self
+                    .borrow_results
+                    .range_uses
+                    .iter()
+                    .filter(|fact| fact.site() == RangeUseSite::Call(site.outer));
+                let range_use = right.next()?;
+                if left.next().is_some() || right.next().is_some() {
+                    return None;
+                }
+                scope
+                    .matches_seal(site.outer, |receipt| {
+                        let Some(([ls, lc], [ru, rs, rc])) = receipt.mixed_chains() else {
+                            return false;
+                        };
+                        let key = |loan: &crate::ownership_checking::UnitLoanFact| {
+                            (loan.call(), loan.argument())
+                        };
+                        receipt.control() == site.control
+                            && receipt.early_point()
+                                == crate::ownership_checking::UnitDropPoint::ControlTransfer(
+                                    site.exit,
+                                )
+                            && lc.call() == site.outer
+                            && lc.argument() == site.left
+                            && rc.call() == site.outer
+                            && rc.argument() == site.carrier
+                            && list_use.origin() == ls.target()
+                            && range_use.origin() == rs.target()
+                            && list_use.expression() == site.left
+                            && range_use.expression() == site.carrier
+                            && (
+                                list_use.source_loan().call(),
+                                list_use.source_loan().argument(),
+                            ) == key(ls)
+                            && (
+                                range_use.source_loan().call(),
+                                range_use.source_loan().argument(),
+                            ) == key(rs)
+                            && range_use
+                                .upstream_source_loan()
+                                .is_some_and(|loan| (loan.call(), loan.argument()) == key(ru))
+                    })
+                    .then_some(())
+            };
+            if authenticate().is_none() {
+                return Some(site.outer);
+            }
+            selected_mixed = Some(site.outer);
+        }
         let mut sites = BTreeMap::<_, [Option<&_>; 2]>::new();
         for fact in &self.borrow_results.range_uses {
             let RangeUseSite::Call(outer) = fact.site() else {
@@ -148,7 +207,7 @@ impl Checker<'_> {
             if outer.source_unit() != self.source_unit {
                 continue;
             }
-            if mixed.contains_key(&outer) {
+            if mixed.contains_key(&outer) || selected_mixed == Some(outer) {
                 continue;
             }
             let Some((prefix, _, _)) = self.paired_range_return_site(outer.expression()) else {
@@ -183,10 +242,8 @@ impl Checker<'_> {
                     receipt.early.control == control
                         && receipt.early.point
                             == crate::ownership_checking::UnitDropPoint::ControlTransfer(exit)
-                        && members
-                            .into_iter()
-                            .zip(&receipt.early.chains)
-                            .all(|(row, chain)| {
+                        && receipt.chains().is_some_and(|chains| {
+                            members.into_iter().zip(chains).all(|(row, chain)| {
                                 let Some(row) = row else { return false };
                                 let [upstream, source, child] = chain;
                                 row.expression() == child.argument()
@@ -200,6 +257,7 @@ impl Checker<'_> {
                                             && loan.argument() == upstream.argument()
                                     })
                             })
+                        })
                 })
             {
                 continue;
@@ -248,7 +306,7 @@ impl Checker<'_> {
             Statement::Expression { expression } => Some(*expression),
             _ => None,
         };
-        let mut candidates = self.parsed.roots().iter().filter_map(|&item| {
+        let candidates = self.parsed.roots().iter().filter_map(|&item| {
             let Item::Function {
                 extension_receiver: None, type_parameters, parameters,
                 form: FunctionForm::Explicit { body: FunctionBody::Block(body), .. }, ..
@@ -261,7 +319,6 @@ impl Checker<'_> {
                 Some(Statement::LocalVariable { .. }))) { return None; }
             let outer = expression(*pair)?;
             let ([first, second], _, _) = self.paired_range_return_site(outer)?;
-            self.complementary_range_count(first.value, second.value)?;
             let backing = |carrier| {
                 // At lexical selection time the count declaration has not
                 // executed. Match the checked carrier origin only; the real
@@ -271,10 +328,38 @@ impl Checker<'_> {
                 let place = self.place(argument).ok()??;
                 place.is_root().then_some((place.root(), producer))
             };
-            let (root, lhs) = backing(first.value)?;
             let (right, rhs) = backing(second.value)?;
+            let list = self.typed.symbol_type(right)?;
+            let (root, lhs, mixed) = if self.complementary_range_count(first.value, second.value).is_some() {
+                let (root, lhs) = backing(first.value)?;
+                (root, lhs, false)
+            } else {
+                let carrier = self.typed.call(self.unit_expression(second.value))?;
+                let UnitCallTarget::Declaration(provider) = carrier.target() else { return None; };
+                let provider = self.names.index().declarations().get(provider.index())?;
+                if provider.name() != "take" || !self.range_call_is_proven(carrier) {
+                    return None;
+                }
+                let Expression::Call { arguments, .. } = ast.expressions().get(second.value).ok()?.payload() else { return None; };
+                let [_, count] = arguments.as_slice() else { return None; };
+                let count = ast.expressions().get(count.value).ok()?;
+                if !matches!(count.payload(), Expression::Name)
+                    || self.variable_kinds.get(&self.reference_symbol(count.span())?) != Some(&crate::parser::VariableKind::Val)
+                {
+                    return None;
+                }
+                let root = self.qualified_list_return_root(first.value, list)?;
+                if self.variable_kinds.get(&root) != Some(&crate::parser::VariableKind::Val) {
+                    return None;
+                }
+                let left = self.typed.call(self.unit_expression(first.value))?;
+                let upstream = self.typed.call(self.unit_expression(rhs))?;
+                if left.target() != upstream.target() || first.value == rhs {
+                    return None;
+                }
+                (root, first.value, true)
+            };
             if root != right || lhs == rhs { return None; }
-            let list = self.typed.symbol_type(root)?;
             if !matches!(self.typed.types().get(list),
                 Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::List, arguments })
                 if matches!(arguments.as_slice(), [inner]
@@ -299,10 +384,26 @@ impl Checker<'_> {
                 || !place.is_root() || place.root()!=root
             { return None; }
             let scope = super::super::drop_planner::SameBackingScope::new(
-                self.unit_expression(outer), self.unit_expression(argument.value), UnitItemId::new(self.source_unit,item));
+                self.unit_expression(outer), self.unit_expression(argument.value), UnitItemId::new(self.source_unit,item), mixed);
             scope.bind_owner(root).then_some(scope)
         });
-        let choice = candidates.next()?;
-        candidates.next().is_none().then_some(choice)
+        let mut homogeneous = None;
+        let mut mixed = None;
+        let mut homogeneous_collision = false;
+        let mut mixed_collision = false;
+        for candidate in candidates {
+            let (slot, collision) = if candidate.mixed() {
+                (&mut mixed, &mut mixed_collision)
+            } else {
+                (&mut homogeneous, &mut homogeneous_collision)
+            };
+            *collision |= slot.replace(candidate).is_some();
+        }
+        // Never replace an independently qualifying original Range pair with
+        // a heterogeneous lexical candidate that may not reach formation.
+        if homogeneous_collision {
+            return None;
+        }
+        homogeneous.or_else(|| if mixed_collision { None } else { mixed })
     }
 }

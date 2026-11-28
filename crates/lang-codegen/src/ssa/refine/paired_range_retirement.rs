@@ -40,16 +40,7 @@ impl RefineInputs<'_> {
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
             || self.typed.expression_type(proof.control()) != Some(scalar.parameter_type())
             || if proof.is_mixed() {
-                ![first, second].iter().zip([IntrinsicTypeConstructor::List, IntrinsicTypeConstructor::View])
-                    .enumerate().all(|(i, (mapping, expected))| {
-                        mapping.argument_index() == i && mapping.parameter_index() == i
-                            && mapping.mode() == ParameterMode::Borrow && !mapping.crosses_thread()
-                            && self.typed.expression_type(prefix[i]) == Some(mapping.parameter_type())
-                            && matches!(self.typed.types().get(mapping.parameter_type()),
-                                Some(UnitTypeKind::Intrinsic{constructor, arguments})
-                                    if *constructor == expected && matches!(arguments.as_slice(), [element]
-                                        if self.typed.types().get(*element) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
-                    })
+                !self.mixed_parameter_prefix([first, second], prefix)
             } else {
                 !self.exact_inline_range_parameter_prefix(call.arguments(), &arguments[..2])
             }
@@ -170,9 +161,26 @@ impl RefineInputs<'_> {
 }
 
 impl RefineInputs<'_> {
+    fn mixed_parameter_prefix(
+        &self,
+        checked: [&lang_frontend::type_checking::UnitCallArgumentDescriptor; 2],
+        prefix: [UnitExpressionId; 2],
+    ) -> bool {
+        checked.iter().zip([IntrinsicTypeConstructor::List, IntrinsicTypeConstructor::View])
+                    .enumerate().all(|(i, (mapping, expected))| {
+                        mapping.argument_index() == i && mapping.parameter_index() == i
+                            && mapping.mode() == ParameterMode::Borrow && !mapping.crosses_thread()
+                            && self.typed.expression_type(prefix[i]) == Some(mapping.parameter_type())
+                            && matches!(self.typed.types().get(mapping.parameter_type()),
+                                Some(UnitTypeKind::Intrinsic{constructor, arguments})
+                                    if *constructor == expected && matches!(arguments.as_slice(), [element]
+                                        if self.typed.types().get(*element) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
+                    })
+    }
+
     // Same exact actual call-site and AST mappings as the planned Refine
     // transaction. The ordinary paired proof (distinct roots) stays unchanged.
-    fn selected_same_backing_range(
+    pub(in crate::ssa) fn selected_same_backing_range(
         &self,
         outer: UnitExpressionId,
         carrier: UnitExpressionId,
@@ -199,10 +207,16 @@ impl RefineInputs<'_> {
         let prefix =
             [left, right].map(|operand| UnitExpressionId::new(self.source_unit, operand.value));
         let checked = self.typed.call(outer)?;
-        let [_, _, third] = checked.arguments() else {
+        let [first, second, third] = checked.arguments() else {
             return None;
         };
-        if !self.exact_inline_range_parameter_prefix(checked.arguments(), &arguments[..2])
+        let mixed = proof.mixed_chains();
+        let prefix_matches = if mixed.is_some() {
+            self.mixed_parameter_prefix([first, second], prefix)
+        } else {
+            self.exact_inline_range_parameter_prefix(checked.arguments(), &arguments[..2])
+        };
+        if !prefix_matches
             || third.argument_index() != 2
             || third.parameter_index() != 2
             || third.mode() != ParameterMode::Value
@@ -227,8 +241,9 @@ impl RefineInputs<'_> {
             UnitDropTarget::Named(root) => root,
             _ => return None,
         };
-        let mut authorized = false;
-        for (operand, chain) in prefix.into_iter().zip(proof.chains()) {
+        let authorize_range = |operand,
+                               chain: &[lang_frontend::ownership_checking::UnitLoanFact; 3]|
+         -> Option<bool> {
             let [upstream, source, child] = chain;
             let fact = self.unique_inline_range_use(operand)?;
             let actual_upstream = fact.upstream_source_loan()?;
@@ -248,9 +263,43 @@ impl RefineInputs<'_> {
             {
                 return None;
             }
-            authorized |=
-                operand == carrier && expected.is_none_or(|source| source == actual_upstream);
-        }
+            Some(operand == carrier && expected.is_none_or(|source| source == actual_upstream))
+        };
+        let authorized = if let Some(([list_source, list_child], range)) = mixed {
+            use lang_frontend::ownership_checking::{
+                UnitValueDeliveryKind, UnitValueDeliverySource,
+            };
+            let delivery = proof.mixed_owner_delivery()?;
+            if delivery.kind() != UnitValueDeliveryKind::Move
+                || delivery.argument() != proof.owner_move()
+                || delivery.call().source_unit() != self.source_unit
+                || !matches!(delivery.source(), UnitValueDeliverySource::Place(place)
+                    if place.is_root() && place.root() == owner)
+            {
+                return None;
+            }
+            let operand = prefix[0];
+            let list = self.synchronous_borrow_use(outer, operand)?;
+            if !matches!(list.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == owner)
+                || list.expression() != operand
+                || list.end_point() != UnitDropPoint::CallReturn(outer)
+                || list_child.call() != outer
+                || list_child.argument() != operand
+                || list_source.call() != operand
+                || [list_source, list_child]
+                    .iter()
+                    .any(|loan| loan.kind() != LoanKind::Shared || loan.target() != list.origin())
+                || list.source_loan().call() != list_source.call()
+                || list.source_loan().argument() != list_source.argument()
+            {
+                return None;
+            }
+            authorize_range(prefix[1], range)?
+        } else {
+            let [left, right] = proof.chains()?;
+            authorize_range(prefix[0], left)? | authorize_range(prefix[1], right)?
+        };
+
         authorized.then(|| {
             BTreeSet::from([
                 proof.control().expression().index(),

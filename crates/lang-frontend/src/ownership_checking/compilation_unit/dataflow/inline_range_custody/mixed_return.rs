@@ -10,7 +10,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct MixedRangeS
     pub control: UnitExpressionId,
     pub exit: UnitExpressionId,
     pub origins: [UnitSymbolId; 2],
-    pub moves: [UnitExpressionId; 2],
+    pub moves: Option<[UnitExpressionId; 2]>,
 }
 
 impl Checker<'_> {
@@ -22,10 +22,28 @@ impl Checker<'_> {
         let Some(site) = self.mixed_return_candidate(outer, state) else {
             return;
         };
+        if site.moves.is_none() {
+            self.mixed_single_backing_site = Some(site);
+            return;
+        }
         self.mixed_range_returns
             .entry(site.outer)
             .and_modify(|row| *row = None)
             .or_insert(Some(site));
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn mixed_site(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&MixedRangeSite> {
+        self.mixed_single_backing_site
+            .as_ref()
+            .filter(|site| site.outer == outer)
+            .or_else(|| {
+                self.mixed_range_returns
+                    .get(&outer)
+                    .and_then(Option::as_ref)
+            })
     }
 
     fn mixed_return_candidate(&self, outer: ExpressionId, state: &State) -> Option<MixedRangeSite> {
@@ -67,8 +85,7 @@ impl Checker<'_> {
             .place(self.borrowed_call_source(right_carrier.producer)?)
             .ok()??;
         let second = root.root();
-        if first == second
-            || !root.is_root()
+        if !root.is_root()
             || [first, second].iter().any(|root| {
                 !self.formed_owned_locals.contains(root)
                     || state.moved.contains_key(root)
@@ -78,6 +95,18 @@ impl Checker<'_> {
         {
             return None;
         }
+        let moves = if first == second {
+            let scope = self
+                .same_backing_range
+                .as_ref()
+                .filter(|scope| scope.mixed() && scope.consumer() == call)?;
+            if !scope.bind_owner(first) {
+                return None;
+            }
+            None
+        } else {
+            Some(self.mixed_range_tail(call, [first, second], left.parameter_type())?)
+        };
         Some(MixedRangeSite {
             outer: call,
             left: self.unit_expression(a.value),
@@ -86,7 +115,7 @@ impl Checker<'_> {
             control,
             exit,
             origins: [first, second],
-            moves: self.mixed_range_tail(call, [first, second], left.parameter_type())?,
+            moves,
         })
     }
     pub(super) fn mixed_range_tail(

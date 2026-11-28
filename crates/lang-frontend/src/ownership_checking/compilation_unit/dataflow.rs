@@ -633,6 +633,7 @@ struct Checker<'a> {
     same_backing_range: Option<drop_planner::SameBackingScope>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
+    mixed_single_backing_site: Option<inline_range_custody::mixed_return::MixedRangeSite>,
     mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
     mixed_range_returns:
         BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
@@ -868,6 +869,7 @@ impl<'a> Checker<'a> {
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
             conditional_scope: None,
+            mixed_single_backing_site: None,
             mixed_range_tails: std::cell::OnceCell::new(),
             mixed_range_returns: BTreeMap::new(),
             list_return_pairs: std::cell::RefCell::default(),

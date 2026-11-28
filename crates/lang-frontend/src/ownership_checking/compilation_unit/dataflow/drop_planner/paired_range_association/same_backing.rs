@@ -1,6 +1,6 @@
 //! Actual per-call actions for the exact complementary same-owner pair.
 use super::super::super::super::same_backing_range_retirement::{
-    Receipt, TerminalSeal as Observed,
+    Chains, Receipt, TerminalSeal as Observed,
 };
 use super::*;
 use crate::{
@@ -17,6 +17,9 @@ impl DropPlanner<'_, '_> {
         let Some(scope) = self.checker.same_backing_range.as_ref() else {
             return;
         };
+        if scope.mixed() {
+            return;
+        }
         let table = &state.paired_range_associations.0;
         let mut sites = table.keys();
         let (Some((outer, _)), Some((peer, _)), None) = (sites.next(), sites.next(), sites.next())
@@ -92,7 +95,7 @@ impl DropPlanner<'_, '_> {
             point,
             control,
             owner: place.root(),
-            chains: [left, right],
+            chains: Chains::RangePair([left, right]),
         });
     }
 }
@@ -103,11 +106,13 @@ use std::cell::{Cell, RefCell};
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Scope {
     consumer: UnitExpressionId,
     expected_move: UnitExpressionId,
+    mixed: bool,
     item: crate::type_checking::UnitItemId,
     journal: RefCell<Journal>,
     sealed: RefCell<Option<Receipt>>,
     authorized: Cell<bool>,
     deliveries: Cell<u8>,
+    actual_mixed_move: RefCell<Option<crate::ownership_checking::UnitValueDeliveryFact>>,
 }
 
 impl Scope {
@@ -115,15 +120,18 @@ impl Scope {
         consumer: UnitExpressionId,
         expected_move: UnitExpressionId,
         item: crate::type_checking::UnitItemId,
+        mixed: bool,
     ) -> Self {
         Self {
             consumer,
             expected_move,
             item,
+            mixed,
             journal: RefCell::new(Journal::default()),
             sealed: RefCell::new(None),
             authorized: Cell::new(false),
             deliveries: Cell::new(0),
+            actual_mixed_move: RefCell::new(None),
         }
     }
 
@@ -131,6 +139,10 @@ impl Scope {
         &self,
     ) -> UnitExpressionId {
         self.consumer
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn mixed(&self) -> bool {
+        self.mixed
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn take_sealed(
@@ -174,11 +186,14 @@ impl Scope {
             && matches!(fact.source(), UnitValueDeliverySource::Place(place)
                 if place.is_root() && self.journal.borrow().owner == Some(place.root()));
         let count = self.deliveries.get();
+        if self.mixed && genuine && count == 0 {
+            *self.actual_mixed_move.borrow_mut() = Some(fact.clone());
+        }
         self.deliveries
             .set(if genuine && count == 0 { 1 } else { 2 });
     }
 
-    fn terminal(&self, evidence: Observed) {
+    pub(in super::super) fn terminal(&self, evidence: Observed) {
         self.journal
             .borrow_mut()
             .record(Actual::Terminal(Box::new(evidence)));
@@ -253,7 +268,7 @@ impl Scope {
         {
             return None;
         }
-        let [left, right] = early.chains.each_ref().map(|chain| &chain[2]);
+        let [left, right] = early.chains.children();
         (left.call() == self.consumer
             && right.call() == self.consumer
             && [early_l, early_r] == [left, right]
@@ -265,6 +280,7 @@ impl Scope {
             normal: (**normal).clone(),
             owner_drop: *dropped,
             owner_move: *moved,
+            typed_mixed_move: self.actual_mixed_move.borrow().clone(),
         })
     }
 }

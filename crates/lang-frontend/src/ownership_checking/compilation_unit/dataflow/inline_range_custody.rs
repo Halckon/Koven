@@ -45,9 +45,7 @@ impl Checker<'_> {
             return self.inline_range_carrier(carrier, Destination::Call(consumer), None);
         }
         if self
-            .mixed_range_returns
-            .get(&self.unit_expression(consumer))
-            .and_then(Option::as_ref)
+            .mixed_site(self.unit_expression(consumer))
             .is_some_and(|site| {
                 site.carrier == self.unit_expression(argument) && argument == carrier
             })

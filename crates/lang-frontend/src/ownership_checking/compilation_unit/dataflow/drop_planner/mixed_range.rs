@@ -1,5 +1,6 @@
 //! A mixed terminal joins the actual transported List and Range association.
 use super::super::super::paired_range_retirement::Terminal;
+use super::super::super::same_backing_range_retirement::{Chains, TerminalSeal};
 use super::super::inline_range_custody::mixed_return::MixedRangeSite;
 use super::{DropPlanner, ValueState};
 use crate::{
@@ -130,7 +131,8 @@ impl MixedRanges {
                 .entry(site.exit)
                 .and_modify(|row| *row = None)
                 .or_insert(Some(site.outer));
-            for (operand, root) in site.moves.into_iter().zip(site.origins) {
+            let Some(moves) = site.moves else { continue };
+            for (operand, root) in moves.into_iter().zip(site.origins) {
                 tracker
                     .by_move
                     .entry(operand)
@@ -157,6 +159,32 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) {
         self.capture_conditional_terminal(point, state);
+        if let Some(site) = self.checker.mixed_single_backing_site.as_ref()
+            && (point == UnitDropPoint::ControlTransfer(site.exit)
+                || point == UnitDropPoint::CallReturn(site.outer))
+            && let Some(scope) = self.checker.same_backing_range.as_ref()
+            && let Some(operands) = Operands::capture(site, state)
+        {
+            let list = [operands.list_source, operands.list_child];
+            let range = [
+                operands.upstream,
+                operands.range_source,
+                operands.range_child,
+            ];
+            let mut keys = std::collections::BTreeSet::new();
+            if list
+                .iter()
+                .chain(&range)
+                .all(|row| keys.insert((row.call(), row.argument())))
+            {
+                scope.terminal(TerminalSeal {
+                    point,
+                    control: site.control,
+                    owner: site.origins[0],
+                    chains: Chains::ListRange { list, range },
+                });
+            }
+        }
         let outer = match point {
             UnitDropPoint::CallReturn(call) => call,
             UnitDropPoint::ControlTransfer(exit) => {

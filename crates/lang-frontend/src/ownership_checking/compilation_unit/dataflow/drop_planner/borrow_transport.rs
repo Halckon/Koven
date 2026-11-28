@@ -897,6 +897,17 @@ impl DropPlanner<'_, '_> {
         // same reverse-operand order as ordinary pending retirement.
         for index in (0..state.pending_loans.len()).rev() {
             if let Some(retirement) = Self::take_normal_borrow_retirement(call, index, state) {
+                if let Some(scope) = self
+                    .checker
+                    .same_backing_range
+                    .as_ref()
+                    .filter(|scope| scope.mixed())
+                {
+                    scope.end(
+                        crate::ownership_checking::UnitDropPoint::CallReturn(call),
+                        &retirement.transaction.consumer,
+                    );
+                }
                 retirement.publish(self);
             }
         }

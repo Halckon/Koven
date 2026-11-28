@@ -858,6 +858,7 @@ fn ordinary_mixed_borrow_and_range_arguments_keep_real_cleanup_on_both_paths() {
             span(operands[0]),
             span(operands[1]),
             span(exit),
+            false,
         );
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     }
@@ -941,3 +942,6 @@ fn ordinary_mixed_borrow_and_range_arguments_release_original_native_pointers() 
 
 #[path = "shared_backing_pair/early_same_backing.rs"]
 mod early_same_backing;
+
+#[path = "shared_backing_pair/early_mixed_single_backing.rs"]
+mod early_mixed_single_backing;

@@ -9,6 +9,7 @@ pub(super) fn assert_cleanup(
     left_span: Span,
     right_span: Span,
     return_span: Span,
+    same_backing: bool,
 ) {
     let module = program.module(entry.module()).unwrap();
     let main = module.function(entry).unwrap();
@@ -128,7 +129,7 @@ pub(super) fn assert_cleanup(
         _ => None,
     }).collect::<Vec<_>>()[..] else { panic!("one actual borrowed metadata loan") };
     let roots = [owner_of(left_source), owner_of(right_source)].map(EntityId::Value);
-    assert_ne!(roots[0], roots[1]);
+    assert_eq!(roots[0] == roots[1], same_backing);
     for root in roots {
         assert!(prefix.iter().any(|inst| inst.results == [root]
             && matches!(inst.operation, Operation::ContainerConstruct { .. })));
@@ -249,12 +250,28 @@ pub(super) fn assert_cleanup(
         let expected = if is_early {
             retire
                 .into_iter()
-                .chain(["drop right", "drop left"])
+                .chain(
+                    if same_backing {
+                        &["drop left"][..]
+                    } else {
+                        &["drop right", "drop left"][..]
+                    }
+                    .iter()
+                    .copied(),
+                )
                 .collect::<Vec<_>>()
         } else {
             std::iter::once("dispatch")
                 .chain(retire)
-                .chain(["move left", "move right"])
+                .chain(
+                    if same_backing {
+                        &["move left"][..]
+                    } else {
+                        &["move left", "move right"][..]
+                    }
+                    .iter()
+                    .copied(),
+                )
                 .collect()
         };
         eprintln!("actual mixed branch early={is_early}: {actions:?}");
