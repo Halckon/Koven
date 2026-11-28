@@ -709,7 +709,7 @@ fun entry(): Unit {
         (true, "", expected_jump, true),
     ] {
         let mut sources = SourceMap::new();
-        let native = rooted && early.is_empty() && jump == "continue" && !foreign;
+        let native = rooted && early.is_empty() && jump == expected_jump && !foreign;
         let app_text = APP.replace("EARLY", early).replace("JUMP", jump);
         let app_text = if native {
             app_text.replace(ENTRY, NATIVE_ENTRY)
@@ -906,10 +906,16 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             };
             // Both empty Lists use the sentinel: 0 and 1 are their independent Strings.
             // Allocation 2 is the same caller List loaned to both nonempty scans.
-            // The two borrowed results are printed from Strings 3 and 4 respectively.
+            // The borrowed results are printed from Strings 3 and 4 respectively.
+            // The true Break sees one element; the false arm always sees both.
+            let output: &[u8] = if breaks {
+                b"zero false\nzero true\ntwo true\nkept\ncaller first intact\ntwo false\nkept\nkept\ncaller second intact\n"
+            } else {
+                b"zero false\nzero true\ntwo true\nkept\nkept\ncaller first intact\ntwo false\nkept\nkept\ncaller second intact\n"
+            };
             assert_success(
                 &run_counted_allocations_in_order(&llvm, &[0, 1, 3, 4, 2]),
-                b"zero false\nzero true\ntwo true\nkept\nkept\ncaller first intact\ntwo false\nkept\nkept\ncaller second intact\n",
+                output,
             );
         }
     }
