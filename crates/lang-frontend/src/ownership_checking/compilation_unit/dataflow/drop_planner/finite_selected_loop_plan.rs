@@ -441,8 +441,11 @@ mod cuts {
 pub(in super::super) mod coverage;
 mod produce;
 mod recognize;
+pub(super) use produce::IsolatedBreakRoot;
 pub(in super::super) use produce::Ready;
+pub(in super::super) use produce::ScopedBreakReceipt;
 pub(super) use produce::Transaction;
+pub(in super::super) use produce::plan_conditional_break;
 #[cfg(test)]
 pub(in super::super) use produce::plan_selected;
 pub(in super::super) use produce::{Collector, PlannerRejection, Stage};

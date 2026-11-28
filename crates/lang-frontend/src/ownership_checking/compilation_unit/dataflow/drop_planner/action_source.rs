@@ -51,6 +51,22 @@ impl ActionHandle {
         Arc::ptr_eq(&self.identity, &other.identity) && self.index < other.index
     }
 
+    pub(super) fn resolves_finished_drop(
+        &self,
+        observation: &crate::ownership_checking::UnitLoanActionObservation,
+        point: UnitDropPoint,
+        fact: crate::ownership_checking::UnitDropFact,
+    ) -> bool {
+        Arc::ptr_eq(&self.identity, &observation.identity)
+            && observation
+                .action_id(self.index)
+                .and_then(|id| observation.action(&id))
+                == Some(&crate::ownership_checking::UnitLoanAction::Cleanup {
+                    point,
+                    action: UnitIterationCleanupAction::Drop(fact),
+                })
+    }
+
     pub(super) fn same_record(&self, other: &Self) -> bool {
         self.index == other.index && Arc::ptr_eq(&self.identity, &other.identity)
     }
@@ -478,6 +494,95 @@ impl ActionSource {
     // checked on both ends before slicing. Never expose ordinal arithmetic.
     pub(super) fn finite_cleanup_checkpoint(&self) -> ActionHandle {
         self.next_handle()
+    }
+
+    /// No transferable link/id carrier accompanies these exact selected-root
+    /// cleanup records. Dense residual ordinals are never moved or renumbered.
+    pub(super) fn conditional_break_has_no_action_links(&self) -> bool {
+        #[cfg(feature = "d10-catalog-experiment")]
+        if !self.entry_binding_evidence.is_empty() {
+            return false;
+        }
+        self.records
+            .iter()
+            .all(|record| matches!(record, Record::Cleanup(_)))
+            && self.binding_use_sets.is_empty()
+            && self.loop_invariants.is_empty()
+            && self.loop_returns.is_empty()
+            && self.regions.is_empty()
+            && self.binding_regions.is_empty()
+            && self.active_binding_region.is_none()
+            && self.auxiliary_binding_regions.is_empty()
+            && self.active_auxiliary_binding_region.is_none()
+            && self.distinct_auxiliary_binding_regions.is_empty()
+            && self.active_distinct_auxiliary_binding_region.is_none()
+            && self.later_auxiliary_binding_regions.is_empty()
+            && self.active_later_auxiliary_binding_region.is_none()
+            && self.child_regions.is_empty()
+            && self.active_child_region.is_none()
+            && self.dependency_drops.is_empty()
+            && self.auxiliary_retirements.is_empty()
+            && self.distinct_auxiliary_retirements.is_empty()
+            && self.forward_regions.is_empty()
+            && self.branch_forward_regions.is_empty()
+            && self.nested_regions.is_empty()
+            && self.bounded_regions.is_empty()
+            && self.single_regions.is_empty()
+            && self.multi_regions.is_empty()
+            && self.nested_entries.is_empty()
+            && self.nested_handoffs.is_empty()
+            && self.branch_entries.is_empty()
+    }
+
+    /// Test-local immutable cut only; never used by ordinary action queries.
+    pub(super) fn conditional_break_cut_residue(
+        &self,
+        [start, end]: [&ActionHandle; 2],
+        selected: [&ActionHandle; 2],
+        source: crate::name_resolution::SourceUnitId,
+    ) -> Option<impl Iterator<Item = &(PlannerDropPoint, UnitIterationCleanupAction)>> {
+        let _: [(UnitDropPoint, UnitIterationCleanupAction); 2] =
+            self.exact_cleanup_cut([start, end], source)?;
+        if !selected[0].same_record(start)
+            || !Arc::ptr_eq(&self.identity, &selected[1].identity)
+            || selected[1].index != start.index + 1
+        {
+            return None;
+        }
+        let cut = start.index..end.index;
+        Some(
+            self.records
+                .iter()
+                .enumerate()
+                .filter_map(move |(i, row)| match row {
+                    Record::Cleanup(action) if !cut.contains(&i) => Some(action),
+                    _ => None,
+                }),
+        )
+    }
+
+    pub(super) fn conditional_break_drop_handles(
+        &self,
+    ) -> Vec<(
+        ActionHandle,
+        UnitDropPoint,
+        crate::ownership_checking::UnitDropFact,
+    )> {
+        self.records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| match record {
+                Record::Cleanup((_, UnitIterationCleanupAction::Drop(fact))) => Some((
+                    ActionHandle {
+                        identity: self.identity.clone(),
+                        index,
+                    },
+                    fact.point(),
+                    *fact,
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     pub(super) fn shares_action_identity(&self, other: &Self) -> bool {

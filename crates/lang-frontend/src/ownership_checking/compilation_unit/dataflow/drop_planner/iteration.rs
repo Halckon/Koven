@@ -139,6 +139,18 @@ impl DropPlanner<'_, '_> {
             frame.element_active = true;
         }
         self.loop_boundaries.push(self.scope_depth);
+        if self.is_selected_break_prefix(statement_id) {
+            // The exact provider body is a block; enter its ordinary depth
+            // even though the private driver consumes the two direct statements.
+            self.scope_depth += 1;
+            let result = self.capture_selected_break_prefix(std::mem::take(state), body_state);
+            self.scope_depth -= 1;
+            self.loop_boundaries.pop();
+            result?;
+            // The provider-local transaction independently executed the true
+            // lexical remainder. The exact enclosing block consumes the tag.
+            return Ok(self.conditional_break_provider_completed(statement_id));
+        }
         if self.statement(body, &mut body_state)? {
             let finite = self
                 .selected_loop

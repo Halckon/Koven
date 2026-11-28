@@ -4,6 +4,9 @@ use super::*;
 impl DropPlanner<'_, '_> {
     pub(super) fn run(mut self) -> Result<Self, OwnershipCheckingError> {
         for &root in self.checker.parsed.roots() {
+            if self.route_conditional_break_root(root)? {
+                continue;
+            }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             let trace_start = self.origin_probe.as_ref().map(Vec::len);
             #[cfg(feature = "d10-catalog-experiment")]

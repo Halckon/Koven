@@ -51,6 +51,23 @@ impl PlannedBodyContext<'_> {
         let callable_abi = self.callable_abi;
         let callable_plans = self.callable_plans;
         let parsed = parsed_by_source[plan.instance.source_unit().index()];
+        if let Some(facts) = owned.conditional_break(
+            typed,
+            UnitItemId::new(plan.instance.source_unit(), plan.function_item),
+        ) {
+            return closure::rotating_outer::checked_shared::conditional_break::lower(
+                module,
+                sources,
+                parsed,
+                names,
+                typed,
+                source_plan,
+                function_ids,
+                types,
+                plan,
+                &facts,
+            );
+        }
         if let Some(readiness) =
             closure::rotating_outer::checked_shared::selected(owned, typed, &plan.instance)
         {

@@ -199,12 +199,12 @@ pub use ownership_primitive::{
     UnitFieldReplaceOwnershipPlan, UnitOwnershipPrimitiveOwnershipPlan,
 };
 
-#[doc(hidden)]
-pub use compilation_unit::AlternativeOwnedTerminalPlan;
 #[cfg(feature = "loan-observation-test-support")]
 pub use compilation_unit::loan_observation_test_support::{
     legacy_ownership_eq, with_loan_observation,
 };
+#[doc(hidden)]
+pub use compilation_unit::{AlternativeOwnedTerminalPlan, ConditionalBreakInputs};
 
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_borrow_frame;

@@ -107,58 +107,13 @@ pub(super) fn analyze_inner_with_policy(
         #[cfg(test)]
         finite_policy,
     )?;
-    if !dataflow.diagnostics.is_empty()
-        || !typed.has_valid_type_facts()
-        || dataflow.deferred.iter().any(|fact| {
-            fact.reason()
-                == crate::ownership_checking::OwnershipDeferredReason::RecursiveClosureCapture
-        })
-    {
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.loop_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.nested_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.dual_nested_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.after_child_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.wrapped_dual_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.wrapped_after_child_catalogs.clear();
-        #[cfg(feature = "d10-catalog-experiment")]
-        dataflow.split_source_catalogs.clear();
-        dataflow.formed_owned_locals.clear();
-        dataflow.receiver_facts.clear();
-        dataflow.conditional_receiver_deliveries.clear();
-        dataflow.loans.clear();
-        dataflow.loan_action_observations.clear();
-        dataflow.direct_call_loan_ends.clear();
-        dataflow.temporary_argument_unwinds = Default::default();
-        dataflow.string_clone_loan_ends.clear();
-        dataflow.borrow_call_handoffs.clear();
-        dataflow.borrow_call_transports.clear();
-        dataflow.conditional_range_seals.clear();
-        dataflow.paired_range_retirements.clear();
-        dataflow.return_borrow_retirements.clear();
-        dataflow.borrow_binding_transports.clear();
-        dataflow.borrow_forward_transports.clear();
-        dataflow.borrow_call_prefix_ends.clear();
-        dataflow.exclusive_call_prefix_ends.clear();
-        dataflow.receiver_call_prefix_ends.clear();
-        dataflow.receiver_call_return_ends.clear();
-        dataflow.value_deliveries.clear();
-        dataflow.rc_effects.clear();
-        dataflow.construction_plans.clear();
-        dataflow.non_null_assertions.clear();
-        dataflow.nullable_whens.clear();
-        dataflow.ownership_primitives.clear();
-        dataflow.field_replacements.clear();
-        dataflow.drops.clear();
-        dataflow.conditional_receiver_drops.clear();
+    if let Some(candidate) = dataflow.conditional_break_pending.take() {
+        match candidate.validate_raw(&dataflow, typed) {
+            Ok(candidate) => dataflow.conditional_break_pending = Some(candidate),
+            Err(original) => dataflow.diagnostics.push(original),
+        }
     }
+    suppress_failed_execution_facts(&mut dataflow, typed);
 
     #[cfg(feature = "d10-catalog-experiment")]
     let catalogs = std::mem::take(&mut dataflow.catalogs);
@@ -176,6 +131,7 @@ pub(super) fn analyze_inner_with_policy(
     let wrapped_after_child_catalogs = std::mem::take(&mut dataflow.wrapped_after_child_catalogs);
     #[cfg(feature = "d10-catalog-experiment")]
     let split_source_catalogs = std::mem::take(&mut dataflow.split_source_catalogs);
+    let pending = dataflow.conditional_break_pending.take();
     let owned = CompilationUnitOwnership::new(
         typed,
         bindings.into_values().collect(),
@@ -184,6 +140,14 @@ pub(super) fn analyze_inner_with_policy(
         capture,
         dataflow,
     );
+    let owned = if let Some(pending) = pending {
+        match pending.audit_residual(owned) {
+            Ok(checked) => checked,
+            Err((diagnostic, rejected)) => rejected_after_pending(*rejected, typed, diagnostic),
+        }
+    } else {
+        owned
+    };
     #[cfg(feature = "d10-catalog-experiment")]
     {
         Ok((
@@ -391,4 +355,89 @@ pub(crate) fn check_compilation_unit_ownership_recovering(
     typed: &CompilationUnitTypes,
 ) -> Result<CompilationUnitOwnership, OwnershipCheckingError> {
     analyze(sources, inputs, names, environment, typed, false)
+}
+
+/// A failed pending proof cannot leak optimistic execution facts. Keep the
+/// already collected recovery metadata; reconstruct through the ordinary
+/// initializer with a rejected raw outcome and no runtime facts.
+fn rejected_after_pending(
+    rejected: CompilationUnitOwnership,
+    typed: &CompilationUnitTypes,
+    diagnostic: crate::diagnostic::Diagnostic,
+) -> CompilationUnitOwnership {
+    let mut raw = dataflow::Analysis::rejected(diagnostic);
+    suppress_failed_execution_facts(&mut raw, typed);
+    CompilationUnitOwnership::new(
+        typed,
+        rejected.bindings,
+        rejected.call_argument_contracts,
+        rejected.call_receiver_contracts,
+        Default::default(),
+        raw,
+    )
+}
+
+/// Shared raw recovery gate; breaking off a pending transaction must not
+/// expose the optimistic execution facts collected while its diagnostic was held.
+fn suppress_failed_execution_facts(
+    dataflow: &mut dataflow::Analysis,
+    typed: &CompilationUnitTypes,
+) {
+    if !dataflow.diagnostics.is_empty()
+        || !typed.has_valid_type_facts()
+        || dataflow.deferred.iter().any(|fact| {
+            fact.reason()
+                == crate::ownership_checking::OwnershipDeferredReason::RecursiveClosureCapture
+        })
+    {
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.loop_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.nested_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.dual_nested_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.after_child_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.wrapped_dual_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.wrapped_after_child_catalogs.clear();
+        #[cfg(feature = "d10-catalog-experiment")]
+        dataflow.split_source_catalogs.clear();
+        // Usually empty already at this point; a late pending receipt veto
+        // must also discard entered calls and origins collected speculatively.
+        if !dataflow.diagnostics.is_empty() || !typed.has_valid_type_facts() {
+            dataflow.callable_provenance = Default::default();
+        }
+        dataflow.formed_owned_locals.clear();
+        dataflow.receiver_facts.clear();
+        dataflow.conditional_receiver_deliveries.clear();
+        dataflow.loans.clear();
+        dataflow.loan_action_observations.clear();
+        dataflow.direct_call_loan_ends.clear();
+        dataflow.temporary_argument_unwinds = Default::default();
+        dataflow.string_clone_loan_ends.clear();
+        dataflow.borrow_call_handoffs.clear();
+        dataflow.borrow_call_transports.clear();
+        dataflow.conditional_range_seals.clear();
+        dataflow.paired_range_retirements.clear();
+        dataflow.return_borrow_retirements.clear();
+        dataflow.borrow_binding_transports.clear();
+        dataflow.borrow_forward_transports.clear();
+        dataflow.borrow_call_prefix_ends.clear();
+        dataflow.exclusive_call_prefix_ends.clear();
+        dataflow.receiver_call_prefix_ends.clear();
+        dataflow.receiver_call_return_ends.clear();
+        dataflow.value_deliveries.clear();
+        dataflow.rc_effects.clear();
+        dataflow.construction_plans.clear();
+        dataflow.non_null_assertions.clear();
+        dataflow.nullable_whens.clear();
+        dataflow.ownership_primitives.clear();
+        dataflow.field_replacements.clear();
+        dataflow.drops.clear();
+        dataflow.conditional_receiver_drops.clear();
+    }
 }

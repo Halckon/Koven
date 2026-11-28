@@ -33,6 +33,8 @@ pub(in crate::ssa) fn lower_unit_from_facts(
 }
 
 #[cfg(test)]
+mod conditional_break_intake;
+#[cfg(test)]
 mod finite_owned_route;
 
 mod root_set;

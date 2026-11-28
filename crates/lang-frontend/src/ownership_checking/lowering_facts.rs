@@ -54,6 +54,16 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact conditional Break payload for a named body, not flat facts.
+    #[doc(hidden)]
+    fn conditional_break(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<super::ConditionalBreakInputs<'_>> {
+        None
+    }
+
     /// Flat facts do not authorize a named body with a partitioned scope.
     fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
         self.requires_shared_rotation(item)
@@ -515,7 +525,22 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.named_direct(typed, owner, item)
     }
 
+    fn conditional_break(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<super::ConditionalBreakInputs<'_>> {
+        self.conditional_break.as_ref()?.inputs(self, typed, item)
+    }
+
     fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
+        if self
+            .conditional_break
+            .as_ref()
+            .is_some_and(|plan| plan.item() == item)
+        {
+            return true;
+        }
         self.has_published_shared_rotation(item) || self.has_named_direct(item)
     }
 
@@ -962,34 +987,4 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
 }
 
-// Inherent dyn helpers retain the original stable filter order without boxing iterators.
-impl dyn UnitLoweringFacts + '_ {
-    /// A missing evaluation is distinct from an evaluated operand known to exit.
-    #[must_use]
-    pub fn interpolation_operand_completes(&self, operand: UnitExpressionId) -> Option<bool> {
-        let evaluations = self.interpolation_evaluations();
-        evaluations
-            .binary_search_by_key(&operand, |entry| entry.operand())
-            .ok()
-            .map(|index| evaluations[index].completes())
-    }
-
-    /// Contracts for one original call, in source argument order.
-    pub fn call_argument_contracts_for(
-        &self,
-        call: UnitExpressionId,
-    ) -> impl Iterator<Item = &UnitCallArgumentOwnershipContract> {
-        self.call_argument_contracts()
-            .iter()
-            .filter(move |contract| contract.call() == call)
-    }
-    /// Captures for one original lambda, in source order.
-    pub fn captures_of(
-        &self,
-        lambda: UnitExpressionId,
-    ) -> impl Iterator<Item = &UnitClosureCaptureDescriptor> {
-        self.captures()
-            .iter()
-            .filter(move |capture| capture.lambda() == lambda)
-    }
-}
+mod queries;

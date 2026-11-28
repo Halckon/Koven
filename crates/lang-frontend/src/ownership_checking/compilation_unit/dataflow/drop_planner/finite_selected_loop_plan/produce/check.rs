@@ -46,9 +46,27 @@ impl Collector {
         declaration: DeclarationId,
         item: UnitItemId,
     ) -> Result<Self, super::super::recognize::ShapeRejection> {
-        let (site, tail) = super::super::recognize::recognize(checker, declaration, item)?;
+        Self::begin_mode(checker, declaration, item, None)
+    }
+
+    pub(in super::super::super::super) fn begin_break(
+        checker: &Checker<'_>,
+        declaration: DeclarationId,
+        item: UnitItemId,
+        jump: crate::ast::ExpressionId,
+    ) -> Result<Self, super::super::recognize::ShapeRejection> {
+        Self::begin_mode(checker, declaration, item, Some(jump))
+    }
+
+    fn begin_mode(
+        checker: &Checker<'_>,
+        declaration: DeclarationId,
+        item: UnitItemId,
+        jump: Option<crate::ast::ExpressionId>,
+    ) -> Result<Self, super::super::recognize::ShapeRejection> {
+        let (site, tail) = super::super::recognize::recognize(checker, declaration, item, jump)?;
         Ok(Self {
-            armed: ArmedSite { site, tail },
+            armed: ArmedSite { site, tail, jump },
             owner: checker.typed.analysis_owner().clone(),
             next: Stage::Entry,
             failed: None,
@@ -73,6 +91,14 @@ impl Collector {
             .next
             .as_ref()
             .filter(|_| flows.breaks.is_none() && flows.continues.is_none());
+        let state = if self.armed.jump.is_some() && stage == Stage::Completed {
+            flows
+                .breaks
+                .as_ref()
+                .filter(|_| flows.next.is_none() && flows.continues.is_none())
+        } else {
+            state
+        };
         if let Some(state) = state {
             self.state(stage, state);
         } else if self.failed.is_none() {

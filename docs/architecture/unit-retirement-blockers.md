@@ -116,8 +116,9 @@ D10-01 区分两个没有条件 RHS 的替换原例。原样 230 B
 尚缺的是把字段 1 所持的 `xs` 借用跨实际回边传到终端：`plan_terminal_suffix` 需要在真实零轮与完成前驱分别核对所选状态，使稳态旧、新包装持有不同借用身份，退役旧包装不结束新借用；终端须先调用并退役实际选中的包装，再唯一释放 `xs`。首轮证据不替代这个合同。
 
 
-`loop_carried_conditional_closure_preserves_sources_on_break` 继续保留。原样 215 B 在严格 Unit 两布局仅报 L0164，未发布运行时事实。隔离同次观测中，真臂实际返回选中闭包，旧薄 `f` 尚在；普通分支清理却同时释放两根 List，包括该闭包仍借用的 `xs`。此次未得到选中的 Break 或终端事实。
+`loop_carried_conditional_closure_preserves_sources_on_break` 继续保留。原样 215 B 在严格 Unit 两布局仅报 L0164，未发布运行时事实。隔离同次观测中，真臂实际返回选中闭包，旧薄 `f` 尚在；普通分支清理却同时释放两根 List，包括该闭包仍借用的 `xs`。该早期隔离观测尚未得到选中的 Break 或终端事实。
 验收需要在两个真实前驱中分别携带所选 RHS 的闭包和根借用，经实际赋值、Break 的元素及 provider 清理到同一选中实例的终端；零轮不读取新闭包。不可以合流后的同一个 `f` 代替所选实例，也不组合已有单根 Break 与双根落底证据来退役该用例。
+[原样普通应用回归](../../crates/lang-codegen/src/ssa/unit_lower/orchestrate/conditional_break_intake.rs)现已实现上述对应关系。两布局由真实入口调度原 reader；SSA 的实际闭包、子借用与根身份随 Break 保留，提前释放根的变异被 verifier 拒绝。Mac 原生分别验证零轮、真臂、假臂，每路两份 List 各释放一次；真臂和零轮为 `ys → xs`，假臂为 `xs → ys`。额外语句、错误的源码身份或无关源码真实诊断不准入。该旧见证待单独退役；相邻的落底和 Continue 不随之移除。
 
 D10-01 的有限拥有式捕获图正例已迁移：[原样 170 B 的独立双布局 SSA 见证](../../crates/lang-codegen/src/ssa/refine/build/container_for/first_borrowed_rebind/owned_nested_loop/prior_thin/tests.rs)（`85bb2546`）
 核对三个不同的薄函数目标和唯一的具体闭包布局：捕获字段 0 拥有实际 g，且实际 thunk 只经该字段的 Shared loan 和 CallableView 调用 g。

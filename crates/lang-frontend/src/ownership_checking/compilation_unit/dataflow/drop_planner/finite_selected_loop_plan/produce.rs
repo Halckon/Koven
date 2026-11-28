@@ -1,16 +1,16 @@
 //! Source-local planner transaction; no raw ownership plan publication.
 use super::super::super::Checker;
-#[cfg(test)]
 use super::super::liveness;
 use super::super::{DropPlanner, OwnedValue, ValueState};
 use super::*;
 use crate::ast::{ExpressionId, StatementId};
-#[cfg(test)]
 use crate::ownership_checking::OwnershipCheckingError;
+use crate::parser::Expression;
 
 pub(in super::super::super) struct ArmedSite {
     site: Site,
     tail: StatementId,
+    jump: Option<ExpressionId>,
 }
 
 mod check;
@@ -27,6 +27,9 @@ pub(in super::super) struct Transaction {
     armed: ArmedSite,
     arms: [Option<OnArm>; 2],
     commit: Option<(OwnedValue, UnitDropFact, [ActionHandle; 2])>,
+    break_prefix: Option<Result<BreakPrefix, &'static str>>,
+    break_scope_completed: Option<[BreakScopeCut; 2]>,
+    break_scope_start: Option<BreakScopeCut>,
 }
 
 fn value(state: &ValueState, symbol: UnitSymbolId) -> Option<&OwnedValue> {
@@ -41,6 +44,9 @@ impl Transaction {
             armed,
             arms: [None, None],
             commit: None,
+            break_prefix: None,
+            break_scope_completed: None,
+            break_scope_start: None,
         }
     }
 
@@ -135,7 +141,8 @@ pub(in super::super::super) fn plan_selected(
     checker: &Checker<'_>,
     ready: Ready,
 ) -> Result<Result<CheckedCandidate, PlannerRejection>, OwnershipCheckingError> {
-    if !Arc::ptr_eq(checker.typed.analysis_owner(), &ready.owner)
+    if ready.armed.jump.is_some()
+        || !Arc::ptr_eq(checker.typed.analysis_owner(), &ready.owner)
         || !checker.typed.has_valid_type_facts()
         || !checker.checker_deferred.is_empty()
         || !matches!(checker.diagnostics.as_slice(), [only]
@@ -375,4 +382,538 @@ impl DropPlanner<'_, '_> {
         plan.template = Some(Box::new(coverage.template().clone()));
         Some(plan)
     }
+}
+
+struct BreakPrefix {
+    zero: (ActionSource, ActionHandle, Vec<LocatedAction>),
+    arms: [BreakArm; 2],
+}
+
+struct BreakScopeCut {
+    flat: usize,
+    action: ActionHandle,
+}
+
+struct ParentBranchDrop {
+    fact_ordinal: usize,
+    append: [ActionHandle; 2],
+    emitted: ActionHandle,
+}
+
+struct BreakArm {
+    closure: ExpressionId,
+    root: OwnedValue,
+    state: ValueState,
+    rows: Vec<super::super::PlannerDropFact>,
+    parent_drop: ParentBranchDrop,
+    actions: Option<ActionSource>,
+    commit: Vec<super::super::PlannerDropFact>,
+    jump: Vec<(UnitDropPoint, Action)>,
+    terminal: Vec<(UnitDropPoint, Action)>,
+}
+
+impl DropPlanner<'_, '_> {
+    pub(in super::super) fn is_selected_break_prefix(&self, provider: UnitStatementId) -> bool {
+        self.selected_loop
+            .as_ref()
+            .is_some_and(|txn| txn.armed.jump.is_some() && txn.provider(provider))
+    }
+
+    pub(in super::super) fn conditional_break_provider_completed(
+        &self,
+        provider: UnitStatementId,
+    ) -> bool {
+        self.selected_loop.as_ref().is_some_and(|txn| {
+            txn.provider(provider)
+                && txn.armed.jump.is_some()
+                && matches!(txn.break_prefix, Some(Ok(_)))
+        })
+    }
+
+    pub(in super::super) fn start_conditional_break_scope(&mut self, scope: StatementId) {
+        if let Some(txn) = self
+            .selected_loop
+            .as_mut()
+            .filter(|txn| txn.armed.jump.is_some() && txn.armed.site.scope.statement() == scope)
+        {
+            assert!(txn.break_scope_start.is_none());
+            txn.break_scope_start = Some(BreakScopeCut {
+                flat: self.facts.len(),
+                action: self.iteration_actions.finite_cleanup_checkpoint(),
+            });
+        }
+    }
+
+    pub(in super::super) fn complete_conditional_break_scope(
+        &mut self,
+        scope: StatementId,
+        provider: StatementId,
+        remaining: &[StatementId],
+    ) -> Option<bool> {
+        let txn = self
+            .selected_loop
+            .as_mut()
+            .filter(|txn| txn.armed.jump.is_some())?;
+        let Some(Ok(_)) = txn.break_prefix.as_ref() else {
+            return None;
+        };
+        let site = txn.armed.site;
+        if site.scope.statement() != scope || site.provider.statement() != provider {
+            return None;
+        }
+        let complete = txn.break_scope_completed.is_none()
+            && remaining == [site.tail.statement()]
+            && txn.break_scope_start.is_some();
+        if complete {
+            txn.break_scope_completed = Some([
+                txn.break_scope_start
+                    .take()
+                    .expect("observed owning scope entry"),
+                BreakScopeCut {
+                    flat: self.facts.len(),
+                    action: self.iteration_actions.finite_cleanup_checkpoint(),
+                },
+            ]);
+        }
+        if !complete {
+            txn.break_prefix = Some(Err("unexpected remainder after owned analyzed scope"));
+        }
+        Some(complete)
+    }
+
+    pub(in super::super) fn capture_selected_break_prefix(
+        &mut self,
+        zero: ValueState,
+        mut entered: ValueState,
+    ) -> Result<(), OwnershipCheckingError> {
+        let mut txn = self.selected_loop.take().expect("exact active prefix");
+        let result: Result<Result<BreakPrefix, &'static str>, OwnershipCheckingError> = (|| {
+            let site = txn.armed.site;
+            let Some(Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(other),
+                ..
+            }) = self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(site.rhs.expression())
+                .ok()
+                .map(|node| node.payload().clone())
+            else {
+                return Ok(Err("lost exact RHS"));
+            };
+            let frame = |state: &ValueState, active| {
+                matches!(state.iterations.as_slice(), [frame]
+                if frame.matches_completed_continue_frame(site.provider, site.provider_source, active))
+            };
+            if txn.break_prefix.is_some()
+                || !frame(&zero, false)
+                || !frame(&entered, true)
+                || zero.closures.get(&site.holder) != Some(&site.initial.expression())
+                || !site.roots.iter().all(|root| value(&zero, *root).is_some())
+            {
+                return Ok(Err("not the actual independent zero and guarded delivery"));
+            }
+            entered.replacements.push(site.holder);
+            if !self.expression(
+                condition,
+                super::super::DropExpressionUse::Read,
+                &mut entered,
+            )? || self.checker.ordinary_condition_outcomes(condition) != (true, true)
+            {
+                return Ok(Err("not both actual normal Boolean arms"));
+            }
+            let mut then_state = entered.clone(); // the same genuine Boolean fork as owner_if_edges
+            let usage = self.control_result_usage(site.rhs.expression());
+            let mut arms = Vec::new();
+            for (role, body, state) in [(0, then_branch, &mut then_state), (1, other, &mut entered)]
+            {
+                let rhs = site.rhs.expression();
+                let row_start = self.facts.len();
+                self.drop_branch_entry(rhs, role, &[], state);
+                let (tail, evaluated) = self.evaluate_control_body(body, usage, state)?;
+                let Some(tail) = tail.filter(|_| evaluated.continues) else {
+                    return Ok(Err("no actual normally completing arm tail"));
+                };
+                let Some(closure) = self.closure_origin(tail, state)? else {
+                    return Ok(Err("no actual concrete arm formation"));
+                };
+                let descriptor = site.captures[role];
+                let selected = site.roots[role];
+                let Some(root) = value(state, selected).cloned() else {
+                    return Ok(Err("selected root disappeared before branch cleanup"));
+                };
+                if self.checker.unit_expression(closure) != descriptor.lambda()
+                    || descriptor.source() != UnitClosureCaptureSource::Symbol(selected)
+                    || descriptor.borrow_kind() != Some(LoanKind::Shared)
+                    || self.closure_value_asap(closure, state)? != Some(true)
+                    || value(&zero, selected) != Some(&root)
+                    || state.closures.get(&site.holder) != Some(&site.initial.expression())
+                    || state.replacements.as_slice() != [site.holder]
+                    || !frame(state, true)
+                {
+                    return Ok(Err(
+                        "wrong actual tail, root, replacement, or provider provenance",
+                    ));
+                }
+                let start = self.iteration_actions.finite_cleanup_checkpoint();
+                let previous = self.iteration_actions.len();
+                self.drop_branch_exit_preserving(rhs, role, state, Some(selected));
+                let stop = self.iteration_actions.finite_cleanup_checkpoint();
+                let rows: Vec<_> = self.facts[row_start..].to_vec();
+                let unselected = site.roots[1 - role];
+                let legitimate_early_drop = matches!(rows.as_slice(), [] if value(state, unselected).is_some())
+                    || matches!(rows.as_slice(), [row]
+                        if row.point() == (PlannerDropPoint::BranchExit { control: rhs, branch: role })
+                            && row.target() == super::super::PlannerDropTarget::Named(unselected)
+                            && value(state, unselected).is_none());
+                if value(state, selected) != Some(&root) || !legitimate_early_drop {
+                    return Ok(Err("unexpected branch cleanup/selected Shared backing"));
+                }
+                let [drop] = rows.as_slice() else {
+                    return Ok(Err("missing unique actual branch Drop"));
+                };
+                let Some((_, emitted)) = self.iteration_actions.newly_recorded_drop(
+                    previous,
+                    drop.point(),
+                    drop.into_unit(site.rhs.source_unit()),
+                ) else {
+                    return Ok(Err("missing actual branch action handle"));
+                };
+                if !emitted.same_record(&start) {
+                    return Ok(Err("branch drop did not start at its authored append cut"));
+                }
+                arms.push(BreakArm {
+                    parent_drop: ParentBranchDrop {
+                        fact_ordinal: row_start,
+                        append: [start, stop],
+                        emitted,
+                    },
+                    actions: None,
+                    closure,
+                    root,
+                    state: std::mem::take(state),
+                    rows,
+                    commit: Vec::new(),
+                    jump: Vec::new(),
+                    terminal: Vec::new(),
+                });
+            }
+            let Ok(mut arms): Result<[BreakArm; 2], _> = arms.try_into() else {
+                return Ok(Err("missing alternate actual arm"));
+            };
+            let Some(jump) = txn.armed.jump else {
+                return Ok(Err("missing qualified Break"));
+            };
+            for arm in &mut arms {
+                if let Err(reason) = self.advance_selected_break_arm(site, jump, arm)? {
+                    return Ok(Err(reason));
+                }
+            }
+            let zero = match self.finish_selected_break_zero(site, zero)? {
+                Ok(rows) => rows,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            Ok(Ok(BreakPrefix { zero, arms }))
+        })(
+        );
+        txn.break_prefix = Some(result?);
+        self.selected_loop = Some(txn);
+        Ok(())
+    }
+}
+
+impl DropPlanner<'_, '_> {
+    fn advance_selected_break_arm(
+        &mut self,
+        site: Site,
+        jump: ExpressionId,
+        arm: &mut BreakArm,
+    ) -> Result<Result<(), &'static str>, OwnershipCheckingError> {
+        let assignment = site.assignment.expression();
+        let Expression::Assignment {
+            target,
+            operator,
+            value: rhs,
+            ..
+        } = *self
+            .checker
+            .parsed
+            .ast()
+            .expressions()
+            .get(assignment)?
+            .payload()
+        else {
+            return Ok(Err("missing exact assignment"));
+        };
+        if operator != crate::parser::AssignmentOperator::Assign
+            || rhs != site.rhs.expression()
+            || !matches!(
+                self.checker.parsed.ast().expressions().get(jump)?.payload(),
+                Expression::Break { .. }
+            )
+            || arm.state.replacements.as_slice() != [site.holder]
+            || arm.state.closures.get(&site.holder) != Some(&site.initial.expression())
+            || value(&arm.state, arm.root.symbol) != Some(&arm.root)
+        {
+            return Ok(Err("invalid incoming actual replacement"));
+        }
+        arm.state.replacements.pop();
+        // Each actual arm owns its state. Give its continuation a fresh action
+        // sink so equal static Drop rows on different edges cannot deduplicate.
+        // No Checker, RHS condition, arm expression, or provider is replayed.
+        let mut lane = DropPlanner::with_indices(self.checker, self.liveness.share(), Some(self));
+        lane.owner_observation_enabled = false;
+        lane.scope_depth = self.scope_depth;
+        lane.loop_boundaries
+            .extend_from_slice(&self.loop_boundaries);
+        lane.binding_depths.extend(
+            arm.state
+                .values
+                .iter()
+                .map(|owner| (owner.symbol, owner.scope_depth)),
+        );
+        let old = value(&arm.state, site.holder).ok_or("lost prior thin holder");
+        let Ok(old) = old else {
+            return Ok(Err("lost prior thin holder"));
+        };
+        let old_origin = old.origin;
+        if !lane.commit_normal_assignment(
+            assignment,
+            target,
+            operator,
+            rhs,
+            (Some(arm.closure), Some(true)),
+            &mut arm.state,
+        )? {
+            return Ok(Err("assignment did not complete"));
+        }
+        let Some(installed) = value(&arm.state, site.holder).cloned() else {
+            return Ok(Err("ordinary commit did not install holder"));
+        };
+        if installed.origin != site.assignment_origin
+            || arm.state.closures.get(&site.holder) != Some(&arm.closure)
+            || value(&arm.state, arm.root.symbol) != Some(&arm.root)
+            || !matches!(lane.facts.as_slice(), [row]
+                if row.point() == PlannerDropPoint::AfterExpression(rhs)
+                    && row.target() == super::super::PlannerDropTarget::Named(site.holder)
+                    && row.into_unit(site.rhs.source_unit()).value_origin() == old_origin)
+        {
+            return Ok(Err(
+                "wrong old-thin retirement or installed selected holder",
+            ));
+        }
+        arm.commit = lane.facts.clone();
+        let start = lane.iteration_actions.break_checkpoint();
+        if lane.owner_loop_jump_expression(jump, false, &mut arm.state)? {
+            return Ok(Err("original Break returned a normal continuation"));
+        }
+        let jump_point = UnitDropPoint::ControlTransfer(self.checker.unit_expression(jump));
+        arm.jump = lane
+            .iteration_actions
+            .break_cleanup_since(start)
+            .map(|(point, action)| (point.into_unit(site.rhs.source_unit()), action.clone()))
+            .collect();
+        let expected = [
+            (
+                jump_point,
+                Action::EndBinding {
+                    statement: site.provider,
+                    symbol: site.element,
+                },
+            ),
+            (jump_point, Action::EndElement(site.provider)),
+            (jump_point, Action::FinishProvider(site.provider)),
+            (jump_point, Action::EndSource(site.provider)),
+        ];
+        if arm.jump != expected
+            || lane.facts != arm.commit
+            || !lane.resource_deferred.is_empty()
+            || !arm.state.iterations.is_empty()
+            || value(&arm.state, site.holder) != Some(&installed)
+            || arm.state.closures.get(&site.holder) != Some(&arm.closure)
+            || value(&arm.state, arm.root.symbol) != Some(&arm.root)
+        {
+            return Ok(Err("wrong actual named Break cleanup or post-jump custody"));
+        }
+        // The actual lexical continuation is outside the original loop; do
+        // not re-enter the provider (or run the tail in the parent traversal).
+        lane.loop_boundaries.pop();
+        lane.scope_depth -= 1;
+        let start = lane.iteration_actions.finite_cleanup_checkpoint();
+        if !lane.statement(site.tail.statement(), &mut arm.state)? {
+            return Ok(Err("selected original terminal did not complete"));
+        }
+        let end = lane.iteration_actions.finite_cleanup_checkpoint();
+        let Some(rows) = lane
+            .iteration_actions
+            .exact_cleanup_cut::<3>([&start, &end], site.function.source_unit())
+        else {
+            return Ok(Err("wrong selected terminal action width"));
+        };
+        let returned = UnitDropPoint::CallReturn(site.terminal);
+        if rows[0]
+            != (
+                returned,
+                Action::EndCaptureLoan {
+                    closure: self.checker.unit_expression(arm.closure),
+                    source: UnitClosureCaptureSource::Symbol(arm.root.symbol),
+                },
+            )
+            || !break_drop_matches(site, &rows[1], returned, site.holder, installed.origin)
+            || !break_drop_matches(site, &rows[2], returned, arm.root.symbol, arm.root.origin)
+            || !break_terminal_consumed(site, &lane, &arm.state)
+        {
+            return Ok(Err(
+                "selected terminal changed custody or used the wrong cleanup order",
+            ));
+        }
+        arm.terminal = Vec::from(rows);
+        arm.actions = Some(lane.iteration_actions);
+        Ok(Ok(()))
+    }
+
+    fn finish_selected_break_zero(
+        &mut self,
+        site: Site,
+        mut zero: ValueState,
+    ) -> Result<
+        Result<(ActionSource, ActionHandle, Vec<LocatedAction>), &'static str>,
+        OwnershipCheckingError,
+    > {
+        let mut lane = DropPlanner::with_indices(self.checker, self.liveness.share(), Some(self));
+        lane.scope_depth = self.scope_depth - 1;
+        lane.owner_observation_enabled = false;
+        lane.binding_depths.extend(
+            zero.values
+                .iter()
+                .map(|owner| (owner.symbol, owner.scope_depth)),
+        );
+        let Some(thin) = value(&zero, site.holder).cloned() else {
+            return Ok(Err("zero lost thin holder"));
+        };
+        if zero.closures.get(&site.holder) != Some(&site.initial.expression())
+            || !matches!(zero.iterations.as_slice(), [frame]
+                if frame.matches_completed_continue_frame(site.provider, site.provider_source, false))
+        {
+            return Ok(Err("invalid actual zero predecessor"));
+        }
+        let first = lane.iteration_actions.finite_cleanup_checkpoint();
+        lane.finish_iteration(
+            PlannerDropPoint::LoopExit(site.provider.statement()),
+            crate::ownership_checking::UnitIterationExitKind::Exhaustion,
+            &mut zero,
+        );
+        lane.drop_loop_exit(site.provider.statement(), &mut zero);
+        if value(&zero, site.holder) != Some(&thin)
+            || !lane.statement(site.tail.statement(), &mut zero)?
+        {
+            return Ok(Err("lost genuine zero thin terminal"));
+        }
+        let Some(rows) = lane
+            .iteration_actions
+            .exact_worker_cleanups::<5>(site.function.source_unit())
+        else {
+            return Ok(Err("wrong zero action width"));
+        };
+        let exit = UnitDropPoint::LoopExit(site.provider);
+        let returned = UnitDropPoint::CallReturn(site.terminal);
+        if rows[0] != (exit, Action::FinishProvider(site.provider))
+            || rows[1] != (exit, Action::EndSource(site.provider))
+            || !break_drop_matches(site, &rows[2], exit, site.roots[1], site.root_origins[1])
+            || !break_drop_matches(site, &rows[3], exit, site.roots[0], site.root_origins[0])
+            || !break_drop_matches(site, &rows[4], returned, site.holder, thin.origin)
+            || !break_terminal_consumed(site, &lane, &zero)
+        {
+            return Ok(Err(
+                "zero exit or thin terminal order does not match actual rows",
+            ));
+        }
+        Ok(Ok((lane.iteration_actions, first, Vec::from(rows))))
+    }
+}
+
+fn break_drop_matches(
+    site: Site,
+    row: &(UnitDropPoint, Action),
+    point: UnitDropPoint,
+    symbol: UnitSymbolId,
+    origin: Span,
+) -> bool {
+    matches!(row, (at, Action::Drop(fact)) if *at == point && site.drop_matches(*fact, point, symbol, origin))
+}
+
+fn break_terminal_consumed(site: Site, lane: &DropPlanner<'_, '_>, state: &ValueState) -> bool {
+    state.iterations.is_empty()
+        && state.values.is_empty()
+        && state.closures.is_empty()
+        && state.closure_asap.is_empty()
+        && state.this.is_none()
+        && state.replacements.is_empty()
+        && state.borrow_bindings.is_empty()
+        && state.pending_borrow_results.is_empty()
+        && state.pending_loans.is_empty()
+        && state.pending_borrows.is_empty()
+        && state.pending_capture_borrows.is_empty()
+        && state.pending_temporaries.is_empty()
+        && state.borrow_call_transports.is_empty()
+        && state.borrow_binding_transports.is_empty()
+        && state.borrow_forward_transports.is_empty()
+        && lane.resource_deferred.is_empty()
+        && [site.holder, site.roots[0], site.roots[1]]
+            .into_iter()
+            .all(|symbol| value(state, symbol).is_none() && !state.closures.contains_key(&symbol))
+}
+
+mod break_root;
+pub(in super::super) use break_root::IsolatedBreakRoot;
+mod break_receipt;
+pub(in super::super::super) use break_receipt::ScopedBreakReceipt;
+
+pub(in super::super::super) fn plan_conditional_break(
+    checker: &Checker<'_>,
+    ready: Ready,
+) -> Result<break_receipt::IsolatedCheck, String> {
+    if ready.armed.jump.is_none()
+        || !Arc::ptr_eq(checker.typed.analysis_owner(), &ready.owner)
+        || !checker.typed.has_valid_type_facts()
+        || !checker.checker_deferred.is_empty()
+    {
+        return Err("invalid scoped typed owner or deferred Checker".into());
+    }
+    let liveness = liveness::build(checker, true).map_err(|error| format!("{error:?}"))?;
+    if !liveness.deferred.is_empty() {
+        return Err("deferred liveness".into());
+    }
+    let mut planner = DropPlanner::new(checker, liveness);
+    planner.selected_loop = Some(Box::new(Transaction::new(ready.armed)));
+    planner.iteration_actions.enabled = true;
+    let mut planner = planner.run().map_err(|error| format!("{error:?}"))?;
+    if !planner.resource_deferred.is_empty() {
+        return Err("deferred residual Planner".into());
+    }
+    let isolated = planner
+        .isolated_conditional_break
+        .take()
+        .ok_or("missing isolated actual root")?
+        .0?;
+    let jump = checker.unit_expression(isolated.txn.armed.jump.ok_or("missing exact jump")?);
+    let scoped = ScopedBreakReceipt::seal(
+        isolated.txn.armed.site,
+        jump,
+        ready.owner,
+        isolated
+            .txn
+            .break_prefix
+            .ok_or("missing actual analyzed provider")??,
+        isolated.actions,
+        isolated.facts,
+        isolated.scope,
+        isolated.template,
+    )
+    .ok_or("incomplete or mismatched affine Break rows")?;
+    scoped.with_finalized_actual_residual(planner)
 }

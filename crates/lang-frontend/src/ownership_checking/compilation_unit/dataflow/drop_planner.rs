@@ -239,6 +239,7 @@ struct DropPlanner<'a, 'checker> {
     active_same_backing_scope: Option<&'a SameBackingScope>,
     mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
     selected_loop: Option<Box<finite_selected_loop_plan::Transaction>>,
+    isolated_conditional_break: Option<finite_selected_loop_plan::IsolatedBreakRoot>,
     completed_selected_loop: Option<
         Result<finite_selected_loop_plan::Plan, finite_selected_loop_plan::PlannerRejection>,
     >,
@@ -383,6 +384,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             completed_continue: None,
             skipped_direct: None,
             selected_loop: None,
+            isolated_conditional_break: None,
             completed_selected_loop: None,
             mixed_break_active: None,
             mixed_break_completed: Vec::new(),
@@ -543,7 +545,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     && self.comma_when.begin(self.checker, id, &elements);
                 self.scope_depth += 1;
                 let frame = self.scope_depth;
-                for element in elements {
+                self.start_conditional_break_scope(id);
+                let mut remaining = elements.into_iter();
+                while let Some(element) = remaining.next() {
                     if !self.statement(element, state)? {
                         self.scope_depth -= 1;
                         self.comma_when.end(comma_when, false);
@@ -552,6 +556,17 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                             self.mixed_break_active = None;
                         }
                         return Ok(false);
+                    }
+                    if let Some(completion) =
+                        self.complete_conditional_break_scope(id, element, remaining.as_slice())
+                    {
+                        self.scope_depth -= 1;
+                        self.comma_when.end(comma_when, completion);
+                        if mixed {
+                            self.mixed_owned_wrapper = None;
+                            self.mixed_break_active = None;
+                        }
+                        return Ok(completion);
                     }
                 }
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
@@ -827,11 +842,21 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
     }
 
     fn drop_branch_exit(&mut self, control: ExpressionId, branch: usize, state: &mut ValueState) {
+        self.drop_branch_exit_preserving(control, branch, state, None);
+    }
+
+    fn drop_branch_exit_preserving(
+        &mut self,
+        control: ExpressionId,
+        branch: usize,
+        state: &mut ValueState,
+        protected: Option<UnitSymbolId>,
+    ) {
         let live_after = &self.liveness.expression_after[control.index()];
         let symbols = state
             .values
             .iter()
-            .filter(|value| !live_after.contains(&value.symbol))
+            .filter(|value| Some(value.symbol) != protected && !live_after.contains(&value.symbol))
             .map(|value| value.symbol)
             .collect::<Vec<_>>();
         for symbol in symbols.into_iter().rev() {

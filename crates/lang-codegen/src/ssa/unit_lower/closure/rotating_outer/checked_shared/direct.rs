@@ -75,15 +75,7 @@ pub(in crate::ssa::unit_lower) fn lower(
         .ok_or_else(missing)?;
     let mut reader_ids = Vec::with_capacity(2);
     for loan in readers {
-        let call = typed.call(loan.call()).ok_or_else(missing)?;
-        let UnitCallTarget::Declaration(reader) = call.target() else {
-            return Err(missing());
-        };
-        reader_ids.push(
-            *function_ids
-                .get(&UnitFunctionInstanceKey::new(reader, vec![]))
-                .ok_or_else(missing)?,
-        );
+        reader_ids.push(reader_instance(typed, function_ids, loan, span)?);
     }
     for ty in [BuiltinType::Int, BuiltinType::Boolean] {
         types.intern(
@@ -96,76 +88,17 @@ pub(in crate::ssa::unit_lower) fn lower(
     let mut callables = BTreeMap::new();
     let mut thunks = Vec::with_capacity(2);
     for ((expression, body, callable_ty, capture), root) in declared.into_iter().zip(roots) {
-        if capture.lambda() != expression
-            || capture.source() != UnitClosureCaptureSource::Symbol(root)
-            || capture.mode() != ClosureCaptureMode::Shared
-            || capture.effect() != ClosureCaptureEffect::Borrow
-            || capture.borrow_kind() != Some(LoanKind::Shared)
-            || typed.expression_type(expression) != Some(callable_ty)
-        {
-            return Err(missing());
-        }
-        let at = capture.reference_span();
-        let ty = types.intern(module, typed, capture.ty(), at)?;
-        let storage = capture_layout::shared_capture_storage(module, ty, at)?;
-        let identity = format!(
-            "unit.direct.s{}.d{}.e{}",
-            source.index(),
-            owner.index(),
-            expression.expression().index()
-        );
-        let (callable, environment, params) = declaration::environment(
+        let (callable, thunk) = declare_shared_arm(
             module,
-            &identity,
-            CallableSignature {
-                parameters: vec![],
-                returns: vec![],
-                never_returns: false,
-            },
-            vec![],
-            vec![storage],
-            vec![ClosureCaptureType {
-                mode: SsaCaptureMode::Shared,
-                ty,
-            }],
-            at,
+            types,
+            typed,
+            (item, owner),
+            (expression, body, callable_ty, capture),
+            root,
+            span,
         )?;
-        let thunk = declaration::thunk(module, &identity, callable, vec![], params, at)?;
-        callables.insert(
-            expression,
-            RefineCallable {
-                callable,
-                thunk,
-                captures: vec![RefineCapture {
-                    symbol: root,
-                    ty,
-                    mode: capture.mode(),
-                    effect: capture.effect(),
-                    checked_callable_layout: false,
-                    captured_view: None,
-                }],
-            },
-        );
-        thunks.push((
-            thunk,
-            RefineThunk {
-                enclosing: None,
-                expression,
-                body: body.statement(),
-                result: None,
-                environment: Some(environment),
-                captures: vec![RefineThunkCapture {
-                    symbol: root,
-                    ty: capture.ty(),
-                    target: ty,
-                    captured_view: false,
-                    storage,
-                    callable_view: None,
-                    mode: capture.mode(),
-                    span: at,
-                }],
-            },
-        ));
+        callables.insert(expression, callable);
+        thunks.push(thunk);
     }
     let resolution = names
         .names()
@@ -226,4 +159,111 @@ pub(in crate::ssa::unit_lower) fn lower(
             .get_mut(plan.id.index())
             .ok_or_else(missing)?,
     )
+}
+
+pub(super) fn reader_instance(
+    typed: &CompilationUnitTypes,
+    function_ids: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
+    loan: &lang_frontend::ownership_checking::UnitLoanFact,
+    span: Span,
+) -> Result<FunctionId, LoweringError> {
+    let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
+    let call = typed.call(loan.call()).ok_or_else(missing)?;
+    let UnitCallTarget::Declaration(reader) = call.target() else {
+        return Err(missing());
+    };
+    function_ids
+        .get(&UnitFunctionInstanceKey::new(reader, vec![]))
+        .copied()
+        .ok_or_else(missing)
+}
+
+/// Declares one Shared arm from an already authenticated source-owned packet.
+/// No source declaration, reader, or program is created here.
+pub(super) fn declare_shared_arm(
+    module: &mut Module,
+    types: &mut UnitTypeLowering,
+    typed: &CompilationUnitTypes,
+    (item, owner): (UnitItemId, DeclarationId),
+    declaration: (
+        UnitExpressionId,
+        UnitStatementId,
+        lang_frontend::type_checking::UnitTypeId,
+        UnitClosureCaptureDescriptor,
+    ),
+    root: UnitSymbolId,
+    span: Span,
+) -> Result<(RefineCallable, (FunctionId, RefineThunk)), LoweringError> {
+    let (expression, body, callable_ty, capture) = declaration;
+    let source = item.source_unit();
+    let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
+    if capture.lambda() != expression
+        || capture.source() != UnitClosureCaptureSource::Symbol(root)
+        || capture.mode() != ClosureCaptureMode::Shared
+        || capture.effect() != ClosureCaptureEffect::Borrow
+        || capture.borrow_kind() != Some(LoanKind::Shared)
+        || typed.expression_type(expression) != Some(callable_ty)
+    {
+        return Err(missing());
+    }
+    let at = capture.reference_span();
+    let ty = types.intern(module, typed, capture.ty(), at)?;
+    let storage = capture_layout::shared_capture_storage(module, ty, at)?;
+    let identity = format!(
+        "unit.direct.s{}.d{}.e{}",
+        source.index(),
+        owner.index(),
+        expression.expression().index()
+    );
+    let (callable, environment, params) = declaration::environment(
+        module,
+        &identity,
+        CallableSignature {
+            parameters: vec![],
+            returns: vec![],
+            never_returns: false,
+        },
+        vec![],
+        vec![storage],
+        vec![ClosureCaptureType {
+            mode: SsaCaptureMode::Shared,
+            ty,
+        }],
+        at,
+    )?;
+    let thunk = declaration::thunk(module, &identity, callable, vec![], params, at)?;
+    Ok((
+        RefineCallable {
+            callable,
+            thunk,
+            captures: vec![RefineCapture {
+                symbol: root,
+                ty,
+                mode: capture.mode(),
+                effect: capture.effect(),
+                checked_callable_layout: false,
+                captured_view: None,
+            }],
+        },
+        (
+            thunk,
+            RefineThunk {
+                enclosing: None,
+                expression,
+                body: body.statement(),
+                result: None,
+                environment: Some(environment),
+                captures: vec![RefineThunkCapture {
+                    symbol: root,
+                    ty: capture.ty(),
+                    target: ty,
+                    captured_view: false,
+                    storage,
+                    callable_view: None,
+                    mode: capture.mode(),
+                    span: at,
+                }],
+            },
+        ),
+    ))
 }

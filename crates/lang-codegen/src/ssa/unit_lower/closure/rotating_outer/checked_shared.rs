@@ -391,3 +391,5 @@ fn declare_checked(
 pub(in crate::ssa::unit_lower) use whole::lower;
 #[cfg(test)]
 mod tests;
+
+pub(in crate::ssa::unit_lower) mod conditional_break;

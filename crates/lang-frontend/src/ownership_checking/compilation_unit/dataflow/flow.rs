@@ -229,6 +229,8 @@ pub(super) struct CheckerTestState {
     pub(super) rotation: Option<Box<super::rotation_candidate::Retention>>,
     #[cfg(test)]
     pub(super) last_use_binding_visits: std::cell::Cell<usize>,
+    pub(super) conditional_break_requested: bool,
+    pub(super) conditional_break_pending: Option<Box<super::conditional_break::Pending>>,
     pub(super) finite_mode: Option<super::finite_mode::CheckerMode>,
     pub(super) selected_owned_loop:
         Option<Box<super::drop_planner::finite_selected_loop_plan::Collector>>,

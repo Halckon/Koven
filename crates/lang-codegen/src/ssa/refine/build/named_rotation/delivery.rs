@@ -26,6 +26,19 @@ impl NamedBuilder<'_> {
         template: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
         statement: StatementId,
     ) -> Result<FirstGuard, LoweringError> {
+        self.named_guarded_first(
+            template,
+            statement,
+            &lang_frontend::type_checking::UnitSequentialIterationBinding::Discard,
+        )
+    }
+
+    pub(super) fn named_guarded_first(
+        &mut self,
+        template: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+        statement: StatementId,
+        binding: &lang_frontend::type_checking::UnitSequentialIterationBinding,
+    ) -> Result<FirstGuard, LoweringError> {
         let node = self
             .inputs
             .parsed
@@ -48,8 +61,7 @@ impl NamedBuilder<'_> {
         if !matches!(template.source(), Some(lang_frontend::ownership_checking::UnitLoanTarget::Place(place))
                 if place.is_root() && place.root() == source)
             || template.source_access() != UnitIterationSourceAccess::Shared
-            || template.descriptor().binding()
-                != &lang_frontend::type_checking::UnitSequentialIterationBinding::Discard
+            || template.descriptor().binding() != binding
         {
             return Err(missing());
         }

@@ -16,7 +16,7 @@ pub(super) fn plan_with_named_observation(
     direct: Option<direct_replacement::Watch>,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let liveness = liveness::build(checker, true)?;
-    let mut deferred: Vec<_> = liveness
+    let deferred: Vec<_> = liveness
         .deferred
         .iter()
         .copied()
@@ -89,7 +89,16 @@ pub(super) fn plan_with_named_observation(
     }
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
-    let mut planner = planner.run()?;
+    finish_analyzed_planner(planner.run()?, deferred)
+}
+
+/// Finalize the actual completed Planner with its original ordered sinks.
+/// The caller owns route/provider coverage; this produces flat observations only.
+pub(super) fn finish_analyzed_planner(
+    mut planner: DropPlanner<'_, '_>,
+    mut deferred: Vec<UnitOwnershipDeferredFact>,
+) -> Result<Analysis, OwnershipCheckingError> {
+    let checker = planner.checker;
     if let Some(assignment) = planner.common_backing.failure() {
         deferred.push(UnitOwnershipDeferredFact::new(
             assignment,

@@ -45,3 +45,5 @@ pub(in crate::ssa) fn emit_named_rotation_thunk(
     let body = build::named_rotation::build_named_thunk(inputs, types, thunk, role, &parameters)?;
     emit::emit(&body, function, entry, &parameters, inputs.span)
 }
+
+pub(in crate::ssa) use build::named_rotation::conditional_break::emit as emit_conditional_break;

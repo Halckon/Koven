@@ -33,6 +33,7 @@ pub(super) fn recognize(
     checker: &Checker<'_>,
     declaration: DeclarationId,
     item: UnitItemId,
+    jump: Option<ExpressionId>,
 ) -> Result<(Site, StatementId), ShapeRejection> {
     use ShapeRejection::*;
     let mut phase = QualifiedDeclaration;
@@ -112,8 +113,21 @@ pub(super) fn recognize(
         let Statement::Block { elements } = stmt(*loop_body)?.payload() else {
             return None;
         };
-        let [replace] = elements.as_slice() else {
-            return None;
+        let replace = match elements.as_slice() {
+            [replace] => {
+                if jump.is_some() {
+                    return None;
+                }
+                replace
+            }
+            [replace, end]
+                if matches!(stmt(*end)?.payload(), Statement::Expression { expression }
+                if Some(*expression) == jump
+                    && matches!(expr(*expression).map(|node| node.payload()), Some(Expression::Break { .. }))) =>
+            {
+                replace
+            }
+            _ => return None,
         };
         let Statement::Expression {
             expression: assignment,

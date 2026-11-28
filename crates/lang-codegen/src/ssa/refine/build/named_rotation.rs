@@ -2,6 +2,7 @@
 use super::*;
 use lang_frontend::ownership_checking::{UnitIterationExitKind as Exit, UnitRotationBody};
 mod carriers;
+pub(in crate::ssa) mod conditional_break;
 mod context;
 mod delivery;
 pub(in crate::ssa) mod direct_shared;

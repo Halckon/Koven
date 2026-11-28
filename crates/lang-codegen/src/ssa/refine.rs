@@ -979,3 +979,5 @@ mod drop_index;
 pub(in crate::ssa) use drop_index::RefineDropIndex;
 
 mod conditional_range_custody;
+
+pub(in crate::ssa) use named_rotation_entry::emit_conditional_break;

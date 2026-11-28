@@ -426,7 +426,7 @@ pub(in crate::ssa) fn emit_direct_shared(
 
 // Both exhaustion and explicit Break enter here with an already-ended provider.
 #[allow(clippy::too_many_arguments)]
-fn emit_direct_terminal(
+pub(super) fn emit_direct_terminal(
     builder: &mut NamedBuilder<'_>,
     rows: &[(UnitDropPoint, Action)],
     pair: HolderChild,

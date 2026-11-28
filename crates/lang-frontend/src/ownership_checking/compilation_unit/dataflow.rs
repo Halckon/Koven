@@ -65,6 +65,7 @@ mod resource_state;
 pub(super) mod rotation_candidate;
 mod scope_escape;
 use receiver::ReceiverContext;
+pub(super) mod conditional_break;
 pub(super) mod finite_mode;
 mod loop_control;
 mod short_circuit;
@@ -123,6 +124,11 @@ pub(super) fn analyze(
     #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let mut finite = None;
+    let mut conditional_break_pending = None;
+    let conditional_break =
+        (!constant_control && closure_inputs.named_direct && !closure_inputs.captures.is_empty())
+            .then(|| conditional_break::Candidate::select(inputs, names))
+            .flatten();
     let construction_descriptors = construction::collect_validated(inputs, names, typed)?;
     let use_after_move_code = codes::catalog()?.resolve(codes::USE_AFTER_MOVE)?;
     let partial_move_code = codes::catalog()?.resolve(codes::PARTIAL_MOVE)?;
@@ -303,7 +309,15 @@ pub(super) fn analyze(
             #[cfg(test)]
             finite_policy,
         );
+        conditional_break::arm(&mut checker, conditional_break);
         let mut drop_analysis = checker.run()?;
+        if let Some(plan) = checker.test_state.conditional_break_pending.take() {
+            debug_assert!(
+                conditional_break_pending.is_none(),
+                "only one qualified collector can be armed"
+            );
+            conditional_break_pending = Some(plan);
+        }
         let selected = finite_mode::settle(
             &mut checker,
             &mut drop_analysis,
@@ -448,6 +462,12 @@ pub(super) fn analyze(
     let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
     let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
     let named_direct = named_direct.finish(typed, &mut diagnostics, &deferred);
+    let conditional_break_pending = conditional_break_pending.and_then(|pending| {
+        pending.veto_or_keep(
+            &mut diagnostics,
+            deferred.is_empty() && typed.has_valid_type_facts(),
+        )
+    });
     if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
         same_backing_ranges.clear();
     }
@@ -536,6 +556,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        conditional_break_pending,
         named_direct,
         rotation,
         same_backing_ranges,

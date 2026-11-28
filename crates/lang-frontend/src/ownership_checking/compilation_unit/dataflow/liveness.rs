@@ -128,13 +128,18 @@ impl Checker<'_> {
     ) -> Result<super::drop_planner::Analysis, OwnershipCheckingError> {
         let (mut obstruction, mut rotating, mut direct_obstruction) = (None, None, None);
         let result = (|| {
-            {
+            let named = if self.test_state.conditional_break_requested {
+                super::conditional_break::plan(self)?
+            } else {
+                None
+            };
+            if named.is_none() {
                 obstruction = super::finite_mode::hold_obstruction(self);
                 if obstruction.is_none() {
                     rotating = super::rotation_candidate::begin_named_plan(self);
                 }
             }
-            let direct_site = if obstruction.is_none() && rotating.is_none() {
+            let direct_site = if named.is_none() && obstruction.is_none() && rotating.is_none() {
                 let (watch, held) = super::named_direct::begin(self);
                 direct_obstruction = held;
                 watch
@@ -142,9 +147,11 @@ impl Checker<'_> {
                 None
             };
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
-                let plan = match direct_site {
-                    Some(site) => super::drop_planner::plan_direct(self, site)?,
-                    None => super::drop_planner::plan(self)?,
+                let plan = match (named, direct_site) {
+                    (Some(plan), None) => plan,
+                    (None, Some(site)) => super::drop_planner::plan_direct(self, site)?,
+                    (None, None) => super::drop_planner::plan(self)?,
+                    (Some(_), Some(_)) => unreachable!("exclusive named body"),
                 };
                 if self.veto_nested_borrow_returns(&plan.nested_return_seals)? {
                     return Ok(super::drop_planner::Analysis::default());

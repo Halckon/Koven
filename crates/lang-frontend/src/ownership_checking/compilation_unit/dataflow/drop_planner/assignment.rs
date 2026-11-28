@@ -168,6 +168,19 @@ impl DropPlanner<'_, '_> {
             }
             return Ok(true);
         }
+        self.commit_normal_assignment(id, target, operator, value, (closure, closure_asap), state)
+    }
+
+    /// The RHS already completed normally; commit without evaluating it again.
+    pub(super) fn commit_normal_assignment(
+        &mut self,
+        id: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+        (closure, closure_asap): (Option<ExpressionId>, Option<bool>),
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
         let assignment = UnitExpressionId::new(self.checker.source_unit, id);
         let assignment_target = UnitExpressionId::new(self.checker.source_unit, target);
         let assignment_value = UnitExpressionId::new(self.checker.source_unit, value);
