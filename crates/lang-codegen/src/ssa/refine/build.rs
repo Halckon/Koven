@@ -32,6 +32,7 @@ mod named_callable;
 pub(super) mod named_rotation;
 pub(in crate::ssa) use named_rotation::direct_shared::emit_direct_shared;
 pub(in crate::ssa) use named_rotation::nested_scope;
+pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
 mod shared_wrapper;

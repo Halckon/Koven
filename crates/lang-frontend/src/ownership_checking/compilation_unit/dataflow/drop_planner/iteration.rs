@@ -50,6 +50,25 @@ impl IterationFrame {
     }
 }
 
+impl IterationFrame {
+    pub(super) fn nullable_seed_active(&self, provider: UnitStatementId) -> bool {
+        self.statement == provider && self.borrowed && self.element_active
+    }
+
+    pub(super) fn nullable_seed_idle(
+        &self,
+        provider: UnitStatementId,
+        root: crate::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.statement == provider
+            && self.source_root == Some(root)
+            && self.borrowed
+            && self.has_element
+            && self.temporary.is_none()
+            && !self.element_active
+    }
+}
+
 impl DropPlanner<'_, '_> {
     pub(super) fn iteration(
         &mut self,
@@ -152,6 +171,7 @@ impl DropPlanner<'_, '_> {
             return Ok(self.conditional_break_provider_completed(statement_id));
         }
         if self.statement(body, &mut body_state)? {
+            let nullable_cut = self.nullable_recurrence_checkpoint(statement_id);
             let marker_cut = self.marker_predecessor_start(statement_id);
             let finite = self
                 .selected_loop
@@ -170,6 +190,9 @@ impl DropPlanner<'_, '_> {
                 &mut body_state,
             );
 
+            if let Some(start) = nullable_cut {
+                self.observe_nullable_provider(statement_id, start, state, &body_state);
+            }
             if let Some(start) = marker_cut {
                 self.observe_marker_predecessors(statement_id, body, start, state, &body_state);
             }
@@ -185,6 +208,10 @@ impl DropPlanner<'_, '_> {
                 // Ordinary iteration discards this actual completed predecessor.
                 // The private observer transfers it once, without replaying the body.
                 self.observe_marker_selected_suffix(statement_id, body_state);
+            } else {
+                if self.nullable_recurrence_checkpoint(statement_id).is_some() {
+                    self.observe_nullable_carried_exit(statement_id, body_state);
+                }
             }
         }
         self.seal_selected_continue(statement_id, state);

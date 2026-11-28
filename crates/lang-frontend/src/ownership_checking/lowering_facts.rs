@@ -74,6 +74,16 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Mandatory checked local nullable loop body carried by this Unit.
+    #[doc(hidden)]
+    fn nullable_owned_loop(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::SealedNullableLoop> {
+        None
+    }
+
     /// Flat facts do not authorize a named body with a partitioned scope.
     fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
         self.requires_shared_rotation(item)
@@ -552,8 +562,24 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.conditional_break.as_ref()?.inputs(self, typed, item)
     }
 
+    fn nullable_owned_loop(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::SealedNullableLoop> {
+        self.matches_raw_types(typed).then_some(())?;
+        self.nullable_owned_loop
+            .as_ref()
+            .filter(|plan| plan.site().item == item)
+    }
+
     fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
-        if self.scoped_nested_callable(item).is_some() {
+        if self.scoped_nested_callable(item).is_some()
+            || self
+                .nullable_owned_loop
+                .as_ref()
+                .is_some_and(|plan| plan.site().item == item)
+        {
             return true;
         }
         if self

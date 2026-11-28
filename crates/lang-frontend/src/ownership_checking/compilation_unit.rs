@@ -482,6 +482,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) nullable_owned_loop: Option<SealedNullableLoop>,
     pub(super) scoped_nested:
         Option<Arc<dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt>>,
     pub(super) conditional_break: Option<Arc<dataflow::conditional_break::SealedConditionalBreak>>,
@@ -615,6 +616,8 @@ impl ValidatedCompilationUnitOwnership {
 pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
 pub use dataflow::ConditionalRangeCustody;
+#[doc(hidden)]
+pub use dataflow::drop_planner::nullable_recurrence::SealedNullableLoop;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;

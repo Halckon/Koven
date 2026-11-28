@@ -53,6 +53,7 @@ mod nested_forward_scope;
 pub(in crate::ownership_checking::compilation_unit) mod nested_shared;
 pub(super) mod no_carry_exit;
 mod nullable_comparison;
+pub(in crate::ownership_checking::compilation_unit) mod nullable_recurrence;
 mod owner_cleanup;
 mod owner_transport;
 pub(in crate::ownership_checking::compilation_unit) mod paired_range_association;
@@ -239,6 +240,7 @@ struct DropPlanner<'a, 'checker> {
     nested_local_ended: BTreeMap<UnitSymbolId, model::OwnedValue>,
     completed_break: Option<Box<completed_break::Watch>>,
     completed_continue: Option<Box<completed_continue::Watch>>,
+    nullable_recurrence: Option<Box<nullable_recurrence::Watch>>,
     skipped_direct: Option<Box<skipped_direct::Watch>>,
     direct_exhaustion: Option<Box<direct_replacement::Watch>>,
     active_same_backing_scope: Option<&'a SameBackingScope>,
@@ -388,6 +390,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             mixed_owned_wrapper: None,
 
             direct_exhaustion: None,
+            nullable_recurrence: None,
             completed_break: None,
             completed_continue: None,
             skipped_direct: None,

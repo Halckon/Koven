@@ -6,6 +6,7 @@ pub(in crate::ssa) mod conditional_break;
 mod context;
 mod delivery;
 pub(in crate::ssa) mod direct_shared;
+pub(in crate::ssa) mod nullable_recurrence;
 use context::NamedBuilder;
 pub(in crate::ssa) use context::NamedInputs;
 mod exits;

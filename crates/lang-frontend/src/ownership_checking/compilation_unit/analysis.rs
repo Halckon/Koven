@@ -88,6 +88,10 @@ pub(super) fn analyze_inner_with_policy(
     let marker_reader = (select_nested && !constant_control)
         .then(|| dataflow::drop_planner::nested_shared::select_unit(inputs, names, typed))
         .flatten();
+    use dataflow::drop_planner::nullable_recurrence;
+    let nullable_recurrence = (!constant_control && select_nested)
+        .then(|| nullable_recurrence::select_unique(inputs, names, typed))
+        .flatten();
     let bindings = collect_bindings(inputs, names, typed)?;
     let call_argument_contracts = contracts::collect_call_argument_contracts(inputs, names, typed)?;
     let call_receiver_contracts = contracts::collect_call_receiver_contracts(inputs, names, typed)?;
@@ -101,6 +105,7 @@ pub(super) fn analyze_inner_with_policy(
     .with_rotation((!constant_control).then_some(dataflow::rotation_candidate::Request::Ordinary));
 
     let closure_inputs = closure_inputs.with_marker_reader(marker_reader.clone());
+    let closure_inputs = closure_inputs.with_nullable_recurrence(nullable_recurrence.as_ref());
     let mut dataflow = dataflow::analyze(
         sources,
         inputs,
@@ -194,6 +199,13 @@ pub(super) fn analyze_inner_with_policy(
         owned
     };
 
+    // No alternate body is published on rejected or incomplete Units.
+    let mut owned = owned;
+    if let Some(request) = nullable_recurrence {
+        if let Some(sealed) = request.seal(&owned, typed) {
+            owned.nullable_owned_loop = Some(sealed);
+        }
+    }
     dataflow::drop_planner::nested_shared::finish_unit(
         marker_reader.as_ref(),
         owned.diagnostics(),

@@ -37,6 +37,8 @@ mod conditional_break_intake;
 #[cfg(test)]
 mod finite_owned_route;
 
+#[cfg(test)]
+mod local_nullable_intake;
 mod root_set;
 #[cfg(test)]
 pub(in crate::ssa) use root_set::lower_roots;

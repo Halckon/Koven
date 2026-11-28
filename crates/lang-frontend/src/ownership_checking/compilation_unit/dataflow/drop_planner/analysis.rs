@@ -89,7 +89,14 @@ pub(super) fn plan_with_named_observation(
     }
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
-    finish_analyzed_planner(planner.run()?, deferred)
+    {
+        planner.nullable_recurrence = checker.nullable_recurrence.borrow_mut().take();
+    }
+    let mut planner = planner.run()?;
+    {
+        *checker.nullable_recurrence.borrow_mut() = planner.nullable_recurrence.take();
+    }
+    finish_analyzed_planner(planner, deferred)
 }
 
 /// Finalize the actual completed Planner with its original ordered sinks.

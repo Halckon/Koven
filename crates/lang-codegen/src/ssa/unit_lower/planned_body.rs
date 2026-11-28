@@ -37,6 +37,10 @@ impl PlannedBodyContext<'_> {
         types: &mut type_lower::UnitTypeLowering,
         plan: FunctionPlan,
     ) -> Result<(), LoweringError> {
+        let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
+        if let Some(receipt) = self.owned.nullable_owned_loop(self.typed, item) {
+            return closure::local_nullable::lower(self, module, types, &plan, receipt);
+        }
         let sources = self.sources;
         let parsed_by_source = self.parsed_by_source;
         let while_scopes = self.while_scopes;

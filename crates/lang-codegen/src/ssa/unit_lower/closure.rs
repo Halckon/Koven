@@ -8,6 +8,7 @@ mod declaration;
 pub(in crate::ssa) mod mixed_owned_wrapper;
 pub(super) use declaration::refine_thunk;
 pub(super) mod guarded_layout;
+pub(super) mod local_nullable;
 mod nested;
 pub(super) mod nested_planned;
 mod refine_callables;
@@ -248,10 +249,13 @@ pub(in crate::ssa) mod layout {
         let mut iteration_elements = None;
         let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
-            if owned.requires_named_owned_body(lang_frontend::type_checking::UnitItemId::new(
+            let item = lang_frontend::type_checking::UnitItemId::new(
                 instance.source_unit(),
                 instance.item(),
-            )) {
+            );
+            if owned.requires_named_owned_body(item)
+                && owned.nullable_owned_loop(typed, item).is_none()
+            {
                 continue;
             }
             let mut factory_fields = capture_layout::FactoryParentFields::default();

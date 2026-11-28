@@ -316,6 +316,14 @@ impl DropPlanner<'_, '_> {
                         self.iteration_actions.finite_cleanup_checkpoint(),
                     )
                 });
+            self.observe_nullable_commit(
+                assignment,
+                assignment_value,
+                symbol,
+                old.is_some(),
+                state,
+            );
+            let nullable_overwrite = self.nullable_overwrite_checkpoint(assignment);
             if let Some(old) = old {
                 self.drop_owned_value(
                     PlannerDropPoint::AfterExpression(value),
@@ -323,6 +331,10 @@ impl DropPlanner<'_, '_> {
                     old_closure,
                     state,
                 );
+            }
+
+            if let Some(start) = nullable_overwrite {
+                self.observe_nullable_overwrite(assignment, assignment_value, start);
             }
 
             if let Some((before, old_origin, start)) = direct

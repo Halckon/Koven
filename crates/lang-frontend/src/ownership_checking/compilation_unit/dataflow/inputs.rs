@@ -11,6 +11,7 @@ pub(in crate::ownership_checking::compilation_unit) struct ClosureInputs<'a> {
     pub(super) named_direct: bool,
     pub(super) rotation: Option<super::rotation_candidate::Request>,
 
+    pub(super) nullable_recurrence: Option<&'a super::drop_planner::nullable_recurrence::Request>,
     pub(super) marker_reader: Option<super::drop_planner::nested_shared::Request>,
 }
 
@@ -44,6 +45,7 @@ impl<'a> ClosureInputs<'a> {
             rotation: None,
             named_direct: false,
 
+            nullable_recurrence: None,
             marker_reader: None,
         }
     }
@@ -86,6 +88,16 @@ impl ClosureInputs<'_> {
         request: Option<super::drop_planner::nested_shared::Request>,
     ) -> Self {
         self.marker_reader = request;
+        self
+    }
+}
+
+impl<'a> ClosureInputs<'a> {
+    pub(in crate::ownership_checking::compilation_unit) fn with_nullable_recurrence(
+        mut self,
+        request: Option<&'a super::drop_planner::nullable_recurrence::Request>,
+    ) -> Self {
+        self.nullable_recurrence = request;
         self
     }
 }
