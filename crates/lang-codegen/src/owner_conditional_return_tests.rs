@@ -257,3 +257,202 @@ fn ci_only_conditional_return_rejects_missing_duplicate_or_wrong_receipt() {
         assert!(result.is_err(), "each Return must retain its exact receipt");
     }
 }
+
+#[test]
+fn conditional_return_or_break_after_replace_reports_ordinary_boundary() {
+    let source = SOURCE
+        .replace(
+            "if(index < stop) { return held }",
+            "if(index < stop) { return held } else { break }",
+        )
+        .replace(
+            "val a = run(0, 2); val b = run(1, 2); val c = run(7, 2); val d = run(2, 7)",
+            "val zero = run(0, 2); val returned = run(1, 2); val broken = run(1, 0)",
+        );
+    assert_ne!(SOURCE, source);
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("return_or_break.ko", &source)
+        } else {
+            UnitSource::analyze("return_or_break.ko", &source)
+        }
+        .unwrap_or_else(|error| panic!("{rooted}: actual FE rejected: {error:?}"));
+        unit.assert_frontend_clean();
+        let (lowered, routes) = crate::ssa::observe_routing(|| unit.lower_entry(unit.entry()));
+        let (program, entry) =
+            lowered.expect("ordinary Unit supports Return and Break after replace");
+        assert!(
+            routes
+                .iter()
+                .any(|name| name.split('.').any(|part| part == "run"))
+        );
+        check_replacement_return_or_break_ssa(&unit, &program);
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+fn check_replacement_return_or_break_ssa(unit: &UnitSource, program: &crate::ssa::model::Program) {
+    use crate::ssa::model::{Edge, EntityId, Function, Operation, TerminatorKind};
+
+    fn origin(function: &Function, value: EntityId, path: &[&Edge], fuel: usize) -> EntityId {
+        assert!(fuel > 0, "a terminal owner must not be loop-carried");
+        if function
+            .instructions
+            .iter()
+            .any(|i| i.results.contains(&value))
+        {
+            return value;
+        }
+        let (target, slot) = function
+            .blocks
+            .iter()
+            .find_map(|b| Some((b.id, b.parameters.iter().position(|p| *p == value)?)))
+            .expect("owner definition or block parameter");
+        if let Some(edge) = path.iter().find(|edge| edge.target == target) {
+            return origin(function, edge.arguments[slot], path, fuel - 1);
+        }
+        let mut sources = function
+            .blocks
+            .iter()
+            .flat_map(|block| match &block.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Branch(edge) => [Some(edge), None],
+                TerminatorKind::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => [Some(when_true), Some(when_false)],
+                _ => [None, None],
+            })
+            .flatten()
+            .filter(|edge| edge.target == target);
+        let parent = sources.next().expect("owner input").arguments[slot];
+        let actual = origin(function, parent, path, fuel - 1);
+        assert!(
+            sources.all(|edge| origin(function, edge.arguments[slot], path, fuel - 1) == actual)
+        );
+        actual
+    }
+
+    // Select the actual predecessor on each terminal path through any tail join.
+    fn finish<'a>(
+        function: &'a Function,
+        mut edge: &'a Edge,
+    ) -> (lang_frontend::source::Span, EntityId) {
+        let mut path = Vec::new();
+        loop {
+            let block = function.block(edge.target).unwrap();
+            assert!(
+                path.len() < function.blocks.len(),
+                "no backedge from these terminal arms"
+            );
+            path.push(edge);
+            let term = block.terminator.as_ref().unwrap();
+            match &term.kind {
+                TerminatorKind::Branch(next) => edge = next,
+                TerminatorKind::Return { values } => {
+                    let [value] = values.as_slice() else {
+                        panic!("one returned owner");
+                    };
+                    return (
+                        term.origin.span(),
+                        origin(
+                            function,
+                            EntityId::Value(*value),
+                            &path,
+                            function.blocks.len(),
+                        ),
+                    );
+                }
+                other => panic!("expected a terminal path, got {other:?}"),
+            }
+        }
+    }
+
+    crate::ssa::verify::verify_program(program).unwrap();
+    let function = program
+        .modules
+        .iter()
+        .flat_map(|module| &module.functions)
+        .find(|f| {
+            unit.sources
+                .slice(f.origin.span())
+                .is_ok_and(|text| text.starts_with("fun run("))
+        })
+        .unwrap();
+    let conditional = |text: &str| {
+        let compare = function
+            .instructions
+            .iter()
+            .find(|instruction| {
+                matches!(instruction.operation, Operation::Compare { .. })
+                    && unit.sources.slice(instruction.origin.span()) == Ok(text)
+            })
+            .expect("exact resolved compare");
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &function
+            .block(compare.block)
+            .unwrap()
+            .terminator
+            .as_ref()
+            .unwrap()
+            .kind
+        else {
+            panic!("actual conditional successors");
+        };
+        assert_eq!(compare.results, [EntityId::Value(*condition)]);
+        (when_true, when_false)
+    };
+    let (_, zero) = conditional("index < limit");
+    let (returned, broken) = conditional("index < stop");
+    let (direct_return, direct_owner) = finish(function, returned);
+    let (break_return, break_owner) = finish(function, broken);
+    let (zero_return, zero_owner) = finish(function, zero);
+    assert_ne!(direct_return, break_return);
+    assert_eq!(
+        break_return, zero_return,
+        "both reach the actual tail Return"
+    );
+    let [replacement] = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::RootReplace { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one real root replacement");
+    };
+    let [initial] = function
+        .instructions
+        .iter()
+        .filter(
+            |i| matches!(&i.operation, Operation::StringLiteral { bytes, .. } if bytes == b"outer"),
+        )
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual original owner");
+    };
+    assert_eq!(direct_owner, replacement.results[0]);
+    assert_eq!(break_owner, replacement.results[0]);
+    assert_eq!(zero_owner, initial.results[0]);
+    let [drop] = function
+        .instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::Drop { owner } => Some((i, EntityId::Value(owner))),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one displaced-owner Drop");
+    };
+    assert_eq!(
+        origin(function, drop.1, &[], function.blocks.len()),
+        replacement.results[1]
+    );
+    assert_eq!(drop.0.block, replacement.block);
+    let instructions = &function.block(replacement.block).unwrap().instructions;
+    let position = |id| instructions.iter().position(|seen| *seen == id).unwrap();
+    assert!(position(replacement.id) < position(drop.0.id));
+}
