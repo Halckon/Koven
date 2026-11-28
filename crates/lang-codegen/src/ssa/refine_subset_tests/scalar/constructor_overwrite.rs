@@ -179,28 +179,56 @@ fn ordinary_factory_overwrite_refines_with_exact_old_owner_frontier() {
         )
         .replace("x = Node()", "x = make()");
     for rooted in [false, true] {
-        assert_effectful_overwrite(&effectful, rooted);
+        assert_effectful_overwrite(&effectful, rooted, None);
     }
-    let with_argument = effectful
-        .replace("fun make(): Node", "fun make(own extra: Int): Node")
-        .replace("x = make()", "x = make(7)");
-    let (result, routes) = super::super::routing::routes_from_entry(&with_argument, "main");
-    let program = result.expect("the argument-bearing factory remains legal");
+}
+
+#[test]
+fn ordinary_factory_literal_overwrite_preserves_real_old_and_fresh_owners() {
+    let source = OVERWRITE_SOURCE
+        .replace(
+            "fun observe",
+            "fun make(own n: Int): Node { if (n == 7) { println(\"rhs\") }; return Node() }\nfun observe",
+        )
+        .replace("x = Node()", "x = make(7)");
+    let computed = source.replace("x = make(7)", "x = make(3 + 4)");
+    assert_ne!(computed, source);
+    for rooted in [false, true] {
+        assert_effectful_overwrite(&source, rooted, Some(7));
+        assert_computed_factory_stays_compatible(&computed, rooted);
+    }
+}
+
+fn assert_computed_factory_stays_compatible(source: &str, rooted: bool) {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource, ssa::verify::verify_program,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    let unit = if rooted {
+        UnitSource::analyze_rooted("computed-overwrite.ko", source)
+    } else {
+        UnitSource::analyze("computed-overwrite.ko", source)
+    }
+    .expect("computed factory remains legal");
+    let (lowered, routes) =
+        observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+    let (program, entry) = lowered.expect("computed factory remains supported by Compatibility");
     let f = program.modules[0]
         .functions
         .iter()
         .find(|f| f.name.contains(".f.d"))
         .unwrap();
     assert!(!routes.contains(&f.name), "{routes:?}");
-    crate::ssa::verify::verify_program(&program).unwrap();
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
 }
 
-fn assert_effectful_overwrite(source: &str, rooted: bool) {
+fn assert_effectful_overwrite(source: &str, rooted: bool, literal: Option<i128>) {
     use crate::{
         native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
         },
-        ssa::model::{EntityId, Operation, TerminatorKind},
+        ssa::model::{EntityId, Operation, ScalarConstant, TerminatorKind},
     };
     use lang_frontend::{
         name_resolution::SymbolKind,
@@ -227,15 +255,17 @@ fn assert_effectful_overwrite(source: &str, rooted: bool) {
             .span()
     };
     let source_text = |id| unit.sources().slice(span(id)).unwrap();
+    let rhs_text = literal.map_or_else(|| "make()".to_owned(), |n| format!("make({n})"));
+    let assignment_text = format!("x = {rhs_text}");
     let assignment = typed
         .assignments()
         .iter()
-        .find(|assignment| source_text(assignment.expression()) == "x = make()")
+        .find(|assignment| source_text(assignment.expression()) == assignment_text)
         .unwrap();
     let rhs = assignment.value();
     assert!(assignment.falls_through());
     assert_eq!(assignment.target_type(), descriptor.nullable_type());
-    assert_eq!(source_text(rhs), "make()");
+    assert_eq!(source_text(rhs), rhs_text);
     let witness = typed.nullable_when_use(assignment.target()).unwrap();
     assert_eq!(witness.symbol(), root);
     assert_eq!(witness.control(), descriptor.expression());
@@ -249,7 +279,19 @@ fn assert_effectful_overwrite(source: &str, rooted: bool) {
     assert_eq!(call.target(), UnitCallTarget::Declaration(factory));
     assert_eq!(call.result_source(), CallableResultSource::Owned);
     assert_eq!(call.return_type(), descriptor.inner_type());
-    assert!(call.receiver().is_none() && call.arguments().is_empty() && !call.aborts());
+    assert!(call.receiver().is_none() && !call.aborts());
+    if literal.is_some() {
+        let [argument] = call.arguments() else {
+            panic!("one mapped value argument");
+        };
+        assert_eq!(argument.parameter_index(), 0);
+        assert_eq!(
+            argument.mode(),
+            lang_frontend::type_checking::ParameterMode::Value
+        );
+    } else {
+        assert!(call.arguments().is_empty());
+    }
     let factory_span = unit.declaration_span(factory);
     let construction = owned
         .construction_plans()
@@ -331,6 +373,28 @@ fn assert_effectful_overwrite(source: &str, rooted: bool) {
         panic!("one actual factory call")
     };
     assert_eq!(rhs_call.origin.span(), span(rhs));
+    if let Some(expected) = literal {
+        let Operation::DirectCall {
+            receiver: None,
+            arguments,
+            ..
+        } = &rhs_call.operation
+        else {
+            panic!("one direct factory call");
+        };
+        let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
+            panic!("one physical value operand");
+        };
+        assert!(f.instructions.iter().any(|instruction| {
+            instruction.results.as_slice() == [*argument]
+                && instruction.operation == Operation::Constant(ScalarConstant::Integer(expected))
+        }));
+        let factory_entry = factory.block(factory.entry_block().unwrap()).unwrap();
+        assert!(matches!(
+            factory_entry.parameters.as_slice(),
+            [EntityId::Value(_)]
+        ));
+    }
     let [EntityId::Value(fresh)] = rhs_call.results.as_slice() else {
         panic!("actual produced owner")
     };

@@ -85,7 +85,6 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
             .references
             .get(&(name.span().start(), name.span().end()))
             != Some(&symbol)
-        || !arguments.is_empty()
         || !type_arguments.is_empty()
         || !matches!(
             ast.expressions().get(*callee).ok()?.payload(),
@@ -97,6 +96,31 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
     let value_id = id(*value);
     let target_id = id(*target);
     let call = typed.call(value_id)?;
+    match (arguments.as_slice(), call.arguments()) {
+        ([], []) => {}
+        ([argument], [mapped]) => {
+            use lang_frontend::parser::IntegerLiteralKind;
+            if argument.mode_marker.is_some()
+                || argument.named_prefix.is_some()
+                || !matches!(
+                    ast.expressions().get(argument.value).ok()?.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                )
+                || mapped.argument_index() != 0
+                || mapped.parameter_index() != 0
+                || mapped.mode() != lang_frontend::type_checking::ParameterMode::Value
+                || mapped.crosses_thread()
+                || !matches!(
+                    typed.types().get(mapped.parameter_type()),
+                    Some(UnitTypeKind::Builtin(BuiltinType::Int))
+                )
+                || typed.expression_type(id(argument.value)) != Some(mapped.parameter_type())
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let UnitCallTarget::Declaration(target) = call.target() else {
         return None;
     };
@@ -106,7 +130,6 @@ pub(in crate::ssa::refine) fn owned_class_factory_overwrite_target(
     let dispatch = site.dispatch_key()?;
     if call.receiver().is_some()
         || call.aborts()
-        || !call.arguments().is_empty()
         || !call.instance().type_arguments().is_empty()
         || call.result_source() != CallableResultSource::Owned
         || call.borrow_return().is_some()
