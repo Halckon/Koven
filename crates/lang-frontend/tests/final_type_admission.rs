@@ -344,19 +344,52 @@ mod iteration_recovery;
 mod primitive_arity;
 
 #[test]
-fn legacy_final_admission_rejects_a_changed_environment_in_the_same_name_domain() {
-    use lang_frontend::type_checking::{FinalTypeAdmissionError, complete_file_types};
+fn unit_final_admission_requires_the_original_name_and_environment_snapshot() {
+    use lang_frontend::type_checking::{
+        FinalTypeAdmissionError, FinalTypeAdmissionInternalError, complete_compilation_unit_types,
+    };
 
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "main.ko", "fun entry(): Unit {}");
+    let inputs = [SourceUnitInput::memory_document(source, &file)];
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).unwrap();
-    let typed = check_types(&sources, &file, &names, &types).unwrap();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let resolve = || {
+        resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap()
+    };
+    let names = resolve();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
     let mut changed = types.clone();
-    assert!(complete_file_types(&sources, &file, &names, &changed, &typed).is_ok());
+    let clone = typed.clone();
+    assert!(typed.is_same_analysis(&clone));
+    assert!(complete_compilation_unit_types(&sources, &inputs, &names, &changed, &clone).is_ok());
+
     changed.authorize_text_source(&sources, source).unwrap();
     assert!(matches!(
-        complete_file_types(&sources, &file, &names, &changed, &typed),
-        Err(FinalTypeAdmissionError::Internal(_))
+        complete_compilation_unit_types(&sources, &inputs, &names, &changed, &typed),
+        Err(FinalTypeAdmissionError::Internal(
+            FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity
+        ))
+    ));
+    let refreshed = check_compilation_unit_types(&sources, &inputs, &names, &changed).unwrap();
+    assert!(
+        complete_compilation_unit_types(&sources, &inputs, &names, &changed, &refreshed).is_ok()
+    );
+
+    let foreign_names = resolve();
+    let foreign = check_compilation_unit_types(&sources, &inputs, &foreign_names, &types).unwrap();
+    assert!(!typed.is_same_analysis(&foreign));
+    assert!(
+        complete_compilation_unit_types(&sources, &inputs, &foreign_names, &types, &foreign)
+            .is_ok()
+    );
+    assert!(matches!(
+        complete_compilation_unit_types(&sources, &inputs, &names, &types, &foreign),
+        Err(FinalTypeAdmissionError::Internal(
+            FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity
+        ))
     ));
 }
