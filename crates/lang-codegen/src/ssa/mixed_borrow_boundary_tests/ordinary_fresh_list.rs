@@ -637,6 +637,23 @@ fun scan(items: List<Int>, skip: Boolean): Unit {
 }
 fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }
 "#;
+    const ENTRY: &str =
+        "fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }";
+    const NATIVE_ENTRY: &str = r#"
+fun entry(): Unit {
+    println("zero false")
+    scan(listOf<Int>(), false)
+    println("zero true")
+    scan(listOf<Int>(), true)
+    val rounds = listOf(11, 22)
+    println("two true")
+    scan(rounds, true)
+    if (rounds[0] == 11) { println("caller first intact") }
+    println("two false")
+    scan(rounds, false)
+    if (rounds[1] == 22) { println("caller second intact") }
+}
+"#;
     let (names_env, env) = standard_environments();
     for (rooted, early, jump, foreign) in [
         (false, "", "continue", false),
@@ -646,7 +663,13 @@ fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }
         (true, "", "continue", true),
     ] {
         let mut sources = SourceMap::new();
+        let native = rooted && early.is_empty() && jump == "continue" && !foreign;
         let app_text = APP.replace("EARLY", early).replace("JUMP", jump);
+        let app_text = if native {
+            app_text.replace(ENTRY, NATIVE_ENTRY)
+        } else {
+            app_text
+        };
         let text = if rooted {
             format!("package q\nimport p.view\n{app_text}")
         } else {
@@ -790,7 +813,7 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
         });
         let (program, main) = lowered.expect("ordinary guarded Unit lowering");
         verify_program(&program).unwrap();
-        crate::llvm::render_verified_program_with_entry(&program, main).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, main).unwrap();
         let module = program.module(main.module()).unwrap();
         let span = |name| {
             app.ast()
@@ -819,5 +842,17 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             provider_span,
             true,
         );
+        if native {
+            use crate::native_tests::boxed_enum_tests::{
+                assert_success, run_counted_allocations_in_order,
+            };
+            // Both empty Lists use the sentinel: 0 and 1 are their independent Strings.
+            // Allocation 2 is the same caller List loaned to both nonempty scans.
+            // The two borrowed results are printed from Strings 3 and 4 respectively.
+            assert_success(
+                &run_counted_allocations_in_order(&llvm, &[0, 1, 3, 4, 2]),
+                b"zero false\nzero true\ntwo true\nkept\nkept\ncaller first intact\ntwo false\nkept\nkept\ncaller second intact\n",
+            );
+        }
     }
 }
