@@ -7,6 +7,7 @@ use lang_frontend::{
 };
 
 mod native;
+mod replacement_edges;
 
 const ORIGINAL: &str = "fun read(xs: List<Int>) {}
 fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
