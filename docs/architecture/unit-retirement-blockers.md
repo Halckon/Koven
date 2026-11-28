@@ -110,6 +110,11 @@ D10-01 区分两个没有条件 RHS 的替换原例。原样 230 B
 [普通 Continue 回归](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/checked_shared/tests/direct_shared/structure/continued.rs)
 核对实际首轮和续轮跳转：只结束本轮元素，携带同一个新闭包及子借用、存活的 provider 和游标到同一头块；零轮与非零轮终端各使用确切选中的实例。Mac 原生以空输入和三个值验证两份 List 各释放一次，额外语句和独立源码错误仍拒绝。[普通 Break 和原样 fallthrough 回归](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/checked_shared/tests/direct_shared/structure/broken.rs)核对同一替换实例：Break 在实际跳转处结束元素与 provider、直接交付终端而不构造回边；fallthrough 携带新闭包和借用到实际循环头。Mac 原生验证 Break 零轮与进入路径两份 List 各释放一次。同一旧复合测试的三个源码变体已由上述回归逐一接管。仅移除旧测试和空模块；旧测试目标重新编译并列举，共 86 项（未执行），清单差异只有该复合见证。
 此验证不开放任意条件、其他绑定形态或跳转，不将前端一次静态转移当作动态闭包身份。
+
+`nested_phi_instance_path_uses_original_capture_position` 继续保留。原样 361 B 的循环局部 `xs` 已在严格 Unit 两布局均报 L0135；移入字段 1 不延长其寿命。
+合法近邻只把 `xs` 改成外层 `own` 形参（345 B）。普通入口仍报 L0164；隔离首轮在同次分析中观察到 Copy 标记在字段 0、真实共享借用子闭包移入字段 1，随后提交外层包装并退役原薄闭包。该探针恢复原诊断、不发布运行时事实，且独立源码错误仍否决。
+尚缺的是把字段 1 所持的 `xs` 借用跨实际回边传到终端：`plan_terminal_suffix` 需要在真实零轮与完成前驱分别核对所选状态，使稳态旧、新包装持有不同借用身份，退役旧包装不结束新借用；终端须先调用并退役实际选中的包装，再唯一释放 `xs`。首轮证据不替代这个合同。
+
 D10-01 的有限拥有式捕获图正例已迁移：[原样 170 B 的独立双布局 SSA 见证](../../crates/lang-codegen/src/ssa/refine/build/container_for/first_borrowed_rebind/owned_nested_loop/prior_thin/tests.rs)（`85bb2546`）
 核对三个不同的薄函数目标和唯一的具体闭包布局：捕获字段 0 拥有实际 g，且实际 thunk 只经该字段的 Shared loan 和 CallableView 调用 g。
 已有回边见证逐边验证首轮取入口 g、续轮取上轮重置 g、独立活跃 g 与拥有式 f 不共享槽；真实拥有值与类型化边参数取代旧 selector／清槽表，不推广到递归或共享借用实例。
