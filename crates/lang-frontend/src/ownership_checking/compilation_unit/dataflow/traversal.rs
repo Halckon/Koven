@@ -406,6 +406,7 @@ impl Checker<'_> {
                 scoped_rows.as_mut(),
                 &mut checked,
             );
+            super::fresh_list_body::observe_guarded_read(self, element, &checked);
             if let Some((_, _, observe, binding, root, control, consume, moved)) = closed_if
                 && element == observe
                 && let [end] = &self.borrow_results.ends[first_end..]

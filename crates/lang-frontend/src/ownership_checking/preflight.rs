@@ -151,7 +151,7 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     /// Indexed ordinary proofs of a fresh lexical result in an isolated List body.
     fn fresh_list_body_borrows(
         &self,
-    ) -> HashMap<crate::type_checking::UnitStatementId, &UnitIterationOwnershipPlan> {
+    ) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
         HashMap::new()
     }
     /// Original map iterations query; no fact reconstruction.
@@ -554,18 +554,16 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     }
     fn fresh_list_body_borrows(
         &self,
-    ) -> HashMap<crate::type_checking::UnitStatementId, &UnitIterationOwnershipPlan> {
+    ) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
         let mut rows = HashMap::new();
         let mut collisions = HashSet::new();
-        for plan in self
-            .iterations()
-            .iter()
-            .filter(|plan| plan.has_fresh_local_borrow())
-        {
-            let statement = plan.descriptor().statement();
-            if !collisions.contains(&statement) && rows.insert(statement, plan).is_some() {
-                rows.remove(&statement);
-                collisions.insert(statement);
+        for plan in self.iterations() {
+            let Some(binding) = plan.fresh_local_binding() else {
+                continue;
+            };
+            if !collisions.contains(&binding) && rows.insert(binding, plan).is_some() {
+                rows.remove(&binding);
+                collisions.insert(binding);
             }
         }
         rows

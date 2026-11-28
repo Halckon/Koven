@@ -12,6 +12,7 @@ use crate::{
     },
 };
 use std::{cell::RefCell, collections::BTreeSet};
+mod guarded;
 
 #[derive(Clone, Copy)]
 pub(super) struct Site {
@@ -26,16 +27,40 @@ pub(super) struct Site {
     marker: Span,
     start: usize,
     ends: usize,
+    guard: Option<guarded::Site>,
+}
+
+impl Site {
+    fn at_body_if_selected(self, point: UnitDropPoint) -> bool {
+        if let Some(guard) = self.guard {
+            return point == UnitDropPoint::AfterStatement(guard.body);
+        }
+        true
+    }
+
+    fn guarded_jump(self) -> Option<UnitExpressionId> {
+        self.guard.map(|guard| guard.jump)
+    }
 }
 struct Witness {
     site: Site,
     body: bool,
     // The planner records these operations in its actual append order.
     order: Option<u8>,
+    guarded_cuts: guarded::Cuts,
+}
+impl Witness {
+    fn cleanup_complete(&self) -> bool {
+        if self.site.guard.is_some() {
+            return self.guarded_cuts.complete().is_some();
+        }
+        self.order == Some(2)
+    }
 }
 #[derive(Default)]
 pub(super) struct Session {
     active: Option<Site>,
+    guarded_read: Option<bool>,
     primary: BTreeMap<UnitStatementId, RefCell<Witness>>,
     bindings: BTreeMap<UnitSymbolId, UnitStatementId>,
 }
@@ -78,8 +103,14 @@ pub(super) fn begin(
     let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
         return None;
     };
-    let [local, observe] = elements.as_slice() else {
-        return None;
+    let (local, observe) = match elements.as_slice() {
+        [local, observe] => (local, observe),
+        [local, observe, _] => (local, observe),
+        _ => return None,
+    };
+    let guard = match elements.as_slice() {
+        [_, _, tail] => Some(guarded::shape(checker, *tail, body)?),
+        _ => None,
     };
     let Statement::LocalVariable { declaration } = ast.statements().get(*local).ok()?.payload()
     else {
@@ -168,7 +199,8 @@ pub(super) fn begin(
     {
         return None;
     }
-    let sink = exact_owner_cuts(checker, statement, owner, provider)?;
+    let condition = guard.map(|shape| shape.condition);
+    let sink = exact_owner_cuts(checker, statement, owner, provider, condition)?;
     let site = Site {
         statement,
         binding,
@@ -181,6 +213,7 @@ pub(super) fn begin(
         sink,
         start: checker.borrow_results.bindings.len(),
         ends: checker.borrow_results.ends.len(),
+        guard,
     };
     Some(site)
 }
@@ -190,6 +223,7 @@ fn exact_owner_cuts(
     statement: UnitStatementId,
     owner: UnitSymbolId,
     provider: UnitSymbolId,
+    condition: Option<UnitSymbolId>,
 ) -> Option<UnitExpressionId> {
     use crate::parser::{FunctionBody, FunctionForm, StringPart};
     let ast = checker.parsed.ast();
@@ -208,8 +242,14 @@ fn exact_owner_cuts(
     else {
         return None;
     };
-    let [formal] = parameters.as_slice() else {
-        return None;
+    let formal = match (parameters.as_slice(), condition) {
+        ([formal], None) => formal,
+        ([formal, flag], Some(condition))
+            if checker.marker_symbol(flag.name).copied() == Some(condition) =>
+        {
+            formal
+        }
+        _ => return None,
     };
     if !type_parameters.is_empty()
         || checker.marker_symbol(formal.name).copied() != Some(provider)
@@ -323,6 +363,7 @@ pub(super) fn finish(
         return;
     };
     let session = &mut checker.fresh_list_body;
+    let guarded_read = session.guarded_read.take() == Some(true);
     session.active = None;
     session.bindings.insert(site.binding, site.statement);
     let (row, unique) = match session.primary.entry(site.statement) {
@@ -331,6 +372,7 @@ pub(super) fn finish(
                 site,
                 body: false,
                 order: Some(0),
+                guarded_cuts: Default::default(),
             })),
             true,
         ),
@@ -350,8 +392,13 @@ pub(super) fn finish(
     let Some([binding]) = checker.borrow_results.bindings.get(site.start..) else {
         return;
     };
-    let Some([end]) = checker.borrow_results.ends.get(site.ends..) else {
-        return;
+    let checked_end = match checker.borrow_results.ends.get(site.ends..) {
+        Some([]) if site.guarded_jump().is_some() => guarded_read,
+        Some([end]) if site.guarded_jump().is_none() => {
+            end.binding() == site.binding
+                && end.point() == UnitDropPoint::AfterStatement(site.observation)
+        }
+        _ => false,
     };
     let no_local_state = |state: &State| {
         !state.non_owning.contains_key(&site.binding) && !state.borrow_bindings.contains_key(&site.binding)
@@ -359,7 +406,12 @@ pub(super) fn finish(
             && state.loans.iter().all(|loan| !matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == site.owner))
     };
     if flow.breaks.is_none()
-        && flow.continues.is_none()
+        && match site.guarded_jump() {
+            None => flow.continues.is_none(),
+            Some(_) => flow.continues.as_ref().is_some_and(|continued| {
+                no_local_state(continued) && incoming.loans == continued.loans
+            }),
+        }
         && binding.binding() == site.binding
         && binding.initializer() == site.initializer
         && binding.storage() == BorrowBindingStorage::BorrowedStorage
@@ -367,14 +419,45 @@ pub(super) fn finish(
             source.call() == site.initializer && source.argument() == site.operand
         })
         && matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == site.owner)
-        && end.binding() == site.binding
-        && end.point() == UnitDropPoint::AfterStatement(site.observation)
+        && checked_end
         && no_local_state(incoming)
         && no_local_state(next)
         && incoming.loans == next.loans
     {
         row.body = true;
     }
+}
+
+pub(super) fn observe_guarded_read(checker: &mut Checker<'_>, element: StatementId, flow: &Flows) {
+    let Some(site) = checker
+        .fresh_list_body
+        .active
+        .filter(|site| site.guard.is_some() && element == site.observation.statement())
+    else {
+        return;
+    };
+    let slot = &mut checker.fresh_list_body.guarded_read;
+    *slot = Some(
+        slot.is_none()
+            && flow.next.as_ref().is_some_and(|state| {
+                let is_owner =
+                    |place: &UnitOwnershipPlace| place.is_root() && place.root() == site.owner;
+                state.borrow_bindings.get(&site.binding).is_some_and(is_owner)
+            && state.non_owning.contains_key(&site.binding)
+            && !state.moved.contains_key(&site.owner)
+            && state.loans.iter().filter(|loan| {
+                loan.owner == ActiveLoanOwner::BorrowBinding(site.binding)
+                    && loan.kind == LoanKind::Shared && !loan.reserved
+                    && matches!(&loan.target, ActiveLoanTarget::Place(place) if is_owner(place))
+            }).count() == 1
+            && state.loans.iter().any(|loan| {
+                loan.owner == ActiveLoanOwner::IterationSource(site.statement)
+                    && loan.kind == LoanKind::Shared && !loan.reserved
+                    && matches!(&loan.target, ActiveLoanTarget::Place(place)
+                        if place.is_root() && place.root() == site.provider)
+            })
+            }),
+    );
 }
 
 impl Session {
@@ -384,22 +467,41 @@ impl Session {
         }
     }
 
-    pub(super) fn binding_end(&self, binding: UnitSymbolId, point: UnitDropPoint) {
+    pub(super) fn binding_end(
+        &self,
+        binding: UnitSymbolId,
+        point: UnitDropPoint,
+        record_index: usize,
+    ) {
         if let Some(row) = self
             .bindings
             .get(&binding)
             .and_then(|key| self.primary.get(key))
         {
             let mut row = row.borrow_mut();
+            if let Some(site) = row.site.guard {
+                row.guarded_cuts.binding(site, point, record_index);
+                return;
+            }
             row.order = (row.order == Some(0)
                 && point == UnitDropPoint::AfterStatement(row.site.observation))
             .then_some(1);
         }
     }
 
-    pub(super) fn element_end(&self, statement: UnitStatementId, kind: UnitIterationExitKind) {
+    pub(super) fn element_end(
+        &self,
+        statement: UnitStatementId,
+        kind: UnitIterationExitKind,
+        point: UnitDropPoint,
+        record_index: usize,
+    ) {
         if let Some(row) = self.primary.get(&statement) {
             let mut row = row.borrow_mut();
+            if let Some(site) = row.site.guard {
+                row.guarded_cuts.element(site, kind, point, record_index);
+                return;
+            }
             row.order =
                 (row.order == Some(1) && kind == UnitIterationExitKind::Fallthrough).then_some(2);
         }
@@ -433,18 +535,28 @@ pub(super) fn settle(
         };
         let witness = witness.borrow();
         let site = witness.site;
+        let guarded_jump = site.guarded_jump();
         if witness.body
-            && witness.order == Some(2)
+            && witness.cleanup_complete()
             && checker.entered_calls.contains(&site.sink)
             && checker.call_dispatch.get(&site.sink) == Some(&true)
             && moves.get(&(site.sink, site.owner)) == Some(&1)
-            && plan.exits().len() == 2
+            && plan.exits().len() == if guarded_jump.is_some() { 3 } else { 2 }
+            && guarded_jump.is_none_or(|jump| {
+                plan.exits().iter().any(|exit| {
+                    exit.kind() == Kind::Continue(jump)
+                        && exit.point() == UnitDropPoint::ControlTransfer(jump)
+                        && exit.actions() == &[Action::EndElement(expected)]
+                })
+            })
             && plan.exits().iter().any(|exit| {
                 exit.kind() == Kind::Fallthrough
+                    && site.at_body_if_selected(exit.point())
                     && exit.actions() == &[Action::EndElement(expected)]
             })
             && plan.exits().iter().any(|exit| {
                 exit.kind() == Kind::Exhaustion
+                    && (guarded_jump.is_none() || exit.point() == UnitDropPoint::LoopExit(expected))
                     && exit.actions()
                         == &[
                             Action::FinishProvider(expected),
@@ -453,7 +565,12 @@ pub(super) fn settle(
             })
         {
             provided.insert(expected);
-            plan.fresh_local_borrow = Some((site.binding, site.initializer, site.owner));
+            plan.fresh_local_borrow = Some(super::super::iteration::FreshLocalBorrow {
+                binding: site.binding,
+                initializer: site.initializer,
+                owner: site.owner,
+                control: site.guard.map(|guard| guard.control),
+            });
         }
     }
     for (expected, witness) in primary {

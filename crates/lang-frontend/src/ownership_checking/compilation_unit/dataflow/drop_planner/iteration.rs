@@ -278,9 +278,15 @@ impl DropPlanner<'_, '_> {
             }
         }
         if frame.has_element {
+            let record_index = self.iteration_actions.break_checkpoint();
             self.iteration_actions
                 .push((point, Action::EndElement(statement)));
-            self.checker.fresh_list_body.element_end(statement, kind);
+            self.checker.fresh_list_body.element_end(
+                statement,
+                kind,
+                point.into_unit(self.checker.source_unit),
+                record_index,
+            );
         }
         frame.element_active = false;
     }

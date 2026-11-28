@@ -134,7 +134,8 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             ordinary
                 .ownership()
                 .fresh_list_body_borrows()
-                .contains_key(&selected)
+                .values()
+                .any(|plan| plan.descriptor().statement() == selected)
         );
         let product =
             owned_compilation_unit_view(&sources, &inputs, &names, &env, &typed, &ordinary)
@@ -169,6 +170,7 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             |id| module.function(id).unwrap().origin.span(),
             sink_span,
             provider_span,
+            false,
         );
         if rooted {
             use crate::native_tests::boxed_enum_tests::{
@@ -190,11 +192,20 @@ fn assert_physical_loop(
     declaration_span: impl Fn(crate::ssa::model::FunctionId) -> lang_frontend::source::Span,
     sink_span: lang_frontend::source::Span,
     provider_span: lang_frontend::source::Span,
+    guarded: bool,
 ) {
+    use crate::ssa::model::{EntityType, PlaceAccess};
     use EntityId::{Loan, Place, Value};
     let entry = scan.entry_block().unwrap();
-    let [inherited @ Loan(inherited_id)] = scan.block(entry).unwrap().parameters.as_slice() else {
+    let [inherited @ Loan(inherited_id), rest @ ..] =
+        scan.block(entry).unwrap().parameters.as_slice()
+    else {
         panic!("actual inherited List loan");
+    };
+    let flag = match (guarded, rest) {
+        (false, []) => None,
+        (true, [flag @ Loan(_)]) => Some(*flag),
+        _ => panic!("exact entry guard is a borrowed Boolean: {rest:?}"),
     };
     let unique = |label, predicate: &dyn Fn(&crate::ssa::model::Instruction) -> bool| {
         let selected = scan
@@ -370,16 +381,65 @@ fn assert_physical_loop(
     else {
         unreachable!()
     };
-    let body = linear(scan, when_true.target, Some(header.id));
+    let bodies = if let Some(flag) = flag {
+        let EntityType::Loan {
+            kind: LoanKind::Shared,
+            target,
+        } = scan.entity(flag).unwrap().ty
+        else {
+            panic!("declared borrowed Boolean has an inherited Shared loan");
+        };
+        let read = unique("actual read of the exact borrowed Boolean formal", &|row| {
+            matches!(row.operation, Operation::Read { source: PlaceAccess::Loan(loan) }
+                if origins(scan, Loan(loan)) == BTreeSet::from([flag]))
+                && sources.slice(row.origin.span()) == Ok("skip")
+        });
+        let [condition_value @ Value(_)] = read.results.as_slice() else {
+            panic!("Borrow Boolean read must produce an actual copied value");
+        };
+        assert_eq!(
+            scan.entity(*condition_value).unwrap().ty,
+            EntityType::Value(target)
+        );
+        let [guard_block] = scan
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(&block.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Conditional { condition, .. }
+                    if origins(scan, Value(*condition)) == BTreeSet::from([*condition_value]))
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("exact independent Boolean split");
+        };
+        let TerminatorKind::Conditional {
+            when_true: take,
+            when_false: fallthrough,
+            ..
+        } = &guard_block.terminator.as_ref().unwrap().kind
+        else {
+            unreachable!()
+        };
+        let mut prefix = linear(scan, when_true.target, Some(guard_block.id));
+        prefix.push(guard_block.id);
+        let lanes = [take, fallthrough].map(|arm| {
+            let mut path = prefix.clone();
+            path.extend(linear(scan, arm.target, Some(header.id)));
+            path
+        });
+        assert_ne!(lanes[0].last(), lanes[1].last(), "distinct real backedges");
+        lanes.into_iter().collect::<Vec<_>>()
+    } else {
+        vec![linear(scan, when_true.target, Some(header.id))]
+    };
     let exhausted = linear(scan, when_false.target, None);
     let ids = |lane: &[BlockId]| {
         lane.iter()
             .flat_map(|&id| scan.block(id).unwrap().instructions.iter().copied())
             .collect::<Vec<_>>()
     };
-    let body_ids = ids(&body);
     let exit_ids = ids(&exhausted);
-    let at = |id| body_ids.iter().position(|&row| row == id).unwrap();
     let ends = |ids: &[crate::ssa::model::InstructionId], target| {
         ids.iter()
             .copied()
@@ -389,22 +449,6 @@ fn assert_physical_loop(
             })
             .collect::<Vec<_>>()
     };
-    let [result_end] = ends(&body_ids, *result)[..] else {
-        panic!("one per-iteration result End");
-    };
-    let [root_end] = ends(&body_ids, actual_root)[..] else {
-        panic!("one per-iteration root End");
-    };
-    let [element_end] = ends(&body_ids, *element)[..] else {
-        panic!("one real element End");
-    };
-    assert!(at(elem_place.id) < at(call.id) && at(call.id) < at(print.id));
-    assert!(
-        at(print.id) < at(result_end)
-            && at(result_end) < at(root_end)
-            && at(root_end) < at(element_end)
-    );
-    assert!(ends(&body_ids, *provider).is_empty());
     let [provider_end] = ends(&exit_ids, *provider)[..] else {
         panic!("one true exhaustion provider End");
     };
@@ -412,24 +456,15 @@ fn assert_physical_loop(
         exit_ids.iter().position(|&id| id == provider_end).unwrap()
             < exit_ids.iter().position(|&id| id == sink.id).unwrap()
     );
-    for id in [
-        elem_place.id,
-        element_end,
-        borrow.id,
-        call.id,
-        print.id,
-        result_end,
-        root_end,
-    ] {
-        assert!(!exit_ids.contains(&id), "zero path has no per-body custody");
-    }
     let all = scan
         .instructions
         .iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
     assert!(ends(&all, *inherited).is_empty());
-    let backedge = edge_to(scan, *body.last().unwrap(), header.id);
+    if let Some(flag) = flag {
+        assert!(ends(&all, flag).is_empty());
+    }
     let into_body = edge_to(scan, header.id, when_true.target);
     let carried = |edge: &Edge| {
         edge.arguments
@@ -439,13 +474,59 @@ fn assert_physical_loop(
     // If liveness gives the provider a transport parameter, both
     // actual incoming lane and true delivery must trace to its one original.
     // Otherwise verify_program proved direct dominance and live ownership.
-    assert!(!body.contains(&acquire.block) && !exhausted.contains(&acquire.block));
-    if header
-        .parameters
-        .iter()
-        .any(|&arg| origins(scan, arg) == BTreeSet::from([*provider]))
-    {
-        assert!(carried(backedge));
+    let mut retired_by_lane = Vec::new();
+    for body in bodies {
+        let body_ids = ids(&body);
+        let at = |id| body_ids.iter().position(|&row| row == id).unwrap();
+        let [result_end] = ends(&body_ids, *result)[..] else {
+            panic!("one per-iteration result End");
+        };
+        let [root_end] = ends(&body_ids, actual_root)[..] else {
+            panic!("one per-iteration root End");
+        };
+        let [element_end] = ends(&body_ids, *element)[..] else {
+            panic!("one real element End");
+        };
+        assert!(at(elem_place.id) < at(call.id) && at(call.id) < at(print.id));
+        assert!(
+            at(print.id) < at(result_end)
+                && at(result_end) < at(root_end)
+                && at(root_end) < at(element_end)
+        );
+        assert!(ends(&body_ids, *provider).is_empty());
+        for id in [
+            elem_place.id,
+            element_end,
+            borrow.id,
+            call.id,
+            print.id,
+            result_end,
+            root_end,
+        ] {
+            assert!(!exit_ids.contains(&id), "zero path has no per-body custody");
+        }
+
+        retired_by_lane.push([result_end, root_end, element_end]);
+        let backedge = edge_to(scan, *body.last().unwrap(), header.id);
+        assert!(!body.contains(&acquire.block) && !exhausted.contains(&acquire.block));
+        if header
+            .parameters
+            .iter()
+            .any(|&arg| origins(scan, arg) == BTreeSet::from([*provider]))
+        {
+            assert!(carried(backedge));
+        }
+    }
+    if guarded {
+        let [true_cut, false_cut] = retired_by_lane.as_slice() else {
+            unreachable!()
+        };
+        assert!(
+            true_cut
+                .iter()
+                .zip(false_cut)
+                .all(|(left, right)| left != right)
+        );
     }
     if scan
         .block(when_true.target)
@@ -534,4 +615,209 @@ fn origins(function: &Function, entity: EntityId) -> BTreeSet<EntityId> {
         }
     }
     origins
+}
+
+#[test]
+fn ordinary_guarded_fresh_list_continue_retires_each_real_backedge() {
+    use lang_frontend::{
+        ownership_checking::{
+            UnitDropPoint as Point, UnitIterationCleanupAction as Action,
+            UnitIterationExitKind as Exit, UnitIterationSourceAccess,
+        },
+        parser::Expression,
+        type_checking::UnitExpressionId,
+    };
+    const PROVIDER: &str = "fun view(source: String): borrow String from source = source";
+    const APP: &str = r#"
+fun sink(own text: String): Unit {}
+fun scan(items: List<Int>, skip: Boolean): Unit {
+    val text = "kept".clone()
+    for (_ in items) { borrow val local = view(text); EARLY println(local); if (skip) { JUMP } }
+    sink(text)
+}
+fun entry(): Unit { scan(listOf<Int>(), false); scan(listOf(1, 2), true) }
+"#;
+    let (names_env, env) = standard_environments();
+    for (rooted, early, jump, foreign) in [
+        (false, "", "continue", false),
+        (true, "", "continue", false),
+        (false, "", "break", false),
+        (false, "sink(text); ", "continue", false),
+        (true, "", "continue", true),
+    ] {
+        let mut sources = SourceMap::new();
+        let app_text = APP.replace("EARLY", early).replace("JUMP", jump);
+        let text = if rooted {
+            format!("package q\nimport p.view\n{app_text}")
+        } else {
+            format!("{PROVIDER}\n{app_text}")
+        };
+        let (source, app) = parsed(&mut sources, "q/app.ko", &text);
+        let (provider, library) =
+            parsed(&mut sources, "p/view.ko", &format!("package p\n{PROVIDER}"));
+        let (bad, invalid) = parsed(
+            &mut sources,
+            "r/invalid.ko",
+            r#"package r
+fun consume(own value: String): Unit {}
+fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
+        );
+        let mut inputs = if rooted {
+            vec![
+                SourceUnitInput::new("root", "p/view.ko", provider, &library),
+                SourceUnitInput::new("root", "q/app.ko", source, &app),
+            ]
+        } else {
+            vec![SourceUnitInput::memory_document(source, &app)]
+        };
+        if foreign {
+            inputs.push(SourceUnitInput::new("root", "r/invalid.ko", bad, &invalid));
+        }
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &names_env)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &env)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let raw =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
+        if foreign || !early.is_empty() || jump == "break" {
+            let (code, origin) = if foreign {
+                ("L0131", bad)
+            } else {
+                ("L0164", source)
+            };
+            assert!(
+                raw.diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().to_string() == code
+                        && diagnostic.primary_span().source_id() == origin),
+                "{:?}",
+                raw.diagnostics()
+            );
+            assert!(raw.fresh_list_body_borrows().is_empty());
+            assert!(raw.validate().is_err());
+            continue;
+        }
+        let declaration = |name| {
+            index
+                .declarations()
+                .iter()
+                .find(|d| d.name() == name)
+                .unwrap()
+        };
+        let scan = declaration("scan");
+        let unit = scan.source_unit();
+        let [(for_id, body)] = app
+            .ast()
+            .statements()
+            .iter()
+            .filter_map(|(id, row)| match row.payload() {
+                Statement::For { body, .. } => Some((id, *body)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one For");
+        };
+        let for_id = UnitStatementId::new(unit, for_id);
+        let body = UnitStatementId::new(unit, body);
+        let [jump] = app
+            .ast()
+            .expressions()
+            .iter()
+            .filter_map(|(id, row)| {
+                matches!(row.payload(), Expression::Continue { .. })
+                    .then_some(UnitExpressionId::new(unit, id))
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one exact Continue");
+        };
+        let checked = raw
+            .validate()
+            .unwrap_or_else(|bad| panic!("{:?}", bad.diagnostics()));
+        let owned = checked.ownership();
+        let plan = owned.iteration(for_id).unwrap();
+        assert_eq!(plan.source_access(), UnitIterationSourceAccess::Shared);
+        assert_eq!(plan.exits().len(), 3);
+        let bindings = owned.borrow_results().bindings();
+        let [binding] = bindings else {
+            panic!("one actual lexical borrow");
+        };
+        let control = plan
+            .fresh_local_borrow_guard(binding.binding(), binding.initializer(), binding.origin())
+            .unwrap();
+        assert_eq!(
+            sources.slice(
+                app.ast()
+                    .expressions()
+                    .get(control.expression())
+                    .unwrap()
+                    .span()
+            ),
+            Ok("if (skip) { continue }")
+        );
+        let points = [
+            (Exit::Continue(jump), Point::ControlTransfer(jump)),
+            (Exit::Fallthrough, Point::AfterStatement(body)),
+        ];
+        for (kind, point) in points {
+            let edge = plan
+                .exits()
+                .iter()
+                .find(|edge| edge.kind() == kind)
+                .unwrap();
+            assert_eq!(edge.point(), point);
+            assert_eq!(edge.actions(), &[Action::EndElement(for_id)]);
+            assert_eq!(
+                owned
+                    .borrow_results()
+                    .ends()
+                    .iter()
+                    .filter(|row| row.binding() == binding.binding() && row.point() == point)
+                    .count(),
+                1
+            );
+        }
+        let product =
+            owned_compilation_unit_view(&sources, &inputs, &names, &env, &typed, &checked).unwrap();
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+            lower_owned_unit_with_entry(&product, declaration("entry").id())
+        });
+        let (program, main) = lowered.expect("ordinary guarded Unit lowering");
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, main).unwrap();
+        let module = program.module(main.module()).unwrap();
+        let span = |name| {
+            app.ast()
+                .items()
+                .get(declaration(name).root())
+                .unwrap()
+                .span()
+        };
+        let function = module
+            .functions
+            .iter()
+            .find(|f| f.origin.span() == span("scan"))
+            .unwrap();
+        let provider_span = (if rooted { &library } else { &app })
+            .ast()
+            .items()
+            .get(declaration("view").root())
+            .unwrap()
+            .span();
+        assert!(routes.contains(&function.name), "actual Refine: {routes:?}");
+        assert_physical_loop(
+            &sources,
+            function,
+            |id| module.function(id).unwrap().origin.span(),
+            span("sink"),
+            provider_span,
+            true,
+        );
+    }
 }

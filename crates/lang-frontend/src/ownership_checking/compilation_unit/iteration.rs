@@ -122,6 +122,14 @@ impl UnitIterationExitPlan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FreshLocalBorrow {
+    pub(super) binding: UnitSymbolId,
+    pub(super) initializer: UnitExpressionId,
+    pub(super) owner: UnitSymbolId,
+    pub(super) control: Option<UnitExpressionId>,
+}
+
 /// 前端验证的provider生命周期；字段不可由消费者构造或修改。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitIterationOwnershipPlan {
@@ -129,14 +137,14 @@ pub struct UnitIterationOwnershipPlan {
     pub(super) source: crate::ownership_checking::IterationSource<UnitLoanTarget, UnitExpressionId>,
     // Same-round producer identity behind transparent source groups; never a public guess.
     pub(super) range_source_call: Option<UnitExpressionId>,
-    pub(super) fresh_local_borrow: Option<(UnitSymbolId, UnitExpressionId, UnitSymbolId)>,
+    pub(super) fresh_local_borrow: Option<FreshLocalBorrow>,
     pub(super) source_access: UnitIterationSourceAccess,
     pub(super) bindings: Vec<UnitOwnershipBindingDescriptor>,
     pub(super) exits: Vec<UnitIterationExitPlan>,
 }
 impl UnitIterationOwnershipPlan {
-    pub(in crate::ownership_checking) const fn has_fresh_local_borrow(&self) -> bool {
-        self.fresh_local_borrow.is_some()
+    pub(in crate::ownership_checking) fn fresh_local_binding(&self) -> Option<UnitSymbolId> {
+        self.fresh_local_borrow.map(|fact| fact.binding)
     }
     /// Exact same-body Shared result whose lexical end precedes the element end.
     pub fn permits_fresh_local_borrow(
@@ -146,7 +154,20 @@ impl UnitIterationOwnershipPlan {
         origin: &UnitLoanTarget,
     ) -> bool {
         matches!(origin, UnitLoanTarget::Place(place) if place.is_root()
-            && self.fresh_local_borrow == Some((binding, initializer, place.root())))
+            && self.fresh_local_borrow.is_some_and(|fact| fact.binding == binding
+                && fact.initializer == initializer && fact.owner == place.root()))
+    }
+
+    /// The at-most-one authenticated guard in this fresh lexical borrow's body.
+    pub fn fresh_local_borrow_guard(
+        &self,
+        binding: UnitSymbolId,
+        initializer: UnitExpressionId,
+        origin: &UnitLoanTarget,
+    ) -> Option<UnitExpressionId> {
+        self.permits_fresh_local_borrow(binding, initializer, origin)
+            .then_some(self.fresh_local_borrow?.control)
+            .flatten()
     }
     /// 同轮Phase 2 descriptor。
     #[must_use]

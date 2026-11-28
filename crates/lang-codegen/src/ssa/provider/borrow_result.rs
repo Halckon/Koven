@@ -270,7 +270,7 @@ struct ScopeIndexes<'facts> {
     fatal_bodies: fatal_range_arm::Bodies,
     fresh_list_borrows: std::cell::OnceCell<
         std::collections::HashMap<
-            UnitStatementId,
+            UnitSymbolId,
             &'facts lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
         >,
     >,
@@ -640,6 +640,24 @@ fn validate_binding<'facts>(
         crate::ssa::borrow_result_support::no_carry::siblings(file, owned, fact);
     let closed_whiles =
         crate::ssa::borrow_result_support::closed_while::following(file, typed, owned, fact);
+    let fresh = scope_indexes
+        .and_then(|indexes| {
+            indexes
+                .fresh_list_borrows
+                .get_or_init(|| owned.fresh_list_body_borrows())
+                .get(&fact.binding())
+        })
+        .filter(|plan| {
+            plan.permits_fresh_local_borrow(fact.binding(), fact.initializer(), fact.origin())
+        });
+    if let Some(guard) = fresh.and_then(|plan| {
+        plan.fresh_local_borrow_guard(fact.binding(), fact.initializer(), fact.origin())
+    }) && guard.source_unit() == fact.binding().source_unit()
+    {
+        allowed_controls
+            .get_or_insert_with(Default::default)
+            .insert(guard.expression().index());
+    }
     crate::ssa::borrow_result_support::binding(
         file,
         fact.marker_span(),
@@ -668,17 +686,7 @@ fn validate_binding<'facts>(
                 return true;
             }
             let statement = UnitStatementId::new(fact.binding().source_unit(), statement);
-            if scope_indexes
-                .and_then(|indexes| {
-                    indexes
-                        .fresh_list_borrows
-                        .get_or_init(|| owned.fresh_list_body_borrows())
-                        .get(&statement)
-                })
-                .is_some_and(|plan| {
-                    plan.permits_fresh_local_borrow(fact.binding(), fact.initializer(), fact.origin())
-                })
-            {
+            if fresh.is_some_and(|plan| plan.descriptor().statement() == statement) {
                 return true;
             }
             owned.map_iterations().iter().any(|plan| {
