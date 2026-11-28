@@ -18,6 +18,7 @@ pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
 
+mod completed_continue;
 pub(in crate::ownership_checking::compilation_unit) mod direct_replacement;
 mod expression;
 mod field_read;
@@ -227,6 +228,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    completed_continue: Option<Box<completed_continue::Watch>>,
     skipped_direct: Option<Box<skipped_direct::Watch>>,
     direct_exhaustion: Option<Box<direct_replacement::Watch>>,
     active_same_backing_scope: Option<&'a SameBackingScope>,
@@ -371,6 +373,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             mixed_owned_wrapper: None,
 
             direct_exhaustion: None,
+            completed_continue: None,
             skipped_direct: None,
             selected_loop: None,
             completed_selected_loop: None,

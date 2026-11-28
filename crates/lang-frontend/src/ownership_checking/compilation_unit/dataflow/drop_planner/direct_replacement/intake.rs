@@ -100,8 +100,20 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn recognize(
     let Statement::For { body, .. } = stmt(provider)? else {
         return None;
     };
-    let [update] = block(*body)? else { return None };
-    let Statement::Expression { expression: assign } = stmt(*update)? else {
+    let (update, completion) = match block(*body)? {
+        [update] => (*update, Completion::Fallthrough),
+        [update, jump_stmt] if outer.is_none() => {
+            let Statement::Expression { expression: jump } = stmt(*jump_stmt)? else {
+                return None;
+            };
+            if !matches!(expr(*jump)?, Expression::Continue { .. }) {
+                return None;
+            }
+            (*update, Completion::Continue(unit(*jump)))
+        }
+        _ => return None,
+    };
+    let Statement::Expression { expression: assign } = stmt(update)? else {
         return None;
     };
     let Expression::Assignment { value, .. } = expr(*assign)? else {
@@ -128,6 +140,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) fn recognize(
     }
     Some(Watch {
         outer,
+        completion,
         site,
         obstruction: diagnostic.primary_span(),
         provider: UnitStatementId::new(source, provider),

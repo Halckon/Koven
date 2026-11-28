@@ -38,6 +38,23 @@ pub(super) fn plan_with_named_observation(
             }))
         });
     }
+    if let Some(watch) = &direct
+        && let direct_replacement::Completion::Continue(jump) = watch.completion
+        && let Some(template) = checker.iterations.get(&watch.provider)
+        && let Some(crate::ownership_checking::UnitLoanTarget::Place(source)) = template.source()
+        && source.is_root()
+    {
+        planner.completed_continue = Some(Box::new(super::completed_continue::Watch {
+            jump,
+            provider: watch.provider,
+            flags: source.root(),
+            holder: watch.holder,
+            roots: watch.roots,
+            fresh: watch.formations[1],
+            observed: None,
+            continued: None,
+        }));
+    }
     planner.direct_exhaustion = direct.map(Box::new);
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_producer_catalog();

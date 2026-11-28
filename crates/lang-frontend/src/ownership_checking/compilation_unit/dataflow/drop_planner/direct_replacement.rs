@@ -8,6 +8,22 @@ use declaration::DirectShared;
 
 pub type Row = (UnitDropPoint, Action);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Completion {
+    Fallthrough,
+    Continue(UnitExpressionId),
+}
+
+impl Completion {
+    fn exit(self) -> crate::ownership_checking::UnitIterationExitKind {
+        use crate::ownership_checking::UnitIterationExitKind as Exit;
+        match self {
+            Self::Fallthrough => Exit::Fallthrough,
+            Self::Continue(jump) => Exit::Continue(jump),
+        }
+    }
+}
+
 pub(super) struct CommitCut {
     pub(super) old_closure: Option<ExpressionId>,
     pub(super) old_origin: Option<crate::source::Span>,
@@ -30,6 +46,7 @@ pub struct Receipt {
     outer_skip: Option<OuterSkip>,
     first: [Row; 3],
     element_end: Row,
+    completion: Completion,
     exhaustion: [Vec<Row>; 2],
     provider: crate::ownership_checking::UnitIterationOwnershipPlan,
     forms: [UnitExpressionId; 2],
@@ -186,6 +203,20 @@ impl Receipt {
         Some(self.declaration.reader.each_ref().map(|(_, loan)| loan))
     }
 
+    /// Source-qualified explicit continue; a normal completed body has none.
+    pub fn continued_at(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        item: crate::type_checking::UnitItemId,
+        owner: crate::name_resolution::DeclarationId,
+    ) -> Option<UnitExpressionId> {
+        self.authenticated_identity(typed, item, owner)?;
+        match self.completion {
+            Completion::Fallthrough => None,
+            Completion::Continue(jump) => Some(jump),
+        }
+    }
+
     /// The actual first retirement, current element end and separate exhaustion rows.
     pub fn actions(
         &self,
@@ -204,6 +235,7 @@ impl Receipt {
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     pub(super) outer: Option<super::skipped_direct::Outer>,
+    pub(super) completion: Completion,
     pub(super) site: crate::type_checking::UnitItemId,
     pub(super) obstruction: crate::source::Span,
     pub(super) provider: UnitStatementId,
@@ -230,7 +262,9 @@ impl DropPlanner<'_, '_> {
             return;
         };
         if watch.provider == provider {
-            watch.result = Some(if watch.result.is_some() {
+            watch.result = Some(if watch.completion != Completion::Fallthrough {
+                Err("jump authorization cannot use normal body completion")
+            } else if watch.result.is_some() {
                 Err("duplicate provider checkpoint")
             } else {
                 let stop = self.iteration_actions.finite_cleanup_checkpoint();
@@ -252,6 +286,39 @@ impl DropPlanner<'_, '_> {
                     self.seal_direct_exhaustion(&watch, &start, element_end, [zero, current])
                 }
             });
+        }
+        self.direct_exhaustion = Some(watch);
+    }
+
+    pub(super) fn observe_direct_continue(&mut self, provider: UnitStatementId, zero: &ValueState) {
+        if !self.direct_exhaustion.as_ref().is_some_and(|watch| {
+            watch.provider == provider && matches!(watch.completion, Completion::Continue(_))
+        }) {
+            return;
+        }
+        let Some(mut watch) = self.direct_exhaustion.take() else {
+            return;
+        };
+        if watch.provider == provider
+            && let Completion::Continue(jump) = watch.completion
+        {
+            watch.result = Some((|| {
+                if watch.result.is_some() {
+                    return Err("duplicate or wrong traversal completion");
+                }
+                let cut = self
+                    .completed_continue
+                    .as_mut()
+                    .ok_or("missing jump watcher")?;
+                if cut.jump != jump || cut.provider != provider || watch.outer.is_some() {
+                    return Err("foreign Continue completion");
+                }
+                let (start, current, element_end) = cut
+                    .continued
+                    .take()
+                    .ok_or("missing authenticated Continue cut")?;
+                self.seal_direct_exhaustion(&watch, &start, element_end, [zero, &current])
+            })());
         }
         self.direct_exhaustion = Some(watch);
     }
@@ -463,6 +530,7 @@ impl DropPlanner<'_, '_> {
 
             first: (*rows).clone(),
             element_end,
+            completion: watch.completion,
             exhaustion,
             provider: provider_template,
             forms: watch.formations,

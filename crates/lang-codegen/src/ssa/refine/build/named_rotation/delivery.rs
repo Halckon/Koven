@@ -125,8 +125,10 @@ impl NamedBuilder<'_> {
         &mut self,
         first: FirstGuard,
         carry: [Slot; N],
+        edge_span: Option<Span>,
     ) -> Result<FirstGuard, LoweringError> {
         let at = first.span;
+        let edge_at = edge_span.unwrap_or(at);
         let missing = || error(LoweringErrorKind::MissingFact, at);
         if !self.body.blocks[first.zero.0].statements.is_empty()
             || carry
@@ -152,7 +154,7 @@ impl NamedBuilder<'_> {
             self.body.blocks[block.0].pinned.push(first.protecting);
         }
         self.body.blocks[header.0].preserve_header = true;
-        self.goto(header, at)?;
+        self.goto(header, edge_at)?;
         self.guard_list_delivery_edge(
             cursor,
             first.length,

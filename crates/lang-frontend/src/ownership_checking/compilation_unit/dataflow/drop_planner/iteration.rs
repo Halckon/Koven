@@ -34,6 +34,22 @@ pub(super) struct IterationFrame {
     loop_depth: usize,
 }
 
+impl IterationFrame {
+    pub(super) fn matches_completed_continue_frame(
+        &self,
+        statement: UnitStatementId,
+        source: UnitSymbolId,
+        element_active: bool,
+    ) -> bool {
+        self.statement == statement
+            && self.source_root == Some(source)
+            && self.element_active == element_active
+            && self.has_element
+            && self.borrowed
+            && self.temporary.is_none()
+    }
+}
+
 impl DropPlanner<'_, '_> {
     pub(super) fn iteration(
         &mut self,
@@ -149,6 +165,7 @@ impl DropPlanner<'_, '_> {
                 self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
             }
         }
+        self.observe_direct_continue(statement_id, state);
         self.loop_boundaries.pop();
         // Exhaustion is a separate path, not a cleanup continuation of break.
         self.finish_iteration(
@@ -335,6 +352,7 @@ impl DropPlanner<'_, '_> {
         }
         let point = PlannerDropPoint::ControlTransfer(expression);
         let expression_id = self.checker.unit_expression(expression);
+        let observed = self.begin_completed_continue(expression_id, state);
         match self
             .checker
             .parsed
@@ -363,6 +381,9 @@ impl DropPlanner<'_, '_> {
                 }
             }
             _ => {}
+        }
+        if let Some(start) = observed {
+            self.end_completed_continue(state, start);
         }
         Ok(())
     }

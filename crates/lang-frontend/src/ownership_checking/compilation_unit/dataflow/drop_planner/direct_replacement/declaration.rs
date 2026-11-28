@@ -100,8 +100,23 @@ impl DirectShared {
         else {
             return None;
         };
-        let [update] = block(*body)? else { return None };
-        let Statement::Expression { expression: assign } = stmt(*update)? else {
+        let update = match (block(*body)?, watch.completion) {
+            ([update], super::Completion::Fallthrough) => *update,
+            ([update, jump], super::Completion::Continue(expected)) => {
+                let Statement::Expression { expression } = stmt(*jump)? else {
+                    return None;
+                };
+                if unit(*expression) != expected
+                    || !matches!(expr(*expression)?, Expression::Continue { .. })
+                    || watch.outer.is_some()
+                {
+                    return None;
+                }
+                *update
+            }
+            _ => return None,
+        };
+        let Statement::Expression { expression: assign } = stmt(update)? else {
             return None;
         };
         let operand = ast.expressions().get(*operand).ok()?;

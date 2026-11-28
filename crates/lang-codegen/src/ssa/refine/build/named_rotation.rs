@@ -96,6 +96,7 @@ pub(in crate::ssa::refine) fn checked_rotation_builder_body(
             first_commit.current,
             first_commit.child,
         ],
+        None,
     )?;
     let one = ExitRole {
         block: second.zero,

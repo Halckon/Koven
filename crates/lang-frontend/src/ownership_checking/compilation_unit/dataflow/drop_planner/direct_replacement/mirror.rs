@@ -121,7 +121,7 @@ impl Receipt {
         let [delivery, exhaustion] = plan.exits() else {
             return None;
         };
-        if delivery.kind() != Exit::Fallthrough
+        if delivery.kind() != self.completion.exit()
             || delivery.point() != self.element_end.0
             || delivery.actions() != std::slice::from_ref(&self.element_end.1)
             || exhaustion.kind() != Exit::Exhaustion

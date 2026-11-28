@@ -157,20 +157,53 @@ pub(in crate::ssa) fn emit_direct_shared(
         None
     };
     let guard = builder.rotation_guarded_first(template, provider.statement())?;
+    let explicit_continue = receipt.continued_at(inputs.typed, item, owner);
+    let (delivery_point, continue_span) = if let Some(jump) = explicit_continue {
+        use lang_frontend::parser::{Expression, Statement};
+        let ast = inputs.parsed.ast();
+        let body = ast
+            .statements()
+            .get(guard.source_body)
+            .map_err(|_| missing())?;
+        let (Statement::Block { elements } | Statement::ControlBody { elements }) = body.payload()
+        else {
+            return Err(missing());
+        };
+        let [_, terminal_jump] = elements.as_slice() else {
+            return Err(missing());
+        };
+        let terminal_jump = ast
+            .statements()
+            .get(*terminal_jump)
+            .map_err(|_| missing())?;
+        let Statement::Expression { expression } = terminal_jump.payload() else {
+            return Err(missing());
+        };
+        let (node, span) = builder.node(*expression)?;
+        if jump != UnitExpressionId::new(inputs.source_unit, *expression)
+            || !matches!(node, Expression::Continue { .. })
+            || outer.is_some()
+        {
+            return Err(missing());
+        }
+        (UnitDropPoint::ControlTransfer(jump), Some(span))
+    } else {
+        (
+            UnitDropPoint::AfterStatement(UnitStatementId::new(
+                inputs.source_unit,
+                guard.source_body,
+            )),
+            None,
+        )
+    };
+    let edge_at = continue_span.unwrap_or(at);
     let (rhs, end_old) = &first[0];
     if *rhs != UnitDropPoint::AfterExpression(rhs_id)
         || !matches!(end_old, Action::EndCaptureLoan { closure, source }
         if *closure == initial && *source == lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(xs))
         || !matches!(&first[1], (p, Action::Drop(fact)) if p == rhs && matches!(fact.target(), UnitDropTarget::Named(_)))
         || !matches!(&first[2], (p, Action::Drop(fact)) if p == rhs && fact.target() == UnitDropTarget::Named(xs))
-        || element_end
-            != &(
-                UnitDropPoint::AfterStatement(UnitStatementId::new(
-                    inputs.source_unit,
-                    guard.source_body,
-                )),
-                Action::EndElement(provider),
-            )
+        || element_end != &(delivery_point, Action::EndElement(provider))
     {
         return Err(missing());
     }
@@ -201,7 +234,7 @@ pub(in crate::ssa) fn emit_direct_shared(
             loan: guard.element,
         },
         vec![],
-        at,
+        edge_at,
     )?;
     let current = first_fresh
         .reserve_like(&mut builder.body)
@@ -216,8 +249,11 @@ pub(in crate::ssa) fn emit_direct_shared(
     let [current_holder, current_child] = current.slots();
     let first_zero = guard.zero;
     let protecting = guard.protecting;
-    let steady =
-        builder.rotation_guarded_second(guard, [new_root, current_holder, current_child])?;
+    let steady = builder.rotation_guarded_second(
+        guard,
+        [new_root, current_holder, current_child],
+        continue_span,
+    )?;
     let renewed = make(&mut builder, fresh, new_root)?;
     let [renewed_holder, renewed_child] = renewed.slots();
     if [first_holder, current_holder].contains(&renewed_holder)
@@ -247,10 +283,10 @@ pub(in crate::ssa) fn emit_direct_shared(
             loan: steady.element,
         },
         vec![],
-        at,
+        edge_at,
     )?;
     builder.advance_rotation_cursor(steady.cursor, steady.cursor, steady.int_ty, at)?;
-    builder.goto(steady.header, at)?;
+    builder.goto(steady.header, edge_at)?;
 
     let exit = UnitDropPoint::LoopExit(provider);
     let terminal_point = UnitDropPoint::CallReturn(terminal);
