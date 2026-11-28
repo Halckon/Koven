@@ -69,8 +69,29 @@ impl PlannedBodyContext<'_> {
                 readiness,
             );
         }
+        if let lang_frontend::type_checking::UnitCallableTarget::Declaration(owner) =
+            plan.instance.key().target()
+            && let Some(receipt) = owned.direct_shared(
+                typed,
+                owner,
+                UnitItemId::new(plan.instance.source_unit(), plan.function_item),
+            )
+        {
+            return closure::rotating_outer::checked_shared::direct::lower(
+                module,
+                sources,
+                parsed,
+                names,
+                typed,
+                source_plan,
+                function_ids,
+                types,
+                plan,
+                receipt,
+            );
+        }
         let references = symbol_references(names, plan.instance.source_unit(), Namespace::Value);
-        if owned.requires_shared_rotation(UnitItemId::new(
+        if owned.requires_named_owned_body(UnitItemId::new(
             plan.instance.source_unit(),
             plan.function_item,
         )) {

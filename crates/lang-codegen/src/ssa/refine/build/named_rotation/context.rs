@@ -18,7 +18,7 @@ pub(in crate::ssa) struct NamedInputs<'a> {
     pub(in crate::ssa) source_unit: lang_frontend::name_resolution::SourceUnitId,
     pub(in crate::ssa) scope: StatementId,
     pub(in crate::ssa) span: Span,
-    pub(in crate::ssa) parameters: [UnitSymbolId; 2],
+    pub(in crate::ssa) parameters: &'a [UnitSymbolId],
     pub(in crate::ssa) declarations: &'a BTreeMap<(usize, usize), UnitSymbolId>,
     pub(in crate::ssa) references: &'a BTreeMap<(usize, usize), UnitSymbolId>,
     pub(in crate::ssa) callables: &'a BTreeMap<UnitExpressionId, RefineCallable>,
@@ -151,7 +151,10 @@ impl<'a> NamedBuilder<'a> {
         let [EntityId::Loan(_), EntityId::Loan(_)] = entities else {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         };
-        for symbol in self.inputs.parameters {
+        let [a, b] = self.inputs.parameters else {
+            return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
+        };
+        for symbol in [*a, *b] {
             let ty = self
                 .inputs
                 .typed
@@ -201,11 +204,14 @@ impl<'a> NamedBuilder<'a> {
         };
         let init = initializer(root, backing).ok_or_else(missing)?;
         let qualified = UnitExpressionId::new(self.inputs.source_unit, init);
+        let [first_formal, next_formal] = self.inputs.parameters else {
+            return Err(missing());
+        };
         if qualified != plan.scope().1
             || plan.providers().map(|p| match p.source() {
                 Some(UnitLoanTarget::Place(place)) if place.is_root() => Some(place.root()),
                 _ => None,
-            }) != self.inputs.parameters.map(Some)
+            }) != [Some(*first_formal), Some(*next_formal)]
         {
             return Err(missing());
         }

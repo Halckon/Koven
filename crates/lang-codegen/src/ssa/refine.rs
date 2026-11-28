@@ -794,7 +794,7 @@ pub(in crate::ssa) fn lower_routed(
     if inputs.function_item.is_some_and(|item| {
         inputs
             .owned
-            .requires_shared_rotation(lang_frontend::type_checking::UnitItemId::new(
+            .requires_named_owned_body(lang_frontend::type_checking::UnitItemId::new(
                 inputs.source_unit,
                 item,
             ))

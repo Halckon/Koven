@@ -218,6 +218,11 @@ pub(super) enum AccessKind {
 
 #[derive(Default)]
 pub(super) struct CheckerTestState {
+    pub(super) named_direct_requested: bool,
+    pub(super) direct_plan: Option<(
+        Box<super::drop_planner::direct_replacement::Receipt>,
+        super::Diagnostic,
+    )>,
     pub(super) rotation: Option<Box<super::rotation_candidate::Retention>>,
     #[cfg(test)]
     pub(super) last_use_binding_visits: std::cell::Cell<usize>,

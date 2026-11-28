@@ -193,6 +193,7 @@ impl CompilationUnitOwnership {
         };
         Self {
             held_rotation: dataflow.rotation,
+            named_direct: dataflow.named_direct,
             common_backing_cleanups,
             replacement_choice_cleanups,
             previous_pick_cleanups,
@@ -504,6 +505,32 @@ impl CompilationUnitOwnership {
             return None;
         }
         self.held_rotation.as_ref()?.named(declaration, item)
+    }
+
+    pub(in crate::ownership_checking) fn has_named_direct(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> bool {
+        self.named_direct
+            .as_ref()
+            .is_some_and(|proof| proof.owner_item() == item)
+    }
+
+    pub(in crate::ownership_checking) fn named_direct(
+        &self,
+        typed: &CompilationUnitTypes,
+        owner: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::UnitDirectSharedDeclaration> {
+        if !self.matches_raw_types(typed)
+            || !self.diagnostics.is_empty()
+            || !self.deferred.is_empty()
+        {
+            return None;
+        }
+        let proof = self.named_direct.as_deref()?;
+        proof.authenticated_identity(typed, item, owner)?;
+        Some(proof)
     }
 
     pub(in crate::ownership_checking) fn has_published_shared_rotation(

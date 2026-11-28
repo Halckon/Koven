@@ -99,7 +99,7 @@ impl Checker<'_> {
         self.if_branch_live_in = liveness.if_branch_live_in;
         self.when_entry_live_in = liveness.when_entry_live_in;
         self.statement_live_after = liveness.statement_after;
-        let (mut obstruction, mut rotating) = (None, None);
+        let (mut obstruction, mut rotating, mut direct_obstruction) = (None, None, None);
         let result = (|| {
             for &root in self.parsed.roots() {
                 self.active_same_backing_item = Some(crate::type_checking::UnitItemId::new(
@@ -116,8 +116,18 @@ impl Checker<'_> {
                     rotating = super::rotation_candidate::begin_named_plan(self);
                 }
             }
+            let direct_site = if obstruction.is_none() && rotating.is_none() {
+                let (watch, held) = super::named_direct::begin(self);
+                direct_obstruction = held;
+                watch
+            } else {
+                None
+            };
             if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
-                let plan = super::drop_planner::plan(self)?;
+                let plan = match direct_site {
+                    Some(site) => super::drop_planner::plan_direct(self, site)?,
+                    None => super::drop_planner::plan(self)?,
+                };
                 if let Some(missing) =
                     self.conditional_family_mismatch(&plan.conditional_range_seals)
                 {
@@ -234,6 +244,7 @@ impl Checker<'_> {
         } else {
             result
         };
+        let result = super::named_direct::finish(self, direct_obstruction, result);
         self.receiver_activations.clear();
         result
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::ssa::model::{BinaryOperator, LoanKind, ScalarConstant};
 use crate::ssa::{
     model::SsaTypeId,
-    refine::body::{BlockRef, Slot},
+    refine::body::{BlockRef, Slot, holder_child::HolderChild},
 };
 use lang_frontend::{ownership_checking::UnitIterationSourceAccess, type_checking::BuiltinType};
 
@@ -10,10 +10,10 @@ pub(super) struct FirstGuard {
     pub(super) element: Slot,
     pub(super) source_body: StatementId,
     pub(super) protecting: Slot,
-    cursor: Slot,
+    pub(super) cursor: Slot,
     length: Slot,
     boolean: lang_frontend::type_checking::UnitTypeId,
-    int_ty: SsaTypeId,
+    pub(super) int_ty: SsaTypeId,
     element_ty: SsaTypeId,
     pub(super) zero: BlockRef,
     pub(super) header: BlockRef,
@@ -121,10 +121,10 @@ impl NamedBuilder<'_> {
             span,
         })
     }
-    pub(super) fn rotation_guarded_second(
+    pub(super) fn rotation_guarded_second<const N: usize>(
         &mut self,
         first: FirstGuard,
-        carry: [Slot; 4],
+        carry: [Slot; N],
     ) -> Result<FirstGuard, LoweringError> {
         let at = first.span;
         let missing = || error(LoweringErrorKind::MissingFact, at);
@@ -194,11 +194,22 @@ impl NamedBuilder<'_> {
             return Err(missing());
         }
         let [backing, older, older_child, current, current_child] = initial;
-        let role_slots = [older, older_child, current, current_child]
-            .map(|actual| self.body.slot(self.body.slots[actual.0]));
-        for (actual, role) in [older, older_child, current, current_child]
+        let older = HolderChild::new(older, older_child);
+        let current = HolderChild::new(current, current_child);
+        let older_role = older.reserve_like(&mut self.body).ok_or_else(missing)?;
+        let current_role = current.reserve_like(&mut self.body).ok_or_else(missing)?;
+        let [a, b] = older_role.slots();
+        let [c, d] = current_role.slots();
+        let role_slots = [a, b, c, d];
+        for (actual, role) in older
+            .aliases_to(older_role, &self.body)
+            .ok_or_else(missing)?
             .into_iter()
-            .zip(role_slots)
+            .chain(
+                current
+                    .aliases_to(current_role, &self.body)
+                    .ok_or_else(missing)?,
+            )
         {
             self.push(ROp::Alias { source: actual }, vec![role], at)?;
         }
@@ -249,7 +260,7 @@ impl NamedBuilder<'_> {
         ))
     }
 
-    fn advance_rotation_cursor(
+    pub(super) fn advance_rotation_cursor(
         &mut self,
         prior: Slot,
         next: Slot,
@@ -280,10 +291,16 @@ impl NamedBuilder<'_> {
         outgoing: [Slot; 4],
     ) -> Result<(), LoweringError> {
         let span = phase.span;
-        for (actual, role) in outgoing.into_iter().zip(roles) {
-            if self.body.slots[actual.0] != self.body.slots[role.0] {
-                return Err(error(LoweringErrorKind::InvalidModel, span));
-            }
+        let [older, older_child, current, current_child] = outgoing;
+        let [older_role, older_pin, current_role, current_pin] = roles;
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let older = HolderChild::new(older, older_child)
+            .aliases_to(HolderChild::new(older_role, older_pin), &self.body)
+            .ok_or_else(invalid)?;
+        let current = HolderChild::new(current, current_child)
+            .aliases_to(HolderChild::new(current_role, current_pin), &self.body)
+            .ok_or_else(invalid)?;
+        for (actual, role) in older.into_iter().chain(current) {
             self.push(ROp::Alias { source: actual }, vec![role], span)?;
         }
         self.advance_rotation_cursor(phase.cursor, cursor, phase.int_ty, span)?;

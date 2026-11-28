@@ -4,6 +4,7 @@ use lang_frontend::ownership_checking::{UnitIterationExitKind as Exit, UnitRotat
 mod carriers;
 mod context;
 mod delivery;
+pub(in crate::ssa) mod direct_shared;
 use context::NamedBuilder;
 pub(in crate::ssa) use context::NamedInputs;
 mod exits;

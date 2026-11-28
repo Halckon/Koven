@@ -44,6 +44,21 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         false
     }
 
+    /// Mandatory named route for a checked direct single-holder replacement.
+    fn direct_shared(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _owner: crate::name_resolution::DeclarationId,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::UnitDirectSharedDeclaration> {
+        None
+    }
+
+    /// Flat facts do not authorize a named body with a partitioned scope.
+    fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
+        self.requires_shared_rotation(item)
+    }
+
     /// Exact finite-loop authorization for the qualified owning function.
     ///
     /// A selected loop has a role-specific cleanup plan. Flat iteration and
@@ -485,6 +500,19 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         item: crate::type_checking::UnitItemId,
     ) -> Option<super::UnitRotationDeclaration> {
         self.published_shared_rotation(typed, declaration, item)
+    }
+
+    fn direct_shared(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        owner: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::UnitDirectSharedDeclaration> {
+        self.named_direct(typed, owner, item)
+    }
+
+    fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
+        self.has_published_shared_rotation(item) || self.has_named_direct(item)
     }
 
     fn requires_shared_rotation(&self, item: crate::type_checking::UnitItemId) -> bool {

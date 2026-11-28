@@ -1,3 +1,4 @@
+mod direct_shared;
 mod native;
 mod publication;
 use crate::ssa::model::{

@@ -1,0 +1,226 @@
+//! Named scope adapter for one direct Shared holder, with no generic callbacks.
+use super::*;
+use crate::ssa::{
+    model::{
+        CallableSignature, ClosureCaptureMode as SsaCaptureMode, ClosureCaptureType, FunctionId,
+    },
+    refine::{
+        NamedRotationInputs, NamedRotationThunkRole, RefineCallable, RefineCapture, RefineThunk,
+        RefineThunkCapture, RefineTypes, emit_named_rotation_thunk,
+    },
+    unit_lower::{
+        FunctionPlan, FunctionPlanBody,
+        closure::{capture_layout, declaration},
+        symbol_references,
+        type_lower::UnitTypeLowering,
+    },
+    unit_plan::UnitFunctionInstanceKey,
+};
+use lang_frontend::{
+    name_resolution::{Namespace, ValidatedCompilationUnitNames},
+    ownership_checking::UnitDirectSharedDeclaration,
+    parser::ParsedFile,
+    source::SourceMap,
+};
+use std::collections::BTreeMap;
+
+pub(in crate::ssa::unit_lower) fn lower(
+    module: &mut Module,
+    sources: &SourceMap,
+    parsed: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    source_plan: &UnitCallablePlan,
+    function_ids: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
+    types: &mut UnitTypeLowering,
+    plan: FunctionPlan,
+    receipt: &UnitDirectSharedDeclaration,
+) -> Result<(), LoweringError> {
+    let span = plan.instance.span();
+    let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
+    let UnitCallableTarget::Declaration(owner) = plan.instance.key().target() else {
+        return Err(missing());
+    };
+    let source = plan.instance.source_unit();
+    let item = UnitItemId::new(source, plan.function_item);
+    let FunctionPlanBody::Block(scope) = plan.body else {
+        return Err(missing());
+    };
+    if source_plan.source(plan.instance.source_token()) != Some(plan.instance.key())
+        || plan.receiver.is_some()
+        || plan.inout_parameter.is_some()
+        || plan.instance.owner().is_some()
+        || !plan.instance.substitutions().is_empty()
+        || !plan.instance.key().type_arguments().is_empty()
+    {
+        return Err(missing());
+    }
+    let [xs, ys, _] = plan.parameter_symbols.as_slice() else {
+        return Err(missing());
+    };
+    let (_, roots, provider) = receipt
+        .authenticated_identity(typed, item, owner)
+        .ok_or_else(missing)?;
+    if roots != [*xs, *ys] || provider.source_unit() != source {
+        return Err(missing());
+    }
+    let readers = receipt
+        .reader_loans(typed, item, owner)
+        .ok_or_else(missing)?;
+    let declared = receipt
+        .declarations(typed, item, owner)
+        .ok_or_else(missing)?;
+    let mut reader_ids = Vec::with_capacity(2);
+    for loan in readers {
+        let call = typed.call(loan.call()).ok_or_else(missing)?;
+        let UnitCallTarget::Declaration(reader) = call.target() else {
+            return Err(missing());
+        };
+        reader_ids.push(
+            *function_ids
+                .get(&UnitFunctionInstanceKey::new(reader, vec![]))
+                .ok_or_else(missing)?,
+        );
+    }
+    for ty in [BuiltinType::Int, BuiltinType::Boolean] {
+        types.intern(
+            module,
+            typed,
+            typed.types().builtin(ty).ok_or_else(missing)?,
+            span,
+        )?;
+    }
+    let mut callables = BTreeMap::new();
+    let mut thunks = Vec::with_capacity(2);
+    for ((expression, body, callable_ty, capture), root) in declared.into_iter().zip(roots) {
+        if capture.lambda() != expression
+            || capture.source() != UnitClosureCaptureSource::Symbol(root)
+            || capture.mode() != ClosureCaptureMode::Shared
+            || capture.effect() != ClosureCaptureEffect::Borrow
+            || capture.borrow_kind() != Some(LoanKind::Shared)
+            || typed.expression_type(expression) != Some(callable_ty)
+        {
+            return Err(missing());
+        }
+        let at = capture.reference_span();
+        let ty = types.intern(module, typed, capture.ty(), at)?;
+        let storage = capture_layout::shared_capture_storage(module, ty, at)?;
+        let identity = format!(
+            "unit.direct.s{}.d{}.e{}",
+            source.index(),
+            owner.index(),
+            expression.expression().index()
+        );
+        let (callable, environment, params) = declaration::environment(
+            module,
+            &identity,
+            CallableSignature {
+                parameters: vec![],
+                returns: vec![],
+                never_returns: false,
+            },
+            vec![],
+            vec![storage],
+            vec![ClosureCaptureType {
+                mode: SsaCaptureMode::Shared,
+                ty,
+            }],
+            at,
+        )?;
+        let thunk = declaration::thunk(module, &identity, callable, vec![], params, at)?;
+        callables.insert(
+            expression,
+            RefineCallable {
+                callable,
+                thunk,
+                captures: vec![RefineCapture {
+                    symbol: root,
+                    ty,
+                    mode: capture.mode(),
+                    effect: capture.effect(),
+                    checked_callable_layout: false,
+                    captured_view: None,
+                }],
+            },
+        );
+        thunks.push((
+            thunk,
+            RefineThunk {
+                enclosing: None,
+                expression,
+                body: body.statement(),
+                result: None,
+                environment: Some(environment),
+                captures: vec![RefineThunkCapture {
+                    symbol: root,
+                    ty: capture.ty(),
+                    target: ty,
+                    captured_view: false,
+                    storage,
+                    callable_view: None,
+                    mode: capture.mode(),
+                    span: at,
+                }],
+            },
+        ));
+    }
+    let resolution = names
+        .names()
+        .source_units()
+        .get(source.index())
+        .ok_or_else(missing)?
+        .resolution();
+    let declarations = resolution
+        .symbols()
+        .iter()
+        .map(|symbol| {
+            let span = symbol.span();
+            (
+                (span.start(), span.end()),
+                UnitSymbolId::new(source, symbol.id()),
+            )
+        })
+        .collect();
+    let references = symbol_references(names, source, Namespace::Value);
+    let inputs = NamedRotationInputs {
+        sources,
+        parsed,
+        typed,
+        source_unit: source,
+        scope,
+        span,
+        parameters: &plan.parameter_symbols,
+        declarations: &declarations,
+        references: &references,
+        callables: &callables,
+    };
+    let types = RefineTypes {
+        type_ids: types.type_ids(),
+        heap_payloads: types.heap_payloads(),
+        field_indices: types.field_indices(),
+        enum_payloads: types.enum_payloads(),
+        map_results: &module.map_results,
+        nullable_maps: &module.nullable_maps,
+        ssa_types: &module.types,
+    };
+    for (((id, thunk), reader), loan) in thunks.into_iter().zip(reader_ids).zip(readers) {
+        emit_named_rotation_thunk(
+            &inputs,
+            &types,
+            &thunk,
+            NamedRotationThunkRole::Reader(reader, loan),
+            module.functions.get_mut(id.index()).ok_or_else(missing)?,
+        )?;
+    }
+    crate::ssa::refine::build::emit_direct_shared(
+        &inputs,
+        &types,
+        receipt,
+        item,
+        owner,
+        module
+            .functions
+            .get_mut(plan.id.index())
+            .ok_or_else(missing)?,
+    )
+}

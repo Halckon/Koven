@@ -129,11 +129,21 @@ impl DropPlanner<'_, '_> {
                 .as_ref()
                 .is_some_and(|txn| txn.provider(statement_id))
                 .then(|| self.iteration_actions.finite_cleanup_checkpoint());
+
+            let direct = self
+                .direct_exhaustion
+                .as_ref()
+                .filter(|watch| watch.provider == statement_id)
+                .map(|_| self.iteration_actions.finite_cleanup_checkpoint());
             self.end_iteration_element(
                 PlannerDropPoint::AfterStatement(body),
                 Exit::Fallthrough,
                 &mut body_state,
             );
+
+            if let Some(start) = direct {
+                self.observe_direct_exhaustion(statement_id, body, start, state, &body_state);
+            }
             if let Some(start) = finite {
                 let end = self.iteration_actions.finite_cleanup_checkpoint();
                 self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
@@ -212,6 +222,48 @@ impl DropPlanner<'_, '_> {
                 && frame.borrowed
                 && frame.temporary.is_none()
         })
+    }
+
+    pub(super) fn direct_exhaustion_frame(provider: UnitStatementId, state: &ValueState) -> bool {
+        state.iterations.last().is_some_and(|frame| {
+            frame.statement == provider && frame.borrowed && !frame.element_active
+        })
+    }
+
+    /// Independent normal planner suffix starting from an authentic exhausted
+    /// predecessor. No body re-evaluation and no effect on the parent stream.
+    pub(super) fn plan_exhaustion_suffix(
+        &mut self,
+        provider: UnitStatementId,
+        tail: StatementId,
+        mut state: ValueState,
+        retired: [UnitSymbolId; 3],
+    ) -> Option<super::action_source::ActionSource> {
+        let mut lane = Self::with_indices(self.checker, self.liveness.share(), Some(self));
+        lane.scope_depth = self.scope_depth;
+        lane.owner_observation_enabled = false;
+        lane.binding_depths.extend(
+            state
+                .values
+                .iter()
+                .map(|value| (value.symbol, value.scope_depth)),
+        );
+        lane.finish_iteration(
+            PlannerDropPoint::LoopExit(provider.statement()),
+            Exit::Exhaustion,
+            &mut state,
+        );
+        lane.drop_loop_exit(provider.statement(), &mut state);
+        if !lane.statement(tail, &mut state).ok()?
+            || !lane.resource_deferred.is_empty()
+            || !state.iterations.is_empty()
+            || retired
+                .iter()
+                .any(|symbol| state.position(*symbol).is_some())
+        {
+            return None;
+        }
+        Some(lane.iteration_actions)
     }
 
     pub(super) fn finish_iteration(

@@ -100,12 +100,12 @@ Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处�
 环境运输等价，也不能把不同卡点合成一个放行条件。该历史批次中的替代覆盖按各原例另记；尚未证明的旧见证保留。迁移前需在
 实际运行边上核对父子环境、互斥条件与同一源码 lambda 的不同实例，不把上述拒绝冻结为新正例。
 
-D10-01 进一步区分了两个没有条件 RHS 的替换原例：
-[phi_edges.rs](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 中的
-`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins` 与
-`skipped_outer_branch_does_not_read_uninitialized_loop_phi_selectors` 均在普通 MemoryDocument
-前端对循环中的新共享捕获 `ys` 报 L0164。第一原样（230 B）的隔离观测 `72ab1e25` 在两布局只证明首次转移：entry 的 `xs` 环境可用，新 `ys` 借用在旧借用结束前形成，正常回边提交的 `f` 保留新环境及原 provider。[迭代检查](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/iteration.rs)只执行一次静态 body 转移，[捕获门禁](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/loop_capture.rs)先于入口／回边合并；steady 需要将同一 formation 产生的前一环境／借用和本轮新对区别开，并把新对一起改绑到下一轮。零轮只运输 `xs`，非零 exhaustion 只运输最后的 `ys`；外层跳过循环时不得读取未初始化的选择状态。
-独立验收接缝（未实现）：[SSA 既有 verifier](../../crates/lang-codegen/src/ssa/verify_ownership/closure.rs)逐边校验显式 Loan 参数与 owner 是实际同一对；[Refine 活跃 slot](../../crates/lang-codegen/src/ssa/refine/emit.rs)须显式保活只在闭包构造时使用、在 drop 时隐式释放的借用。先验证仅同一布局的 steady 边成对传递、错配拒绝，不用 raw-place 合流、语法 ID 或复跑 checker 代替；这不会证明完整旧原样，也不解除 L0164。
+D10-01 区分两个没有条件 RHS 的替换原例。原样 230 B
+`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins` 已进入本地普通 Unit：
+[默认 SSA 回归](../../crates/lang-codegen/src/ssa/unit_lower/closure/rotating_outer/checked_shared/tests/direct_shared/structure.rs) 验证零轮只交付原 `xs` 闭包、初轮形成 `ys` 后结束旧借用和释放 `xs`，实际稳态边成对传递新闭包及其子借用，耗尽后调用并析构同一选中实例。
+双布局 macOS 原生在默认栈验零、一、三轮：两份实际 List 各释放一次，零轮顺序 `ys → xs`、非零为 `xs → ys`；独立源码真实错误仍否决产物，E2 跨源借用区及普通近邻共存。
+该旧见证另行精确退役；[同文件](../../crates/lang-frontend/tests/ownership_iteration/phi_edges.rs) 的 `skipped_outer_branch_does_not_read_uninitialized_loop_phi_selectors` 仍保留，整个循环被外层跳过时不能读未初始化状态。
+此验证不开放任意条件、其他绑定形态或跳转，不将前端一次静态转移当作动态闭包身份。
 D10-01 的有限拥有式捕获图正例已迁移：[原样 170 B 的独立双布局 SSA 见证](../../crates/lang-codegen/src/ssa/refine/build/container_for/first_borrowed_rebind/owned_nested_loop/prior_thin/tests.rs)（`85bb2546`）
 核对三个不同的薄函数目标和唯一的具体闭包布局：捕获字段 0 拥有实际 g，且实际 thunk 只经该字段的 Shared loan 和 CallableView 调用 g。
 已有回边见证逐边验证首轮取入口 g、续轮取上轮重置 g、独立活跃 g 与拥有式 f 不共享槽；真实拥有值与类型化边参数取代旧 selector／清槽表，不推广到递归或共享借用实例。

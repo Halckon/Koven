@@ -9,6 +9,7 @@ mod checked_file;
 mod checker;
 mod cleanup_condition;
 mod compilation_unit;
+pub use compilation_unit::UnitDirectSharedDeclaration;
 mod const_handoff;
 mod constant;
 mod construction;

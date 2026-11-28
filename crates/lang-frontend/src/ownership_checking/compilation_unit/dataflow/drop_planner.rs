@@ -1,6 +1,6 @@
 mod analysis;
 mod when_terminal_take;
-use analysis::plan_with_observations;
+use analysis::{plan_with_named_observation, plan_with_observations};
 mod action_source;
 pub(super) mod alternative_terminal_lane;
 mod assignment;
@@ -17,6 +17,8 @@ pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
+
+pub(in crate::ownership_checking::compilation_unit) mod direct_replacement;
 mod expression;
 mod field_read;
 pub(in crate::ownership_checking::compilation_unit) mod finite_selected_loop_plan;
@@ -87,6 +89,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) direct_shared: Option<Box<(Box<direct_replacement::Receipt>, direct_replacement::Projection)>>,
     pub(super) finite_loop: Option<crate::ownership_checking::UnitSelectedOwnedLoop>,
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     pub(super) mixed_break_completed: Vec<mixed_owned_wrapper::mixed_break_site::BreakCompleted>,
@@ -193,6 +196,13 @@ fn plan_with_owner_observation(
     plan_with_observations(checker, enabled, loan_enabled)
 }
 
+pub(super) fn plan_direct(
+    checker: &Checker<'_>,
+    watch: direct_replacement::Watch,
+) -> Result<Analysis, OwnershipCheckingError> {
+    plan_with_named_observation(checker, true, true, Some(watch))
+}
+
 mod inherited_shared_site;
 mod shared_index;
 use shared_index::PlannerIndex;
@@ -200,6 +210,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    direct_exhaustion: Option<Box<direct_replacement::Watch>>,
     active_same_backing_scope: Option<&'a SameBackingScope>,
     mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
     selected_loop: Option<Box<finite_selected_loop_plan::Transaction>>,
@@ -340,6 +351,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             producer_catalog: None,
             active_same_backing_scope: None,
             mixed_owned_wrapper: None,
+
+            direct_exhaustion: None,
             selected_loop: None,
             completed_selected_loop: None,
             mixed_break_active: None,

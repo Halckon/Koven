@@ -245,7 +245,7 @@ pub(in crate::ssa) mod layout {
         let mut iteration_elements = None;
         let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
-            if owned.requires_shared_rotation(lang_frontend::type_checking::UnitItemId::new(
+            if owned.requires_named_owned_body(lang_frontend::type_checking::UnitItemId::new(
                 instance.source_unit(),
                 instance.item(),
             )) {

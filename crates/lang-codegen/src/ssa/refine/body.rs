@@ -1,4 +1,5 @@
 //! Slot-based refined CFG: every move, drop and loan is an explicit statement.
+pub(super) mod holder_child;
 #[path = "body/term.rs"]
 mod term;
 use lang_frontend::{

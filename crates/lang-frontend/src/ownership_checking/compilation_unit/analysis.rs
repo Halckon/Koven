@@ -100,6 +100,7 @@ pub(super) fn analyze_inner_with_policy(
             &capture.closures,
             &capture.transferabilities,
         )
+        .with_named_direct(!constant_control)
         .with_rotation(
             (!constant_control).then_some(dataflow::rotation_candidate::Request::Ordinary),
         ),

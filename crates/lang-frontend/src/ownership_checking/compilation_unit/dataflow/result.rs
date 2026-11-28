@@ -2,6 +2,8 @@
 use super::*;
 
 pub(in crate::ownership_checking::compilation_unit) struct Analysis {
+    pub(in crate::ownership_checking::compilation_unit) named_direct:
+        Option<Box<super::drop_planner::direct_replacement::Receipt>>,
     pub(in crate::ownership_checking::compilation_unit) rotation: Option<rotation_candidate::Ready>,
     pub(in crate::ownership_checking::compilation_unit) same_backing_ranges:
         Vec<super::super::SameBackingRangeRetirement>,

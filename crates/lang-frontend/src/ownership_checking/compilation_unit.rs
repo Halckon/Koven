@@ -89,6 +89,7 @@ pub use loan::{
 };
 
 mod analysis;
+pub use dataflow::drop_planner::direct_replacement::Receipt as UnitDirectSharedDeclaration;
 mod rotation_declaration;
 pub use rotation_declaration::{
     UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
@@ -481,6 +482,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    named_direct: Option<Box<dataflow::drop_planner::direct_replacement::Receipt>>,
     held_rotation: Option<dataflow::rotation_candidate::Ready>,
     // Only validated source-qualified, exclusively routed finite plans.
     pub(super) selected_owned_loops:

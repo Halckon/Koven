@@ -37,6 +37,8 @@ mod map;
 mod map_iteration_source;
 mod missing_name_receiver;
 pub(super) mod named_callable_prefix;
+mod named_cleanup_scope;
+mod named_direct;
 mod no_carry;
 mod no_carry_prefix;
 mod non_null_assertion;
@@ -218,6 +220,7 @@ pub(super) fn analyze(
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
     let finite_enabled = !constant_control && !capture_index.is_empty();
     let finite_candidate = finite_mode::select_if_needed(inputs, names, finite_enabled);
+    let mut named_direct = named_direct::Collection::default();
     let mut rotation = rotation_candidate::Observation::select(
         inputs,
         names,
@@ -288,6 +291,8 @@ pub(super) fn analyze(
         checker.list_forms = Some(&list_forms);
         checker.constant_control = constant_control;
         checker.range_producers = range_producers.clone();
+        checker.test_state.named_direct_requested =
+            closure_inputs.named_direct && !constant_control;
         rotation.arm(&mut checker);
         let (drop_analysis, selected) = finite_mode::run(
             &mut checker,
@@ -297,6 +302,7 @@ pub(super) fn analyze(
         )?;
         finite = selected.or(finite);
         rotation.retain(&mut checker);
+        named_direct.retain(&mut checker);
         same_backing_ranges.extend(
             checker
                 .same_backing_ranges
@@ -431,6 +437,7 @@ pub(super) fn analyze(
     }
     let finite = finite.and_then(|row| row.publish(&mut diagnostics, deferred.is_empty()));
     let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
+    let named_direct = named_direct.finish(typed, &mut diagnostics, &deferred);
     if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
         same_backing_ranges.clear();
     }
@@ -519,6 +526,7 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        named_direct,
         rotation,
         same_backing_ranges,
         common_backing_choices,

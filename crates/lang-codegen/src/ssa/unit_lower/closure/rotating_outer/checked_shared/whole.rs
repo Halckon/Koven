@@ -124,7 +124,7 @@ pub(in crate::ssa::unit_lower) fn lower(
         source_unit: source,
         scope: body.scope().0.statement(),
         span,
-        parameters,
+        parameters: &parameters,
         declarations: &declarations,
         references: &references,
         callables: &callables,

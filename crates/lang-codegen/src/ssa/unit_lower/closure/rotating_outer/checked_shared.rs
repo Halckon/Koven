@@ -171,6 +171,7 @@ impl<'a> Named<'a> {
     }
 }
 
+pub(in crate::ssa::unit_lower) mod direct;
 mod whole;
 
 struct Declared {

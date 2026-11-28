@@ -4,12 +4,9 @@ use super::super::super::Checker;
 use super::super::liveness;
 use super::super::{DropPlanner, OwnedValue, ValueState};
 use super::*;
+use crate::ast::{ExpressionId, StatementId};
 #[cfg(test)]
 use crate::ownership_checking::OwnershipCheckingError;
-use crate::{
-    ast::{ExpressionId, StatementId},
-    ownership_checking::UnitIterationExitKind,
-};
 
 pub(in super::super::super) struct ArmedSite {
     site: Site,
@@ -315,28 +312,12 @@ impl DropPlanner<'_, '_> {
                     return None;
                 }
             }
-            let mut lane =
-                DropPlanner::with_indices(self.checker, self.liveness.share(), Some(self));
-            lane.scope_depth = self.scope_depth;
-            lane.owner_observation_enabled = false;
-            lane.binding_depths
-                .extend(state.values.iter().map(|v| (v.symbol, v.scope_depth)));
-            lane.finish_iteration(
-                PlannerDropPoint::LoopExit(provider.statement()),
-                UnitIterationExitKind::Exhaustion,
-                &mut state,
-            );
-            lane.drop_loop_exit(provider.statement(), &mut state);
-            if !lane.statement(txn.armed.tail, &mut state).ok()?
-                || !lane.resource_deferred.is_empty()
-                || !state.iterations.is_empty()
-                || [site.holder, site.roots[0], site.roots[1]]
-                    .iter()
-                    .any(|s| value(&state, *s).is_some())
-            {
-                return None;
-            }
-            Some(lane.iteration_actions)
+            self.plan_exhaustion_suffix(
+                provider,
+                txn.armed.tail,
+                state,
+                [site.holder, site.roots[0], site.roots[1]],
+            )
         };
         let zero = worker(None).ok_or(PlannerRejection::Worker(Role::ZeroThin))?;
         let x = worker(Some(&left)).ok_or(PlannerRejection::Worker(Role::CurrentX))?;

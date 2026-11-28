@@ -124,74 +124,13 @@ impl Dispatch {
         if !elements(callables[0])?.is_empty() || !elements(callables[1])?.is_empty() {
             return None;
         }
-        let [read] = elements(callables[2])? else {
-            return None;
-        };
-        let Statement::Expression { expression } = ast.statements().get(*read).ok()?.payload()
-        else {
-            return None;
-        };
-        let read = checker.unit_expression(*expression);
-        let call = checker.typed.call(read)?;
-        let UnitCallTarget::Declaration(reader) = call.target() else {
-            return None;
-        };
-        let reader_signature = checker.typed.signatures().declaration(reader)?.callable()?;
-        let [formal] = reader_signature.parameters() else {
-            return None;
-        };
-        let [contract] = checker.contracts_by_call.get(&read)?.as_slice() else {
-            return None;
-        };
-        let argument = ast
-            .expressions()
-            .get(contract.argument().expression())
-            .ok()?;
-        if reader == owner
-            || !normal_call(checker, read, call)
-            || formal.mode() != ParameterMode::Borrow
-            || contract.argument().source_unit() != source
-            || checker.reference_symbol(argument.span())? != site.bindings[2]
-        {
-            return None;
-        }
-
-        let [formal_argument] = call.arguments() else {
-            return None;
-        };
-        let Expression::Call { arguments, .. } =
-            ast.expressions().get(read.expression()).ok()?.payload()
-        else {
-            return None;
-        };
-        let [argument_expr] = arguments.as_slice() else {
-            return None;
-        };
-        if formal_argument.mode() != ParameterMode::Borrow
-            || formal_argument.argument_index() != 0
-            || formal_argument.parameter_index() != 0
-            || formal_argument.parameter_type() != site.capture.ty()
-            || formal_argument.crosses_thread()
-            || contract.parameter_index() != 0
-            || checker.unit_expression(argument_expr.value) != contract.argument()
-        {
-            return None;
-        }
-        // The actual checker acquisition, not a loan reconstructed from the
-        // syntax or a guessed cleanup point.
-        let mut acquisitions = checker.loans.iter().filter(|loan| loan.call() == read);
-        let reader_loan = acquisitions.next()?;
-        if acquisitions.next().is_some()
-            || reader_loan.argument() != contract.argument()
-            || reader_loan.kind() != LoanKind::Shared
-            || reader_loan.begin_span() != contract.loan_begin_span()
-            || reader_loan.end_span() != contract.call_span()
-            || reader_loan.parameter_span() != contract.parameter_span()
-            || !matches!(reader_loan.target(), UnitLoanTarget::Place(place)
-                if place.is_root() && place.root() == site.bindings[2])
-        {
-            return None;
-        }
+        let (shared_read, reader_loan) = checked_borrow_reader(
+            checker,
+            owner,
+            callables[2].body,
+            site.bindings[2],
+            site.capture.ty(),
+        )?;
 
         let [first_call, second_call] = elements(callables[3])? else {
             return None;
@@ -229,8 +168,8 @@ impl Dispatch {
         Some(Self {
             owner,
             callables,
-            shared_read: call.clone(),
-            reader_loan: reader_loan.clone(),
+            shared_read,
+            reader_loan,
             wrapper_calls: [
                 invoke_field(*first_call, site.bindings[0])?,
                 invoke_field(*second_call, site.bindings[1])?,
@@ -246,7 +185,11 @@ impl Dispatch {
     }
 }
 
-fn normal_call(checker: &Checker<'_>, id: UnitExpressionId, call: &UnitCallDescriptor) -> bool {
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn normal_call(
+    checker: &Checker<'_>,
+    id: UnitExpressionId,
+    call: &UnitCallDescriptor,
+) -> bool {
     checker.entered_calls.contains(&id)
         && call.expression() == id
         && !call.aborts()
@@ -255,4 +198,92 @@ fn normal_call(checker: &Checker<'_>, id: UnitExpressionId, call: &UnitCallDescr
         && call.instance().type_arguments().is_empty()
         && checker.typed.types().get(call.return_type())
             == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+}
+
+/// Match the already-entered singleton Borrow call against its real checked loan.
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn checked_borrow_reader(
+    checker: &Checker<'_>,
+    owner: DeclarationId,
+    body: UnitStatementId,
+    root: crate::name_resolution::UnitSymbolId,
+    capture_ty: UnitTypeId,
+) -> Option<(UnitCallDescriptor, UnitLoanFact)> {
+    let source = checker.source_unit;
+    if body.source_unit() != source || root.source_unit() != source {
+        return None;
+    }
+    let ast = checker.parsed.ast();
+    let Statement::LambdaBody { elements } = ast.statements().get(body.statement()).ok()?.payload()
+    else {
+        return None;
+    };
+    let [read] = elements.as_slice() else {
+        return None;
+    };
+    let Statement::Expression { expression } = ast.statements().get(*read).ok()?.payload() else {
+        return None;
+    };
+    let read = checker.unit_expression(*expression);
+    let call = checker.typed.call(read)?;
+    let UnitCallTarget::Declaration(reader) = call.target() else {
+        return None;
+    };
+    let reader_signature = checker.typed.signatures().declaration(reader)?.callable()?;
+    let [formal] = reader_signature.parameters() else {
+        return None;
+    };
+    let [contract] = checker.contracts_by_call.get(&read)?.as_slice() else {
+        return None;
+    };
+    let argument = ast
+        .expressions()
+        .get(contract.argument().expression())
+        .ok()?;
+    if reader == owner
+        || !normal_call(checker, read, call)
+        || formal.mode() != ParameterMode::Borrow
+        || contract.argument().source_unit() != source
+        || checker.reference_symbol(argument.span())? != root
+    {
+        return None;
+    }
+
+    let [formal_argument] = call.arguments() else {
+        return None;
+    };
+    let Expression::Call { arguments, .. } =
+        ast.expressions().get(read.expression()).ok()?.payload()
+    else {
+        return None;
+    };
+    let [argument_expr] = arguments.as_slice() else {
+        return None;
+    };
+    if formal_argument.mode() != ParameterMode::Borrow
+        || formal_argument.argument_index() != 0
+        || formal_argument.parameter_index() != 0
+        || formal_argument.parameter_type() != capture_ty
+        || formal_argument.crosses_thread()
+        || contract.parameter_index() != 0
+        || checker.unit_expression(argument_expr.value) != contract.argument()
+    {
+        return None;
+    }
+    // The actual checker acquisition, not a loan reconstructed from the
+    // syntax or a guessed cleanup point.
+    let mut acquisitions = checker.loans.iter().filter(|loan| loan.call() == read);
+    let reader_loan = acquisitions.next()?;
+    if acquisitions.next().is_some()
+        || reader_loan.argument() != contract.argument()
+        || reader_loan.kind() != LoanKind::Shared
+        || reader_loan.begin_span() != contract.loan_begin_span()
+        || reader_loan.end_span() != contract.call_span()
+        || reader_loan.parameter_span() != contract.parameter_span()
+        || !matches!(reader_loan.target(), UnitLoanTarget::Place(place)
+            if place.is_root() && place.root() == root)
+    {
+        return None;
+    }
+
+    Some((call.clone(), reader_loan.clone()))
 }

@@ -6,6 +6,15 @@ pub(super) fn plan_with_observations(
     enabled: bool,
     loan_actions_enabled: bool,
 ) -> Result<Analysis, OwnershipCheckingError> {
+    plan_with_named_observation(checker, enabled, loan_actions_enabled, None)
+}
+
+pub(super) fn plan_with_named_observation(
+    checker: &Checker<'_>,
+    enabled: bool,
+    loan_actions_enabled: bool,
+    direct: Option<direct_replacement::Watch>,
+) -> Result<Analysis, OwnershipCheckingError> {
     let liveness = liveness::build(checker, true)?;
     let mut deferred: Vec<_> = liveness
         .deferred
@@ -16,6 +25,7 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     let mut planner = DropPlanner::new(checker, liveness);
+    planner.direct_exhaustion = direct.map(Box::new);
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_producer_catalog();
     #[cfg(feature = "d10-catalog-experiment")]
@@ -86,6 +96,12 @@ pub(super) fn plan_with_observations(
             ..Analysis::default()
         });
     }
+    let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
+        let mut receipt = watch.result?.ok()?;
+        receipt.seal_reader_returns(&planner.iteration_actions)?;
+        let projection = receipt.inspect_mirror(&planner)?;
+        Some(Box::new((receipt, projection)))
+    });
     let (direct_call_loan_ends, class_result_argument_unwinds) = planner.direct_call_unwinds();
     let borrow_call_prefix_ends = planner.borrow_call_prefix_ends();
     let exclusive_call_prefix_ends = planner.exclusive_call_prefix_ends();
@@ -147,6 +163,7 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     Ok(Analysis {
+        direct_shared,
         finite_loop,
         common_backing_choices: planner.common_backing.into_receipts(),
         mixed_owned_wrappers: planner.mixed_owned_wrappers,

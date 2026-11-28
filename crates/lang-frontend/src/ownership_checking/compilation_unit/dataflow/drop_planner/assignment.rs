@@ -291,6 +291,18 @@ impl DropPlanner<'_, '_> {
                     self.iteration_actions.finite_cleanup_checkpoint(),
                 )
             });
+
+            let direct = self
+                .direct_exhaustion
+                .as_ref()
+                .filter(|watch| watch.assignment == assignment)
+                .map(|watch| {
+                    (
+                        watch.roots.map(|root| state.position(root).is_some()),
+                        old.as_ref().map(|value| value.origin),
+                        self.iteration_actions.finite_cleanup_checkpoint(),
+                    )
+                });
             if let Some(old) = old {
                 self.drop_owned_value(
                     PlannerDropPoint::AfterExpression(value),
@@ -298,6 +310,26 @@ impl DropPlanner<'_, '_> {
                     old_closure,
                     state,
                 );
+            }
+
+            if let Some((before, old_origin, start)) = direct
+                && let Some(watch) = &mut self.direct_exhaustion
+            {
+                let after = watch.roots.map(|root| state.position(root).is_some());
+                let stop = self.iteration_actions.finite_cleanup_checkpoint();
+                let rows = self
+                    .iteration_actions
+                    .exact_cleanup_cut::<3>([&start, &stop], self.checker.source_unit);
+                watch.commits.push(super::direct_replacement::CommitCut {
+                    old_closure,
+                    old_origin,
+                    available_before: before,
+                    available_after: after,
+                    point: PlannerDropPoint::AfterExpression(value)
+                        .into_unit(self.checker.source_unit),
+                    rows,
+                    stop,
+                });
             }
             if let Some((prior, start)) = selected {
                 self.commit_selected_holder(id, prior.as_ref(), old_closure, start, state);

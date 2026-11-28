@@ -2,7 +2,7 @@
 use super::*;
 use crate::ssa::{
     model::{SsaTypeId, SsaTypeKind},
-    refine::body::Slot,
+    refine::body::{Slot, holder_child::HolderChild},
 };
 use lang_frontend::ownership_checking::{
     ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource, UnitSelectedOwnedLoop,
@@ -428,39 +428,27 @@ impl Builder<'_, '_> {
             // the lexical root: the fresh child is the exact local BorrowBegin
             // feeding this source-qualified callable constructor.
             let expected = self.inputs.callables.get(&leaf).ok_or_else(missing)?;
-            let [root, begin, construct] = &self.body.blocks[block.0].statements[start..] else {
-                return Err(missing());
-            };
-            let ([place], [child]) = (root.results.as_slice(), begin.results.as_slice()) else {
-                return Err(missing());
-            };
-            let child = *child;
-            if !matches!(root.op, ROp::RootPlace { owner } if owner == phase.roots[side])
-                || !matches!(begin.op, ROp::BorrowBegin { place: at, kind: LoanKind::Shared } if at == *place)
-                || !matches!(&construct.op, ROp::ClosureConstruct { closure, thunk, captures }
-                    if *closure == expected.callable && *thunk == expected.thunk && captures == &[child])
-                || construct.results != [fresh]
-                || Some(child) == current_child
-                || child == loan
-                || child == phase.seed.source_loan
-                || self.body.slots[child.0] != self.body.slots[role.child.0]
-            {
+            let formed = HolderChild::from_direct_formation(
+                &self.body.blocks[block.0].statements[start..],
+                phase.roots[side],
+                fresh,
+                (expected.callable, expected.thunk),
+            )
+            .ok_or_else(missing)?;
+            let [_, child] = formed.slots();
+            if Some(child) == current_child || child == loan || child == phase.seed.source_loan {
                 return Err(missing());
             }
+            let remap = formed
+                .aliases_to(HolderChild::new(role.current, role.child), &self.body)
+                .ok_or_else(missing)?;
             self.push(ROp::Drop { owner: current }, Vec::new(), phase.select_at)?;
-            self.push(
-                ROp::Alias { source: fresh },
-                vec![role.current],
-                phase.select_at,
-            )?;
             // The old child's only disposal is its owning callable's Drop.
             // Send the newly constructed holder and its own genuine child
             // together, so every destination receives a fresh dynamic pair.
-            self.push(
-                ROp::Alias { source: child },
-                vec![role.child],
-                phase.select_at,
-            )?;
+            for (source, target) in remap {
+                self.push(ROp::Alias { source }, vec![target], phase.select_at)?;
+            }
             self.bindings.insert(phase.holder, role.current);
             if self.borrowed.remove(&phase.binding) != Some(loan) {
                 return Err(missing());
