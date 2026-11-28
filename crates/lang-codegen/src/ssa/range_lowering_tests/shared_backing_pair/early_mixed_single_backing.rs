@@ -24,6 +24,27 @@ fun main(): Unit {
 
 #[test]
 fn ordinary_mixed_single_backing_early_return_moves_or_frees_the_one_list() {
+    check_cases(&[
+        (false, "exact"),
+        (true, "exact"),
+        (false, "wrong-control"),
+        (false, "wrong-provider"),
+        (false, "wrong-tail"),
+        (false, "unrelated"),
+    ]);
+}
+
+#[test]
+fn ordinary_distinct_same_source_backing_receipts_stay_item_local() {
+    check_cases(&[
+        (false, "coexist"),
+        (true, "coexist"),
+        (false, "coexist-wrong-tail"),
+        (true, "coexist-unrelated"),
+    ]);
+}
+
+fn check_cases(cases: &[(bool, &str)]) {
     use crate::ssa::unit_lower_test_support::parsed;
     use lang_frontend::{
         name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
@@ -41,16 +62,9 @@ fn ordinary_mixed_single_backing_early_return_moves_or_frees_the_one_list() {
         env!("CARGO_MANIFEST_DIR"),
         "/../lang-std/koven/algorithms/ranges.ko"
     ));
-    for (reverse, variant) in [
-        (false, "exact"),
-        (true, "exact"),
-        (false, "wrong-control"),
-        (false, "wrong-provider"),
-        (false, "wrong-tail"),
-        (false, "unrelated"),
-        (false, "coexist"),
-        (true, "coexist"),
-    ] {
+    for &(reverse, variant) in cases {
+        let coexist = variant.starts_with("coexist");
+        let unrelated = matches!(variant, "unrelated" | "coexist-unrelated");
         let source = match variant {
             "wrong-control" => APP.replace("if (stop) { return }", "if (!stop) { return }"),
             "wrong-provider" => APP
@@ -60,22 +74,37 @@ fn ordinary_mixed_single_backing_early_return_moves_or_frees_the_one_list() {
                 )
                 .replace("take(id(xs), n)", "drop(id(xs), n)"),
             "wrong-tail" => APP.replace("    consume(xs)", "    consume(listOf(0))"),
-            "coexist" => {
-                APP.replace(
+            _ => APP.to_owned(),
+        };
+        let source = if coexist {
+            let source = source
+                .replace(
                     "import koven.algorithms.take",
                     "import koven.algorithms.take\nimport koven.algorithms.drop",
+                )
+                .replace(
+                    r#"run(false); println("normal returned")"#,
+                    r#"run(false); println("normal returned"); scanHomogeneous(true); println("pair early"); scanHomogeneous(false); println("pair normal")"#,
                 ) + r#"
 
-fun pairedHomogeneous(a: View<Int>, b: View<Int>, own flag: Int): Unit {}
-fun runHomogeneous(stop: Boolean): Unit {
-    val ys = listOf(7, 9)
+fun pairedHomogeneous(a: View<Int>, b: View<Int>, own flag: Int): Unit {
+    for (item in a) { if (item == 17) { println("pair-left") } }
+    for (item in b) { if (item == 19) { println("pair-right") } }
+}
+fun scanHomogeneous(stop: Boolean): Unit {
+    val ys = listOf(17, 19)
     val m: Int = 1
     pairedHomogeneous(take(id(ys), m), drop(id(ys), m), if (stop) { return } else 1)
     consume(ys)
 }
-"#
+"#;
+            if variant == "coexist-wrong-tail" {
+                source.replace("    consume(xs)", "    consume(listOf(0))")
+            } else {
+                source
             }
-            _ => APP.to_owned(),
+        } else {
+            source
         };
         let mut sources = SourceMap::new();
         let (p, provider) = parsed(&mut sources, "ranges.ko", std);
@@ -92,7 +121,7 @@ fun runHomogeneous(stop: Boolean): Unit {
         if reverse {
             inputs.reverse();
         }
-        if variant == "unrelated" {
+        if unrelated {
             inputs.push(SourceUnitInput::new("app", "zzz/bad.ko", z, &broken));
         }
         let (ne, mut env) = standard_environments();
@@ -120,21 +149,20 @@ fun runHomogeneous(stop: Boolean): Unit {
                 .map(|(expr, _)| expr)
                 .unwrap()
         };
-        let run = index
-            .declarations()
-            .iter()
-            .find(|decl| decl.source_unit() == unit && decl.name() == "run")
-            .unwrap();
-        let run = UnitItemId::new(unit, run.root());
+        let item = |name| {
+            index
+                .declarations()
+                .iter()
+                .find(|decl| decl.source_unit() == unit && decl.name() == name)
+                .map(|decl| UnitItemId::new(unit, decl.root()))
+                .unwrap()
+        };
+        let run = item("run");
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if variant != "exact" {
+        if !matches!(variant, "exact" | "coexist") {
             assert!(owned.same_backing_range(run).is_none());
-            let code = if variant == "unrelated" {
-                "L0131"
-            } else {
-                "L0164"
-            };
+            let code = if unrelated { "L0131" } else { "L0164" };
             assert!(
                 owned
                     .diagnostics()
@@ -143,18 +171,10 @@ fun runHomogeneous(stop: Boolean): Unit {
                 "{variant}: {:?}",
                 owned.diagnostics()
             );
-            if variant == "coexist" {
-                // Both lexically exact and fully typed sites compete. At this
-                // checkpoint independent whole-Unit validation is still
-                // rejected for the mixed site, not the old homogeneous site.
-                let boundary = source.find("fun pairedHomogeneous").unwrap();
+            if coexist {
                 assert!(
-                    owned.diagnostics().iter().all(|diag| {
-                        let primary = diag.primary_span();
-                        primary.source_id() != a || primary.start() < boundary
-                    }),
-                    "the previously supported homogeneous candidate lost priority: {:?}",
-                    owned.diagnostics()
+                    owned.same_backing_range(item("scanHomogeneous")).is_none(),
+                    "one rejected function must veto all ordinary receipts"
                 );
             }
             assert!(owned.validate().is_err());
@@ -210,13 +230,49 @@ fun runHomogeneous(stop: Boolean): Unit {
             span(exit),
             true,
         );
+        if coexist {
+            let other_id = item("scanHomogeneous");
+            let other = owned
+                .ownership()
+                .same_backing_range(other_id)
+                .expect("independent homogeneous receipt in same source");
+            assert_eq!(other.item(), other_id);
+            assert_eq!(pair.item(), run);
+            assert_ne!(pair.consumer(), other.consumer());
+            assert_ne!(pair.early_point(), other.early_point());
+            assert_ne!(pair.normal_point(), other.normal_point());
+            assert_ne!(pair.control(), other.control());
+            assert_ne!(pair.owner_move(), other.owner_move());
+            assert_ne!(pair.owner_drop().target(), other.owner_drop().target());
+            let chains = other.chains().expect("homogeneous authority");
+            assert!(other.mixed_chains().is_none());
+            assert_eq!(span(other.consumer()), app.ast().expressions().get(
+                lookup("pairedHomogeneous(take(id(ys), m), drop(id(ys), m), if (stop) { return } else 1)")
+            ).unwrap().span());
+            let UnitDropPoint::ControlTransfer(exit) = other.early_point() else {
+                panic!("actual other exit");
+            };
+            super::assert_carrier_pair_cleanup_for(
+                &program,
+                entry,
+                chains.each_ref().map(|chain| span(chain[2].argument())),
+                span(exit),
+                true,
+                "scanHomogeneous",
+            );
+        }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         use crate::native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order,
         };
-        assert_success(
-            &run_counted_allocations_in_order(&llvm, &[0, 1]),
-            b"early returned\nwhole-two\nprefix-seven\nmoved\nnormal returned\n",
-        );
+        let (frees, stdout): (&[usize], &[u8]) = if coexist {
+            (&[0, 1, 2, 3], b"early returned\nwhole-two\nprefix-seven\nmoved\nnormal returned\npair early\npair-left\npair-right\nmoved\npair normal\n")
+        } else {
+            (
+                &[0, 1],
+                b"early returned\nwhole-two\nprefix-seven\nmoved\nnormal returned\n",
+            )
+        };
+        assert_success(&run_counted_allocations_in_order(&llvm, frees), stdout);
     }
 }

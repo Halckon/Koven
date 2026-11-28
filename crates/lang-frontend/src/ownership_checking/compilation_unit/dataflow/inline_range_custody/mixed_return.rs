@@ -23,7 +23,10 @@ impl Checker<'_> {
             return;
         };
         if site.moves.is_none() {
-            self.mixed_single_backing_site = Some(site);
+            self.mixed_single_backing_sites
+                .entry(site.outer)
+                .and_modify(|prior| *prior = None)
+                .or_insert(Some(site));
             return;
         }
         self.mixed_range_returns
@@ -36,9 +39,9 @@ impl Checker<'_> {
         &self,
         outer: UnitExpressionId,
     ) -> Option<&MixedRangeSite> {
-        self.mixed_single_backing_site
-            .as_ref()
-            .filter(|site| site.outer == outer)
+        self.mixed_single_backing_sites
+            .get(&outer)
+            .and_then(Option::as_ref)
             .or_else(|| {
                 self.mixed_range_returns
                     .get(&outer)
@@ -97,8 +100,7 @@ impl Checker<'_> {
         }
         let moves = if first == second {
             let scope = self
-                .same_backing_range
-                .as_ref()
+                .active_same_backing_scope()
                 .filter(|scope| scope.mixed() && scope.consumer() == call)?;
             if !scope.bind_owner(first) {
                 return None;

@@ -408,6 +408,17 @@ pub(in crate::ssa) fn assert_carrier_pair_cleanup(
     exit: lang_frontend::source::Span,
     same_backing: bool,
 ) {
+    assert_carrier_pair_cleanup_for(program, entry, ranges, exit, same_backing, "run");
+}
+
+fn assert_carrier_pair_cleanup_for(
+    program: &Program,
+    entry: FunctionId,
+    ranges: [lang_frontend::source::Span; 2],
+    exit: lang_frontend::source::Span,
+    same_backing: bool,
+    name: &str,
+) {
     use std::collections::{BTreeMap, BTreeSet};
     let module = program.module(entry.module()).unwrap();
     let main = module.function(entry).unwrap();
@@ -416,7 +427,7 @@ pub(in crate::ssa) fn assert_carrier_pair_cleanup(
         .iter()
         .find_map(|instruction| match instruction.operation {
             Operation::DirectCall { callee, .. }
-                if module.function(callee).unwrap().name.contains("run") =>
+                if module.function(callee).unwrap().name.contains(name) =>
             {
                 Some(callee)
             }

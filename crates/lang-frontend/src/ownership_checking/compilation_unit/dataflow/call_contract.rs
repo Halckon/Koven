@@ -39,7 +39,7 @@ impl Checker<'_> {
                     contract.argument_span(),
                     contract.parameter_span(),
                 );
-                if let Some(scope) = &self.same_backing_range {
+                if let Some(scope) = self.active_same_backing_scope() {
                     scope.checked_delivery(&delivery);
                 }
                 self.value_deliveries.push(delivery);

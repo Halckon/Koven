@@ -325,7 +325,7 @@ impl DropPlanner<'_, '_> {
             self.origin_moved(expression, value.symbol);
         }
         if let Some(value) = &value
-            && let Some(scope) = &self.checker.same_backing_range
+            && let Some(scope) = self.active_same_backing_scope
         {
             scope.move_owner(self.checker.unit_expression(expression), value.symbol);
         }

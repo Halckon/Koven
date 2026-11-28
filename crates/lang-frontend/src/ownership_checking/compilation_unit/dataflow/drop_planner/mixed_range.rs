@@ -159,10 +159,14 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) {
         self.capture_conditional_terminal(point, state);
-        if let Some(site) = self.checker.mixed_single_backing_site.as_ref()
+        if let Some(scope) = self.active_same_backing_scope
+            && scope.mixed()
+            && let Some(Some(site)) = self
+                .checker
+                .mixed_single_backing_sites
+                .get(&scope.consumer())
             && (point == UnitDropPoint::ControlTransfer(site.exit)
                 || point == UnitDropPoint::CallReturn(site.outer))
-            && let Some(scope) = self.checker.same_backing_range.as_ref()
             && let Some(operands) = Operands::capture(site, state)
         {
             let list = [operands.list_source, operands.list_child];

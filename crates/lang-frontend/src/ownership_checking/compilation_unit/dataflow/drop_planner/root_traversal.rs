@@ -9,7 +9,11 @@ impl DropPlanner<'_, '_> {
             #[cfg(feature = "d10-catalog-experiment")]
             let drop_start = self.facts.len();
             self.alternative_site = alternative_terminal_lane::exact_site(self.checker, root);
-            self.item(root)?;
+            let item = crate::type_checking::UnitItemId::new(self.checker.source_unit, root);
+            self.active_same_backing_scope = self.checker.same_backing_ranges.get(&item);
+            let planned = self.item(root);
+            self.active_same_backing_scope = None;
+            planned?;
             self.alternative_site = None;
             #[cfg(feature = "d10-catalog-experiment")]
             self.record_drop_traversal(

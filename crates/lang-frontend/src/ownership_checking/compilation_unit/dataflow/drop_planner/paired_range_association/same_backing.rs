@@ -14,7 +14,7 @@ impl DropPlanner<'_, '_> {
         point: UnitDropPoint,
         state: &ValueState,
     ) {
-        let Some(scope) = self.checker.same_backing_range.as_ref() else {
+        let Some(scope) = self.active_same_backing_scope else {
             return;
         };
         if scope.mixed() {
@@ -139,6 +139,12 @@ impl Scope {
         &self,
     ) -> UnitExpressionId {
         self.consumer
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn item(
+        &self,
+    ) -> crate::type_checking::UnitItemId {
+        self.item
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn mixed(&self) -> bool {

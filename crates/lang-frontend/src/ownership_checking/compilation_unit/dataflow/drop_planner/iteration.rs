@@ -439,7 +439,7 @@ impl DropPlanner<'_, '_> {
                 let super::model::PendingLoan(action, _, _) = state.pending_loans.remove(index);
                 if let Action::EndCallLoan(loan) = &action {
                     self.observe_callback_end(point, loan);
-                    if let Some(scope) = &self.checker.same_backing_range {
+                    if let Some(scope) = self.active_same_backing_scope {
                         scope.end(point.into_unit(self.checker.source_unit), loan);
                     }
                 }

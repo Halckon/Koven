@@ -92,7 +92,7 @@ impl Checker<'_> {
             self.collect_mutability(item)?;
         }
         if !self.constant_control {
-            self.same_backing_range = self.same_backing_candidate();
+            self.same_backing_ranges = self.same_backing_candidates();
         }
         let liveness = build(self, false)?;
         self.expression_live_after = liveness.expression_after;
@@ -102,7 +102,13 @@ impl Checker<'_> {
         let (mut obstruction, mut rotating) = (None, None);
         let result = (|| {
             for &root in self.parsed.roots() {
-                self.check_item(root, super::State::default())?;
+                self.active_same_backing_item = Some(crate::type_checking::UnitItemId::new(
+                    self.source_unit,
+                    root,
+                ));
+                let checked = self.check_item(root, super::State::default());
+                self.active_same_backing_item = None;
+                checked?;
             }
             {
                 obstruction = super::finite_mode::hold_obstruction(self);

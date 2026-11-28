@@ -140,25 +140,71 @@ impl Checker<'_> {
         {
             return Some(outer);
         }
-        let mut selected_mixed = None;
-        if let Some(site) = self.mixed_single_backing_site.as_ref() {
-            let authenticate = || {
-                let scope = self.same_backing_range.as_ref()?;
-                let mut left = self
-                    .borrow_results
-                    .call_uses
-                    .iter()
-                    .filter(|fact| fact.call() == site.outer && fact.argument() == site.left);
-                let list_use = left.next()?;
-                let mut right = self
-                    .borrow_results
-                    .range_uses
-                    .iter()
-                    .filter(|fact| fact.site() == RangeUseSite::Call(site.outer));
-                let range_use = right.next()?;
-                if left.next().is_some() || right.next().is_some() {
-                    return None;
+        let mut scopes = BTreeMap::new();
+        for scope in self.same_backing_ranges.values() {
+            scopes
+                .entry(scope.consumer())
+                .and_modify(|found| *found = None)
+                .or_insert(Some(scope));
+        }
+        let mut mixed_list_uses = BTreeMap::new();
+        if !self.mixed_single_backing_sites.is_empty() {
+            for fact in &self.borrow_results.call_uses {
+                if self
+                    .mixed_single_backing_sites
+                    .get(&fact.call())
+                    .and_then(Option::as_ref)
+                    .is_some_and(|site| site.left == fact.argument())
+                {
+                    mixed_list_uses
+                        .entry(fact.call())
+                        .and_modify(|found| *found = None)
+                        .or_insert(Some(fact));
                 }
+            }
+        }
+        let mut mixed_range_uses = BTreeMap::new();
+        let mut sites = BTreeMap::<_, [Option<&_>; 2]>::new();
+        for fact in &self.borrow_results.range_uses {
+            let RangeUseSite::Call(outer) = fact.site() else {
+                continue;
+            };
+            if outer.source_unit() != self.source_unit {
+                continue;
+            }
+            if mixed.contains_key(&outer) {
+                continue;
+            }
+            if self.mixed_single_backing_sites.contains_key(&outer) {
+                mixed_range_uses
+                    .entry(outer)
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(fact));
+                continue;
+            }
+            let Some((prefix, _, _)) = self.paired_range_return_site(outer.expression()) else {
+                continue;
+            };
+            let Some(member) = prefix
+                .iter()
+                .position(|arg| self.unit_expression(arg.value) == fact.expression())
+            else {
+                return Some(outer);
+            };
+            let pair = sites.entry(outer).or_default();
+            if pair[member].replace(fact).is_some() {
+                return Some(outer);
+            }
+        }
+
+        for (&outer, site) in &self.mixed_single_backing_sites {
+            let Some(site) = site.as_ref() else {
+                return Some(outer);
+            };
+            let authenticate = || {
+                let scope = scopes.get(&outer).copied().flatten()?;
+                let list_use = mixed_list_uses.get(&outer).copied().flatten()?;
+                let range_use = mixed_range_uses.get(&outer).copied().flatten()?;
                 scope
                     .matches_seal(site.outer, |receipt| {
                         let Some(([ls, lc], [ru, rs, rc])) = receipt.mixed_chains() else {
@@ -197,32 +243,6 @@ impl Checker<'_> {
             if authenticate().is_none() {
                 return Some(site.outer);
             }
-            selected_mixed = Some(site.outer);
-        }
-        let mut sites = BTreeMap::<_, [Option<&_>; 2]>::new();
-        for fact in &self.borrow_results.range_uses {
-            let RangeUseSite::Call(outer) = fact.site() else {
-                continue;
-            };
-            if outer.source_unit() != self.source_unit {
-                continue;
-            }
-            if mixed.contains_key(&outer) || selected_mixed == Some(outer) {
-                continue;
-            }
-            let Some((prefix, _, _)) = self.paired_range_return_site(outer.expression()) else {
-                continue;
-            };
-            let Some(member) = prefix
-                .iter()
-                .position(|arg| self.unit_expression(arg.value) == fact.expression())
-            else {
-                return Some(outer);
-            };
-            let pair = sites.entry(outer).or_default();
-            if pair[member].replace(fact).is_some() {
-                return Some(outer);
-            }
         }
 
         let mut proven = BTreeMap::<_, &PairedRangeRetirement>::new();
@@ -237,7 +257,7 @@ impl Checker<'_> {
                 return Some(outer);
             };
             if !proven.contains_key(&outer)
-                && let Some(scope) = &self.same_backing_range
+                && let Some(scope) = scopes.get(&outer).copied().flatten()
                 && scope.matches_seal(outer, |receipt| {
                     receipt.early.control == control
                         && receipt.early.point
@@ -291,12 +311,21 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    /// One lexical pass per source, after local kinds are known. Possible
-    /// collisions do not authorize a competing site; ordinary shapes remain
-    /// on their old route. Runtime checking still needs the formed root/count.
-    pub(in crate::ownership_checking::compilation_unit::dataflow) fn same_backing_candidate(
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn active_same_backing_scope(
         &self,
-    ) -> Option<super::super::drop_planner::SameBackingScope> {
+    ) -> Option<&super::super::drop_planner::SameBackingScope> {
+        self.same_backing_ranges
+            .get(&self.active_same_backing_item?)
+    }
+
+    /// One lexical pass per source, after local kinds are known. The exact
+    /// item owns its bounded journal; actual formation remains checker-owned.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn same_backing_candidates(
+        &self,
+    ) -> std::collections::BTreeMap<
+        crate::type_checking::UnitItemId,
+        super::super::drop_planner::SameBackingScope,
+    > {
         use crate::{
             parser::{FunctionBody, FunctionForm, Item},
             type_checking::UnitItemId,
@@ -387,23 +416,16 @@ impl Checker<'_> {
                 self.unit_expression(outer), self.unit_expression(argument.value), UnitItemId::new(self.source_unit,item), mixed);
             scope.bind_owner(root).then_some(scope)
         });
-        let mut homogeneous = None;
-        let mut mixed = None;
-        let mut homogeneous_collision = false;
-        let mut mixed_collision = false;
-        for candidate in candidates {
-            let (slot, collision) = if candidate.mixed() {
-                (&mut mixed, &mut mixed_collision)
-            } else {
-                (&mut homogeneous, &mut homogeneous_collision)
-            };
-            *collision |= slot.replace(candidate).is_some();
+        let mut by_item = std::collections::BTreeMap::new();
+        for scope in candidates {
+            by_item
+                .entry(scope.item())
+                .and_modify(|prior| *prior = None)
+                .or_insert(Some(scope));
         }
-        // Never replace an independently qualifying original Range pair with
-        // a heterogeneous lexical candidate that may not reach formation.
-        if homogeneous_collision {
-            return None;
-        }
-        homogeneous.or_else(|| if mixed_collision { None } else { mixed })
+        by_item
+            .into_iter()
+            .filter_map(|(item, scope)| Some((item, scope?)))
+            .collect()
     }
 }

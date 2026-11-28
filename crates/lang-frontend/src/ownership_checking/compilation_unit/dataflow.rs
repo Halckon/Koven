@@ -297,13 +297,12 @@ pub(super) fn analyze(
         )?;
         finite = selected.or(finite);
         rotation.retain(&mut checker);
-        if let Some(receipt) = checker
-            .same_backing_range
-            .as_ref()
-            .and_then(|scope| scope.take_sealed())
-        {
-            same_backing_ranges.push(receipt);
-        }
+        same_backing_ranges.extend(
+            checker
+                .same_backing_ranges
+                .values()
+                .filter_map(|scope| scope.take_sealed()),
+        );
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -622,10 +621,12 @@ struct Checker<'a> {
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     test_state: flow::CheckerTestState,
-    same_backing_range: Option<drop_planner::SameBackingScope>,
+    same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
+    active_same_backing_item: Option<crate::type_checking::UnitItemId>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
-    mixed_single_backing_site: Option<inline_range_custody::mixed_return::MixedRangeSite>,
+    mixed_single_backing_sites:
+        BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
     mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
     mixed_range_returns:
         BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
@@ -848,7 +849,8 @@ impl<'a> Checker<'a> {
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
             test_state: Default::default(),
-            same_backing_range: None,
+            same_backing_ranges: BTreeMap::new(),
+            active_same_backing_item: None,
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
             replacement_choice: Default::default(),
@@ -861,7 +863,7 @@ impl<'a> Checker<'a> {
             guarded_capture_inputs: BTreeMap::new(),
             borrow_call_admission: std::cell::OnceCell::new(),
             conditional_scope: None,
-            mixed_single_backing_site: None,
+            mixed_single_backing_sites: BTreeMap::new(),
             mixed_range_tails: std::cell::OnceCell::new(),
             mixed_range_returns: BTreeMap::new(),
             list_return_pairs: std::cell::RefCell::default(),

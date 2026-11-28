@@ -200,6 +200,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    active_same_backing_scope: Option<&'a SameBackingScope>,
     mixed_owned_wrapper: Option<mixed_owned_wrapper::Transaction>,
     selected_loop: Option<Box<finite_selected_loop_plan::Transaction>>,
     completed_selected_loop: Option<
@@ -337,6 +338,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             origin_probe: None,
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             producer_catalog: None,
+            active_same_backing_scope: None,
             mixed_owned_wrapper: None,
             selected_loop: None,
             completed_selected_loop: None,
