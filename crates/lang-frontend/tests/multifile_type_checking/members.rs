@@ -290,3 +290,136 @@ fn member_visibility_shapes_and_owner_dependent_bounds_are_preserved() {
     );
     assert!(typed.validate().is_err());
 }
+
+#[test]
+fn chained_member_calls_on_qualified_constants_and_enum_cases_resolve_and_admit() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Color {\n\
+             Red,\n\
+             Blue;\n\
+             fun label(): String = when (this) {\n\
+                 is Color.Red -> \"red\"\n\
+                 is Color.Blue -> \"blue\"\n\
+             }\n\
+         }\n\
+         const val NUM: Int = 5\n\
+         const val MSG: String = \"hi\"\n\
+         object Config {\n\
+             const val STEP: Int = 7\n\
+             private const val SECRET: Int = 9\n\
+         }\n\
+         class Holder {\n\
+             companion {\n\
+                 const val TAG: Int = 11\n\
+             }\n\
+         }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         import lib.Color\n\
+         import lib.Config\n\
+         import lib.Holder\n\
+         object LocalConfig {\n\
+             const val STEP: Int = 13\n\
+         }\n\
+         fun check(): Int {\n\
+             val a: String = Color.Red.label()\n\
+             val b: String = lib.Color.Blue.label()\n\
+             val c: Int = lib.NUM.inv()\n\
+             val d: String = lib.MSG.clone()\n\
+             val e: Int = Config.STEP.inv()\n\
+             val f: Int = lib.Config.STEP.inv()\n\
+             val g: Int = Holder.TAG.inv()\n\
+             val h: Int = lib.Holder.TAG.inv()\n\
+             val i: Int = LocalConfig.STEP.inv()\n\
+             return c + e + f + g + h + i\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("chained member calls on qualified values type check internally");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed chained member calls type check internally");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.calls(), reverse.calls());
+    assert_eq!(forward.constructions(), reverse.constructions());
+    forward
+        .validate_constants()
+        .expect("chained member calls pass constant-enabled type admission");
+
+    let (bad_priv_source, bad_priv) = parsed(
+        &mut sources,
+        "bad_priv.ko",
+        "package app\nfun bad(): Int = lib.Config.SECRET.inv()",
+    );
+    let bad_priv_inputs = [
+        SourceUnitInput::new("root", "app/bad_priv.ko", bad_priv_source, &bad_priv),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let bad_priv_names = validated_names(&sources, &bad_priv_inputs, &name_environment);
+    let bad_priv_typed = check_compilation_unit_types(
+        &sources,
+        &bad_priv_inputs,
+        &bad_priv_names,
+        &type_environment,
+    )
+    .expect("private chained constant remains recoverable");
+    assert_eq!(
+        bad_priv_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0154"]
+    );
+    assert!(bad_priv_typed.validate().is_err());
+
+    let (bad_missing_source, bad_missing) = parsed(
+        &mut sources,
+        "bad_missing.ko",
+        "package app\nfun bad(): String = lib.Color.Missing.label()",
+    );
+    let bad_missing_inputs = [
+        SourceUnitInput::new(
+            "root",
+            "app/bad_missing.ko",
+            bad_missing_source,
+            &bad_missing,
+        ),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let index = index_compilation_unit(&sources, &bad_missing_inputs).expect("index bad missing");
+    let raw_names =
+        resolve_compilation_unit_names(&sources, &bad_missing_inputs, &index, &name_environment)
+            .expect("resolve bad missing");
+    assert_eq!(
+        raw_names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0080"]
+    );
+}

@@ -16470,3 +16470,42 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
   `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
   未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+### 580. E5 限定常量与单元枚举变体上的链式成员调用（R1 静态路径边界修复）
+
+当表达式在限定常量、同文件对象/伴生常量或单元枚举变体之后继续链式访问运行时成员
+或调用方法时（例如 `Color.Red.toString()`、`lib.Color.Blue.toString()`、
+`lib.NUM.inv()`、`lib.MSG.clone()`、`Config.STEP.inv()`、`lib.Config.STEP.inv()`、
+`Holder.TAG.inv()`、`lib.Holder.TAG.inv()` 或同文件 `LocalConfig.STEP.inv()`），
+此前 Phase 1（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）
+将整条 `Expression::Member` 链展平并一律当作静态路径解析，导致三处断口：
+- `resolve_local_constant_path` 仅接受 `spans.len() == 2`，跳过同文件 3 段及以上的
+  `LocalConfig.STEP.inv()`，使 Phase 2 缺失常量绑定并报 `L0165`；
+- `try_absolute_qualified_path` 在 `!remaining.is_empty()` 时只查 `Namespace::Type`，
+  未对包限定顶层值声明（`SymbolKind::Constant | SymbolKind::Variable`）终止静态路径，
+  导致 `lib.NUM.inv()` / `lib.MSG.clone()` 误报 `L0080`；
+- `resolve_static_tail` 在 `index + 1 < spans.len()` 时强制按 `Namespace::Type` 解析
+  中间段并继续追查静态成员，导致 `Config.STEP.inv()`、`Holder.TAG.inv()` 与
+  `Color.Red.toString()` / `lib.Color.Blue.toString()` 误报 `L0080`。
+
+最小修复（仅 `qualified.rs`）：
+- `resolve_local_constant_path` 放宽为 `spans.len() >= 2`（仅在 `spans.len() == 2` 时
+  保留原缺失成员报错），使同文件 `LocalConfig.STEP.inv()` 正确发布常量引用；
+- `try_absolute_qualified_path` 在 `namespace == Namespace::Value && !remaining.is_empty()`
+  且 `Namespace::Type` 无命中时，回退匹配 `Namespace::Value` 中的 `Constant | Variable`
+  并在此终止静态路径，将后续成员链留给 Phase 2（私有声明仍报 `L0149`）；
+- `resolve_static_tail` 在 `namespace == Namespace::Value && index + 1 < spans.len()` 时，
+  若中间段在 `Namespace::Value` 唯一命中 `Constant | EnumVariant`，即记录该值引用并
+  终止静态路径（私有伴生/对象常量仍由 Phase 2 报 `L0154`，缺失静态成员仍报 `L0080`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::chained_member_calls_on_qualified_constants_and_enum_cases_resolve_and_admit`：
+  修前红测对 8 处跨包链式调用全部复现 `L0080`，修后在正反文件顺序下覆盖全部 9 种场景并
+  通过 `validate_constants()`，同时锁定私有常量链式调用（`L0154`）与缺失枚举变体（`L0080`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 307 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking`，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖上述全部 9 种链式调用，
+  退出 0 且 stdout 精确为 `red-blue--6-hi--8--8--12--12--14`；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+

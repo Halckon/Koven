@@ -173,7 +173,7 @@ impl UnitResolver<'_> {
         source: SourceUnitId,
         spans: &[Span],
     ) -> Result<(), CompilationUnitNameError> {
-        if spans.len() != 2 {
+        if spans.len() < 2 {
             return Ok(());
         }
         let resolution = &self.local[source.index()];
@@ -217,7 +217,7 @@ impl UnitResolver<'_> {
         );
         // Local owner visibility belongs to the type checker; private functions are not missing.
         if targets.is_empty() {
-            if !self.object_has_supertypes(declaration.id()) {
+            if spans.len() == 2 && !self.object_has_supertypes(declaration.id()) {
                 self.replace_qualified_root_with_error(source, spans, 1)?;
             }
             return Ok(());
@@ -367,6 +367,7 @@ impl UnitResolver<'_> {
         } else {
             Namespace::Type
         };
+        let mut runtime_value_root = false;
         let binding = self
             .declarations
             .get(&(
@@ -384,6 +385,28 @@ impl UnitResolver<'_> {
                     })
                     .flatten()
                     .inspect(|_| selected_namespace = Namespace::Type)
+            })
+            .or_else(|| {
+                (!remaining.is_empty() && namespace == Namespace::Value)
+                    .then(|| {
+                        self.declarations
+                            .get(&(package, namespace_rank(Namespace::Value), terminal.clone()))
+                            .filter(|binding| {
+                                binding.0.iter().all(|id| {
+                                    matches!(
+                                        self.index.declarations()[id.index()].kind(),
+                                        crate::name_resolution::SymbolKind::Constant
+                                            | crate::name_resolution::SymbolKind::Variable
+                                    )
+                                })
+                            })
+                            .cloned()
+                    })
+                    .flatten()
+                    .inspect(|_| {
+                        selected_namespace = Namespace::Value;
+                        runtime_value_root = true;
+                    })
             });
         let Some(binding) = binding else {
             self.replace_qualified_root_with_error(source, spans, prefix_len)?;
@@ -408,6 +431,12 @@ impl UnitResolver<'_> {
             Some(selected_namespace),
             visible.target(),
         ));
+        if runtime_value_root {
+            for span in &spans[..=prefix_len] {
+                self.suppressed_unresolved[source.index()].insert(span_key(*span));
+            }
+            return Ok(());
+        }
         let root_declaration = visible.0.first().copied();
         let mut target = root_declaration
             .and_then(|id| self.declaration_symbols.get(&id))
@@ -476,6 +505,27 @@ impl UnitResolver<'_> {
                 .map_err(NameResolutionError::from)?;
             let allow_direct = offset == 0
                 && root_declaration.is_some_and(|declaration| self.is_object(declaration));
+            if namespace == Namespace::Value && index + 1 < spans.len() {
+                let value_members = target.map_or_else(Vec::new, |root| {
+                    self.static_members(root, member, Namespace::Value, allow_direct, false)
+                });
+                if let [symbol] = value_members.as_slice()
+                    && matches!(
+                        self.local[symbol.source_unit().index()].symbols()[symbol.symbol().index()]
+                            .kind(),
+                        crate::name_resolution::SymbolKind::Constant
+                            | crate::name_resolution::SymbolKind::EnumVariant
+                    )
+                {
+                    self.references.push(UnitNameReference::new(
+                        source,
+                        *span,
+                        Some(Namespace::Value),
+                        UnitReferenceTarget::Symbol(*symbol),
+                    ));
+                    return Ok(true);
+                }
+            }
             let resolved = target.map_or_else(Vec::new, |root| {
                 self.static_members(root, member, member_namespace, allow_direct, false)
             });
