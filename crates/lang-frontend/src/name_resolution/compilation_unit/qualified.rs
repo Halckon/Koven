@@ -397,6 +397,32 @@ impl UnitResolver<'_> {
         )? {
             return Ok(());
         }
+        if namespace == Namespace::Value
+            && !remaining.is_empty()
+            && let Some(type_decl) = root_declaration
+            && self.is_object(type_decl)
+            && let Some(value_binding) = self
+                .declarations
+                .get(&(package, namespace_rank(Namespace::Value), terminal.clone()))
+                .cloned()
+        {
+            let visible_value = self.visible_binding(&value_binding, source);
+            if let [value_decl] = visible_value.0.as_slice() {
+                let type_record = &self.index.declarations()[type_decl.index()];
+                let value_record = &self.index.declarations()[value_decl.index()];
+                if value_record.kind() == crate::name_resolution::SymbolKind::ObjectValue
+                    && value_record.source_unit() == type_record.source_unit()
+                    && value_record.root() == type_record.root()
+                {
+                    self.references.push(UnitNameReference::new(
+                        source,
+                        spans[prefix_len],
+                        Some(Namespace::Value),
+                        visible_value.target(),
+                    ));
+                }
+            }
+        }
         for span in spans {
             self.suppressed_unresolved[source.index()].insert(span_key(*span));
         }

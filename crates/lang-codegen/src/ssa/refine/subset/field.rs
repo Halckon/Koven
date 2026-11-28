@@ -741,9 +741,16 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name) {
-            return false;
-        }
+        let name_span = match node.payload() {
+            Expression::Name => node.span(),
+            Expression::Member {
+                receiver,
+                name_span,
+                safe: false,
+                ..
+            } if self.package_qualifier(*receiver) => *name_span,
+            _ => return false,
+        };
         let Some(ty) = self
             .expression_type(root)
             .filter(|ty| self.object_type(*ty))
@@ -769,7 +776,7 @@ impl Checker<'_, '_> {
             .find(|reference| {
                 reference.source_unit() == self.inputs.source_unit
                     && reference.namespace() == Some(Namespace::Value)
-                    && reference.span() == node.span()
+                    && reference.span() == name_span
             })
             .and_then(|reference| match reference.target() {
                 UnitReferenceTarget::Declaration(decl) => declarations.get(decl.index()),

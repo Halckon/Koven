@@ -16395,4 +16395,40 @@ SourceMap 的 UTF-16 反查仅修剪真实 CRLF 中的 CR。短用例
 - `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与
   `check_docs.py` 通过。原生端到端与 Clippy 随下一批一并复验。
 
+## 578. R3/R4 包限定具名单例调用的所有权 ICE 与原生降级
+
+在 `db97285d` 上复现跨包完全限定具名单例调用 `lib.Counter.ping(7)` 的
+Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
+`ownership checking failed: invalid compilation-unit argument place`。
+根因是 `try_absolute_qualified_path` 仅在 `Counter` 段发布了
+`Namespace::Type` 引用而未发布 `Namespace::Value`（`ObjectValue`），导致
+`is_syntactic_place` 误把 `Expression::Member` 接收者 `lib.Counter` 判为
+`Place`，所有权阶段尝试构建字段 place 失败。
+
+最小修复跨四处：
+- `qualified.rs`：`try_absolute_qualified_path` 对已解析的 `object` 根
+  同步保留 `Namespace::Value`（`SymbolKind::ObjectValue`）引用，恢复
+  `ExpressionCategory::Temporary` 分类，消除 Phase 3 ICE；
+- `call_loan_end.rs`：`names_singleton` 识别包限定 `Expression::Member`
+  上的 `ObjectValue` 符号，补齐包限定具名单例临时实参的退出借用结束事实；
+- `refine/subset/expression.rs` 与 `refine/subset/field.rs`：`object_name`
+  通过 `package_qualifier` 识别包限定无状态具名单例接收者；
+- `refine/build/expression.rs`：将包限定具名单例接收者降级为空聚合构造。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_ownership_checking::package_qualified_singleton_member_calls_admit_ownership_and_temporary_unwinds`
+  修前红测精确复现 `InvalidUnitArgumentPlace`，修后在正反文件顺序下通过，
+  验证无诊断、无 deferred 且发布 1 条 `singleton_temporary_argument_unwinds`；
+- `lang-frontend` 五大套件通过：`multifile_ownership_checking`、`multifile_type_checking`
+  305 项、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、
+  `unit_direct_call_loan_ends` 364 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 §577
+  同文件/跨包/完全限定多跳泛型接口默认方法及 §578 完全限定具名单例的
+  `borrow String from source` 提前退出与正常派发，均退出 0 且 stdout 精确为
+  `ok / held / temp / dispatch / held`；
+- `cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与
+  `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+
 

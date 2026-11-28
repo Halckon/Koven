@@ -302,6 +302,10 @@ impl Checker<'_, '_> {
                     .is_some()
             }
             Expression::Name => self.name(expression),
+            Expression::Member { .. } if self.object_name(expression) => {
+                self.migrated = true;
+                true
+            }
             Expression::This => self.this_expression(expression),
             Expression::TypeTest {
                 expression: operand,
@@ -579,6 +583,22 @@ impl Checker<'_, '_> {
                     && self.known.contains(&fact.symbol())
                     && self.view_symbols.contains(&fact.symbol())
             })
+    }
+
+    pub(super) fn package_qualifier(&self, expression: ExpressionId) -> bool {
+        use lang_frontend::name_resolution::UnitReferenceTarget;
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
+            return false;
+        };
+        let span = match node.payload() {
+            Expression::Member { name_span, .. } => *name_span,
+            _ => node.span(),
+        };
+        self.inputs.names.names().references().iter().any(|r| {
+            r.source_unit() == self.inputs.source_unit
+                && r.span() == span
+                && matches!(r.target(), UnitReferenceTarget::Package(_))
+        })
     }
 
     fn name(&mut self, expression: ExpressionId) -> bool {

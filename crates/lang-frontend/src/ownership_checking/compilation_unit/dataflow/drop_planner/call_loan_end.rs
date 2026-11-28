@@ -219,6 +219,17 @@ impl DropPlanner<'_, '_> {
                         .and_then(|symbol| self.checker.symbol_kind(symbol))
                         == Some(SymbolKind::ObjectValue);
                 }
+                Expression::Member {
+                    name_span,
+                    safe: false,
+                    ..
+                } => {
+                    return self
+                        .checker
+                        .reference_symbol(*name_span)
+                        .and_then(|symbol| self.checker.symbol_kind(symbol))
+                        == Some(SymbolKind::ObjectValue);
+                }
                 _ => return false,
             }
         }
