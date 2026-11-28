@@ -102,25 +102,7 @@ impl ReaderEnds {
             let UnitCallTarget::Declaration(target) = call.target() else {
                 return None;
             };
-            let mut begins = observation.actions().iter().enumerate().filter(|(_, action)|
-                matches!(action, UnitLoanAction::Begin(actual) if actual.call() == loan.call()));
-            let (begin, begin_action) = begins.next().filter(|_| begins.next().is_none())?;
-            let mut ends = observation
-                .actions()
-                .iter()
-                .enumerate()
-                .filter(|(_, action)| {
-                    matches!(action, UnitLoanAction::Cleanup {
-                    action: UnitIterationCleanupAction::EndCallLoan(actual), ..
-                } if actual.call() == loan.call())
-                });
-            let (end, end_action) = ends.next().filter(|_| ends.next().is_none())?;
-            if begin >= end
-                || begin_action != &UnitLoanAction::Begin(loan.clone())
-                || end_action != &end_of(&loan)
-            {
-                return None;
-            }
+            let (begin, end) = checked_action_pair(observation, &loan)?;
             Some(Reader {
                 capture,
                 body,
@@ -128,8 +110,8 @@ impl ReaderEnds {
                 target,
                 root,
                 loan,
-                begin: observation.action_id(begin)?,
-                end: observation.action_id(end)?,
+                begin,
+                end,
             })
         };
         let [left, right] = captures.map(checked);
@@ -204,4 +186,34 @@ fn end_of(loan: &UnitLoanFact) -> UnitLoanAction {
         point: UnitDropPoint::CallReturn(loan.call()),
         action: UnitIterationCleanupAction::EndCallLoan(loan.clone()),
     }
+}
+
+/// Exact Begin and CallReturn End from one original action observation.
+pub(in crate::ownership_checking::compilation_unit::dataflow) fn checked_action_pair(
+    observation: &UnitLoanActionObservation,
+    loan: &UnitLoanFact,
+) -> Option<(UnitLoanActionId, UnitLoanActionId)> {
+    if observation.source() != loan.call().source_unit() {
+        return None;
+    }
+    let mut begins = observation.actions().iter().enumerate().filter(|(_, action)|
+        matches!(action, UnitLoanAction::Begin(actual) if actual.call() == loan.call()));
+    let (begin, begin_action) = begins.next().filter(|_| begins.next().is_none())?;
+    let mut ends = observation
+        .actions()
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| {
+            matches!(action, UnitLoanAction::Cleanup {
+            action: UnitIterationCleanupAction::EndCallLoan(actual), ..
+        } if actual.call() == loan.call())
+        });
+    let (end, end_action) = ends.next().filter(|_| ends.next().is_none())?;
+    if begin >= end
+        || begin_action != &UnitLoanAction::Begin(loan.clone())
+        || end_action != &end_of(loan)
+    {
+        return None;
+    }
+    Some((observation.action_id(begin)?, observation.action_id(end)?))
 }

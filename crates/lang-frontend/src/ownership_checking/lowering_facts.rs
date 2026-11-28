@@ -54,6 +54,16 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact scoped body awaiting mandatory named lowering.
+    #[doc(hidden)]
+
+    fn scoped_nested_callable(
+        &self,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::ScopedNestedCallableReceipt> {
+        None
+    }
+
     /// Exact conditional Break payload for a named body, not flat facts.
     #[doc(hidden)]
     fn conditional_break(
@@ -525,6 +535,15 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.named_direct(typed, owner, item)
     }
 
+    fn scoped_nested_callable(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::ScopedNestedCallableReceipt> {
+        self.scoped_nested
+            .as_deref()
+            .filter(|receipt| receipt.item() == item)
+    }
+
     fn conditional_break(
         &self,
         typed: &crate::type_checking::CompilationUnitTypes,
@@ -534,6 +553,9 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     }
 
     fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
+        if self.scoped_nested_callable(item).is_some() {
+            return true;
+        }
         if self
             .conditional_break
             .as_ref()

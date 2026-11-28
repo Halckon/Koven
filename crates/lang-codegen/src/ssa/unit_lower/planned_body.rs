@@ -51,6 +51,23 @@ impl PlannedBodyContext<'_> {
         let callable_abi = self.callable_abi;
         let callable_plans = self.callable_plans;
         let parsed = parsed_by_source[plan.instance.source_unit().index()];
+        if let Some(scoped) = owned.scoped_nested_callable(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        )) {
+            return closure::nested_planned::lower(
+                module,
+                types,
+                sources,
+                parsed,
+                names,
+                typed,
+                source_plan,
+                function_ids,
+                plan,
+                scoped,
+            );
+        }
         if let Some(facts) = owned.conditional_break(
             typed,
             UnitItemId::new(plan.instance.source_unit(), plan.function_item),

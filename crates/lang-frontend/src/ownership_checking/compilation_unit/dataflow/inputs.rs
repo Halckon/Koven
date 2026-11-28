@@ -10,6 +10,8 @@ pub(in crate::ownership_checking::compilation_unit) struct ClosureInputs<'a> {
     pub(super) transferabilities: &'a [Transferability],
     pub(super) named_direct: bool,
     pub(super) rotation: Option<super::rotation_candidate::Request>,
+
+    pub(super) marker_reader: Option<super::drop_planner::nested_shared::Request>,
 }
 
 pub(in crate::ownership_checking::compilation_unit) struct CallInputs<'a> {
@@ -41,6 +43,8 @@ impl<'a> ClosureInputs<'a> {
             transferabilities,
             rotation: None,
             named_direct: false,
+
+            marker_reader: None,
         }
     }
 }
@@ -74,4 +78,14 @@ pub(super) struct Codes {
     pub(super) borrowed_closure_escape: super::DiagnosticCode,
     pub(super) illegal_owned_capture: super::DiagnosticCode,
     pub(super) non_transferable_delivery: super::DiagnosticCode,
+}
+
+impl ClosureInputs<'_> {
+    pub(in crate::ownership_checking::compilation_unit) fn with_marker_reader(
+        mut self,
+        request: Option<super::drop_planner::nested_shared::Request>,
+    ) -> Self {
+        self.marker_reader = request;
+        self
+    }
 }

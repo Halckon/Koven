@@ -419,3 +419,34 @@ pub(super) fn retire(
         .filter(|&index| state.values[index].declaration == site.root_decl)
         .map(|_| site.root)
 }
+
+/// The qualified nested receipt supplies a previously observed physical
+/// source-slot move, not a generic inference from a named callable type.
+
+pub(super) fn hold_observed_first_wrapper(
+    state: &mut ValueState,
+    holder: UnitSymbolId,
+    wrapper: ExpressionId,
+    moved_child: (UnitSymbolId, ExpressionId),
+    root: UnitSymbolId,
+    root_decl: crate::source::Span,
+) -> Option<()> {
+    let holder_slot = state.position(holder)?;
+    if state.inherited_shared.is_some()
+        || state.closures.get(&holder) != Some(&wrapper)
+        || state.position(moved_child.0).is_some()
+        || state.values[state.position(root)?].declaration != root_decl
+    {
+        return None;
+    }
+    let (symbol, formation) = moved_child;
+    let site = Site {
+        holder,
+        wrapper,
+        root,
+        root_decl,
+        children: [Some(Child { symbol, formation }), None],
+    };
+    state.inherited_shared = Some(Retention::Held(site, state.values[holder_slot].declaration));
+    Some(())
+}

@@ -126,6 +126,7 @@ impl Checker<'_> {
     fn plan_checked_roots(
         &mut self,
     ) -> Result<super::drop_planner::Analysis, OwnershipCheckingError> {
+        let marker_obstruction = self.hold_nested_shared_obstruction();
         let (mut obstruction, mut rotating, mut direct_obstruction) = (None, None, None);
         let result = (|| {
             let named = if self.test_state.conditional_break_requested {
@@ -273,6 +274,31 @@ impl Checker<'_> {
             result
         };
         let result = super::named_direct::finish(self, direct_obstruction, result);
+
+        let result = if let Some(exact) = marker_obstruction {
+            if let Ok(plan) = &result {
+                self.audit_marker_dense_residual(plan);
+                self.escrow_marker_reader(
+                    &plan.drops,
+                    &plan.loan_action_observations,
+                    plan.deferred.is_empty(),
+                );
+            }
+
+            if let Some(request) = &self.nested_shared {
+                let mut watch = request.borrow_mut();
+                if watch.can_hold_residual() && self.diagnostics.is_empty() && result.is_ok() {
+                    watch.hold_residual_diagnostic(exact);
+                    self.receiver_activations.clear();
+                    return result;
+                }
+            }
+            // No observation-only plan can be published by the ordinary driver.
+            self.diagnostics.insert(0, exact);
+            result.map(|_| super::drop_planner::Analysis::default())
+        } else {
+            result
+        };
         self.receiver_activations.clear();
         result
     }

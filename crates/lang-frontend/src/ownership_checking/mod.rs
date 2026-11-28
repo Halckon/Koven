@@ -276,3 +276,6 @@ pub use compilation_unit::ConditionalRangeCustody;
 pub use compilation_unit::{
     UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
 };
+
+#[doc(hidden)]
+pub use compilation_unit::ScopedNestedCallableReceipt;

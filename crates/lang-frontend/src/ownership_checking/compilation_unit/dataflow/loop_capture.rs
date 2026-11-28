@@ -58,6 +58,9 @@ impl Checker<'_> {
             ));
         }
         let mut unsupported = None;
+
+        let mut exact_marker = None;
+
         for (state, repeating) in [
             (flows.next.as_ref(), true),
             (flows.continues.as_ref(), true),
@@ -96,6 +99,26 @@ impl Checker<'_> {
                             })
                         {
                             unsupported = Some((ordinal, capture.reference_span()));
+
+                            {
+                                exact_marker = self.nested_shared.as_ref().and_then(|watch| {
+                                    watch.borrow().qualify_obstruction(
+                                        self,
+                                        statement,
+                                        body_span,
+                                        holder,
+                                        lambda,
+                                        source,
+                                        capture.reference_span(),
+                                        entry,
+                                        state,
+                                        flows
+                                            .next
+                                            .as_ref()
+                                            .is_some_and(|next| std::ptr::eq(next, state)),
+                                    )
+                                });
+                            }
                             break;
                         }
                     }
@@ -121,6 +144,10 @@ impl Checker<'_> {
                 "shared closure capture across a loop requires conditional owner transport",
                 origin,
             )?;
+
+            if let Some(watch) = &self.nested_shared {
+                watch.borrow_mut().obstruction = exact_marker.filter(|span| *span == origin);
+            }
             if let Some(retention) = &mut self.test_state.rotation
                 && let Some(diagnostic) = self.diagnostics.last()
             {

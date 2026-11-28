@@ -18,19 +18,19 @@ pub(super) struct DeclaredUnit {
     pub(super) callable_plans: BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 // A module ABI prepared by the declaration/type phase, not body authority.
-struct CheckedFunctionSignature {
-    name: String,
-    receiver: Option<EntityType>,
-    return_types: Vec<SsaTypeId>,
-    parameter_types: Vec<EntityType>,
-    result_builtin: Option<BuiltinType>,
-    borrow_return: Option<lang_frontend::type_checking::BorrowReturnOrigin>,
-    span: Span,
+pub(super) struct CheckedFunctionSignature {
+    pub(super) name: String,
+    pub(super) receiver: Option<EntityType>,
+    pub(super) return_types: Vec<SsaTypeId>,
+    pub(super) parameter_types: Vec<EntityType>,
+    pub(super) result_builtin: Option<BuiltinType>,
+    pub(super) borrow_return: Option<lang_frontend::type_checking::BorrowReturnOrigin>,
+    pub(super) span: Span,
 }
 
 /// Register the actual function and entry parameter entities for an already checked ABI.
 /// Carrier facts and callable layout obligations stay with the declaration driver.
-fn register_checked_function_signature(
+pub(super) fn register_checked_function_signature(
     module: &mut crate::ssa::model::Module,
     signature: CheckedFunctionSignature,
 ) -> Result<FunctionId, LoweringError> {

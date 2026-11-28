@@ -310,6 +310,7 @@ pub(super) fn analyze(
             finite_policy,
         );
         conditional_break::arm(&mut checker, conditional_break);
+        drop_planner::nested_shared::arm(&mut checker, closure_inputs.marker_reader.as_ref());
         let mut drop_analysis = checker.run()?;
         if let Some(plan) = checker.test_state.conditional_break_pending.take() {
             debug_assert!(
@@ -659,6 +660,7 @@ struct Checker<'a> {
     computed_callee_retirements: BTreeMap<UnitExpressionId, Option<computed_callee::Retirement>>,
     guarded_capture_site: Option<guarded_capture_incoming::Site>,
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
+    nested_shared: Option<drop_planner::nested_shared::Request>,
     test_state: flow::CheckerTestState,
     same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
     active_same_backing_item: Option<crate::type_checking::UnitItemId>,
@@ -897,6 +899,7 @@ impl<'a> Checker<'a> {
             no_carry_prefix: Default::default(),
             no_carry_proofs: Vec::new(),
             borrow_results: Default::default(),
+            nested_shared: None,
             test_state: Default::default(),
             same_backing_ranges: BTreeMap::new(),
             active_same_backing_item: None,

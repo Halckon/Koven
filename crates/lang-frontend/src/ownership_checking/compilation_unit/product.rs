@@ -194,6 +194,8 @@ impl CompilationUnitOwnership {
         Self {
             held_rotation: dataflow.rotation,
             named_direct: dataflow.named_direct,
+
+            scoped_nested: None,
             conditional_break: None,
             common_backing_cleanups,
             replacement_choice_cleanups,

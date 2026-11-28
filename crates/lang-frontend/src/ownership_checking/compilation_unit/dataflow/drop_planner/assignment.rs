@@ -344,6 +344,8 @@ impl DropPlanner<'_, '_> {
                     stop,
                 });
             }
+
+            self.observe_marker_commit(assignment, symbol, old_closure, before, state);
             if let Some((prior, start)) = selected {
                 self.commit_selected_holder(id, prior.as_ref(), old_closure, start, state);
             }

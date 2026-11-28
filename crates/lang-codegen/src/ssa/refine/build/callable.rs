@@ -29,6 +29,21 @@ use crate::ssa::{
     },
 };
 
+/// Materialize an already-authorized Copy capture. Borrowed sources need a
+/// read; an existing Value slot is used without consuming its binding.
+pub(super) fn copy_capture_operand(
+    borrowed: Option<Slot>,
+    bound: Option<Slot>,
+    ty: SsaTypeId,
+    span: Span,
+    read: impl FnOnce(ROp, EntityType, Span) -> Result<Slot, LoweringError>,
+) -> Result<Slot, LoweringError> {
+    match borrowed {
+        Some(loan) => read(ROp::ReadLoan { loan }, EntityType::Value(ty), span),
+        None => bound.ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
+    }
+}
+
 pub(super) type LentArgument = (Slot, Vec<Slot>, Option<ExpressionId>);
 pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 
@@ -709,15 +724,13 @@ impl Builder<'_, '_> {
                     span,
                 )
             }
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
-                if let Some(loan) = self.borrowed.get(&symbol).copied() {
-                    return self.value(ROp::ReadLoan { loan }, EntityType::Value(capture.ty), span);
-                }
-                self.bindings
-                    .get(&symbol)
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-            }
+            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => copy_capture_operand(
+                self.borrowed.get(&symbol).copied(),
+                self.bindings.get(&symbol).copied(),
+                capture.ty,
+                span,
+                |op, ty, span| self.value(op, ty, span),
+            ),
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                 self.sync_dead();
                 self.dead.insert(symbol);

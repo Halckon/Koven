@@ -152,6 +152,7 @@ impl DropPlanner<'_, '_> {
             return Ok(self.conditional_break_provider_completed(statement_id));
         }
         if self.statement(body, &mut body_state)? {
+            let marker_cut = self.marker_predecessor_start(statement_id);
             let finite = self
                 .selected_loop
                 .as_ref()
@@ -169,12 +170,21 @@ impl DropPlanner<'_, '_> {
                 &mut body_state,
             );
 
+            if let Some(start) = marker_cut {
+                self.observe_marker_predecessors(statement_id, body, start, state, &body_state);
+            }
             if let Some(start) = direct {
                 self.observe_direct_exhaustion(statement_id, body, start, state, &body_state);
             }
             if let Some(start) = finite {
                 let end = self.iteration_actions.finite_cleanup_checkpoint();
                 self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
+            }
+
+            if self.marker_predecessor_start(statement_id).is_some() {
+                // Ordinary iteration discards this actual completed predecessor.
+                // The private observer transfers it once, without replaying the body.
+                self.observe_marker_selected_suffix(statement_id, body_state);
             }
         }
         self.seal_selected_continue(statement_id, state);
@@ -183,12 +193,18 @@ impl DropPlanner<'_, '_> {
         self.seal_direct_break(statement_id, state);
         self.loop_boundaries.pop();
         // Exhaustion is a separate path, not a cleanup continuation of break.
+
+        let marker_zero = self.marker_predecessor_start(statement_id);
         self.finish_iteration(
             PlannerDropPoint::LoopExit(statement),
             Exit::Exhaustion,
             state,
         );
         self.drop_loop_exit(statement, state);
+
+        if let Some(start) = marker_zero {
+            self.observe_marker_zero_exhaustion(statement_id, start, state);
+        }
         if let Some(lane) = &mut self.alternative_terminal {
             lane.provider(statement_id, true, state);
         }

@@ -482,6 +482,8 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) scoped_nested:
+        Option<Arc<dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt>>,
     pub(super) conditional_break: Option<Arc<dataflow::conditional_break::SealedConditionalBreak>>,
     named_direct: Option<Box<dataflow::drop_planner::direct_replacement::Receipt>>,
     held_rotation: Option<dataflow::rotation_candidate::Ready>,
@@ -621,3 +623,6 @@ pub(super) mod loan_observation_test_support;
 pub mod d10_catalog_experiment;
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
+
+#[doc(hidden)]
+pub use dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt;

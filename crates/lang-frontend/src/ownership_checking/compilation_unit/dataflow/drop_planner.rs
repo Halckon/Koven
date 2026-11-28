@@ -44,11 +44,13 @@ mod loan_receiver_region;
 mod loan_region;
 mod loop_invariant_capture;
 mod map;
+
 pub(super) mod mixed_owned_wrapper;
 mod mixed_range;
 mod model;
 pub(in crate::ownership_checking::compilation_unit) mod named_callable_cleanup;
 mod nested_forward_scope;
+pub(in crate::ownership_checking::compilation_unit) mod nested_shared;
 pub(super) mod no_carry_exit;
 mod nullable_comparison;
 mod owner_cleanup;

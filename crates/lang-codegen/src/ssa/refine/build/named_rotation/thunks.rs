@@ -10,6 +10,7 @@ pub(in crate::ssa) enum ThunkRole<'a> {
     Thin,
     Reader(FunctionId, &'a UnitLoanFact),
     Wrapper,
+    OwnedFieldOne(UnitExpressionId),
 }
 
 pub(in crate::ssa::refine) fn build_named_thunk(
@@ -127,6 +128,79 @@ pub(in crate::ssa::refine) fn build_named_thunk(
                 for loan in [view, parent] {
                     builder.push(ROp::BorrowEnd { loan }, vec![], capture.span)?;
                 }
+            }
+        }
+        (
+            ThunkRole::OwnedFieldOne(call),
+            Some(environment),
+            [marker, owned],
+            [EntityId::Loan(_)],
+        ) => {
+            let (node, call_span) = builder.node(call.expression())?;
+            let Expression::Call {
+                callee, arguments, ..
+            } = node
+            else {
+                return Err(missing());
+            };
+            let (callee, callee_span) = builder.node(callee)?;
+            if call.source_unit() != inputs.source_unit
+                || !arguments.is_empty()
+                || !matches!(callee, Expression::Name)
+                || inputs
+                    .references
+                    .get(&(callee_span.start(), callee_span.end()))
+                    != Some(&owned.symbol)
+                || marker.mode != ClosureCaptureMode::Owned
+                || marker.callable_view.is_some()
+                || owned.mode != ClosureCaptureMode::Owned
+                || owned.captured_view
+                || owned.target != owned.storage
+            {
+                return Err(missing());
+            }
+            let view_type = owned.callable_view.ok_or_else(missing)?;
+            let env_slot = builder.body.slot(shared(environment));
+            builder.body.parameters.push(env_slot);
+            let marker_loan = builder.value(
+                ROp::SharedFieldLoan {
+                    base: env_slot,
+                    field: 0,
+                },
+                shared(marker.storage),
+                marker.span,
+            )?;
+            super::super::callable::copy_capture_operand(
+                Some(marker_loan),
+                None,
+                marker.target,
+                marker.span,
+                |op, ty, span| builder.value(op, ty, span),
+            )?;
+            builder.push(ROp::BorrowEnd { loan: marker_loan }, vec![], marker.span)?;
+            let field = builder.value(
+                ROp::SharedFieldLoan {
+                    base: env_slot,
+                    field: 1,
+                },
+                shared(owned.storage),
+                callee_span,
+            )?;
+            let view = builder.value(
+                ROp::CallableViewOf { source: field },
+                shared(view_type),
+                callee_span,
+            )?;
+            builder.push(
+                ROp::CallableInvokeView {
+                    view,
+                    arguments: vec![],
+                },
+                vec![],
+                call_span,
+            )?;
+            for loan in [view, field] {
+                builder.push(ROp::BorrowEnd { loan }, vec![], call_span)?;
             }
         }
         _ => return Err(missing()),

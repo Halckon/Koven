@@ -52,6 +52,15 @@ impl DropPlanner<'_, '_> {
                     super::super::selected_capture_replay::before_move(expression, symbol, state);
                 let lane_child = state.closures.get(&symbol).copied();
                 let value = self.take_named(expression, symbol, state);
+
+                self.observe_marker_child_move(
+                    expression,
+                    position,
+                    symbol,
+                    lane_child,
+                    value.as_ref(),
+                    state,
+                );
                 if let Some(active) = &mut self.mixed_owned_wrapper {
                     active.captured(expression, position, symbol, value.as_ref());
                 }

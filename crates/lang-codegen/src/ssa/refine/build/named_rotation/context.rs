@@ -305,6 +305,17 @@ impl<'a> NamedBuilder<'a> {
         plan: &RefineCallable,
         at: Span,
     ) -> Result<Slot, LoweringError> {
+        self.form_declared_callable_with_copy(lambda, plan, at, None)
+    }
+
+    // Only the exact private nested route can nominate one checked scalar Copy field.
+    pub(super) fn form_declared_callable_with_copy(
+        &mut self,
+        lambda: ExpressionId,
+        plan: &RefineCallable,
+        at: Span,
+        copy: Option<UnitSymbolId>,
+    ) -> Result<Slot, LoweringError> {
         let mut captures = Vec::new();
         for field in &plan.captures {
             let missing = || error(LoweringErrorKind::MissingFact, at);
@@ -315,6 +326,17 @@ impl<'a> NamedBuilder<'a> {
                 return Err(missing());
             }
             let operand = match (field.mode, field.effect) {
+                (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy)
+                    if copy == Some(field.symbol) =>
+                {
+                    super::super::callable::copy_capture_operand(
+                        None,
+                        Some(owner),
+                        field.ty,
+                        at,
+                        |op, ty, span| self.value(op, ty, span),
+                    )?
+                }
                 (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                     self.bindings.remove(&field.symbol);
                     owner

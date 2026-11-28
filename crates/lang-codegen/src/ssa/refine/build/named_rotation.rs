@@ -218,3 +218,5 @@ struct ExitRole {
     holders: [Slot; 2],
     children: [Option<Slot>; 2],
 }
+
+pub(in crate::ssa) mod nested_scope;

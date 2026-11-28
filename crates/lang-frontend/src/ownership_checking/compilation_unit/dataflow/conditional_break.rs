@@ -3,7 +3,7 @@ use super::drop_planner::finite_selected_loop_plan::{
     Collector, ScopedBreakReceipt, plan_conditional_break,
 };
 use super::*;
-mod reader_end;
+pub(super) mod reader_end;
 use crate::{
     ownership_checking::CompilationUnitOwnership,
     type_checking::{UnitExpressionId, UnitItemId},

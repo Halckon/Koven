@@ -45,6 +45,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                 typed.types(),
                 false,
                 policy,
+                false,
             )
             .unwrap();
             #[cfg(not(feature = "d10-catalog-experiment"))]

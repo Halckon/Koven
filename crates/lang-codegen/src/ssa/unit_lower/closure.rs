@@ -9,7 +9,10 @@ pub(in crate::ssa) mod mixed_owned_wrapper;
 pub(super) use declaration::refine_thunk;
 pub(super) mod guarded_layout;
 mod nested;
+pub(super) mod nested_planned;
 mod refine_callables;
+#[cfg(test)]
+mod scoped_nested_callable;
 pub(super) use refine_callables::refine_callables;
 pub(in crate::ssa) mod rotating_outer;
 

@@ -499,17 +499,26 @@ impl ActionSource {
     /// No transferable link/id carrier accompanies these exact selected-root
     /// cleanup records. Dense residual ordinals are never moved or renumbered.
     pub(super) fn conditional_break_has_no_action_links(&self) -> bool {
+        self.records
+            .iter()
+            .all(|record| matches!(record, Record::Cleanup(_)))
+            && self.has_no_link_carriers()
+    }
+
+    /// Independent catalog callers must preserve or explicitly disallow
+    /// lineage carriers; they cannot reconstruct links by matching records.
+    pub(super) fn has_no_link_carriers(&self) -> bool {
+        self.regions.is_empty() && self.has_no_non_region_link_carriers()
+    }
+
+    fn has_no_non_region_link_carriers(&self) -> bool {
         #[cfg(feature = "d10-catalog-experiment")]
         if !self.entry_binding_evidence.is_empty() {
             return false;
         }
-        self.records
-            .iter()
-            .all(|record| matches!(record, Record::Cleanup(_)))
-            && self.binding_use_sets.is_empty()
+        self.binding_use_sets.is_empty()
             && self.loop_invariants.is_empty()
             && self.loop_returns.is_empty()
-            && self.regions.is_empty()
             && self.binding_regions.is_empty()
             && self.active_binding_region.is_none()
             && self.auxiliary_binding_regions.is_empty()
@@ -532,6 +541,31 @@ impl ActionSource {
             && self.nested_entries.is_empty()
             && self.nested_handoffs.is_empty()
             && self.branch_entries.is_empty()
+    }
+
+    // The named nested plan may retain these source-original, non-authorizing
+    // observation windows. Their actual calls and actions are checked again on
+    // the finished catalog, retaining the exact issuing identity.
+
+    pub(super) fn has_only_nested_call_windows(&self) -> bool {
+        let [terminal, reader, indirect] = self.regions.as_slice() else {
+            return false;
+        };
+        self.has_no_non_region_link_carriers()
+            && [terminal, reader, indirect].into_iter().all(|region| {
+                region.callable.is_none()
+                    && region.expected.is_none()
+                    && region.named.is_none()
+                    && region.receiver.is_none()
+                    && region.consumer.is_none()
+            })
+            && [terminal.protocol, reader.protocol, indirect.protocol] == [1, 3, 1]
+            && terminal.start.checked_add(1) == Some(reader.start)
+            && terminal.end == Some(reader.start)
+            && reader.start.checked_add(2) == Some(indirect.start)
+            && reader.end == Some(indirect.start)
+            && indirect.start == self.records.len()
+            && indirect.end == Some(indirect.start)
     }
 
     /// Test-local immutable cut only; never used by ordinary action queries.

@@ -67,6 +67,7 @@ pub(super) fn analyze_inner(
         constant_control,
         #[cfg(test)]
         super::finite_route::TestPolicy::Normal,
+        !constant_control,
     )
 }
 
@@ -78,15 +79,28 @@ pub(super) fn analyze_inner_with_policy(
     typed: &CompilationUnitTypes,
     constant_control: bool,
     #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
+    select_nested: bool,
 ) -> Result<AnalysisOutput, OwnershipCheckingError> {
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
     }
 
+    let marker_reader = (select_nested && !constant_control)
+        .then(|| dataflow::drop_planner::nested_shared::select_unit(inputs, names, typed))
+        .flatten();
     let bindings = collect_bindings(inputs, names, typed)?;
     let call_argument_contracts = contracts::collect_call_argument_contracts(inputs, names, typed)?;
     let call_receiver_contracts = contracts::collect_call_receiver_contracts(inputs, names, typed)?;
     let capture = capture::analyze(inputs, names, typed)?;
+    let closure_inputs = dataflow::ClosureInputs::new(
+        &capture.captures,
+        &capture.closures,
+        &capture.transferabilities,
+    )
+    .with_named_direct(!constant_control)
+    .with_rotation((!constant_control).then_some(dataflow::rotation_candidate::Request::Ordinary));
+
+    let closure_inputs = closure_inputs.with_marker_reader(marker_reader.clone());
     let mut dataflow = dataflow::analyze(
         sources,
         inputs,
@@ -95,15 +109,7 @@ pub(super) fn analyze_inner_with_policy(
         constant_control,
         &bindings,
         dataflow::CallInputs::new(&call_argument_contracts, &call_receiver_contracts),
-        dataflow::ClosureInputs::new(
-            &capture.captures,
-            &capture.closures,
-            &capture.transferabilities,
-        )
-        .with_named_direct(!constant_control)
-        .with_rotation(
-            (!constant_control).then_some(dataflow::rotation_candidate::Request::Ordinary),
-        ),
+        closure_inputs,
         #[cfg(test)]
         finite_policy,
     )?;
@@ -113,6 +119,18 @@ pub(super) fn analyze_inner_with_policy(
             Err(original) => dataflow.diagnostics.push(original),
         }
     }
+
+    let marker_residual = match dataflow::drop_planner::nested_shared::take_residual_obstruction(
+        marker_reader.as_ref(),
+        &dataflow,
+    ) {
+        Some((original, true)) => Some(original),
+        Some((original, false)) => {
+            dataflow.diagnostics.insert(0, original);
+            None
+        }
+        None => None,
+    };
     suppress_failed_execution_facts(&mut dataflow, typed);
 
     #[cfg(feature = "d10-catalog-experiment")]
@@ -148,6 +166,40 @@ pub(super) fn analyze_inner_with_policy(
     } else {
         owned
     };
+
+    let owned = if let Some(original) = marker_residual {
+        let mut owned = owned;
+        if !owned.has_valid_ownership_model() {
+            dataflow::drop_planner::nested_shared::veto_invalid_residual(marker_reader.as_ref());
+        }
+        // The checked residual is not a whole execution product for the
+        // selected scope. Keep only the packet and standard diagnostic view.
+        use dataflow::drop_planner::nested_shared;
+        let receipt = marker_reader.as_ref().and_then(|request| {
+            nested_shared::finish_unit(Some(request), std::slice::from_ref(&original), typed, true);
+            nested_shared::take_receipt(request.clone())
+        });
+        if let Some(receipt) = receipt.filter(|receipt| {
+            !crate::ownership_checking::UnitLoweringFacts::requires_named_owned_body(
+                &owned,
+                receipt.item(),
+            )
+        }) {
+            owned.scoped_nested = Some(std::sync::Arc::new(receipt));
+            owned
+        } else {
+            rejected_after_pending(owned, typed, original)
+        }
+    } else {
+        owned
+    };
+
+    dataflow::drop_planner::nested_shared::finish_unit(
+        marker_reader.as_ref(),
+        owned.diagnostics(),
+        typed,
+        owned.deferred().is_empty(),
+    );
     #[cfg(feature = "d10-catalog-experiment")]
     {
         Ok((
