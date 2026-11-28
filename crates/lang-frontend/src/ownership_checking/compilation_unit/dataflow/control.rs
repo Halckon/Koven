@@ -77,6 +77,12 @@ impl Checker<'_> {
             .cloned();
         let mut independent_arms = [false; 2];
         let mut range_arms = [false; 2];
+        let alias_entry = self
+            .alias_range_replacement
+            .as_ref()
+            .filter(|site| site.control == control && reaches_then && reaches_else)
+            .and_then(|site| site.loans(self, &base));
+        let mut alias_arms = [false; 2];
         let selected_capture = self
             .guarded_capture_site
             .filter(|site| site.control == self.unit_expression(control));
@@ -166,6 +172,12 @@ impl Checker<'_> {
                     &checker.value_deliveries[delivery_start..],
                 );
             }
+            if let Some((entry, site)) = alias_entry
+                .as_ref()
+                .zip(checker.alias_range_replacement.as_ref())
+            {
+                alias_arms[index] = site.verifies(checker, index, entry, &flows, delivery_start);
+            }
             if let Some(entry) = &original {
                 unchanged &= checker.prefix_unchanged(entry, &flows);
             }
@@ -226,6 +238,20 @@ impl Checker<'_> {
             arm.proven = independent_arms == [true, true]
                 && self.diagnostics.len() == diagnostic_count
                 && prefix.next.as_ref().and_then(|state| arm.loan(state)) == Some(entry);
+        }
+        if let Some((entry, site)) = alias_entry
+            .as_ref()
+            .zip(self.alias_range_replacement.as_ref())
+        {
+            let ok = alias_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix
+                    .next
+                    .as_ref()
+                    .and_then(|state| site.loans(self, state))
+                    .as_ref()
+                    == Some(entry);
+            self.alias_range_replacement.as_mut().unwrap().proven = ok;
         }
         if computed.is_some()
             && let Some(site) = &mut self.computed_callee_site

@@ -338,6 +338,20 @@ pub(crate) struct ClosedRangeJoin<E, S, P> {
     pub(crate) consumed_operand: E,
 }
 
+/// Exact checker candidate, separately certified against final Unit facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AliasRangeReplacement<E, S, P> {
+    pub(crate) control: E,
+    pub(crate) bindings: [S; 2],
+    pub(crate) backing: S,
+    pub(crate) spare: S,
+    pub(crate) spare_origin: Span,
+    pub(crate) spare_decl: crate::type_checking::UnitStatementId,
+    pub(crate) rhs: [E; 2],
+    pub(crate) end: P,
+    pub(crate) moves: [(E, E); 2],
+}
+
 /// An exact distinct local owner moved only on the terminal arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
@@ -395,6 +409,7 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
 pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
+    pub(crate) alias_range_replacements: Vec<AliasRangeReplacement<E, S, P>>,
     pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
     pub(crate) closed_range_pairs: Vec<ClosedRangePair<E, S, P>>,
     pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
@@ -408,6 +423,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
         Self {
             bindings: Vec::new(),
             ends: Vec::new(),
+            alias_range_replacements: Vec::new(),
             closed_range_joins: Vec::new(),
             closed_range_pairs: Vec::new(),
             named_range_loop_reuses: Vec::new(),

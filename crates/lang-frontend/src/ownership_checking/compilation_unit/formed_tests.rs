@@ -473,6 +473,7 @@ fn formed_history_final_gate_preserves_source_identity_and_clears_incomplete_res
     assert!(shared.formed_owned_locals().is_empty());
 }
 
+mod alias_range_replacement;
 mod branch_local_closure;
 mod callee_operand_retention;
 mod iteration_local_replay;

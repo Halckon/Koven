@@ -929,3 +929,5 @@ fn bound_anonymous_derived_range_rejects_moving_the_still_borrowed_root() {
 }
 
 mod synchronous_pair;
+
+mod historical_alias_replacement;

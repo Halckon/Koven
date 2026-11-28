@@ -452,6 +452,8 @@ pub(super) fn analyze(
         if let Some((binding, receipt)) = drop_analysis.nested_range {
             nested_ranges.insert(binding, receipt);
         }
+        borrow_results.alias_range_replacements
+            .extend(checker.borrow_results.alias_range_replacements);
         borrow_results
             .closed_range_joins
             .extend(checker.borrow_results.closed_range_joins);
@@ -761,6 +763,7 @@ struct Checker<'a> {
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     normal_member_receivers: borrow_call_use::normal_member::Receivers,
     range_join_arm: Option<traversal::RangeJoinArm>,
+    alias_range_replacement: Option<traversal::alias_range_replacement::Site>,
     independent_range_arm: Option<traversal::IndependentRangeArm>,
     current_borrow_return:
         Option<crate::ownership_checking::borrow_result::ReturnSource<UnitSymbolId>>,
@@ -962,6 +965,7 @@ impl<'a> Checker<'a> {
             range_producers: Default::default(),
             normal_member_receivers: Default::default(),
             range_join_arm: None,
+            alias_range_replacement: None,
             independent_range_arm: None,
             current_borrow_return: None,
             borrow_return_origins: Vec::new(),

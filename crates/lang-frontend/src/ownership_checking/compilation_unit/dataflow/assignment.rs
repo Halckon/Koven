@@ -211,6 +211,9 @@ impl Checker<'_> {
                     if let Some(arm) = &mut self.range_join_arm {
                         arm.commit(assignment, root, state);
                     }
+                    if let Some(site) = &mut self.alias_range_replacement {
+                        site.commit(assignment, root);
+                    }
                     self.replacement_choice
                         .before_commit(assignment, root, &closure, state);
                     self.release_closure_except(root, &closure, state);

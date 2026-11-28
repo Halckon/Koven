@@ -6,6 +6,7 @@ use crate::ownership_checking::borrow_result::UnitBorrowResults;
 use crate::type_checking::UnitExpressionId;
 use std::collections::{HashMap, HashSet};
 
+mod alias_range_replacement;
 mod continuing_range_pair;
 pub use continuing_range_pair::ContinuingRangePair;
 mod derived_named_range_return;
@@ -69,6 +70,11 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     /// Confirm the original closed-branch witness using the ordinary owned
     /// product's actual drop, source-loan, end and value-delivery records.
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
+        HashMap::new()
+    }
+
+    /// Only the exact continuing If, paired to both original Range bindings.
+    fn alias_range_replacement_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
         HashMap::new()
     }
 
@@ -500,6 +506,10 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
 
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
         self.index_closed_range_join_controls(|_| {})
+    }
+
+    fn alias_range_replacement_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
+        alias_range_replacement::certify(self)
     }
 
     fn closed_range_join_authorities(&self) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {

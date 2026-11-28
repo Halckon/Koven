@@ -885,6 +885,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
         })
         .collect();
     let closed_range_joins = owned.closed_range_join_authorities();
+    let alias_overwrites = owned.alias_range_replacement_controls();
     let range_loop_reuses = owned.named_range_loop_reuse_controls();
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
     let mut scope_indexes =
@@ -950,6 +951,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                         &argument_controls,
                         &Default::default(),
                     );
+                    allowed.extend(alias_overwrites.get(&fact.binding()).map(|control| control.expression().index()));
                     if let Some(authority) = closed_range_joins.get(&fact.binding()).copied()
                         && authority.control().source_unit() == fact.binding().source_unit()
                         && authority.terminal().is_none_or(|jump| {
