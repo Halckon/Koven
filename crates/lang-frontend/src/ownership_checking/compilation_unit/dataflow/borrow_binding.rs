@@ -75,7 +75,9 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         // 循环动态实例运输尚未有普通结果证明；不把静态绑定 identity 当作循环实例。
-        if !self.no_carry_allows(name, initializer, marker)
+        let selected_fresh = super::fresh_list_body::allows(self, name, initializer, marker, &state);
+        if !selected_fresh
+            && !self.no_carry_allows(name, initializer, marker)
             && self.loop_spans.contains(self.parsed, marker)
         {
             self.emit_borrow_binding_diagnostic(

@@ -253,6 +253,7 @@ impl DropPlanner<'_, '_> {
         if frame.has_element {
             self.iteration_actions
                 .push((point, Action::EndElement(statement)));
+            self.checker.fresh_list_body.element_end(statement, kind);
         }
         frame.element_active = false;
     }

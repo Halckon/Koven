@@ -268,6 +268,12 @@ struct ScopeIndexes<'facts> {
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
     fatal_bodies: fatal_range_arm::Bodies,
+    fresh_list_borrows: std::cell::OnceCell<
+        std::collections::HashMap<
+            UnitStatementId,
+            &'facts lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+        >,
+    >,
 }
 fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
@@ -662,6 +668,19 @@ fn validate_binding<'facts>(
                 return true;
             }
             let statement = UnitStatementId::new(fact.binding().source_unit(), statement);
+            if scope_indexes
+                .and_then(|indexes| {
+                    indexes
+                        .fresh_list_borrows
+                        .get_or_init(|| owned.fresh_list_body_borrows())
+                        .get(&statement)
+                })
+                .is_some_and(|plan| {
+                    plan.permits_fresh_local_borrow(fact.binding(), fact.initializer(), fact.origin())
+                })
+            {
+                return true;
+            }
             owned.map_iterations().iter().any(|plan| {
                 plan.descriptor().statement() == statement && plan.source() == Some(fact.origin())
             })

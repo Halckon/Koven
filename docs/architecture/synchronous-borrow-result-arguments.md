@@ -108,6 +108,14 @@ LLVM 核对外层确实接收内层返回的 loan，最终返回外层 loan，�
 普通 SSA/LLVM，Mac Rooted 原生输出 `kept`，一次堆分配对应一次释放。其他工厂、提前
 移交及独立源码错误仍拒绝。
 
+普通 Unit 另支持[真实 List 迭代中的每轮新借用](../../crates/lang-codegen/src/ssa/mixed_borrow_boundary_tests/ordinary_fresh_list.rs)：
+标准借用 `List<Int>` 的 `for` 体从独立的局部拥有式 String 建立并读取一次共享结果。
+本轮结束结果、来源和实际元素借用后才回边；回边保留当前 List provider，实际耗尽才结束
+它，不结束传入的 List 借用。零轮不建立循环体借用，退出仍只移交原 String。
+两布局通过普通 SSA/LLVM；Mac Rooted 原生验证零轮、两轮、两次 `kept` 和三次实际分配
+的释放顺序。此例不开放 `break`、`continue`、`return` 或其他循环形态，独立源码错误
+仍禁止发布凭据。
+
 其他嵌套局部形态、块式或更深返回未由此放开；错来源仍报 L0162，块式近例仍报 L0164。temporary 来源、其余 actual receiver/Inout 来源、间接/内建特殊调用、跨线程、
 上述形态以外的 CFG/loop 与含 Nothing 的 outer 调用前缀仍无本片延续证明。
 

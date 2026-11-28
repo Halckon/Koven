@@ -299,6 +299,7 @@ impl Checker<'_> {
                 statement,
                 UnitIterationOwnershipPlan {
                     descriptor,
+                    fresh_local_borrow: None,
                     range_source_call: range
                         .filter(|actual| self.range_use(*actual).is_some())
                         .map(|actual| self.unit_expression(actual)),
@@ -332,7 +333,11 @@ impl Checker<'_> {
                 &next,
             );
         }
-        let body_flows = self.check_statement(body, next.clone())?;
+        let fresh = super::fresh_list_body::begin(self, statement, body, &next);
+        self.fresh_list_body.enter(fresh);
+        let body_flows = self.check_statement(body, next.clone());
+        super::fresh_list_body::finish(self, fresh, &next, &body_flows);
+        let body_flows = body_flows?;
         if let Some(chosen) = self
             .test_state
             .selected_owned_loop

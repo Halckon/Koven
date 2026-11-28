@@ -148,6 +148,12 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     fn loans(&self) -> &[UnitLoanFact];
     /// Original nullable when query.
     fn nullable_when(&self, control: UnitExpressionId) -> Option<&UnitNullableWhenOwnershipPlan>;
+    /// Indexed ordinary proofs of a fresh lexical result in an isolated List body.
+    fn fresh_list_body_borrows(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, &UnitIterationOwnershipPlan> {
+        HashMap::new()
+    }
     /// Original map iterations query; no fact reconstruction.
     fn map_iterations(&self) -> &[UnitMapIterationOwnershipPlan];
     /// Original no carry branches query; no fact reconstruction.
@@ -546,6 +552,25 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     fn nullable_when(&self, control: UnitExpressionId) -> Option<&UnitNullableWhenOwnershipPlan> {
         CompilationUnitOwnership::nullable_when(self, control)
     }
+    fn fresh_list_body_borrows(
+        &self,
+    ) -> HashMap<crate::type_checking::UnitStatementId, &UnitIterationOwnershipPlan> {
+        let mut rows = HashMap::new();
+        let mut collisions = HashSet::new();
+        for plan in self
+            .iterations()
+            .iter()
+            .filter(|plan| plan.has_fresh_local_borrow())
+        {
+            let statement = plan.descriptor().statement();
+            if !collisions.contains(&statement) && rows.insert(statement, plan).is_some() {
+                rows.remove(&statement);
+                collisions.insert(statement);
+            }
+        }
+        rows
+    }
+
     fn map_iterations(&self) -> &[UnitMapIterationOwnershipPlan] {
         CompilationUnitOwnership::map_iterations(self)
     }

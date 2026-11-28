@@ -222,6 +222,10 @@ impl DropPlanner<'_, '_> {
                 point: point.into_unit(self.checker.source_unit),
             };
             let binding_end = self.iteration_actions.end_borrow_binding(fact);
+            self.checker.fresh_list_body.binding_end(
+                binding,
+                point.into_unit(self.checker.source_unit),
+            );
             let child_retirement =
                 self.retire_borrow_binding_child(binding, point, binding_end.clone(), state);
             let (parent_retirement, auxiliary_retirement, use_set_cause) = transport

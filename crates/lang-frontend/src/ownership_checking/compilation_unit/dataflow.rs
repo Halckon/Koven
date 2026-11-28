@@ -30,6 +30,7 @@ mod formed_publication;
 use formed_publication::span_key;
 #[cfg(test)]
 mod formed_tests;
+mod fresh_list_body;
 mod guarded_capture_incoming;
 mod inline_range_custody;
 mod iteration;
@@ -317,6 +318,7 @@ pub(super) fn analyze(
         conditional_break::arm(&mut checker, conditional_break);
         drop_planner::nested_shared::arm(&mut checker, closure_inputs.marker_reader.as_ref());
         let mut drop_analysis = checker.run()?;
+        fresh_list_body::settle(&mut checker, &mut drop_analysis)?;
         if let Some(plan) = checker.test_state.conditional_break_pending.take() {
             debug_assert!(
                 conditional_break_pending.is_none(),
@@ -536,6 +538,9 @@ pub(super) fn analyze(
         computed_callee_retirements.clear();
         guarded_capture_inputs.clear();
         no_carry = Default::default();
+        for plan in &mut iterations {
+            plan.fresh_local_borrow = None;
+        }
     }
     if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
         common_backing_choices.clear();
@@ -756,6 +761,8 @@ struct Checker<'a> {
     formed_owned_locals: Vec<UnitSymbolId>,
     // This Checker alone appends loans while analyzing one source.
     source_loan_base: usize,
+    source_delivery_base: usize,
+    fresh_list_body: fresh_list_body::Session,
     loans: &'a mut Vec<UnitLoanFact>,
     value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
     // As with loans, only this source's receiver observations can be rolled back.
@@ -860,9 +867,12 @@ impl<'a> Checker<'a> {
             }
         }
         let source_loan_base = loans.len();
+        let source_delivery_base = value_deliveries.len();
         let source_receiver_base = receiver_facts.len();
         Ok(Self {
             source_loan_base,
+            source_delivery_base,
+            fresh_list_body: Default::default(),
             source_receiver_base,
             #[cfg(feature = "d10-catalog-experiment")]
             loan_producers: loan_producers::Collection::new(source_loan_base),

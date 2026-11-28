@@ -129,11 +129,25 @@ pub struct UnitIterationOwnershipPlan {
     pub(super) source: crate::ownership_checking::IterationSource<UnitLoanTarget, UnitExpressionId>,
     // Same-round producer identity behind transparent source groups; never a public guess.
     pub(super) range_source_call: Option<UnitExpressionId>,
+    pub(super) fresh_local_borrow: Option<(UnitSymbolId, UnitExpressionId, UnitSymbolId)>,
     pub(super) source_access: UnitIterationSourceAccess,
     pub(super) bindings: Vec<UnitOwnershipBindingDescriptor>,
     pub(super) exits: Vec<UnitIterationExitPlan>,
 }
 impl UnitIterationOwnershipPlan {
+    pub(in crate::ownership_checking) const fn has_fresh_local_borrow(&self) -> bool {
+        self.fresh_local_borrow.is_some()
+    }
+    /// Exact same-body Shared result whose lexical end precedes the element end.
+    pub fn permits_fresh_local_borrow(
+        &self,
+        binding: UnitSymbolId,
+        initializer: UnitExpressionId,
+        origin: &UnitLoanTarget,
+    ) -> bool {
+        matches!(origin, UnitLoanTarget::Place(place) if place.is_root()
+            && self.fresh_local_borrow == Some((binding, initializer, place.root())))
+    }
     /// 同轮Phase 2 descriptor。
     #[must_use]
     pub const fn descriptor(&self) -> &UnitSequentialIterationDescriptor {

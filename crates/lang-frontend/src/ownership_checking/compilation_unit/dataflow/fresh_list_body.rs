@@ -1,0 +1,469 @@
+//! Proves an isolated borrow/retirement inside a normal borrowed List iteration.
+use super::*;
+use crate::{
+    ast::StatementId,
+    ownership_checking::{
+        BorrowBindingStorage, UnitDropPoint, UnitIterationCleanupAction, UnitIterationExitKind,
+    },
+    parser::{Expression, Item, NameMarker, Statement, VariableKind},
+    type_checking::{
+        BorrowReturnOrigin, BuiltinType, IterationProvider, ParameterMode, SequentialContainerKind,
+        UnitCallTarget, UnitSequentialIterationBinding, UnitStatementId, UnitTypeKind,
+    },
+};
+use std::{cell::RefCell, collections::BTreeSet};
+
+#[derive(Clone, Copy)]
+pub(super) struct Site {
+    statement: UnitStatementId,
+    binding: UnitSymbolId,
+    owner: UnitSymbolId,
+    provider: UnitSymbolId,
+    initializer: UnitExpressionId,
+    operand: UnitExpressionId,
+    observation: UnitStatementId,
+    sink: UnitExpressionId,
+    marker: Span,
+    start: usize,
+    ends: usize,
+}
+struct Witness {
+    site: Site,
+    body: bool,
+    // The planner records these operations in its actual append order.
+    order: Option<u8>,
+}
+#[derive(Default)]
+pub(super) struct Session {
+    active: Option<Site>,
+    primary: BTreeMap<UnitStatementId, RefCell<Witness>>,
+    bindings: BTreeMap<UnitSymbolId, UnitStatementId>,
+}
+
+pub(super) fn begin(
+    checker: &Checker<'_>,
+    statement: UnitStatementId,
+    body: StatementId,
+    next: &State,
+) -> Option<Site> {
+    if checker.constant_control || checker.fresh_list_body.active.is_some() {
+        return None;
+    }
+    let plan = checker.iterations.get(&statement)?;
+    let descriptor = plan.descriptor();
+    if descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+        || plan.source_access() != crate::ownership_checking::UnitIterationSourceAccess::Shared
+        || descriptor.binding() != &UnitSequentialIterationBinding::Discard
+        || descriptor.delivery() != ParameterMode::Borrow
+        || checker.typed.types().get(descriptor.element_type())
+            != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+    {
+        return None;
+    }
+    let Some(UnitLoanTarget::Place(real_provider)) = plan.source() else {
+        return None;
+    };
+    let provider = real_provider.root();
+    if !real_provider.is_root()
+        || !next.loans.iter().any(|loan| {
+            loan.owner == ActiveLoanOwner::IterationSource(statement)
+                && loan.kind == LoanKind::Shared
+                && !loan.reserved
+                && matches!(&loan.target, ActiveLoanTarget::Place(place) if place == real_provider)
+        })
+    {
+        return None;
+    }
+    let ast = checker.parsed.ast();
+    let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+        return None;
+    };
+    let [local, observe] = elements.as_slice() else {
+        return None;
+    };
+    let Statement::LocalVariable { declaration } = ast.statements().get(*local).ok()?.payload()
+    else {
+        return None;
+    };
+    let Item::Variable {
+        name,
+        kind: VariableKind::BorrowVal(marker),
+        initializer,
+        ..
+    } = ast.items().get(*declaration).ok()?.payload()
+    else {
+        return None;
+    };
+    let binding = checker.marker_symbol(*name).copied()?;
+    let init = checker.unit_expression(*initializer);
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(*initializer).ok()?.payload()
+    else {
+        return None;
+    };
+    let [arg] = arguments.as_slice() else {
+        return None;
+    };
+    if !type_arguments.is_empty()
+        || arg.mode_marker.is_some()
+        || arg.named_prefix.is_some()
+        || !matches!(
+            ast.expressions().get(*callee).ok()?.payload(),
+            Expression::Name
+        )
+        || !matches!(
+            ast.expressions().get(arg.value).ok()?.payload(),
+            Expression::Name
+        )
+    {
+        return None;
+    }
+    let place = checker.place(arg.value).ok()??;
+    let owner = place.root();
+    if !place.is_root()
+        || owner == provider
+        || owner == binding
+        || !checker.is_move_only_variable(owner)
+        || next.moved.contains_key(&owner)
+        || next.non_owning.contains_key(&owner)
+        || next.borrow_bindings.contains_key(&binding)
+        || next.loans.iter().any(
+            |loan| matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == owner),
+        )
+    {
+        return None;
+    }
+    let call = checker.typed.call(init)?;
+    if call.receiver().is_some()
+        || call.aborts()
+        || !matches!(call.target(), UnitCallTarget::Declaration(_))
+        || call.borrow_return()?.origin() != BorrowReturnOrigin::Parameter(0)
+        || checker.typed.types().get(call.return_type())
+            != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        || !matches!(call.arguments(), [arg] if arg.mode() == ParameterMode::Borrow
+            && arg.argument_index() == 0 && arg.parameter_index() == 0 && !arg.crosses_thread())
+    {
+        return None;
+    }
+    let Statement::Expression { expression } = ast.statements().get(*observe).ok()?.payload()
+    else {
+        return None;
+    };
+    let Expression::Call { arguments, .. } = ast.expressions().get(*expression).ok()?.payload()
+    else {
+        return None;
+    };
+    let [alias] = arguments.as_slice() else {
+        return None;
+    };
+    if checker.reference_symbol(ast.expressions().get(alias.value).ok()?.span()) != Some(binding)
+        || !checker
+            .typed
+            .call(checker.unit_expression(*expression))
+            .is_some_and(|call| call.prints_line())
+    {
+        return None;
+    }
+    let sink = exact_owner_cuts(checker, statement, owner, provider)?;
+    let site = Site {
+        statement,
+        binding,
+        owner,
+        provider,
+        initializer: init,
+        operand: checker.unit_expression(arg.value),
+        observation: UnitStatementId::new(statement.source_unit(), *observe),
+        marker: *marker,
+        sink,
+        start: checker.borrow_results.bindings.len(),
+        ends: checker.borrow_results.ends.len(),
+    };
+    Some(site)
+}
+
+fn exact_owner_cuts(
+    checker: &Checker<'_>,
+    statement: UnitStatementId,
+    owner: UnitSymbolId,
+    provider: UnitSymbolId,
+) -> Option<UnitExpressionId> {
+    use crate::parser::{FunctionBody, FunctionForm, StringPart};
+    let ast = checker.parsed.ast();
+    let item = checker.active_same_backing_item?;
+    let Item::Function {
+        extension_receiver: None,
+        parameters,
+        type_parameters,
+        form:
+            FunctionForm::Explicit {
+                body: FunctionBody::Block(body),
+                ..
+            },
+        ..
+    } = ast.items().get(item.item()).ok()?.payload()
+    else {
+        return None;
+    };
+    let [formal] = parameters.as_slice() else {
+        return None;
+    };
+    if !type_parameters.is_empty()
+        || checker.marker_symbol(formal.name).copied() != Some(provider)
+        || checker.bindings.get(&provider)?.kind() != OwnershipBindingKind::Shared
+    {
+        return None;
+    }
+    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    let [first, control, tail] = elements.as_slice() else {
+        return None;
+    };
+    if *control != statement.statement() {
+        return None;
+    }
+    let Statement::LocalVariable { declaration } = ast.statements().get(*first).ok()?.payload()
+    else {
+        return None;
+    };
+    let Item::Variable {
+        name,
+        kind: VariableKind::Val,
+        initializer,
+        ..
+    } = ast.items().get(*declaration).ok()?.payload()
+    else {
+        return None;
+    };
+    let clone = checker
+        .typed
+        .string_operation(checker.unit_expression(*initializer))?;
+    if checker.marker_symbol(*name).copied() != Some(owner)
+        || clone.receiver().source_unit() != statement.source_unit()
+        || !matches!(ast.expressions().get(clone.receiver().expression()).ok()?.payload(),
+            Expression::String { parts } if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+    {
+        return None;
+    }
+    let Statement::Expression { expression } = ast.statements().get(*tail).ok()?.payload() else {
+        return None;
+    };
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(*expression).ok()?.payload()
+    else {
+        return None;
+    };
+    let [arg] = arguments.as_slice() else {
+        return None;
+    };
+    let operand = ast.expressions().get(arg.value).ok()?;
+    let sink = checker.unit_expression(*expression);
+    let call = checker.typed.call(sink)?;
+    let [mapping] = call.arguments() else {
+        return None;
+    };
+    (!call.aborts()
+        && call.receiver().is_none()
+        && type_arguments.is_empty()
+        && call.instance().type_arguments().is_empty()
+        && arg.mode_marker.is_none()
+        && arg.named_prefix.is_none()
+        && matches!(
+            ast.expressions().get(*callee).ok()?.payload(),
+            Expression::Name
+        )
+        && matches!(operand.payload(), Expression::Name)
+        && checker.reference_symbol(operand.span()) == Some(owner)
+        && matches!(call.target(), UnitCallTarget::Declaration(_))
+        && mapping.mode() == ParameterMode::Value
+        && mapping.parameter_type() == clone.result_type()
+        && mapping.argument_index() == 0
+        && mapping.parameter_index() == 0
+        && !mapping.crosses_thread()
+        && call.result_source() == crate::type_checking::CallableResultSource::Owned
+        && checker.typed.types().get(call.return_type())
+            == Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+    .then_some(sink)
+}
+
+pub(super) fn allows(
+    checker: &Checker<'_>,
+    name: NameMarker,
+    initializer: ExpressionId,
+    marker: Span,
+    state: &State,
+) -> bool {
+    checker.fresh_list_body.active.is_some_and(|site| {
+        let statement = site.statement;
+        marker == site.marker
+            && checker.marker_symbol(name).copied() == Some(site.binding)
+            && checker.unit_expression(initializer) == site.initializer
+            && state.loans.iter().any(|loan| {
+                loan.owner == ActiveLoanOwner::IterationSource(statement)
+                    && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == site.provider)
+            })
+    })
+}
+
+pub(super) fn finish(
+    checker: &mut Checker<'_>,
+    site: Option<Site>,
+    incoming: &State,
+    flow: &Result<Flows, OwnershipCheckingError>,
+) {
+    let Some(site) = site else {
+        return;
+    };
+    let session = &mut checker.fresh_list_body;
+    session.active = None;
+    session.bindings.insert(site.binding, site.statement);
+    let (row, unique) = match session.primary.entry(site.statement) {
+        std::collections::btree_map::Entry::Vacant(entry) => (
+            entry.insert(RefCell::new(Witness {
+                site,
+                body: false,
+                order: Some(0),
+            })),
+            true,
+        ),
+        std::collections::btree_map::Entry::Occupied(entry) => (entry.into_mut(), false),
+    };
+    let row = row.get_mut();
+    row.body = false;
+    if !unique {
+        return;
+    }
+    let Ok(flow) = flow else {
+        return;
+    };
+    let Some(next) = flow.next.as_ref() else {
+        return;
+    };
+    let Some([binding]) = checker.borrow_results.bindings.get(site.start..) else {
+        return;
+    };
+    let Some([end]) = checker.borrow_results.ends.get(site.ends..) else {
+        return;
+    };
+    let no_local_state = |state: &State| {
+        !state.non_owning.contains_key(&site.binding) && !state.borrow_bindings.contains_key(&site.binding)
+            && !state.moved.contains_key(&site.owner)
+            && state.loans.iter().all(|loan| !matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == site.owner))
+    };
+    if flow.breaks.is_none()
+        && flow.continues.is_none()
+        && binding.binding() == site.binding
+        && binding.initializer() == site.initializer
+        && binding.storage() == BorrowBindingStorage::BorrowedStorage
+        && binding.source_loan().is_some_and(|source| {
+            source.call() == site.initializer && source.argument() == site.operand
+        })
+        && matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == site.owner)
+        && end.binding() == site.binding
+        && end.point() == UnitDropPoint::AfterStatement(site.observation)
+        && no_local_state(incoming)
+        && no_local_state(next)
+        && incoming.loans == next.loans
+    {
+        row.body = true;
+    }
+}
+
+impl Session {
+    pub(super) fn enter(&mut self, site: Option<Site>) {
+        if let Some(site) = site {
+            self.active = Some(site);
+        }
+    }
+
+    pub(super) fn binding_end(&self, binding: UnitSymbolId, point: UnitDropPoint) {
+        if let Some(row) = self
+            .bindings
+            .get(&binding)
+            .and_then(|key| self.primary.get(key))
+        {
+            let mut row = row.borrow_mut();
+            row.order = (row.order == Some(0)
+                && point == UnitDropPoint::AfterStatement(row.site.observation))
+            .then_some(1);
+        }
+    }
+
+    pub(super) fn element_end(&self, statement: UnitStatementId, kind: UnitIterationExitKind) {
+        if let Some(row) = self.primary.get(&statement) {
+            let mut row = row.borrow_mut();
+            row.order =
+                (row.order == Some(1) && kind == UnitIterationExitKind::Fallthrough).then_some(2);
+        }
+    }
+}
+
+pub(super) fn settle(
+    checker: &mut Checker<'_>,
+    analysis: &mut super::drop_planner::Analysis,
+) -> Result<(), OwnershipCheckingError> {
+    let Session { primary, .. } = std::mem::take(&mut checker.fresh_list_body);
+    if primary.is_empty() || !checker.diagnostics.is_empty() || !analysis.deferred.is_empty() {
+        return Ok(());
+    }
+    use crate::ownership_checking::UnitValueDeliveryKind;
+    use UnitIterationCleanupAction as Action;
+    use UnitIterationExitKind as Kind;
+    let mut moves = BTreeMap::<_, usize>::new();
+    for delivery in &checker.value_deliveries[checker.source_delivery_base..] {
+        if delivery.kind() == UnitValueDeliveryKind::Move
+            && let Some(place) = delivery.place().filter(|place| place.is_root())
+        {
+            *moves.entry((delivery.call(), place.root())).or_default() += 1;
+        }
+    }
+    let mut provided = BTreeSet::new();
+    for plan in &mut analysis.iterations {
+        let expected = plan.descriptor().statement();
+        let Some(witness) = primary.get(&expected) else {
+            continue;
+        };
+        let witness = witness.borrow();
+        let site = witness.site;
+        if witness.body
+            && witness.order == Some(2)
+            && checker.entered_calls.contains(&site.sink)
+            && checker.call_dispatch.get(&site.sink) == Some(&true)
+            && moves.get(&(site.sink, site.owner)) == Some(&1)
+            && plan.exits().len() == 2
+            && plan.exits().iter().any(|exit| {
+                exit.kind() == Kind::Fallthrough
+                    && exit.actions() == &[Action::EndElement(expected)]
+            })
+            && plan.exits().iter().any(|exit| {
+                exit.kind() == Kind::Exhaustion
+                    && exit.actions()
+                        == &[
+                            Action::FinishProvider(expected),
+                            Action::EndSource(expected),
+                        ]
+            })
+        {
+            provided.insert(expected);
+            plan.fresh_local_borrow = Some((site.binding, site.initializer, site.owner));
+        }
+    }
+    for (expected, witness) in primary {
+        if !provided.contains(&expected) {
+            checker.emit_borrow_binding_diagnostic(
+                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                "unproven per-iteration borrow binding",
+                witness.into_inner().site.marker,
+            )?;
+        }
+    }
+    Ok(())
+}
