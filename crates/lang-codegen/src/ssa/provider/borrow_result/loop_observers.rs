@@ -49,6 +49,7 @@ struct Shape {
     control: ExpressionId,
     condition: ExpressionId,
     reads: [ExpressionId; 3],
+    tail_continue: Option<ExpressionId>,
 }
 
 fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape> {
@@ -86,15 +87,25 @@ fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape>
     else {
         return None;
     };
-    let arm = |body| {
+    let arm = |body, tail_allowed| {
         let Statement::ControlBody { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [only] = elements.as_slice() else {
-            return None;
-        };
-        read(*only)
+        match elements.as_slice() {
+            [only] => Some((read(*only)?, None)),
+            [observer, jump] if tail_allowed => {
+                let jump = read(*jump)?;
+                matches!(
+                    ast.expressions().get(jump).ok()?.payload(),
+                    Expression::Continue { .. }
+                )
+                .then_some((read(*observer)?, Some(jump)))
+            }
+            _ => None,
+        }
     };
+    let (yes, tail_continue) = arm(*then_branch, true)?;
+    let (no, _) = arm(*no, false)?;
     Some(Shape {
         scope,
         iteration: *iteration,
@@ -102,7 +113,8 @@ fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape>
         source: *source,
         control,
         condition: *condition,
-        reads: [arm(*then_branch)?, arm(*no)?, read(*later)?],
+        reads: [yes, no, read(*later)?],
+        tail_continue,
     })
 }
 
@@ -230,6 +242,7 @@ fn admitted(
                 stmt(shape.body),
                 stmt(shape.scope),
                 ast.statements().get(shape.scope).ok()?.span(),
+                shape.tail_continue.map(id),
             )
             .then_some(())
     })()

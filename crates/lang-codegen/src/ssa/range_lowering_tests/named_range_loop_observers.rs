@@ -138,3 +138,6 @@ fn assert_same_backedge(
         1
     );
 }
+
+#[path = "named_range_loop_read_continue.rs"]
+mod read_continue;

@@ -14,6 +14,7 @@ pub struct NamedRangeLoopContinuation {
     body: UnitStatementId,
     enclosing: UnitStatementId,
     owner_operand: Span,
+    tail_continue: Option<UnitExpressionId>,
 }
 
 impl NamedRangeLoopContinuation {
@@ -25,11 +26,13 @@ impl NamedRangeLoopContinuation {
         body: UnitStatementId,
         enclosing: UnitStatementId,
         enclosing_span: Span,
+        tail_continue: Option<UnitExpressionId>,
     ) -> bool {
         self.binding == binding
             && self.source == source
             && self.body == body
             && self.enclosing == enclosing
+            && self.tail_continue == tail_continue
             && self.owner_operand.source_id() == enclosing_span.source_id()
             && self.owner_operand.start() > enclosing_span.end()
     }
@@ -109,8 +112,28 @@ pub(super) fn certify(
             let [element] = plan.bindings() else {
                 return None;
             };
-            let [backedge, exhaustion] = plan.exits() else {
-                return None;
+            let end_element = [
+                Action::EndBinding {
+                    statement,
+                    symbol: element.symbol(),
+                },
+                Action::EndElement(statement),
+            ];
+            let (backedge, exhaustion, tail_continue) = match plan.exits() {
+                [backedge, exhaustion] => (backedge, exhaustion, None),
+                [transfer, backedge, exhaustion] => {
+                    let Exit::Continue(jump) = transfer.kind() else {
+                        return None;
+                    };
+                    if jump.source_unit() != unit
+                        || transfer.point() != UnitDropPoint::ControlTransfer(jump)
+                        || transfer.actions() != end_element
+                    {
+                        return None;
+                    }
+                    (backedge, exhaustion, Some(jump))
+                }
+                _ => return None,
             };
             let UnitDropPoint::AfterStatement(body) = backedge.point() else {
                 return None;
@@ -127,14 +150,7 @@ pub(super) fn certify(
                 && enclosing.source_unit() == unit
                 && body != enclosing
                 && backedge.kind() == Exit::Fallthrough
-                && backedge.actions()
-                    == [
-                        Action::EndBinding {
-                            statement,
-                            symbol: element.symbol(),
-                        },
-                        Action::EndElement(statement),
-                    ]
+                && backedge.actions() == end_element
                 && exhaustion.kind() == Exit::Exhaustion
                 && exhaustion.point() == UnitDropPoint::LoopExit(statement)
                 && exhaustion.actions()
@@ -153,6 +169,7 @@ pub(super) fn certify(
                     body,
                     enclosing,
                     owner_operand: owner_move.span(),
+                    tail_continue,
                 },
             ))
         })
