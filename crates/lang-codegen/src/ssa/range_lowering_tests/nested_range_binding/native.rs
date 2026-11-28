@@ -37,17 +37,25 @@ fn nested_shared_list_range_native_observes_exact_backing_until_consume() {
             assert!(!name.contains(['"', '\\']));
             format!("f{}.{}", id.index(), name)
         };
-        let stages = [*first, *second, *observe, *consume].map(symbol);
+        let stages = [*first, *second, *observe, *consume].map(|id| Some(symbol(id)));
         let ir = crate::llvm::render_verified_program(&program).unwrap();
         let observed = monitored(&ir, &stages, &symbol(entry));
-        execute(&observed);
+        execute(
+            &observed,
+            include_str!("native_hooks.c"),
+            b"slice: 7 (excluded: 9); one consume and release\n",
+        );
     }
 }
 
-fn monitored(ir: &str, stages: &[String; 4], entry: &str) -> String {
+pub(in crate::ssa::range_lowering_tests) fn monitored(
+    ir: &str,
+    stages: &[Option<String>; 4],
+    entry: &str,
+) -> String {
     let symbols = stages
         .each_ref()
-        .map(|s| [format!("@\"{s}\"("), format!("@{s}(")]);
+        .map(|s| s.as_ref().map(|s| [format!("@\"{s}\"("), format!("@{s}(")]));
     let mut stage = None;
     let mut observer_operand = None;
     let mut consume_entered = false;
@@ -57,9 +65,11 @@ fn monitored(ir: &str, stages: &[String; 4], entry: &str) -> String {
         if line.starts_with("define ") {
             stage = symbols
                 .iter()
-                .position(|names| names.iter().any(|name| line.contains(name)));
+                .position(|names| names.iter().flatten().any(|name| line.contains(name)));
             if stage == Some(2) {
                 let args = symbols[2]
+                    .as_ref()
+                    .unwrap()
                     .iter()
                     .find_map(|symbol| line.split_once(symbol))
                     .and_then(|(_, tail)| tail.split_once(')'))
@@ -111,7 +121,7 @@ fn monitored(ir: &str, stages: &[String; 4], entry: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    assert_eq!(returns, [1; 4]);
+    assert_eq!(returns, stages.each_ref().map(|s| usize::from(s.is_some())));
     assert!(out.contains("@malloc(") && out.contains("@free("));
     let out = out
         .replace("@malloc(", "@test_range_alloc(")
@@ -123,13 +133,13 @@ fn monitored(ir: &str, stages: &[String; 4], entry: &str) -> String {
     )
 }
 
-fn execute(ir: &str) {
+pub(in crate::ssa::range_lowering_tests) fn execute(ir: &str, monitor: &str, stdout: &[u8]) {
     let dir = TestDirectory::create();
     let input = dir.join("nested-range.ll");
     let hooks = dir.join("hooks.c");
     let executable = dir.join("nested-range");
     fs::write(&input, ir).unwrap();
-    fs::write(&hooks, include_str!("native_hooks.c")).unwrap();
+    fs::write(&hooks, monitor).unwrap();
     let linked = Command::new(crate::test_support::ir_clang())
         .arg(input)
         .arg(hooks)
@@ -143,8 +153,5 @@ fn execute(ir: &str) {
         output.status.success() && output.stderr.is_empty(),
         "{output:?}"
     );
-    assert_eq!(
-        output.stdout,
-        b"slice: 7 (excluded: 9); one consume and release\n"
-    );
+    assert_eq!(output.stdout, stdout);
 }

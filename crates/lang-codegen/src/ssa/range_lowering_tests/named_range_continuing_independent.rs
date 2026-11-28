@@ -2,9 +2,10 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[test]
-fn named_range_continuing_independent_list_move_or_drop_keeps_original_backing() {
-    const APP: &str = r#"
+#[cfg(target_os = "macos")]
+mod native;
+
+const APP: &str = r#"
 fun mark(n: Int): Unit {}
 fun observe(part: View<Int>): Unit {}
 fun consume(own items: List<Int>): Unit {}
@@ -18,6 +19,9 @@ fun run(flag: Boolean): Unit {
 }
 fun main(): Unit { run(true) }
 "#;
+
+#[test]
+fn named_range_continuing_independent_list_move_or_drop_keeps_original_backing() {
     let rooted = format!("package app\nimport koven.algorithms.take\n{APP}");
     for (program, main) in [memory_unit_with_entry(APP), unit_with_entry(&rooted)] {
         let module = program.module(main.module()).unwrap();

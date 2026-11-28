@@ -2,7 +2,7 @@
 use super::*;
 
 #[cfg(target_os = "macos")]
-mod native;
+pub(super) mod native;
 
 const CORE: &str = "
 fun first(source: List<Int>): borrow List<Int> from source = source
