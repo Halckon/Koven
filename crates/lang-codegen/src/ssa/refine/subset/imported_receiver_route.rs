@@ -4,7 +4,7 @@ use lang_frontend::{
     ownership_checking::{
         OwnershipBindingKind, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::{Expression, Item, Statement},
+    parser::{Expression, IntegerLiteralKind, Item, LiteralKind, Statement},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
         UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget, UnitTypeKind,
@@ -77,7 +77,8 @@ impl Checker<'_, '_> {
         // Each call independently proves its own direct dispatch on the same borrowed root.
         // The imported entry loan, not a fresh locally owned loan, serves both calls.
         let mut previous = None;
-        for statement in elements {
+        let mut scalar_target = None;
+        for (ordinal, statement) in elements.iter().enumerate() {
             let Statement::Expression { expression } =
                 ast.statements().get(*statement).ok()?.payload()
             else {
@@ -99,8 +100,7 @@ impl Checker<'_, '_> {
                 return None;
             };
             let root_node = ast.expressions().get(*root).ok()?;
-            if !arguments.is_empty()
-                || !matches!(root_node.payload(), Expression::Name)
+            if !matches!(root_node.payload(), Expression::Name)
                 || self.reference(*root) != Some(*symbol)
             {
                 return None;
@@ -112,8 +112,33 @@ impl Checker<'_, '_> {
             let UnitCallTarget::Symbol(member) = call.target() else {
                 return None;
             };
+            match (arguments.as_slice(), call.arguments()) {
+                ([], []) if scalar_target != Some(member) => {}
+                ([argument], [mapped]) if ordinal == 0 && elements.len() == 2 => {
+                    if argument.mode_marker.is_some()
+                        || argument.named_prefix.is_some()
+                        || !matches!(
+                            ast.expressions().get(argument.value).ok()?.payload(),
+                            Expression::Literal(LiteralKind::Integer(
+                                IntegerLiteralKind::Unsuffixed
+                            ))
+                        )
+                        || mapped.argument_index() != 0
+                        || mapped.parameter_index() != 0
+                        || mapped.mode() != ParameterMode::Value
+                        || mapped.crosses_thread()
+                        || self.kind(self.c(mapped.parameter_type()))
+                            != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                        || inputs.typed.expression_type(self.id(argument.value))
+                            != Some(mapped.parameter_type())
+                    {
+                        return None;
+                    }
+                    scalar_target = Some(member);
+                }
+                _ => return None,
+            }
             if call.aborts()
-                || !call.arguments().is_empty()
                 || !call.instance().type_arguments().is_empty()
                 || call.result_source() != CallableResultSource::Owned
                 || self.kind(self.c(call.return_type()))

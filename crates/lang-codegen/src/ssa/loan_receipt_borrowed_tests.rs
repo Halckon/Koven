@@ -293,6 +293,13 @@ fn verify_borrowed_receiver_with_output(
             }
             previous = Some((*method, name, span.end()));
             let method = module.function(*method).unwrap();
+            if !expected.is_empty() {
+                let method_entry = method.block(method.entry_block().unwrap()).unwrap();
+                assert!(matches!(
+                    method_entry.parameters.as_slice(),
+                    [EntityId::Loan(_), EntityId::Value(_)]
+                ));
+            }
             let source_name = format!("fun {name}(");
             assert!(
                 sources
@@ -980,3 +987,6 @@ mod cross_source_methods;
 
 #[path = "loan_receipt_borrowed_tests/entry_scalar_frontier.rs"]
 mod entry_scalar_frontier;
+
+#[path = "loan_receipt_borrowed_tests/imported_value_argument.rs"]
+mod imported_value_argument;
