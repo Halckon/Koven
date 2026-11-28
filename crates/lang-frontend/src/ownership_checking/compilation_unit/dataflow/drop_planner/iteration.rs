@@ -392,12 +392,17 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) {
         let checker = self.checker;
-        if checker.receiver_facts.is_empty() {
+        let source_receivers = checker
+            .receiver_facts
+            .get(checker.source_receiver_base..)
+            .expect("receiver rollback must preserve the preceding source prefix");
+        if source_receivers.is_empty() {
             return;
         }
         let by_call = self.pending_receiver_registrations.get_or_init(|| {
             let mut index = ReceiverRegistrations::new();
-            for fact in checker.receiver_facts.iter() {
+            // Preserve order and multiplicity of every matching physical row.
+            for fact in source_receivers {
                 #[cfg(test)]
                 super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
                 if fact.call().source_unit() == checker.source_unit

@@ -710,6 +710,8 @@ struct Checker<'a> {
     source_loan_base: usize,
     loans: &'a mut Vec<UnitLoanFact>,
     value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
+    // As with loans, only this source's receiver observations can be rolled back.
+    source_receiver_base: usize,
     receiver_facts: &'a mut Vec<UnitReceiverOwnershipFact>,
     receiver_activations: Vec<UnitReceiverOwnershipFact>,
     conditional_receiver_deliveries: &'a mut Vec<UnitConditionalReceiverDeliveryFact>,
@@ -810,8 +812,10 @@ impl<'a> Checker<'a> {
             }
         }
         let source_loan_base = loans.len();
+        let source_receiver_base = receiver_facts.len();
         Ok(Self {
             source_loan_base,
+            source_receiver_base,
             #[cfg(feature = "d10-catalog-experiment")]
             loan_producers: loan_producers::Collection::new(source_loan_base),
             list_forms: None,
