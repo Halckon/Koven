@@ -241,13 +241,7 @@ fn verify_real_observe_then_clear(
     assert!(call_at < close_at && close_at < drop_at && drop_at < clear_at);
 }
 
-#[test]
-fn ordinary_longer_read_then_clear_preserves_real_fresh_guard_and_old_owner() {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
-    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
-    use lang_frontend::{name_resolution::SymbolKind, type_checking::UnitExpressionId};
-
-    const SOURCE: &str = r#"
+const FRESH_GUARD_SOURCE: &str = r#"
 class Node {}
 fun observe(value: Node): Unit { println("unexpected node") }
 fun f(own input: Node?): Unit {
@@ -264,11 +258,45 @@ fun f(own input: Node?): Unit {
 }
 fun main(): Unit { f(Node()); f(null) }
 "#;
+
+#[test]
+fn ordinary_longer_read_then_clear_preserves_real_fresh_guard_and_old_owner() {
+    verify_read_then_clear_fresh_guard(FRESH_GUARD_SOURCE);
+    let extra = FRESH_GUARD_SOURCE.replace(
+        "            println(\"clear\")",
+        "            println(\"extra\")\n            println(\"clear\")",
+    );
+    let (result, routes) = super::super::routing::routes_from_entry(&extra, "main");
+    let program = result.expect("extra statement remains a legal Compatibility control");
+    let caller = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert!(
+        !routes.contains(&caller.name),
+        "extra unrelated continuation cannot borrow the proof"
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+}
+
+#[test]
+fn ordinary_grouped_fresh_null_guard_observes_only_the_replaced_wrapper() {
+    let grouped = FRESH_GUARD_SOURCE.replace("if (x != null)", "if ((x != null))");
+    assert_ne!(grouped, FRESH_GUARD_SOURCE);
+    verify_read_then_clear_fresh_guard(&grouped);
+}
+
+fn verify_read_then_clear_fresh_guard(source: &str) {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+    use lang_frontend::{name_resolution::SymbolKind, type_checking::UnitExpressionId};
+
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("fresh-read-after-clear.ko", SOURCE)
+            UnitSource::analyze_rooted("fresh-read-after-clear.ko", source)
         } else {
-            UnitSource::analyze("fresh-read-after-clear.ko", SOURCE)
+            UnitSource::analyze("fresh-read-after-clear.ko", source)
         }
         .unwrap();
         let (typed, owned) = (unit.types(), unit.ownership());
@@ -292,11 +320,11 @@ fun main(): Unit { f(Node()); f(null) }
             UnitExpressionId::new(desc.expression().source_unit(), *id)
         };
         let assignment = typed
-            .assignment(expression(SOURCE.find("x = null").unwrap(), "x = null"))
+            .assignment(expression(source.find("x = null").unwrap(), "x = null"))
             .unwrap();
-        let condition = expression(SOURCE.find("x != null").unwrap(), "x != null");
-        let fresh_call = expression(SOURCE.rfind("observe(x)").unwrap(), "observe(x)");
-        let fresh_arg = expression(SOURCE.rfind("observe(x)").unwrap() + "observe(".len(), "x");
+        let condition = expression(source.find("x != null").unwrap(), "x != null");
+        let fresh_call = expression(source.rfind("observe(x)").unwrap(), "observe(x)");
+        let fresh_arg = expression(source.rfind("observe(x)").unwrap() + "observe(".len(), "x");
         let compare = typed.null_comparison(condition).unwrap();
         assert!(compare.non_null_when_true());
         assert_eq!(
@@ -434,10 +462,10 @@ fun main(): Unit { f(Node()); f(null) }
             .expect("actual old owner is released");
         let cleared = effects.iter().position(|i| i.id == clear.id).unwrap();
         assert!(obs < end && end < drop && drop < cleared);
-        let (guard, fresh_view) = f
+        let guards = f
             .blocks
             .iter()
-            .find_map(|block| {
+            .filter_map(|block| {
                 let term = block.terminator.as_ref()?;
                 let TerminatorKind::NullableBranch {
                     owner,
@@ -456,7 +484,10 @@ fun main(): Unit { f(Node()); f(null) }
                     && span.start() > clear.origin.span().start())
                 .then_some(((*owner, *view), when_non_null))
             })
-            .expect("real fresh nullable guard, not a folded Boolean");
+            .collect::<Vec<_>>();
+        let [(guard, fresh_view)] = guards.as_slice() else {
+            panic!("one actual fresh nullable guard, not a folded Boolean");
+        };
         let guard_value = EntityId::Value(guard.0);
         // A direct value or one explicit incoming CFG block parameter may carry the new wrapper.
         let carries_storage = guard_value == *storage || f.blocks.iter().any(|block| {
@@ -498,20 +529,4 @@ fun main(): Unit { f(Node()); f(null) }
         let output = run_counted_allocations_in_order(&llvm, &[0]);
         assert_success(&output, b"unexpected node\nclear\nskip\n");
     }
-    let extra = SOURCE.replace(
-        "            println(\"clear\")",
-        "            println(\"extra\")\n            println(\"clear\")",
-    );
-    let (result, routes) = super::super::routing::routes_from_entry(&extra, "main");
-    let program = result.expect("extra statement remains a legal Compatibility control");
-    let caller = program.modules[0]
-        .functions
-        .iter()
-        .find(|f| f.name.contains(".f.d"))
-        .unwrap();
-    assert!(
-        !routes.contains(&caller.name),
-        "extra unrelated continuation cannot borrow the proof"
-    );
-    crate::ssa::verify::verify_program(&program).unwrap();
 }

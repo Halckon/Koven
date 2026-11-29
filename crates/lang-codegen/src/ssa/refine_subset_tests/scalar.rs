@@ -752,17 +752,6 @@ fun main(): Unit { f(Node()); f(null) }
         "            observe(x)\n            x = null",
     );
     read_then_clear::check_read_then_clear_frontend_facts(&payload_first);
-    let grouped = payload_first.replace("if (x != null)", "if ((x != null))");
-    let (result, routes) = super::routing::routes_from_entry(&grouped, "main");
-    let program = result.expect("payload-read neighbor still lowers");
-    let function = program.modules[0]
-        .functions
-        .iter()
-        .find(|f| f.name.contains(".f.d"))
-        .unwrap();
-    assert!(!routes.contains(&function.name), "{routes:?}");
-    crate::ssa::verify::verify_program(&program).unwrap();
-    crate::llvm::render_verified_program(&program).unwrap();
 }
 
 #[test]

@@ -84,7 +84,27 @@ pub(super) fn check(
     {
         return None;
     }
-    let compare = index.fresh_null_comparison(id(*condition), typed.null_comparisons())?;
+    // The condition is evaluated once by the ordinary builder, which also
+    // peels Group. Look up the typed comparison at that same inner node only.
+    let comparison = crate::ssa::borrow_result_support::ungroup(
+        inputs.parsed,
+        *condition,
+        expr(*condition)?.span(),
+    )
+    .ok()?;
+    if comparison != *condition {
+        let outer = id(*condition);
+        let inner = id(comparison);
+        let boolean = typed.expression_type(inner)?;
+        if typed.types().get(boolean) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            || typed.expression_type(outer) != Some(boolean)
+            || typed.expression_falls_through(inner) != Some(true)
+            || typed.expression_falls_through(outer) != Some(true)
+        {
+            return None;
+        }
+    }
+    let compare = index.fresh_null_comparison(id(comparison), typed.null_comparisons())?;
     let narrowed = index.fresh_non_null_use(arg_id, typed.non_null_uses())?;
     if id(guard) == old_control
         || compare.symbol() != root
