@@ -131,8 +131,8 @@ impl DropPlanner<'_, '_> {
                         && captures.next().is_none();
                 }
                 Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_)) => {
-                    // Observe only the original bare Copyable scalar operand. A grouped
-                    // literal is deliberately not widened by the traversal above.
+                    // Group traversal classifies the inner scalar, but the actual loan
+                    // and the typed contract still name the original outer operand.
                     let argument = loan.argument();
                     let Some(ty) = self.checker.typed.expression_type(argument) else {
                         return false;
@@ -150,7 +150,11 @@ impl DropPlanner<'_, '_> {
                         return false;
                     }
                     return kind == LoanKind::Shared
-                        && operand == argument.expression()
+                        && (operand == argument.expression()
+                            || !control_transfer
+                                && self.checker.typed.expression_type(
+                                    self.checker.unit_expression(operand),
+                                ) == Some(ty))
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == argument)
                         && self.checker.typed.expression_category(argument)
                             == Some(ExpressionCategory::Temporary)

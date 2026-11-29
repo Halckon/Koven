@@ -799,15 +799,7 @@ value class Pair(val first: Int, val second: Int)
     crate::ssa::verify::verify_program(&result.expect("retained route lowers")).unwrap();
 }
 
-#[test]
-fn standalone_array_factory_ends_real_scalar_loans_before_using_the_provider() {
-    use super::routing::from_same_producer;
-    use crate::ssa::{
-        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, result},
-        model::{EntityId, LoanKind, Operation, ScalarConstant},
-    };
-
-    const SOURCE: &str = r#"
+const SCALAR_ARRAY_FACTORY_SOURCE: &str = r#"
 fun make(seed: Int): Array<Int> { println("make"); return arrayOf(1, 2) }
 fun f(): Unit {
     for (item in make(0)) { if (item == 2) { println("two") } }
@@ -821,7 +813,15 @@ fun g(): Unit {
 }
 fun main(): Unit { f(); g() }
 "#;
-    let (lowered, routes) = super::routing::routes_from_entry(SOURCE, "main");
+
+fn assert_scalar_array_factory_loans(source: &str) {
+    use super::routing::from_same_producer;
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, result},
+        model::{EntityId, LoanKind, Operation, ScalarConstant},
+    };
+
+    let (lowered, routes) = super::routing::routes_from_entry(source, "main");
     let program = lowered.expect("ordinary provider lowering");
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
@@ -963,21 +963,31 @@ fun main(): Unit { f(); g() }
             "one real source end and original owner Drop"
         );
     }
-    // Regression for today's direct end producer: it does not publish the
-    // scalar short-end when the literal is grouped. This is not a source
-    // restriction; shared group transparency can later expose the same proof.
-    let unproved = SOURCE.replace("in make(0)", "in make((0))");
-    assert_ne!(unproved, SOURCE);
-    let (result, routed) = route(&unproved);
-    assert!(
-        !routed,
-        "grouped argument lacks the published short-end witness"
-    );
-    crate::ssa::verify::verify_program(&result.expect("valid Compatibility control")).unwrap();
+}
+
+#[test]
+fn standalone_array_factory_ends_real_scalar_loans_before_using_the_provider() {
+    assert_scalar_array_factory_loans(SCALAR_ARRAY_FACTORY_SOURCE);
     let run = crate::native_tests::emit_link_and_run(
         "standalone-array-borrowed-scalars.ko",
-        SOURCE,
+        SCALAR_ARRAY_FACTORY_SOURCE,
         "main",
     );
     crate::native_tests::boxed_enum_tests::assert_success(&run, b"make\ntwo\nselected\n");
+}
+
+#[test]
+fn grouped_scalar_array_factory_ends_the_same_real_loans_before_the_provider() {
+    let grouped = SCALAR_ARRAY_FACTORY_SOURCE
+        .replace("in make(0)", "in make((0))")
+        .replace("in pick(7, true)", "in pick((7), ((true)))");
+    assert!(grouped.contains("in make((0))") && grouped.contains("in pick((7), ((true)))"));
+    assert_scalar_array_factory_loans(&grouped);
+
+    // Matching type and value are not an argument-end proof for a calculation.
+    let computed = grouped.replace("in make((0))", "in make((0 + 0))");
+    assert_ne!(computed, grouped);
+    let (result, routed) = route(&computed);
+    assert!(!routed, "the computed operand has no scalar short-end witness");
+    crate::ssa::verify::verify_program(&result.expect("valid Compatibility control")).unwrap();
 }

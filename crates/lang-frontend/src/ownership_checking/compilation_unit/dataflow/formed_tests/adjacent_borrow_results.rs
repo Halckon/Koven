@@ -978,3 +978,53 @@ mod named_loan_region;
 mod result_action_source;
 
 mod owner_loan_combination;
+
+#[test]
+fn grouped_direct_scalar_ends_keep_the_actual_outer_operand() {
+    use crate::ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget};
+    use crate::type_checking::UnitExpressionId;
+
+    // One literal, normal group and nested group for each scalar kind. Prefix
+    // or arithmetic computations must not gain a receipt merely via grouping.
+    for (ty, operand, ends) in [
+        ("Int", "0", true),
+        ("Int", "(0)", true),
+        ("Int", "((0))", true),
+        ("Boolean", "true", true),
+        ("Boolean", "(true)", true),
+        ("Boolean", "((true))", true),
+        ("Int", "(-1)", false),
+        ("Int", "(1 + 2)", false),
+        ("Boolean", "(!true)", false),
+    ] {
+        let invocation = format!("sink({operand})");
+        let source = format!(
+            "fun sink(value: {ty}): Unit {{}}\nfun run(): Unit {{ {invocation} }}"
+        );
+        let fixture = Fixture::standard_source("scalar-direct-end.ko", &source, true);
+        let unit = fixture.source(0);
+        let site = UnitExpressionId::new(unit, fixture.expression(0, &invocation));
+        let argument = UnitExpressionId::new(unit, fixture.expression(0, operand));
+        let owned = fixture.shared().validate().unwrap();
+        let facts = owned.ownership();
+        let [loan] = facts.loans().iter().filter(|loan| loan.call() == site)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual call loan, even without an end proof: {operand}");
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert_eq!(loan.argument(), argument);
+        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(argument));
+        let actual = facts.direct_call_loan_ends().iter().filter(|end| end.loan().call() == site)
+            .collect::<Vec<_>>();
+        if ends {
+            let [end] = actual.as_slice() else {
+                panic!("one end for {operand}: {actual:?}");
+            };
+            assert_eq!(end.loan(), loan);
+            assert_eq!(end.point(), UnitDropPoint::CallReturn(site));
+        } else {
+            assert!(actual.is_empty(), "{operand}: {actual:?}");
+        }
+    }
+}
