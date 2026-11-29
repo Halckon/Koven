@@ -19,6 +19,11 @@ mod construction;
 mod element_index;
 mod error;
 mod handoff;
+mod handoff_kernel;
+#[cfg(kani)]
+mod handoff_kernel_kani;
+#[cfg(test)]
+mod handoff_kernel_tests;
 mod iteration;
 mod iteration_source;
 mod loan_conflict_kernel;

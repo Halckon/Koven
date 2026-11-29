@@ -92,16 +92,15 @@ pub fn owned_compilation_unit_view<'view, 'parsed: 'view>(
     typed: &'view ValidatedCompilationUnitTypes,
     owned: &'view ValidatedCompilationUnitOwnership,
 ) -> Result<OwnedCompilationUnitView<'view, 'parsed>, OwnedCompilationUnitViewError> {
-    validate_source_analysis(
+    let source_gate = validate_source_analysis(
         sources,
         inputs,
         names,
         environment,
         typed.types().signatures(),
-    )?;
-    if !owned.ownership().is_compatible_with(typed) {
-        return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
-    }
+    );
+    let ownership_ok = source_gate.is_ok() && owned.ownership().is_compatible_with(typed);
+    super::handoff_kernel::validate_owned_handoff_gate(source_gate, ownership_ok)?;
     Ok(OwnedCompilationUnitView {
         sources,
         inputs,
@@ -121,12 +120,11 @@ pub(super) fn validate_source_analysis(
     environment: &TypeEnvironment,
     signatures: &CompilationUnitSignatures,
 ) -> Result<(), OwnedCompilationUnitViewError> {
-    let rebuilt = index_compilation_unit(sources, inputs)
-        .map_err(|_| OwnedCompilationUnitViewError::MismatchedSource)?;
-    if &rebuilt != names.names().index()
-        || !signatures.is_compatible_with_index(&rebuilt, names, environment)
-    {
-        return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
-    }
-    Ok(())
+    let Ok(rebuilt) = index_compilation_unit(sources, inputs) else {
+        return super::handoff_kernel::validate_source_analysis_gate(false, false, false);
+    };
+    let index_matches = &rebuilt == names.names().index();
+    let signatures_ok =
+        index_matches && signatures.is_compatible_with_index(&rebuilt, names, environment);
+    super::handoff_kernel::validate_source_analysis_gate(true, index_matches, signatures_ok)
 }
