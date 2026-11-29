@@ -157,12 +157,15 @@ impl DropPlanner<'_, '_> {
         // owner is settled only by a matching retirement on every predecessor,
         // not just because the current planner state has no value.
         if required.iter().any(|(symbol, origins)| {
-            !released.contains(symbol)
-                && !(state.position(*symbol).is_none()
-                    && !state.closures.contains_key(symbol)
-                    && state
-                        .shared_retirement(*symbol)
-                        .is_some_and(|origin| origins.contains(&origin)))
+            if released.contains(symbol) {
+                return false;
+            }
+            let settled_earlier = state.position(*symbol).is_none()
+                && !state.closures.contains_key(symbol)
+                && state
+                    .shared_retirement(*symbol)
+                    .is_some_and(|origin| origins.contains(&origin));
+            !settled_earlier
         }) {
             self.defer_resource(control);
         }
