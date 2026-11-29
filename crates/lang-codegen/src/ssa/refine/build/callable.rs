@@ -305,7 +305,7 @@ impl Builder<'_, '_> {
         } else if thunk.environment.is_some() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         }
-        self.bind_parameters(parameter_entities, None)?;
+        self.bind_parameters(parameter_entities, &[])?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
     }
 

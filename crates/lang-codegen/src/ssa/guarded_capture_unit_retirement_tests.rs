@@ -15,6 +15,8 @@ mod enclosing_list_loop;
 mod held_owner;
 #[path = "guarded_capture_unit_retirement_tests/invariant_action.rs"]
 mod invariant_action;
+#[path = "guarded_capture_unit_retirement_tests/opaque_swap.rs"]
+mod opaque_swap;
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]
 mod leaf_phi;
 #[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]

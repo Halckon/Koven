@@ -100,9 +100,11 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         payload: ValueId,
         result: ValueId,
     ) -> Result<(), LlvmAdapterError> {
-        if self.scoped_slot.is_some() {
-            return Err(unsupported("nested caller slot"));
-        }
+        let index = self
+            .scoped_slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or_else(|| unsupported("more than two simultaneous scoped slots"))?;
         let concrete = value_type(self.function, payload)?;
         let layout = self.dependencies.type_map.closure_layout(concrete)?;
         let physical = self
@@ -138,7 +140,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 .build_insert_value(descriptor, pointer, index as u32, "scoped.pack")?
                 .into_struct_value();
         }
-        self.scoped_slot = Some(PackedSlot {
+        self.scoped_slots[index] = Some(PackedSlot {
             slot: result,
             raw,
             value: descriptor,
@@ -155,9 +157,10 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
     ) -> Result<(), LlvmAdapterError> {
         use crate::abi::{CallResult, CallSitePlan};
 
-        let Some(packed) = self.scoped_slot.take() else {
+        let packed = std::mem::take(&mut self.scoped_slots);
+        if packed[0].is_none() {
             return Err(unsupported("missing verified caller slot"));
-        };
+        }
         let declaration = self
             .dependencies
             .functions
@@ -168,18 +171,24 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         if !matches!(plan.result, CallResult::Void) {
             return Err(unsupported("scoped worker must return Unit"));
         }
-        let arguments = self.lower_call_arguments(&plan, Some((packed.slot, packed.value)))?;
+        let operands = packed
+            .each_ref()
+            .map(|slot| slot.as_ref().map(|slot| (slot.slot, slot.value)));
+        let arguments = self.lower_call_arguments(&plan, operands)?;
         self.builder
             .build_call(declaration.value, &arguments, "")?
             .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
-        lifetime(
-            self.context,
-            self.llvm,
-            &self.builder,
-            false,
-            packed.raw,
-            packed.bytes,
-        )
+        for slot in packed.into_iter().rev().flatten() {
+            lifetime(
+                self.context,
+                self.llvm,
+                &self.builder,
+                false,
+                slot.raw,
+                slot.bytes,
+            )?;
+        }
+        Ok(())
     }
 
     pub(super) fn lower_scoped_worker_use(

@@ -52,7 +52,7 @@ fn scalar(instruction: &Instruction) -> bool {
     )
 }
 
-pub(super) fn verify(module: &Module, f: &Function, orig: EntityId) -> Option<()> {
+pub(super) fn verify(module: &Module, f: &Function, orig: &[EntityId]) -> Option<()> {
     // Ordinary Refine folds exhaustion+return so this closed graph has exactly
     // four blocks. Reject arbitrary cycles, extra normal/abnormal exits, and
     // any unaccounted block; no source claim can bypass this check.
@@ -60,9 +60,12 @@ pub(super) fn verify(module: &Module, f: &Function, orig: EntityId) -> Option<()
         return None;
     }
     let entry = f.blocks.first()?;
-    let [_, outer_loan @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
+    let [owners @ .., outer_loan @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
         return None;
     };
+    if owners != orig || !matches!(orig.len(), 1 | 2) {
+        return None;
+    }
     let into_header = branch(entry)?;
     let header = f.block(into_header.target)?;
     let term = header.terminator.as_ref()?;
@@ -93,26 +96,32 @@ pub(super) fn verify(module: &Module, f: &Function, orig: EntityId) -> Option<()
         return None;
     }
 
-    let h_owner = receive(f, into_header, orig)?;
-    let b_owner = receive(f, when_true, h_owner)?;
-    let d_owner = receive(f, when_false, h_owner)?;
-    if receive(f, back, b_owner)? != h_owner {
+    let go = |edge: &Edge, roots: &[EntityId]| -> Option<Vec<EntityId>> {
+        roots.iter().map(|&owner| receive(f, edge, owner)).collect()
+    };
+    let h_owner = go(into_header, orig)?;
+    let b_owner = go(when_true, &h_owner)?;
+    let d_owner = go(when_false, &h_owner)?;
+    let actual_back = go(back, &b_owner)?;
+    let required_back: Vec<_> = h_owner.iter().copied().rev().collect();
+    if actual_back != required_back {
         return None;
     }
     for (block, current) in [
         (entry, orig),
-        (header, h_owner),
-        (body, b_owner),
-        (done, d_owner),
+        (header, &h_owner[..]),
+        (body, &b_owner[..]),
+        (done, &d_owner[..]),
     ] {
-        if !is_carrier(module, f, current)
+        if current.iter().any(|&id| !is_carrier(module, f, id))
             || block
                 .parameters
                 .iter()
                 .copied()
-                .filter(|id| is_carrier(module, f, *id))
+                .filter(|&id| is_carrier(module, f, id))
                 .count()
-                != 1
+                != orig.len()
+            || (current.len() == 2 && current[0] == current[1])
         {
             return None;
         }
@@ -236,15 +245,23 @@ pub(super) fn verify(module: &Module, f: &Function, orig: EntityId) -> Option<()
             Operation::CallableInvoke {
                 callable,
                 ref arguments,
-            } if EntityId::Value(callable) == d_owner && arguments.is_empty() && phase == 1 => {
-                phase = 2
+            } if phase > 0
+                && phase % 2 == 1
+                && arguments.is_empty()
+                && d_owner.get((phase - 1) / 2) == Some(&EntityId::Value(callable)) =>
+            {
+                phase += 1
             }
-            Operation::Drop { owner } if EntityId::Value(owner) == d_owner && phase == 2 => {
-                phase = 3
+            Operation::Drop { owner }
+                if phase > 0
+                    && phase % 2 == 0
+                    && d_owner.get((phase - 1) / 2) == Some(&EntityId::Value(owner)) =>
+            {
+                phase += 1
             }
             _ if scalar(instruction) => {}
             _ => return None,
         }
     }
-    (phase == 3).then_some(())
+    (phase == 1 + 2 * orig.len()).then_some(())
 }

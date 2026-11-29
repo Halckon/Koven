@@ -1,6 +1,6 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
 use super::{nullable_argument::WhenArgument, *};
-use lang_frontend::{ownership_checking::LoanKind, type_checking::BuiltinType};
+use lang_frontend::type_checking::BuiltinType;
 
 impl Builder<'_, '_> {
     pub(super) fn call(
@@ -145,7 +145,7 @@ impl Builder<'_, '_> {
             .inputs
             .source_plan
             .scoped_site(self.inputs.source_token, call);
-        let mut scoped_payload = None;
+        let mut scoped_payloads = [None; 2];
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
@@ -489,11 +489,15 @@ impl Builder<'_, '_> {
                     }
                     let mut value = self.adapt(value, value_expression, parameter)?;
                     value = self.snapshot_binding_if_name(value_expression, value)?;
-                    if scoped_site.is_some() && param_slot == 0 {
+                    if scoped_site.is_some_and(|site| site.at(param_slot).is_some()) {
                         let fail = || error(LoweringErrorKind::UnsupportedNode, call_arg_span);
                         let (root, callable) = self
                             .inputs
-                            .scoped_owned_delivery(&descriptor, self.unit(value_expression))
+                            .scoped_owned_delivery(
+                                &descriptor,
+                                self.unit(value_expression),
+                                param_slot,
+                            )
                             .ok_or_else(fail)?;
                         if self.bindings.get(&root) != Some(&value)
                             || self.body.slots.get(value.0) != Some(&EntityType::Value(callable))
@@ -502,7 +506,12 @@ impl Builder<'_, '_> {
                             return Err(fail());
                         }
                         let carrier = self.types.scoped_owner_type.ok_or_else(fail)?;
-                        scoped_payload = Some((value, carrier));
+                        if scoped_payloads[param_slot]
+                            .replace((value, carrier))
+                            .is_some()
+                        {
+                            return Err(fail());
+                        }
                     }
                     // Delivered at the call: a later argument's jump still drops it.
                     self.repoint_temporary(value_expression, value);
@@ -612,12 +621,12 @@ impl Builder<'_, '_> {
                 None => (None, Vec::new()),
             };
             receiver_loans = r_loans;
-            let lowered = if let Some((payload, carrier)) = scoped_payload {
+            let lowered = if let Some(site) = scoped_site {
                 let mut lowered = lowered;
-                if scoped_site.is_none()
-                    || lowered.first() != Some(&payload)
-                    || !matches!(lowered.as_slice(), [_] | [_, _])
-                    || lowered.get(1).is_some_and(|slot| {
+                let owners = site.owners();
+                let flags = lowered.get(owners);
+                if !matches!((owners, lowered.len()), (1, 1 | 2) | (2, 3))
+                    || flags.is_some_and(|slot| {
                         !matches!(
                             self.body.slots[slot.0],
                             EntityType::Loan {
@@ -634,14 +643,21 @@ impl Builder<'_, '_> {
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, span));
                 }
-                lowered[0] = self.value(
-                    ROp::PackScopedOwningCallable { payload },
-                    EntityType::Value(carrier),
-                    span,
-                )?;
+                for (index, expected) in scoped_payloads.into_iter().take(owners).enumerate() {
+                    let Some((payload, carrier)) =
+                        expected.filter(|(payload, _)| lowered[index] == *payload)
+                    else {
+                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    };
+                    // All argument evaluation and lexical delivery precede this
+                    // adjacent pack run. No user operation may split it.
+                    lowered[index] = self.value(
+                        ROp::PackScopedOwningCallable { payload },
+                        EntityType::Value(carrier),
+                        span,
+                    )?;
+                }
                 lowered
-            } else if scoped_site.is_some() {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
             } else {
                 lowered
             };

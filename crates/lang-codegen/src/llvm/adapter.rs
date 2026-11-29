@@ -206,7 +206,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
     abi: &'functions FnAbiPlan,
-    scoped_slot: Option<scoped_owning_callable::PackedSlot<'ctx>>,
+    scoped_slots: [Option<scoped_owning_callable::PackedSlot<'ctx>>; 2],
     dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
@@ -238,7 +238,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             function,
             llvm_function: declaration.value,
             abi: &declaration.abi,
-            scoped_slot: None,
+            scoped_slots: [None, None],
             dependencies,
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
@@ -267,7 +267,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.set_abort_location(&instruction.origin)?;
                 self.lower_instruction(instruction)?;
             }
-            if self.scoped_slot.is_some() {
+            if self.scoped_slots[0].is_some() {
                 return Err(unsupported(
                     "unconsumed scoped caller backing at block exit",
                 ));

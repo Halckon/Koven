@@ -1,4 +1,6 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
+mod swap;
+
 use super::*;
 use lang_frontend::{
     ownership_checking::{
@@ -14,7 +16,10 @@ use lang_frontend::{
         UnitSequentialIterationBinding, UnitStatementId,
     },
 };
-use std::{cell::OnceCell, collections::HashMap};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Worker {
@@ -22,10 +27,38 @@ pub(crate) struct Worker {
     pub(crate) invoke: UnitExpressionId,
     pub(crate) parameter_span: Span,
     pub(crate) invariant_provider: Option<UnitStatementId>,
+    pub(crate) second: Option<CoOwner>,
+    pub(crate) locals: Option<[UnitSymbolId; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CoOwner {
+    pub(crate) formal: UnitSymbolId,
+    pub(crate) invoke: UnitExpressionId,
+    pub(crate) parameter_span: Span,
+}
+
+impl Worker {
+    pub(crate) fn owners(self) -> usize {
+        if self.second.is_some() { 2 } else { 1 }
+    }
+
+    pub(crate) fn at(self, ordinal: usize) -> Option<CoOwner> {
+        match ordinal {
+            0 => Some(CoOwner {
+                formal: self.formal,
+                invoke: self.invoke,
+                parameter_span: self.parameter_span,
+            }),
+            1 => self.second,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delivery {
+    pub(crate) ordinal: usize,
     pub(crate) argument: UnitExpressionId,
     pub(crate) moved: UnitSymbolId,
     pub(crate) formation: UnitExpressionId,
@@ -37,6 +70,7 @@ pub(super) struct Evidence {
     drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
     moves: OnceCell<HashMap<MoveKey, Option<usize>>>,
     captures: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
+    swap_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
 }
 
 impl Evidence {
@@ -117,18 +151,26 @@ pub(super) fn can_receive(typed: &CompilationUnitTypes, key: &UnitFunctionInstan
     let Some(signature) = unit_callable_signature(typed, key.target()) else {
         return false;
     };
-    let ([formal] | [formal, _]) = signature.parameters() else {
-        return false;
+    let formal_ok = |formal: &UnitCallableParameter| {
+        formal.mode() == ParameterMode::Value
+            && matches!(typed.types().get(formal.ty()), Some(UnitTypeKind::Function {
+                move_only: true, parameters, return_type
+            }) if parameters.is_empty() && is_unit(typed, *return_type))
     };
-    (signature.parameters().len() == 1 || borrowed_boolean_list(typed, &signature.parameters()[1]))
-        && signature.receiver().is_none()
+    (match signature.parameters() {
+        [formal] => formal_ok(formal),
+        [formal, flags] => formal_ok(formal) && borrowed_boolean_list(typed, flags),
+        [left, right, flags] => {
+            formal_ok(left)
+                && formal_ok(right)
+                && left.ty() == right.ty()
+                && borrowed_boolean_list(typed, flags)
+        }
+        _ => false,
+    }) && signature.receiver().is_none()
         && signature.type_parameters().is_empty()
         && signature.has_body()
         && is_unit(typed, signature.return_type())
-        && formal.mode() == ParameterMode::Value
-        && matches!(typed.types().get(formal.ty()), Some(UnitTypeKind::Function {
-            move_only: true, parameters, return_type
-        }) if parameters.is_empty() && is_unit(typed, *return_type))
 }
 
 pub(super) fn worker(
@@ -137,9 +179,21 @@ pub(super) fn worker(
     typed: &CompilationUnitTypes,
     owned: &dyn UnitLoweringFacts,
     evidence: &Evidence,
+    names: &ValidatedCompilationUnitNames,
 ) -> Option<Worker> {
     let source = template.source_unit;
     let signature = unit_callable_signature(typed, template.target)?;
+    if let [left, right, flags] = signature.parameters() {
+        return swap::worker(
+            template,
+            parsed,
+            typed,
+            owned,
+            evidence,
+            names,
+            [left, right, flags],
+        );
+    }
     let ([formal] | [formal, _]) = signature.parameters() else {
         return None;
     };
@@ -226,6 +280,8 @@ pub(super) fn worker(
             invoke,
             parameter_span: formal.span(),
             invariant_provider,
+            second: None,
+            locals: None,
         },
     )
 }
@@ -269,11 +325,22 @@ fn invariant_loop(
             return None;
         }
     }
+    checked_provider(unit, statement, flags, *source, typed, owned)
+}
+
+fn checked_provider(
+    unit: SourceUnitId,
+    statement: lang_frontend::ast::StatementId,
+    flags: UnitSymbolId,
+    source: lang_frontend::ast::ExpressionId,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+) -> Option<UnitStatementId> {
     let qualified = UnitStatementId::new(unit, statement);
     let plan = owned.iteration(qualified)?;
     let descriptor = plan.descriptor();
     if typed.sequential_iteration(qualified) != Some(descriptor)
-        || descriptor.source() != UnitExpressionId::new(unit, *source)
+        || descriptor.source() != UnitExpressionId::new(unit, source)
         || descriptor.statement() != qualified
         || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
         || !matches!(
@@ -308,29 +375,30 @@ pub(super) fn delivery(
     evidence: &Evidence,
     call: &UnitCallDescriptor,
     worker: Worker,
+    ordinal: usize,
 ) -> Option<Delivery> {
     let site = call.expression();
     let mappings = call.arguments();
-    let [mapping, ..] = mappings else { return None };
-    if mappings.len()
-        != if worker.invariant_provider.is_some() {
-            2
-        } else {
-            1
+    let owner = worker.at(ordinal)?;
+    let owners = worker.owners();
+    let mapping = mappings.get(ordinal)?;
+    let provider = worker.invariant_provider.is_some();
+    if mappings.len() != owners + usize::from(provider) {
+        return None;
+    }
+    if provider {
+        let flags = mappings.get(owners)?;
+        if (
+            flags.argument_index(),
+            flags.parameter_index(),
+            flags.mode(),
+        ) != (owners, owners, ParameterMode::Borrow)
+            || flags.crosses_thread()
+        {
+            return None;
         }
-    {
-        return None;
     }
-    if let [_, provider] = mappings
-        && (
-            provider.argument_index(),
-            provider.parameter_index(),
-            provider.mode(),
-        ) != (1, 1, ParameterMode::Borrow)
-    {
-        return None;
-    }
-    let ty = typed.symbol_type(worker.formal)?;
+    let ty = typed.symbol_type(owner.formal)?;
     if site.source_unit() != source
         || call.receiver().is_some()
         || call.aborts()
@@ -342,7 +410,8 @@ pub(super) fn delivery(
             mapping.parameter_index(),
             mapping.mode(),
             mapping.parameter_type(),
-        ) != (0, 0, ParameterMode::Value, ty)
+        ) != (ordinal, ordinal, ParameterMode::Value, ty)
+        || mapping.crosses_thread()
     {
         return None;
     }
@@ -358,8 +427,8 @@ pub(super) fn delivery(
     if arguments.len() != mappings.len() {
         return None;
     }
-    let actual = &arguments[0];
-    if let [_, provider] = arguments.as_slice() {
+    let actual = &arguments[ordinal];
+    if let Some(provider) = arguments.get(owners) {
         let provider = UnitExpressionId::new(source, provider.value);
         if !owned.call_argument_completed(provider)
             || typed.expression_falls_through(provider) != Some(true)
@@ -378,7 +447,7 @@ pub(super) fn delivery(
     let place = movement.place().filter(|place| place.is_root())?;
     if movement.kind() != UnitValueDeliveryKind::Move
         || place.root().source_unit() != source
-        || movement.parameter_span() != Some(worker.parameter_span)
+        || movement.parameter_span() != Some(owner.parameter_span)
     {
         return None;
     }
@@ -409,6 +478,7 @@ pub(super) fn delivery(
         }
     }
     (!roots.is_empty()).then_some(Delivery {
+        ordinal,
         argument,
         moved: place.root(),
         formation,

@@ -945,9 +945,14 @@ pub(super) fn scoped_owned_parameter(
     previous: &[crate::ssa::model::EntityType],
     span: Span,
 ) -> Result<crate::ssa::model::SsaTypeId, LoweringError> {
-    use crate::ssa::model::SsaTypeKind;
-    if !previous.is_empty()
-        || symbol != receipt.formal
+    use crate::ssa::model::{EntityType, SsaTypeKind};
+    if receipt
+        .at(previous.len())
+        .is_none_or(|formal| formal.formal != symbol)
+        || previous.iter().any(|slot| {
+            !matches!(slot, EntityType::Value(ty)
+                if module.type_kind(*ty) == Some(&SsaTypeKind::ScopedOwningCallable))
+        })
         || mode != lang_frontend::type_checking::ParameterMode::Value
         || typed.symbol_type(symbol) != Some(concrete)
         || !matches!(typed.types().get(concrete), Some(UnitTypeKind::Function {

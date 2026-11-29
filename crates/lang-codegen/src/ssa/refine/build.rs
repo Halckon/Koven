@@ -164,7 +164,7 @@ pub(super) fn build(
     entities: &[crate::ssa::model::EntityId],
     types: &RefineTypes<'_>,
     selected_list: Option<super::OwnedNestedSite>,
-    pending_owned_formal: Option<(UnitSymbolId, SsaTypeId)>,
+    pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,
@@ -282,7 +282,7 @@ pub(super) fn build(
         builder.body.parameters.push(slot);
         builder.receiver = Some(slot);
     }
-    builder.bind_parameters(entities, pending_owned_formal)?;
+    builder.bind_parameters(entities, pending_owned_formals)?;
     builder.fresh_loop_parameters(inputs.span)?;
     let function_item = inputs
         .function_item
@@ -523,7 +523,7 @@ impl Builder<'_, '_> {
     pub(super) fn bind_parameters(
         &mut self,
         entities: &[crate::ssa::model::EntityId],
-        pending_owned_formal: Option<(UnitSymbolId, SsaTypeId)>,
+        pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
     ) -> Result<(), LoweringError> {
         if self.inputs.modes.len() != self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
@@ -535,9 +535,13 @@ impl Builder<'_, '_> {
             .zip(entities)
             .zip(&self.inputs.modes)
         {
-            let ty = match pending_owned_formal {
-                Some((owned, ty)) if *symbol == owned => ty,
-                _ => self.symbol_ssa_type(*symbol, self.inputs.span)?,
+            let ty = if let Some((_, ty)) = pending_owned_formals
+                .iter()
+                .find(|(formal, _)| formal == symbol)
+            {
+                *ty
+            } else {
+                self.symbol_ssa_type(*symbol, self.inputs.span)?
             };
             match (entity, loan_kind(*mode)) {
                 (crate::ssa::model::EntityId::Value(_), None) => {

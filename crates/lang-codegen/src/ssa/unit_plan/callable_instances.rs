@@ -75,12 +75,33 @@ pub(crate) struct UnitCallablePlan {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScopedCallSite {
+    first: ScopedCallArgument,
+    second: Option<ScopedCallArgument>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScopedCallArgument {
     pub(crate) token: CallableToken,
     pub(crate) delivery: super::scoped_owned::Delivery,
 }
 
+impl ScopedCallSite {
+    pub(crate) fn at(self, ordinal: usize) -> Option<ScopedCallArgument> {
+        match ordinal {
+            0 => Some(self.first),
+            1 => self.second,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn owners(self) -> usize {
+        1 + usize::from(self.second.is_some())
+    }
+}
+
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
+    names: &'a ValidatedCompilationUnitNames,
     parsed: &'a [&'a ParsedFile],
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
@@ -160,26 +181,45 @@ impl<'a> CallablePlanner<'a> {
                 self.typed,
                 self.owned,
                 &self.scoped_evidence,
+                self.names,
             )
             .ok_or_else(refused)?
         };
         let site = call.expression();
-        let delivery = scoped_owned::delivery(
-            site.source_unit(),
-            self.parsed[site.source_unit().index()],
-            self.typed,
-            self.owned,
-            &self.scoped_evidence,
-            call,
-            worker,
-        )
-        .ok_or_else(refused)?;
-        let token = self
-            .origin(caller, substitutions, delivery.formation, pending, span)?
+        let mut scoped_argument = |ordinal| {
+            let delivery = scoped_owned::delivery(
+                site.source_unit(),
+                self.parsed[site.source_unit().index()],
+                self.typed,
+                self.owned,
+                &self.scoped_evidence,
+                call,
+                worker,
+                ordinal,
+            )
             .ok_or_else(refused)?;
-        if !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner, expression })
-            if *owner == caller && *expression == delivery.formation)
-        {
+            let token = self
+                .origin(caller, substitutions, delivery.formation, pending, span)?
+                .ok_or_else(refused)?;
+            if delivery.ordinal != ordinal
+                || !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner, expression })
+                    if *owner == caller && *expression == delivery.formation)
+            {
+                return Err(refused());
+            }
+            Ok(ScopedCallArgument { delivery, token })
+        };
+        let first = scoped_argument(0)?;
+        let second = match worker.owners() {
+            1 => None,
+            2 => Some(scoped_argument(1)?),
+            _ => return Err(refused()),
+        };
+        if second.is_some_and(|second| {
+            first.delivery.argument == second.delivery.argument
+                || first.delivery.moved == second.delivery.moved
+                || first.token == second.token
+        }) {
             return Err(refused());
         }
         self.plan
@@ -193,7 +233,7 @@ impl<'a> CallablePlanner<'a> {
             .scoped_sites
             .entry(caller)
             .or_default()
-            .insert(site, ScopedCallSite { delivery, token })
+            .insert(site, ScopedCallSite { first, second })
             .is_some()
         {
             return Err(refused());
@@ -202,6 +242,7 @@ impl<'a> CallablePlanner<'a> {
     }
 
     pub(super) fn new(
+        names: &'a ValidatedCompilationUnitNames,
         parsed: &'a [&'a ParsedFile],
         typed: &'a CompilationUnitTypes,
         owned: &'a dyn UnitLoweringFacts,
@@ -210,6 +251,7 @@ impl<'a> CallablePlanner<'a> {
     ) -> Self {
         Self {
             plan: UnitCallablePlan::default(),
+            names,
             parsed,
             typed,
             owned,

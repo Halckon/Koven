@@ -463,6 +463,7 @@ fn plan_unit_root_set_inner(
     let mut runtime_type_demands = BTreeMap::new();
     let mut generic_instance_count = 0;
     let mut callables = CallablePlanner::new(
+        names,
         parsed_by_source,
         typed,
         owned,

@@ -20,14 +20,15 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         &mut self,
         instruction: &Instruction,
     ) -> Result<(), LlvmAdapterError> {
-        if self.scoped_slot.is_some()
+        if self.scoped_slots[0].is_some()
             && !matches!(
                 instruction.operation,
-                Operation::DirectCall { receiver: None, .. }
+                Operation::PackScopedOwningCallable { .. }
+                    | Operation::DirectCall { receiver: None, .. }
             )
         {
             return Err(unsupported(
-                "scoped pack must immediately feed a direct call",
+                "scoped packs must immediately feed a direct call",
             ));
         }
         let results = if matches!(
@@ -70,7 +71,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 receiver: None,
                 callee,
                 arguments,
-            } if self.scoped_slot.is_some() => {
+            } if self.scoped_slots[0].is_some() => {
                 self.lower_scoped_direct_call(*callee, arguments, &results)?;
             }
             Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {

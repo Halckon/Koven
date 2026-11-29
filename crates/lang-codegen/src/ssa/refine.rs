@@ -885,7 +885,7 @@ pub(in crate::ssa) fn lower_routed(
         parameters,
         types,
         selected_list,
-        pending_owned_formal,
+        pending_owned_formal.as_slice(),
     )?;
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
@@ -1066,17 +1066,31 @@ pub(in crate::ssa) fn lower_scoped_worker(
     let Some(source) = inputs.source_plan.source(inputs.source_token) else {
         return Err(refused());
     };
+    let call_shape_matches = match (receipt.owners(), receipt.invariant_provider) {
+        (1, None) => inputs.modes.as_slice() == [ParameterMode::Value] && parameters.len() == 1,
+        (1, Some(provider)) => {
+            provider.source_unit() == inputs.source_unit
+                && inputs.modes.as_slice() == [ParameterMode::Value, ParameterMode::Borrow]
+                && matches!(parameters, [EntityId::Value(_), EntityId::Loan(_)])
+        }
+        (2, Some(provider)) => {
+            provider.source_unit() == inputs.source_unit
+                && inputs.modes.as_slice()
+                    == [
+                        ParameterMode::Value,
+                        ParameterMode::Value,
+                        ParameterMode::Borrow,
+                    ]
+                && matches!(
+                    parameters,
+                    [EntityId::Value(_), EntityId::Value(_), EntityId::Loan(_)]
+                )
+        }
+        _ => false,
+    };
     if inputs.source_plan.scoped_worker(source) != Some(receipt)
         || inputs.function_ids.get(source) != Some(&function.id())
-        || inputs.parameters.first() != Some(&receipt.formal)
-        || match receipt.invariant_provider {
-            None => inputs.modes.as_slice() != [ParameterMode::Value] || parameters.len() != 1,
-            Some(provider) => {
-                provider.source_unit() != inputs.source_unit
-                    || inputs.modes.as_slice() != [ParameterMode::Value, ParameterMode::Borrow]
-                    || !matches!(parameters, [EntityId::Value(_), EntityId::Loan(_)])
-            }
-        }
+        || !call_shape_matches
         || inputs.receiver.is_some()
         || inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -1096,37 +1110,50 @@ pub(in crate::ssa) fn lower_scoped_worker(
     {
         return Err(refused());
     }
+    let mut owned_formals = [(receipt.formal, physical); 2];
+    for (ordinal, binding) in owned_formals.iter_mut().take(receipt.owners()).enumerate() {
+        let actual = parameters.get(ordinal).ok_or_else(refused)?;
+        let formal = receipt.at(ordinal).ok_or_else(refused)?;
+        if inputs.parameters.get(ordinal) != Some(&formal.formal)
+            || function.entity(*actual).map(|entity| entity.ty) != Some(EntityType::Value(physical))
+        {
+            return Err(refused());
+        }
+        *binding = (formal.formal, physical);
+    }
     let refined = build::build(
         inputs,
         parameters,
         types,
         None,
-        Some((receipt.formal, physical)),
+        &owned_formals[..receipt.owners()],
     )?;
     emit::emit(&refined, function, entry, parameters, inputs.span)?;
-    let invocation = inputs
-        .parsed
-        .ast()
-        .expressions()
-        .get(receipt.invoke.expression())
-        .map_err(|_| refused())?;
-    let invokes = function
-        .instructions
-        .iter()
-        .filter(|inst| {
-            matches!(
-                inst.operation,
-                super::model::Operation::CallableInvoke { .. }
-            )
-        })
-        .collect::<Vec<_>>();
-    if receipt.invoke.source_unit() != inputs.source_unit
-        || !matches!(invokes.as_slice(), [only] if only.origin.span() == invocation.span()
-            && matches!(only.operation, super::model::Operation::CallableInvoke { callable, .. }
-                if function.entity(EntityId::Value(callable)).is_some_and(|entity|
-                    entity.ty == EntityType::Value(physical))
-                    && (receipt.invariant_provider.is_some() || EntityId::Value(callable) == *parameter)))
-    {
+    let mut invokes = function.instructions.iter().filter(|inst| {
+        matches!(
+            inst.operation,
+            super::model::Operation::CallableInvoke { .. }
+        )
+    });
+    for (ordinal, actual) in parameters.iter().take(receipt.owners()).enumerate() {
+        let formal = receipt.at(ordinal).ok_or_else(refused)?;
+        let invocation = inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(formal.invoke.expression())
+            .map_err(|_| refused())?;
+        if formal.invoke.source_unit() != inputs.source_unit
+            || !invokes.next().is_some_and(|inst| inst.origin.span() == invocation.span()
+                && matches!(inst.operation, super::model::Operation::CallableInvoke { callable, .. }
+                    if function.entity(EntityId::Value(callable)).is_some_and(|entity|
+                        entity.ty == EntityType::Value(physical))
+                    && (receipt.invariant_provider.is_some() || EntityId::Value(callable) == *actual)))
+        {
+            return Err(refused());
+        }
+    }
+    if invokes.next().is_some() {
         return Err(refused());
     }
     #[cfg(test)]
@@ -1145,14 +1172,18 @@ impl RefineInputs<'_> {
         &self,
         call: &lang_frontend::type_checking::UnitCallDescriptor,
         argument: lang_frontend::type_checking::UnitExpressionId,
+        ordinal: usize,
     ) -> Option<(UnitSymbolId, SsaTypeId)> {
         use crate::ssa::lowering_support::callable_instances::CallableKey;
         use crate::ssa::unit_plan::UnitFunctionInstanceKey;
         use lang_frontend::ownership_checking::UnitCallableOrigin;
         use lang_frontend::type_checking::{BuiltinType, UnitTypeKind};
         let site = call.expression();
-        let receipt = self.source_plan.scoped_site(self.source_token, site)?;
-        if receipt.delivery.argument != argument {
+        let receipt = self
+            .source_plan
+            .scoped_site(self.source_token, site)?
+            .at(ordinal)?;
+        if receipt.delivery.argument != argument || receipt.delivery.ordinal != ordinal {
             return None;
         }
         let lang_frontend::type_checking::UnitCallTarget::Declaration(target) = call.target()
@@ -1161,9 +1192,7 @@ impl RefineInputs<'_> {
         };
         let key = UnitFunctionInstanceKey::for_entry(target);
         let route = self.source_plan.call_site(self.source_token, site)?;
-        let [mapping, ..] = call.arguments() else {
-            return None;
-        };
+        let mapping = call.arguments().get(ordinal)?;
         let expected = mapping.parameter_type();
         if route.dispatch_key() != Some(&key)
             || !route.delegation().is_empty()
@@ -1177,7 +1206,7 @@ impl RefineInputs<'_> {
                 mapping.argument_index(),
                 mapping.parameter_index(),
                 mapping.mode(),
-            ) != (0, 0, ParameterMode::Value)
+            ) != (ordinal, ordinal, ParameterMode::Value)
             || self.typed.expression_type(argument) != Some(expected)
             || self.typed.types().get(call.return_type())
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))

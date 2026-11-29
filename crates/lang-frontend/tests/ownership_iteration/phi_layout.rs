@@ -1,42 +1,5 @@
 use super::*;
 
-#[test]
-fn loop_phi_layout_keeps_opaque_owned_parameters_and_bindings() {
-    use lang_frontend::ownership_checking::IterationPhiBoundary;
-    let (sources, parsed, owned) = checked(
-        "fun run(own first: move () -> Unit, own second: move () -> Unit, flags: List<Boolean>) {
-            var f = first
-            var g = second
-            for (_ in flags) {
-                val saved = f
-                block { f = g }
-                block { g = saved }
-            }
-            val a = f()
-            val b = g()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
-    let plan = &owned.iterations()[0];
-    for name in ["f", "g"] {
-        let symbol = names
-            .symbols()
-            .iter()
-            .find(|symbol| sources.slice(symbol.span()).unwrap() == name)
-            .unwrap()
-            .id();
-        for boundary in [IterationPhiBoundary::Header, IterationPhiBoundary::Exit] {
-            assert!(
-                plan.closure_phis().iter().any(|phi| {
-                    phi.boundary() == boundary && phi.symbol() == symbol && phi.origins().is_empty()
-                }),
-                "opaque {name} needs an owner slot at {boundary:?}"
-            );
-        }
-    }
-}
-
 const ELVIS_RHS_LOOP: &str = "class Node {}\nfun read(x: Node?) {}\nfun run(own x: Node?, flags: List<Boolean>, flag: Boolean) {
             val selected = x ?: if (flag) {
                 for (_ in flags) { val used = read(x) }

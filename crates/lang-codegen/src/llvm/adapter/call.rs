@@ -117,7 +117,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         } else {
             "call"
         };
-        let arguments = self.lower_call_arguments(&plan, None)?;
+        let arguments = self.lower_call_arguments(&plan, [None, None])?;
         let call = self
             .builder
             .build_call(llvm_callee, &arguments, call_name)?;
@@ -162,7 +162,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             .ok_or_else(|| unsupported("borrow call target missing"))?;
         let plan = CallSitePlan::borrow(&declaration.abi, arguments, source, *result)
             .map_err(call_abi_error)?;
-        let arguments = self.lower_call_arguments(&plan, None)?;
+        let arguments = self.lower_call_arguments(&plan, [None, None])?;
         let call = self
             .builder
             .build_call(declaration.value, &arguments, "borrow.call")?;
@@ -180,8 +180,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     pub(super) fn lower_call_arguments(
         &self,
         plan: &CallSitePlan<'_>,
-        mut scoped: Option<(ValueId, inkwell::values::StructValue<'ctx>)>,
+        scoped: [Option<(ValueId, inkwell::values::StructValue<'ctx>)>; 2],
     ) -> Result<Vec<BasicMetadataValueEnum<'ctx>>, LlvmAdapterError> {
+        let mut scoped = scoped.into_iter().flatten();
         let arguments = plan
             .operands()
             .map(|argument| match argument.map_err(call_abi_error)? {
@@ -190,7 +191,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     .access(PlaceAccess::Loan(loan))
                     .map(BasicMetadataValueEnum::from),
                 ArgumentAbi::ScopedOwner { entity, ty } => {
-                    let Some((owner, descriptor)) = scoped.take() else {
+                    let Some((owner, descriptor)) = scoped.next() else {
                         return Err(unsupported("missing unique scoped call operand"));
                     };
                     if owner != entity || value_type(self.function, entity)? != ty {
@@ -202,7 +203,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 }
             })
             .collect::<Result<_, _>>()?;
-        if scoped.is_some() {
+        if scoped.next().is_some() {
             return Err(unsupported("scoped pack not used by its direct call"));
         }
         Ok(arguments)

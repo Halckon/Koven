@@ -249,10 +249,12 @@ pub(super) fn declare(
                 instance.key().static_self(),
                 parameter.span(),
             )?;
-            let scoped_ty = if let Some(receipt) = source_plan
-                .scoped_worker(instance.key())
-                .filter(|receipt| receipt.formal == symbol)
-            {
+            let scoped_ty = if let Some(receipt) =
+                source_plan.scoped_worker(instance.key()).filter(|receipt| {
+                    receipt
+                        .at(parameter_types.len())
+                        .is_some_and(|formal| formal.formal == symbol)
+                }) {
                 Some(type_plan::scoped_owned_parameter(
                     module,
                     typed,
