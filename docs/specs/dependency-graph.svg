@@ -31,6 +31,7 @@
   <path d="M 300 92 C 2412 92, 2412 266, 4524 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 484 92, 484 266, 668 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 616 92, 616 266, 932 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 748 92, 748 257, 1196 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -149,6 +150,10 @@
   <text x="524" y="1353" text-anchor="middle" font-size="13">F6 第二十六片 bound</text>
   <text x="524" y="1371" text-anchor="middle" font-size="13">ary 起始集层级、Name</text>
   <text x="524" y="1389" text-anchor="middle" font-size="13">Context 停止一致性…</text>
+  <rect x="1196" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1316" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0528</text>
+  <text x="1316" y="261" text-anchor="middle" font-size="13">DWARF String 调</text>
+  <text x="1316" y="279" text-anchor="middle" font-size="13">试类型与参数/局部变量信息</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，487 份</text>

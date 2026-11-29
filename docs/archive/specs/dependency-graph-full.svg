@@ -1095,6 +1095,7 @@
   <path d="M 50156 1560 C 50156 1592, 50156 1592, 50156 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 1716 C 50156 1748, 50156 1748, 50156 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 1872 C 50156 1904, 50156 1904, 50156 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 49932 101 C 49984 101, 49984 257, 50036 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3319,4 +3320,8 @@
   <text x="49812" y="87" text-anchor="middle" font-size="13">SPEC-0527</text>
   <text x="49812" y="105" text-anchor="middle" font-size="13">DWARF 函数参数与局部变</text>
   <text x="49812" y="123" text-anchor="middle" font-size="13">量调试信息</text>
+  <rect x="50036" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0528</text>
+  <text x="50156" y="261" text-anchor="middle" font-size="13">DWARF String 调</text>
+  <text x="50156" y="279" text-anchor="middle" font-size="13">试类型与参数/局部变量信息</text>
 </svg>
