@@ -156,6 +156,67 @@ fun main(): Unit { f(1); println("one"); f(2); println("two"); f(0) }"#;
     assert_success(&run, b"make\none\nmake\nbreak\ntwo\nmake\nvisit\nvisit\n");
 }
 
+#[test]
+fn no_argument_factory_array_mixed_exit_needs_no_synthetic_argument_loan() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::{model::Operation, refine::observe_routing},
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun make(): Array<Int> {
+    println("make")
+    return arrayOf(7, 8, 9)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make()) {
+        if (item == 7) { continue }
+        if (stop) { return }
+        println("visit")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+
+    let unit = UnitSource::analyze("no-arg-array-mixed-exits.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (lowered, routes) = observe_routing(|| unit.lower_entry(main));
+    let (program, entry) = lowered.unwrap();
+    let functions = &program.module(entry.module()).unwrap().functions;
+    let find = |stem: &str| functions.iter().find(|f| f.name.contains(stem)).unwrap();
+    let worker = find(".f.");
+    let factory = find(".make.");
+    assert!(routes.contains(&worker.name), "{routes:?}");
+    let applications = worker
+        .instructions
+        .iter()
+        .filter_map(|instruction| match &instruction.operation {
+            Operation::DirectCall {
+                callee,
+                arguments,
+                receiver: None,
+                ..
+            } if *callee == factory.id => Some(arguments.as_slice()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(applications.as_slice(), [args] if args.is_empty()),
+        "one factory dispatch, no synthetic argument: {applications:?}"
+    );
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        use crate::native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order,
+        };
+        let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
+        assert_success(&run, b"make\nbetween\nmake\nvisit\nvisit\n");
+    }
+    #[cfg(not(target_os = "macos"))]
+    assert!(!llvm.is_empty());
+}
+
 fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: usize) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
