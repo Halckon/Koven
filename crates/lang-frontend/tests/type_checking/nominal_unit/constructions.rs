@@ -141,3 +141,57 @@ fn nullable_expected_integer_overflow_still_reports_range_error_in_unit_and_sing
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(codes(single.diagnostics()), ["L0090"]);
 }
+
+#[test]
+fn expected_type_seeds_generic_constructor_arguments_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                fun someList(): Maybe<List<Int>> = Maybe.Some(listOf())
+                fun someNull(): Maybe<Int?> = Maybe.Some(null)
+                fun someByte(): Maybe<Byte> = Maybe.Some(1)
+                fun nullableSomeList(): Maybe<List<Int>?>? = Maybe.Some(listOf())
+                fun holderList(): Holder<List<Int>> = Holder(listOf())
+                fun holderNull(): Holder<Int?> = Holder(null)
+                fun holderByte(): Holder<Byte> = Holder(1)";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 7);
+        assert_eq!(typed.container_constructions().len(), 3);
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+    assert_eq!(single.constructions().len(), 7);
+    assert_eq!(single.container_constructions().len(), 3);
+}
+
+#[test]
+fn expected_type_seeded_generic_constructor_rejects_bad_arguments_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "value class Holder<T>(val item: T)
+                fun wrongType(): Holder<Int> = Holder(\"hi\")
+                fun overflowByte(): Holder<Byte> = Holder(128)";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0084", "L0090"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(codes(single.diagnostics()), ["L0084", "L0090"]);
+}

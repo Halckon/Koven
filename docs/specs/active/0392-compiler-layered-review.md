@@ -17000,3 +17000,26 @@ PR #506 复审指出两个问题：
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_type_checking --test type_checking --test multifile_ownership_checking`：68 + 319 + 109 + 168 = 664 passed、0 failed；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（501 / 251 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 598. 泛型 nominal 与裸 enum 构造优先使用外层期望类型种子化类型参数（`SPEC-0392` E5）
+
+在 `8879b25f` 上实测 `kovenc check --project` 时发现：在已有外层期望类型的上下文中构造泛型 nominal 或裸 enum 变体时，若实参本身依赖期望类型推断（如 `listOf()`、`mapOf()`、`null`、上下文整数 `Byte` 字面量 `1`），均报错失败：
+- `fun f(): Maybe<List<Int>> = Maybe.Some(listOf())` -> `L0126`；
+- `fun f(): Maybe<Map<String, Int>> = Maybe.Some(mapOf())` -> `L0126`；
+- `fun f(): Maybe<Int?> = Maybe.Some(null)` -> `L0083`；
+- `fun f(): Maybe<Byte> = Maybe.Some(1)` -> `L0144`；
+- `Holder<List<Int>> = Holder(listOf())` / `Holder(null)` / `Holder(1)` 及 `Result` 的 `Ok(listOf())` / `Ok(null)` / `Ok(1)` 同理。
+
+根因：`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs` 与
+`crates/lang-frontend/src/type_checking/checker/construction.rs` 中的 `infer_construction_instance`
+先以 `expected = None` 预检全部构造实参，再从外层 `expected` 补全未定类型参数。导致空容器、裸 `null` 与 `Byte` 字面量在无期望类型阶段即已报错或默认为 `Int`。
+
+修复与回归：
+- 在 Unit 与 Single 两处 `infer_construction_instance` 中，先按外层 `expected`（经 `add_expected_construction_arguments` / `expected_nominal`，含单层 `Nullable(inner)` 解包）种子化 `substitutions`；若所有类型参数均已由外层 `expected` 确定，则跳过无期望预检，交由 `finish_construction` 直接以替换后的形参类型 `Some(parameter_type)` 校验全部实参；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 与
+  `crates/lang-frontend/tests/multifile_type_checking/source_construction.rs` 新增 3 项 Unit + Single 双入口回归，覆盖 `Maybe.Some(listOf()/mapOf()/null/1)`、`Maybe<List<Int>?>?`、`Holder(listOf()/null/1)`、双类型参数 `Outcome.Ok(listOf()/null/1)` 及错类型 `L0084` / `Byte` 越界 `L0090` 负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 111 + 68 + 168 = 667 passed、0 failed；
+- `kovenc check --project` 实测上述 11 项正例（含 `Result` 的 `Ok(...)`）全部通过，负对照 `Holder("hi")` 报 `L0084`、`Holder(128)` 报 `L0090`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（971 / 766 / 197 / 781 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
