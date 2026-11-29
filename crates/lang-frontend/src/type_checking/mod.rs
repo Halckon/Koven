@@ -37,6 +37,9 @@ mod integer;
 mod integer_range;
 mod iteration;
 mod literal_value;
+mod literal_value_kernel;
+#[cfg(kani)]
+mod literal_value_kernel_kani;
 mod map_descriptor;
 mod map_iteration;
 pub(crate) mod map_iteration_validation;
