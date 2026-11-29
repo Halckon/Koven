@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，486 份）"]
+subgraph Garchive["已完成（archive，487 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -495,6 +495,7 @@ subgraph Garchive["已完成（archive，486 份）"]
   S0516["S0516<br/>F6 第十六片 file 声明修饰符顺序状态机与文件头/顶层分隔符双轨证明"]
   S0517["S0517<br/>F6 第十七片 destructuring 局部解构起始、绑定循环防重报状态机与初始化器守卫双轨证明"]
   S0518["S0518<br/>F6 第十八片 type_ref 函数类型起始、扩展接收者点号停止、proven_type_closer 守卫与字符串毒化扫描双轨证明"]
+  S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2102,6 +2103,7 @@ S0525 --> S0526
 | SPEC-0516 | archive | [0516-f6-file-modifiers-machine-proof.md](0516-f6-file-modifiers-machine-proof.md) |
 | SPEC-0517 | archive | [0517-f6-destructuring-machine-proof.md](0517-f6-destructuring-machine-proof.md) |
 | SPEC-0518 | archive | [0518-f6-type-ref-machine-proof.md](0518-f6-type-ref-machine-proof.md) |
+| SPEC-0527 | archive | [0527-dwarf-local-variables-and-parameters.md](0527-dwarf-local-variables-and-parameters.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

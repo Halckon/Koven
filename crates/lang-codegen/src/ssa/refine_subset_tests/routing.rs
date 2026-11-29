@@ -702,3 +702,53 @@ fun entry(): Unit {
         })
     ));
 }
+
+#[test]
+fn compatibility_shadowed_var_reassignment_updates_outer_debug_local() {
+    let source = r#"fun f(a: Int): Int {
+    var current = a + 1
+    for (label in arrayOf("loop")) {
+        val current = a + 10
+        if (current > 0) {
+            println(label)
+        }
+    }
+    current = a + 2
+    return current
+}
+fun main(): Unit {
+    println("${f(32)}")
+}"#;
+    let (program, refined) = route(source);
+    assert!(!refined, "this ordinary loop must use Compatibility");
+    let program = program.expect("Compatibility shadowed reassignment lowers");
+    let func = program
+        .modules
+        .iter()
+        .flat_map(|module| &module.functions)
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .expect("lowered function f");
+    let currents: Vec<_> = func
+        .debug_locals
+        .iter()
+        .filter(|local| local.name == "current")
+        .collect();
+    assert_eq!(
+        currents.len(),
+        2,
+        "expected outer and inner `current` debug locals: {:?}",
+        func.debug_locals
+    );
+    assert_eq!(
+        currents[0].updates.len(),
+        2,
+        "outer `var current` must record both initial binding and post-block reassignment: {:?}",
+        currents
+    );
+    assert_eq!(
+        currents[1].updates.len(),
+        1,
+        "inner shadowing `val current` must keep only its own declaration update: {:?}",
+        currents
+    );
+}

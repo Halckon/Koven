@@ -366,8 +366,20 @@ impl Emitter<'_> {
                     return Err(error(LoweringErrorKind::InvalidModel, statement.span));
                 }
                 let entity = self.get(*source, statement.span)?;
+                let prev_inst = self
+                    .function
+                    .block(target)
+                    .and_then(|b| b.instructions.last().copied());
                 self.current.insert(*result, entity);
                 self.defined.insert(*result, entity);
+                self.slot_defs.entry(*result).or_default().push(
+                    crate::ssa::debug_locals::DebugLocalUpdate {
+                        entity,
+                        block: Some(target),
+                        after_instruction: prev_inst,
+                        origin: Origin::Source(statement.span),
+                    },
+                );
                 receipts.arm_loop.alias(
                     body,
                     (block, index),
@@ -456,6 +468,14 @@ impl Emitter<'_> {
             for (slot, entity) in statement.results.iter().zip(results) {
                 self.current.insert(*slot, entity);
                 self.defined.insert(*slot, entity);
+                self.slot_defs.entry(*slot).or_default().push(
+                    crate::ssa::debug_locals::DebugLocalUpdate {
+                        entity,
+                        block: Some(target),
+                        after_instruction: Some(instruction),
+                        origin: Origin::Source(statement.span),
+                    },
+                );
             }
             #[cfg(feature = "d10-catalog-experiment")]
             receipts

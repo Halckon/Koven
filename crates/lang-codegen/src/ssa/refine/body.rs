@@ -978,6 +978,7 @@ pub(super) struct RefinedBody {
     pub(super) slots: Vec<EntityType>,
     pub(super) blocks: Vec<RBlock>,
     pub(super) parameters: Vec<Slot>,
+    pub(super) debug_locals: Vec<(String, Slot, Option<u32>, Span)>,
 }
 
 impl RefinedBody {

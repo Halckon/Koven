@@ -566,6 +566,7 @@ pub(crate) struct Function {
     pub(crate) values: Vec<EntityData>,
     pub(crate) places: Vec<EntityData>,
     pub(crate) loans: Vec<EntityData>,
+    pub(crate) debug_locals: Vec<super::debug_locals::DebugLocal>,
     pub(crate) origin: Origin,
 }
 
@@ -913,6 +914,7 @@ impl Module {
             values: Vec::new(),
             places: Vec::new(),
             loans: Vec::new(),
+            debug_locals: Vec::new(),
             origin,
         });
         Ok(id)
