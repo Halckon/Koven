@@ -24,6 +24,11 @@ mod iteration_source;
 mod loop_no_carry;
 mod map_iteration;
 mod map_iteration_validation;
+mod place_overlap_kernel;
+#[cfg(kani)]
+mod place_overlap_kernel_kani;
+#[cfg(test)]
+mod place_overlap_kernel_tests;
 pub use iteration_source::IterationSource;
 pub use map_iteration::{
     MapIterationComponent, MapIterationLoan, MapIterationOwnershipPlan, MapIterationSourceAccess,
