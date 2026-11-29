@@ -16735,3 +16735,36 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`resolver.rs` 924 行、`expression.rs` 201 行、`source_construction.rs` 551 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 589. R2 无括号载荷枚举变体报 `L0121` 而非泄漏 `L0165`
+
+在 `05428ed6` 上，携带载荷参数的枚举变体被当作裸值引用而未提供构造括号时（如 `Shape.Circle`、
+`lib.Maybe.Some`，或枚举体内的裸 `Circle`），`check_bare_enum_construction` 在检测到
+`!shape.parameters.is_empty()` 后直接返回 `Ok(None)`，导致：
+- 限定形式（`Shape.Circle` / `lib.Maybe.Some`）落入 `members.rs` 返回 `Deferred(MemberAccess)`，
+  在最终准入阶段向用户泄漏 `L0165: type checking could not complete: the member's type is unresolved`；
+- 枚举体内裸 `Circle` 则落入普通名字查找并误报 `L0084`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`：
+  在 `check_bare_enum_construction` 中，当枚举变体声明了载荷参数时直接发射 `L0121`
+  （`enum case constructor requires payload arguments`，附变体声明处 label）并返回失败构造，
+  同时将 `complete_construction_expected` 迁至 `construction/bounds.rs` 保持主文件低于 1000 行；
+- `crates/lang-frontend/src/type_checking/final_admission/walk/call.rs` 与
+  `crates/lang-frontend/src/type_checking/final_admission/adapters.rs`：
+  在 `rejected_bare_enum_case` 中纳入 `CALL_ARGUMENT_ARITY`（`L0121`）并放宽载荷变体匹配，
+  使最终准入识别已拒绝的裸枚举构造并恢复静态限定符，不触发缺失事实内部错误或额外 `L0165`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::bare_payload_enum_case_without_call_reports_l0121_instead_of_l0165`：
+  修前红测复现 `Circle` 误报 `L0084` 且 `Shape.Circle` / `lib.Maybe.Some` 缺失主体诊断并泄漏 `L0165`；
+  修后验证三处均精确报 `L0121`、`complete_compilation_unit_types` 返回三条 `L0121` 且零 `L0165`，
+  同时 `Shape.Point` / `Shape.Circle(5)` / `lib.Maybe.None` / `lib.Maybe.Some(7)` 4 处合法构造正常发布；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 316 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 负控退出 1 并精确报两条 `L0121`（含跨文件声明 label，
+  零 `L0165`），正控退出 0；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`construction.rs` 963 行、`bounds.rs` 211 行、`call.rs` 133 行、`adapters.rs` 992 行、
+  `source_construction.rs` 633 行，均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。

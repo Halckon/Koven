@@ -770,7 +770,7 @@ impl Facts for Unit<'_> {
             .iter()
             .filter_map(|declaration| declaration.nominal())
             .flat_map(|nominal| nominal.enum_cases())
-            .any(|case| case.value_symbol() == symbol && case.payloads().is_empty())
+            .any(|case| case.value_symbol() == symbol)
     }
     fn static_qualifier(&self, span: Span) -> bool {
         self.names.names().references().iter().any(|r| {

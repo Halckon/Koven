@@ -549,3 +549,85 @@ fn same_file_enum_companion_method_calls_and_privacy_resolve() {
     }));
     assert!(missing_names.validate().is_err());
 }
+
+#[test]
+fn bare_payload_enum_case_without_call_reports_l0121_instead_of_l0165() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Maybe<T> {\n\
+             Some(value: T),\n\
+             None\n\
+         }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         enum class Shape {\n\
+             Circle(radius: Int),\n\
+             Point;\n\
+             fun badInner(): Shape = Circle\n\
+         }\n\
+         fun badLocal(): Shape = Shape.Circle\n\
+         fun badCross(): lib.Maybe<Int> = lib.Maybe.Some\n\
+         fun okPoint(): Shape = Shape.Point\n\
+         fun okCircle(): Shape = Shape.Circle(5)\n\
+         fun okCrossNone(): lib.Maybe<Int> = lib.Maybe.None\n\
+         fun okCrossSome(): lib.Maybe<Int> = lib.Maybe.Some(7)",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("bare payload enum cases stay in the recovery product");
+
+    assert_eq!(
+        typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("L0121".to_owned(), "Circle"),
+            ("L0121".to_owned(), "Circle"),
+            ("L0121".to_owned(), "Some"),
+        ]
+    );
+    let final_admission = lang_frontend::type_checking::complete_compilation_unit_types(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &typed,
+    )
+    .expect_err("bare payload enum cases must be rejected by final admission");
+    let lang_frontend::type_checking::FinalTypeAdmissionError::Diagnostics(final_diagnostics) =
+        final_admission
+    else {
+        panic!("expected final admission diagnostics, got internal error: {final_admission:?}");
+    };
+    assert!(
+        final_diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code().to_string() != "L0165"),
+        "unexpected L0165 leak: {final_diagnostics:?}"
+    );
+    assert_eq!(
+        final_diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0121", "L0121", "L0121"]
+    );
+    assert_eq!(typed.constructions().len(), 4);
+    assert!(typed.validate().is_err());
+}
