@@ -280,6 +280,16 @@ fn lower_unit_roots_impl(
         kind: LoweringErrorKind::InvalidModel,
         span: None,
     })?;
+    if let Some(ssa) = program.module(module_id)
+        && ssa.scoped_owning_callable_type().is_some()
+    {
+        crate::ssa::verify::scoped_effects::certify_source_packs(ssa).map_err(|_| {
+            LoweringError {
+                kind: LoweringErrorKind::UnsupportedNode,
+                span: None,
+            }
+        })?;
+    }
     #[cfg(feature = "d10-catalog-experiment")]
     if let Some(audit) = project_audit {
         audit.finish(&program, &function_ids, owned);
@@ -316,7 +326,7 @@ fn lower_unit_roots_impl(
 }
 
 // A selected concrete plan keeps its source token, wrapper expression and thunk ID.
-fn emit_thunk(
+pub(super) fn emit_thunk(
     context: &super::planned_body::PlannedBodyContext<'_>,
     module: &mut crate::ssa::model::Module,
     types: &mut super::type_lower::UnitTypeLowering,
@@ -392,6 +402,7 @@ fn emit_thunk(
         map_results: &module.map_results,
         nullable_maps: &module.nullable_maps,
         ssa_types: &module.types,
+        scoped_owner_type: None,
     };
     let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
     if guarded && result.is_err() {

@@ -164,6 +164,9 @@ pub(crate) enum Operation {
         thunk: FunctionId,
         captures: Vec<ClosureCaptureOperand>,
     },
+    PackScopedOwningCallable {
+        payload: ValueId,
+    },
     CallableInvoke {
         callable: ValueId,
         arguments: Vec<EntityId>,
@@ -584,6 +587,7 @@ impl Operation {
                     ClosureCaptureOperand::Owned(value) => EntityId::Value(*value),
                 })
                 .collect(),
+            Self::PackScopedOwningCallable { payload } => vec![EntityId::Value(*payload)],
             Self::CallableInvoke {
                 callable,
                 arguments,

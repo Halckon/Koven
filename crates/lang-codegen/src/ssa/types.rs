@@ -186,6 +186,7 @@ impl Module {
 
     pub(crate) fn type_ownership(&self, id: SsaTypeId) -> Option<Ownership> {
         match self.type_kind(id)? {
+            SsaTypeKind::ScopedOwningCallable => Some(Ownership::MoveOnly),
             SsaTypeKind::Unit
             | SsaTypeKind::Uninhabited
             | SsaTypeKind::Boolean

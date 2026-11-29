@@ -108,6 +108,11 @@ fn lower_verified_module<'ctx>(
             "当前 LLVM adapter 只接受一个 SSA module".to_owned(),
         ));
     };
+    if ssa_module.scoped_owning_callable_type().is_some() {
+        crate::ssa::verify::scoped_effects::certify_source_packs(ssa_module).map_err(|reason| {
+            LlvmAdapterError::Unsupported(format!("uncertified scoped owning callable: {reason:?}"))
+        })?;
+    }
     if let Some(native_entry) = native_entry {
         entry::validate(ssa_module, native_entry)?;
     }

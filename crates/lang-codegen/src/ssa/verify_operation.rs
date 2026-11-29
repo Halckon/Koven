@@ -149,6 +149,13 @@ pub(super) fn verify_operation(
             value_type(function, *operand).is_some_and(|ty| is_boolean(module, ty))
                 && single_value_result(&results).is_some_and(|ty| is_boolean(module, ty))
         }
+        Operation::DirectCall {
+            callee,
+            receiver: None,
+            arguments,
+        } if matches!(arguments.as_slice(), [arg] if super::verify::scoped_owning_callable::is_carrier(module, function, *arg)) => {
+            results.is_empty() && super::verify::scoped_owning_callable::is_worker(module, *callee)
+        }
         Operation::DirectCall { .. } => {
             direct_call_contract(module, function, instruction, &results)
         }
@@ -174,10 +181,24 @@ pub(super) fn verify_operation(
             thunk,
             captures,
         } => closure_construct_contract(module, function, *closure, *thunk, captures, &results),
+        Operation::PackScopedOwningCallable { payload } => {
+            super::verify::scoped_owning_callable::verify_pack(module, function, *payload, &results)
+        }
         Operation::CallableInvoke {
             callable,
             arguments,
-        } => callable_invoke_contract(module, function, *callable, arguments, &results),
+        } => {
+            let scoped = super::verify::scoped_owning_callable::is_carrier(
+                module,
+                function,
+                EntityId::Value(*callable),
+            );
+            if scoped {
+                arguments.is_empty() && results.is_empty()
+            } else {
+                callable_invoke_contract(module, function, *callable, arguments, &results)
+            }
+        }
         Operation::CallableViewOf { source } => {
             callable::view_of_contract(module, function, *source, &results)
         }

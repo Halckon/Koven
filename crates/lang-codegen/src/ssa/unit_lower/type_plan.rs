@@ -931,3 +931,30 @@ mod tests {
         assert!(!excluded.contains(&UnitExpressionId::new(source_unit, arguments[0].value)));
     }
 }
+
+/// One physical parameter of a source-authorized private worker. Never registers the source
+/// function type in UnitTypeLowering, where aggregate/return/borrow uses look it up.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scoped_owned_parameter(
+    module: &mut Module,
+    typed: &CompilationUnitTypes,
+    receipt: &crate::ssa::unit_plan::scoped_owned::Worker,
+    symbol: lang_frontend::name_resolution::UnitSymbolId,
+    concrete: UnitTypeId,
+    mode: lang_frontend::type_checking::ParameterMode,
+    previous: &[crate::ssa::model::EntityType],
+    span: Span,
+) -> Result<crate::ssa::model::SsaTypeId, LoweringError> {
+    use crate::ssa::model::SsaTypeKind;
+    if !previous.is_empty()
+        || symbol != receipt.formal
+        || mode != lang_frontend::type_checking::ParameterMode::Value
+        || typed.symbol_type(symbol) != Some(concrete)
+        || !matches!(typed.types().get(concrete), Some(UnitTypeKind::Function {
+            move_only: true, parameters, return_type
+        }) if parameters.is_empty() && builtin_type(typed, *return_type) == Some(BuiltinType::Unit))
+    {
+        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+    }
+    Ok(module.intern_type(SsaTypeKind::ScopedOwningCallable))
+}

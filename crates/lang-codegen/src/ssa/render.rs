@@ -532,6 +532,11 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.push(')');
             Ok(())
         }
+        #[cfg(test)]
+        Operation::PackScopedOwningCallable { payload } => {
+            output.write_str("experimental.pack.scoped-owning-callable ")?;
+            write_entity_id(output, EntityId::Value(*payload))
+        }
         Operation::CallableViewOf { source } => {
             output.write_str("callable.view ")?;
             write_entity_id(output, EntityId::Loan(*source))

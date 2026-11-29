@@ -431,6 +431,9 @@ impl Emitter<'_> {
                 source: loan(self.get(*source, span)?, span)?,
                 index: self.value(*index, span)?,
             },
+            ROp::PackScopedOwningCallable { payload } => Operation::PackScopedOwningCallable {
+                payload: self.value(*payload, span)?,
+            },
             ROp::DirectCall {
                 callee,
                 receiver,

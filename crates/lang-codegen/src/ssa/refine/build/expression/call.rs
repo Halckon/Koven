@@ -141,6 +141,11 @@ impl Builder<'_, '_> {
                 argument.parameter_type(),
             ));
         }
+        let scoped_site = self
+            .inputs
+            .source_plan
+            .scoped_site(self.inputs.source_token, call);
+        let mut scoped_payload = None;
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
@@ -484,6 +489,22 @@ impl Builder<'_, '_> {
                     }
                     let mut value = self.adapt(value, value_expression, parameter)?;
                     value = self.snapshot_binding_if_name(value_expression, value)?;
+                    if scoped_site.is_some() {
+                        let fail = || error(LoweringErrorKind::UnsupportedNode, call_arg_span);
+                        let (root, callable) = self
+                            .inputs
+                            .scoped_owned_delivery(&descriptor, self.unit(value_expression))
+                            .ok_or_else(fail)?;
+                        if self.bindings.get(&root) != Some(&value)
+                            || self.body.slots.get(value.0) != Some(&EntityType::Value(callable))
+                            || prefix_only
+                            || param_slot != 0
+                        {
+                            return Err(fail());
+                        }
+                        let carrier = self.types.scoped_owner_type.ok_or_else(fail)?;
+                        scoped_payload = Some((value, carrier));
+                    }
                     // Delivered at the call: a later argument's jump still drops it.
                     self.repoint_temporary(value_expression, value);
                     delivered.push(value_expression);
@@ -592,6 +613,28 @@ impl Builder<'_, '_> {
                 None => (None, Vec::new()),
             };
             receiver_loans = r_loans;
+            let lowered = if let Some((payload, carrier)) = scoped_payload {
+                if scoped_site.is_none()
+                    || lowered.as_slice() != [payload]
+                    || receiver.is_some()
+                    || !self.is_unit(return_type)
+                    || !loans.is_empty()
+                    || !receiver_loans.is_empty()
+                    || !writebacks.is_empty()
+                    || key.is_specialized()
+                {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                }
+                vec![self.value(
+                    ROp::PackScopedOwningCallable { payload },
+                    EntityType::Value(carrier),
+                    span,
+                )?]
+            } else if scoped_site.is_some() {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            } else {
+                lowered
+            };
             let op = ROp::DirectCall {
                 callee,
                 receiver,

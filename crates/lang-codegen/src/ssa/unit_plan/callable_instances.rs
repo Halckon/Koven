@@ -61,6 +61,8 @@ pub(crate) struct UnitCallablePlan {
     routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
     pending_owned: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, [PendingOwnedArm; 2]>>,
     pending_owned_instances: BTreeSet<UnitFunctionInstanceKey>,
+    scoped_workers: BTreeMap<UnitFunctionInstanceKey, super::scoped_owned::Worker>,
+    scoped_sites: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, ScopedCallSite>>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -71,6 +73,12 @@ pub(crate) struct UnitCallablePlan {
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScopedCallSite {
+    pub(crate) token: CallableToken,
+    pub(crate) delivery: super::scoped_owned::Delivery,
+}
+
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
     parsed: &'a [&'a ParsedFile],
@@ -79,9 +87,120 @@ pub(super) struct CallablePlanner<'a> {
     runtime_callback_scope: RuntimeCallbackScope,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
+    scoped_evidence: super::scoped_owned::Evidence,
+}
+
+impl UnitCallablePlan {
+    pub(crate) fn scoped_worker(
+        &self,
+        key: &UnitFunctionInstanceKey,
+    ) -> Option<&super::scoped_owned::Worker> {
+        self.scoped_workers.get(key)
+    }
+
+    pub(crate) fn scoped_site(
+        &self,
+        caller: SourceToken,
+        call: UnitExpressionId,
+    ) -> Option<ScopedCallSite> {
+        self.scoped_sites.get(&caller)?.get(&call).copied()
+    }
+
+    pub(crate) fn has_scoped_calls(&self, caller: SourceToken) -> bool {
+        self.scoped_sites.contains_key(&caller)
+    }
 }
 
 impl<'a> CallablePlanner<'a> {
+    pub(super) fn has_scoped_worker(&self, key: &UnitFunctionInstanceKey) -> bool {
+        self.plan.scoped_worker(key).is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn scoped_owning_call(
+        &mut self,
+        caller: SourceToken,
+        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        call: &UnitCallDescriptor,
+        resolved: &ResolvedUnitCallInstance,
+        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
+        entries: &BTreeSet<DeclarationId>,
+        span: Span,
+    ) -> Result<Option<bool>, LoweringError> {
+        use super::scoped_owned;
+        let key = resolved.key();
+        if !scoped_owned::can_receive(self.typed, key) {
+            return Ok(None);
+        }
+        let refused = || lowering_error(LoweringErrorKind::UnsupportedNode, span);
+        let UnitCallableTarget::Declaration(declaration) = key.target() else {
+            return Err(refused());
+        };
+        let source = self.plan.source(caller).ok_or_else(refused)?;
+        let template = self
+            .by_target
+            .get(&key.target())
+            .and_then(|&i| self.templates.get(i))
+            .ok_or_else(refused)?;
+        if !resolved.delegation().is_empty()
+            || call.target() != UnitCallTarget::Declaration(declaration)
+            || entries.contains(&declaration)
+            || source.is_specialized()
+            || source.deinit_owner().is_some()
+            || self.plan.call_site(caller, call.expression()).is_some()
+        {
+            return Err(refused());
+        }
+        let worker = if let Some(existing) = self.plan.scoped_worker(key) {
+            *existing
+        } else {
+            scoped_owned::worker(
+                template,
+                self.parsed[template.source_unit.index()],
+                self.typed,
+                self.owned,
+                &self.scoped_evidence,
+            )
+            .ok_or_else(refused)?
+        };
+        let site = call.expression();
+        let delivery = scoped_owned::delivery(
+            site.source_unit(),
+            self.parsed[site.source_unit().index()],
+            self.typed,
+            self.owned,
+            &self.scoped_evidence,
+            call,
+            worker,
+        )
+        .ok_or_else(refused)?;
+        let token = self
+            .origin(caller, substitutions, delivery.formation, pending, span)?
+            .ok_or_else(refused)?;
+        if !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner, expression })
+            if *owner == caller && *expression == delivery.formation)
+        {
+            return Err(refused());
+        }
+        self.plan
+            .record_checked_route(caller, site, resolved, true, span)?;
+        self.plan
+            .scoped_workers
+            .entry(key.clone())
+            .or_insert(worker);
+        if self
+            .plan
+            .scoped_sites
+            .entry(caller)
+            .or_default()
+            .insert(site, ScopedCallSite { delivery, token })
+            .is_some()
+        {
+            return Err(refused());
+        }
+        Ok(Some(true))
+    }
+
     pub(super) fn new(
         parsed: &'a [&'a ParsedFile],
         typed: &'a CompilationUnitTypes,
@@ -97,6 +216,7 @@ impl<'a> CallablePlanner<'a> {
             runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
             templates,
             by_target,
+            scoped_evidence: Default::default(),
         }
     }
 

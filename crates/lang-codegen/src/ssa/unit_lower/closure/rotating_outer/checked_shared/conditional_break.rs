@@ -194,6 +194,7 @@ pub(in crate::ssa::unit_lower) fn lower(
         map_results: &module.map_results,
         nullable_maps: &module.nullable_maps,
         ssa_types: &module.types,
+        scoped_owner_type: None,
     };
     for (id, thunk, role) in thunks {
         emit_named_rotation_thunk(

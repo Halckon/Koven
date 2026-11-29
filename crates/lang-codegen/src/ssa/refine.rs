@@ -769,6 +769,7 @@ pub(in crate::ssa) struct RefineTypes<'t> {
     pub(in crate::ssa) nullable_maps: &'t BTreeMap<SsaTypeId, SsaTypeId>,
     /// Frozen module SSA type table.
     pub(in crate::ssa) ssa_types: &'t [super::model::SsaTypeKind],
+    pub(in crate::ssa) scoped_owner_type: Option<SsaTypeId>,
 }
 
 /// Lowers an accepted function body into `function`, whose `entry` block holds
@@ -1036,3 +1037,157 @@ pub(in crate::ssa) use drop_index::RefineDropIndex;
 mod conditional_range_custody;
 
 pub(in crate::ssa) use named_rotation_entry::emit_conditional_break;
+
+/// The worker already passed exact source admission, the real worklist, and
+/// physical declaration. Bind its sole Value by identity without putting the
+/// carrier into the normal source type map. Use the existing Refine builder
+/// and emitter for the actual body, invocation, and all frontend drop facts.
+pub(in crate::ssa) fn lower_scoped_worker(
+    inputs: &RefineInputs<'_>,
+    function: &mut Function,
+    entry: BlockId,
+    parameters: &[EntityId],
+    types: &RefineTypes<'_>,
+    receipt: &crate::ssa::unit_plan::scoped_owned::Worker,
+) -> Result<(), LoweringError> {
+    let refused = || {
+        crate::ssa::lowering_support::error(
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            inputs.span,
+        )
+    };
+    let [parameter @ EntityId::Value(_)] = parameters else {
+        return Err(refused());
+    };
+    let Some(EntityType::Value(physical)) = function.entity(*parameter).map(|entity| entity.ty)
+    else {
+        return Err(refused());
+    };
+    let Some(source) = inputs.source_plan.source(inputs.source_token) else {
+        return Err(refused());
+    };
+    if inputs.source_plan.scoped_worker(source) != Some(receipt)
+        || inputs.function_ids.get(source) != Some(&function.id())
+        || inputs.parameters.as_slice() != [receipt.formal]
+        || inputs.modes.as_slice() != [lang_frontend::type_checking::ParameterMode::Value]
+        || inputs.receiver.is_some()
+        || inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || inputs.function_item.is_none_or(|item| {
+            inputs
+                .owned
+                .requires_named_owned_body(lang_frontend::type_checking::UnitItemId::new(
+                    inputs.source_unit,
+                    item,
+                ))
+        })
+        || function
+            .block(entry)
+            .is_none_or(|block| block.parameters.as_slice() != parameters)
+        || types.ssa_types.get(physical.index())
+            != Some(&super::model::SsaTypeKind::ScopedOwningCallable)
+    {
+        return Err(refused());
+    }
+    let refined = build::build(
+        inputs,
+        parameters,
+        types,
+        None,
+        Some((receipt.formal, physical)),
+    )?;
+    emit::emit(&refined, function, entry, parameters, inputs.span)?;
+    let invocation = inputs
+        .parsed
+        .ast()
+        .expressions()
+        .get(receipt.invoke.expression())
+        .map_err(|_| refused())?;
+    let invokes = function.instructions.iter().filter(|inst| matches!(inst.operation,
+        super::model::Operation::CallableInvoke { callable, .. } if EntityId::Value(callable) == *parameter))
+        .collect::<Vec<_>>();
+    if receipt.invoke.source_unit() != inputs.source_unit
+        || !matches!(invokes.as_slice(), [only] if only.origin.span() == invocation.span())
+    {
+        return Err(refused());
+    }
+    #[cfg(test)]
+    ROUTED.with(|routed| {
+        if let Some(routed) = routed.borrow_mut().as_mut() {
+            routed.push(function.name.clone());
+        }
+    });
+    Ok(())
+}
+
+impl RefineInputs<'_> {
+    /// Shared admission and actual packing predicate. Neither the source function
+    /// type nor a concrete layout alone permits an arbitrary owning call.
+    pub(in crate::ssa) fn scoped_owned_delivery(
+        &self,
+        call: &lang_frontend::type_checking::UnitCallDescriptor,
+        argument: lang_frontend::type_checking::UnitExpressionId,
+    ) -> Option<(UnitSymbolId, SsaTypeId)> {
+        use crate::ssa::lowering_support::callable_instances::CallableKey;
+        use crate::ssa::unit_plan::UnitFunctionInstanceKey;
+        use lang_frontend::ownership_checking::UnitCallableOrigin;
+        use lang_frontend::type_checking::{BuiltinType, UnitTypeKind};
+        let site = call.expression();
+        let receipt = self.source_plan.scoped_site(self.source_token, site)?;
+        if receipt.delivery.argument != argument {
+            return None;
+        }
+        let lang_frontend::type_checking::UnitCallTarget::Declaration(target) = call.target()
+        else {
+            return None;
+        };
+        let key = UnitFunctionInstanceKey::for_entry(target);
+        let route = self.source_plan.call_site(self.source_token, site)?;
+        let [mapping] = call.arguments() else {
+            return None;
+        };
+        let expected = mapping.parameter_type();
+        if route.dispatch_key() != Some(&key)
+            || !route.delegation().is_empty()
+            || !self.function_ids.contains_key(&key)
+            || call.receiver().is_some()
+            || call.aborts()
+            || call.borrow_return().is_some()
+            || site.source_unit() != self.source_unit
+            || argument.source_unit() != self.source_unit
+            || (
+                mapping.argument_index(),
+                mapping.parameter_index(),
+                mapping.mode(),
+            ) != (0, 0, ParameterMode::Value)
+            || self.typed.expression_type(argument) != Some(expected)
+            || self.typed.types().get(call.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || !matches!(self.typed.types().get(expected),
+                Some(UnitTypeKind::Function { move_only: true, parameters, return_type }) if parameters.is_empty()
+                && self.typed.types().get(*return_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+            || self.owned.call_may_dispatch(site) != Some(true)
+            || !self.owned.call_argument_completed(argument)
+            || self.typed.expression_falls_through(argument) != Some(true)
+        {
+            return None;
+        }
+        let Some(CallableKey::Lambda {
+            owner,
+            expression: formation,
+        }) = self.source_plan.callable(receipt.token)
+        else {
+            return None;
+        };
+        if *owner != self.source_token
+            || formation.source_unit() != self.source_unit
+            || *formation != receipt.delivery.formation
+            || self.owned.callable_origin(argument)?.origin()
+                != UnitCallableOrigin::Lambda(*formation)
+        {
+            return None;
+        }
+        let callable = self.callables.get(formation)?.callable;
+        Some((receipt.delivery.moved, callable))
+    }
+}

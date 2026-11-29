@@ -249,7 +249,23 @@ pub(super) fn declare(
                 instance.key().static_self(),
                 parameter.span(),
             )?;
-            let ty = if matches!(
+            let scoped_ty = if let Some(receipt) = source_plan.scoped_worker(instance.key()) {
+                Some(type_plan::scoped_owned_parameter(
+                    module,
+                    typed,
+                    receipt,
+                    symbol,
+                    concrete,
+                    parameter.mode(),
+                    &parameter_types,
+                    parameter.span(),
+                )?)
+            } else {
+                None
+            };
+            let ty = if let Some(scoped_ty) = scoped_ty {
+                scoped_ty
+            } else if matches!(
                 typed.types().get(concrete),
                 Some(UnitTypeKind::Function { .. })
             ) {

@@ -37,6 +37,8 @@ impl PlannedBodyContext<'_> {
         types: &mut type_lower::UnitTypeLowering,
         plan: FunctionPlan,
     ) -> Result<(), LoweringError> {
+        let scoped = self.source_plan.scoped_worker(plan.instance.key());
+        let scoped_owner_type = module.scoped_owning_callable_type();
         let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
         if let Some(receipt) = self.owned.nullable_owned_loop(self.typed, item) {
             return closure::local_nullable::lower(self, module, types, &plan, receipt);
@@ -202,10 +204,11 @@ impl PlannedBodyContext<'_> {
                 plan.instance.span(),
             ));
         }
+        let scoped_caller = source_plan.has_scoped_calls(plan.instance.source_token());
         let pending_owned_callee = source_plan.is_pending_owned_instance(plan.instance.key());
         let pending_owned_body = pending_owned_callee
             || source_plan.has_pending_owned_calls(plan.instance.source_token());
-        if pending_owned_body && refine_entry.is_none() {
+        if (pending_owned_body || scoped_caller || scoped.is_some()) && refine_entry.is_none() {
             return Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
                 plan.instance.span(),
@@ -288,8 +291,32 @@ impl PlannedBodyContext<'_> {
                 borrow_return,
                 carrier_return,
             };
+            if let Some(receipt) = scoped {
+                crate::ssa::refine::prepare_types(&inputs, types, module)?;
+                let refine_types = crate::ssa::refine::RefineTypes {
+                    type_ids: types.type_ids(),
+                    heap_payloads: types.heap_payloads(),
+                    field_indices: types.field_indices(),
+                    enum_payloads: types.enum_payloads(),
+                    map_results: &module.map_results,
+                    nullable_maps: &module.nullable_maps,
+                    ssa_types: &module.types,
+                    scoped_owner_type,
+                };
+                let function = module.functions.get_mut(plan.id.index()).ok_or_else(|| {
+                    lowering_error(LoweringErrorKind::MissingFact, plan.instance.span())
+                })?;
+                return crate::ssa::refine::lower_scoped_worker(
+                    &inputs,
+                    function,
+                    entry,
+                    &entities,
+                    &refine_types,
+                    receipt,
+                );
+            }
             let route = crate::ssa::refine::route(&inputs);
-            if pending_owned_body && !matches!(route, CallableRoute::Refine) {
+            if (pending_owned_body || scoped_caller) && !matches!(route, CallableRoute::Refine) {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
                     inputs.span,
@@ -339,6 +366,7 @@ impl PlannedBodyContext<'_> {
                     map_results: &module.map_results,
                     nullable_maps: &module.nullable_maps,
                     ssa_types: &module.types,
+                    scoped_owner_type,
                 };
                 crate::ssa::refine::initializer_probe::inspect(&inputs, &entities, &refine_types);
             }
@@ -360,6 +388,7 @@ impl PlannedBodyContext<'_> {
                     map_results: &module.map_results,
                     nullable_maps: &module.nullable_maps,
                     ssa_types: &module.types,
+                    scoped_owner_type,
                 };
                 #[cfg(test)]
                 if crate::ssa::refine::initializer_probe::requested(inputs.span) {
@@ -379,6 +408,12 @@ impl PlannedBodyContext<'_> {
                 )?;
                 return Ok(());
             }
+        }
+        if scoped.is_some() || scoped_caller {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
         }
         let function = module
             .functions

@@ -141,6 +141,9 @@ pub(super) enum ROp {
         source: Slot,
         index: Slot,
     },
+    PackScopedOwningCallable {
+        payload: Slot,
+    },
     DirectCall {
         callee: FunctionId,
         /// The hidden zeroth operand of a member call.
@@ -525,6 +528,7 @@ impl ROp {
             | Self::NullableNull { .. }
             | Self::FunctionAddress { .. }
             | Self::MapConstruct { .. } => Vec::new(),
+            Self::PackScopedOwningCallable { payload } => vec![*payload],
             Self::CallableViewOf { source }
             | Self::SharedReferenceFollow { source }
             | Self::SharedPayloadLoan { source } => {
@@ -804,6 +808,7 @@ impl ROp {
         }
 
         match self {
+            Self::PackScopedOwningCallable { payload } => vec![*payload],
             Self::Drop { owner }
             | Self::BorrowEnd { loan: owner }
             | Self::AggregateExplode { aggregate: owner }

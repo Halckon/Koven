@@ -16,6 +16,8 @@ pub(crate) use module_lowering::integer_conversion;
 #[allow(unused_imports)]
 pub(crate) use range::callable;
 mod instruction;
+mod scoped_owning_callable;
+
 mod map;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::map_iteration;
@@ -204,6 +206,8 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
     abi: &'functions FnAbiPlan,
+    scoped_slot: Option<scoped_owning_callable::PackedSlot<'ctx>>,
+    scoped_worker_raw: Option<(ValueId, PointerValue<'ctx>)>,
     dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
@@ -235,6 +239,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             function,
             llvm_function: declaration.value,
             abi: &declaration.abi,
+            scoped_slot: None,
+            scoped_worker_raw: None,
             dependencies,
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
@@ -262,6 +268,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.set_debug_location(&instruction.origin)?;
                 self.set_abort_location(&instruction.origin)?;
                 self.lower_instruction(instruction)?;
+            }
+            if self.scoped_slot.is_some() {
+                return Err(unsupported(
+                    "unconsumed scoped caller backing at block exit",
+                ));
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("basic block 缺少 terminator".to_owned())
@@ -299,7 +310,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 .get_nth_param(index as u32)
                 .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM function 参数".to_owned()))?;
             match entity {
-                ParamAbi::Value { entity: value, .. } => {
+                ParamAbi::Value { entity: value, .. }
+                | ParamAbi::ScopedOwner { entity: value, .. } => {
                     llvm_value.set_name(&value_name(*value));
                     self.values.insert(*value, llvm_value);
                 }

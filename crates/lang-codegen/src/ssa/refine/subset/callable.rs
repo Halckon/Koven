@@ -711,6 +711,31 @@ impl Checker<'_, '_> {
         if !sealed_receiver && self.inputs.requires_exact_member_entry_scalar(id) {
             return false;
         }
+        let scoped = if self
+            .inputs
+            .source_plan
+            .scoped_site(self.inputs.source_token, id)
+            .is_some()
+        {
+            let [only] = values else {
+                return false;
+            };
+            let Some((symbol, layout)) = self
+                .inputs
+                .scoped_owned_delivery(descriptor, self.id(*only))
+            else {
+                return false;
+            };
+            if self.reference(*only) != Some(symbol)
+                || !self.known.contains(&symbol)
+                || self.callable_ssa_types.get(&symbol) != Some(&layout)
+            {
+                return false;
+            }
+            true
+        } else {
+            false
+        };
         let simple = (descriptor.receiver().is_none()
             || is_extension
             || self.receiver_call(expression)
@@ -728,7 +753,8 @@ impl Checker<'_, '_> {
                 })
                 .all(|argument| {
                     let parameter = self.c(argument.parameter_type());
-                    self.storage_type(parameter)
+                    scoped
+                        || self.storage_type(parameter)
                         || (argument.mode() == ParameterMode::Borrow
                             && self.view_function(parameter))
                         || (unit_site
@@ -775,7 +801,8 @@ impl Checker<'_, '_> {
             }));
         let ok = simple && target;
         self.migrated |= ok
-            && (borrow_prefix
+            && (scoped
+                || borrow_prefix
                 || unit_prefix
                 || is_extension
                 || sealed_receiver

@@ -347,3 +347,195 @@ fn pending_named_callable_scalar_borrow_retains_the_original_owner() {
         assert_success(&output, b"invoked\ninvoked\n");
     }
 }
+
+const SCOPED_OWNED_SOURCE: &str = r#"fun run(own cb: move () -> Unit) { val used = cb() }
+fun choose(flag: Boolean): Unit {
+    if (flag) {
+        val first = "left".clone()
+        val left: move () -> Unit = move { println(first) }
+        run(left)
+    } else {
+        val second = "right".clone()
+        val third = "extra".clone()
+        val right: move () -> Unit = move { println(second); println(third) }
+        run(right)
+    }
+}
+fun main(): Unit { choose(true); choose(false) }"#;
+
+#[test]
+fn ordinary_owning_callable_passes_and_retires_the_original_owner() {
+    use crate::ssa::model::{Ownership, SsaTypeKind};
+    let unit = UnitSource::analyze("scoped-owned-source.ko", SCOPED_OWNED_SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let entry = unit.declaration("main", SymbolKind::Function);
+    let ((program, entry), routes) = {
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));
+        (lowered.expect("ordinary validated source Unit"), routes)
+    };
+    let module = program.module(entry.module()).unwrap();
+    let workers = module
+        .functions
+        .iter()
+        .filter(|f| f.name.contains(".run.d"))
+        .collect::<Vec<_>>();
+    let [worker] = workers.as_slice() else {
+        panic!("one unspecialized worker")
+    };
+    assert!(routes.contains(&worker.name));
+    let [formal @ EntityId::Value(owner)] = worker.blocks[0].parameters.as_slice() else {
+        panic!("one MoveOnly owner")
+    };
+    let ty = worker.entity(*formal).unwrap().ty.semantic_type();
+    assert_eq!(
+        module.type_kind(ty),
+        Some(&SsaTypeKind::ScopedOwningCallable)
+    );
+    assert_eq!(module.type_ownership(ty), Some(Ownership::MoveOnly));
+    let operations = worker
+        .instructions
+        .iter()
+        .filter_map(|inst| match inst.operation {
+            Operation::CallableInvoke { callable, .. } if callable == *owner => {
+                assert_eq!(unit.sources().slice(inst.origin.span()), Ok("cb()"));
+                Some("invoke")
+            }
+            Operation::Drop { owner: dropped } if dropped == *owner => Some("drop"),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(operations, ["invoke", "drop"]);
+
+    let mut layouts = Vec::new();
+    for caller in &module.functions {
+        for block in &caller.blocks {
+            for pair in block.instructions.windows(2) {
+                let first = caller.instruction(pair[0]).unwrap();
+                let second = caller.instruction(pair[1]).unwrap();
+                if let Operation::PackScopedOwningCallable { payload } = first.operation {
+                    assert!(routes.contains(&caller.name));
+                    let Operation::DirectCall {
+                        callee,
+                        receiver: None,
+                        arguments,
+                    } = &second.operation
+                    else {
+                        panic!("only the direct edge can consume an owning pack")
+                    };
+                    assert_eq!(*callee, worker.id());
+                    assert_eq!(arguments, &first.results);
+                    let layout = caller
+                        .entity(EntityId::Value(payload))
+                        .unwrap()
+                        .ty
+                        .semantic_type();
+                    let Some(SsaTypeKind::ConcreteClosure { captures, .. }) =
+                        module.type_kind(layout)
+                    else {
+                        panic!("actual concrete payload")
+                    };
+                    layouts.push(captures.len());
+                }
+            }
+        }
+    }
+    layouts.sort_unstable();
+    assert_eq!(layouts, [1, 2]);
+    let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    assert_eq!(
+        ir.matches(&format!(
+            "notail call void @f{}.{}",
+            worker.id().index(),
+            worker.name
+        ))
+        .count(),
+        2
+    );
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.contains("call ") && line.contains("@malloc("))
+            .count(),
+        3
+    );
+    let run = run_counted_allocations(&ir, 3);
+    assert_success(&run, b"left\nright\nextra\n");
+
+    // The exact selected thunk has a valid ordinary direct call, but that
+    // effect is not certified for this restricted internal transfer.
+    let escaped = SCOPED_OWNED_SOURCE.replace(
+        "choose(true); choose(false)",
+        "val unaccounted = run; choose(true); choose(false)",
+    );
+    let bad = UnitSource::analyze("scoped-owned-escaped.ko", &escaped).unwrap();
+    bad.assert_frontend_clean();
+    assert!(
+        bad.lower_entry(bad.declaration("main", SymbolKind::Function))
+            .is_err()
+    );
+
+    let unknown = format!(
+        "fun unchecked() {{}}\n{}",
+        SCOPED_OWNED_SOURCE.replace(
+            "move { println(first) }",
+            "move { println(first); unchecked() }"
+        )
+    );
+    let bad = UnitSource::analyze("scoped-owned-unproved.ko", &unknown).unwrap();
+    bad.assert_frontend_clean();
+    let rejected = bad
+        .lower_entry(bad.declaration("main", SymbolKind::Function))
+        .err()
+        .expect("reject the unproved selected thunk");
+    assert_eq!(
+        rejected.kind,
+        crate::ssa::LoweringErrorKind::UnsupportedNode
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ordinary_owning_callable_uses_the_existing_process_fatal_stdout_failure() {
+    use crate::native_tests::TestDirectory;
+    use std::{
+        fs::{self, File},
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+    let unit = UnitSource::analyze("scoped-owned-source.ko", SCOPED_OWNED_SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let scratch = TestDirectory::create();
+    let object = scratch.join("scoped.o");
+    let executable = scratch.join("scoped-fatal");
+    let read_only_stdout = scratch.join("read-only-stdout");
+    unit.emit(unit.declaration("main", SymbolKind::Function), &object)
+        .unwrap();
+    fs::write(&read_only_stdout, b"").unwrap();
+    let link = Command::new(crate::test_support::ir_clang())
+        .arg(object)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(link.status.success(), "{link:?}");
+
+    // Do not use a closed pipe (SIGPIPE). An actual read-only fd 1 makes
+    // libc write fail with EBADF; let the compiler's abort path terminate.
+    let run = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("ulimit -c 0 || exit 125; exec \"$1\"")
+        .arg("koven-scoped-fatal-test")
+        .arg(&executable)
+        .current_dir(scratch.join("."))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(File::open(&read_only_stdout).unwrap()))
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(run.status.signal(), Some(6), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .lines()
+            .any(|line| line == "abort: stdout write failed")
+    );
+    assert_eq!(fs::metadata(read_only_stdout).unwrap().len(), 0);
+}

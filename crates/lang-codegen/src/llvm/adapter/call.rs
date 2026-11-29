@@ -31,6 +31,9 @@ fn llvm_function_type<'ctx>(
                 local_value_type(context, module, types, ty).map(BasicMetadataTypeEnum::from)
             }
             ParamAbi::LoanAddress { .. } => Ok(pointer.into()),
+            ParamAbi::ScopedOwner { ty, .. } => {
+                types.basic_type(ty).map(BasicMetadataTypeEnum::from)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(match plan.result {
@@ -45,7 +48,7 @@ fn llvm_function_type<'ctx>(
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     pub(super) fn declare_functions(&mut self) -> Result<(), LlvmAdapterError> {
         for function in &self.ssa.functions {
-            let plan = FnAbiPlan::koven_native(function).map_err(abi_error)?;
+            let plan = FnAbiPlan::koven_native(self.ssa, function).map_err(abi_error)?;
             let function_type = llvm_function_type(self.context, self.ssa, &self.type_map, &plan)?;
             let name = format!("f{}.{}", function.id.index(), function.name);
             let llvm_function =

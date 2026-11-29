@@ -50,6 +50,29 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             value_results(instruction)?
         };
         match &instruction.operation {
+            Operation::PackScopedOwningCallable { payload } => {
+                let [result] = results.as_slice() else {
+                    return Err(unsupported("missing scoped pack result"));
+                };
+                self.lower_scoped_pack(*payload, *result)?;
+            }
+            Operation::DirectCall {
+                receiver: None,
+                callee,
+                arguments,
+            } if matches!(arguments.as_slice(), [EntityId::Value(value)] if self.is_scoped_owner(*value)) =>
+            {
+                let [EntityId::Value(argument)] = arguments.as_slice() else {
+                    unreachable!()
+                };
+                self.lower_scoped_direct_call(*callee, *argument)?;
+            }
+            Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {
+                self.lower_scoped_worker_use(*callable, false)?;
+            }
+            Operation::Drop { owner } if self.is_scoped_owner(*owner) => {
+                self.lower_scoped_worker_use(*owner, true)?;
+            }
             Operation::PrintLiteral { .. }
             | Operation::PrintString { .. }
             | Operation::StringLiteral { .. }

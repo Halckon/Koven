@@ -23,6 +23,15 @@ pub(super) fn verify_types(module: &Module, errors: &mut Vec<VerifyError>) {
                 "integer type width must be between 1 and 128 bits",
             );
         }
+        if matches!(kind, SsaTypeKind::ScopedOwningCallable)
+            && module.scoped_owning_callable_type() != Some(id)
+        {
+            push_type_error(
+                errors,
+                id,
+                "scoped carrier is not the canonical interned type",
+            );
+        }
         if module.type_kind(id) != Some(kind) {
             errors.push(VerifyError {
                 kind: VerifyErrorKind::UnknownType(id),
@@ -158,6 +167,7 @@ fn verify_type_definition(
         );
     }
     match kind {
+        SsaTypeKind::ScopedOwningCallable => {}
         SsaTypeKind::Aggregate {
             fields, ownership, ..
         } => {
@@ -590,6 +600,7 @@ pub(in crate::ssa) mod module {
         let module_before = errors.len();
         crate::ssa::verify_types::verify_types(module, errors);
         verify_deinits(module, errors);
+        super::super::verify::scoped_owning_callable::verify_scopes(module, errors);
         let capture_types =
             (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));
 
@@ -867,6 +878,9 @@ pub(in crate::ssa) mod render_types {
 
     pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -> fmt::Result {
         match kind {
+            SsaTypeKind::ScopedOwningCallable => {
+                output.write_str("experimental.scoped-owning-callable")
+            }
             SsaTypeKind::Unit => output.write_str("unit"),
             SsaTypeKind::Uninhabited => output.write_str("uninhabited"),
             SsaTypeKind::Boolean => output.write_str("bool"),

@@ -1,0 +1,452 @@
+//! Verify the sealed carrier and restrict every use to one synchronous direct edge.
+use super::{VerifyError, VerifyErrorKind, VerifyLocation};
+use crate::ssa::model::{
+    ClosureCaptureMode, Definition, EntityId, EntityType, Function, Module, Operation, SsaTypeId,
+    SsaTypeKind, TerminatorKind, ValueId,
+};
+
+fn carrier_type(module: &Module, ty: SsaTypeId) -> bool {
+    matches!(
+        module.type_kind(ty),
+        Some(SsaTypeKind::ScopedOwningCallable)
+    )
+}
+
+pub(crate) fn is_carrier(module: &Module, function: &Function, id: EntityId) -> bool {
+    function
+        .entity(id)
+        .is_some_and(|entity| carrier_type(module, entity.ty.semantic_type()))
+}
+
+pub(in crate::ssa) fn verify_pack(
+    module: &Module,
+    function: &Function,
+    payload: ValueId,
+    results: &[EntityType],
+) -> bool {
+    let Some(EntityType::Value(ty)) = function.entity(EntityId::Value(payload)).map(|e| e.ty)
+    else {
+        return false;
+    };
+    let Some(SsaTypeKind::ConcreteClosure {
+        signature,
+        captures,
+        ..
+    }) = module.type_kind(ty)
+    else {
+        return false;
+    };
+    // No supplied code/drop pointers: the only operand is the entire concrete closure.
+    signature.parameters.is_empty()
+        && signature.returns.is_empty()
+        && !signature.never_returns
+        && !captures.is_empty()
+        && captures.iter().all(|capture| {
+            capture.mode == ClosureCaptureMode::Owned
+                && matches!(
+                    module.type_kind(capture.ty),
+                    Some(SsaTypeKind::StringOwner | SsaTypeKind::Integer { .. })
+                )
+        })
+        && matches!(results, [EntityType::Value(result)] if carrier_type(module, *result))
+}
+
+fn worker_parameter(module: &Module, function: &Function) -> Option<EntityId> {
+    let [block] = function.blocks.as_slice() else {
+        return None;
+    };
+    let [param] = block.parameters.as_slice() else {
+        return None;
+    };
+    (is_carrier(module, function, *param)
+        && matches!(param, EntityId::Value(_))
+        && function.receiver.is_none()
+        && function.return_types.is_empty()
+        && function.borrow_return.is_none()
+        && function.carrier_return.is_none()
+        && !function.never_returns
+        && block.terminator.as_ref().is_some_and(|term| {
+            matches!(&term.kind,
+            TerminatorKind::Return { values } if values.is_empty())
+                && term.abort.is_none()
+        }))
+    .then_some(*param)
+}
+
+pub(in crate::ssa) fn is_worker(module: &Module, callee: crate::ssa::model::FunctionId) -> bool {
+    module
+        .function(callee)
+        .is_some_and(|function| worker_parameter(module, function).is_some())
+}
+
+pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyError>) {
+    if module.scoped_owning_callable_type().is_none() {
+        return;
+    }
+    let ct = |ty| carrier_type(module, ty);
+    let sig = |signature: &crate::ssa::model::CallableSignature| {
+        signature.returns.iter().copied().any(ct)
+            || signature
+                .parameters
+                .iter()
+                .any(|parameter| ct(parameter.semantic_type()))
+    };
+    let report = |errors: &mut Vec<_>, location, origin| {
+        errors.push(VerifyError {
+            kind: VerifyErrorKind::OperationContract {
+                reason: "scoped owning callable cannot escape its sealed pack or direct worker",
+            },
+            location,
+            origin,
+        })
+    };
+    if module.types.iter().any(|kind| match kind {
+        SsaTypeKind::Aggregate { fields, .. } => fields.iter().copied().any(ct),
+        SsaTypeKind::TaggedUnion { variants, .. } => variants.iter().copied().any(ct),
+        SsaTypeKind::HeapOwner { payload, .. } | SsaTypeKind::SharedOwner { payload, .. } => {
+            payload.is_some_and(ct)
+        }
+        SsaTypeKind::NullableHandle { inner }
+        | SsaTypeKind::InlineNullable { inner, .. }
+        | SsaTypeKind::SequentialContainer { element: inner, .. }
+        | SsaTypeKind::RangeView { source: inner }
+        | SsaTypeKind::SharedReference { target: inner } => ct(*inner),
+        SsaTypeKind::MapContainer { key, value, .. } => ct(*key) || ct(*value),
+        SsaTypeKind::ConcreteClosure {
+            signature,
+            environment,
+            captures,
+            ..
+        } => ct(*environment) || captures.iter().any(|capture| ct(capture.ty)) || sig(signature),
+        SsaTypeKind::FunctionPointer { signature } | SsaTypeKind::CallableView { signature } => {
+            sig(signature)
+        }
+        _ => false,
+    }) {
+        report(errors, VerifyLocation::Module(module.id), None);
+    }
+    for function in &module.functions {
+        let worker = worker_parameter(module, function);
+        let carrier = |id| is_carrier(module, function, id);
+        if function.return_types.iter().copied().any(ct)
+            || function.receiver.is_some_and(|receiver| ct(receiver.semantic_type()))
+            || worker.is_some_and(|param| {
+                function.instructions.iter().filter(|instruction| matches!(&instruction.operation,
+                    Operation::CallableInvoke { callable, .. } if EntityId::Value(*callable) == param)).count() != 1
+            })
+        {
+            report(errors, VerifyLocation::Function(function.id), Some(function.origin.clone()));
+        }
+        let mut sealed_packs = std::collections::HashSet::new();
+        for block in &function.blocks {
+            for pair in block.instructions.windows(2) {
+                let (Some(pack), Some(next)) =
+                    (function.instruction(pair[0]), function.instruction(pair[1]))
+                else {
+                    continue;
+                };
+                if matches!(pack.operation, Operation::PackScopedOwningCallable { .. })
+                    && matches!(&next.operation, Operation::DirectCall { receiver: None, arguments, .. }
+                        if arguments == &pack.results)
+                {
+                    sealed_packs.insert(pack.id);
+                }
+            }
+
+            if block
+                .parameters
+                .iter()
+                .copied()
+                .any(|p| carrier(p) && Some(p) != worker)
+                || block
+                    .terminator
+                    .as_ref()
+                    .is_some_and(|term| term.kind.entities().into_iter().any(carrier))
+            {
+                report(
+                    errors,
+                    VerifyLocation::Block(block.id),
+                    Some(block.origin.clone()),
+                );
+            }
+        }
+        for instruction in &function.instructions {
+            let ok = match &instruction.operation {
+                Operation::PackScopedOwningCallable { .. } => {
+                    worker.is_none() && sealed_packs.contains(&instruction.id)
+                }
+                Operation::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments,
+                } if arguments.iter().copied().any(carrier) => {
+                    let from_pack = matches!(arguments.as_slice(), [id] if matches!(function.entity(*id)
+                        .map(|e| e.definition), Some(Definition::InstructionResult { instruction: pack, .. })
+                        if function.instruction(pack).is_some_and(|source| matches!(source.operation,
+                            Operation::PackScopedOwningCallable { .. }))));
+                    from_pack
+                        && module
+                            .function(*callee)
+                            .is_some_and(|f| worker_parameter(module, f).is_some())
+                        && instruction.results.is_empty()
+                }
+                Operation::FunctionAddress { target }
+                    if module
+                        .function(*target)
+                        .is_some_and(|f| worker_parameter(module, f).is_some()) =>
+                {
+                    false
+                }
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } if Some(EntityId::Value(*callable)) == worker => {
+                    arguments.is_empty() && instruction.results.is_empty()
+                }
+                Operation::Drop { owner } if Some(EntityId::Value(*owner)) == worker => {
+                    instruction.results.is_empty()
+                }
+                Operation::Constant(crate::ssa::model::ScalarConstant::Unit)
+                    if worker.is_some() =>
+                {
+                    !instruction.results.iter().copied().any(carrier)
+                }
+                operation => {
+                    worker.is_none()
+                        && !operation.entities().into_iter().any(carrier)
+                        && !instruction.results.iter().copied().any(carrier)
+                }
+            };
+            if !ok {
+                report(
+                    errors,
+                    VerifyLocation::Instruction(instruction.id),
+                    Some(instruction.origin.clone()),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::ssa::model::{ClosureCaptureType, Edge, Origin, Program};
+    use crate::ssa::verify::verify_program;
+    use lang_frontend::source::SourceMap;
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Mutation {
+        None,
+        DropBeforeInvoke,
+        DoubleDrop,
+        MissingDrop,
+        WrongOwner,
+        InvalidPack,
+    }
+
+    fn value(id: EntityId) -> ValueId {
+        let EntityId::Value(value) = id else {
+            panic!("value required")
+        };
+        value
+    }
+
+    pub(crate) fn fixture(mutation: Mutation) -> (Program, ValueId) {
+        let mut sources = SourceMap::default();
+        let source = sources.add_source("scoped-callable.ko", "oracle").unwrap();
+        let origin = Origin::Source(sources.span(source, 0, 6).unwrap());
+        let mut program = Program::default();
+        let module_id = program.add_module("scoped");
+        let module = program.module_mut(module_id).unwrap();
+        let carrier = module.intern_type(SsaTypeKind::ScopedOwningCallable);
+        let flag = module.intern_type(SsaTypeKind::Boolean);
+        let string = module.intern_type(SsaTypeKind::StringOwner);
+        let integer = module.intern_type(SsaTypeKind::Integer {
+            bits: 64,
+            signed: true,
+        });
+        let mut concrete = [string; 2];
+        for (index, fields) in [vec![string], vec![string, integer]]
+            .into_iter()
+            .enumerate()
+        {
+            let environment = module
+                .add_aggregate_type(format!("Env{index}"), fields.clone())
+                .unwrap();
+            let captures = fields
+                .into_iter()
+                .map(|ty| ClosureCaptureType {
+                    ty,
+                    mode: ClosureCaptureMode::Owned,
+                })
+                .collect();
+            concrete[index] = module
+                .add_concrete_closure_type(
+                    format!("Closure{index}"),
+                    vec![],
+                    vec![],
+                    environment,
+                    captures,
+                )
+                .unwrap();
+        }
+        let worker = module
+            .add_function("worker", vec![], origin.clone())
+            .unwrap();
+        let driver = module
+            .add_function("driver", vec![], origin.clone())
+            .unwrap();
+        let function = module.function_mut(driver).unwrap();
+        let entry = function
+            .add_block(
+                vec![
+                    EntityType::Value(flag),
+                    EntityType::Value(concrete[0]),
+                    EntityType::Value(concrete[1]),
+                ],
+                origin.clone(),
+            )
+            .unwrap();
+        let parameters = function.block(entry).unwrap().parameters.clone();
+        let condition = value(parameters[0]);
+        let wrong_owner = value(parameters[1]);
+        let mut edges = Vec::new();
+        for index in 0..2 {
+            let arm = function
+                .add_block(
+                    concrete.into_iter().map(EntityType::Value).collect(),
+                    origin.clone(),
+                )
+                .unwrap();
+            edges.push(Edge {
+                target: arm,
+                arguments: parameters[1..].to_vec(),
+            });
+            let inputs = function.block(arm).unwrap().parameters.clone();
+            let other = value(inputs[1 - index]);
+            let selected = value(inputs[index]);
+            function
+                .append_instruction(
+                    arm,
+                    Operation::Drop { owner: other },
+                    vec![],
+                    origin.clone(),
+                )
+                .unwrap();
+            let payload = if index == 0 && matches!(mutation, Mutation::InvalidPack) {
+                condition
+            } else {
+                selected
+            };
+            let (_, packed) = function
+                .append_instruction(
+                    arm,
+                    Operation::PackScopedOwningCallable { payload },
+                    vec![EntityType::Value(carrier)],
+                    origin.clone(),
+                )
+                .unwrap();
+            function
+                .append_instruction(
+                    arm,
+                    Operation::DirectCall {
+                        callee: worker,
+                        receiver: None,
+                        arguments: packed,
+                    },
+                    vec![],
+                    origin.clone(),
+                )
+                .unwrap();
+            function
+                .set_terminator(
+                    arm,
+                    TerminatorKind::Return { values: vec![] },
+                    origin.clone(),
+                )
+                .unwrap();
+        }
+        let [when_true, when_false]: [Edge; 2] = edges.try_into().unwrap();
+        function
+            .set_terminator(
+                entry,
+                TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                },
+                origin.clone(),
+            )
+            .unwrap();
+        let function = module.function_mut(worker).unwrap();
+        let body = function
+            .add_block(vec![EntityType::Value(carrier)], origin.clone())
+            .unwrap();
+        let parameter = value(function.block(body).unwrap().parameters[0]);
+        let mut emit = |operation| {
+            function
+                .append_instruction(body, operation, vec![], origin.clone())
+                .unwrap()
+                .0
+        };
+        let drop = || Operation::Drop { owner: parameter };
+        if matches!(mutation, Mutation::DropBeforeInvoke) {
+            emit(drop());
+        }
+        emit(Operation::CallableInvoke {
+            callable: parameter,
+            arguments: vec![],
+        });
+        let forged = match mutation {
+            Mutation::MissingDrop | Mutation::DropBeforeInvoke => None,
+            Mutation::DoubleDrop => {
+                emit(drop());
+                emit(drop());
+                None
+            }
+            _ => Some(emit(drop())),
+        };
+        if matches!(mutation, Mutation::WrongOwner) {
+            function.instructions[forged.unwrap().index()].operation =
+                Operation::Drop { owner: wrong_owner };
+        }
+        function
+            .set_terminator(body, TerminatorKind::Return { values: vec![] }, origin)
+            .unwrap();
+        (program, parameter)
+    }
+
+    #[test]
+    fn scoped_owning_callable_seals_two_layouts_into_one_affine_worker() {
+        verify_program(&fixture(Mutation::None).0).unwrap();
+        for mutation in [Mutation::DropBeforeInvoke, Mutation::DoubleDrop] {
+            let (program, value) = fixture(mutation);
+            let errors = verify_program(&program).unwrap_err().errors;
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.kind == VerifyErrorKind::ValueUnavailable { value }),
+                "{errors:?}"
+            );
+        }
+        let (program, value) = fixture(Mutation::MissingDrop);
+        let errors = verify_program(&program).unwrap_err().errors;
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.kind == VerifyErrorKind::MissingOwnedExit { value }),
+            "{errors:?}"
+        );
+        for mutation in [Mutation::WrongOwner, Mutation::InvalidPack] {
+            let errors = verify_program(&fixture(mutation).0).unwrap_err().errors;
+            assert!(
+                errors.iter().any(|error| matches!(
+                    error.kind,
+                    VerifyErrorKind::OperationContract { .. } | VerifyErrorKind::WrongOwner
+                )),
+                "{errors:?}"
+            );
+        }
+    }
+}

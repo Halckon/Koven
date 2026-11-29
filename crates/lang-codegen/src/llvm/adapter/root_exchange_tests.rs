@@ -951,7 +951,7 @@ fn callsite_plan_does_not_conflate_identical_pointer_signatures_with_distinct_so
         .set_terminator(entry, TerminatorKind::Return { values: vec![] }, origin)
         .expect("return");
 
-    let second_plan = FnAbiPlan::koven_native(module.function(views[1]).expect("second"))
+    let second_plan = FnAbiPlan::koven_native(module, module.function(views[1]).expect("second"))
         .ok()
         .expect("boundary");
     let EntityId::Loan(second_result) =
@@ -1070,7 +1070,7 @@ fn range_carrier_boundary_keeps_inline_return_and_exact_protecting_source() {
             )
             .expect("return");
     }
-    let plan = FnAbiPlan::koven_native(module.function(carrier).expect("carrier"))
+    let plan = FnAbiPlan::koven_native(module, module.function(carrier).expect("carrier"))
         .ok()
         .expect("ABI");
     let call = &module.function(forward).expect("forward").instructions[0];

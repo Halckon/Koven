@@ -237,6 +237,7 @@ pub(crate) enum SsaTypeKind {
     CallableView {
         signature: CallableSignature,
     },
+    ScopedOwningCallable,
     ConcreteClosure {
         name: String,
         signature: CallableSignature,
@@ -831,6 +832,13 @@ impl Module {
     pub(crate) fn is_null_only(&self, ty: SsaTypeId) -> bool {
         self.type_kind(ty)
             .is_some_and(|kind| kind.is_null_only(&self.types))
+    }
+
+    pub(crate) fn scoped_owning_callable_type(&self) -> Option<SsaTypeId> {
+        self.type_ids
+            .get(&SsaTypeKind::ScopedOwningCallable)
+            .copied()
+            .filter(|&id| self.type_kind(id) == Some(&SsaTypeKind::ScopedOwningCallable))
     }
 
     pub(crate) fn intern_type(&mut self, kind: SsaTypeKind) -> SsaTypeId {

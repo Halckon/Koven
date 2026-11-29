@@ -85,6 +85,20 @@ pub(super) fn apply_operation(
             state,
             errors,
         ),
+        Operation::PackScopedOwningCallable { payload } => {
+            consume_value(
+                module,
+                function,
+                *payload,
+                aliases,
+                state,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                location,
+                origin,
+                errors,
+            );
+        }
         Operation::ClosureConstruct { captures, .. } => {
             closure::apply_construct(
                 module,

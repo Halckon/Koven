@@ -138,6 +138,7 @@ pub(in crate::ssa::unit_lower) fn lower(
         map_results: &module.map_results,
         nullable_maps: &module.nullable_maps,
         ssa_types: &module.types,
+        scoped_owner_type: None,
     };
     for (((id, thunk), reader), loan) in thunks.into_iter().zip(reader_ids).zip(readers) {
         emit_named_rotation_thunk(
