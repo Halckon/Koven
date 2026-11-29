@@ -235,10 +235,13 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
         assert_sequential_provider_break_and_exhaustion(function, *owner);
     }
 
-    let other_exit = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { return }");
+    let other_exit = SOURCE.replace(
+        "if (item == 2) { break }",
+        "if (item == 1) { continue }; if (item == 2) { return }",
+    );
     assert_ne!(other_exit, SOURCE);
     let (lowered, refined) = route(&other_exit);
-    assert!(!refined, "Return still needs a caller-exit cleanup proof");
+    assert!(!refined, "mixed Continue/Return remains outside the proof");
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
 
     let native = crate::native_tests::emit_link_and_run("factory-array-break.ko", SOURCE, "main");
@@ -329,9 +332,12 @@ fun main(): Unit { f() }"#;
         SOURCE,
     );
 
-    let unsupported = SOURCE.replace("{ continue }", "{ return }");
+    let unsupported = SOURCE.replace(
+        "if (item == 7) { continue }",
+        "if (item == 7) { continue }; if (item == 8) { return }",
+    );
     let (program, refined) = route(&unsupported);
-    assert!(!refined, "Return still needs a distinct caller-exit proof");
+    assert!(!refined, "mixed Continue/Return remains outside the proof");
     crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
 
     let output =

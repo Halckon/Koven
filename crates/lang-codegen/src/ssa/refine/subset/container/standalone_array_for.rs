@@ -112,6 +112,14 @@ impl Checker<'_, '_> {
         let normal_edges = matches!(plan.exits(), [first, second]
             if matches!((first.kind(), second.kind()),
                 (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)));
+        let exact_unit_return = || {
+            self.unit(self.inputs.return_type)
+                && self.standalone_temporary_array_edges(
+                    statement,
+                    plan,
+                    TemporaryArrayEdges::UnitReturn,
+                )
+        };
         if literal_source {
             return normal_edges
                 || self.standalone_temporary_array_edges(
@@ -119,12 +127,7 @@ impl Checker<'_, '_> {
                     plan,
                     TemporaryArrayEdges::MixedJumps,
                 )
-                || (self.unit(self.inputs.return_type)
-                    && self.standalone_temporary_array_edges(
-                        statement,
-                        plan,
-                        TemporaryArrayEdges::UnitReturn,
-                    ));
+                || exact_unit_return();
         }
         if !self.standalone_array_owned_call(
             source,
@@ -133,12 +136,15 @@ impl Checker<'_, '_> {
         ) {
             return false;
         }
+        // The factory's short argument loans must already be closed before
+        // iteration opens. This is a separate proof from retiring its returned
+        // temporary on Return, so neither receipt can stand in for the other.
         let explicit_edges = !normal_edges
-            && self.standalone_temporary_array_edges(
+            && (self.standalone_temporary_array_edges(
                 statement,
                 plan,
                 TemporaryArrayEdges::MixedJumps,
-            );
+            ) || exact_unit_return());
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
                 || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))

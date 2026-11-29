@@ -186,7 +186,7 @@ fun main(): Unit { f() }"#;
     }
 }
 
-fn enter_element_end(
+pub(super) fn enter_element_end(
     actions: &[lang_frontend::ownership_checking::UnitIterationCleanupAction],
     loop_id: lang_frontend::type_checking::UnitStatementId,
     binding: lang_frontend::name_resolution::UnitSymbolId,
