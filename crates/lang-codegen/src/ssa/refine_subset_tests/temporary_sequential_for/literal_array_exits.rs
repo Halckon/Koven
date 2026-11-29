@@ -209,6 +209,59 @@ pub(super) fn enter_element_end(
 
 #[test]
 fn literal_integer_array_unit_return_retires_the_actual_provider() {
+    const SOURCE: &str = r#"fun f(): Unit {
+    for (item in arrayOf(1, 2)) {
+        if (item == 1) { return }
+        println("item")
+    }
+}
+fun main(): Unit { f(); println("done") }"#;
+    assert_literal_integer_array_unit_return(SOURCE, false);
+
+    #[cfg(target_os = "macos")]
+    for (code, expected) in [
+        (SOURCE.to_string(), b"done\n".as_slice()),
+        (
+            SOURCE.replace("arrayOf(1, 2)", "arrayOf(2, 3)"),
+            b"item\nitem\ndone\n".as_slice(),
+        ),
+    ] {
+        let output =
+            crate::native_tests::emit_link_and_run("literal-int-array-return.ko", &code, "main");
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected);
+    }
+}
+
+#[test]
+fn literal_integer_array_continue_and_unit_return_keep_distinct_provider_edges() {
+    const SOURCE: &str = r#"fun f(): Unit {
+    for (item in arrayOf(1, 2, 3)) {
+        if (item == 1) { continue }
+        if (item == 3) { return }
+        println("item")
+    }
+}
+fun main(): Unit { f(); println("done") }"#;
+    assert_literal_integer_array_unit_return(SOURCE, true);
+    #[cfg(target_os = "macos")]
+    for (text, expected) in [
+        (SOURCE.to_owned(), b"item\ndone\n".as_slice()),
+        (
+            SOURCE.replace("arrayOf(1, 2, 3)", "arrayOf(1, 2, 4)"),
+            b"item\nitem\ndone\n".as_slice(),
+        ),
+    ] {
+        assert!(route(&text).1, "native driver must retain ordinary Refine");
+        let output = crate::native_tests::emit_link_and_run(
+            "literal-int-array-mixed-return.ko",
+            &text,
+            "main",
+        );
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected);
+    }
+}
+
+fn assert_literal_integer_array_unit_return(source_text: &str, mixed: bool) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
@@ -229,15 +282,8 @@ fn literal_integer_array_unit_return_retires_the_actual_provider() {
         type_checking::{UnitExpressionId, UnitSequentialIterationBinding, standard_environments},
     };
 
-    const SOURCE: &str = r#"fun f(): Unit {
-    for (item in arrayOf(1, 2)) {
-        if (item == 1) { return }
-        println("item")
-    }
-}
-fun main(): Unit { f(); println("done") }"#;
     let mut sources = SourceMap::new();
-    let text = format!("package p\n{SOURCE}");
+    let text = format!("package p\n{source_text}");
     let (source, file) = parsed(&mut sources, "p/main.ko", &text);
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
     let (environment, types) = standard_environments();
@@ -288,6 +334,35 @@ fun main(): Unit { f(); println("done") }"#;
         (point, UnitDropTarget::Temporary(provider))
     );
     assert!(!drop.is_conditional_temporary());
+
+    assert_eq!(
+        owned.ownership().iteration_cleanup_at(point),
+        Some(early.actions())
+    );
+    let continues: Vec<_> = plan
+        .exits()
+        .iter()
+        .filter_map(|exit| match exit.kind() {
+            Exit::Continue(jump) => Some((exit, jump)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(continues.len(), usize::from(mixed));
+    let continue_span = continues.first().map(|(exit, jump)| {
+        let node = file.ast().expressions().get(jump.expression()).unwrap();
+        assert_eq!(jump.source_unit(), provider.source_unit());
+        assert!(matches!(node.payload(), Expression::Continue { .. }));
+        assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(*jump));
+        assert_eq!(
+            owned.ownership().iteration_cleanup_at(exit.point()),
+            Some(exit.actions())
+        );
+        assert!(matches!(
+            enter_element_end(exit.actions(), loop_id, *binding),
+            []
+        ));
+        node.span()
+    });
 
     let (lowered, routed) = observe_routing(|| {
         lower_scalar_unit_with_entry(
@@ -395,20 +470,63 @@ fun main(): Unit { f(); println("done") }"#;
         })
         .collect::<Vec<_>>();
     assert_eq!(sequence, ["element", "source", "array"]);
+
+    if let Some(span) = continue_span {
+        let back = function
+            .blocks
+            .iter()
+            .find(|block| {
+                block.terminator.as_ref().is_some_and(|term| {
+                    term.origin.span() == span && matches!(term.kind, TerminatorKind::Branch(_))
+                })
+            })
+            .expect("actual source continue branches back");
+        let TerminatorKind::Branch(edge) = &back.terminator.as_ref().unwrap().kind else {
+            unreachable!()
+        };
+        let header = function.blocks.iter().find(|block| block.terminator.as_ref().is_some_and(
+            |term| matches!(&term.kind, TerminatorKind::Conditional { when_true, .. }
+                if function.block(when_true.target).is_some_and(|body| {
+                    body.instructions.iter().any(|id| {
+                        function.instruction(*id).is_some_and(|inst|
+                            matches!(inst.results.as_slice(), [EntityId::Place(place)] if *place == element)
+                        )
+                    })
+                }))
+        )).expect("same provider header");
+        assert_eq!(edge.target, header.id);
+        let cleanup = instructions(function, back.id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::BorrowEnd { loan }
+                    if from_same_producer(function, EntityId::Loan(loan), element_loan) =>
+                {
+                    Some("element")
+                }
+                Operation::BorrowEnd { loan }
+                    if from_same_producer(function, EntityId::Loan(loan), source_loan) =>
+                {
+                    Some("source")
+                }
+                Operation::Drop { owner: actual }
+                    if from_same_producer(function, EntityId::Value(actual), owner) =>
+                {
+                    Some("array")
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(cleanup, ["element"]);
+        for value in [owner, source_loan] {
+            assert!(
+                edge.arguments
+                    .iter()
+                    .any(|&arg| from_same_producer(function, arg, value))
+            );
+        }
+    }
     assert_eq!(function.instructions.iter().filter(|i| matches!(i.operation,
         Operation::Drop { owner: dropped } if from_same_producer(function, EntityId::Value(dropped), owner)
     )).count(), 2, "exactly one drop per early return or exhaustion");
-
-    #[cfg(target_os = "macos")]
-    for (code, expected) in [
-        (SOURCE.to_string(), b"done\n".as_slice()),
-        (
-            SOURCE.replace("arrayOf(1, 2)", "arrayOf(2, 3)"),
-            b"item\nitem\ndone\n".as_slice(),
-        ),
-    ] {
-        let output =
-            crate::native_tests::emit_link_and_run("literal-int-array-return.ko", &code, "main");
-        crate::native_tests::boxed_enum_tests::assert_success(&output, expected);
-    }
 }
