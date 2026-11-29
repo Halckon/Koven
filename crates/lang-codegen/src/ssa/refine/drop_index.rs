@@ -1,4 +1,5 @@
 //! Shared Refine handoff indices: subset scope, preparation, and exact emission point.
+mod argument_contracts;
 #[cfg(test)]
 mod array_iteration_work;
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
+    argument_contracts: OnceCell<argument_contracts::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,

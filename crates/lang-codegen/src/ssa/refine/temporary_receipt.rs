@@ -116,12 +116,16 @@ pub(in crate::ssa::refine) mod admission {
         else {
             return Err(fail());
         };
-        let contracts = inputs
-            .owned
-            .call_argument_contracts()
-            .iter()
-            .filter(|c| c.call() == call)
-            .collect::<Vec<_>>();
+        let contracts = inputs.owned.call_argument_contracts();
+        let contract_rows: std::borrow::Cow<'_, [usize]> = match inputs.drop_index {
+            Some(index) => index.argument_contract_rows(call, contracts).into(),
+            None => contracts
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, row)| (row.call() == call).then_some(ordinal))
+                .collect::<Vec<_>>()
+                .into(),
+        };
         let point = UnitDropPoint::CallReturn(call);
         let drops = inputs.owned.drops();
         let at_return: std::borrow::Cow<'_, [usize]> = match inputs.drop_index {
@@ -154,7 +158,7 @@ pub(in crate::ssa::refine) mod admission {
         };
         if actions.len() != 3 * n
             || raw.len() != n
-            || contracts.len() != n
+            || contract_rows.len() != n
             || loan_count() != n
             || end_count() != n
         {
@@ -181,14 +185,18 @@ pub(in crate::ssa::refine) mod admission {
                 return Err(fail());
             };
             let id = UnitExpressionId::new(inputs.source_unit, raw[index].value);
-            let matching = contracts
+            let mut matching = contract_rows
                 .iter()
-                .copied()
-                .filter(|c| c.argument() == id)
-                .collect::<Vec<_>>();
-            let [contract] = matching.as_slice() else {
+                .filter_map(|&ordinal| contracts.get(ordinal))
+                .filter(|contract| {
+                    #[cfg(test)]
+                    super::drop_lookup_work::compare_one_contract();
+                    contract.call() == call && contract.argument() == id
+                });
+            let contract = matching.next().ok_or_else(fail)?;
+            if matching.next().is_some() {
                 return Err(fail());
-            };
+            }
             let actual_loan = || {
                 inputs.drop_index.map_or_else(
                     || loans.iter().filter(|fact| *fact == begin).count() == 1,
@@ -778,6 +786,34 @@ pub(in crate::ssa) mod drop_lookup_work {
     thread_local! {
         static ROWS: Cell<Option<usize>> = const { Cell::new(None) };
         static ENDS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static CONTRACTS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::ssa::refine) fn index_one_contract() {
+        if let Some((indexed, compared)) = CONTRACTS.get() {
+            CONTRACTS.set(Some((indexed + 1, compared)));
+        }
+    }
+
+    pub(super) fn compare_one_contract() {
+        if let Some((indexed, compared)) = CONTRACTS.get() {
+            CONTRACTS.set(Some((indexed, compared + 1)));
+        }
+    }
+
+    pub(in crate::ssa) fn observe_contract_index<T>(
+        lower: impl FnOnce() -> T,
+    ) -> (T, (usize, usize)) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                CONTRACTS.set(None);
+            }
+        }
+        assert!(CONTRACTS.replace(Some((0, 0))).is_none());
+        let _reset = Reset;
+        let result = lower();
+        (result, CONTRACTS.take().unwrap())
     }
 
     pub(in crate::ssa::refine) fn index_one_end() {

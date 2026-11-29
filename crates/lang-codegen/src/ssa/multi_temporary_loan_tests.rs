@@ -106,15 +106,20 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             .expect("the fixture's only entry")
             .id();
         let (
-            (((lowered, receipts), compared), indexed_loans, exact_loan_queries),
-            (indexed_ends, compared_ends),
-        ) = drop_lookup_work::observe_end_index(|| {
-            drop_lookup_work::observe_loan_index(|| {
-                drop_lookup_work::observe(|| {
-                    observe(|| {
-                        super::super::unit_lower::lower_scalar_unit_with_entry(
-                            &sources, &inputs, &names, &types, &typed, &owned, main,
-                        )
+            (
+                (((lowered, receipts), compared), indexed_loans, exact_loan_queries),
+                (indexed_ends, compared_ends),
+            ),
+            (indexed_contracts, compared_contracts),
+        ) = drop_lookup_work::observe_contract_index(|| {
+            drop_lookup_work::observe_end_index(|| {
+                drop_lookup_work::observe_loan_index(|| {
+                    drop_lookup_work::observe(|| {
+                        observe(|| {
+                            super::super::unit_lower::lower_scalar_unit_with_entry(
+                                &sources, &inputs, &names, &types, &typed, &owned, main,
+                            )
+                        })
                     })
                 })
             })
@@ -149,6 +154,16 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             compared_ends,
             4 * count,
             "two exact end questions per return edge"
+        );
+        assert_eq!(
+            indexed_contracts,
+            owned.ownership().call_argument_contracts().len(),
+            "one traversal of the Unit contract inventory"
+        );
+        assert_eq!(
+            compared_contracts,
+            4 * count,
+            "test only the two ordered contract rows of the actual call"
         );
         verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();
