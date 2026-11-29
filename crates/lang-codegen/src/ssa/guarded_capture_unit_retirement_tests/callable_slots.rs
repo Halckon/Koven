@@ -368,6 +368,82 @@ fn ordinary_owning_callable_passes_and_retires_the_original_owner() {
     use crate::ssa::model::{Ownership, SsaTypeKind};
     let unit = UnitSource::analyze("scoped-owned-source.ko", SCOPED_OWNED_SOURCE).unwrap();
     unit.assert_frontend_clean();
+    use lang_frontend::{
+        ownership_checking::{UnitCallableOrigin, UnitDropPoint, UnitDropTarget},
+        parser::{Expression, Item, NameMarker},
+        type_checking::{UnitCallTarget, UnitCallableTarget, UnitExpressionId},
+    };
+    let index = unit.names().names().index();
+    let [source] = index.source_units() else {
+        panic!("one compilation-unit source");
+    };
+    let run = unit.declaration("run", SymbolKind::Function);
+    let signature = crate::ssa::unit_plan::unit_callable_signature(
+        unit.types(),
+        UnitCallableTarget::Declaration(run),
+    )
+    .unwrap();
+    let [parameter] = signature.parameters() else {
+        panic!("one original owning formal");
+    };
+    let parameter = parameter.symbol().unwrap();
+    let root = index
+        .declarations()
+        .iter()
+        .find(|row| row.id() == run)
+        .unwrap()
+        .root();
+    let Item::Function { parameters, .. } =
+        unit.parsed().ast().items().get(root).unwrap().payload()
+    else {
+        panic!("original run declaration");
+    };
+    let [original_formal] = parameters.as_slice() else {
+        panic!("one source formal");
+    };
+    let NameMarker::Present(expected_origin) = original_formal.name else {
+        panic!("the original formal is named");
+    };
+    assert_eq!(unit.sources().slice(expected_origin), Ok("cb"));
+    let (call, callee) = unit
+        .parsed()
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(id, node)| match node.payload() {
+            Expression::Call { callee, .. } if unit.sources().slice(node.span()) == Ok("cb()") => {
+                Some((id, *callee))
+            }
+            _ => None,
+        })
+        .expect("original opaque cb()");
+    let call = UnitExpressionId::new(source.id(), call);
+    let callee = UnitExpressionId::new(source.id(), callee);
+    let owned = unit.ownership();
+    assert!(owned.deferred().is_empty());
+    assert_eq!(
+        unit.types().call(call).unwrap().target(),
+        UnitCallTarget::FunctionValue
+    );
+    assert_eq!(owned.call_may_dispatch(call), Some(true));
+    assert!(
+        matches!(
+            owned.callable_origin(callee).map(|fact| fact.origin()),
+            Some(UnitCallableOrigin::Parameter(actual)) if actual == parameter
+        ),
+        "the opaque inner invocation has no guessed lambda"
+    );
+    let drops = owned
+        .drops()
+        .iter()
+        .filter(|fact| fact.target() == UnitDropTarget::Named(parameter))
+        .collect::<Vec<_>>();
+    let [drop] = drops.as_slice() else {
+        panic!("one actual cleanup for the original formal");
+    };
+    assert_eq!(drop.point(), UnitDropPoint::CallReturn(call));
+    assert_eq!(drop.value_origin(), expected_origin);
+
     let entry = unit.declaration("main", SymbolKind::Function);
     let ((program, entry), routes) = {
         let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(entry));

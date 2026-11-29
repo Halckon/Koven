@@ -58,8 +58,6 @@ fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
     (sources, parsed, owned)
 }
 
-#[path = "ownership_iteration/call_entry_and_pending.rs"]
-mod call_entry_and_pending;
 #[path = "ownership_iteration/elvis_continuations.rs"]
 mod elvis_continuations;
 #[path = "ownership_iteration/nested_instance_replay.rs"]
