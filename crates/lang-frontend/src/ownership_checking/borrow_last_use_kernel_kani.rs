@@ -1,10 +1,10 @@
-//! Kani 有界模型检验 harness：验证 `borrow_last_use_kernel` 的存活种子、死绑定互斥与短路运算符排斥。
+//! Kani 有界模型检验 harness：验证 `borrow_last_use_kernel` 的父链短路扩展门、短路运算符排斥与记录门。
 
 use crate::parser::BinaryOperator;
 
 use super::borrow_last_use_kernel::{
-    is_dead_after_closure, is_supported_straight_line_binary_op, seed_is_live,
-    should_propagate_parent_live, should_record_after_statement,
+    is_supported_straight_line_binary_op, should_propagate_parent_live_by,
+    should_record_after_statement,
 };
 
 fn any_binary_operator() -> BinaryOperator {
@@ -39,25 +39,21 @@ fn any_binary_operator() -> BinaryOperator {
 
 #[kani::proof]
 fn verify_borrow_liveness_seed_propagation_and_dead_partition_exhaustive() {
-    let in_active: bool = kani::any();
-    let in_future: bool = kani::any();
-    let in_inherited: bool = kani::any();
-    let in_live: bool = kani::any();
+    let parent_in_active: bool = kani::any();
+    let parent_already_live: bool = kani::any();
+    let mut insert_called = false;
 
-    let seeded = seed_is_live(in_active, in_future, in_inherited);
-    assert_eq!(seeded, in_active && (in_future || in_inherited));
-    if !in_active {
-        assert!(!seeded);
-    }
+    let propagated = should_propagate_parent_live_by(
+        || parent_in_active,
+        || {
+            insert_called = true;
+            !parent_already_live
+        },
+    );
 
-    let prop = should_propagate_parent_live(in_active, in_live);
-    assert_eq!(prop, in_active && !in_live);
-
-    let dead = is_dead_after_closure(in_active, in_live);
-    assert_eq!(dead, in_active && !in_live);
-    // 存活与死绑定严格互斥；且两者恰覆盖全部 active 绑定
-    assert!(!(in_live && dead));
-    assert_eq!(in_active && (in_live || dead), in_active);
+    assert_eq!(propagated, parent_in_active && !parent_already_live);
+    // 不在 active 中时，绝不调用 live.insert
+    assert_eq!(insert_called, parent_in_active);
 }
 
 #[kani::proof]

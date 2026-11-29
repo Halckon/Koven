@@ -10,8 +10,7 @@ use crate::{
 use super::{
     OwnershipCheckingError,
     borrow_last_use_kernel::{
-        is_dead_after_closure, is_supported_straight_line_binary_op, seed_is_live,
-        should_propagate_parent_live, should_record_after_statement,
+        compute_dead_bindings, is_supported_straight_line_binary_op, should_record_after_statement,
     },
 };
 
@@ -100,32 +99,9 @@ pub(crate) fn dead_bindings<S: Copy + Ord>(
     active: &BTreeSet<S>,
     inherited: &BTreeSet<S>,
     future: &BTreeSet<S>,
-    mut parent: impl FnMut(S) -> Option<S>,
+    parent: impl FnMut(S) -> Option<S>,
 ) -> BTreeSet<S> {
-    let mut live = BTreeSet::new();
-    for &binding in active {
-        if seed_is_live(
-            true,
-            future.contains(&binding),
-            inherited.contains(&binding),
-        ) {
-            live.insert(binding);
-        }
-    }
-    let mut pending = live.iter().copied().collect::<Vec<_>>();
-    while let Some(binding) = pending.pop() {
-        if let Some(parent) = parent(binding)
-            && should_propagate_parent_live(active.contains(&parent), live.contains(&parent))
-        {
-            live.insert(parent);
-            pending.push(parent);
-        }
-    }
-    active
-        .iter()
-        .copied()
-        .filter(|binding| is_dead_after_closure(true, live.contains(binding)))
-        .collect()
+    compute_dead_bindings(active, inherited, future, parent)
 }
 
 fn expression_uses<S: Copy + Ord>(

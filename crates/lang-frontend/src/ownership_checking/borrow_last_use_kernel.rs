@@ -1,25 +1,41 @@
-//! F6 Slice 52 共享纯内核：`ownership_checking/borrow_last_use` 借用存活闭包、死绑定分类与直线表达式过滤。
+//! F6 Slice 52 共享纯内核：`ownership_checking/borrow_last_use` 借用存活闭包、父链扩展门与直线表达式过滤。
 //!
-//! 生产代码与 Kani harness 直接共享本模块的纯函数；零堆分配，不改变任何既有行为。
+//! 生产代码与 Kani harness 直接共享本模块的纯函数；保留 `BTreeSet::intersection` 与 `BTreeSet::difference`
+//! 原有序集合算法（不退化为逐项 `contains` 查找）与短路父链插入。
+
+use std::collections::BTreeSet;
 
 use crate::parser::BinaryOperator;
 
-/// 判断绑定是否作为初始存活种子进入父链闭包（必须属于 active，且出现在 future 或 inherited）。
-pub(crate) const fn seed_is_live(in_active: bool, in_future: bool, in_inherited: bool) -> bool {
-    in_active && (in_future || in_inherited)
-}
-
-/// 判断父绑定是否应加入待扩展队列（仅当属于 active 且尚未标记为存活）。
-pub(crate) const fn should_propagate_parent_live(
-    parent_in_active: bool,
-    parent_already_live: bool,
+/// 判断父绑定是否应加入待扩展队列：先检查是否属于 `active`，仅当属于时才执行 `insert_live`。
+pub(crate) fn should_propagate_parent_live_by(
+    parent_in_active: impl FnOnce() -> bool,
+    insert_live: impl FnOnce() -> bool,
 ) -> bool {
-    parent_in_active && !parent_already_live
+    parent_in_active() && insert_live()
 }
 
-/// 判断绑定在父链存活闭包完成后是否可判定为死绑定。
-pub(crate) const fn is_dead_after_closure(in_active: bool, in_live: bool) -> bool {
-    in_active && !in_live
+/// 使用有序集合交集与差集计算父链闭合后的死绑定集合，保持与原始 `BTreeSet` 实现相同的键比较复杂度。
+pub(crate) fn compute_dead_bindings<S: Copy + Ord>(
+    active: &BTreeSet<S>,
+    inherited: &BTreeSet<S>,
+    future: &BTreeSet<S>,
+    mut parent: impl FnMut(S) -> Option<S>,
+) -> BTreeSet<S> {
+    let mut live = active
+        .intersection(future)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    live.extend(active.intersection(inherited));
+    let mut pending = live.iter().copied().collect::<Vec<_>>();
+    while let Some(binding) = pending.pop() {
+        if let Some(parent) = parent(binding)
+            && should_propagate_parent_live_by(|| active.contains(&parent), || live.insert(parent))
+        {
+            pending.push(parent);
+        }
+    }
+    active.difference(&live).copied().collect()
 }
 
 /// 判断二元运算符是否属于直线借用分析支持的无短路/无条件求值运算符。

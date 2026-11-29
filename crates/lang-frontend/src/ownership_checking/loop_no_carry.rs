@@ -71,9 +71,9 @@ pub(crate) struct Plan<B> {
 }
 
 use super::loop_no_carry_kernel::{
-    NoCarryState, allows_acquire, can_finish, transition_acquired, transition_claim,
-    transition_close, transition_complete, transition_prepare_return, transition_released,
-    transition_removed, transition_removing,
+    NoCarryState, allows_acquire, can_finish_by, transition_acquired, transition_claim_by,
+    transition_close_by, transition_complete_by, transition_prepare_return_by,
+    transition_released_by, transition_removed_by, transition_removing_by,
 };
 
 pub(crate) struct ScopeTicket {
@@ -136,7 +136,8 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
     }
 
     pub(crate) fn claim(&mut self, scope: StatementId, state: &S) -> Option<ScopeTicket> {
-        self.state = transition_claim(self.state, scope == self.plan.body, *state == self.entry);
+        self.state =
+            transition_claim_by(self.state, scope == self.plan.body, || *state == self.entry);
         if !self.state.valid {
             return None;
         }
@@ -175,13 +176,18 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
     ) -> Option<ReturnTicket<S>> {
         // `exact` certifies actual temporary-call facts against `before`; only their
         // removal may reconstruct the frozen binding-live state.
-        let call_matches = self
-            .plan
-            .consumers
-            .get(self.state.next)
-            .is_some_and(|(_, c, _)| *c == call);
-        let live_matches = self.live.as_ref() == Some(expected);
-        self.state = transition_prepare_return(self.state, exact, call_matches, live_matches);
+        let next = self.state.next;
+        self.state = transition_prepare_return_by(
+            self.state,
+            exact,
+            || {
+                self.plan
+                    .consumers
+                    .get(next)
+                    .is_some_and(|(_, c, _)| *c == call)
+            },
+            || self.live.as_ref() == Some(expected),
+        );
         if !self.state.valid {
             return None;
         }
@@ -201,12 +207,11 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
         if tests::at(2) {
             return None;
         }
-        self.state = transition_released(
+        self.state = transition_released_by(
             self.state,
             Rc::ptr_eq(&ticket.identity, &self.identity),
             ticket.index == self.state.next,
-            actual == Some(&ticket.expected),
-            actual == self.live.as_ref(),
+            || actual == Some(&ticket.expected) && actual == self.live.as_ref(),
         );
         if !self.state.valid {
             return None;
@@ -223,13 +228,12 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
         if tests::at(3) {
             return;
         }
-        self.state = transition_complete(
+        self.state = transition_complete_by(
             self.state,
             normal,
             Rc::ptr_eq(&returned.identity, &self.identity),
             returned.index == self.state.next,
-            returned.actual == *actual,
-            self.live.as_ref() == Some(actual),
+            || returned.actual == *actual && self.live.as_ref() == Some(actual),
         );
     }
 
@@ -239,17 +243,17 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
         statement: StatementId,
         before: &S,
     ) -> Option<EndTicket> {
-        let last_statement_matches = self
-            .plan
-            .consumers
-            .last()
-            .is_some_and(|(s, _, _)| *s == statement);
-        self.state = transition_removing(
+        self.state = transition_removing_by(
             self.state,
             self.plan.consumers.len(),
             binding == self.plan.binding,
-            self.live.as_ref() == Some(before),
-            last_statement_matches,
+            || {
+                self.plan
+                    .consumers
+                    .last()
+                    .is_some_and(|(s, _, _)| *s == statement)
+            },
+            || self.live.as_ref() == Some(before),
         );
         if !self.state.valid {
             return None;
@@ -268,11 +272,11 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
         } else {
             ticket
         };
-        self.state = transition_removed(
+        self.state = transition_removed_by(
             self.state,
             exact,
             Rc::ptr_eq(&ticket.identity, &self.identity),
-            *after == self.entry,
+            || *after == self.entry,
         );
     }
 
@@ -288,13 +292,10 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
         let scope_matches = scope.is_some_and(|ticket| {
             Rc::ptr_eq(&ticket.identity, &self.identity) && ticket.body == self.plan.body
         });
-        self.state = transition_close(
-            self.state,
-            only_normal,
-            exact_facts,
-            normal == Some(&self.entry),
-            scope_matches,
-        );
+        self.state =
+            transition_close_by(self.state, only_normal, exact_facts, scope_matches, || {
+                normal == Some(&self.entry)
+            });
         self.state.valid
     }
 
@@ -306,12 +307,9 @@ impl<S: Clone + PartialEq, B: Copy + Eq> Frame<S, B> {
     ) -> Option<Plan<B>> {
         #[cfg(test)]
         let normal = if tests::at(6) { None } else { normal };
-        can_finish(
-            self.state,
-            only_normal,
-            exact_facts,
-            normal == Some(&self.entry),
-        )
+        can_finish_by(self.state, only_normal, exact_facts, || {
+            normal == Some(&self.entry)
+        })
         .then_some(self.plan)
     }
 }
