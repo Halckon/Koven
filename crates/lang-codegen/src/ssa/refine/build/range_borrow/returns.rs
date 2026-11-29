@@ -80,10 +80,7 @@ impl Builder<'_, '_> {
         if !has_indexed_origin {
             let fact = self
                 .inputs
-                .owned
-                .borrow_return_origins()
-                .iter()
-                .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
+                .borrow_return_origin(return_id, value_id)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             if !matches!(fact.origin(), UnitLoanTarget::Place(_)) {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));

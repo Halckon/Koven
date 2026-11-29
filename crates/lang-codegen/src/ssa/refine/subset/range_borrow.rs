@@ -305,21 +305,10 @@ impl Checker<'_, '_> {
 
     pub(super) fn local_borrow_binding(
         &mut self,
-        symbol: UnitSymbolId,
+        fact: crate::ssa::refine::drop_index::BindingFact,
         initializer: ExpressionId,
     ) -> bool {
-        let id = self.id(initializer);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
-            .cloned()
-        else {
-            return false;
-        };
+        let symbol = fact.binding();
         let UnitLoanTarget::Place(place) = fact.origin() else {
             return false;
         };
@@ -947,13 +936,7 @@ impl Checker<'_, '_> {
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_return_origins()
-            .iter()
-            .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
-        else {
+        let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
             return false;
         };
         let UnitLoanTarget::Place(place) = fact.origin() else {

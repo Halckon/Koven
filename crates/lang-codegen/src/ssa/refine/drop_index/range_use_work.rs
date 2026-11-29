@@ -2,16 +2,17 @@
 use std::{cell::Cell, fmt::Write};
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(super) struct Work {
+pub(in crate::ssa::refine) struct Work {
     pub(super) rows: usize,
     pub(super) probes: [usize; 3],
+    pub(in crate::ssa::refine) named_binding_probes: usize,
 }
 
 thread_local! {
     static WORK: Cell<Option<Work>> = const { Cell::new(None) };
 }
 
-pub(super) fn visit(update: impl FnOnce(&mut Work)) {
+pub(in crate::ssa::refine) fn visit(update: impl FnOnce(&mut Work)) {
     WORK.with(|counter| {
         if let Some(mut work) = counter.get() {
             update(&mut work);
@@ -86,6 +87,60 @@ fn ordinary_range_use_queries_scale_with_exact_roles() {
     for (small, large) in small.probes.into_iter().zip(large.probes) {
         assert!(small >= 8, "each real semantic role was exercised");
         assert!((2 * small - 8..=2 * small).contains(&large));
+    }
+}
+
+#[test]
+fn named_range_binding_admission_reuses_the_unit_binding_index() {
+    use crate::ssa::{
+        model::Operation,
+        refine::{observe_routing, receiver_receipt::work_count},
+    };
+
+    for total in [4, 8] {
+        let mut source = String::from(
+            "package app\nimport koven.algorithms.take\nfun read(v: View<Int>): Unit { val n = v.size }\n",
+        );
+        for i in 0..total {
+            writeln!(
+                source,
+                "fun scan{i}(): Unit {{ val root = listOf(7, 9); borrow val part = take(root, 1); read(part) }}"
+            )
+            .unwrap();
+        }
+        source += "fun main(): Unit {\n";
+        for i in 0..total {
+            writeln!(source, "scan{i}()").unwrap();
+        }
+        source += "}";
+        let (counts, work) = work_count::observe(|| {
+            measure(|| {
+                let ((program, entry), routes) = observe_routing(|| {
+                    crate::ssa::range_lowering_tests::unit_with_provider_order(&source, "", true)
+                });
+                let functions = &program.module(entry.module()).unwrap().functions;
+                for i in 0..total {
+                    let worker = functions
+                        .iter()
+                        .find(|worker| worker.name.contains(&format!(".scan{i}.")))
+                        .expect("real reachable worker");
+                    assert!(routes.contains(&worker.name), "{routes:?}");
+                    assert_eq!(
+                        worker
+                            .instructions
+                            .iter()
+                            .filter(|inst| {
+                                matches!(inst.operation, Operation::RangeCall { .. })
+                            })
+                            .count(),
+                        1
+                    );
+                }
+                crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+            })
+        });
+        assert_eq!(work.binding_initializer_index_rows, total, "{work:?}");
+        assert_eq!(counts.named_binding_probes, total, "{counts:?}");
     }
 }
 

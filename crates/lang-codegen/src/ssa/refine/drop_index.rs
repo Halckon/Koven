@@ -2,6 +2,7 @@
 mod argument_contracts;
 #[cfg(test)]
 mod array_iteration_work;
+mod borrow_return_origins;
 #[cfg(test)]
 mod construction_work;
 mod direct_call_ends;
@@ -11,7 +12,7 @@ pub(super) mod guarded_capture_work;
 #[cfg(test)]
 mod nullable_when_work;
 #[cfg(test)]
-mod range_use_work;
+pub(super) mod range_use_work;
 pub(super) mod temporary_regions;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
@@ -75,6 +76,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
+    borrow_return_origins: OnceCell<borrow_return_origins::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,

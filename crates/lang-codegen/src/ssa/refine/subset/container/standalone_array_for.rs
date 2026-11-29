@@ -155,9 +155,9 @@ impl Checker<'_, '_> {
                 plan,
                 TemporaryArrayEdges::MixedJumps,
             ) || exact_unit_return()
-                // Two retained temporary arguments are still checked individually
-                // below; no sibling proof is inferred from the factory's result.
-                || (matches!(arguments.len(), 1 | 2) && exact_continue_and_unit_return()));
+                // At most two temporary arguments are allowed here, and each
+                // present argument still needs its own exact short-loan proof.
+                || (arguments.len() <= 2 && exact_continue_and_unit_return()));
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
                 || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
