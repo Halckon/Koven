@@ -267,7 +267,7 @@ fn conflicting_short_circuit_facts_are_removed_instead_of_overwritten() {
         "nullable-conflict.ko",
         "enum class Shape { Circle(radius: Int), Point }\n\
          fun conflict(input: Shape?): Shape? =\n\
-             if (input != null && input is Shape.Circle) input else input",
+             if (input is Shape.Circle && input is Shape.Point) input else input",
     );
     let inputs = [SourceUnitInput::new(
         "root",
@@ -301,15 +301,18 @@ fn conflicting_short_circuit_facts_are_removed_instead_of_overwritten() {
         typed.types().get(input_types[0]),
         Some(UnitTypeKind::Nullable(inner)) if *inner == shape
     ));
-    assert_eq!(input_types[1], shape);
+    assert!(matches!(
+        typed.types().get(input_types[1]),
+        Some(UnitTypeKind::EnumCase { root, .. }) if *root == shape
+    ));
     for index in [2, 3] {
         assert!(matches!(
             typed.types().get(input_types[index]),
             Some(UnitTypeKind::Nullable(inner)) if *inner == shape
         ));
     }
-    assert_eq!(typed.null_comparisons().len(), 1);
-    assert_eq!(typed.non_null_uses().len(), 1);
+    assert!(typed.null_comparisons().is_empty());
+    assert!(typed.non_null_uses().is_empty());
     assert!(typed.validate().is_ok());
 }
 

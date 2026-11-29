@@ -16,7 +16,7 @@ use crate::{
     source::Span,
     type_checking::{
         BuiltinType, CompilationUnitTypeError, NominalKind, TypeCheckingError, UnitTypeId,
-        UnitTypeKind, UnitTypeRefId,
+        UnitTypeKind, UnitTypeRefId, UnitTypeTable,
     },
 };
 
@@ -71,18 +71,28 @@ impl FlowFacts {
         }
     }
 
-    pub(super) fn with_conditions(&self, conditions: &BTreeMap<FlowKey, UnitTypeId>) -> Self {
+    pub(super) fn with_conditions(
+        &self,
+        types: &UnitTypeTable,
+        conditions: &BTreeMap<FlowKey, UnitTypeId>,
+    ) -> Self {
         let mut result = self.clone();
-        result.apply_conditions(conditions);
+        result.apply_conditions(types, conditions);
         result
     }
 
-    pub(super) fn apply_conditions(&mut self, conditions: &BTreeMap<FlowKey, UnitTypeId>) {
+    pub(super) fn apply_conditions(
+        &mut self,
+        types: &UnitTypeTable,
+        conditions: &BTreeMap<FlowKey, UnitTypeId>,
+    ) {
         for (&key, &ty) in conditions {
-            if conflicts(self.get(&key).copied(), ty) {
-                self.remove(&key);
-            } else {
-                self.insert(key, ty);
+            match self.get(&key).copied() {
+                None => self.insert(key, ty),
+                Some(existing) => match merge_narrowing(types, existing, ty) {
+                    Some(merged) => self.insert(key, merged),
+                    None => self.remove(&key),
+                },
             }
         }
     }
@@ -459,15 +469,16 @@ impl BodyChecker<'_> {
             let writes = self.expression_flow_writes(source, right)?;
             carried.retain(|key, _| !writes.contains(key));
         }
+        let types = self.signatures.types();
         if operator == BinaryOperator::LogicalAnd {
-            let when_true = extend_facts(&left_true, &right_true);
-            let right_false_path = extend_facts(&left_true, &right_false);
+            let when_true = extend_facts(types, &left_true, &right_true);
+            let right_false_path = extend_facts(types, &left_true, &right_false);
             let when_false = intersect_facts(&left_false, &right_false_path);
             Ok((when_true, when_false))
         } else {
-            let right_true_path = extend_facts(&left_false, &right_true);
+            let right_true_path = extend_facts(types, &left_false, &right_true);
             let when_true = intersect_facts(&left_true, &right_true_path);
-            let when_false = extend_facts(&left_false, &right_false);
+            let when_false = extend_facts(types, &left_false, &right_false);
             Ok((when_true, when_false))
         }
     }
@@ -597,20 +608,48 @@ impl BodyChecker<'_> {
     }
 }
 
-fn conflicts(existing: Option<UnitTypeId>, addition: UnitTypeId) -> bool {
-    existing.is_some_and(|existing| existing != addition)
+fn merge_narrowing(
+    types: &UnitTypeTable,
+    existing: UnitTypeId,
+    addition: UnitTypeId,
+) -> Option<UnitTypeId> {
+    if existing == addition {
+        return Some(addition);
+    }
+    if matches!(
+        types.get(addition),
+        Some(UnitTypeKind::EnumCase { root, .. }) if *root == existing
+    ) {
+        return Some(addition);
+    }
+    if matches!(
+        types.get(existing),
+        Some(UnitTypeKind::EnumCase { root, .. }) if *root == addition
+    ) {
+        return Some(existing);
+    }
+    None
 }
 
 fn extend_facts(
+    types: &UnitTypeTable,
     baseline: &BTreeMap<FlowKey, UnitTypeId>,
     additions: &BTreeMap<FlowKey, UnitTypeId>,
 ) -> BTreeMap<FlowKey, UnitTypeId> {
     let mut result = baseline.clone();
     for (&key, &ty) in additions {
-        if conflicts(result.get(&key).copied(), ty) {
-            result.remove(&key);
-        } else {
-            result.insert(key, ty);
+        match result.get(&key).copied() {
+            None => {
+                result.insert(key, ty);
+            }
+            Some(existing) => match merge_narrowing(types, existing, ty) {
+                Some(merged) => {
+                    result.insert(key, merged);
+                }
+                None => {
+                    result.remove(&key);
+                }
+            },
         }
     }
     result

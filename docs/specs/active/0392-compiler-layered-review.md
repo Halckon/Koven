@@ -16927,3 +16927,23 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-codegen --lib ssa::refine::`：104 passed、0 failed、60 ignored（CI-only 故障注入）；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
   改动文件行数检查（全部 ≤ 991 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不合入或推送。
+
+## 595. 可空枚举 `!= null`/`== null` 与 `is Enum.Case` 单调窄化合流及 `null` 比较期望类型（`SPEC-0392` E5）
+
+在最新 `main`（`50d72141`）上实测 `kovenc check --project` 时，可空枚举值组合空检查与变体测试存在两类对称前端缺口（Unit 与 Single checker 同步存在）：
+
+1. **非空根类型与 `EnumCase` 误判为流事实冲突（误报 `L0113`）**：
+   - `FlowFacts::apply_conditions` / `with_conditions` 与 `extend_facts`（Unit `bodies/checker/flow.rs`）以及 Single `checker/flow.rs::extend_facts` 原先将任意 `existing != addition` 视为冲突并清除流事实。
+   - 导致 `if (m != null && m is Maybe.Some) { m.item }`、嵌套 `if (m != null) { if (m is Maybe.Some) { m.item } }`、`if (m == null || m !is Maybe.Some) { return 0 }; m.item` 与 `while (m != null && m is Maybe.Some)` 在合并 `Maybe<Int>` 与 `EnumCase(Some, root = Maybe<Int>)` 时清空窄化并误报 `L0113`。
+   - 新增 `merge_narrowing`：当二者相等，或一方为 `EnumCase { root, .. }` 且 `root` 等于另一方时保留更窄的 `EnumCase`；互斥变体（如 `is Some && is None`）或其他不相关类型仍按冲突清除流事实。
+2. **`EnumCase` 窄化流下 `m != null` / `m == null` 无法为 `null` 提供可空期望类型（误报 `L0083`）**：
+   - Unit `bodies/checker/nullable.rs::null_comparison_expected` 与 Single `checker/flow.rs::null_comparison_expected` 原先仅检查 `*inner == read_type`，当 `m` 已被窄化为 `EnumCase { root, .. }`（且 `root == *inner`）时返回 `None`，导致 `if (m is Maybe.Some && m != null)`、嵌套 `if (m is Maybe.Some) { if (m != null) ... }` 及 `when (m) { is Maybe.Some -> if (m != null) ... }` 误报 `L0083`。
+   - 放宽 `null_comparison_expected` 同时识别 `EnumCase { root, .. }`（`*root == *inner`），保留原有 `record_non_null_use` 契约不变。
+3. **回归覆盖**：
+   - 更新 `crates/lang-frontend/tests/multifile_type_checking/nullable_flow.rs::conflicting_short_circuit_facts_are_removed_instead_of_overwritten` 使用真实互斥变体冲突（`input is Shape.Circle && input is Shape.Point`）。
+   - 在 `crates/lang-frontend/tests/type_checking/nominal_unit/flow.rs` 新增 3 项回归，覆盖 Unit（`MemoryDocument` + `Rooted`、跨包 `lib.Maybe<Int>?`）与 Single 双入口的全部正反例（含 `is Some && is None` 负对照保留 `L0113`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：318 + 107 + 67 + 168 = 660 passed、0 failed；
+- `kovenc check --project` 实测跨包/同文件探针全部转绿（`is Some && is None` 负对照仍报 `L0113`）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 989 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

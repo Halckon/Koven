@@ -399,7 +399,9 @@ impl BodyChecker<'_> {
                 self.flow_versions.share_versions_from(&entry.versions);
                 return std::mem::replace(&mut self.flow_facts, entry.facts.clone());
             }
-            let entered = self.flow_facts.with_conditions(right_entry);
+            let entered = self
+                .flow_facts
+                .with_conditions(self.signatures.types(), right_entry);
             let baseline = std::mem::replace(&mut self.flow_facts, entered);
             if let Some(BypassedWrites {
                 before,

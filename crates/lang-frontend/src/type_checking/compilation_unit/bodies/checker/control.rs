@@ -217,7 +217,7 @@ impl BodyChecker<'_> {
             self.parts
                 .structural_boolean_outcomes_at(source, self.file(source), condition);
         let (true_facts, false_facts) = self.condition_facts(source, condition)?;
-        self.flow_facts = baseline.with_conditions(&true_facts);
+        self.flow_facts = baseline.with_conditions(self.signatures.types(), &true_facts);
         let mut restored_false_path = None;
         let mut false_versions = baseline_versions.clone();
         if let Some((facts, versions)) = before
@@ -237,7 +237,8 @@ impl BodyChecker<'_> {
                 &yes,
             );
             if !no.is_empty() {
-                let mut false_path = baseline.with_conditions(&false_facts);
+                let mut false_path =
+                    baseline.with_conditions(self.signatures.types(), &false_facts);
                 false_versions.restore_bypassed_writes(&mut false_path, &facts, &versions, &no);
                 restored_false_path = Some(false_path);
             }
@@ -266,8 +267,9 @@ impl BodyChecker<'_> {
             then_reachable && self.has_pending_statement_exit(source, then_branch, then_result);
         let Some(else_branch) = else_branch else {
             if then_result.falls_through {
-                let false_path =
-                    restored_false_path.unwrap_or_else(|| baseline.with_conditions(&false_facts));
+                let false_path = restored_false_path.unwrap_or_else(|| {
+                    baseline.with_conditions(self.signatures.types(), &false_facts)
+                });
                 self.flow_facts = self.flow_facts.intersect(&false_path);
             } else if let Some(false_path) = restored_false_path {
                 self.flow_facts = false_path;
@@ -275,7 +277,8 @@ impl BodyChecker<'_> {
                 // Release the then facts before applying the false-edge
                 // conditions to the baseline.
                 self.flow_facts = baseline;
-                self.flow_facts.apply_conditions(&false_facts);
+                self.flow_facts
+                    .apply_conditions(self.signatures.types(), &false_facts);
             }
             self.flow_versions = if then_result.falls_through {
                 merge_flow_versions(&then_versions, &false_versions)
@@ -301,8 +304,8 @@ impl BodyChecker<'_> {
                 falls_through: ordinary_else || ordinary_then && then_result.falls_through,
             });
         };
-        let false_path =
-            restored_false_path.unwrap_or_else(|| baseline.with_conditions(&false_facts));
+        let false_path = restored_false_path
+            .unwrap_or_else(|| baseline.with_conditions(self.signatures.types(), &false_facts));
         let then_facts = std::mem::replace(&mut self.flow_facts, false_path);
         self.flow_versions = false_versions;
         if let Some(pending) = &condition_edges.no {
