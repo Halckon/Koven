@@ -28,6 +28,7 @@ subgraph Gactive["现行 active"]
   S0532["S0532<br/>F6 第三十二片 formatting 保守格式化分隔符栈、缩进与水平空白规则双轨证明"]
   S0533["S0533<br/>F6 第三十三片 diagnostic 错误码解析、单行文本校验、目录去重与排序秩双轨证明"]
   S0534["S0534<br/>F6 第三十四片 name_resolution 作用域链、插入重载与引用优先级双轨证明"]
+  S0535["S0535<br/>F6 第三十五片 type_checking/argument_mapping 实参映射与参数模式兼容性双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -48,6 +49,7 @@ S0530 --> S0531
 S0531 --> S0532
 S0532 --> S0533
 S0533 --> S0534
+S0534 --> S0535
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -83,6 +85,7 @@ ARCH --> S0527
 | SPEC-0532 | active | [0532-f6-formatting-machine-proof.md](active/0532-f6-formatting-machine-proof.md) |
 | SPEC-0533 | active | [0533-f6-diagnostic-machine-proof.md](active/0533-f6-diagnostic-machine-proof.md) |
 | SPEC-0534 | active | [0534-f6-name-resolution-machine-proof.md](active/0534-f6-name-resolution-machine-proof.md) |
+| SPEC-0535 | active | [0535-f6-argument-mapping-machine-proof.md](active/0535-f6-argument-mapping-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

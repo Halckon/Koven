@@ -1,6 +1,12 @@
 //! Phase 2 单文件类型检查与可供所有权阶段消费的 typed facts。
+#![allow(unexpected_cfgs)]
 
 mod argument_mapping;
+mod argument_mapping_kernel;
+#[cfg(kani)]
+mod argument_mapping_kernel_kani;
+#[cfg(test)]
+mod argument_mapping_kernel_tests;
 mod borrow_result;
 mod call;
 mod canonical;
