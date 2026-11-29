@@ -698,22 +698,12 @@ impl UnitExpressionLowerer<'_> {
         if let LoweredValue::Value(value) = lowered
             && let Ok(local_name) = self.sources.slice(name_span)
         {
-            let prev_inst = self
-                .function
-                .block(self.block)
-                .and_then(|b| b.instructions.last().copied());
-            let origin = Origin::Source(name_span);
-            self.function.add_debug_local_with_updates(
+            self.function.record_declared_debug_local(
+                symbol,
                 local_name.to_owned(),
-                EntityId::Value(value),
-                vec![crate::ssa::debug_locals::DebugLocalUpdate {
-                    entity: EntityId::Value(value),
-                    block: Some(self.block),
-                    after_instruction: prev_inst,
-                    origin: origin.clone(),
-                }],
-                None,
-                origin,
+                value,
+                self.block,
+                name_span,
             );
         }
         self.bindings.insert(symbol, lowered);

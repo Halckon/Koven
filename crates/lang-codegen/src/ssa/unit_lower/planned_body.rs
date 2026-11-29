@@ -256,7 +256,13 @@ impl PlannedBodyContext<'_> {
             if let Some((name, param_span)) =
                 crate::ssa::debug_locals::symbol_debug_info(names, symbol)
             {
-                function.add_debug_local(name, entity, arg_no, Origin::Source(param_span));
+                function.add_debug_local_for_symbol(
+                    symbol,
+                    name,
+                    entity,
+                    arg_no,
+                    Origin::Source(param_span),
+                );
             }
             match entity {
                 EntityId::Value(value) => {

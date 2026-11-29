@@ -6,7 +6,7 @@ use lang_frontend::{
     source::Span,
 };
 
-use super::model::{BlockId, EntityId, Function, InstructionId, Origin};
+use super::model::{BlockId, EntityId, Function, InstructionId, Origin, ValueId};
 
 /// 某次源码绑定或 `var` 重赋值在 SSA 中的精确定义点。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub(crate) struct DebugLocalUpdate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DebugLocal {
     pub(crate) name: String,
+    /// Compatibility 路径记录源码声明符号身份，供重赋值按声明精确归属（避免遮蔽串台）。
+    pub(crate) symbol: Option<UnitSymbolId>,
     pub(crate) entity: EntityId,
     /// 全部声明/重赋值/合流写入点（按程序顺序）；为空时按 `entity` 单点定位。
     pub(crate) updates: Vec<DebugLocalUpdate>,
@@ -41,8 +43,59 @@ impl Function {
         self.add_debug_local_with_updates(name, entity, Vec::new(), arg_index, origin);
     }
 
+    pub(crate) fn add_debug_local_for_symbol(
+        &mut self,
+        symbol: UnitSymbolId,
+        name: String,
+        entity: EntityId,
+        arg_index: Option<u32>,
+        origin: Origin,
+    ) {
+        self.push_debug_local(Some(symbol), name, entity, Vec::new(), arg_index, origin);
+    }
+
     pub(crate) fn add_debug_local_with_updates(
         &mut self,
+        name: String,
+        entity: EntityId,
+        updates: Vec<DebugLocalUpdate>,
+        arg_index: Option<u32>,
+        origin: Origin,
+    ) {
+        self.push_debug_local(None, name, entity, updates, arg_index, origin);
+    }
+
+    pub(crate) fn record_declared_debug_local(
+        &mut self,
+        symbol: UnitSymbolId,
+        name: String,
+        value: ValueId,
+        block: BlockId,
+        name_span: Span,
+    ) {
+        let after_instruction = self
+            .block(block)
+            .and_then(|b| b.instructions.last().copied());
+        let origin = Origin::Source(name_span);
+        let entity = EntityId::Value(value);
+        self.push_debug_local(
+            Some(symbol),
+            name,
+            entity,
+            vec![DebugLocalUpdate {
+                entity,
+                block: Some(block),
+                after_instruction,
+                origin: origin.clone(),
+            }],
+            None,
+            origin,
+        );
+    }
+
+    fn push_debug_local(
+        &mut self,
+        symbol: Option<UnitSymbolId>,
         name: String,
         entity: EntityId,
         updates: Vec<DebugLocalUpdate>,
@@ -54,6 +107,7 @@ impl Function {
         }
         self.debug_locals.push(DebugLocal {
             name,
+            symbol,
             entity,
             updates,
             arg_index,
@@ -61,12 +115,21 @@ impl Function {
         });
     }
 
-    pub(crate) fn append_debug_local_update(&mut self, name: &str, update: DebugLocalUpdate) {
+    pub(crate) fn record_debug_local_update(
+        &mut self,
+        symbol: UnitSymbolId,
+        value: ValueId,
+        block: BlockId,
+        span: Span,
+    ) {
+        let after_instruction = self
+            .block(block)
+            .and_then(|b| b.instructions.last().copied());
         let Some(local) = self
             .debug_locals
             .iter_mut()
             .rev()
-            .find(|local| local.name == name)
+            .find(|local| local.symbol == Some(symbol))
         else {
             return;
         };
@@ -78,7 +141,12 @@ impl Function {
                 origin: local.origin.clone(),
             });
         }
-        local.updates.push(update);
+        local.updates.push(DebugLocalUpdate {
+            entity: EntityId::Value(value),
+            block: Some(block),
+            after_instruction,
+            origin: Origin::Source(span),
+        });
     }
 }
 

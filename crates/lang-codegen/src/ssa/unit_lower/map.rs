@@ -534,22 +534,9 @@ impl UnitExpressionLowerer<'_> {
         if self.nullable_proofs.contains_key(&symbol) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }
-        if let LoweredValue::Value(value_id) = assigned
-            && let Some((name, _)) = crate::ssa::debug_locals::symbol_debug_info(self.names, symbol)
-        {
-            let prev_inst = self
-                .function
-                .block(self.block)
-                .and_then(|b| b.instructions.last().copied());
-            self.function.append_debug_local_update(
-                &name,
-                crate::ssa::debug_locals::DebugLocalUpdate {
-                    entity: EntityId::Value(value_id),
-                    block: Some(self.block),
-                    after_instruction: prev_inst,
-                    origin: Origin::Source(span),
-                },
-            );
+        if let LoweredValue::Value(value_id) = assigned {
+            self.function
+                .record_debug_local_update(symbol, value_id, self.block, span);
         }
         self.bindings.insert(symbol, assigned);
         Ok(LoweredValue::Unit)
