@@ -571,3 +571,103 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId,
     );
     crate::llvm::render_verified_program_with_entry(program, entry).unwrap();
 }
+
+#[test]
+fn lexical_range_owner_authority_isolated_on_colliding_rooted_source_ids() {
+    use crate::ssa::unit_lower_test_support::{analyze, parsed};
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, UnitSymbolId},
+        ownership_checking::UnitPreflightFacts,
+        source::SourceMap,
+        type_checking::{UnitExpressionId, standard_environments},
+    };
+
+    let mut sources = SourceMap::new();
+    let (provider_id, provider) = parsed(
+        &mut sources,
+        "ranges.ko",
+        include_str!("../../../../../lang-std/koven/algorithms/ranges.ko"),
+    );
+    let prefix = |package| format!("package {package}\nimport koven.algorithms.take\n");
+    let tail = "    consume(backing)\n    consume(spare)";
+    assert_eq!(LIVE_OLD_SOURCE.matches(tail).count(), 1);
+    let foreign_tail = "    consume(spare)\n    consume(backing)";
+    let (accepted_id, accepted) = parsed(
+        &mut sources,
+        "left.ko",
+        &format!("{}{LIVE_OLD_SOURCE}", prefix("left")),
+    );
+    let (rejected_id, rejected) = parsed(
+        &mut sources,
+        "right.ko",
+        &format!(
+            "{}{}",
+            prefix("right"),
+            LIVE_OLD_SOURCE.replacen(tail, foreign_tail, 1),
+        ),
+    );
+    let inputs = [
+        SourceUnitInput::new("same-root", "right/main.ko", rejected_id, &rejected),
+        SourceUnitInput::new("same-root", "koven/algorithms/ranges.ko", provider_id, &provider),
+        SourceUnitInput::new("same-root", "left/main.ko", accepted_id, &accepted),
+    ];
+    let (environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, provider_id).unwrap();
+    types.authorize_range_extension_source(&sources, provider_id).unwrap();
+    let (names, _, owned) = analyze(&sources, &inputs, &environment, &types);
+    let identity = |id, ast: &lang_frontend::parser::ParsedFile| {
+        let unit = names
+            .names()
+            .index()
+            .source_units()
+            .iter()
+            .find(|unit| unit.source_id() == id)
+            .unwrap()
+            .id();
+        let resolve = names.names().source_units()[unit.index()].resolution();
+        let local = |name| {
+            let [row] = resolve
+                .symbols()
+                .iter()
+                .filter(|row| row.name() == name)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("unique source-local identity for {name}");
+            };
+            UnitSymbolId::new(unit, row.id())
+        };
+        let [control] = ast
+            .ast()
+            .expressions()
+            .iter()
+            .filter_map(|(id, node)| {
+                sources
+                    .slice(node.span())
+                    .ok()
+                    .is_some_and(|text| text.starts_with("if (flag) { spare = refreshed("))
+                    .then_some(id)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one original replacement If");
+        };
+        ([local("alias"), local("part")], UnitExpressionId::new(unit, control))
+    };
+    let (left, left_control) = identity(accepted_id, &accepted);
+    let (right, right_control) = identity(rejected_id, &rejected);
+    for (accepted, rejected) in left.into_iter().zip(right) {
+        assert_eq!(accepted.symbol(), rejected.symbol(), "real local symbol collision");
+        assert_ne!(accepted.source_unit(), rejected.source_unit());
+    }
+    assert_eq!(left_control.expression(), right_control.expression(), "real local expression collision");
+    assert_ne!(left_control.source_unit(), right_control.source_unit());
+
+    let authorities = owned.ownership().alias_range_replacement_controls();
+    assert_eq!(authorities.len(), 2);
+    for binding in left {
+        assert_eq!(authorities.get(&binding), Some(&left_control));
+    }
+    for binding in right {
+        assert!(!authorities.contains_key(&binding), "foreign qualified binding");
+    }
+}
