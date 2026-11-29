@@ -40,13 +40,7 @@ impl TextExtensionKind {
         parameters: &[TextSignatureType],
         result: TextSignatureType,
     ) -> bool {
-        use TextSignatureType::*;
-        match self {
-            Self::ByteLength => parameters.is_empty() && result == Int,
-            Self::ToBytes => parameters.is_empty() && result == Bytes,
-            Self::SliceBytes => parameters == [Int, Int] && result == TextResult,
-            Self::CheckedPlus => parameters == [String] && result == NullableString,
-        }
+        super::extension_binding_kernel::text_extension_signature_matches(self, parameters, result)
     }
 }
 
@@ -69,7 +63,10 @@ impl<C: Copy, T: Copy> TextExtensionBinding<C, T> {
         receiver_span: Span,
         kind: TextExtensionKind,
     ) -> Option<Self> {
-        (authorized && receiver_span.source_id() == source).then_some(Self {
+        super::extension_binding_kernel::can_bind_text_extension_by(authorized, || {
+            receiver_span.source_id() == source
+        })
+        .then_some(Self {
             source,
             callable,
             receiver_type,

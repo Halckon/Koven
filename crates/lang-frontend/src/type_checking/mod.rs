@@ -56,6 +56,11 @@ pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
     FinalTypedFile, complete_compilation_unit_types, complete_file_types,
 };
+mod extension_binding_kernel;
+#[cfg(kani)]
+mod extension_binding_kernel_kani;
+#[cfg(test)]
+mod extension_binding_kernel_tests;
 mod integer;
 mod integer_range;
 #[cfg(kani)]
