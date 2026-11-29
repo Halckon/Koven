@@ -1024,11 +1024,11 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
         assert_sequential_provider_break_and_exhaustion(function, owner);
     }
 
-    let unrelated_edge = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { continue }");
+    let unrelated_edge = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { return }");
     assert_ne!(unrelated_edge, SOURCE);
     let (lowered, routed) = route(&unrelated_edge);
-    assert!(!routed, "continue retains independent routing");
-    crate::ssa::verify::verify_program(&lowered.expect("legal continue on old route")).unwrap();
+    assert!(!routed, "Return still needs a distinct caller-exit proof");
+    crate::ssa::verify::verify_program(&lowered.expect("legal return on old route")).unwrap();
 
     let output = crate::native_tests::emit_link_and_run("literal-array-break.ko", SOURCE, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
@@ -1224,13 +1224,10 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
 
 #[test]
 fn factory_array_continue_reuses_the_actual_provider_and_advances_its_cursor() {
-    use super::routing::{from_same_producer, routes_from_entry};
+    use super::routing::routes_from_entry;
     use crate::ssa::{
-        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, parameter},
-        model::{
-            BinaryOperator, ComparisonOperator, EntityId, LoanKind, Operation, ScalarConstant,
-            TerminatorKind,
-        },
+        borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
+        model::{EntityId, Operation},
     };
 
     const SOURCE: &str = r#"fun make(seed: Int): Array<Int> { println("make"); return arrayOf(seed, 8) }
@@ -1298,6 +1295,40 @@ fun main(): Unit { f() }"#;
         })
         .expect("iteration root is the direct factory result");
     assert!(starts_at < *arg_end && *arg_end < root_at);
+    assert_sequential_provider_continue_and_exhaustion(
+        function,
+        *provider_owner,
+        root,
+        &preheader,
+        SOURCE,
+    );
+
+    let unsupported = SOURCE.replace("{ continue }", "{ return }");
+    let (program, refined) = route(&unsupported);
+    assert!(!refined, "Return still needs a distinct caller-exit proof");
+    crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
+
+    let output =
+        crate::native_tests::emit_link_and_run("factory-array-continue.ko", SOURCE, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"make\nvisit\n");
+}
+
+fn assert_sequential_provider_continue_and_exhaustion(
+    function: &crate::ssa::model::Function,
+    owner: crate::ssa::model::ValueId,
+    root: crate::ssa::model::PlaceId,
+    preheader: &[&crate::ssa::model::Instruction],
+    source_text: &str,
+) {
+    use super::routing::from_same_producer;
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, parameter},
+        model::{
+            BinaryOperator, ComparisonOperator, EntityId, LoanKind, Operation, ScalarConstant,
+            TerminatorKind,
+        },
+    };
+
     let shared_of = |place| {
         function
             .instructions
@@ -1364,7 +1395,7 @@ fun main(): Unit { f() }"#;
         EntityId::Value(header_cursor)
     );
 
-    let qualified_start = "package p\n".len() + SOURCE.find("continue").unwrap();
+    let qualified_start = "package p\n".len() + source_text.find("continue").unwrap();
     let back = function.blocks.iter().find(|block|
         block.terminator.as_ref().is_some_and(|term| term.origin.span().start() == qualified_start
             && matches!(&term.kind, TerminatorKind::Branch(edge) if edge.target == header.id))
@@ -1427,18 +1458,18 @@ fun main(): Unit { f() }"#;
         edge.arguments
             .iter()
             .copied()
-            .any(|actual| from_same_producer(function, actual, EntityId::Value(*provider_owner)))
+            .any(|actual| from_same_producer(function, actual, EntityId::Value(owner)))
     );
 
     let root_drops = function
         .instructions
         .iter()
         .filter_map(|i| match i.operation {
-            Operation::Drop { owner }
+            Operation::Drop { owner: dropped }
                 if from_same_producer(
                     function,
+                    EntityId::Value(dropped),
                     EntityId::Value(owner),
-                    EntityId::Value(*provider_owner),
                 ) =>
             {
                 Some(i)
@@ -1449,8 +1480,24 @@ fun main(): Unit { f() }"#;
     let [drop] = root_drops.as_slice() else {
         panic!("only exhaustion drops the original provider");
     };
-    assert_eq!(drop.block, when_false.target);
-    let exhaustion = instructions(function, drop.block).unwrap();
+    // Literal and factory layouts may split the straight exhaustion path
+    // differently. Follow the false edge to the unique provider cleanup.
+    let mut exhaustion = Vec::new();
+    let mut current = when_false.target;
+    let mut visited = std::collections::HashSet::new();
+    loop {
+        assert!(visited.insert(current), "exhaustion cannot revisit a block");
+        assert_ne!(current, header.id, "exhaustion cannot re-enter the loop");
+        exhaustion.extend(instructions(function, current).unwrap());
+        if current == drop.block {
+            break;
+        }
+        let block = function.block(current).unwrap();
+        let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+            panic!("exhaustion must reach the unique provider drop on a straight path");
+        };
+        current = next.target;
+    }
     let drop_at = exhaustion.iter().position(|i| i.id == drop.id).unwrap();
     let ends = exhaustion
         .iter()
@@ -1468,13 +1515,69 @@ fun main(): Unit { f() }"#;
         panic!("unique exhaustion end of the same provider");
     };
     assert!(*end < drop_at);
+}
 
-    let unsupported = SOURCE.replace("{ continue }", "{ return }");
-    let (program, refined) = route(&unsupported);
-    assert!(!refined, "Return still needs a distinct caller-exit proof");
-    crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
+#[test]
+fn literal_integer_array_continue_closes_only_the_current_element() {
+    use super::routing::routes_from_entry;
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
+        model::{EntityId, Operation},
+    };
+    const SOURCE: &str = r#"fun f(): Unit {
+    for (item in arrayOf(1, 2)) {
+        if (item == 1) { continue }
+        if (item == 2) { println("second") }
+    }
+}
+fun main(): Unit { f() }"#;
+    let (program, routes) = routes_from_entry(SOURCE, "main");
+    let program = program.expect("ordinary literal Int Array Continue");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    assert!(routes.contains(&function.name), "{routes:?}");
+    let [construct] = function
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::ContainerConstruct { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("actual one literal construction")
+    };
+    let [EntityId::Value(owner)] = construct.results.as_slice() else {
+        panic!("the literal provider owner")
+    };
+    let preheader = instructions(function, construct.block).unwrap();
+    let root = preheader
+        .iter()
+        .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+            (Operation::RootPlace { owner: actual }, [EntityId::Place(root)])
+                if actual == owner =>
+            {
+                Some(*root)
+            }
+            _ => None,
+        })
+        .expect("exact literal owner root");
+    assert_sequential_provider_continue_and_exhaustion(function, *owner, root, &preheader, SOURCE);
+
+    let mixed = SOURCE.replace(
+        "if (item == 2) { println(\"second\") }",
+        "if (item == 2) { break }",
+    );
+    assert_ne!(mixed, SOURCE);
+    let (program, routed) = route(&mixed);
+    assert!(
+        !routed,
+        "mixed literal exits are still deferred to Compatibility"
+    );
+    crate::ssa::verify::verify_program(&program.expect("existing mixed-exit route")).unwrap();
 
     let output =
-        crate::native_tests::emit_link_and_run("factory-array-continue.ko", SOURCE, "main");
-    crate::native_tests::boxed_enum_tests::assert_success(&output, b"make\nvisit\n");
+        crate::native_tests::emit_link_and_run("literal-int-array-continue.ko", SOURCE, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"second\n");
 }

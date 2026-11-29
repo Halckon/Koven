@@ -20,8 +20,9 @@ use lang_frontend::{
 #[derive(Clone, Copy)]
 enum TemporaryArrayEdges {
     Normal,
-    Break,
-    BreakOrContinue,
+    // Literal providers have independent proof for either jump, not both.
+    UnmixedJumps,
+    MixedJumps,
 }
 
 impl Checker<'_, '_> {
@@ -117,7 +118,7 @@ impl Checker<'_, '_> {
                 || self.standalone_temporary_array_edges(
                     statement,
                     plan,
-                    TemporaryArrayEdges::Break,
+                    TemporaryArrayEdges::UnmixedJumps,
                 );
         }
         if !self.standalone_array_owned_call(
@@ -131,7 +132,7 @@ impl Checker<'_, '_> {
             && self.standalone_temporary_array_edges(
                 statement,
                 plan,
-                TemporaryArrayEdges::BreakOrContinue,
+                TemporaryArrayEdges::MixedJumps,
             );
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
@@ -175,6 +176,8 @@ impl Checker<'_, '_> {
         let mut fallthrough = false;
         let mut exhaustion = false;
         let mut jumps = std::collections::HashSet::new();
+        let mut seen_break = false;
+        let mut seen_continue = false;
         for exit in plan.exits() {
             let point = exit.point();
             match exit.kind() {
@@ -198,6 +201,7 @@ impl Checker<'_, '_> {
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump) =>
                 {
+                    seen_break = true;
                     let [Action::EndElement(provider), tail @ ..] =
                         strip_element_binding(id, *binding, exit.actions())
                     else {
@@ -211,21 +215,23 @@ impl Checker<'_, '_> {
                 // ordinary jump executor advances the cursor on this same edge
                 // and preserves the temporary and its source loan on the backedge.
                 Continue(jump)
-                    if matches!(permitted, TemporaryArrayEdges::BreakOrContinue)
+                    if !matches!(permitted, TemporaryArrayEdges::Normal)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump)
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
-                            [Action::EndElement(provider)] if *provider == id) => {}
+                            [Action::EndElement(provider)] if *provider == id) =>
+                {
+                    seen_continue = true;
+                }
                 _ => return false,
             }
         }
         exhaustion
             && match permitted {
                 TemporaryArrayEdges::Normal => fallthrough,
-                TemporaryArrayEdges::Break | TemporaryArrayEdges::BreakOrContinue => {
-                    !jumps.is_empty()
-                }
+                TemporaryArrayEdges::UnmixedJumps => seen_break ^ seen_continue,
+                TemporaryArrayEdges::MixedJumps => !jumps.is_empty(),
             }
     }
 
