@@ -1,5 +1,4 @@
 //! Literal Array mixed jumps and Unit returns close exact bindings and owners.
-use super::route;
 
 #[test]
 fn literal_integer_array_mixed_jumps_publish_exact_cleanup_on_refine() {
@@ -173,7 +172,7 @@ fun main(): Unit { f() }"#;
             let source = format!(
                 "fun f(): Unit {{ for (item in arrayOf({values})) {{\nif (item == 1) {{ continue }}\nif (item == 3) {{ break }}\nif (item == 2) {{ println(\"second\") }} else {{ println(\"other\") }}\n}} }}\nfun main(): Unit {{ f(); println(\"done\") }}"
             );
-            let (result, refined) = route(&source);
+            let (result, refined) = super::route(&source);
             assert!(refined, "native control stays on ordinary Refine: {values}");
             verify_program(&result.expect("native control lowers")).unwrap();
             let output = crate::native_tests::emit_link_and_run(
@@ -251,7 +250,10 @@ fun main(): Unit { f(); println("done") }"#;
             b"item\nitem\ndone\n".as_slice(),
         ),
     ] {
-        assert!(route(&text).1, "native driver must retain ordinary Refine");
+        assert!(
+            super::route(&text).1,
+            "native driver must retain ordinary Refine"
+        );
         let output = crate::native_tests::emit_link_and_run(
             "literal-int-array-mixed-return.ko",
             &text,
