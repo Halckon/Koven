@@ -40,13 +40,9 @@ pub fn analyze_basic_unit_ownership(
     environment: &TypeEnvironment,
     typed: CompilationUnitTypes,
 ) -> Result<BasicOwnershipOutcome, OwnershipCheckingError> {
-    let result = match typed.validate() {
-        Ok(typed) => {
-            let owned =
-                check_compilation_unit_ownership(sources, inputs, names, environment, &typed)?;
-            Ok((typed, owned))
-        }
-        Err(typed) => Err(typed),
-    };
+    let result =
+        super::unit_recovery_kernel::dispatch_basic_ownership_by(typed.validate(), |typed| {
+            check_compilation_unit_ownership(sources, inputs, names, environment, typed)
+        })?;
     Ok(BasicOwnershipOutcome { result })
 }

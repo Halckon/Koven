@@ -4,10 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ast::{ExpressionId, StatementId},
-    parser::{BinaryOperator, Expression, Item, ParsedFile, Statement, StringPart, VariableKind},
+    parser::{Expression, Item, ParsedFile, Statement, StringPart, VariableKind},
 };
 
-use super::OwnershipCheckingError;
+use super::{
+    OwnershipCheckingError,
+    borrow_last_use_kernel::{
+        compute_dead_bindings, is_supported_straight_line_binary_op, should_record_after_statement,
+    },
+};
 
 pub(crate) struct StraightLineBorrowUses<S> {
     after: BTreeMap<usize, BTreeSet<S>>,
@@ -71,7 +76,11 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                 }
                 _ => return Ok(None),
             };
-            if closed_control.is_none_or(|(_, _, last_reads)| last_reads.contains(&statement)) {
+            if closed_control.is_none_or(|(_, _, last_reads)| {
+                last_reads
+                    .iter()
+                    .any(|&last_read| should_record_after_statement(Some(last_read), statement))
+            }) {
                 after.insert(statement.index(), future.clone());
             }
             let expression = match closed_control {
@@ -96,23 +105,9 @@ pub(crate) fn dead_bindings<S: Copy + Ord>(
     active: &BTreeSet<S>,
     inherited: &BTreeSet<S>,
     future: &BTreeSet<S>,
-    mut parent: impl FnMut(S) -> Option<S>,
+    parent: impl FnMut(S) -> Option<S>,
 ) -> BTreeSet<S> {
-    let mut live = active
-        .intersection(future)
-        .copied()
-        .collect::<BTreeSet<_>>();
-    live.extend(active.intersection(inherited));
-    let mut pending = live.iter().copied().collect::<Vec<_>>();
-    while let Some(binding) = pending.pop() {
-        if let Some(parent) = parent(binding)
-            && active.contains(&parent)
-            && live.insert(parent)
-        {
-            pending.push(parent);
-        }
-    }
-    active.difference(&live).copied().collect()
+    compute_dead_bindings(active, inherited, future, parent)
 }
 
 fn expression_uses<S: Copy + Ord>(
@@ -150,11 +145,7 @@ fn expression_uses<S: Copy + Ord>(
                 operator,
                 right,
                 ..
-            } if !matches!(
-                operator,
-                BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr | BinaryOperator::Elvis
-            ) =>
-            {
+            } if is_supported_straight_line_binary_op(*operator) => {
                 pending.extend([*left, *right]);
             }
             Expression::Assignment { target, value, .. } => pending.extend([*target, *value]),

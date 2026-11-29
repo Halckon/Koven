@@ -15,6 +15,11 @@ mod borrow_result_kernel_kani;
 mod borrow_result_kernel_tests;
 mod call;
 mod canonical;
+mod canonical_kernel;
+#[cfg(kani)]
+mod canonical_kernel_kani;
+#[cfg(test)]
+mod canonical_kernel_tests;
 #[cfg(test)]
 mod checker;
 mod compilation_unit;
@@ -23,6 +28,11 @@ mod constant_evaluation;
 #[cfg(test)]
 mod constant_evaluation_tests;
 mod constant_graph;
+mod constant_graph_kernel;
+#[cfg(kani)]
+mod constant_graph_kernel_kani;
+#[cfg(test)]
+mod constant_graph_kernel_tests;
 mod constant_value;
 mod constant_value_kernel;
 #[cfg(kani)]
@@ -40,6 +50,11 @@ mod expression_use_kernel_kani;
 #[cfg(test)]
 mod expression_use_kernel_tests;
 mod final_admission;
+pub(crate) mod final_admission_kernel;
+#[cfg(kani)]
+mod final_admission_kernel_kani;
+#[cfg(test)]
+mod final_admission_kernel_tests;
 mod flow_effects;
 mod flow_effects_kernel;
 #[cfg(kani)]
@@ -54,6 +69,11 @@ pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
     complete_compilation_unit_types,
 };
+mod extension_binding_kernel;
+#[cfg(kani)]
+mod extension_binding_kernel_kani;
+#[cfg(test)]
+mod extension_binding_kernel_tests;
 mod integer;
 mod integer_range;
 #[cfg(kani)]
@@ -81,6 +101,11 @@ mod ownership_primitive;
 mod parameter;
 mod projection;
 mod range_type_uses;
+mod range_type_uses_kernel;
+#[cfg(kani)]
+mod range_type_uses_kernel_kani;
+#[cfg(test)]
+mod range_type_uses_kernel_tests;
 mod rc;
 mod resource;
 mod string;
@@ -101,6 +126,11 @@ pub(crate) use expression_use::{ExpressionUse, collect_expression_uses};
 
 pub use borrow_result::{BorrowReturnContract, BorrowReturnOrigin};
 mod result_source;
+mod result_source_kernel;
+#[cfg(kani)]
+mod result_source_kernel_kani;
+#[cfg(test)]
+mod result_source_kernel_tests;
 mod source_authority;
 mod source_authority_kernel;
 #[cfg(kani)]

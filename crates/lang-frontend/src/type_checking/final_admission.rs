@@ -131,14 +131,17 @@ pub(crate) fn complete_file_types<'a>(
     environment: &TypeEnvironment,
     typed: &'a TypedFile,
 ) -> Result<FinalTypedFile<'a>, FinalTypeAdmissionError> {
-    if sources.source_text(parsed.source_id()).is_err()
-        || parsed.source_id() != typed.source_id()
-        || !typed.is_compatible_with_names(names)
-        || !Arc::ptr_eq(
-            typed.environment_snapshot_owner(),
-            environment.snapshot_owner(),
-        )
-    {
+    if !super::final_admission_kernel::complete_file_identity_valid_by(
+        || sources.source_text(parsed.source_id()).is_ok(),
+        || parsed.source_id() == typed.source_id(),
+        || typed.is_compatible_with_names(names),
+        || {
+            Arc::ptr_eq(
+                typed.environment_snapshot_owner(),
+                environment.snapshot_owner(),
+            )
+        },
+    ) {
         return Err(FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity.into());
     }
     let mut diagnostics = parsed
@@ -166,7 +169,9 @@ pub(crate) fn complete_file_types<'a>(
         .map_err(FinalTypeAdmissionInternalError::from)?;
     let mut diagnostics = ordered.into_iter().cloned().collect::<Vec<_>>();
     diagnostics.dedup();
-    if diagnostics.iter().any(|d| d.severity() == Severity::Error) {
+    if super::final_admission_kernel::has_blocking_error_by(&diagnostics, |d| {
+        d.severity() == Severity::Error
+    }) {
         return Err(FinalTypeAdmissionError::Diagnostics(diagnostics));
     }
     if let Err(statement) = super::map_iteration_validation::complete_file_map_iterations(
@@ -229,7 +234,9 @@ pub fn complete_compilation_unit_types<'a>(
             .map_err(FinalTypeAdmissionInternalError::Unit)?;
     let mut diagnostics = ordered.into_iter().cloned().collect::<Vec<_>>();
     diagnostics.dedup();
-    if diagnostics.iter().any(|d| d.severity() == Severity::Error) {
+    if super::final_admission_kernel::has_blocking_error_by(&diagnostics, |d| {
+        d.severity() == Severity::Error
+    }) {
         return Err(FinalTypeAdmissionError::Diagnostics(diagnostics));
     }
     if let Err(statement) = super::map_iteration_validation::complete_unit_map_iterations(

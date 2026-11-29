@@ -538,6 +538,18 @@ subgraph Gactive["现行 active"]
   S0547["S0547<br/>F6 第四十五片 type_checking/flow_effects 布尔抽象代数、反向需求与流版本恢复双轨证明"]
   S0548["S0548<br/>F6 第四十六片 type_checking/nullable_when 与 control_body 域互斥与尾表达式解包双轨证明"]
   S0549["S0549<br/>F6 第四十七片 type_checking/flow_effects（when_prefix 与 syntactic_jumps）前缀扫描与语法必停双轨证明"]
+  S0550["S0550<br/>F6 第四十八片 type_checking/result_source 与 declaration_frontier 载体来源准入与声明前沿双轨证明"]
+  S0551["S0551<br/>F6 第四十九片 ownership_checking/handoff 与 const_handoff 交接身份门双轨证明"]
+  S0552["S0552<br/>F6 第五十片 type_checking/constant_graph SCC 循环过滤与短路自环检测双轨证明"]
+  S0553["S0553<br/>F6 第五十一片 ownership_checking/loop_no_carry 8 阶段生命周期状态机与锁存双轨证明"]
+  S0554["S0554<br/>F6 第五十二片 ownership_checking/borrow_last_use 借用存活闭包、死绑定划分与直线表达式过滤双轨证明"]
+  S0555["S0555<br/>F6 第五十三片 ownership_checking/element_index 有符号 i128 索引折叠与溢出拒绝双轨证明"]
+  S0556["S0556<br/>F6 第五十四片 type_checking/range_extension 与 text_extension 宿主授权绑定与文本签名矩阵双轨证明"]
+  S0557["S0557<br/>F6 第五十五片 type_checking/final_admission 与 check_ownership 入口身份门及阻断错误扫描双轨证明"]
+  S0558["S0558<br/>F6 第五十六片 analysis/unit_display_completion 隐式 Display 补全身份门、资格门与调用派发过滤双轨证明"]
+  S0559["S0559<br/>F6 第五十七片 type_checking/range_type_uses N1a 使用位置门禁与短路求值双轨证明"]
+  S0560["S0560<br/>F6 第五十八片 analysis/unit_recovery 与 unit_basic_ownership 恢复分流及短路门禁双轨证明"]
+  S0561["S0561<br/>F6 第五十九片 type_checking/canonical 规范化类型表槽位规划、后缀截断计数与索引边界双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1655,6 +1667,18 @@ S0545 --> S0546
 S0546 --> S0547
 S0547 --> S0548
 S0548 --> S0549
+S0549 --> S0550
+S0550 --> S0551
+S0551 --> S0552
+S0552 --> S0553
+S0553 --> S0554
+S0554 --> S0555
+S0555 --> S0556
+S0556 --> S0557
+S0557 --> S0558
+S0558 --> S0559
+S0559 --> S0560
+S0560 --> S0561
 ```
 
 ## 节点链接
@@ -2188,6 +2212,18 @@ S0548 --> S0549
 | SPEC-0547 | active | [0547-f6-flow-effects-machine-proof.md](../../specs/active/0547-f6-flow-effects-machine-proof.md) |
 | SPEC-0548 | active | [0548-f6-nullable-when-machine-proof.md](../../specs/active/0548-f6-nullable-when-machine-proof.md) |
 | SPEC-0549 | active | [0549-f6-when-prefix-jumps-machine-proof.md](../../specs/active/0549-f6-when-prefix-jumps-machine-proof.md) |
+| SPEC-0550 | active | [0550-f6-result-source-machine-proof.md](../../specs/active/0550-f6-result-source-machine-proof.md) |
+| SPEC-0551 | active | [0551-f6-handoff-gate-machine-proof.md](../../specs/active/0551-f6-handoff-gate-machine-proof.md) |
+| SPEC-0552 | active | [0552-f6-constant-graph-machine-proof.md](../../specs/active/0552-f6-constant-graph-machine-proof.md) |
+| SPEC-0553 | active | [0553-f6-loop-no-carry-machine-proof.md](../../specs/active/0553-f6-loop-no-carry-machine-proof.md) |
+| SPEC-0554 | active | [0554-f6-borrow-last-use-machine-proof.md](../../specs/active/0554-f6-borrow-last-use-machine-proof.md) |
+| SPEC-0555 | active | [0555-f6-element-index-machine-proof.md](../../specs/active/0555-f6-element-index-machine-proof.md) |
+| SPEC-0556 | active | [0556-f6-extension-binding-machine-proof.md](../../specs/active/0556-f6-extension-binding-machine-proof.md) |
+| SPEC-0557 | active | [0557-f6-final-admission-machine-proof.md](../../specs/active/0557-f6-final-admission-machine-proof.md) |
+| SPEC-0558 | active | [0558-f6-display-completion-machine-proof.md](../../specs/active/0558-f6-display-completion-machine-proof.md) |
+| SPEC-0559 | active | [0559-f6-range-type-uses-machine-proof.md](../../specs/active/0559-f6-range-type-uses-machine-proof.md) |
+| SPEC-0560 | active | [0560-f6-unit-recovery-machine-proof.md](../../specs/active/0560-f6-unit-recovery-machine-proof.md) |
+| SPEC-0561 | active | [0561-f6-canonical-table-machine-proof.md](../../specs/active/0561-f6-canonical-table-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

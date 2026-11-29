@@ -40,17 +40,23 @@ where
     }
 
     pub(crate) fn intern(&mut self, kind: K) -> K::Id {
-        if let Some(id) = self.ids.get(&kind).copied() {
-            return id;
+        match super::canonical_kernel::plan_intern_slot(
+            self.ids.get(&kind).copied().map(CanonicalTypeId::index),
+            self.kinds.len(),
+        ) {
+            super::canonical_kernel::InternSlot::Existing(index) => K::Id::from_index(index),
+            super::canonical_kernel::InternSlot::Append(index) => {
+                let id = K::Id::from_index(index);
+                self.kinds.push(kind.clone());
+                self.ids.insert(kind, id);
+                id
+            }
         }
-        let id = K::Id::from_index(self.kinds.len());
-        self.kinds.push(kind.clone());
-        self.ids.insert(kind, id);
-        id
     }
 
     pub(crate) fn get(&self, id: K::Id) -> Option<&K> {
-        self.kinds.get(id.index())
+        let index = super::canonical_kernel::valid_entry_index(id.index(), self.kinds.len())?;
+        self.kinds.get(index)
     }
 
     pub(crate) fn builtin(&self, builtin: BuiltinType) -> Option<K::Id> {
@@ -67,14 +73,20 @@ where
 
     /// Discard a speculative suffix whose IDs have not escaped the caller.
     pub(super) fn discard_after(&mut self, checkpoint: usize) {
-        for kind in self.kinds.drain(checkpoint..) {
+        let (retained, _removed) =
+            super::canonical_kernel::suffix_split_counts(self.kinds.len(), checkpoint)
+                .expect("checkpoint must not exceed canonical table length");
+        for kind in self.kinds.drain(retained..) {
             self.ids.remove(&kind);
         }
     }
 
     /// Detach a private suffix for later selective replay.
     pub(super) fn take_after(&mut self, checkpoint: usize) -> Vec<K> {
-        let suffix = self.kinds.split_off(checkpoint);
+        let (retained, _removed) =
+            super::canonical_kernel::suffix_split_counts(self.kinds.len(), checkpoint)
+                .expect("checkpoint must not exceed canonical table length");
+        let suffix = self.kinds.split_off(retained);
         for kind in &suffix {
             self.ids.remove(kind);
         }

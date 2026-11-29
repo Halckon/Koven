@@ -34,23 +34,27 @@ impl<C: Copy, T: Copy + Eq> RangeExtensionBinding<C, T> {
         };
         let (source_kind, element_type) = receiver_shape?;
         let from_span = contract.from_span()?;
-        (authorized
-            && mode == ParameterMode::Borrow
-            && contract.origin() == BorrowReturnOrigin::Receiver
-            && result_element == Some(element_type)
-            && receiver_span.source_id() == source
-            && from_span.source_id() == source
-            && contract.source_span().source_id() == source)
-            .then_some(Self {
-                source,
-                callable,
-                receiver_type,
-                element_type,
-                source_kind,
-                receiver_span,
-                from_span,
-                source_span: contract.source_span(),
-            })
+        super::extension_binding_kernel::can_bind_range_extension_by(
+            authorized,
+            mode == ParameterMode::Borrow,
+            contract.origin() == BorrowReturnOrigin::Receiver,
+            || result_element == Some(element_type),
+            || {
+                receiver_span.source_id() == source
+                    && from_span.source_id() == source
+                    && contract.source_span().source_id() == source
+            },
+        )
+        .then_some(Self {
+            source,
+            callable,
+            receiver_type,
+            element_type,
+            source_kind,
+            receiver_span,
+            from_span,
+            source_span: contract.source_span(),
+        })
     }
     /// 返回授权时的实际源码身份。
     #[must_use]

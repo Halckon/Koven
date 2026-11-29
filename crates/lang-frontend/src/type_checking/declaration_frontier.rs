@@ -4,6 +4,8 @@ use crate::{
     source::Span,
 };
 
+use super::result_source_kernel::{DeclarationFrontierRejection, classify_declaration_frontier};
+
 pub(super) fn unsupported_declaration(
     item: &Item,
     authorized_producer: bool,
@@ -16,22 +18,28 @@ pub(super) fn unsupported_declaration(
     else {
         return None;
     };
-    if let Some(receiver) = extension_receiver {
-        return Some((
-            receiver.dot_span,
-            "extension receiver ownership and lowering are not yet implemented",
-        ));
-    }
-    if !authorized_producer
-        && let FunctionForm::Explicit {
+    let carrier_from_span = match form {
+        FunctionForm::Explicit {
             result_source: Some(FunctionResultSource::Carrier(source)),
             ..
-        } = form
-    {
-        return Some((
-            source.from_span,
-            "carrier producer source is not authorized",
-        ));
+        } => Some(source.from_span),
+        _ => None,
+    };
+    match classify_declaration_frontier(
+        true,
+        extension_receiver.is_some(),
+        carrier_from_span.is_some(),
+        authorized_producer,
+    ) {
+        DeclarationFrontierRejection::Allowed => None,
+        DeclarationFrontierRejection::ExtensionReceiver => extension_receiver.as_ref().map(|r| {
+            (
+                r.dot_span,
+                "extension receiver ownership and lowering are not yet implemented",
+            )
+        }),
+        DeclarationFrontierRejection::UnauthorizedCarrierProducer => {
+            carrier_from_span.map(|span| (span, "carrier producer source is not authorized"))
+        }
     }
-    None
 }

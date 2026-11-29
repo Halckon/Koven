@@ -7,7 +7,7 @@ use super::{TypeId, TypeKind, TypeTable};
 use crate::{
     ast::{AstError, ExpressionId, TypeRefId},
     diagnostic::codes,
-    parser::{FunctionForm, Item, ParameterModeMarker, SyntaxAst, TypeRef, VariableKind},
+    parser::{FunctionForm, Item, SyntaxAst, TypeRef},
     source::Span,
 };
 
@@ -117,12 +117,10 @@ pub(super) fn range_type_issues(
                     );
                 }
                 for parameter in parameters {
-                    if has_range_ref(parameter.type_ref)
-                        && matches!(
-                            parameter.mode_marker,
-                            Some(ParameterModeMarker::Own(_) | ParameterModeMarker::Inout(_))
-                        )
-                    {
+                    if super::range_type_uses_kernel::range_param_is_forbidden_by(
+                        parameter.mode_marker,
+                        || has_range_ref(parameter.type_ref),
+                    ) {
                         escape(parameter.span, "range carrier parameter must be Borrow");
                     }
                 }
@@ -134,12 +132,10 @@ pub(super) fn range_type_issues(
         match node.payload() {
             Item::Function { parameters, .. } => {
                 for parameter in parameters {
-                    if has_range_ref(parameter.type_ref)
-                        && matches!(
-                            parameter.mode_marker,
-                            Some(ParameterModeMarker::Own(_) | ParameterModeMarker::Inout(_))
-                        )
-                    {
+                    if super::range_type_uses_kernel::range_param_is_forbidden_by(
+                        parameter.mode_marker,
+                        || has_range_ref(parameter.type_ref),
+                    ) {
                         escape(parameter.span, "range carrier parameter must be Borrow");
                     }
                 }
@@ -171,8 +167,11 @@ pub(super) fn range_type_issues(
                 type_ref,
                 initializer,
                 ..
-            } if !matches!(kind, VariableKind::BorrowVal(_))
-                && (type_ref.is_some_and(&has_range_ref) || has_range_expression(*initializer)) =>
+            } if super::range_type_uses_kernel::range_local_requires_borrow_val_by(
+                *kind,
+                || type_ref.is_some_and(&has_range_ref),
+                || has_range_expression(*initializer),
+            ) =>
             {
                 escape(
                     ast.expressions().get(*initializer)?.span(),
@@ -183,7 +182,11 @@ pub(super) fn range_type_issues(
                 type_ref,
                 initializer,
                 ..
-            } if type_ref.is_some_and(&has_range_ref) || has_range_expression(*initializer) => {
+            } if super::range_type_uses_kernel::range_constant_is_forbidden_by(
+                || type_ref.is_some_and(&has_range_ref),
+                || has_range_expression(*initializer),
+            ) =>
+            {
                 escape(node.span(), "range carrier cannot be stored as a constant");
             }
             _ => {}
@@ -194,12 +197,15 @@ pub(super) fn range_type_issues(
             form:
                 FunctionForm::Explicit {
                     type_ref,
-                    result_source: None,
+                    result_source,
                     ..
                 },
             ..
         } = node.payload()
-            && has_range_ref(*type_ref)
+            && super::range_type_uses_kernel::range_explicit_result_missing_source_by(
+                result_source.is_some(),
+                || has_range_ref(*type_ref),
+            )
         {
             issues.push(RangeTypeIssue {
                 code: codes::INVALID_BORROW_CONTRACT,

@@ -32,16 +32,19 @@ pub(super) fn complete_display_types(
     typed: &CompilationUnitTypes,
     owned: &CompilationUnitOwnership,
 ) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
-    if !typed.is_compatible_with_raw(sources, inputs, names, environment)
-        || !owned.matches_raw_types(typed)
-    {
+    if !super::unit_display_completion_kernel::display_completion_identity_valid_by(
+        || typed.is_compatible_with_raw(sources, inputs, names, environment),
+        || owned.matches_raw_types(typed),
+    ) {
         return Err(CompilationUnitTypeError::MismatchedSignatures);
     }
-    if !typed.has_valid_type_facts()
-        || !owned.diagnostics().is_empty()
-        || !owned.deferred().is_empty()
-        || (!typed.has_valid_basic_types() && !owned.has_constant_control_facts())
-    {
+    if !super::unit_display_completion_kernel::display_completion_eligible_by(
+        || typed.has_valid_type_facts(),
+        || owned.diagnostics().is_empty(),
+        || owned.deferred().is_empty(),
+        || typed.has_valid_basic_types(),
+        || owned.has_constant_control_facts(),
+    ) {
         return Ok(None);
     }
     let display = owned
@@ -58,7 +61,10 @@ pub(super) fn complete_display_types(
         .iter()
         .map(|call| call.expression())
         .filter(|&call| {
-            owned.call_site_was_entered(call) && owned.call_may_dispatch(call) != Some(false)
+            super::unit_display_completion_kernel::should_include_explicit_call_by(
+                owned.call_site_was_entered(call),
+                || owned.call_may_dispatch(call),
+            )
         })
         .collect();
     check_types_with_completed_calls(
