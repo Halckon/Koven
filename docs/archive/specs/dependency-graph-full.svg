@@ -1124,6 +1124,7 @@
   <path d="M 50156 5928 C 50156 5960, 50156 5960, 50156 5992" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 6084 C 50156 6116, 50156 6116, 50156 6148" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 6240 C 50156 6272, 50156 6272, 50156 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 6396 C 50156 6428, 50156 6428, 50156 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3492,4 +3493,9 @@
   <text x="50156" y="6345" text-anchor="middle" font-size="13">F6 第五十四片 type_</text>
   <text x="50156" y="6363" text-anchor="middle" font-size="13">checking/range</text>
   <text x="50156" y="6381" text-anchor="middle" font-size="13">_extension 与 …</text>
+  <rect x="50036" y="6460" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="6483" text-anchor="middle" font-size="13" font-weight="600">SPEC-0557</text>
+  <text x="50156" y="6501" text-anchor="middle" font-size="13">F6 第五十五片 type_</text>
+  <text x="50156" y="6519" text-anchor="middle" font-size="13">checking/final</text>
+  <text x="50156" y="6537" text-anchor="middle" font-size="13">_admission 与 …</text>
 </svg>

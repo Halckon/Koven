@@ -44,6 +44,11 @@ mod expression_use_kernel_kani;
 #[cfg(test)]
 mod expression_use_kernel_tests;
 mod final_admission;
+pub(crate) mod final_admission_kernel;
+#[cfg(kani)]
+mod final_admission_kernel_kani;
+#[cfg(test)]
+mod final_admission_kernel_tests;
 mod flow_effects;
 mod flow_effects_kernel;
 #[cfg(kani)]
