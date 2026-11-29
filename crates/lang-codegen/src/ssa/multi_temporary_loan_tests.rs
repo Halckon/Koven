@@ -105,13 +105,16 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             .find(|declaration| declaration.name() == "main")
             .expect("the fixture's only entry")
             .id();
-        let ((lowered, receipts), compared) = drop_lookup_work::observe(|| {
-            observe(|| {
-                super::super::unit_lower::lower_scalar_unit_with_entry(
-                    &sources, &inputs, &names, &types, &typed, &owned, main,
-                )
-            })
-        });
+        let (((lowered, receipts), compared), indexed_loans, exact_loan_queries) =
+            drop_lookup_work::observe_loan_index(|| {
+                drop_lookup_work::observe(|| {
+                    observe(|| {
+                        super::super::unit_lower::lower_scalar_unit_with_entry(
+                            &sources, &inputs, &names, &types, &typed, &owned, main,
+                        )
+                    })
+                })
+            });
         let (program, _) = lowered.unwrap();
         assert_eq!(
             receipts.len(),
@@ -122,6 +125,16 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             compared,
             4 * count,
             "2 exact questions over only 2 rows per return edge"
+        );
+        assert_eq!(
+            indexed_loans,
+            owned.ownership().loans().len(),
+            "all published loans are indexed only once for the Unit"
+        );
+        assert_eq!(
+            exact_loan_queries,
+            2 * count,
+            "one indexed identity comparison for each real operand"
         );
         verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();

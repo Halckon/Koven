@@ -133,16 +133,17 @@ pub(in crate::ssa::refine) mod admission {
                 .collect::<Vec<_>>()
                 .into(),
         };
+        let loans = inputs.owned.loans();
+        let loan_count = || {
+            inputs.drop_index.map_or_else(
+                || loans.iter().filter(|row| row.call() == call).count(),
+                |index| index.call_loan_count(call, loans),
+            )
+        };
         if actions.len() != 3 * n
             || raw.len() != n
             || contracts.len() != n
-            || inputs
-                .owned
-                .loans()
-                .iter()
-                .filter(|f| f.call() == call)
-                .count()
-                != n
+            || loan_count() != n
             || inputs
                 .owned
                 .direct_call_loan_ends()
@@ -182,6 +183,12 @@ pub(in crate::ssa::refine) mod admission {
             let [contract] = matching.as_slice() else {
                 return Err(fail());
             };
+            let actual_loan = || {
+                inputs.drop_index.map_or_else(
+                    || loans.iter().filter(|fact| *fact == begin).count() == 1,
+                    |index| index.exact_call_loan(call, id, loans) == Some(begin),
+                )
+            };
             if begin.call() != call
                 || begin.argument() != id
                 || begin.target() != &UnitLoanTarget::Temporary(id)
@@ -191,7 +198,7 @@ pub(in crate::ssa::refine) mod admission {
                 || operands
                     .iter()
                     .any(|a| a.parameter_index == argument.parameter_index())
-                || inputs.owned.loans().iter().filter(|f| *f == begin).count() != 1
+                || !actual_loan()
                 || inputs
                     .owned
                     .direct_call_loan_ends()
@@ -758,6 +765,15 @@ pub(in crate::ssa) mod drop_lookup_work {
                 rows.set(Some(count + 1));
             }
         });
+    }
+
+    pub(in crate::ssa) fn observe_loan_index<T>(lower: impl FnOnce() -> T) -> (T, usize, usize) {
+        let (result, counts) = super::super::receiver_receipt::work_count::observe(lower);
+        (
+            result,
+            counts.exact_call_loan_index_rows,
+            counts.exact_call_loan_queries,
+        )
     }
 
     pub(in crate::ssa) fn observe<T>(lower: impl FnOnce() -> T) -> (T, usize) {
