@@ -183,6 +183,20 @@ fn actual_old_spare_borrow_in_rooted_unit_requires_the_exact_normal_sibling() {
     }
 }
 
+#[test]
+fn actual_old_spare_borrow_in_each_range_rhs_releases_exact_native_owners() {
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
+
+    let source = format!("package app\nimport koven.algorithms.take\n{LIVE_OLD_SOURCE}");
+    let (program, entry) = unit_with_provider_order(&source, "", true);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    // Each run allocates the text and buffer of backing, old, then the selected
+    // replacement. A List drops its element before releasing the buffer.
+    let release_order = [2, 3, 0, 1, 4, 5, 8, 9, 6, 7, 10, 11];
+    let run = run_counted_allocations_in_order(&llvm, &release_order);
+    assert_success(&run, b"backing\nold\nbacking\nthen\nbacking\nold\nbacking\nelse\n");
+}
+
 fn assert_memory_document(consumer: &str, reads_old: bool) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use lang_frontend::name_resolution::{SourceUnitKey, SymbolKind};
