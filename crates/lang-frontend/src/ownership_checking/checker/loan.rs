@@ -15,6 +15,30 @@ use crate::ownership_checking::{
 };
 
 use super::{AccessKind, Checker, Flows, OwnershipCheckingError, State};
+use crate::ownership_checking::loan_conflict_kernel::{
+    LoanAccessKind, access_conflicts_with_loan, effective_access_kind, field_root_can_inout,
+    is_write_or_exclusive_access, loan_conflict_message,
+};
+
+const fn to_loan_access(access: AccessKind) -> LoanAccessKind {
+    match access {
+        AccessKind::Read => LoanAccessKind::Read,
+        AccessKind::Move => LoanAccessKind::Move,
+        AccessKind::Mutation => LoanAccessKind::Mutation,
+        AccessKind::SharedLoan => LoanAccessKind::SharedLoan,
+        AccessKind::ExclusiveLoan => LoanAccessKind::ExclusiveLoan,
+    }
+}
+
+const fn from_loan_access(access: LoanAccessKind) -> AccessKind {
+    match access {
+        LoanAccessKind::Read => AccessKind::Read,
+        LoanAccessKind::Move => AccessKind::Move,
+        LoanAccessKind::Mutation => AccessKind::Mutation,
+        LoanAccessKind::SharedLoan => AccessKind::SharedLoan,
+        LoanAccessKind::ExclusiveLoan => AccessKind::ExclusiveLoan,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ActiveLoan {
@@ -200,11 +224,7 @@ impl Checker<'_> {
     ) -> Result<bool, OwnershipCheckingError> {
         let canonical = self.canonical_borrow_place(place, state);
         // Value delivery copies Copyable places, including member projections.
-        let access = if access == AccessKind::Move && !move_only {
-            AccessKind::Read
-        } else {
-            access
-        };
+        let access = from_loan_access(effective_access_kind(to_loan_access(access), move_only));
         // Reservation conflicts are diagnosed at the attempted mutation/move, before
         // non-owning capability errors can obscure the active receiver protection.
         if matches!(
@@ -335,26 +355,18 @@ impl Checker<'_> {
                     .is_some_and(|symbol| symbol.kind() == SymbolKind::Field),
             };
             overlaps
-                && !(matches!(access, AccessKind::Read | AccessKind::SharedLoan)
-                    && (loan.kind == LoanKind::Shared
-                        || matches!(loan.owner, ActiveLoanOwner::ReservedReceiver(_))))
+                && access_conflicts_with_loan(
+                    to_loan_access(access),
+                    loan.kind,
+                    matches!(loan.owner, ActiveLoanOwner::ReservedReceiver(_)),
+                )
         });
         if let Some(conflict) = conflict {
-            let message = match access {
-                AccessKind::Read => "read conflicts with an active exclusive loan",
-                AccessKind::Move => "move conflicts with an active loan",
-                AccessKind::Mutation => "mutation conflicts with an active loan",
-                AccessKind::SharedLoan | AccessKind::ExclusiveLoan => {
-                    "new loan conflicts with an active loan"
-                }
-            };
+            let message = loan_conflict_message(to_loan_access(access));
             self.emit_loan_conflict(primary, conflict.origin, message)?;
             return Ok(false);
         }
-        if matches!(
-            access,
-            AccessKind::Mutation | AccessKind::ExclusiveLoan | AccessKind::Move
-        ) {
+        if is_write_or_exclusive_access(to_loan_access(access)) {
             state.nullable_views.remove(&place.root());
         }
         Ok(true)
@@ -704,10 +716,12 @@ impl Checker<'_> {
     }
 
     fn field_root_can_inout(&self, root: SymbolId) -> bool {
-        self.names.symbols().get(root.index()).is_none_or(|symbol| {
-            symbol.kind() != SymbolKind::Field
-                || self.current_receiver_mode == Some(ParameterMode::Inout)
-        })
+        let is_field = self
+            .names
+            .symbols()
+            .get(root.index())
+            .is_some_and(|symbol| symbol.kind() == SymbolKind::Field);
+        field_root_can_inout(is_field, self.current_receiver_mode)
     }
 
     fn expression_nominal_kind(&self, expression: ExpressionId) -> Option<NominalKind> {

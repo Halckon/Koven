@@ -1110,6 +1110,7 @@
   <path d="M 49892 3900 C 49892 3932, 49892 3932, 49892 3964" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 49892 4056 C 49892 4088, 49892 4088, 49892 4120" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 49892 4212 C 49892 4244, 49892 4244, 49892 4276" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 49892 4368 C 49892 4400, 49892 4400, 49892 4432" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3405,4 +3406,9 @@
   <text x="49892" y="4317" text-anchor="middle" font-size="13">F6 第四十一片 type_</text>
   <text x="49892" y="4335" text-anchor="middle" font-size="13">checking/borro</text>
   <text x="49892" y="4353" text-anchor="middle" font-size="13">w_result 借用返回…</text>
+  <rect x="49772" y="4432" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="49892" y="4455" text-anchor="middle" font-size="13" font-weight="600">SPEC-0542</text>
+  <text x="49892" y="4473" text-anchor="middle" font-size="13">F6 第四十二片 owner</text>
+  <text x="49892" y="4491" text-anchor="middle" font-size="13">ship_checking/</text>
+  <text x="49892" y="4509" text-anchor="middle" font-size="13">loan_conflict…</text>
 </svg>

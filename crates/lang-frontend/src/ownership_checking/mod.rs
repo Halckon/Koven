@@ -21,6 +21,11 @@ mod error;
 mod handoff;
 mod iteration;
 mod iteration_source;
+mod loan_conflict_kernel;
+#[cfg(kani)]
+mod loan_conflict_kernel_kani;
+#[cfg(test)]
+mod loan_conflict_kernel_tests;
 mod loop_no_carry;
 mod map_iteration;
 mod map_iteration_validation;
