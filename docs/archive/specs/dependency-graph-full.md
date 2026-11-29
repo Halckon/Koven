@@ -541,6 +541,7 @@ subgraph Gactive["现行 active"]
   S0551["S0551<br/>F6 第四十九片 ownership_checking/handoff 与 const_handoff 交接身份门双轨证明"]
   S0552["S0552<br/>F6 第五十片 type_checking/constant_graph SCC 循环过滤与短路自环检测双轨证明"]
   S0553["S0553<br/>F6 第五十一片 ownership_checking/loop_no_carry 8 阶段生命周期状态机与锁存双轨证明"]
+  S0554["S0554<br/>F6 第五十二片 ownership_checking/borrow_last_use 借用存活闭包、死绑定划分与直线表达式过滤双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1661,6 +1662,7 @@ S0549 --> S0550
 S0550 --> S0551
 S0551 --> S0552
 S0552 --> S0553
+S0553 --> S0554
 ```
 
 ## 节点链接
@@ -2197,6 +2199,7 @@ S0552 --> S0553
 | SPEC-0551 | active | [0551-f6-handoff-gate-machine-proof.md](../../specs/active/0551-f6-handoff-gate-machine-proof.md) |
 | SPEC-0552 | active | [0552-f6-constant-graph-machine-proof.md](../../specs/active/0552-f6-constant-graph-machine-proof.md) |
 | SPEC-0553 | active | [0553-f6-loop-no-carry-machine-proof.md](../../specs/active/0553-f6-loop-no-carry-machine-proof.md) |
+| SPEC-0554 | active | [0554-f6-borrow-last-use-machine-proof.md](../../specs/active/0554-f6-borrow-last-use-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

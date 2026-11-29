@@ -2,6 +2,11 @@
 #![allow(unexpected_cfgs)]
 
 mod borrow_last_use;
+mod borrow_last_use_kernel;
+#[cfg(kani)]
+mod borrow_last_use_kernel_kani;
+#[cfg(test)]
+mod borrow_last_use_kernel_tests;
 mod borrow_result;
 mod callable_provenance;
 mod capture;
