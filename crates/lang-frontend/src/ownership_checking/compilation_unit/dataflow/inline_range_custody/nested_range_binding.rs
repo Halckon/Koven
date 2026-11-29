@@ -93,9 +93,11 @@ fn lexical_binding(
     else {
         return None;
     };
+    // Keep the authored initializer ID; a Group is transparent only for
+    // comparison to the exact typed provider call, never to arbitrary wrappers.
     if checker.marker_symbol(*name).copied() != Some(owner)
         || checker.marker_symbol(*formed_name).copied() != Some(binding)
-        || *initializer != carrier
+        || checker.borrow_result_call(*initializer) != Some(carrier)
     {
         return None;
     }

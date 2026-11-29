@@ -132,13 +132,13 @@ impl Checker<'_> {
         let saved_inline = inline_scope.map(|scope| self.inline_range.replace(scope));
         let selected_nested =
             self.enter_exact_nested_local_binding(marker, name, initializer, actual, &state);
-        let nested_range_binding =
-            call.filter(|carrier| *carrier == initializer)
-                .is_some_and(|carrier| {
-                    super::inline_range_custody::nested_range_binding::arm(
-                        self, name, carrier, actual, &state,
-                    )
-                });
+        // The result-call query traverses only Group wrappers; the custody
+        // gate independently checks the exact declared initializer and endpoint.
+        let nested_range_binding = call.is_some_and(|carrier| {
+            super::inline_range_custody::nested_range_binding::arm(
+                self, name, carrier, actual, &state,
+            )
+        });
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;

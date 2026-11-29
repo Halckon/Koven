@@ -67,7 +67,11 @@ pub(super) fn bind(
         return;
     };
     if site.binding != binding
-        || site.caller != planner.checker.unit_expression(initializer)
+        || planner
+            .checker
+            .borrow_result_call(initializer)
+            .map(|carrier| planner.checker.unit_expression(carrier))
+            != Some(site.caller)
         || !actual_pending(state, &rows)
         || state.nested_range_held.is_some()
     {

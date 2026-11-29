@@ -143,3 +143,183 @@ fn nested_shared_list_range_binding_keeps_both_borrow_calls_until_owner_delivery
         assert!(verify_program(&program).is_err());
     }
 }
+
+// Keep the unchanged fixture as a paired control; exercise only transparent Groups.
+#[test]
+fn grouped_lexical_nested_range_keeps_exact_carrier_on_ordinary_unit() {
+    const CARRIER: &str = "take(second(first(xs)), 1)";
+    assert_eq!(CORE.matches(CARRIER).count(), 1);
+    let grouped = CORE.replacen(CARRIER, &format!("({CARRIER})"), 1);
+    let mut observations = Vec::new();
+    for rooted in [false, true] {
+        for (name, consumer) in [("plain", CORE), ("grouped", grouped.as_str())] {
+            let observation = observe_group_boundary(consumer, rooted);
+            eprintln!("lexical Range {name}/{rooted}: {observation:?}");
+            observations.push((name, rooted, observation));
+        }
+    }
+    assert_eq!(observations.len(), 4);
+    for (name, rooted, observation) in observations {
+        assert!(
+            matches!(observation, Ok((true, true, [2, 1, 1]))),
+            "exact {name} route ({rooted}): {observation:?}"
+        );
+    }
+}
+
+fn observe_group_boundary(
+    consumer: &str,
+    rooted: bool,
+) -> Result<(bool, bool, [usize; 3]), String> {
+    use crate::ssa::{
+        unit_lower,
+        unit_lower_test_support::{declaration, parsed},
+    };
+    use lang_frontend::{
+        name_resolution::{SymbolKind, index_compilation_unit, resolve_compilation_unit_names},
+        ownership_checking::check_compilation_unit_ownership,
+        type_checking::{check_compilation_unit_types, complete_compilation_unit_types},
+    };
+
+    let mut sources = SourceMap::new();
+    let stdlib = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
+    let merged = format!(
+        "{}\n{consumer}",
+        stdlib.strip_prefix("package koven.algorithms\n").unwrap()
+    );
+    let application = format!("package app\nimport koven.algorithms.take\n{consumer}");
+    let (provider_source, provider) = parsed(&mut sources, "ranges.ko", stdlib);
+    let text = if rooted { &application } else { &merged };
+    let app_source = sources
+        .add_source("main.ko", text)
+        .map_err(|e| format!("source: {e:?}"))?;
+    let lexed =
+        lang_frontend::lexer::lex(&sources, app_source).map_err(|e| format!("lexer API: {e:?}"))?;
+    if !lexed.diagnostics().is_empty() {
+        return Err(format!("lexer: {:?}", lexed.diagnostics()));
+    }
+    let app = lang_frontend::parser::parse_file(&sources, &lexed)
+        .map_err(|e| format!("parser API: {e:?}"))?;
+    if !app.diagnostics().is_empty() {
+        return Err(format!("parser: {:?}", app.diagnostics()));
+    }
+    let inputs = if rooted {
+        vec![
+            SourceUnitInput::new(
+                "std",
+                "koven/algorithms/ranges.ko",
+                provider_source,
+                &provider,
+            ),
+            SourceUnitInput::new("app", "app/main.ko", app_source, &app),
+        ]
+    } else {
+        vec![SourceUnitInput::memory_document(app_source, &app)]
+    };
+    let (environment, mut types) = standard_environments();
+    let authorized = if rooted { provider_source } else { app_source };
+    types.authorize_range_source(&sources, authorized).unwrap();
+    types
+        .authorize_range_extension_source(&sources, authorized)
+        .unwrap();
+    let index = index_compilation_unit(&sources, &inputs).map_err(|e| format!("index: {e:?}"))?;
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .map_err(|e| format!("names API: {e:?}"))?
+        .validate()
+        .map_err(|e| format!("names validation: {e:?}"))?;
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types)
+        .map_err(|e| format!("types API: {e:?}"))?;
+    complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed)
+        .map_err(|e| format!("final type admission: {e:?}"))?;
+    let typed = typed
+        .validate()
+        .map_err(|e| format!("type validation: {e:?}"))?;
+
+    let owned = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+        .map_err(|e| format!("ownership API: {e:?}"))?;
+    let diagnostics: Vec<_> = owned
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()),
+                diagnostic.message(),
+            )
+        })
+        .collect();
+    if !diagnostics.is_empty() || !owned.deferred().is_empty() {
+        return Err(format!(
+            "ownership: {diagnostics:?}; deferred: {:?}",
+            owned.deferred()
+        ));
+    }
+    let owned = owned
+        .validate()
+        .map_err(|e| format!("ownership validation: {e:?}"))?;
+    let bindings = owned.ownership().borrow_results().bindings();
+    let checked_binding = bindings.len() == 1;
+    let packet = if let [binding] = bindings {
+        owned
+            .nested_range_binding(binding.binding())
+            .is_some_and(|receipt| {
+                let [carrier, second, first] = receipt.source_chain();
+                let authored = app
+                    .ast()
+                    .expressions()
+                    .get(binding.initializer().expression())
+                    .unwrap();
+                let actual = matches!(
+                    authored.payload(),
+                    lang_frontend::parser::Expression::Group { expression }
+                        if *expression == carrier.call().expression()
+                ) || binding.initializer() == carrier.call();
+                actual
+                    && binding.source_loan() == Some(carrier)
+                    && carrier.argument() == second.call()
+                    && second.argument() == first.call()
+            })
+    } else {
+        false
+    };
+    let entry = if rooted {
+        declaration(&names, "app", "main")
+    } else {
+        names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.name() == "main" && d.kind() == SymbolKind::Function)
+            .unwrap()
+            .id()
+    };
+    let (program, entry) = unit_lower::lower_scalar_unit_with_entry(
+        &sources, &inputs, &names, &types, &typed, &owned, entry,
+    )
+    .map_err(|e| {
+        format!(
+            "ordinary lowering: {:?}, {:?}; binding={checked_binding}, packet={packet}",
+            e.kind,
+            e.span.and_then(|span| sources.slice(span).ok())
+        )
+    })?;
+    verify_program(&program).map_err(|e| format!("SSA verification: {e:?}; packet={packet}"))?;
+    crate::llvm::render_verified_program_with_entry(&program, entry)
+        .map_err(|e| format!("LLVM entry: {e:?}; packet={packet}"))?;
+    let caller = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let mut shape = [0, 0, 0];
+    for instruction in &caller.instructions {
+        match instruction.operation {
+            Operation::BorrowCall { .. } => shape[0] += 1,
+            Operation::RangeCall { .. } => shape[1] += 1,
+            Operation::RangeEnd { .. } => shape[2] += 1,
+            _ => {}
+        }
+    }
+    Ok((checked_binding, packet, shape))
+}

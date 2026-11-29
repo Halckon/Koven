@@ -631,12 +631,22 @@ impl RefineInputs<'_> {
                 .then(|| self.references.get(&(span.start(), span.end())).copied())
                 .flatten()
         };
+        // The ownership receipt names the source-qualified provider, not the
+        // authored Group retained by the binding. Do not cross other AST nodes.
+        let mut initializer = binding.initializer().expression();
+        loop {
+            match ast.get(initializer).ok()?.payload() {
+                Expression::Group { expression } => initializer = *expression,
+                _ => break,
+            }
+        }
         if binding.storage() != BorrowBindingStorage::NewRangeDescriptor
             || symbol.source_unit() != self.source_unit
             || root.source_unit() != self.source_unit
             || !matches!(binding.origin(), UnitLoanTarget::Place(place)
                 if place.is_root() && place.root() == root)
-            || binding.initializer() != carrier.call()
+            || binding.initializer().source_unit() != self.source_unit
+            || UnitExpressionId::new(self.source_unit, initializer) != carrier.call()
             || binding.source_loan() != Some(carrier)
             || carrier.argument() != second.call()
             || second.argument() != first.call()
