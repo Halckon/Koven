@@ -3,8 +3,7 @@ pub(in crate::ssa::refine) mod admission {
     use super::*;
     use lang_frontend::{
         ownership_checking::{
-            UnitDropPoint, UnitIterationCleanupAction, UnitLoanAction, UnitLoanActionCoverage,
-            UnitLoanTarget,
+            UnitDropPoint, UnitIterationCleanupAction, UnitLoanAction, UnitLoanTarget,
         },
         type_checking::{BuiltinType, UnitCallableTarget, UnitTypeKind},
     };
@@ -20,78 +19,95 @@ pub(in crate::ssa::refine) mod admission {
             let item = inputs.function_item.ok_or_else(|| invalid(inputs.span))?;
             let callable = UnitItemId::new(inputs.source_unit, item);
             let fail = || error(LoweringErrorKind::MissingFact, inputs.span);
-            for observation in inputs.owned.loan_action_observations() {
-                for region in observation.regions().iter().filter(|r| {
-                    r.protocol_version() == 1
-                        && r.coverage() == UnitLoanActionCoverage::Complete
-                        && r.callable() == Some(callable)
-                }) {
-                    if observation.source() != inputs.source_unit
-                        || !observation.owns_region(region)
-                        || region.call() != call
-                        || !result.entries.is_empty()
-                    {
-                        return Err(fail());
-                    }
-                    let ids = region.action_ids().collect::<Vec<_>>();
-                    let actions = ids
-                        .iter()
-                        .map(|id| observation.action(id).ok_or_else(fail))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let operands = operands(inputs, call, &actions)?;
-                    let caller_key = inputs
-                        .source_plan
-                        .source(inputs.source_token)
-                        .ok_or_else(fail)?;
-                    let UnitCallableTarget::Declaration(id) = caller_key.target() else {
-                        return Err(fail());
-                    };
-                    let declaration = inputs
-                        .names
-                        .names()
-                        .index()
-                        .declarations()
-                        .iter()
-                        .find(|d| d.id() == id)
-                        .ok_or_else(fail)?;
-                    if UnitItemId::new(declaration.source_unit(), declaration.root()) != callable {
-                        return Err(fail());
-                    }
-                    let caller = *inputs.function_ids.get(caller_key).ok_or_else(fail)?;
-                    let site = inputs
-                        .source_plan
-                        .call_site(inputs.source_token, call)
-                        .ok_or_else(fail)?;
-                    if !site.delegation().is_empty() {
-                        return Err(fail());
-                    }
-                    let callee = *inputs
-                        .function_ids
-                        .get(site.dispatch_key().ok_or_else(fail)?)
-                        .ok_or_else(fail)?;
-                    if callee == caller {
-                        return Err(fail());
-                    }
-                    let ty = inputs
-                        .concrete(inputs.typed.call(call).ok_or_else(fail)?.return_type())
-                        .ok_or_else(fail)?;
-                    let returns_value = match inputs.typed.types().get(ty) {
-                        Some(UnitTypeKind::Builtin(BuiltinType::Int)) => true,
-                        Some(UnitTypeKind::Builtin(BuiltinType::Unit)) => false,
-                        _ => return Err(fail()),
-                    };
-                    result.entries.push(Plan {
-                        ids,
-                        callable,
-                        caller,
-                        call,
-                        callee,
-                        operands,
-                        returns_value,
-                        stage: 0,
-                        block: None,
-                    });
+            let observations = inputs.owned.loan_action_observations();
+            let rows: std::borrow::Cow<'_, [(usize, usize)]> = match inputs.drop_index {
+                Some(index) => index.temporary_region_rows(callable, observations).into(),
+                None => observations
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(catalog, observation)| {
+                        observation.regions().iter().enumerate().filter_map(
+                            move |(ordinal, region)| {
+                                (super::super::drop_index::temporary_regions::callable_of(region)
+                                    == Some(callable))
+                                .then_some((catalog, ordinal))
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            };
+            // Keep the original order and validate each row, including duplicates and foreign catalogs.
+            for &(catalog, ordinal) in rows.iter() {
+                #[cfg(test)]
+                super::drop_lookup_work::visit_region(false);
+                let observation = observations.get(catalog).ok_or_else(fail)?;
+                let region = observation.regions().get(ordinal).ok_or_else(fail)?;
+                if observation.source() != inputs.source_unit
+                    || !observation.owns_region(region)
+                    || region.call() != call
+                    || !result.entries.is_empty()
+                {
+                    return Err(fail());
                 }
+                let ids = region.action_ids().collect::<Vec<_>>();
+                let actions = ids
+                    .iter()
+                    .map(|id| observation.action(id).ok_or_else(fail))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let operands = operands(inputs, call, &actions)?;
+                let caller_key = inputs
+                    .source_plan
+                    .source(inputs.source_token)
+                    .ok_or_else(fail)?;
+                let UnitCallableTarget::Declaration(id) = caller_key.target() else {
+                    return Err(fail());
+                };
+                let declaration = inputs
+                    .names
+                    .names()
+                    .index()
+                    .declarations()
+                    .get(id.index())
+                    .filter(|d| d.id() == id)
+                    .ok_or_else(fail)?;
+                if UnitItemId::new(declaration.source_unit(), declaration.root()) != callable {
+                    return Err(fail());
+                }
+                let caller = *inputs.function_ids.get(caller_key).ok_or_else(fail)?;
+                let site = inputs
+                    .source_plan
+                    .call_site(inputs.source_token, call)
+                    .ok_or_else(fail)?;
+                if !site.delegation().is_empty() {
+                    return Err(fail());
+                }
+                let callee = *inputs
+                    .function_ids
+                    .get(site.dispatch_key().ok_or_else(fail)?)
+                    .ok_or_else(fail)?;
+                if callee == caller {
+                    return Err(fail());
+                }
+                let ty = inputs
+                    .concrete(inputs.typed.call(call).ok_or_else(fail)?.return_type())
+                    .ok_or_else(fail)?;
+                let returns_value = match inputs.typed.types().get(ty) {
+                    Some(UnitTypeKind::Builtin(BuiltinType::Int)) => true,
+                    Some(UnitTypeKind::Builtin(BuiltinType::Unit)) => false,
+                    _ => return Err(fail()),
+                };
+                result.entries.push(Plan {
+                    ids,
+                    callable,
+                    caller,
+                    call,
+                    callee,
+                    operands,
+                    returns_value,
+                    stage: 0,
+                    block: None,
+                });
             }
             Ok(result)
         }
@@ -116,12 +132,16 @@ pub(in crate::ssa::refine) mod admission {
         else {
             return Err(fail());
         };
-        let contracts = inputs
-            .owned
-            .call_argument_contracts()
-            .iter()
-            .filter(|c| c.call() == call)
-            .collect::<Vec<_>>();
+        let contracts = inputs.owned.call_argument_contracts();
+        let contract_rows: std::borrow::Cow<'_, [usize]> = match inputs.drop_index {
+            Some(index) => index.argument_contract_rows(call, contracts).into(),
+            None => contracts
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, row)| (row.call() == call).then_some(ordinal))
+                .collect::<Vec<_>>()
+                .into(),
+        };
         let point = UnitDropPoint::CallReturn(call);
         let drops = inputs.owned.drops();
         let at_return: std::borrow::Cow<'_, [usize]> = match inputs.drop_index {
@@ -140,17 +160,23 @@ pub(in crate::ssa::refine) mod admission {
                 |index| index.call_loan_count(call, loans),
             )
         };
+        let end_facts = inputs.owned.direct_call_loan_ends();
+        let end_count = || {
+            inputs.drop_index.map_or_else(
+                || {
+                    end_facts
+                        .iter()
+                        .filter(|row| row.loan().call() == call)
+                        .count()
+                },
+                |index| index.direct_call_end_count(call, end_facts),
+            )
+        };
         if actions.len() != 3 * n
             || raw.len() != n
-            || contracts.len() != n
+            || contract_rows.len() != n
             || loan_count() != n
-            || inputs
-                .owned
-                .direct_call_loan_ends()
-                .iter()
-                .filter(|f| f.loan().call() == call)
-                .count()
-                != n
+            || end_count() != n
         {
             return Err(fail());
         }
@@ -175,18 +201,42 @@ pub(in crate::ssa::refine) mod admission {
                 return Err(fail());
             };
             let id = UnitExpressionId::new(inputs.source_unit, raw[index].value);
-            let matching = contracts
+            let mut matching = contract_rows
                 .iter()
-                .copied()
-                .filter(|c| c.argument() == id)
-                .collect::<Vec<_>>();
-            let [contract] = matching.as_slice() else {
+                .filter_map(|&ordinal| contracts.get(ordinal))
+                .filter(|contract| {
+                    #[cfg(test)]
+                    super::drop_lookup_work::compare_one_contract();
+                    contract.call() == call && contract.argument() == id
+                });
+            let contract = matching.next().ok_or_else(fail)?;
+            if matching.next().is_some() {
                 return Err(fail());
-            };
+            }
             let actual_loan = || {
                 inputs.drop_index.map_or_else(
                     || loans.iter().filter(|fact| *fact == begin).count() == 1,
                     |index| index.exact_call_loan(call, id, loans) == Some(begin),
+                )
+            };
+            let actual_end = || {
+                let matches_end =
+                    |fact: &lang_frontend::ownership_checking::UnitDirectCallLoanEndFact| {
+                        #[cfg(test)]
+                        super::drop_lookup_work::compare_one_end();
+                        fact.loan() == begin && fact.point() == point
+                    };
+                inputs.drop_index.map_or_else(
+                    || end_facts.iter().filter(|fact| matches_end(fact)).count() == 1,
+                    |index| {
+                        index
+                            .direct_call_end_rows(point, end_facts)
+                            .iter()
+                            .filter_map(|&ordinal| end_facts.get(ordinal))
+                            .filter(|fact| matches_end(fact))
+                            .count()
+                            == 1
+                    },
                 )
             };
             if begin.call() != call
@@ -199,13 +249,7 @@ pub(in crate::ssa::refine) mod admission {
                     .iter()
                     .any(|a| a.parameter_index == argument.parameter_index())
                 || !actual_loan()
-                || inputs
-                    .owned
-                    .direct_call_loan_ends()
-                    .iter()
-                    .filter(|f| f.loan() == begin && f.point() == point)
-                    .count()
-                    != 1
+                || !actual_end()
                 || *end_point != point
                 || *drop_point != point
                 || drop.point() != point
@@ -757,6 +801,89 @@ pub(in crate::ssa) mod drop_lookup_work {
 
     thread_local! {
         static ROWS: Cell<Option<usize>> = const { Cell::new(None) };
+        static ENDS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static CONTRACTS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static REGIONS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::ssa::refine) fn visit_region(indexing: bool) {
+        if let Some((indexed, checked)) = REGIONS.get() {
+            REGIONS.set(Some((
+                indexed + usize::from(indexing),
+                checked + usize::from(!indexing),
+            )));
+        }
+    }
+
+    pub(in crate::ssa) fn observe_region_index<T>(
+        lower: impl FnOnce() -> T,
+    ) -> (T, (usize, usize)) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                REGIONS.set(None);
+            }
+        }
+        assert!(REGIONS.replace(Some((0, 0))).is_none());
+        let _reset = Reset;
+        let result = lower();
+        (result, REGIONS.take().unwrap())
+    }
+
+    pub(in crate::ssa::refine) fn index_one_contract() {
+        if let Some((indexed, compared)) = CONTRACTS.get() {
+            CONTRACTS.set(Some((indexed + 1, compared)));
+        }
+    }
+
+    pub(super) fn compare_one_contract() {
+        if let Some((indexed, compared)) = CONTRACTS.get() {
+            CONTRACTS.set(Some((indexed, compared + 1)));
+        }
+    }
+
+    pub(in crate::ssa) fn observe_contract_index<T>(
+        lower: impl FnOnce() -> T,
+    ) -> (T, (usize, usize)) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                CONTRACTS.set(None);
+            }
+        }
+        assert!(CONTRACTS.replace(Some((0, 0))).is_none());
+        let _reset = Reset;
+        let result = lower();
+        (result, CONTRACTS.take().unwrap())
+    }
+
+    pub(in crate::ssa::refine) fn index_one_end() {
+        ENDS.with(|counts| {
+            if let Some((indexed, compared)) = counts.get() {
+                counts.set(Some((indexed + 1, compared)));
+            }
+        });
+    }
+
+    pub(super) fn compare_one_end() {
+        ENDS.with(|counts| {
+            if let Some((indexed, compared)) = counts.get() {
+                counts.set(Some((indexed, compared + 1)));
+            }
+        });
+    }
+
+    pub(in crate::ssa) fn observe_end_index<T>(lower: impl FnOnce() -> T) -> (T, (usize, usize)) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ENDS.with(|counts| counts.set(None));
+            }
+        }
+        ENDS.with(|counts| assert!(counts.replace(Some((0, 0))).is_none()));
+        let _reset = Reset;
+        let result = lower();
+        (result, ENDS.with(|counts| counts.take().unwrap()))
     }
 
     pub(super) fn visit() {

@@ -1,8 +1,10 @@
 //! Shared Refine handoff indices: subset scope, preparation, and exact emission point.
+mod argument_contracts;
 #[cfg(test)]
 mod array_iteration_work;
 #[cfg(test)]
 mod construction_work;
+mod direct_call_ends;
 mod exact_call_loans;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
@@ -10,6 +12,7 @@ pub(super) mod guarded_capture_work;
 mod nullable_when_work;
 #[cfg(test)]
 mod range_use_work;
+pub(super) mod temporary_regions;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
@@ -71,7 +74,9 @@ pub(in crate::ssa) struct RefineDropIndex {
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
-    direct_call_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    argument_contracts: OnceCell<argument_contracts::Rows>,
+    direct_call_ends: OnceCell<direct_call_ends::Rows>,
+    temporary_regions: OnceCell<temporary_regions::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
@@ -583,27 +588,6 @@ impl RefineDropIndex {
         });
         rows.get(&key)
             .is_some_and(|origins| origins.contains(&origin))
-    }
-
-    /// Keep the real direct end sequence and point-relative drop counts.
-    pub(super) fn direct_call_end_rows(
-        &self,
-        point: UnitDropPoint,
-        facts: &[UnitDirectCallLoanEndFact],
-    ) -> &[usize] {
-        if facts.is_empty() {
-            return &[];
-        }
-        self.direct_call_ends
-            .get_or_init(|| {
-                let mut rows = HashMap::<_, Vec<_>>::new();
-                for (ordinal, fact) in facts.iter().enumerate() {
-                    rows.entry(fact.point()).or_default().push(ordinal);
-                }
-                rows
-            })
-            .get(&point)
-            .map_or(&[], Vec::as_slice)
     }
 
     /// Borrow binding retirement can share a point with other ends. Preserve
