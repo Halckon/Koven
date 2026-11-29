@@ -36,11 +36,18 @@ impl Resolver<'_> {
                 }
             })
             .is_some_and(|binding| match binding {
-                Binding::Functions(_) => namespace == Namespace::Value,
-                Binding::Single(symbol) => matches!(
-                    self.symbols[symbol.0].kind(),
-                    SymbolKind::Field | SymbolKind::TypeParameter
-                ),
+                Binding::Functions(_) => {
+                    super::super::kernel::is_forbidden_companion_constant_binding(
+                        namespace, true, None,
+                    )
+                }
+                Binding::Single(symbol) => {
+                    super::super::kernel::is_forbidden_companion_constant_binding(
+                        namespace,
+                        false,
+                        Some(self.symbols[symbol.0].kind()),
+                    )
+                }
             });
         let (code, message) = if forbidden {
             (

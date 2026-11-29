@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 487 份"))
+ARCH(("已完成<br/>archive 495 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -20,14 +20,27 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0519["S0519<br/>F6 第十九片 lambda 块体循环分派、分号跳过、缺失闭合与 const val 守卫双轨证明"]
-  S0520["S0520<br/>F6 第二十片 borrow_result 与 declaration_head 借用返回、局部借用守卫与扩展接收者前瞻双轨证明"]
-  S0521["S0521<br/>F6 第二十一片 declaration 常量恢复、函数返回分派、参数模式前瞻与值参数守卫双轨证明"]
-  S0522["S0522<br/>F6 第二十二片 operator 非法相邻运算符、表达式/类型起始、毒化层级与中缀规则表双轨证明"]
-  S0523["S0523<br/>F6 第二十三片 expression 前缀运算符、when 条件分派、return 守卫、括号分组尾与字符串闭合双轨证明"]
-  S0524["S0524<br/>F6 第二十四片 class 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明"]
-  S0525["S0525<br/>F6 第二十五片 core 递归守卫、逆向有效词法扫描与上下文传播双轨证明"]
-  S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
+  S0529["S0529<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
+  S0530["S0530<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
+  S0531["S0531<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
+  S0532["S0532<br/>F6 第三十片 lexer/numeric_and_words 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明"]
+  S0533["S0533<br/>F6 第三十一片 source 行索引、换行查询、列检查点与 UTF-16 偏移双轨证明"]
+  S0534["S0534<br/>F6 第三十二片 formatting 保守格式化分隔符栈、缩进与水平空白规则双轨证明"]
+  S0535["S0535<br/>F6 第三十三片 diagnostic 错误码解析、单行文本校验、目录去重与排序秩双轨证明"]
+  S0536["S0536<br/>F6 第三十四片 name_resolution 作用域链、插入重载与引用优先级双轨证明"]
+  S0537["S0537<br/>F6 第三十五片 type_checking/argument_mapping 实参映射与参数模式兼容性双轨证明"]
+  S0538["S0538<br/>F6 第三十六片 type_checking/literal_value 整数字面量幅值解码双轨证明"]
+  S0539["S0539<br/>F6 第三十七片 ownership_checking/capture_rules 闭包捕获作用域、源码包含与传递能力半格双轨证明"]
+  S0540["S0540<br/>F6 第三十八片 type_checking/integer_range 整数内建与范围运算派发双轨证明"]
+  S0541["S0541<br/>F6 第三十九片 type_checking/constant_value 常量整数运算与字符串长度不变量双轨证明"]
+  S0542["S0542<br/>F6 第四十片 ownership_checking/place_overlap 逻辑 Place 重叠与元素索引别名双轨证明"]
+  S0543["S0543<br/>F6 第四十一片 type_checking/borrow_result 借用返回来源与文本存储原语签名双轨证明"]
+  S0544["S0544<br/>F6 第四十二片 ownership_checking/loan_conflict 借用冲突矩阵与访问降级双轨证明"]
+  S0545["S0545<br/>F6 第四十三片 type_checking/expression_use 表达式语境与 inout 存储解包双轨证明"]
+  S0546["S0546<br/>F6 第四十四片 type_checking/source_authority、rc 与 string 来源授权与内建所有权模式双轨证明"]
+  S0547["S0547<br/>F6 第四十五片 type_checking/flow_effects 布尔抽象代数、反向需求与流版本恢复双轨证明"]
+  S0548["S0548<br/>F6 第四十六片 type_checking/nullable_when 与 control_body 域互斥与尾表达式解包双轨证明"]
+  S0549["S0549<br/>F6 第四十七片 type_checking/flow_effects（when_prefix 与 syntactic_jumps）前缀扫描与语法必停双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -41,13 +54,26 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
-S0519 --> S0520
-S0520 --> S0521
-S0521 --> S0522
-S0522 --> S0523
-S0523 --> S0524
-S0524 --> S0525
-S0525 --> S0526
+S0529 --> S0530
+S0530 --> S0531
+S0531 --> S0532
+S0532 --> S0533
+S0533 --> S0534
+S0534 --> S0535
+S0535 --> S0536
+S0536 --> S0537
+S0537 --> S0538
+S0538 --> S0539
+S0539 --> S0540
+S0540 --> S0541
+S0541 --> S0542
+S0542 --> S0543
+S0543 --> S0544
+S0544 --> S0545
+S0545 --> S0546
+S0546 --> S0547
+S0547 --> S0548
+S0548 --> S0549
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -58,7 +84,7 @@ ARCH --> S0338
 ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
-ARCH --> S0519
+ARCH --> S0529
 ```
 
 ## 节点链接
@@ -75,14 +101,27 @@ ARCH --> S0519
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0519 | active | [0519-f6-lambda-body-machine-proof.md](active/0519-f6-lambda-body-machine-proof.md) |
-| SPEC-0520 | active | [0520-f6-borrow-result-and-head-machine-proof.md](active/0520-f6-borrow-result-and-head-machine-proof.md) |
-| SPEC-0521 | active | [0521-f6-declaration-machine-proof.md](active/0521-f6-declaration-machine-proof.md) |
-| SPEC-0522 | active | [0522-f6-operator-machine-proof.md](active/0522-f6-operator-machine-proof.md) |
-| SPEC-0523 | active | [0523-f6-expression-machine-proof.md](active/0523-f6-expression-machine-proof.md) |
-| SPEC-0524 | active | [0524-f6-class-machine-proof.md](active/0524-f6-class-machine-proof.md) |
-| SPEC-0525 | active | [0525-f6-core-machine-proof.md](active/0525-f6-core-machine-proof.md) |
-| SPEC-0526 | active | [0526-f6-boundary-machine-proof.md](active/0526-f6-boundary-machine-proof.md) |
+| SPEC-0529 | active | [0529-f6-when-compound-machine-proof.md](active/0529-f6-when-compound-machine-proof.md) |
+| SPEC-0530 | active | [0530-f6-declaration-recovery-machine-proof.md](active/0530-f6-declaration-recovery-machine-proof.md) |
+| SPEC-0531 | active | [0531-f6-lexer-modes-machine-proof.md](active/0531-f6-lexer-modes-machine-proof.md) |
+| SPEC-0532 | active | [0532-f6-lexer-numeric-words-machine-proof.md](active/0532-f6-lexer-numeric-words-machine-proof.md) |
+| SPEC-0533 | active | [0533-f6-source-index-machine-proof.md](active/0533-f6-source-index-machine-proof.md) |
+| SPEC-0534 | active | [0534-f6-formatting-machine-proof.md](active/0534-f6-formatting-machine-proof.md) |
+| SPEC-0535 | active | [0535-f6-diagnostic-machine-proof.md](active/0535-f6-diagnostic-machine-proof.md) |
+| SPEC-0536 | active | [0536-f6-name-resolution-machine-proof.md](active/0536-f6-name-resolution-machine-proof.md) |
+| SPEC-0537 | active | [0537-f6-argument-mapping-machine-proof.md](active/0537-f6-argument-mapping-machine-proof.md) |
+| SPEC-0538 | active | [0538-f6-literal-value-machine-proof.md](active/0538-f6-literal-value-machine-proof.md) |
+| SPEC-0539 | active | [0539-f6-capture-rules-machine-proof.md](active/0539-f6-capture-rules-machine-proof.md) |
+| SPEC-0540 | active | [0540-f6-integer-range-machine-proof.md](active/0540-f6-integer-range-machine-proof.md) |
+| SPEC-0541 | active | [0541-f6-constant-value-machine-proof.md](active/0541-f6-constant-value-machine-proof.md) |
+| SPEC-0542 | active | [0542-f6-place-overlap-machine-proof.md](active/0542-f6-place-overlap-machine-proof.md) |
+| SPEC-0543 | active | [0543-f6-borrow-return-machine-proof.md](active/0543-f6-borrow-return-machine-proof.md) |
+| SPEC-0544 | active | [0544-f6-loan-conflict-machine-proof.md](active/0544-f6-loan-conflict-machine-proof.md) |
+| SPEC-0545 | active | [0545-f6-expression-use-machine-proof.md](active/0545-f6-expression-use-machine-proof.md) |
+| SPEC-0546 | active | [0546-f6-source-authority-machine-proof.md](active/0546-f6-source-authority-machine-proof.md) |
+| SPEC-0547 | active | [0547-f6-flow-effects-machine-proof.md](active/0547-f6-flow-effects-machine-proof.md) |
+| SPEC-0548 | active | [0548-f6-nullable-when-machine-proof.md](active/0548-f6-nullable-when-machine-proof.md) |
+| SPEC-0549 | active | [0549-f6-when-prefix-jumps-machine-proof.md](active/0549-f6-when-prefix-jumps-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -91,4 +130,4 @@ ARCH --> S0519
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（487 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（495 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

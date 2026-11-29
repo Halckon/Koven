@@ -7,11 +7,18 @@ use std::num::NonZeroUsize;
 
 mod adjacent_poison;
 mod angle_groups;
+mod declaration_recovery;
 mod diagnostic_anchor;
 mod ordinary_groups;
 mod owner_events;
 
 use adjacent_poison::{AdjacentPoisonTail, ElsePoisonTail};
+use declaration_recovery::{
+    RecoveryTokenEffect, can_push_paired_group_closer, classify_recovery_token_effect,
+    may_pair_recovery_group, recovery_delimiter_shield_flags, recovery_owner_baseline,
+    recovery_should_accept_soft_comma, recovery_should_stop_at_eof_or_proven_closer,
+    supertype_header_owner,
+};
 
 use ordinary_groups::{GroupClosers, OrdinaryGroups, group_delimiter};
 
@@ -638,13 +645,7 @@ impl Parser<'_> {
         let proven_groups = stops.requires_proven_groups();
         let preserves_block_separator = stops.has_block_statement_separator();
         let mut local_block_closer = None;
-        let supertype_owner = if stops.has_class_file_boundary() {
-            ClassifierHeaderOwner::File
-        } else if stops.stops_at_class_member() {
-            ClassifierHeaderOwner::Member
-        } else {
-            ClassifierHeaderOwner::Declaration
-        };
+        let supertype_owner = supertype_header_owner(stops);
         let mut unclosed_angle = false;
         let mut previous_kind = None;
         let mut next_significant = Some(first);
@@ -697,7 +698,11 @@ impl Parser<'_> {
                     break 'recovery;
                 }
             }
-            if matches!(current.kind(), LexemeKind::Eof) || proven_type_closer == Some(raw_index) {
+            if recovery_should_stop_at_eof_or_proven_closer(
+                current.kind(),
+                raw_index,
+                proven_type_closer,
+            ) {
                 break;
             }
 
@@ -714,7 +719,7 @@ impl Parser<'_> {
                 end = current.span().end();
                 continue;
             }
-            let owner_baseline = owners.last().map_or(0, |(_, depth)| *depth);
+            let owner_baseline = recovery_owner_baseline(owners.last().map(|(_, depth)| *depth));
             if delimiters.len() > owner_baseline && symbol == delimiters.last().copied() {
                 self.index = raw_index + 1;
                 end = current.span().end();
@@ -739,8 +744,12 @@ impl Parser<'_> {
             {
                 paired_groups.push((closer, delimiters.len()));
             }
-            let nested_greater = symbol == Some(Symbol::Greater) && !paired_groups.is_empty();
-            let protected_suffix = (supertype_suffix || proven_groups) && !paired_groups.is_empty();
+            let (nested_greater, protected_suffix) = recovery_delimiter_shield_flags(
+                supertype_suffix,
+                proven_groups,
+                !paired_groups.is_empty(),
+                symbol,
+            );
             let hard_stop = outside_owner
                 && !nested_greater
                 && !protected_suffix
@@ -784,7 +793,7 @@ impl Parser<'_> {
                 || (outside_owner
                     && delimiters.is_empty()
                     && (!proven_groups || paired_groups.is_empty())
-                    && (((!unclosed_angle || symbol != Some(Symbol::Comma))
+                    && ((recovery_should_accept_soft_comma(unclosed_angle, symbol)
                         && stops.contains_soft(current, symbol))
                         || (!supertype_suffix
                             && stops.has_class_file_boundary()
@@ -856,29 +865,27 @@ impl Parser<'_> {
             }
 
             // Only proven ordinary groups can shield a caller's hard delimiter.
-            let may_pair_suffix_group = supertype_suffix
-                && paired_groups.is_empty()
-                && matches!(symbol, Some(Symbol::LeftParen | Symbol::LeftBracket));
-            let may_pair_type_parameter_group = self.file_angle.is_some()
-                && stops.has_greater()
-                && matches!(
-                    symbol,
-                    Some(Symbol::LeftParen | Symbol::LeftBracket | Symbol::LeftBrace)
-                );
             if outside_owner
-                && (may_pair_suffix_group || may_pair_type_parameter_group)
+                && may_pair_recovery_group(
+                    supertype_suffix,
+                    paired_groups.is_empty(),
+                    self.file_angle.is_some(),
+                    stops,
+                    symbol,
+                )
                 && let Some(closer) = self
                     .lexical_recoveries
                     .angle_group_closer(self.lexed, raw_index)
-                && proven_type_closer.is_none_or(|limit| closer < limit)
-                && paired_groups
-                    .last()
-                    .is_none_or(|&(outer, _)| closer < outer)
+                && can_push_paired_group_closer(
+                    closer,
+                    proven_type_closer,
+                    paired_groups.last().map(|&(outer, _)| outer),
+                )
             {
                 paired_groups.push((closer, delimiters.len()));
             }
-            match current.kind() {
-                LexemeKind::Token(TokenKind::StringStart) => {
+            match classify_recovery_token_effect(current.kind()) {
+                RecoveryTokenEffect::PushStringOwner => {
                     let opener = current.span();
                     owners.push((
                         RecoveryOwner::String {
@@ -887,20 +894,20 @@ impl Parser<'_> {
                         delimiters.len(),
                     ))
                 }
-                LexemeKind::Token(TokenKind::StringEnd) => {
+                RecoveryTokenEffect::PopStringOwner => {
                     let Some((RecoveryOwner::String { .. }, delimiter_baseline)) = owners.pop()
                     else {
                         return Err(ParserInternalError::InvalidLexemeStream);
                     };
                     delimiters.truncate(delimiter_baseline);
                 }
-                LexemeKind::Token(TokenKind::InterpolationStart) => owners.push((
+                RecoveryTokenEffect::PushInterpolationOwner => owners.push((
                     RecoveryOwner::Interpolation {
                         opener: current.span().start(),
                     },
                     delimiters.len(),
                 )),
-                LexemeKind::Token(TokenKind::InterpolationEnd) => {
+                RecoveryTokenEffect::PopInterpolationOwner => {
                     let Some((RecoveryOwner::Interpolation { .. }, delimiter_baseline)) =
                         owners.pop()
                     else {
@@ -908,17 +915,9 @@ impl Parser<'_> {
                     };
                     delimiters.truncate(delimiter_baseline);
                 }
-                LexemeKind::Invalid(InvalidKind::InvalidStringEscape) => string_poison = true,
-                LexemeKind::Token(TokenKind::Symbol(Symbol::LeftParen)) => {
-                    delimiters.push(Symbol::RightParen)
-                }
-                LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBracket)) => {
-                    delimiters.push(Symbol::RightBracket)
-                }
-                LexemeKind::Token(TokenKind::Symbol(Symbol::LeftBrace)) => {
-                    delimiters.push(Symbol::RightBrace)
-                }
-                _ => {}
+                RecoveryTokenEffect::MarkStringPoison => string_poison = true,
+                RecoveryTokenEffect::PushDelimiter(closer) => delimiters.push(closer),
+                RecoveryTokenEffect::NoOp => {}
             }
             self.index = raw_index + 1;
             end = current.span().end();
@@ -939,6 +938,10 @@ mod adjacent_poison_tests;
 mod angle_group_kani;
 #[cfg(test)]
 mod angle_group_tests;
+#[cfg(kani)]
+mod declaration_recovery_kani;
+#[cfg(test)]
+mod declaration_recovery_tests;
 #[cfg(kani)]
 mod group_owner_kani;
 #[cfg(test)]

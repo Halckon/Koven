@@ -1,5 +1,8 @@
 //! 宿主显式授予 N1a 标准来源能力；不从源码文本或路径推断。
-use super::{TypeCheckingError, TypeEnvironment};
+use super::{
+    TypeCheckingError, TypeEnvironment,
+    source_authority_kernel::{decide_source_grant, is_source_authorized},
+};
 use crate::source::{SourceId, SourceMap};
 
 impl TypeEnvironment {
@@ -10,8 +13,11 @@ impl TypeEnvironment {
         source: SourceId,
     ) -> Result<(), TypeCheckingError> {
         sources.source_text(source)?;
-        if !self.text_sources.contains(&source) {
+        let decision = decide_source_grant(is_source_authorized(&self.text_sources, &source));
+        if decision.should_insert {
             self.text_sources.push(source);
+        }
+        if decision.should_advance_snapshot {
             self.advance_snapshot();
         }
         Ok(())
@@ -19,7 +25,7 @@ impl TypeEnvironment {
 
     /// 查询实际 SourceId 的文本能力，不从路径或包名推断。
     pub fn is_authorized_text_source(&self, source: SourceId) -> bool {
-        self.text_sources.contains(&source)
+        is_source_authorized(&self.text_sources, &source)
     }
 
     /// 单独授权宿主加载的标准来源登记受限 Borrow List/View 扩展签名。
@@ -30,8 +36,12 @@ impl TypeEnvironment {
         source: SourceId,
     ) -> Result<(), TypeCheckingError> {
         sources.source_text(source)?;
-        if !self.range_extension_sources.contains(&source) {
+        let decision =
+            decide_source_grant(is_source_authorized(&self.range_extension_sources, &source));
+        if decision.should_insert {
             self.range_extension_sources.push(source);
+        }
+        if decision.should_advance_snapshot {
             self.advance_snapshot();
         }
         Ok(())
@@ -39,7 +49,7 @@ impl TypeEnvironment {
 
     /// 查询独立扩展权限；既有 producer 权限不会隐式升级。
     pub fn is_authorized_range_extension_source(&self, source: SourceId) -> bool {
-        self.range_extension_sources.contains(&source)
+        is_source_authorized(&self.range_extension_sources, &source)
     }
 
     /// 授权已加载的标准来源使用受限 N1a producer/构造原语。
@@ -50,8 +60,11 @@ impl TypeEnvironment {
         source: SourceId,
     ) -> Result<(), TypeCheckingError> {
         sources.source_text(source)?;
-        if !self.range_sources.contains(&source) {
+        let decision = decide_source_grant(is_source_authorized(&self.range_sources, &source));
+        if decision.should_insert {
             self.range_sources.push(source);
+        }
+        if decision.should_advance_snapshot {
             self.advance_snapshot();
         }
         Ok(())
@@ -59,6 +72,6 @@ impl TypeEnvironment {
 
     /// 查询宿主授权；源码不能构造或扩大该能力。
     pub fn is_authorized_range_source(&self, source: SourceId) -> bool {
-        self.range_sources.contains(&source)
+        is_source_authorized(&self.range_sources, &source)
     }
 }

@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="4848" height="1492" viewBox="0 0 4848 1492" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="4848" height="3520" viewBox="0 0 4848 3520" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="4848" height="1492" fill="#ffffff"/>
+  <rect width="4848" height="3520" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，487 份）</text>
-  <rect x="384" y="30" width="2128" height="1390" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，495 份）</text>
+  <rect x="384" y="30" width="2128" height="3418" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1448" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2576" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2716" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -20,6 +20,19 @@
   <path d="M 524 936 C 524 968, 524 968, 524 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 1092 C 524 1124, 524 1124, 524 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 1248 C 524 1280, 524 1280, 524 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 1404 C 524 1436, 524 1436, 524 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 1560 C 524 1592, 524 1592, 524 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 1716 C 524 1748, 524 1748, 524 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 1872 C 524 1904, 524 1904, 524 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2028 C 524 2060, 524 2060, 524 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2184 C 524 2216, 524 2216, 524 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2340 C 524 2372, 524 2372, 524 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2496 C 524 2528, 524 2528, 524 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2652 C 524 2684, 524 2684, 524 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2808 C 524 2840, 524 2840, 524 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 2964 C 524 2996, 524 2996, 524 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 3120 C 524 3152, 524 3152, 524 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 3276 C 524 3308, 524 3308, 524 3340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1448 92, 1448 257, 2596 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1620 92, 1620 266, 2940 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -110,46 +123,111 @@
   <text x="2372" y="123" text-anchor="middle" font-size="13"> manifest 加载与诊</text>
   <text x="2372" y="141" text-anchor="middle" font-size="13">断源码片段上下文</text>
   <rect x="932" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="1052" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0519</text>
-  <text x="1052" y="261" text-anchor="middle" font-size="13">F6 第十九片 lambda</text>
-  <text x="1052" y="279" text-anchor="middle" font-size="13"> 块体循环分派、分号跳过、缺</text>
-  <text x="1052" y="297" text-anchor="middle" font-size="13">失闭合与 const va…</text>
+  <text x="1052" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0529</text>
+  <text x="1052" y="261" text-anchor="middle" font-size="13">F6 第二十七片 when_</text>
+  <text x="1052" y="279" text-anchor="middle" font-size="13">boundary/compo</text>
+  <text x="1052" y="297" text-anchor="middle" font-size="13">und 复合选择器栈扫描、…</text>
   <rect x="404" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0520</text>
-  <text x="524" y="417" text-anchor="middle" font-size="13">F6 第二十片 borrow</text>
-  <text x="524" y="435" text-anchor="middle" font-size="13">_result 与 decl</text>
-  <text x="524" y="453" text-anchor="middle" font-size="13">aration_head …</text>
+  <text x="524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0530</text>
+  <text x="524" y="417" text-anchor="middle" font-size="13">F6 第二十八片 recov</text>
+  <text x="524" y="435" text-anchor="middle" font-size="13">ery 声明主恢复循环与 t</text>
+  <text x="524" y="453" text-anchor="middle" font-size="13">rial/recovery…</text>
   <rect x="404" y="532" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0521</text>
-  <text x="524" y="573" text-anchor="middle" font-size="13">F6 第二十一片 decla</text>
-  <text x="524" y="591" text-anchor="middle" font-size="13">ration 常量恢复、函数</text>
-  <text x="524" y="609" text-anchor="middle" font-size="13">返回分派、参数模式前瞻与值…</text>
+  <text x="524" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0531</text>
+  <text x="524" y="573" text-anchor="middle" font-size="13">F6 第二十九片 lexer</text>
+  <text x="524" y="591" text-anchor="middle" font-size="13"> 模式栈、插值花括号深度、转</text>
+  <text x="524" y="609" text-anchor="middle" font-size="13">义分类与字符字面量闭合双轨…</text>
   <rect x="404" y="688" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0522</text>
-  <text x="524" y="729" text-anchor="middle" font-size="13">F6 第二十二片 opera</text>
-  <text x="524" y="747" text-anchor="middle" font-size="13">tor 非法相邻运算符、表达</text>
-  <text x="524" y="765" text-anchor="middle" font-size="13">式/类型起始、毒化层级与中…</text>
+  <text x="524" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0532</text>
+  <text x="524" y="729" text-anchor="middle" font-size="13">F6 第三十片 lexer/</text>
+  <text x="524" y="747" text-anchor="middle" font-size="13">numeric_and_wo</text>
+  <text x="524" y="765" text-anchor="middle" font-size="13">rds 数字下划线状态机、…</text>
   <rect x="404" y="844" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0523</text>
-  <text x="524" y="885" text-anchor="middle" font-size="13">F6 第二十三片 expre</text>
-  <text x="524" y="903" text-anchor="middle" font-size="13">ssion 前缀运算符、wh</text>
-  <text x="524" y="921" text-anchor="middle" font-size="13">en 条件分派、retur…</text>
+  <text x="524" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-0533</text>
+  <text x="524" y="885" text-anchor="middle" font-size="13">F6 第三十一片 sourc</text>
+  <text x="524" y="903" text-anchor="middle" font-size="13">e 行索引、换行查询、列检查</text>
+  <text x="524" y="921" text-anchor="middle" font-size="13">点与 UTF-16 偏移双…</text>
   <rect x="404" y="1000" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0524</text>
-  <text x="524" y="1041" text-anchor="middle" font-size="13">F6 第二十四片 class</text>
-  <text x="524" y="1059" text-anchor="middle" font-size="13"> 分类器策略、成员上下文规则</text>
-  <text x="524" y="1077" text-anchor="middle" font-size="13">、名称/枚举边界与非法前缀…</text>
+  <text x="524" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-0534</text>
+  <text x="524" y="1041" text-anchor="middle" font-size="13">F6 第三十二片 forma</text>
+  <text x="524" y="1059" text-anchor="middle" font-size="13">tting 保守格式化分隔符</text>
+  <text x="524" y="1077" text-anchor="middle" font-size="13">栈、缩进与水平空白规则双轨…</text>
   <rect x="404" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0525</text>
-  <text x="524" y="1197" text-anchor="middle" font-size="13">F6 第二十五片 core </text>
-  <text x="524" y="1215" text-anchor="middle" font-size="13">递归守卫、逆向有效词法扫描与</text>
-  <text x="524" y="1233" text-anchor="middle" font-size="13">上下文传播双轨证明</text>
+  <text x="524" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0535</text>
+  <text x="524" y="1197" text-anchor="middle" font-size="13">F6 第三十三片 diagn</text>
+  <text x="524" y="1215" text-anchor="middle" font-size="13">ostic 错误码解析、单行</text>
+  <text x="524" y="1233" text-anchor="middle" font-size="13">文本校验、目录去重与排序秩…</text>
   <rect x="404" y="1312" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0526</text>
-  <text x="524" y="1353" text-anchor="middle" font-size="13">F6 第二十六片 bound</text>
-  <text x="524" y="1371" text-anchor="middle" font-size="13">ary 起始集层级、Name</text>
-  <text x="524" y="1389" text-anchor="middle" font-size="13">Context 停止一致性…</text>
+  <text x="524" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0536</text>
+  <text x="524" y="1353" text-anchor="middle" font-size="13">F6 第三十四片 name_</text>
+  <text x="524" y="1371" text-anchor="middle" font-size="13">resolution 作用域</text>
+  <text x="524" y="1389" text-anchor="middle" font-size="13">链、插入重载与引用优先级双…</text>
+  <rect x="404" y="1468" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0537</text>
+  <text x="524" y="1509" text-anchor="middle" font-size="13">F6 第三十五片 type_</text>
+  <text x="524" y="1527" text-anchor="middle" font-size="13">checking/argum</text>
+  <text x="524" y="1545" text-anchor="middle" font-size="13">ent_mapping 实…</text>
+  <rect x="404" y="1624" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="1647" text-anchor="middle" font-size="13" font-weight="600">SPEC-0538</text>
+  <text x="524" y="1665" text-anchor="middle" font-size="13">F6 第三十六片 type_</text>
+  <text x="524" y="1683" text-anchor="middle" font-size="13">checking/liter</text>
+  <text x="524" y="1701" text-anchor="middle" font-size="13">al_value 整数字面…</text>
+  <rect x="404" y="1780" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="1803" text-anchor="middle" font-size="13" font-weight="600">SPEC-0539</text>
+  <text x="524" y="1821" text-anchor="middle" font-size="13">F6 第三十七片 owner</text>
+  <text x="524" y="1839" text-anchor="middle" font-size="13">ship_checking/</text>
+  <text x="524" y="1857" text-anchor="middle" font-size="13">capture_rules…</text>
+  <rect x="404" y="1936" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="1959" text-anchor="middle" font-size="13" font-weight="600">SPEC-0540</text>
+  <text x="524" y="1977" text-anchor="middle" font-size="13">F6 第三十八片 type_</text>
+  <text x="524" y="1995" text-anchor="middle" font-size="13">checking/integ</text>
+  <text x="524" y="2013" text-anchor="middle" font-size="13">er_range 整数内建…</text>
+  <rect x="404" y="2092" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2115" text-anchor="middle" font-size="13" font-weight="600">SPEC-0541</text>
+  <text x="524" y="2133" text-anchor="middle" font-size="13">F6 第三十九片 type_</text>
+  <text x="524" y="2151" text-anchor="middle" font-size="13">checking/const</text>
+  <text x="524" y="2169" text-anchor="middle" font-size="13">ant_value 常量整…</text>
+  <rect x="404" y="2248" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2271" text-anchor="middle" font-size="13" font-weight="600">SPEC-0542</text>
+  <text x="524" y="2289" text-anchor="middle" font-size="13">F6 第四十片 owners</text>
+  <text x="524" y="2307" text-anchor="middle" font-size="13">hip_checking/p</text>
+  <text x="524" y="2325" text-anchor="middle" font-size="13">lace_overlap …</text>
+  <rect x="404" y="2404" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2427" text-anchor="middle" font-size="13" font-weight="600">SPEC-0543</text>
+  <text x="524" y="2445" text-anchor="middle" font-size="13">F6 第四十一片 type_</text>
+  <text x="524" y="2463" text-anchor="middle" font-size="13">checking/borro</text>
+  <text x="524" y="2481" text-anchor="middle" font-size="13">w_result 借用返回…</text>
+  <rect x="404" y="2560" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2583" text-anchor="middle" font-size="13" font-weight="600">SPEC-0544</text>
+  <text x="524" y="2601" text-anchor="middle" font-size="13">F6 第四十二片 owner</text>
+  <text x="524" y="2619" text-anchor="middle" font-size="13">ship_checking/</text>
+  <text x="524" y="2637" text-anchor="middle" font-size="13">loan_conflict…</text>
+  <rect x="404" y="2716" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2739" text-anchor="middle" font-size="13" font-weight="600">SPEC-0545</text>
+  <text x="524" y="2757" text-anchor="middle" font-size="13">F6 第四十三片 type_</text>
+  <text x="524" y="2775" text-anchor="middle" font-size="13">checking/expre</text>
+  <text x="524" y="2793" text-anchor="middle" font-size="13">ssion_use 表达式…</text>
+  <rect x="404" y="2872" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="2895" text-anchor="middle" font-size="13" font-weight="600">SPEC-0546</text>
+  <text x="524" y="2913" text-anchor="middle" font-size="13">F6 第四十四片 type_</text>
+  <text x="524" y="2931" text-anchor="middle" font-size="13">checking/sourc</text>
+  <text x="524" y="2949" text-anchor="middle" font-size="13">e_authority、r…</text>
+  <rect x="404" y="3028" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3051" text-anchor="middle" font-size="13" font-weight="600">SPEC-0547</text>
+  <text x="524" y="3069" text-anchor="middle" font-size="13">F6 第四十五片 type_</text>
+  <text x="524" y="3087" text-anchor="middle" font-size="13">checking/flow_</text>
+  <text x="524" y="3105" text-anchor="middle" font-size="13">effects 布尔抽象代…</text>
+  <rect x="404" y="3184" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3207" text-anchor="middle" font-size="13" font-weight="600">SPEC-0548</text>
+  <text x="524" y="3225" text-anchor="middle" font-size="13">F6 第四十六片 type_</text>
+  <text x="524" y="3243" text-anchor="middle" font-size="13">checking/nulla</text>
+  <text x="524" y="3261" text-anchor="middle" font-size="13">ble_when 与 co…</text>
+  <rect x="404" y="3340" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="3363" text-anchor="middle" font-size="13" font-weight="600">SPEC-0549</text>
+  <text x="524" y="3381" text-anchor="middle" font-size="13">F6 第四十七片 type_</text>
+  <text x="524" y="3399" text-anchor="middle" font-size="13">checking/flow_</text>
+  <text x="524" y="3417" text-anchor="middle" font-size="13">effects（when_…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，487 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，495 份</text>
 </svg>

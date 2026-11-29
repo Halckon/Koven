@@ -343,7 +343,9 @@ fn verify_modifier_start_min_and_angle_comma_and_supertype_recovery() {
         receiver_mode,
     });
     match actual_start {
-        None => assert!(vis_opt.is_none() && ovr_opt.is_none() && recv_opt.is_none()),
+        None => {
+            assert!(vis_opt.is_none() && ovr_opt.is_none() && recv_opt.is_none());
+        }
         Some(min_pos) => {
             if let Some(v) = vis_opt {
                 assert!(min_pos <= v);

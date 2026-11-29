@@ -249,6 +249,5 @@ pub(in crate::type_checking) fn can_restore_bypassed_version(
     previous: Option<u64>,
     current: Option<u64>,
 ) -> bool {
-    let current = current.unwrap_or_default();
-    current != u64::MAX && previous.unwrap_or_default() < current
+    super::super::flow_effects_kernel::can_restore_bypassed_version(previous, current)
 }

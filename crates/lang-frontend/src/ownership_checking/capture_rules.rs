@@ -19,26 +19,32 @@ pub(super) fn ancestors(
 }
 
 pub(super) fn is_descendant(scope: ScopeId, ancestor: ScopeId, names: &NameResolution) -> bool {
-    ancestors(scope, names).any(|scope| scope == ancestor)
+    super::capture_rules_kernel::scope_chain_contains(
+        names.scopes().len(),
+        scope.index(),
+        ancestor.index(),
+        |index| {
+            names
+                .scopes()
+                .get(index)
+                .and_then(|scope| scope.parent())
+                .map(ScopeId::index)
+        },
+    )
 }
 
 pub(super) fn contains(outer: Span, inner: Span) -> bool {
-    outer.source_id() == inner.source_id()
-        && outer.start() <= inner.start()
-        && inner.end() <= outer.end()
+    super::capture_rules_kernel::span_bounds_contain(
+        outer.source_id() == inner.source_id(),
+        outer.start(),
+        outer.end(),
+        inner.start(),
+        inner.end(),
+    )
 }
 
 pub(super) const fn combine(left: Transferability, right: Transferability) -> Transferability {
-    match (left, right) {
-        (Transferability::Error, _) | (_, Transferability::Error) => Transferability::Error,
-        (Transferability::Unknown, _) | (_, Transferability::Unknown) => Transferability::Unknown,
-        (Transferability::NotTransferable, _) | (_, Transferability::NotTransferable) => {
-            Transferability::NotTransferable
-        }
-        (Transferability::Transferable, Transferability::Transferable) => {
-            Transferability::Transferable
-        }
-    }
+    super::capture_rules_kernel::combine_transferability(left, right)
 }
 
 #[cfg(test)]

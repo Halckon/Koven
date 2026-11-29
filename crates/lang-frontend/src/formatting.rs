@@ -1,10 +1,17 @@
 //! 保留 token、注释与换行边界的保守源码格式化。
+#![allow(unexpected_cfgs)]
+
+mod kernel;
+#[cfg(kani)]
+mod kernel_kani;
+#[cfg(test)]
+mod kernel_tests;
 
 use std::{error::Error, fmt};
 
 use crate::{
     diagnostic::Diagnostic,
-    lexer::{Keyword, Lexeme, LexemeKind, LexerInternalError, Symbol, TokenKind, TriviaKind, lex},
+    lexer::{Lexeme, LexemeKind, LexerInternalError, Symbol, TokenKind, TriviaKind, lex},
     parser::{ParserInternalError, parse_file},
     source::{SourceError, SourceId, SourceMap},
 };
@@ -183,42 +190,31 @@ impl<'a> Formatter<'a> {
     }
 
     fn indent_for(&self, kind: TokenKind) -> usize {
-        let Some(closing) = closing_symbol(kind) else {
-            return self.delimiters.len();
-        };
-        if self
-            .delimiters
-            .last()
-            .is_some_and(|opening| delimiters_match(*opening, closing))
-        {
-            self.delimiters.len().saturating_sub(1)
-        } else {
-            self.delimiters.len()
-        }
+        kernel::indent_for_top(self.delimiters.len(), self.delimiters.last().copied(), kind)
     }
 
     fn update_delimiters(&mut self, kind: TokenKind) -> Result<(), FormattingError> {
-        let TokenKind::Symbol(symbol) = kind else {
-            return Ok(());
-        };
-        if is_opening(symbol) {
-            self.delimiters.push(symbol);
-            return Ok(());
-        }
-        if is_closing(symbol) {
-            let Some(opening) = self.delimiters.pop() else {
-                return Err(FormattingError::InvalidDelimiterStream);
-            };
-            if !delimiters_match(opening, symbol) {
-                return Err(FormattingError::InvalidDelimiterStream);
+        match kernel::classify_delimiter_action(kind) {
+            kernel::DelimiterAction::Push(symbol) => {
+                self.delimiters.push(symbol);
+                Ok(())
             }
+            kernel::DelimiterAction::PopMatching(symbol) => {
+                let Some(opening) = self.delimiters.pop() else {
+                    return Err(FormattingError::InvalidDelimiterStream);
+                };
+                if !kernel::delimiters_match(opening, symbol) {
+                    return Err(FormattingError::InvalidDelimiterStream);
+                }
+                Ok(())
+            }
+            kernel::DelimiterAction::Noop => Ok(()),
         }
-        Ok(())
     }
 
     fn space_before_comment(&self) -> bool {
         match self.previous_content {
-            Some(Content::Token { kind, .. }) => !suppresses_space_after(kind),
+            Some(Content::Token { kind, .. }) => kernel::space_before_comment_after_token(kind),
             Some(Content::Comment) => true,
             None => false,
         }
@@ -233,30 +229,17 @@ impl<'a> Formatter<'a> {
             kind: previous_kind,
         } = previous
         else {
-            return !suppresses_space_before(current);
+            return !kernel::suppresses_space_before(current);
         };
 
-        if is_string_join(previous_kind, current)
-            || suppresses_space_after(previous_kind)
-            || suppresses_space_before(current)
-            || is_postfix_open(previous_kind, current)
-        {
-            return false;
-        }
-
-        if is_unary_plus_or_minus(previous_kind, self.previous_tokens[previous_index]) {
-            return false;
-        }
-
-        if (is_contextual_spacing(previous_kind) && self.is_compact(previous_index))
-            || (is_contextual_spacing(current)
-                && !is_unary_plus_or_minus(current, self.previous_tokens[current_index])
-                && self.is_compact(current_index))
-        {
-            return false;
-        }
-
-        self.pending_horizontal_space || needs_space(previous_kind, current)
+        kernel::space_between_tokens(
+            previous_kind,
+            current,
+            self.previous_tokens[previous_index],
+            self.is_compact(previous_index),
+            self.is_compact(current_index),
+            self.pending_horizontal_space,
+        )
     }
 
     fn is_compact(&self, index: usize) -> bool {
@@ -288,191 +271,6 @@ fn previous_tokens(lexemes: &[Lexeme]) -> Vec<Option<TokenKind>> {
             result
         })
         .collect()
-}
-
-fn suppresses_space_before(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::StringText
-            | TokenKind::InterpolationStart
-            | TokenKind::InterpolationEnd
-            | TokenKind::StringEnd
-            | TokenKind::Symbol(
-                Symbol::RightParen
-                    | Symbol::RightBracket
-                    | Symbol::RightBrace
-                    | Symbol::Comma
-                    | Symbol::Colon
-                    | Symbol::Semicolon
-                    | Symbol::Dot
-                    | Symbol::QuestionDot
-                    | Symbol::Question
-                    | Symbol::BangBang
-                    | Symbol::ColonColon
-            )
-    )
-}
-
-fn suppresses_space_after(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::StringStart
-            | TokenKind::StringText
-            | TokenKind::InterpolationStart
-            | TokenKind::InterpolationEnd
-            | TokenKind::Symbol(
-                Symbol::LeftParen
-                    | Symbol::LeftBracket
-                    | Symbol::LeftBrace
-                    | Symbol::At
-                    | Symbol::Dot
-                    | Symbol::QuestionDot
-                    | Symbol::ColonColon
-                    | Symbol::Bang
-                    | Symbol::Ampersand
-            )
-    )
-}
-
-fn is_string_join(previous: TokenKind, current: TokenKind) -> bool {
-    matches!(
-        (previous, current),
-        (
-            TokenKind::StringStart | TokenKind::StringText | TokenKind::InterpolationEnd,
-            TokenKind::StringText | TokenKind::InterpolationStart | TokenKind::StringEnd
-        ) | (TokenKind::InterpolationStart, TokenKind::InterpolationEnd)
-    )
-}
-
-fn is_postfix_open(previous: TokenKind, current: TokenKind) -> bool {
-    matches!(
-        current,
-        TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket)
-    ) && can_end_expression(previous)
-}
-
-fn needs_space(previous: TokenKind, current: TokenKind) -> bool {
-    if matches!(
-        previous,
-        TokenKind::Symbol(Symbol::Comma | Symbol::Colon | Symbol::Semicolon)
-    ) {
-        return true;
-    }
-    if is_operator(previous) || is_operator(current) {
-        return true;
-    }
-    is_word_like(previous) && is_word_like(current)
-}
-
-fn is_word_like(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Identifier
-            | TokenKind::IntegerLiteral(_)
-            | TokenKind::FloatLiteral(_)
-            | TokenKind::CharLiteral
-            | TokenKind::StringStart
-            | TokenKind::StringEnd
-            | TokenKind::Keyword(_)
-            | TokenKind::ReservedWord(_)
-    )
-}
-
-fn is_operator(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Symbol(
-            Symbol::QuestionColon
-                | Symbol::Arrow
-                | Symbol::Star
-                | Symbol::Slash
-                | Symbol::Percent
-                | Symbol::Plus
-                | Symbol::Minus
-                | Symbol::DotDot
-                | Symbol::DotDotLess
-                | Symbol::Less
-                | Symbol::Greater
-                | Symbol::LessEqual
-                | Symbol::GreaterEqual
-                | Symbol::EqualEqual
-                | Symbol::BangEqual
-                | Symbol::AndAnd
-                | Symbol::OrOr
-                | Symbol::PlusEqual
-                | Symbol::MinusEqual
-                | Symbol::StarEqual
-                | Symbol::SlashEqual
-                | Symbol::PercentEqual
-                | Symbol::Equal
-        ) | TokenKind::Keyword(Keyword::In | Keyword::Is | Keyword::As)
-    )
-}
-
-fn is_contextual_spacing(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Symbol(Symbol::Less | Symbol::Greater | Symbol::Plus | Symbol::Minus)
-    )
-}
-
-fn is_unary_plus_or_minus(kind: TokenKind, previous: Option<TokenKind>) -> bool {
-    matches!(kind, TokenKind::Symbol(Symbol::Plus | Symbol::Minus))
-        && previous.is_none_or(|kind| !can_end_expression(kind))
-}
-
-fn can_end_expression(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Identifier
-            | TokenKind::IntegerLiteral(_)
-            | TokenKind::FloatLiteral(_)
-            | TokenKind::CharLiteral
-            | TokenKind::StringEnd
-            | TokenKind::Keyword(
-                Keyword::False | Keyword::Null | Keyword::Super | Keyword::This | Keyword::True
-            )
-            | TokenKind::Symbol(
-                Symbol::RightParen
-                    | Symbol::RightBracket
-                    | Symbol::RightBrace
-                    | Symbol::Question
-                    | Symbol::BangBang
-            )
-    )
-}
-
-fn closing_symbol(kind: TokenKind) -> Option<Symbol> {
-    let TokenKind::Symbol(
-        symbol @ (Symbol::RightParen | Symbol::RightBracket | Symbol::RightBrace),
-    ) = kind
-    else {
-        return None;
-    };
-    Some(symbol)
-}
-
-fn is_opening(symbol: Symbol) -> bool {
-    matches!(
-        symbol,
-        Symbol::LeftParen | Symbol::LeftBracket | Symbol::LeftBrace
-    )
-}
-
-fn is_closing(symbol: Symbol) -> bool {
-    matches!(
-        symbol,
-        Symbol::RightParen | Symbol::RightBracket | Symbol::RightBrace
-    )
-}
-
-fn delimiters_match(opening: Symbol, closing: Symbol) -> bool {
-    matches!(
-        (opening, closing),
-        (Symbol::LeftParen, Symbol::RightParen)
-            | (Symbol::LeftBracket, Symbol::RightBracket)
-            | (Symbol::LeftBrace, Symbol::RightBrace)
-    )
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ impl OwnershipPlace {
     }
 
     pub(crate) fn push_field(&mut self, field: SymbolId) -> bool {
-        if !self.elements.is_empty() {
+        if !super::place_overlap_kernel::can_push_field(self.elements.len()) {
             return false;
         }
         self.fields.push(field);
@@ -70,22 +70,14 @@ impl OwnershipPlace {
     /// 判断两个 place 是否相同或具有 parent/child 前缀关系。
     #[must_use]
     pub fn overlaps(&self, other: &Self) -> bool {
-        if self.root != other.root
-            || !self
-                .fields
-                .iter()
-                .zip(&other.fields)
-                .all(|(left, right)| left == right)
-        {
-            return false;
-        }
-        if self.fields.len() != other.fields.len() {
-            return true;
-        }
-        self.elements
-            .iter()
-            .zip(&other.elements)
-            .all(|(&left, &right)| left.may_alias(right))
+        super::place_overlap_kernel::places_overlap(
+            &self.root,
+            &self.fields,
+            &self.elements,
+            &other.root,
+            &other.fields,
+            &other.elements,
+        )
     }
 }
 
@@ -102,7 +94,7 @@ impl ElementIndexIdentity {
     /// 判断两个逻辑索引是否可能指向同一元素。
     #[must_use]
     pub const fn may_alias(self, other: Self) -> bool {
-        !matches!((self, other), (Self::Known(left), Self::Known(right)) if left != right)
+        super::place_overlap_kernel::element_index_may_alias(self, other)
     }
 }
 

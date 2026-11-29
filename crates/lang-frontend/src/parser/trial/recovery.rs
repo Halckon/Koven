@@ -1,6 +1,30 @@
 //! Type-list recovery leaves the strict call and type witnesses intact.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::parser) enum RecoveryTypeListAction {
+    Found(usize),
+    FallbackPoisonScan,
+    None,
+}
+
+pub(in crate::parser) const fn recovery_type_list_action(
+    trial: Option<CallTrial>,
+    allow_poison: bool,
+) -> RecoveryTypeListAction {
+    match trial {
+        Some(CallTrial::Match { closing_raw, .. }) => RecoveryTypeListAction::Found(closing_raw),
+        Some(CallTrial::NoMatch {
+            closed_list_raw: Some(closer),
+            ..
+        }) => RecoveryTypeListAction::Found(closer),
+        Some(CallTrial::NoMatch { .. }) if allow_poison => {
+            RecoveryTypeListAction::FallbackPoisonScan
+        }
+        _ => RecoveryTypeListAction::None,
+    }
+}
+
 impl StrictCallTrialIndex {
     /// 声明恢复只消费有真实闭合证据的类型列表，不授予 typed-call 准入。
     pub(in crate::parser) fn recovery_type_list_closer(
@@ -10,14 +34,10 @@ impl StrictCallTrialIndex {
         raw_start: usize,
         allow_poison: bool,
     ) -> Result<Option<usize>, ParserInternalError> {
-        match self.trial_at_raw(raw_start)? {
-            Some(CallTrial::Match { closing_raw, .. }) => return Ok(Some(closing_raw)),
-            Some(CallTrial::NoMatch {
-                closed_list_raw: Some(closer),
-                ..
-            }) => return Ok(Some(closer)),
-            Some(CallTrial::NoMatch { .. }) if allow_poison => {}
-            _ => return Ok(None),
+        match recovery_type_list_action(self.trial_at_raw(raw_start)?, allow_poison) {
+            RecoveryTypeListAction::Found(closer) => return Ok(Some(closer)),
+            RecoveryTypeListAction::FallbackPoisonScan => {}
+            RecoveryTypeListAction::None => return Ok(None),
         }
 
         // 复用严格类型结构。替代原子的结果另存，保持严格查询和预算不变。

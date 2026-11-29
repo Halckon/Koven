@@ -3,9 +3,19 @@ use crate::{
     source::{SourceId, SourceMap},
 };
 
+use super::kernel::{
+    EofDiagnosticKind, InterpolationBraceAction, LexerModeTag, StringEscapeAction,
+    char_literal_sets_terminal_eof, classify_string_escape, eof_mode_diagnostic,
+    interpolation_close_brace_action, is_common_escape, is_valid_char_literal_finish,
+};
+use super::numeric_and_words::{
+    DigitScanState, classify_decimal_numeric_kind, classify_radix_integer_suffix,
+    compound_word_symbol, fixed_symbol, is_identifier_continue, is_identifier_start, keyword,
+    reserved_word,
+};
 use super::{
-    FloatLiteralSuffix, IntegerLiteralSuffix, InvalidKind, Keyword, LexedFile, Lexeme, LexemeKind,
-    LexerInternalError, ReservedWord, Symbol, TokenKind, TriviaKind,
+    IntegerLiteralSuffix, InvalidKind, LexedFile, Lexeme, LexemeKind, LexerInternalError, Symbol,
+    TokenKind, TriviaKind,
 };
 
 #[derive(Clone, Copy)]
@@ -106,20 +116,19 @@ impl Scanner<'_> {
             }
         }
 
-        if !self.terminal_error_at_eof {
-            match self.current_mode() {
-                Mode::String { start } => {
-                    self.add_diagnostic(LexicalError::UnterminatedString, start, self.offset)?;
+        let (mode_tag, mode_start) = match self.current_mode() {
+            Mode::Normal => (LexerModeTag::Normal, self.offset),
+            Mode::String { start } => (LexerModeTag::String, start),
+            Mode::Interpolation { start, .. } => (LexerModeTag::Interpolation, start),
+        };
+        if let Some(eof_diag) = eof_mode_diagnostic(mode_tag, self.terminal_error_at_eof) {
+            let error = match eof_diag {
+                EofDiagnosticKind::UnterminatedString => LexicalError::UnterminatedString,
+                EofDiagnosticKind::UnterminatedInterpolation => {
+                    LexicalError::UnterminatedInterpolation
                 }
-                Mode::Interpolation { start, .. } => {
-                    self.add_diagnostic(
-                        LexicalError::UnterminatedInterpolation,
-                        start,
-                        self.offset,
-                    )?;
-                }
-                Mode::Normal => {}
-            }
+            };
+            self.add_diagnostic(error, mode_start, self.offset)?;
         }
         self.emit(LexemeKind::Eof, self.offset, self.offset)
     }
@@ -165,12 +174,16 @@ impl Scanner<'_> {
         if self.in_interpolation() && rest.starts_with('}') {
             let depth = self.interpolation_depth();
             self.offset += 1;
-            if depth == 0 {
-                self.modes.pop();
-                return self.emit_token(TokenKind::InterpolationEnd, start);
-            }
-            self.set_interpolation_depth(depth - 1);
-            return self.emit_symbol(Symbol::RightBrace, start);
+            return match interpolation_close_brace_action(depth) {
+                InterpolationBraceAction::CloseInterpolation => {
+                    self.modes.pop();
+                    self.emit_token(TokenKind::InterpolationEnd, start)
+                }
+                InterpolationBraceAction::DecrementBrace(next_depth) => {
+                    self.set_interpolation_depth(next_depth);
+                    self.emit_symbol(Symbol::RightBrace, start)
+                }
+            };
         }
         if self.in_interpolation() && rest.starts_with('{') {
             let depth = self.interpolation_depth();
@@ -244,9 +257,7 @@ impl Scanner<'_> {
         let is_bin = rest.starts_with("0b") || rest.starts_with("0B");
         if is_hex || is_bin {
             self.offset += 2;
-            let mut has_digits = false;
-            let mut last_was_digit = false;
-            let mut invalid_underscore = false;
+            let mut digits = DigitScanState::INITIAL;
             while self.offset < self.text.len() {
                 let byte = self.text.as_bytes()[self.offset];
                 let is_digit = if is_hex {
@@ -255,32 +266,23 @@ impl Scanner<'_> {
                     matches!(byte, b'0' | b'1')
                 };
                 if is_digit {
-                    has_digits = true;
-                    last_was_digit = true;
+                    digits = digits.step_digit();
                     self.offset += 1;
                 } else if byte == b'_' {
-                    if !last_was_digit {
-                        invalid_underscore = true;
-                    }
-                    last_was_digit = false;
+                    digits = digits.step_underscore();
                     self.offset += 1;
                 } else {
                     break;
                 }
             }
-            if !last_was_digit {
-                invalid_underscore = true;
-            }
 
-            let mut valid = has_digits && !invalid_underscore;
-            let suffix = if valid && self.consume_byte_if(|byte| byte == b'L') {
-                IntegerLiteralSuffix::Long
-            } else if valid && self.consume_byte_if(|byte| matches!(byte, b'u' | b'U')) {
-                if self.consume_byte_if(|byte| byte == b'L') {
-                    IntegerLiteralSuffix::UnsignedLong
-                } else {
-                    IntegerLiteralSuffix::Unsigned
-                }
+            let mut valid = digits.finish_valid();
+            let suffix = if valid {
+                let first = self.text.as_bytes().get(self.offset).copied();
+                let second = self.text.as_bytes().get(self.offset + 1).copied();
+                let (suffix, consumed) = classify_radix_integer_suffix(first, second);
+                self.offset += consumed;
+                suffix
             } else {
                 IntegerLiteralSuffix::None
             };
@@ -309,26 +311,20 @@ impl Scanner<'_> {
             return self.emit_token(TokenKind::IntegerLiteral(suffix), start);
         }
 
-        let mut last_was_digit = false;
-        let mut invalid_underscore = false;
+        let mut int_digits = DigitScanState::INITIAL;
         while self.offset < self.text.len() {
             let byte = self.text.as_bytes()[self.offset];
             if byte.is_ascii_digit() {
-                last_was_digit = true;
+                int_digits = int_digits.step_digit();
                 self.offset += 1;
             } else if byte == b'_' {
-                if !last_was_digit {
-                    invalid_underscore = true;
-                }
-                last_was_digit = false;
+                int_digits = int_digits.step_underscore();
                 self.offset += 1;
             } else {
                 break;
             }
         }
-        if !last_was_digit {
-            invalid_underscore = true;
-        }
+        let mut invalid_underscore = !int_digits.finish_valid();
 
         let mut has_fraction = false;
         let rest = &self.text[self.offset..];
@@ -337,49 +333,29 @@ impl Scanner<'_> {
             if next_byte.is_some_and(|b| b.is_ascii_digit() || b == b'_') {
                 self.offset += 1;
                 has_fraction = true;
-                let mut frac_last_was_digit = false;
+                let mut frac_digits = DigitScanState::INITIAL;
                 while self.offset < self.text.len() {
                     let byte = self.text.as_bytes()[self.offset];
                     if byte.is_ascii_digit() {
-                        frac_last_was_digit = true;
+                        frac_digits = frac_digits.step_digit();
                         self.offset += 1;
                     } else if byte == b'_' {
-                        if !frac_last_was_digit {
-                            invalid_underscore = true;
-                        }
-                        frac_last_was_digit = false;
+                        frac_digits = frac_digits.step_underscore();
                         self.offset += 1;
                     } else {
                         break;
                     }
                 }
-                if !frac_last_was_digit {
+                if !frac_digits.finish_valid() {
                     invalid_underscore = true;
                 }
             }
         }
 
-        let kind = if has_fraction {
-            let suffix = if self.consume_byte_if(|byte| matches!(byte, b'f' | b'F')) {
-                FloatLiteralSuffix::Float
-            } else {
-                FloatLiteralSuffix::None
-            };
-            TokenKind::FloatLiteral(suffix)
-        } else if self.consume_byte_if(|byte| matches!(byte, b'f' | b'F')) {
-            TokenKind::FloatLiteral(FloatLiteralSuffix::Float)
-        } else if self.consume_byte_if(|byte| byte == b'L') {
-            TokenKind::IntegerLiteral(IntegerLiteralSuffix::Long)
-        } else if self.consume_byte_if(|byte| matches!(byte, b'u' | b'U')) {
-            let suffix = if self.consume_byte_if(|byte| byte == b'L') {
-                IntegerLiteralSuffix::UnsignedLong
-            } else {
-                IntegerLiteralSuffix::Unsigned
-            };
-            TokenKind::IntegerLiteral(suffix)
-        } else {
-            TokenKind::IntegerLiteral(IntegerLiteralSuffix::None)
-        };
+        let first = self.text.as_bytes().get(self.offset).copied();
+        let second = self.text.as_bytes().get(self.offset + 1).copied();
+        let (kind, consumed) = classify_decimal_numeric_kind(has_fraction, first, second);
+        self.offset += consumed;
 
         if invalid_underscore
             || self
@@ -396,17 +372,6 @@ impl Scanner<'_> {
             return self.add_diagnostic(LexicalError::InvalidNumericLiteral, start, self.offset);
         }
         self.emit_token(kind, start)
-    }
-
-    fn consume_byte_if(&mut self, predicate: impl FnOnce(u8) -> bool) -> bool {
-        let Some(byte) = self.text.as_bytes().get(self.offset).copied() else {
-            return false;
-        };
-        if !predicate(byte) {
-            return false;
-        }
-        self.offset += 1;
-        true
     }
 
     fn scan_char(&mut self) -> Result<(), LexerInternalError> {
@@ -447,10 +412,10 @@ impl Scanner<'_> {
             }
         }
 
-        if closed && valid && scalar_count == 1 {
+        if is_valid_char_literal_finish(closed, valid, scalar_count) {
             return self.emit_token(TokenKind::CharLiteral, start);
         }
-        if !closed && self.offset == self.text.len() {
+        if char_literal_sets_terminal_eof(closed, self.offset == self.text.len()) {
             self.terminal_error_at_eof = true;
         }
         self.emit_invalid(InvalidKind::InvalidCharLiteral, start)?;
@@ -472,33 +437,55 @@ impl Scanner<'_> {
 
             let escape_start = self.offset;
             let after_slash = self.offset + 1;
-            let Some(escaped) = self.text[after_slash..].chars().next() else {
-                self.emit_string_text(text_start, escape_start)?;
-                self.offset = after_slash;
-                self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-                self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-                self.modes.pop();
-                self.terminal_error_at_eof = true;
-                return Ok(());
-            };
-            if matches!(escaped, '\r' | '\n') {
-                self.emit_string_text(text_start, escape_start)?;
-                self.offset = after_slash;
-                self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-                self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-                self.modes.pop();
-                return Ok(());
+            let escaped = self.text[after_slash..].chars().next();
+            match classify_string_escape(escaped) {
+                StringEscapeAction::TerminalAtEof => {
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash;
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    self.modes.pop();
+                    self.terminal_error_at_eof = true;
+                    return Ok(());
+                }
+                StringEscapeAction::TerminateOnNewline => {
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash;
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    self.modes.pop();
+                    return Ok(());
+                }
+                StringEscapeAction::ValidEscape => {
+                    let Some(escaped) = escaped else {
+                        unreachable!();
+                    };
+                    self.offset = after_slash + escaped.len_utf8();
+                    continue;
+                }
+                StringEscapeAction::InvalidInPlace => {
+                    let Some(escaped) = escaped else {
+                        unreachable!();
+                    };
+                    self.emit_string_text(text_start, escape_start)?;
+                    self.offset = after_slash + escaped.len_utf8();
+                    self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
+                    self.add_diagnostic(
+                        LexicalError::InvalidStringEscape,
+                        escape_start,
+                        self.offset,
+                    )?;
+                    return Ok(());
+                }
             }
-            if is_string_escape(escaped) {
-                self.offset = after_slash + escaped.len_utf8();
-                continue;
-            }
-
-            self.emit_string_text(text_start, escape_start)?;
-            self.offset = after_slash + escaped.len_utf8();
-            self.emit_invalid(InvalidKind::InvalidStringEscape, escape_start)?;
-            self.add_diagnostic(LexicalError::InvalidStringEscape, escape_start, self.offset)?;
-            return Ok(());
         }
 
         if self.offset > text_start {
@@ -619,142 +606,4 @@ impl Scanner<'_> {
         )?);
         Ok(())
     }
-}
-
-fn is_identifier_start(byte: u8) -> bool {
-    byte.is_ascii_alphabetic() || byte == b'_'
-}
-
-fn is_identifier_continue(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn is_common_escape(character: char) -> bool {
-    matches!(character, '\\' | '\'' | '"' | 'n' | 'r' | 't' | '0')
-}
-
-fn is_string_escape(character: char) -> bool {
-    is_common_escape(character) || character == '$'
-}
-
-fn compound_word_symbol(text: &str) -> Option<(Symbol, usize)> {
-    for (word, kind) in [("!in", Symbol::BangIn), ("!is", Symbol::BangIs)] {
-        if text.starts_with(word)
-            && text
-                .as_bytes()
-                .get(word.len())
-                .is_none_or(|byte| !is_identifier_continue(*byte))
-        {
-            return Some((kind, word.len()));
-        }
-    }
-    None
-}
-
-fn fixed_symbol(text: &str) -> Option<(Symbol, usize)> {
-    const SYMBOLS: &[(&str, Symbol)] = &[
-        ("..<", Symbol::DotDotLess),
-        ("?.", Symbol::QuestionDot),
-        ("?:", Symbol::QuestionColon),
-        ("!!", Symbol::BangBang),
-        ("::", Symbol::ColonColon),
-        ("->", Symbol::Arrow),
-        ("..", Symbol::DotDot),
-        ("<=", Symbol::LessEqual),
-        (">=", Symbol::GreaterEqual),
-        ("==", Symbol::EqualEqual),
-        ("!=", Symbol::BangEqual),
-        ("&&", Symbol::AndAnd),
-        ("||", Symbol::OrOr),
-        ("+=", Symbol::PlusEqual),
-        ("-=", Symbol::MinusEqual),
-        ("*=", Symbol::StarEqual),
-        ("/=", Symbol::SlashEqual),
-        ("%=", Symbol::PercentEqual),
-        ("(", Symbol::LeftParen),
-        (")", Symbol::RightParen),
-        ("[", Symbol::LeftBracket),
-        ("]", Symbol::RightBracket),
-        ("{", Symbol::LeftBrace),
-        ("}", Symbol::RightBrace),
-        (",", Symbol::Comma),
-        (":", Symbol::Colon),
-        (";", Symbol::Semicolon),
-        ("@", Symbol::At),
-        (".", Symbol::Dot),
-        ("?", Symbol::Question),
-        ("!", Symbol::Bang),
-        ("*", Symbol::Star),
-        ("/", Symbol::Slash),
-        ("%", Symbol::Percent),
-        ("+", Symbol::Plus),
-        ("-", Symbol::Minus),
-        ("<", Symbol::Less),
-        (">", Symbol::Greater),
-        ("&", Symbol::Ampersand),
-        ("=", Symbol::Equal),
-    ];
-    SYMBOLS
-        .iter()
-        .find(|(spelling, _)| text.starts_with(spelling))
-        .map(|(spelling, kind)| (*kind, spelling.len()))
-}
-
-fn keyword(word: &str) -> Option<Keyword> {
-    Some(match word {
-        "class" => Keyword::Class,
-        "companion" => Keyword::Companion,
-        "const" => Keyword::Const,
-        "enum" => Keyword::Enum,
-        "extern" => Keyword::Extern,
-        "fun" => Keyword::Fun,
-        "import" => Keyword::Import,
-        "interface" => Keyword::Interface,
-        "object" => Keyword::Object,
-        "package" => Keyword::Package,
-        "typealias" => Keyword::Typealias,
-        "val" => Keyword::Val,
-        "var" => Keyword::Var,
-        "vararg" => Keyword::Vararg,
-        "break" => Keyword::Break,
-        "continue" => Keyword::Continue,
-        "else" => Keyword::Else,
-        "for" => Keyword::For,
-        "if" => Keyword::If,
-        "in" => Keyword::In,
-        "is" => Keyword::Is,
-        "return" => Keyword::Return,
-        "when" => Keyword::When,
-        "while" => Keyword::While,
-        "unsafe" => Keyword::Unsafe,
-        "internal" => Keyword::Internal,
-        "private" => Keyword::Private,
-        "public" => Keyword::Public,
-        "as" => Keyword::As,
-        "false" => Keyword::False,
-        "null" => Keyword::Null,
-        "operator" => Keyword::Operator,
-        "override" => Keyword::Override,
-        "super" => Keyword::Super,
-        "this" => Keyword::This,
-        "true" => Keyword::True,
-        _ => return None,
-    })
-}
-
-fn reserved_word(word: &str) -> Option<ReservedWord> {
-    Some(match word {
-        "async" => ReservedWord::Async,
-        "await" => ReservedWord::Await,
-        "suspend" => ReservedWord::Suspend,
-        "actor" => ReservedWord::Actor,
-        "spawn" => ReservedWord::Spawn,
-        "sealed" => ReservedWord::Sealed,
-        "dyn" => ReservedWord::Dyn,
-        "where" => ReservedWord::Where,
-        "yield" => ReservedWord::Yield,
-        "macro" => ReservedWord::Macro,
-        "reify" => ReservedWord::Reify,
-        _ => return None,
-    })
 }
