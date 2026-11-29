@@ -16828,3 +16828,33 @@ Phase 1 局部解析器已在 `Missing` Span 上发射 `L0080: unresolved enum c
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`generic.rs` 803 行、`construction.rs` 964 行、`generics.rs` 609 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 592. R1 跨文件私有静态成员诊断与声明标签统一
+
+在 `55413e64` 上，跨文件访问 `object` / `class` / `enum class` 的私有静态或伴生方法（如
+`lib.Util.hidden()`、`lib.Host.secret()`、`lib.Color.hiddenColor()`、`Color.hiddenColor()`）时，
+`qualified.rs::resolve_static_tail` 仅按 `include_private = false` 查询并在为空时统一回退到
+`replace_qualified_root_with_error`，导致误报无声明标签的 `L0080: unresolved qualified name`，与同文件
+私有伴生诊断（`L0080: member is private to its declaring classifier` + `private member declared here`
+声明标签）不一致。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`：
+  在 `resolve_static_tail` 的 `resolved.is_empty()` 分支中，保留带父接口单例延迟至 Phase 2 的既有路径后，
+  再按 `include_private = true` 检查是否存在同名私有静态成员；若存在，则调用新增的
+  `replace_qualified_root_with_private_member` 发射 `L0080: member is private to its declaring classifier`
+  并附加跨文件声明处 label（`private member declared here`）；真正不存在的成员（如 `lib.Color.Missing`）
+  及既有公私重载并存场景保持原行为不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_name_resolution::cross_file_private_static_member_reports_privacy_message_and_declaration_label`：
+  修前红测复现 4 处跨文件私有成员均报无标签 `unresolved qualified name`，修后 4 处均精确报
+  `L0080: member is private to its declaring classifier` 且各带 1 条声明标签，`lib.Color.Missing` 保持
+  无标签 `L0080: unresolved qualified name`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 20 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 1，4 处跨文件私有静态成员均精确报告
+  `L0080: member is private to its declaring classifier` 及 `src/lib/models.ko` 声明处 label；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`qualified.rs` 837 行、`multifile_name_resolution.rs` 804 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。

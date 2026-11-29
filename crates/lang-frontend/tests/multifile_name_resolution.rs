@@ -722,5 +722,83 @@ fn default_package_and_real_long_package_imports_keep_declaration_targets() {
     );
 }
 
+#[test]
+fn cross_file_private_static_member_reports_privacy_message_and_declaration_label() {
+    let mut sources = SourceMap::new();
+    let (lib_id, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         object Util { private fun hidden(): Unit {} }\n\
+         class Host { companion { private fun secret(): Unit {} } }\n\
+         enum class Color { Red; companion { private fun hiddenColor(): Color = Color.Red } }",
+    );
+    let (app_id, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         import lib.Color\n\
+         fun run(): Unit {\n\
+             lib.Util.hidden()\n\
+             lib.Host.secret()\n\
+             lib.Color.hiddenColor()\n\
+             Color.hiddenColor()\n\
+             lib.Color.Missing\n\
+         }",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_id, &lib),
+        SourceUnitInput::new("root", "app/app.ko", app_id, &app),
+    ];
+    let (environment, _) = standard_environments();
+    let names = resolve(&sources, &inputs, &environment);
+
+    assert_eq!(
+        names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                diagnostic.message().to_owned(),
+                sources.slice(diagnostic.primary_span()).unwrap(),
+                diagnostic.details().len(),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "L0080".to_owned(),
+                "member is private to its declaring classifier".to_owned(),
+                "hidden",
+                1,
+            ),
+            (
+                "L0080".to_owned(),
+                "member is private to its declaring classifier".to_owned(),
+                "secret",
+                1,
+            ),
+            (
+                "L0080".to_owned(),
+                "member is private to its declaring classifier".to_owned(),
+                "hiddenColor",
+                1,
+            ),
+            (
+                "L0080".to_owned(),
+                "member is private to its declaring classifier".to_owned(),
+                "hiddenColor",
+                1,
+            ),
+            (
+                "L0080".to_owned(),
+                "unresolved qualified name".to_owned(),
+                "Missing",
+                0,
+            ),
+        ]
+    );
+    assert!(names.validate().is_err());
+}
+
 #[path = "multifile_name_resolution/forward_enum.rs"]
 mod forward_enum;

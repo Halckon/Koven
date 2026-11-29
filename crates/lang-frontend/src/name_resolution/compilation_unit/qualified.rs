@@ -542,15 +542,28 @@ impl UnitResolver<'_> {
                 self.static_members(root, member, member_namespace, allow_direct, false)
             });
             if resolved.is_empty() || (index + 1 < spans.len() && resolved.len() != 1) {
-                if resolved.is_empty()
-                    && allow_direct
-                    && index + 1 == spans.len()
-                    && member_namespace == Namespace::Value
-                    && root_declaration
-                        .is_some_and(|declaration| self.object_has_supertypes(declaration))
-                {
-                    // Inherited interface members on a named singleton are resolved in Phase 2.
-                    return Ok(true);
+                if resolved.is_empty() {
+                    if allow_direct
+                        && index + 1 == spans.len()
+                        && member_namespace == Namespace::Value
+                        && root_declaration
+                            .is_some_and(|declaration| self.object_has_supertypes(declaration))
+                    {
+                        // Inherited interface members on a named singleton are resolved in Phase 2.
+                        return Ok(true);
+                    }
+                    let private_members = target.map_or_else(Vec::new, |root| {
+                        self.static_members(root, member, member_namespace, allow_direct, true)
+                    });
+                    if !private_members.is_empty() {
+                        self.replace_qualified_root_with_private_member(
+                            source,
+                            spans,
+                            index,
+                            &private_members,
+                        )?;
+                        return Ok(false);
+                    }
                 }
                 self.replace_qualified_root_with_error(source, spans, index)?;
                 return Ok(false);
@@ -729,6 +742,34 @@ impl UnitResolver<'_> {
                 self.index.declarations()[declaration.index()].name_span(),
                 "private declaration is here",
             )?;
+        }
+        self.diagnostics.push(diagnostic);
+        Ok(())
+    }
+
+    fn replace_qualified_root_with_private_member(
+        &mut self,
+        source: SourceUnitId,
+        spans: &[Span],
+        failed: usize,
+        members: &[UnitSymbolId],
+    ) -> Result<(), CompilationUnitNameError> {
+        self.suppressed_unresolved[source.index()].insert(span_key(spans[0]));
+        self.references.push(UnitNameReference::new(
+            source,
+            spans[failed],
+            None,
+            UnitReferenceTarget::Unresolved,
+        ));
+        let mut diagnostic = self.new_diagnostic(
+            codes::UNRESOLVED_NAME,
+            "member is private to its declaring classifier",
+            spans[failed],
+        )?;
+        for member in members {
+            let span =
+                self.local[member.source_unit().index()].symbols()[member.symbol().index()].span();
+            diagnostic.add_label(self.sources, span, "private member declared here")?;
         }
         self.diagnostics.push(diagnostic);
         Ok(())
