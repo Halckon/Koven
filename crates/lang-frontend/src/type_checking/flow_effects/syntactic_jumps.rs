@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 use super::{
     SyntacticBooleanOutcomes,
     when_prefix::{visit_when_prefix, when_operand},
+    when_prefix_jumps_kernel::{
+        CallCalleeShape, CallEvalScope, call_callee_eval_scope, if_stops, sequence_stops,
+        when_stops,
+    },
 };
 use crate::{
     ast::{AstError, ExpressionId, StatementId},
@@ -124,18 +128,20 @@ impl<'a, 'b> SyntacticJumps<'a, 'b> {
                     let stops = |child: Node| self.stops[&child.key()];
                     let result = match rule {
                         Rule::Known(value) => value,
-                        Rule::Sequence(nodes) => nodes.into_iter().any(stops),
+                        Rule::Sequence(nodes) => {
+                            let child_stops: Vec<bool> = nodes.into_iter().map(stops).collect();
+                            sequence_stops(&child_stops)
+                        }
                         Rule::If {
                             condition,
                             then_branch,
                             else_branch,
-                        } => {
-                            stops(condition)
-                                || (stops(then_branch) && else_branch.is_some_and(stops))
-                        }
+                        } => if_stops(stops(condition), stops(then_branch), else_branch.map(stops)),
                         Rule::When { subject, entries } => {
-                            if subject.is_some_and(|id| stops(Node::Expression(id))) {
-                                true
+                            let subject_stops =
+                                subject.is_some_and(|id| stops(Node::Expression(id)));
+                            if subject_stops {
+                                when_stops(true, true, true)
                             } else {
                                 let mut may_complete = false;
                                 let may_miss = visit_when_prefix(
@@ -148,7 +154,7 @@ impl<'a, 'b> SyntacticJumps<'a, 'b> {
                                             may_match && !stops(Node::Statement(entry.body));
                                     },
                                 )?;
-                                !may_miss && !may_complete
+                                when_stops(false, may_miss, may_complete)
                             }
                         }
                     };
@@ -189,28 +195,43 @@ impl<'a, 'b> SyntacticJumps<'a, 'b> {
                 Expression::Call {
                     callee, arguments, ..
                 } => {
-                    let receiver = match ast.expressions().get(*callee)?.payload() {
-                        Expression::Name | Expression::SuperMember { .. } => None,
+                    let callee_payload = ast.expressions().get(*callee)?.payload();
+                    let (shape, member_receiver) = match callee_payload {
+                        Expression::Name | Expression::SuperMember { .. } => {
+                            (CallCalleeShape::NameOrSuper, None)
+                        }
                         Expression::Member {
                             receiver,
                             safe: false,
                             ..
-                        } => Some(*receiver),
+                        } => (CallCalleeShape::DirectMember, Some(*receiver)),
                         // Only receiver evaluation is unconditional for a safe call.
                         Expression::Member {
                             receiver,
                             safe: true,
                             ..
-                        } => return Ok(Rule::Sequence(vec![Node::Expression(*receiver)])),
-                        _ => return Ok(Rule::Known(false)),
+                        } => (CallCalleeShape::SafeMember, Some(*receiver)),
+                        _ => (CallCalleeShape::Other, None),
                     };
-                    Rule::Sequence(
-                        receiver
-                            .into_iter()
-                            .chain(arguments.iter().map(|arg| arg.value))
-                            .map(Node::Expression)
-                            .collect(),
-                    )
+                    match call_callee_eval_scope(shape) {
+                        CallEvalScope::ArgumentsOnly => Rule::Sequence(
+                            arguments
+                                .iter()
+                                .map(|arg| Node::Expression(arg.value))
+                                .collect(),
+                        ),
+                        CallEvalScope::ReceiverAndArguments => Rule::Sequence(
+                            member_receiver
+                                .into_iter()
+                                .chain(arguments.iter().map(|arg| arg.value))
+                                .map(Node::Expression)
+                                .collect(),
+                        ),
+                        CallEvalScope::ReceiverOnly => Rule::Sequence(
+                            member_receiver.into_iter().map(Node::Expression).collect(),
+                        ),
+                        CallEvalScope::ConservativeNoStop => Rule::Known(false),
+                    }
                 }
                 Expression::If {
                     condition,

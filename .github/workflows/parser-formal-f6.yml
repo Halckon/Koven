@@ -51,6 +51,7 @@ on:
       - 'formal/parser/f6_source_authority/**'
       - 'formal/parser/f6_flow_effects/**'
       - 'formal/parser/f6_nullable_when/**'
+      - 'formal/parser/f6_when_prefix_jumps/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -177,6 +178,10 @@ on:
       - 'crates/lang-frontend/src/type_checking/control_body.rs'
       - 'crates/lang-frontend/src/type_checking/nullable_when_kernel.rs'
       - 'crates/lang-frontend/src/type_checking/nullable_when_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/syntactic_jumps.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   push:
     branches:
@@ -228,6 +233,7 @@ on:
       - 'formal/parser/f6_source_authority/**'
       - 'formal/parser/f6_flow_effects/**'
       - 'formal/parser/f6_nullable_when/**'
+      - 'formal/parser/f6_when_prefix_jumps/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -354,6 +360,10 @@ on:
       - 'crates/lang-frontend/src/type_checking/control_body.rs'
       - 'crates/lang-frontend/src/type_checking/nullable_when_kernel.rs'
       - 'crates/lang-frontend/src/type_checking/nullable_when_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/syntactic_jumps.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   workflow_dispatch:
 
@@ -366,7 +376,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 46 F6 slices, 282 theorems)
+    name: F6 Lean 4 Model Proofs (all 47 F6 slices, 288 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -422,7 +432,8 @@ jobs:
             formal/parser/f6_source_authority/.lake
             formal/parser/f6_flow_effects/.lake
             formal/parser/f6_nullable_when/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain') }}
+            formal/parser/f6_when_prefix_jumps/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -3130,8 +3141,67 @@ jobs:
           print("all 6 F6NullableWhen theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6WhenPrefixJumps with warnings as errors
+        working-directory: formal/parser/f6_when_prefix_jumps
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6WhenPrefixJumps.lean
+      - name: Verify F6WhenPrefixJumps theorem axiom dependencies
+        working-directory: formal/parser/f6_when_prefix_jumps
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6WhenPrefixJumps
+          #print axioms F6WhenPrefixJumps.sequenceStops_iff_exists_true
+          #print axioms F6WhenPrefixJumps.sequenceStops_append
+          #print axioms F6WhenPrefixJumps.runWhenConditions_mayMatch_monotone
+          #print axioms F6WhenPrefixJumps.whenConditionStep_exact
+          #print axioms F6WhenPrefixJumps.ifStops_and_whenStops_soundness
+          #print axioms F6WhenPrefixJumps.callCalleeEvalScope_safe_excludes_args
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6WhenPrefixJumps.sequenceStops_iff_exists_true",
+              "F6WhenPrefixJumps.sequenceStops_append",
+              "F6WhenPrefixJumps.runWhenConditions_mayMatch_monotone",
+              "F6WhenPrefixJumps.whenConditionStep_exact",
+              "F6WhenPrefixJumps.ifStops_and_whenStops_soundness",
+              "F6WhenPrefixJumps.callCalleeEvalScope_safe_excludes_args",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6WhenPrefixJumps theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 46 F6 slices, 131 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 47 F6 slices, 134 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -3288,4 +3358,7 @@ jobs:
             --harness verify_can_restore_bypassed_version_full_u64_domain \
             --harness verify_when_domain_predicates_disjoint_and_finite_len_6 \
             --harness verify_function_end_span_start_full_usize_domain \
-            --harness verify_control_body_and_null_expr_steps_len_6
+            --harness verify_control_body_and_null_expr_steps_len_6 \
+            --harness verify_when_condition_step_and_prefix_monotonicity_len_6 \
+            --harness verify_if_when_and_call_callee_stop_rules_exhaustive \
+            --harness verify_sequence_stops_homomorphism_len_6

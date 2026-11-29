@@ -16,6 +16,11 @@ use crate::{
 pub(super) mod result_edges;
 mod syntactic_jumps;
 mod when_prefix;
+mod when_prefix_jumps_kernel;
+#[cfg(kani)]
+mod when_prefix_jumps_kernel_kani;
+#[cfg(test)]
+mod when_prefix_jumps_kernel_tests;
 use super::flow_effects_kernel::{
     boolean_literal_outcomes, logical_and_child_demands, logical_and_outcomes,
     logical_or_child_demands, logical_or_outcomes, negate_outcomes,
