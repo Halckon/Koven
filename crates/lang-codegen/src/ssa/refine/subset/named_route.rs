@@ -524,29 +524,52 @@ impl Checker<'_, '_> {
             {
                 return None;
             }
-            let mut facts = inputs
-                .owned
-                .loans()
-                .iter()
-                .filter(|f| f.call() == id && f.argument() == self.id(source));
-            let fact = facts.next()?;
-            if facts.next().is_some()
-                || fact.kind() != LoanKind::Shared
-                || fact.target() != &UnitLoanTarget::Temporary(self.id(source))
+            let source = self.id(source);
+            let loans = inputs.owned.loans();
+            let fact = match inputs.drop_index {
+                Some(index) => index.exact_call_loan(id, source, loans)?,
+                None => {
+                    let mut facts = loans
+                        .iter()
+                        .filter(|f| f.call() == id && f.argument() == source);
+                    let fact = facts.next()?;
+                    if facts.next().is_some() {
+                        return None;
+                    }
+                    fact
+                }
+            };
+            if fact.kind() != LoanKind::Shared
+                || fact.target() != &UnitLoanTarget::Temporary(source)
             {
                 return None;
             }
             let point = UnitDropPoint::CallReturn(id);
-            if !inputs
-                .owned
-                .direct_call_loan_ends()
-                .iter()
-                .any(|end| end.loan() == fact && end.point() == point)
-                || !inputs.owned.drops().iter().any(|drop| {
-                    drop.point() == point
-                        && drop.target() == UnitDropTarget::Temporary(self.id(source))
-                })
-            {
+            let ends = inputs.owned.direct_call_loan_ends();
+            let drops = inputs.owned.drops();
+            let end_matches =
+                |end: &lang_frontend::ownership_checking::UnitDirectCallLoanEndFact| {
+                    end.loan() == fact && end.point() == point
+                };
+            let drop_matches = |drop: &lang_frontend::ownership_checking::UnitDropFact| {
+                drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
+            };
+            let proof = match inputs.drop_index {
+                Some(index) => {
+                    index
+                        .direct_call_end_rows(point, ends)
+                        .iter()
+                        .filter_map(|&ordinal| ends.get(ordinal))
+                        .any(end_matches)
+                        && index
+                            .emission_rows(point, drops)
+                            .iter()
+                            .filter_map(|&ordinal| drops.get(ordinal))
+                            .any(drop_matches)
+                }
+                None => ends.iter().any(end_matches) && drops.iter().any(drop_matches),
+            };
+            if !proof {
                 return None;
             }
         }

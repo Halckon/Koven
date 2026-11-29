@@ -68,8 +68,8 @@ pub(in crate::ssa::refine) mod admission {
                     .names()
                     .index()
                     .declarations()
-                    .iter()
-                    .find(|d| d.id() == id)
+                    .get(id.index())
+                    .filter(|d| d.id() == id)
                     .ok_or_else(fail)?;
                 if UnitItemId::new(declaration.source_unit(), declaration.root()) != callable {
                     return Err(fail());
