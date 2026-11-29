@@ -33,6 +33,11 @@ mod declaration_frontier;
 mod destructuring;
 mod error;
 mod expression_use;
+mod expression_use_kernel;
+#[cfg(kani)]
+mod expression_use_kernel_kani;
+#[cfg(test)]
+mod expression_use_kernel_tests;
 mod final_admission;
 mod flow_effects;
 #[cfg(test)]
