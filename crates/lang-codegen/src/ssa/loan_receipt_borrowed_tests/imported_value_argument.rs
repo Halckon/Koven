@@ -11,16 +11,6 @@ fun run(node: Node): Unit { node.touch(7); node.other() }"#;
         b"touch\nother\n",
     );
 
-    let second_scalar = source
-        .replace("fun other():", "fun other(own y: Int):")
-        .replace("node.other()", "node.other(9)");
-    verify_borrowed_receiver_with_output(
-        &second_scalar,
-        &[("touch", "7"), ("other", "9")],
-        false,
-        b"touch\nother\n",
-    );
-
     let reverse = source.replace("node.touch(7); node.other()", "node.other(); node.touch(7)");
     verify_borrowed_receiver_with_output(
         &reverse,
@@ -35,5 +25,17 @@ fun run(node: Node): Unit { node.touch(7); node.other() }"#;
         &[("touch", "7"), ("other", ""), ("other", "")],
         false,
         b"touch\nother\nother\n",
+    );
+}
+
+#[test]
+fn ordinary_two_imported_shared_calls_forward_two_int_literals_without_local_retirement() {
+    let source = r#"class Node { fun touch(own x: Int): Int { if (x == 7) { println("touch") }; return x }; fun other(own y: Int): Int { if (y == 9) { println("other") }; return y } }
+fun run(node: Node): Unit { node.touch(7); node.other(9) }"#;
+    verify_borrowed_receiver_with_output(
+        source,
+        &[("touch", "7"), ("other", "9")],
+        true,
+        b"touch\nother\n",
     );
 }

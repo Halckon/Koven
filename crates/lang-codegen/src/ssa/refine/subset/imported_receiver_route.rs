@@ -114,7 +114,12 @@ impl Checker<'_, '_> {
             };
             match (arguments.as_slice(), call.arguments()) {
                 ([], []) if scalar_target != Some(member) => {}
-                ([argument], [mapped]) if ordinal == 0 && elements.len() == 2 => {
+                // A second scalar must follow a proved scalar call to a distinct method.
+                // Do not admit the reverse of the existing scalar-then-no-argument route.
+                ([argument], [mapped])
+                    if elements.len() == 2
+                        && (ordinal == 0 || scalar_target.is_some_and(|first| first != member)) =>
+                {
                     if argument.mode_marker.is_some()
                         || argument.named_prefix.is_some()
                         || !matches!(
