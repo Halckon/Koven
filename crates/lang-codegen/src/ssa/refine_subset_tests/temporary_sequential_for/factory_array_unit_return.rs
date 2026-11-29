@@ -15,7 +15,7 @@ fun f(stop: Boolean): Unit {
     }
 }
 fun main(): Unit { f(true); println("between"); f(false) }"#;
-    assert_factory_array_return(SOURCE, false);
+    assert_factory_array_return(SOURCE, false, 1);
     #[cfg(target_os = "macos")]
     {
         let output =
@@ -41,7 +41,7 @@ fun f(stop: Boolean): Unit {
     }
 }
 fun main(): Unit { f(true); println("between"); f(false) }"#;
-    assert_factory_array_return(SOURCE, true);
+    assert_factory_array_return(SOURCE, true, 1);
     #[cfg(target_os = "macos")]
     {
         let output = crate::native_tests::emit_link_and_run(
@@ -56,7 +56,30 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
     }
 }
 
-fn assert_factory_array_return(source_text: &str, mixed: bool) {
+#[test]
+fn factory_array_mixed_return_closes_each_of_two_distinct_argument_loans() {
+    const SOURCE: &str = r#"fun make(seed: Int, next: Int): Array<Int> {
+    return arrayOf(seed, next, 9)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make(7, 8)) {
+        if (item == 7) { continue }
+        if (stop) { return }
+        println("visit")
+    }
+}"#;
+    assert_factory_array_return(SOURCE, true, 2);
+
+    let third_argument = SOURCE
+        .replace("next: Int)", "next: Int, third: Int)")
+        .replace("seed, next, 9", "seed, next, third")
+        .replace("make(7, 8)", "make(7, 8, 9)");
+    let (lowered, refined) = super::route(&third_argument);
+    assert!(!refined, "three borrowed arguments are outside this slice");
+    crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
+}
+
+fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: usize) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
@@ -90,6 +113,38 @@ fn assert_factory_array_return(source_text: &str, mixed: bool) {
     let provider = descriptor.source();
     let loop_id = descriptor.statement();
     assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(provider)));
+    let call_source = file.ast().expressions().get(provider.expression()).unwrap();
+    let Expression::Call { arguments, .. } = call_source.payload() else {
+        panic!("actual factory application");
+    };
+    assert_eq!(arguments.len(), argument_count);
+    let end_facts: Vec<_> = owned
+        .ownership()
+        .direct_call_loan_ends()
+        .iter()
+        .filter(|end| end.point() == UnitDropPoint::CallReturn(provider))
+        .collect();
+    assert_eq!(end_facts.len(), argument_count);
+    for argument in arguments {
+        let id = UnitExpressionId::new(provider.source_unit(), argument.value);
+        let [end] = end_facts
+            .iter()
+            .copied()
+            .filter(|end| end.loan().argument() == id)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real CallReturn end for each argument");
+        };
+        let loan = end.loan();
+        assert_eq!(loan.call(), provider);
+        assert_eq!(
+            loan.kind(),
+            lang_frontend::ownership_checking::LoanKind::Shared
+        );
+        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(id));
+        assert_eq!(end.preceding_drops(), 0);
+        assert!(owned.ownership().loans().contains(loan));
+    }
     let UnitSequentialIterationBinding::Name(binding) = descriptor.binding() else {
         panic!("actual element binding");
     };
@@ -191,21 +246,18 @@ fn assert_factory_array_return(source_text: &str, mixed: bool) {
     let Operation::DirectCall { arguments, .. } = &call.operation else {
         unreachable!()
     };
-    let [EntityId::Loan(argument)] = arguments.as_slice() else {
-        panic!("real short Borrow argument");
-    };
+    assert_eq!(arguments.len(), argument_count);
+    let argument_loans: Vec<_> = arguments
+        .iter()
+        .map(|argument| match argument {
+            EntityId::Loan(loan) => *loan,
+            _ => panic!("real short Borrow argument"),
+        })
+        .collect();
+    let distinct: std::collections::BTreeSet<_> = argument_loans.iter().copied().collect();
+    assert_eq!(distinct.len(), argument_count);
     let prefix = instructions(f, call.block).unwrap();
     let dispatch = prefix.iter().position(|inst| inst.id == call.id).unwrap();
-    let [ended] = prefix
-        .iter()
-        .enumerate()
-        .filter_map(|(i, inst)| {
-            (inst.operation == Operation::BorrowEnd { loan: *argument }).then_some(i)
-        })
-        .collect::<Vec<_>>()[..]
-    else {
-        panic!("the actual call argument ends once");
-    };
     let (open, root) = prefix
         .iter()
         .enumerate()
@@ -220,7 +272,19 @@ fn assert_factory_array_return(source_text: &str, mixed: bool) {
             },
         )
         .unwrap();
-    assert!(dispatch < ended && ended < open);
+    for argument in &argument_loans {
+        let [ended] = prefix
+            .iter()
+            .enumerate()
+            .filter_map(|(i, inst)| {
+                (inst.operation == Operation::BorrowEnd { loan: *argument }).then_some(i)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("each actual argument ends once in the preheader");
+        };
+        assert!(dispatch < ended && ended < open);
+    }
     let shared_of = |place| {
         f.instructions
             .iter()
@@ -280,7 +344,9 @@ fn assert_factory_array_return(source_text: &str, mixed: bool) {
                 Some("factory result")
             }
             Operation::BorrowEnd { loan }
-                if from_same_producer(f, EntityId::Loan(loan), EntityId::Loan(*argument)) =>
+                if argument_loans.iter().any(|argument| {
+                    from_same_producer(f, EntityId::Loan(loan), EntityId::Loan(*argument))
+                }) =>
             {
                 Some("duplicate argument end")
             }
@@ -336,9 +402,14 @@ fn assert_factory_array_return(source_text: &str, mixed: bool) {
         };
         assert!(from_same_producer(f, *actual, element_loan));
     }
-    assert_eq!(f.instructions.iter().filter(|inst| matches!(inst.operation,
-        Operation::BorrowEnd { loan } if from_same_producer(f, EntityId::Loan(loan), EntityId::Loan(*argument))
-    )).count(), 1, "the short argument loan ends only before opening the provider");
+    for argument in argument_loans {
+        assert_eq!(
+            f.instructions.iter().filter(|inst| matches!(inst.operation,
+                Operation::BorrowEnd { loan } if from_same_producer(f, EntityId::Loan(loan), EntityId::Loan(argument))
+            )).count(),
+            1, "each short argument loan ends only before opening the provider"
+        );
+    }
 
     assert_eq!(f.instructions.iter().filter(|i| matches!(i.operation,
         Operation::Drop { owner } if from_same_producer(f, EntityId::Value(owner), *root_owner)
