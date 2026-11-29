@@ -423,3 +423,130 @@ fn chained_member_calls_on_qualified_constants_and_enum_cases_resolve_and_admit(
         ["L0080"]
     );
 }
+
+#[test]
+fn safe_member_calls_after_qualified_paths_preserve_prefix_resolution() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Color {\n\
+             Red,\n\
+             Blue;\n\
+             fun label(): String = when (this) {\n\
+                 is Color.Red -> \"red\"\n\
+                 is Color.Blue -> \"blue\"\n\
+             }\n\
+         }\n\
+         object Counter {\n\
+             fun greet(): String = \"hi\"\n\
+         }\n\
+         const val NUM: Int = 5\n\
+         object Config {\n\
+             const val STEP: Int = 7\n\
+             private const val SECRET: Int = 9\n\
+         }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         import lib.Color\n\
+         import lib.Config\n\
+         object LocalConfig {\n\
+             const val STEP: Int = 13\n\
+         }\n\
+         fun safeEnum(): String? = Color.Red?.label()\n\
+         fun safeQualifiedEnum(): String? = lib.Color.Blue?.label()\n\
+         fun safeSingleton(): String? = lib.Counter?.greet()\n\
+         fun safeTopConst(): Int? = lib.NUM?.inv()\n\
+         fun safeObjConst(): Int? = Config.STEP?.inv()\n\
+         fun safeQualifiedObjConst(): Int? = lib.Config.STEP?.inv()\n\
+         fun safeLocalObjConst(): Int? = LocalConfig.STEP?.inv()",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("safe calls after qualified paths type check internally");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed safe calls after qualified paths type check internally");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    forward
+        .validate_constants()
+        .expect("safe calls after qualified paths pass constant-enabled admission");
+
+    let (bad_priv_source, bad_priv) = parsed(
+        &mut sources,
+        "bad_safe_priv.ko",
+        "package app\nfun bad(): Int? = lib.Config.SECRET?.inv()",
+    );
+    let bad_priv_inputs = [
+        SourceUnitInput::new("root", "app/bad_safe_priv.ko", bad_priv_source, &bad_priv),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let bad_priv_names = validated_names(&sources, &bad_priv_inputs, &name_environment);
+    let bad_priv_typed = check_compilation_unit_types(
+        &sources,
+        &bad_priv_inputs,
+        &bad_priv_names,
+        &type_environment,
+    )
+    .expect("private constant before safe call remains recoverable");
+    assert_eq!(
+        bad_priv_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [("L0154".to_owned(), "SECRET")]
+    );
+
+    let (bad_missing_source, bad_missing) = parsed(
+        &mut sources,
+        "bad_safe_missing.ko",
+        "package app\nfun bad(): String? = lib.Color.Missing?.label()",
+    );
+    let bad_missing_inputs = [
+        SourceUnitInput::new(
+            "root",
+            "app/bad_safe_missing.ko",
+            bad_missing_source,
+            &bad_missing,
+        ),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let index = index_compilation_unit(&sources, &bad_missing_inputs).expect("index bad missing");
+    let raw_names =
+        resolve_compilation_unit_names(&sources, &bad_missing_inputs, &index, &name_environment)
+            .expect("resolve bad missing");
+    assert_eq!(
+        raw_names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [("L0080".to_owned(), "Missing")]
+    );
+}

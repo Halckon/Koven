@@ -16509,3 +16509,32 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
   `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
   未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+### 581. E5 安全调用（`?.`）前的限定表达式前缀解析（R1 静态路径根集合修复）
+
+当限定表达式直接作为安全成员访问或安全调用 `?.` 的接收者时（例如 `Color.Red?.label()`、
+`lib.Color.Blue?.label()`、`lib.Counter?.greet()`、`lib.NUM?.inv()`、`Config.STEP?.inv()`、
+`lib.Config.STEP?.inv()` 或同文件 `LocalConfig.STEP?.inv()`），此前 Phase 1
+（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）中
+`resolve_qualified_expression_paths` 收集 `member_receivers` 时未过滤 `safe: false`，
+导致所有 `?.` 的直接接收者（即整条 `safe: false` 的限定前缀）既被 `member_receivers`
+排除在 `roots` 之外，又因外层 `?.` 节点为 `safe: true` 而被跳过，最终整个限定前缀完全
+未走限定路径解析，并在根段（`lib` / `Color` / `Config`）误报 `L0080 unresolved name`。
+
+最小修复（仅 `qualified.rs`）：
+- `resolve_qualified_expression_paths` 构建 `member_receivers` 时仅收集
+  `Expression::Member { receiver, safe: false, .. }` 的 `receiver`，使紧接在 `?.`
+  之前的非安全限定前缀保留为 `roots`，正常走相对/绝对/局部常量限定路径解析。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::safe_member_calls_after_qualified_paths_preserve_prefix_resolution`：
+  修前红测复现 `L0080 unresolved name`，修后正反文件顺序覆盖全部 7 种限定前缀接 `?.`
+  场景并通过 `validate_constants()`，同时锁定 `lib.Config.SECRET?.inv()` 在 `SECRET` 上报
+  `L0154`、`lib.Color.Missing?.label()` 在 `Missing`（而非 `lib`）上报 `L0080`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 308 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针确认全部 7 处不再于 Phase 1 误报 `L0080`，
+  统一进入既有 `?.` 成员未定形边界（`L0165`），与局部接收者 `c?.label()` 行为一致；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+

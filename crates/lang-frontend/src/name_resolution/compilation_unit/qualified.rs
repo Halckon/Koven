@@ -122,7 +122,11 @@ impl UnitResolver<'_> {
             .expressions()
             .iter()
             .filter_map(|(_, node)| match node.payload() {
-                Expression::Member { receiver, .. } => Some(receiver.index()),
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } => Some(receiver.index()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
