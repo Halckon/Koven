@@ -459,6 +459,7 @@ impl BodyChecker<'_> {
                     }
                     continue;
                 }
+                let actual = self.widen_inferred_storage_type(actual);
                 if let Err(parameter) = self.infer_unit_type_arguments(
                     template,
                     actual,

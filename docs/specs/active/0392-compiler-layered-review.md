@@ -16795,3 +16795,36 @@ Phase 1 局部解析器已在 `Missing` Span 上发射 `L0080: unresolved enum c
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`qualified.rs` 796 行、`source_construction.rs` 688 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 591. R2 智能转换枚举在泛型调用与名义构造器推导中的根类型放宽
+
+在 `a267b55f` 上，智能转换后的枚举值（流类型为内部 `UnitTypeKind::EnumCase { case, root }`）参与泛型
+调用与名义泛型构造器类型实参推导时存在两类缺陷：
+- 多实参泛型调用将 `EnumCase` 与根枚举或兄弟变体绑定到同一类型参数 `T` 时（如 `pick(c, lib.Color.Blue)`、
+  `pick(lib.Color.Blue, c)`、`pick(m, lib.Maybe.Some(2))`），`calls/generic.rs::infer_unit_type_arguments_tracking`
+  因 `previous != actual` 误报 `L0140`；
+- 名义泛型构造器（如 `lib.Holder(c)`、`lib.Pair(c, lib.Color.Blue)`）直接把 `EnumCase` 写入泛型存储实参，
+  导致双实参构造误报 `L0144`，单实参 `val h = lib.Holder(c)` 推导出内部 `Holder<EnumCase>` 并在传给
+  `Holder<lib.Color>` 时误报 `L0084`（且报错信息出现 `expected declaration#N, found declaration#N`）。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/generic.rs`：
+  新增 `common_enum_root` 并在 `infer_unit_type_arguments_tracking` 遇到已有绑定与新实参不同时，
+  若二者共享同一根枚举（`EnumCase` 与 `root` 或同根兄弟 `EnumCase`），将 `substitutions[T]` 放宽至共同根
+  枚举类型 `root`，同时保留单实参泛型函数 `probe(shape)` 的流细化种子合同
+  （`unit_generic_body_closed_enum_refinement_is_an_actual_seed` 不变）；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`：
+  在 `infer_construction_instance` 推导名义构造器实参前调用 `widen_inferred_storage_type(actual)`，
+  确保泛型名义存储字段实参与 §586 的 `Box`/`Rc`/顺序容器保持一致。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::generics::generic_call_and_constructor_inference_widen_smart_casted_enum_case_to_root`：
+  修前红测复现 6 条诊断（`L0140` ×3、`L0144` ×1、`L0084` ×2），修后覆盖跨包 `lib.Color` 与泛型枚举
+  `lib.Maybe<Int>` 的泛型函数双序推导、名义 `Pair`/`Holder` 构造及后续参数传递，正反文件顺序一致并通过
+  `validate()`，且负控 `pick(c, 42)` / `lib.Pair(c, 42)` 继续精确报 `L0140` / `L0144`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 0；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`generic.rs` 803 行、`construction.rs` 964 行、`generics.rs` 609 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。

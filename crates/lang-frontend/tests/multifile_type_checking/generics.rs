@@ -507,3 +507,103 @@ fn invalid_generic_body_type_refs_keep_existing_codes_and_recovery() {
     );
     assert!(forward.validate().is_err());
 }
+
+#[test]
+fn generic_call_and_constructor_inference_widen_smart_casted_enum_case_to_root() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Color { Red, Blue }\n\
+         enum class Maybe<T> { Some(value: T), None }\n\
+         class Holder<T>(val item: T)\n\
+         class Pair<T>(val first: T, val second: T)",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun <T> pick(own a: T, own b: T): T = a\n\
+         fun takeColorHolder(h: lib.Holder<lib.Color>): Unit {}\n\
+         fun takeMaybeHolder(h: lib.Holder<lib.Maybe<Int>>): Unit {}\n\
+         fun run(c: lib.Color, m: lib.Maybe<Int>): Unit {\n\
+             when (c) {\n\
+                 is lib.Color.Red -> {\n\
+                     val a: lib.Color = pick(c, lib.Color.Blue)\n\
+                     val b: lib.Color = pick(lib.Color.Blue, c)\n\
+                     val p: lib.Pair<lib.Color> = lib.Pair(c, lib.Color.Blue)\n\
+                     val h = lib.Holder(c)\n\
+                     takeColorHolder(h)\n\
+                 }\n\
+                 is lib.Color.Blue -> {}\n\
+             }\n\
+             when (m) {\n\
+                 is lib.Maybe.Some -> {\n\
+                     val a: lib.Maybe<Int> = pick(m, lib.Maybe.Some(2))\n\
+                     val h = lib.Holder(m)\n\
+                     takeMaybeHolder(h)\n\
+                 }\n\
+                 is lib.Maybe.None -> {}\n\
+             }\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("generic inference with smart-casted enum cases type checks cleanly");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed generic inference with smart-casted enum cases type checks cleanly");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.calls(), reverse.calls());
+    assert_eq!(forward.constructions(), reverse.constructions());
+    assert!(forward.validate().is_ok());
+
+    let (bad_source, bad) = parsed(
+        &mut sources,
+        "bad.ko",
+        "package app\n\
+         fun <T> pick(own a: T, own b: T): T = a\n\
+         fun bad(c: lib.Color): Unit {\n\
+             when (c) {\n\
+                 is lib.Color.Red -> {\n\
+                     val a = pick(c, 42)\n\
+                     val p = lib.Pair(c, 42)\n\
+                 }\n\
+                 is lib.Color.Blue -> {}\n\
+             }\n\
+         }",
+    );
+    let bad_inputs = [
+        SourceUnitInput::new("root", "app/bad.ko", bad_source, &bad),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let bad_names = validated_names(&sources, &bad_inputs, &name_environment);
+    let bad_typed =
+        check_compilation_unit_types(&sources, &bad_inputs, &bad_names, &type_environment)
+            .expect("conflicting generic inference with enum case stays recoverable");
+    assert_eq!(
+        bad_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0140", "L0144"]
+    );
+    assert!(bad_typed.validate().is_err());
+}
