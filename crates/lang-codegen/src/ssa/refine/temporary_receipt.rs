@@ -123,6 +123,16 @@ pub(in crate::ssa::refine) mod admission {
             .filter(|c| c.call() == call)
             .collect::<Vec<_>>();
         let point = UnitDropPoint::CallReturn(call);
+        let drops = inputs.owned.drops();
+        let at_return: std::borrow::Cow<'_, [usize]> = match inputs.drop_index {
+            Some(index) => index.emission_rows(point, drops).into(),
+            None => drops
+                .iter()
+                .enumerate()
+                .filter_map(|(ordinal, row)| (row.point() == point).then_some(ordinal))
+                .collect::<Vec<_>>()
+                .into(),
+        };
         if actions.len() != 3 * n
             || raw.len() != n
             || contracts.len() != n
@@ -208,20 +218,18 @@ pub(in crate::ssa::refine) mod admission {
             {
                 return Err(fail());
             }
-            let indices = inputs
-                .owned
-                .drops()
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| **f == *drop)
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>();
-            let [drop_index] = indices.as_slice() else {
+            let mut matching = at_return.iter().copied().filter(|&ordinal| {
+                #[cfg(test)]
+                super::drop_lookup_work::visit();
+                drops.get(ordinal) == Some(drop)
+            });
+            let drop_index = matching.next().ok_or_else(fail)?;
+            if matching.next().is_some() {
                 return Err(fail());
-            };
+            }
             if operands
                 .iter()
-                .any(|a| a.fact.argument() == id || a.drop_index == *drop_index)
+                .any(|a| a.fact.argument() == id || a.drop_index == drop_index)
             {
                 return Err(fail());
             }
@@ -230,27 +238,17 @@ pub(in crate::ssa::refine) mod admission {
                 parameter_index: argument.parameter_index(),
                 literal: None,
                 borrowed: false,
-                drop_index: *drop_index,
+                drop_index,
                 owner: None,
                 place: None,
                 loan: None,
                 drop_authorized: false,
             });
         }
-        let actual = inputs
-            .owned
-            .drops()
+        if !at_return
             .iter()
-            .enumerate()
-            .filter(|(_, f)| f.point() == point)
-            .map(|(i, _)| i)
-            .collect::<Vec<_>>();
-        if actual
-            != operands
-                .iter()
-                .rev()
-                .map(|a| a.drop_index)
-                .collect::<Vec<_>>()
+            .copied()
+            .eq(operands.iter().rev().map(|a| a.drop_index))
         {
             return Err(fail());
         }
@@ -744,4 +742,27 @@ pub(crate) fn observe<T>(lower: impl FnOnce() -> T) -> (T, Vec<emitted::Receipt>
     });
     let result = lower();
     (result, RECEIPTS.with(|r| r.borrow_mut().take().unwrap()))
+}
+
+#[cfg(test)]
+pub(in crate::ssa) mod drop_lookup_work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ROWS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn visit() {
+        ROWS.with(|rows| {
+            if let Some(count) = rows.get() {
+                rows.set(Some(count + 1));
+            }
+        });
+    }
+
+    pub(in crate::ssa) fn observe<T>(lower: impl FnOnce() -> T) -> (T, usize) {
+        ROWS.with(|rows| assert_eq!(rows.replace(Some(0)), None));
+        let result = lower();
+        (result, ROWS.with(|rows| rows.replace(None).unwrap()))
+    }
 }

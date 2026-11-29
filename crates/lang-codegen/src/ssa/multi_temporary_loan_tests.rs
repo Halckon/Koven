@@ -69,3 +69,61 @@ pub(in crate::ssa) fn check(receipt: bool) {
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(in crate::ssa) use crate::ssa::loan_region_ssa_tests::parent_child_drop_dependency::products;
+
+#[test]
+fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
+    use crate::ssa::refine::temporary_receipt::{drop_lookup_work, observe};
+    use std::fmt::Write;
+
+    for count in [4, 8] {
+        let mut text = String::from("fun inspect(a: String, b: String): Int = 1\n");
+        for k in 0..count {
+            writeln!(
+                text,
+                "fun caller{k}(): Unit {{ inspect(\"left{k}\", \"right{k}\") }}"
+            )
+            .unwrap();
+        }
+        text.push_str("fun main(): Unit { ");
+        for k in 0..count {
+            write!(text, "caller{k}(); ").unwrap();
+        }
+        text.push('}');
+
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "indexed-temporary.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let main = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|declaration| declaration.name() == "main")
+            .expect("the fixture's only entry")
+            .id();
+        let ((lowered, receipts), compared) = drop_lookup_work::observe(|| {
+            observe(|| {
+                super::super::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, main,
+                )
+            })
+        });
+        let (program, _) = lowered.unwrap();
+        assert_eq!(
+            receipts.len(),
+            count,
+            "every source caller uses the production receipt"
+        );
+        assert_eq!(
+            compared,
+            4 * count,
+            "2 exact questions over only 2 rows per return edge"
+        );
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
