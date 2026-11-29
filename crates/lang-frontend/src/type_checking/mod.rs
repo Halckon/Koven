@@ -8,6 +8,11 @@ mod argument_mapping_kernel_kani;
 #[cfg(test)]
 mod argument_mapping_kernel_tests;
 mod borrow_result;
+mod borrow_result_kernel;
+#[cfg(kani)]
+mod borrow_result_kernel_kani;
+#[cfg(test)]
+mod borrow_result_kernel_tests;
 mod call;
 mod canonical;
 mod checker;
