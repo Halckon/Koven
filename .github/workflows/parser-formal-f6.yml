@@ -35,6 +35,7 @@ on:
       - 'formal/parser/f6_declaration_recovery/**'
       - 'formal/parser/f6_lexer_modes/**'
       - 'formal/parser/f6_lexer_numeric_words/**'
+      - 'formal/parser/f6_source_index/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -101,6 +102,8 @@ on:
       - 'crates/lang-frontend/src/lexer/numeric_and_words.rs'
       - 'crates/lang-frontend/src/lexer/numeric_and_words_kani.rs'
       - 'crates/lang-frontend/src/source.rs'
+      - 'crates/lang-frontend/src/source/kernel.rs'
+      - 'crates/lang-frontend/src/source/kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   push:
     branches:
@@ -136,6 +139,7 @@ on:
       - 'formal/parser/f6_declaration_recovery/**'
       - 'formal/parser/f6_lexer_modes/**'
       - 'formal/parser/f6_lexer_numeric_words/**'
+      - 'formal/parser/f6_source_index/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -202,6 +206,8 @@ on:
       - 'crates/lang-frontend/src/lexer/numeric_and_words.rs'
       - 'crates/lang-frontend/src/lexer/numeric_and_words_kani.rs'
       - 'crates/lang-frontend/src/source.rs'
+      - 'crates/lang-frontend/src/source/kernel.rs'
+      - 'crates/lang-frontend/src/source/kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   workflow_dispatch:
 
@@ -214,7 +220,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 30 F6 slices, 186 theorems)
+    name: F6 Lean 4 Model Proofs (all 31 F6 slices, 192 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -254,7 +260,8 @@ jobs:
             formal/parser/f6_declaration_recovery/.lake
             formal/parser/f6_lexer_modes/.lake
             formal/parser/f6_lexer_numeric_words/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain') }}
+            formal/parser/f6_source_index/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -2018,8 +2025,67 @@ jobs:
           print("all 6 F6LexerNumericWords theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6SourceIndex with warnings as errors
+        working-directory: formal/parser/f6_source_index
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6SourceIndex.lean
+      - name: Verify F6SourceIndex theorem axiom dependencies
+        working-directory: formal/parser/f6_source_index
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6SourceIndex
+          #print axioms F6SourceIndex.partitionPoint_monotone
+          #print axioms F6SourceIndex.lineIndexForOffset_bounds_and_monotone
+          #print axioms F6SourceIndex.spanHasLineBreak_iff_exists_in_range
+          #print axioms F6SourceIndex.utf16Step_bmp_and_surrogate_spec
+          #print axioms F6SourceIndex.utf16Scan_end_and_outOfRange_spec
+          #print axioms F6SourceIndex.lineContentEnd_and_finishUtf16_spec
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6SourceIndex.partitionPoint_monotone",
+              "F6SourceIndex.lineIndexForOffset_bounds_and_monotone",
+              "F6SourceIndex.spanHasLineBreak_iff_exists_in_range",
+              "F6SourceIndex.utf16Step_bmp_and_surrogate_spec",
+              "F6SourceIndex.utf16Scan_end_and_outOfRange_spec",
+              "F6SourceIndex.lineContentEnd_and_finishUtf16_spec",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6SourceIndex theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 30 F6 slices, 83 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 31 F6 slices, 86 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2128,4 +2194,7 @@ jobs:
             --harness verify_char_literal_finish_and_eof_diagnostic_exhaustive \
             --harness verify_digit_scan_state_equivalence_len_6 \
             --harness verify_numeric_suffix_and_identifier_bytes_exhaustive \
-            --harness verify_digit_scan_state_monotonicity_and_digits_only_len_6
+            --harness verify_digit_scan_state_monotonicity_and_digits_only_len_6 \
+            --harness verify_line_index_and_span_line_break_len_6 \
+            --harness verify_utf16_step_and_scan_len_6 \
+            --harness verify_checkpoint_selection_invariants_len_4

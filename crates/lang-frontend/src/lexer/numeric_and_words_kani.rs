@@ -54,7 +54,7 @@ fn verify_numeric_suffix_and_identifier_bytes_exhaustive() {
     let next_opt: Option<u8> = if kani::any() { Some(byte) } else { None };
     assert_eq!(
         compound_word_boundary_allows(next_opt),
-        next_opt.is_none_or(|b| !expected_continue)
+        next_opt.is_none_or(|_| !expected_continue)
     );
 
     let has_fraction: bool = kani::any();
