@@ -12,6 +12,7 @@ pub(super) mod guarded_capture_work;
 mod nullable_when_work;
 #[cfg(test)]
 mod range_use_work;
+pub(super) mod temporary_regions;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{
@@ -75,6 +76,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
+    temporary_regions: OnceCell<temporary_regions::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,

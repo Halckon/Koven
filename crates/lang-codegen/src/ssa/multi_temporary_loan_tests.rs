@@ -107,18 +107,23 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             .id();
         let (
             (
-                (((lowered, receipts), compared), indexed_loans, exact_loan_queries),
-                (indexed_ends, compared_ends),
+                (
+                    (((lowered, receipts), compared), indexed_loans, exact_loan_queries),
+                    (indexed_ends, compared_ends),
+                ),
+                (indexed_contracts, compared_contracts),
             ),
-            (indexed_contracts, compared_contracts),
-        ) = drop_lookup_work::observe_contract_index(|| {
-            drop_lookup_work::observe_end_index(|| {
-                drop_lookup_work::observe_loan_index(|| {
-                    drop_lookup_work::observe(|| {
-                        observe(|| {
-                            super::super::unit_lower::lower_scalar_unit_with_entry(
-                                &sources, &inputs, &names, &types, &typed, &owned, main,
-                            )
+            (indexed_regions, checked_regions),
+        ) = drop_lookup_work::observe_region_index(|| {
+            drop_lookup_work::observe_contract_index(|| {
+                drop_lookup_work::observe_end_index(|| {
+                    drop_lookup_work::observe_loan_index(|| {
+                        drop_lookup_work::observe(|| {
+                            observe(|| {
+                                super::super::unit_lower::lower_scalar_unit_with_entry(
+                                    &sources, &inputs, &names, &types, &typed, &owned, main,
+                                )
+                            })
                         })
                     })
                 })
@@ -164,6 +169,20 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             compared_contracts,
             4 * count,
             "test only the two ordered contract rows of the actual call"
+        );
+        assert_eq!(
+            indexed_regions,
+            owned
+                .ownership()
+                .loan_action_observations()
+                .iter()
+                .map(|observation| observation.regions().len())
+                .sum::<usize>(),
+            "scan the Unit region inventories only once"
+        );
+        assert_eq!(
+            checked_regions, count,
+            "validate only the actual caller's one protocol-1 region"
         );
         verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();
