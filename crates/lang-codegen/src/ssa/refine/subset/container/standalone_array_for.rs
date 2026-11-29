@@ -108,14 +108,18 @@ impl Checker<'_, '_> {
         if literal_source {
             return normal_edges || self.standalone_temporary_array_edges(statement, plan, true);
         }
-        normal_edges
-            && self.standalone_array_owned_call(
-                source,
-                plan.descriptor().source_type(),
-                arguments.len(),
-            )
+        if !self.standalone_array_owned_call(
+            source,
+            plan.descriptor().source_type(),
+            arguments.len(),
+        ) {
+            return false;
+        }
+        let break_edges =
+            !normal_edges && self.standalone_temporary_array_edges(statement, plan, true);
+        (normal_edges || break_edges)
             && (arguments.is_empty()
-                || (self.standalone_temporary_array_cleanup(statement, plan)
+                || ((break_edges || self.standalone_temporary_array_cleanup(statement, plan))
                     && self.standalone_array_scalar_borrow_arguments(source, arguments)))
     }
 
