@@ -79,6 +79,44 @@ fun f(stop: Boolean): Unit {
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn factory_array_two_borrowed_arguments_emit_once_and_free_on_each_actual_exit() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::refine::observe_routing,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun make(seed: Int, next: Int): Array<Int> {
+    println("make")
+    return arrayOf(seed, next, 9)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make(7, 8)) {
+        if (item == 7) { continue }
+        if (stop) { return }
+        println("visit")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+
+    let unit = UnitSource::analyze("array-two-borrow-arguments-native.ko", SOURCE).unwrap();
+    unit.assert_frontend_clean();
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (lowered, refined) = observe_routing(|| unit.lower_entry(main));
+    assert!(
+        refined.iter().any(|name| name.contains(".f.")),
+        "native proof must execute the ordinary Refine worker: {refined:?}"
+    );
+    let (program, entry) = lowered.unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
+    assert_success(&run, b"make\nbetween\nmake\nvisit\nvisit\n");
+}
+
 fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: usize) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
