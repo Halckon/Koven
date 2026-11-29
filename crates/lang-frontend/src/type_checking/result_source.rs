@@ -1,5 +1,11 @@
 //! 结果的封闭交付模式；来源声明不是 Phase 3 的实际来源证明。
-use super::{BorrowReturnContract, BorrowReturnOrigin, ParameterMode};
+use super::{
+    BorrowReturnContract, BorrowReturnOrigin, ParameterMode,
+    result_source_kernel::{
+        CarrierParamModeKind, carrier_param_mode_allowed, carrier_receiver_allowed,
+        carrier_shape_valid,
+    },
+};
 use crate::{
     parser::{
         BorrowReturnSource, FunctionForm, FunctionResultSource, NameMarker, ParameterModeMarker,
@@ -102,7 +108,7 @@ pub(crate) fn resolve_result_source(
     };
     let issue = |span, message| Err(super::borrow_result::BorrowReturnIssue { span, message });
     let (origin, source_span) = match syntax.source {
-        BorrowReturnSource::Receiver(span) if receiver == Some(ParameterMode::Borrow) => {
+        BorrowReturnSource::Receiver(span) if carrier_receiver_allowed(receiver) => {
             (BorrowReturnOrigin::Receiver, span)
         }
         BorrowReturnSource::Receiver(span) => {
@@ -118,10 +124,13 @@ pub(crate) fn resolve_result_source(
                 if let NameMarker::Present(parameter_name) = parameter.name
                     && sources.slice(parameter_name)? == name
                 {
-                    if matches!(
-                        parameter.mode_marker,
-                        Some(ParameterModeMarker::Own(_) | ParameterModeMarker::Inout(_))
-                    ) {
+                    let mode_kind = match parameter.mode_marker {
+                        Some(ParameterModeMarker::Own(_) | ParameterModeMarker::Inout(_)) => {
+                            CarrierParamModeKind::OwnOrInout
+                        }
+                        _ => CarrierParamModeKind::DefaultOrBorrow,
+                    };
+                    if !carrier_param_mode_allowed(mode_kind) {
                         return Ok(issue(span, "carrier result source must be Borrow"));
                     }
                     source = Some(index);
@@ -156,7 +165,7 @@ pub(crate) fn carrier_shape_issue<T: Eq>(
     let CallableResultSource::Carrier(contract) = contract else {
         return None;
     };
-    if result_element.is_none() || result_element != source_element {
+    if !carrier_shape_valid(true, &result_element, &source_element) {
         return Some(super::borrow_result::BorrowReturnIssue {
             span: contract.source_span,
             message: "carrier result and its List/View source must have the same element type",

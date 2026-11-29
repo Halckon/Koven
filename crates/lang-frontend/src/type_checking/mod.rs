@@ -99,6 +99,11 @@ pub(crate) use expression_use::{ExpressionUse, collect_expression_uses};
 
 pub use borrow_result::{BorrowReturnContract, BorrowReturnOrigin};
 mod result_source;
+mod result_source_kernel;
+#[cfg(kani)]
+mod result_source_kernel_kani;
+#[cfg(test)]
+mod result_source_kernel_tests;
 mod source_authority;
 mod source_authority_kernel;
 #[cfg(kani)]
