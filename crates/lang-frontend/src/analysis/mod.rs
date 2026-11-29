@@ -11,6 +11,11 @@ mod unit_display_completion_kernel_kani;
 mod unit_display_completion_kernel_tests;
 mod unit_names;
 mod unit_recovery;
+mod unit_recovery_kernel;
+#[cfg(kani)]
+mod unit_recovery_kernel_kani;
+#[cfg(test)]
+mod unit_recovery_kernel_tests;
 pub use display_source::{DISPLAY_PATH, append_builtin_display};
 pub use unit_recovery::{UnitRecoveryAnalysisError, analyze_unit_recovery};
 

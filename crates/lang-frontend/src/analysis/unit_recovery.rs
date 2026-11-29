@@ -37,28 +37,30 @@ pub fn analyze_unit_recovery(
         &typed,
     )
     .map_err(UnitRecoveryAnalysisError::Ownership)?;
-    if typed.has_valid_basic_types()
-        && let Some(completed) = complete_display_types(
+    let completed = super::unit_recovery_kernel::run_recovery_display_completion_by(
+        typed.has_valid_basic_types(),
+        || {
+            complete_display_types(
+                names.sources(),
+                &inputs,
+                names.names(),
+                environment,
+                &typed,
+                &owned,
+            )
+            .map_err(UnitRecoveryAnalysisError::Type)
+        },
+    )?;
+    super::unit_recovery_kernel::select_recovery_stage_by(typed, owned, completed, |completed| {
+        check_compilation_unit_ownership_recovering(
             names.sources(),
             &inputs,
             names.names(),
             environment,
-            &typed,
-            &owned,
+            completed,
         )
-        .map_err(UnitRecoveryAnalysisError::Type)?
-    {
-        let owned = check_compilation_unit_ownership_recovering(
-            names.sources(),
-            &inputs,
-            names.names(),
-            environment,
-            &completed,
-        )
-        .map_err(UnitRecoveryAnalysisError::Ownership)?;
-        return Ok((completed, owned));
-    }
-    Ok((typed, owned))
+        .map_err(UnitRecoveryAnalysisError::Ownership)
+    })
 }
 
 /// Unit 恢复链的内部失败；不是可吞掉的用户诊断。

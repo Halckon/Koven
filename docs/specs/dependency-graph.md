@@ -51,6 +51,7 @@ subgraph Gactive["现行 active"]
   S0557["S0557<br/>F6 第五十五片 type_checking/final_admission 与 check_ownership 入口身份门及阻断错误扫描双轨证明"]
   S0558["S0558<br/>F6 第五十六片 analysis/unit_display_completion 隐式 Display 补全身份门、资格门与调用派发过滤双轨证明"]
   S0559["S0559<br/>F6 第五十七片 type_checking/range_type_uses N1a 使用位置门禁与短路求值双轨证明"]
+  S0560["S0560<br/>F6 第五十八片 analysis/unit_recovery 与 unit_basic_ownership 恢复分流及短路门禁双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -94,6 +95,7 @@ S0555 --> S0556
 S0556 --> S0557
 S0557 --> S0558
 S0558 --> S0559
+S0559 --> S0560
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -152,6 +154,7 @@ ARCH --> S0529
 | SPEC-0557 | active | [0557-f6-final-admission-machine-proof.md](active/0557-f6-final-admission-machine-proof.md) |
 | SPEC-0558 | active | [0558-f6-display-completion-machine-proof.md](active/0558-f6-display-completion-machine-proof.md) |
 | SPEC-0559 | active | [0559-f6-range-type-uses-machine-proof.md](active/0559-f6-range-type-uses-machine-proof.md) |
+| SPEC-0560 | active | [0560-f6-unit-recovery-machine-proof.md](active/0560-f6-unit-recovery-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
