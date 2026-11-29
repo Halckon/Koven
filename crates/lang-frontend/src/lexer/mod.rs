@@ -6,6 +6,11 @@ mod kernel;
 mod kernel_kani;
 #[cfg(test)]
 mod kernel_tests;
+mod numeric_and_words;
+#[cfg(kani)]
+mod numeric_and_words_kani;
+#[cfg(test)]
+mod numeric_and_words_tests;
 mod scanner;
 #[cfg(test)]
 mod test_support;

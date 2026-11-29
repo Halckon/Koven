@@ -23,6 +23,7 @@ subgraph Gactive["现行 active"]
   S0527["S0527<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
   S0528["S0528<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
   S0529["S0529<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
+  S0530["S0530<br/>F6 第三十片 lexer/numeric_and_words 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -38,6 +39,7 @@ subgraph Gdrafts_v044["v0.44（draft）"]
 end
 S0527 --> S0528
 S0528 --> S0529
+S0529 --> S0530
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -68,6 +70,7 @@ ARCH --> S0527
 | SPEC-0527 | active | [0527-f6-when-compound-machine-proof.md](active/0527-f6-when-compound-machine-proof.md) |
 | SPEC-0528 | active | [0528-f6-declaration-recovery-machine-proof.md](active/0528-f6-declaration-recovery-machine-proof.md) |
 | SPEC-0529 | active | [0529-f6-lexer-modes-machine-proof.md](active/0529-f6-lexer-modes-machine-proof.md) |
+| SPEC-0530 | active | [0530-f6-lexer-numeric-words-machine-proof.md](active/0530-f6-lexer-numeric-words-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
