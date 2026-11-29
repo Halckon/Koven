@@ -121,6 +121,14 @@ impl Checker<'_, '_> {
                     TemporaryArrayEdges::UnitReturn,
                 )
         };
+        let exact_continue_and_unit_return = || {
+            self.unit(self.inputs.return_type)
+                && self.standalone_temporary_array_edges(
+                    statement,
+                    plan,
+                    TemporaryArrayEdges::ContinueAndUnitReturn,
+                )
+        };
         if literal_source {
             return normal_edges
                 || self.standalone_temporary_array_edges(
@@ -129,12 +137,7 @@ impl Checker<'_, '_> {
                     TemporaryArrayEdges::MixedJumps,
                 )
                 || exact_unit_return()
-                || (self.unit(self.inputs.return_type)
-                    && self.standalone_temporary_array_edges(
-                        statement,
-                        plan,
-                        TemporaryArrayEdges::ContinueAndUnitReturn,
-                    ));
+                || exact_continue_and_unit_return();
         }
         if !self.standalone_array_owned_call(
             source,
@@ -151,7 +154,8 @@ impl Checker<'_, '_> {
                 statement,
                 plan,
                 TemporaryArrayEdges::MixedJumps,
-            ) || exact_unit_return());
+            ) || exact_unit_return()
+                || (arguments.len() == 1 && exact_continue_and_unit_return()));
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
                 || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))

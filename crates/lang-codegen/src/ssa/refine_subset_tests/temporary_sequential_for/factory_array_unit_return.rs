@@ -4,6 +4,59 @@ use super::literal_array_exits::enter_element_end;
 
 #[test]
 fn factory_array_unit_return_keeps_argument_loan_and_provider_cleanup_distinct() {
+    const SOURCE: &str = r#"fun make(seed: Int): Array<Int> {
+    println("make")
+    return arrayOf(seed, 8)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make(7)) {
+        if (stop) { return }
+        println("visit")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+    assert_factory_array_return(SOURCE, false);
+    #[cfg(target_os = "macos")]
+    {
+        let output =
+            crate::native_tests::emit_link_and_run("factory-int-array-return.ko", SOURCE, "main");
+        crate::native_tests::boxed_enum_tests::assert_success(
+            &output,
+            b"make\nbetween\nmake\nvisit\nvisit\n",
+        );
+    }
+}
+
+#[test]
+fn factory_array_continue_and_unit_return_preserve_short_argument_and_provider_loans() {
+    const SOURCE: &str = r#"fun make(seed: Int): Array<Int> {
+    println("make")
+    return arrayOf(seed, 8, 9)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make(7)) {
+        if (item == 7) { continue }
+        if (stop) { return }
+        println("visit")
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+    assert_factory_array_return(SOURCE, true);
+    #[cfg(target_os = "macos")]
+    {
+        let output = crate::native_tests::emit_link_and_run(
+            "factory-int-array-mixed-return.ko",
+            SOURCE,
+            "main",
+        );
+        crate::native_tests::boxed_enum_tests::assert_success(
+            &output,
+            b"make\nbetween\nmake\nvisit\nvisit\n",
+        );
+    }
+}
+
+fn assert_factory_array_return(source_text: &str, mixed: bool) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
@@ -24,19 +77,8 @@ fn factory_array_unit_return_keeps_argument_loan_and_provider_cleanup_distinct()
         type_checking::{UnitExpressionId, UnitSequentialIterationBinding, standard_environments},
     };
 
-    const SOURCE: &str = r#"fun make(seed: Int): Array<Int> {
-    println("make")
-    return arrayOf(seed, 8)
-}
-fun f(stop: Boolean): Unit {
-    for (item in make(7)) {
-        if (stop) { return }
-        println("visit")
-    }
-}
-fun main(): Unit { f(true); println("between"); f(false) }"#;
     let mut sources = SourceMap::new();
-    let text = format!("package p\n{SOURCE}");
+    let text = format!("package p\n{source_text}");
     let (source, file) = parsed(&mut sources, "p/main.ko", &text);
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
     let (environment, types) = standard_environments();
@@ -81,6 +123,30 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
         (drop.point(), drop.target()),
         (row.point(), UnitDropTarget::Temporary(provider))
     );
+
+    assert!(!drop.is_conditional_temporary());
+    assert_eq!(
+        owned.ownership().iteration_cleanup_at(row.point()),
+        Some(row.actions())
+    );
+    let mut continuing = plan.exits().iter().filter_map(|exit| match exit.kind() {
+        Exit::Continue(id) => Some((id, exit)),
+        _ => None,
+    });
+    let continued = continuing.next().map(|(id, exit)| {
+        let node = file.ast().expressions().get(id.expression()).unwrap();
+        assert_eq!(id.source_unit(), provider.source_unit());
+        assert!(matches!(node.payload(), Expression::Continue { .. }));
+        assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(id));
+        assert_eq!(
+            owned.ownership().iteration_cleanup_at(exit.point()),
+            Some(exit.actions())
+        );
+        assert!(enter_element_end(exit.actions(), loop_id, *binding).is_empty());
+        node.span()
+    });
+    assert_eq!(continued.is_some(), mixed);
+    assert!(continuing.next().is_none());
 
     let (lowered, routed) = observe_routing(|| {
         lower_scalar_unit_with_entry(
@@ -222,17 +288,59 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
         })
         .collect::<Vec<_>>();
     assert_eq!(sequence, ["element", "source", "factory result"]);
+    if let Some(span) = continued {
+        let backedge = f
+            .blocks
+            .iter()
+            .find_map(|block| {
+                let term = block.terminator.as_ref()?;
+                match &term.kind {
+                    TerminatorKind::Branch(edge) if term.origin.span() == span => {
+                        Some((block.id, edge))
+                    }
+                    _ => None,
+                }
+            })
+            .expect("actual Continue branches back");
+        let (back, edge) = backedge;
+        let header = f.block(edge.target).unwrap();
+        let TerminatorKind::Conditional { when_true, .. } =
+            &header.terminator.as_ref().unwrap().kind
+        else {
+            panic!("continue must branch to the provider header");
+        };
+        assert!(
+            instructions(f, when_true.target)
+                .unwrap()
+                .iter()
+                .any(|inst| { inst.results == [EntityId::Place(element)] })
+        );
+        for value in [*root_owner, source_loan] {
+            assert!(
+                edge.arguments
+                    .iter()
+                    .any(|&arg| from_same_producer(f, arg, value))
+            );
+        }
+        let cleanup: Vec<_> = instructions(f, back)
+            .unwrap()
+            .iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::BorrowEnd { loan } => Some(EntityId::Loan(loan)),
+                Operation::Drop { owner } => Some(EntityId::Value(owner)),
+                _ => None,
+            })
+            .collect();
+        let [actual] = cleanup.as_slice() else {
+            panic!("only the element loan ends at Continue: {cleanup:?}");
+        };
+        assert!(from_same_producer(f, *actual, element_loan));
+    }
+    assert_eq!(f.instructions.iter().filter(|inst| matches!(inst.operation,
+        Operation::BorrowEnd { loan } if from_same_producer(f, EntityId::Loan(loan), EntityId::Loan(*argument))
+    )).count(), 1, "the short argument loan ends only before opening the provider");
+
     assert_eq!(f.instructions.iter().filter(|i| matches!(i.operation,
         Operation::Drop { owner } if from_same_producer(f, EntityId::Value(owner), *root_owner)
     )).count(), 2, "one drop on return and one on exhaustion");
-
-    #[cfg(target_os = "macos")]
-    {
-        let output =
-            crate::native_tests::emit_link_and_run("factory-int-array-return.ko", SOURCE, "main");
-        crate::native_tests::boxed_enum_tests::assert_success(
-            &output,
-            b"make\nbetween\nmake\nvisit\nvisit\n",
-        );
-    }
 }

@@ -241,7 +241,10 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
     );
     assert_ne!(other_exit, SOURCE);
     let (lowered, refined) = route(&other_exit);
-    assert!(!refined, "mixed Continue/Return remains outside the proof");
+    assert!(
+        !refined,
+        "zero-argument mixed Continue/Return remains outside the proof"
+    );
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
 
     let native = crate::native_tests::emit_link_and_run("factory-array-break.ko", SOURCE, "main");
@@ -334,10 +337,10 @@ fun main(): Unit { f() }"#;
 
     let unsupported = SOURCE.replace(
         "if (item == 7) { continue }",
-        "if (item == 7) { continue }; if (item == 8) { return }",
+        "if (item == 7) { continue }; if (item == 8) { return }; if (item == 9) { break }",
     );
     let (program, refined) = route(&unsupported);
-    assert!(!refined, "mixed Continue/Return remains outside the proof");
+    assert!(!refined, "an extra Break remains outside the mixed proof");
     crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
 
     let output =
