@@ -105,7 +105,10 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             .find(|declaration| declaration.name() == "main")
             .expect("the fixture's only entry")
             .id();
-        let (((lowered, receipts), compared), indexed_loans, exact_loan_queries) =
+        let (
+            (((lowered, receipts), compared), indexed_loans, exact_loan_queries),
+            (indexed_ends, compared_ends),
+        ) = drop_lookup_work::observe_end_index(|| {
             drop_lookup_work::observe_loan_index(|| {
                 drop_lookup_work::observe(|| {
                     observe(|| {
@@ -114,7 +117,8 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
                         )
                     })
                 })
-            });
+            })
+        });
         let (program, _) = lowered.unwrap();
         assert_eq!(
             receipts.len(),
@@ -135,6 +139,16 @@ fn temporary_receipt_drop_proof_only_visits_the_actual_return_edge_rows() {
             exact_loan_queries,
             2 * count,
             "one indexed identity comparison for each real operand"
+        );
+        assert_eq!(
+            indexed_ends,
+            owned.ownership().direct_call_loan_ends().len(),
+            "one traversal of the Unit direct-end inventory"
+        );
+        assert_eq!(
+            compared_ends,
+            4 * count,
+            "two exact end questions per return edge"
         );
         verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();

@@ -140,17 +140,23 @@ pub(in crate::ssa::refine) mod admission {
                 |index| index.call_loan_count(call, loans),
             )
         };
+        let end_facts = inputs.owned.direct_call_loan_ends();
+        let end_count = || {
+            inputs.drop_index.map_or_else(
+                || {
+                    end_facts
+                        .iter()
+                        .filter(|row| row.loan().call() == call)
+                        .count()
+                },
+                |index| index.direct_call_end_count(call, end_facts),
+            )
+        };
         if actions.len() != 3 * n
             || raw.len() != n
             || contracts.len() != n
             || loan_count() != n
-            || inputs
-                .owned
-                .direct_call_loan_ends()
-                .iter()
-                .filter(|f| f.loan().call() == call)
-                .count()
-                != n
+            || end_count() != n
         {
             return Err(fail());
         }
@@ -189,6 +195,26 @@ pub(in crate::ssa::refine) mod admission {
                     |index| index.exact_call_loan(call, id, loans) == Some(begin),
                 )
             };
+            let actual_end = || {
+                let matches_end =
+                    |fact: &lang_frontend::ownership_checking::UnitDirectCallLoanEndFact| {
+                        #[cfg(test)]
+                        super::drop_lookup_work::compare_one_end();
+                        fact.loan() == begin && fact.point() == point
+                    };
+                inputs.drop_index.map_or_else(
+                    || end_facts.iter().filter(|fact| matches_end(fact)).count() == 1,
+                    |index| {
+                        index
+                            .direct_call_end_rows(point, end_facts)
+                            .iter()
+                            .filter_map(|&ordinal| end_facts.get(ordinal))
+                            .filter(|fact| matches_end(fact))
+                            .count()
+                            == 1
+                    },
+                )
+            };
             if begin.call() != call
                 || begin.argument() != id
                 || begin.target() != &UnitLoanTarget::Temporary(id)
@@ -199,13 +225,7 @@ pub(in crate::ssa::refine) mod admission {
                     .iter()
                     .any(|a| a.parameter_index == argument.parameter_index())
                 || !actual_loan()
-                || inputs
-                    .owned
-                    .direct_call_loan_ends()
-                    .iter()
-                    .filter(|f| f.loan() == begin && f.point() == point)
-                    .count()
-                    != 1
+                || !actual_end()
                 || *end_point != point
                 || *drop_point != point
                 || drop.point() != point
@@ -757,6 +777,36 @@ pub(in crate::ssa) mod drop_lookup_work {
 
     thread_local! {
         static ROWS: Cell<Option<usize>> = const { Cell::new(None) };
+        static ENDS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::ssa::refine) fn index_one_end() {
+        ENDS.with(|counts| {
+            if let Some((indexed, compared)) = counts.get() {
+                counts.set(Some((indexed + 1, compared)));
+            }
+        });
+    }
+
+    pub(super) fn compare_one_end() {
+        ENDS.with(|counts| {
+            if let Some((indexed, compared)) = counts.get() {
+                counts.set(Some((indexed, compared + 1)));
+            }
+        });
+    }
+
+    pub(in crate::ssa) fn observe_end_index<T>(lower: impl FnOnce() -> T) -> (T, (usize, usize)) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ENDS.with(|counts| counts.set(None));
+            }
+        }
+        ENDS.with(|counts| assert!(counts.replace(Some((0, 0))).is_none()));
+        let _reset = Reset;
+        let result = lower();
+        (result, ENDS.with(|counts| counts.take().unwrap()))
     }
 
     pub(super) fn visit() {
