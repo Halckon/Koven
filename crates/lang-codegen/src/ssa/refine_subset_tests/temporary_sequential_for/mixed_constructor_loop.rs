@@ -25,23 +25,28 @@ fn independently_anchored_mixed_constructor_preserves_both_native_edges_on_refin
 }
 
 #[test]
-fn grouped_constructor_condition_keeps_compatibility_with_two_continuing_loops() {
+fn grouped_constructor_condition_preserves_both_continuing_arms_on_refine() {
     let source = TERMINATING_CONSTRUCTOR_PREFIX
         .replace("while (true) { return }", "loop { break }")
         .replace("if (flag)", "if ((flag))");
     assert_eq!(source.matches("loop { break }").count(), 2);
     let (lowered, refined) = route(&source);
     assert!(
-        !refined,
-        "a grouped condition must not enable the exact constructor route"
+        refined,
+        "grouping a named Boolean preserves the two continuing edges"
     );
     let program = lowered.expect("ordinary continuing constructor lowers");
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
+    check_two_continuing_constructor_arms(true);
 }
 
 #[test]
 fn ordinary_two_continuing_constructor_arms_preserve_fields_on_refine() {
+    check_two_continuing_constructor_arms(false);
+}
+
+fn check_two_continuing_constructor_arms(grouped_condition: bool) {
     use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
 
     let source = TERMINATING_CONSTRUCTOR_PREFIX
@@ -50,8 +55,17 @@ fn ordinary_two_continuing_constructor_arms_preserve_fields_on_refine() {
             "            })\n        }",
             "            })\n            if (result.first != 1) { println(\"wrong first\"); return }\n            if (result.second == 1) { println(\"one\") } else {\n                if (result.second == 2) { println(\"two\") } else { println(\"wrong second\") }\n            }\n        }",
         );
+    let source = if grouped_condition {
+        source.replace("if (flag)", "if ((flag))")
+    } else {
+        source
+    };
     assert_eq!(source.matches("loop { break }").count(), 2);
     assert_eq!(source.matches("result.first").count(), 1);
+    assert_eq!(
+        source.matches("if ((flag))").count(),
+        usize::from(grouped_condition)
+    );
     let text = format!("package p\n{source}\nfun main(): Unit {{ f(true); f(false) }}");
     let mut sources = SourceMap::new();
     let (id, file) = parsed(&mut sources, "p/main.ko", &text);

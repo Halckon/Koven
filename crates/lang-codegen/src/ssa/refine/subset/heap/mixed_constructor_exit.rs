@@ -73,13 +73,15 @@ impl Checker<'_, '_> {
             else {
                 return None;
             };
-            let condition_id = self.id(*condition);
+            let root = self.ungrouped(*condition);
+            let condition_type = self.expression_type(*condition)?;
             if !matches!(
-                ast.expressions().get(*condition).ok()?.payload(),
+                ast.expressions().get(root).ok()?.payload(),
                 Expression::Name
-            ) || !self.expression_type(*condition).is_some_and(|ty| {
-                self.kind(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
-            }) || typed.structural_boolean_outcomes(condition_id) != (true, true)
+            ) || self.kind(condition_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+                || self.expression_type(root) != Some(condition_type)
+                || typed.structural_boolean_outcomes(self.id(*condition)) != (true, true)
+                || typed.structural_boolean_outcomes(self.id(root)) != (true, true)
             {
                 return None;
             }
@@ -87,10 +89,14 @@ impl Checker<'_, '_> {
             if !matches!(self.constructor_arm(*other)?, ConstructorArm::LocalBreak) {
                 return None;
             }
-            Some(match first {
-                ConstructorArm::EarlyReturn => ConstructorArms::EarlyReturnAndBreak,
-                ConstructorArm::LocalBreak => ConstructorArms::BreakAndBreak,
-            })
+            match first {
+                ConstructorArm::EarlyReturn if root == *condition => {
+                    Some(ConstructorArms::EarlyReturnAndBreak)
+                }
+                // Grouping is authorized only on the two continuing edges.
+                ConstructorArm::EarlyReturn => None,
+                ConstructorArm::LocalBreak => Some(ConstructorArms::BreakAndBreak),
+            }
         };
         test()
     }
