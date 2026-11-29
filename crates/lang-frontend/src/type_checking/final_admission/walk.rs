@@ -707,10 +707,11 @@ impl<F: Facts> Checker<'_, F> {
         match node.payload() {
             Expression::Error => complete = false,
             Expression::Name => {
-                if self
-                    .facts
-                    .referenced_symbol(span)
-                    .is_some_and(|symbol| self.poisoned.contains(&symbol))
+                if !self.poisoned.is_empty()
+                    && self
+                        .facts
+                        .referenced_symbol(span)
+                        .is_some_and(|symbol| self.poisoned.contains(&symbol))
                 {
                     complete = false;
                 }

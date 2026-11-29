@@ -16858,3 +16858,38 @@ Phase 1 局部解析器已在 `Missing` Span 上发射 `L0080: unresolved enum c
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`qualified.rs` 837 行、`multifile_name_resolution.rs` 804 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 593. PR #506 P2（`x.field` 引用表同键二分范围查询）与包名当值/接收者诊断收敛（`SPEC-0392` E5 收尾）
+
+PR #506 复审指出两个问题：
+1. 普通 `x.field` / `x.method()` 在 `final_admission`（`adapters.rs::Unit::static_qualifier`、`Unit::package_qualifier`）
+   和 `BodyChecker`（`map.rs::is_resolved_package_receiver`、`construction.rs::construction_target`）每次都会
+   线性扫描整个编译单元 `references` 表，随引用数与成员访问数同步增长呈 $O(M \times R)$ 平方开销；而 `CompilationUnitNames::references()`
+   本来已按 `(source_unit.key(), span.start(), span.end(), namespace)` 排序，可直接复用同键二分范围查询而无需另建索引。
+2. 把包名当值或接收者时（如 `val bad = lib.overloaded` 在名称解析有效时由 `check_member` 进入 `name_type`，
+   或 `val x = lib.missing` / `lib.sub` / `lib.sub.missing` 在恢复路径中 `spans[0]` 被 `suppressed_unresolved` 抑制），
+   `BodyChecker::name_type` 因 `Namespace::Value`/`Type` 均未命中而返回 `CompilationUnitTypeError::UnsupportedBody`，
+   上报内部错误而非正常源码诊断。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/names_model.rs`：
+  新增 `CompilationUnitNames::references_at(&self, source: SourceUnitId, span: Span) -> &[UnitNameReference]`，
+  复用与 `references` 排序完全一致的 `(unit.key(), span.start(), span.end())` 键执行两次 `partition_point` 二分范围查询。
+- `crates/lang-frontend/src/type_checking/final_admission/adapters.rs` 与 `walk.rs`：
+  `Unit::static_qualifier` 与 `Unit::package_qualifier` 改用 `self.names.names().references_at(self.source, span)`；
+  `walk.rs` 的 `Expression::Name` 对空 `self.poisoned` 集合短路跳过 `referenced_symbol` 查询。
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/map.rs`、`construction.rs` 与 `checker.rs`：
+  新增 `BodyChecker::is_package_reference` 复用 `self.names.references_at(source, span)`，替换 `map.rs` 与 `construction.rs`
+  中的全表线性扫描；并在 `checker.rs::name_type` 未命中 `Value`/`Type` 声明时，对 `is_package_reference` 发射
+  `L0080: package name cannot be used as a value` 并返回 `error_type()`，对 `UnitReferenceTarget::Unresolved` 或
+  已有名称错误抑制后的空引用返回 `error_type()`，不再抛出 `UnsupportedBody` 内部错误。
+- `crates/lang-frontend/tests/final_type_admission/member_qualifier_scaling.rs`（注册于 `final_type_admission.rs`）：
+  新增规模回归（120 vs 480 个成员访问同步验证 `references_at` 二分范围命中与 `complete_compilation_unit_types` 完成）、
+  普通接收者缺失成员负对照（`x.missing` 仍报 `L0165`），以及包名当值/接收者回归（覆盖 `lib.overloaded` 及恢复路径下的
+  `lib`、`lib.missing`、`lib.sub`、`lib.sub.missing`、`(lib).helper()`、`lib?.helper()`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 20 项、
+  `final_type_admission` 67 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动 Rust 文件行数检查（全部 ≤ 995 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。

@@ -94,6 +94,14 @@ impl BodyChecker<'_> {
         Ok(None)
     }
 
+    /// 判断给定源码位置是否为已解析的包路径前缀引用（复用有序引用表二分范围查询）。
+    pub(super) fn is_package_reference(&self, source: SourceUnitId, span: Span) -> bool {
+        self.names
+            .references_at(source, span)
+            .iter()
+            .any(|reference| matches!(reference.target(), UnitReferenceTarget::Package(_)))
+    }
+
     /// 判断成员表达式接收者是否为已解析的包路径前缀（命名空间而非运行期接收者）。
     pub(super) fn is_resolved_package_receiver(
         &self,
@@ -115,14 +123,7 @@ impl BodyChecker<'_> {
             } => Some(*name_span),
             _ => None,
         };
-        Ok(receiver_name_span.is_some_and(|span| {
-            self.names.references().iter().any(|reference| {
-                reference.source_unit() == source
-                    && reference.span() == span
-                    && reference.namespace().is_none()
-                    && matches!(reference.target(), UnitReferenceTarget::Package(_))
-            })
-        }))
+        Ok(receiver_name_span.is_some_and(|span| self.is_package_reference(source, span)))
     }
 
     /// 检查 Map 相关的成员方法调用（`get`, `put`, `remove`, `contains`）。

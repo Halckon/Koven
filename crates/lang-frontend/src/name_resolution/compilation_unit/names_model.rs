@@ -252,6 +252,32 @@ impl CompilationUnitNames {
     pub fn declaration_symbol(&self, declaration: DeclarationId) -> Option<UnitSymbolId> {
         self.declaration_symbols.get(&declaration).copied()
     }
+    /// 按与引用表排序一致的 `(source_unit key, span.start, span.end)` 键二分返回该位置的引用切片。
+    #[must_use]
+    pub fn references_at(&self, source: SourceUnitId, span: Span) -> &[UnitNameReference] {
+        let Some(unit) = self.index.source_units().get(source.index()) else {
+            return &[];
+        };
+        let target_key = (unit.key(), span.start(), span.end());
+        let start = self.references.partition_point(|reference| {
+            let ref_unit = &self.index.source_units()[reference.source_unit().index()];
+            (
+                ref_unit.key(),
+                reference.span().start(),
+                reference.span().end(),
+            ) < target_key
+        });
+        let end = start
+            + self.references[start..].partition_point(|reference| {
+                let ref_unit = &self.index.source_units()[reference.source_unit().index()];
+                (
+                    ref_unit.key(),
+                    reference.span().start(),
+                    reference.span().end(),
+                ) <= target_key
+            });
+        &self.references[start..end]
+    }
     /// 返回稳定 source/Span 顺序的 unit reference facts。
     #[must_use]
     pub fn references(&self) -> &[UnitNameReference] {

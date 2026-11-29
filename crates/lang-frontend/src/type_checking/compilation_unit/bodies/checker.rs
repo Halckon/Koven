@@ -822,7 +822,7 @@ impl<'a> BodyChecker<'a> {
                     .declaration(*declaration)
                     .map(|signature| signature.ty())
                     .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol),
-                _ => Err(CompilationUnitTypeError::UnsupportedBody(span)),
+                _ => self.fallback_name_type(source, span),
             },
         }
     }

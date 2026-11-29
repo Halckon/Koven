@@ -773,25 +773,27 @@ impl Facts for Unit<'_> {
             .any(|case| case.value_symbol() == symbol)
     }
     fn static_qualifier(&self, span: Span) -> bool {
-        self.names.names().references().iter().any(|r| {
-            r.span() == span
-                && r.source_unit() == self.source
-                && (matches!(r.target(), UnitReferenceTarget::Package(_))
+        self.names
+            .names()
+            .references_at(self.source, span)
+            .iter()
+            .any(|r| {
+                matches!(r.target(), UnitReferenceTarget::Package(_))
                     || (r.namespace() == Some(Namespace::Type)
                         && matches!(
                             r.target(),
                             UnitReferenceTarget::Declaration(_)
                                 | UnitReferenceTarget::Symbol(_)
                                 | UnitReferenceTarget::External(_)
-                        )))
-        })
+                        ))
+            })
     }
     fn package_qualifier(&self, span: Span) -> bool {
-        self.names.names().references().iter().any(|r| {
-            r.span() == span
-                && r.source_unit() == self.source
-                && matches!(r.target(), UnitReferenceTarget::Package(_))
-        })
+        self.names
+            .names()
+            .references_at(self.source, span)
+            .iter()
+            .any(|r| matches!(r.target(), UnitReferenceTarget::Package(_)))
     }
     fn static_candidate(&self, span: Span) -> bool {
         let declaration = |id| {

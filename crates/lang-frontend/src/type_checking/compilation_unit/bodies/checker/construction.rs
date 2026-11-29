@@ -267,11 +267,7 @@ impl BodyChecker<'_> {
                     Expression::Member { name_span, .. } => *name_span,
                     _ => qualifier_node.span(),
                 };
-                if !self.names.references().iter().any(|reference| {
-                    reference.source_unit() == source
-                        && reference.span() == qualifier_span
-                        && matches!(reference.target(), UnitReferenceTarget::Package(_))
-                }) {
+                if !self.is_package_reference(source, qualifier_span) {
                     return Ok(None);
                 }
                 *name_span
