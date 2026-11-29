@@ -553,8 +553,11 @@ impl BodyChecker<'_> {
         name_span: Span,
     ) -> Result<Option<Span>, CompilationUnitTypeError> {
         let mut receiver_type = receiver_type;
-        while let Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::StaticSelf(inner)) =
-            self.signatures.types().get(receiver_type)
+        while let Some(
+            UnitTypeKind::Nullable(inner)
+            | UnitTypeKind::StaticSelf(inner)
+            | UnitTypeKind::EnumCase { root: inner, .. },
+        ) = self.signatures.types().get(receiver_type)
         {
             receiver_type = *inner;
         }

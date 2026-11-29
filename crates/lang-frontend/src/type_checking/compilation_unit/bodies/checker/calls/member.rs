@@ -273,10 +273,14 @@ impl BodyChecker<'_> {
                 .filter(|callable| self.member_visible(callable, nominal.declaration()))
                 .cloned()
                 .collect::<Vec<_>>();
+            let call_receiver_type = match self.signatures.types().get(receiver_type) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                _ => receiver_type,
+            };
             for callable in &callables {
                 let mut candidate = self.source_member_candidate(callable, instance.clone())?;
                 if let Some((mode, _)) = candidate.receiver {
-                    candidate.receiver = Some((mode, receiver_type));
+                    candidate.receiver = Some((mode, call_receiver_type));
                 }
                 if self.keep_member_candidate(&candidate, &mut seen_shapes)? {
                     candidates.push(candidate);
@@ -479,7 +483,7 @@ impl BodyChecker<'_> {
 
     fn nominal_type_parts(&self, ty: UnitTypeId) -> Option<(DeclarationId, Vec<UnitTypeId>)> {
         let ty = match self.signatures.types().get(ty)? {
-            UnitTypeKind::StaticSelf(inner) => *inner,
+            UnitTypeKind::StaticSelf(inner) | UnitTypeKind::EnumCase { root: inner, .. } => *inner,
             _ => ty,
         };
         let UnitTypeKind::Nominal {

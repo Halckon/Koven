@@ -600,3 +600,108 @@ fn same_file_private_companion_method_call_reports_l0080_instead_of_deferred() {
     );
     assert!(typed.validate().is_err());
 }
+
+#[test]
+fn smart_casted_enum_case_method_calls_and_private_visibility_resolve() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         interface Greet {\n\
+             fun tag(): String\n\
+             fun greet(): String = \"hi:\" + this.tag()\n\
+         }\n\
+         enum class Color: Greet {\n\
+             Red,\n\
+             Blue(shade: Int);\n\
+             override fun tag(): String = when (this) {\n\
+                 is Color.Red -> \"red\"\n\
+                 is Color.Blue -> \"blue\"\n\
+             }\n\
+             fun label(): String = \"lbl:\" + this.tag()\n\
+             private fun secret(): String = \"secret\"\n\
+             fun selfInWhen(): String = when (this) {\n\
+                 is Color.Red -> this.label()\n\
+                 is Color.Blue -> this.secret()\n\
+             }\n\
+         }\n\
+         enum class Maybe<T> {\n\
+             Some(value: T),\n\
+             None;\n\
+             fun hasValue(): Boolean = when (this) {\n\
+                 is Maybe.Some -> true\n\
+                 is Maybe.None -> false\n\
+             }\n\
+         }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun runColor(c: lib.Color): String = when (c) {\n\
+             is lib.Color.Red -> c.label()\n\
+             is lib.Color.Blue -> c.greet()\n\
+         }\n\
+         fun runMaybe(m: lib.Maybe<Int>): Boolean = when (m) {\n\
+             is lib.Maybe.Some -> m.hasValue()\n\
+             is lib.Maybe.None -> m.hasValue()\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("smart-casted enum method calls type check internally");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed smart-casted enum method calls type check internally");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.calls(), reverse.calls());
+    // Ensure calls on smart-casted enum receivers actually published call descriptors.
+    assert!(forward.calls().len() >= 6);
+    assert!(forward.validate().is_ok());
+
+    let (bad_source, bad) = parsed(
+        &mut sources,
+        "bad_priv.ko",
+        "package app\n\
+         fun bad(c: lib.Color): String = when (c) {\n\
+             is lib.Color.Red -> c.secret()\n\
+             is lib.Color.Blue -> \"ok\"\n\
+         }",
+    );
+    let bad_inputs = [
+        SourceUnitInput::new("root", "app/bad_priv.ko", bad_source, &bad),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let bad_names = validated_names(&sources, &bad_inputs, &name_environment);
+    let bad_typed =
+        check_compilation_unit_types(&sources, &bad_inputs, &bad_names, &type_environment)
+            .expect("private smart-casted enum method call stays recoverable");
+    assert_eq!(
+        bad_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [("L0080".to_owned(), "secret")]
+    );
+    assert!(bad_typed.validate().is_err());
+}

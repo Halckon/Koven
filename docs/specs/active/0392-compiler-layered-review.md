@@ -16552,3 +16552,29 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - 真实 `kovenc check --project` 探针确认 `Holder.secret()` 与 `Tagged.hidden()` 精确输出 `error[L0080] ... member is private to its declaring classifier` 及 `private member declared here` 标签，无 `L0165`；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+## 583. E5 智能转换枚举变体上的成员方法调用与私有可见性（R2 `EnumCase` 解包修复）
+
+在 `when` 分支对枚举值完成 `is Enum.Case` 细化后，接收者的流敏感类型为
+`UnitTypeKind::EnumCase { case, root }`；此前 Phase 2 存在两处未解包 `EnumCase` 的断口：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/member.rs`：
+  `nominal_type_parts` 仅解包 `UnitTypeKind::StaticSelf(inner)`，未解包
+  `UnitTypeKind::EnumCase { root: inner, .. }`，导致在 `when (c) { is Color.Red -> c.label(); is Color.Blue -> c.greet() }` 或 `enum` 内部 `when (this) { is Color.Red -> this.label() }`
+  中调用枚举自身方法或继承接口默认方法时全部落入 `L0165`（成员类型未解析）；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/members.rs`：
+  `inaccessible_member_span` 仅解包 `Nullable` 与 `StaticSelf`，未解包 `EnumCase`，
+  导致在智能转换后的枚举值上调用私有方法（如 `c.secret()`）同样泄露 `L0165` 而非 `L0080`。
+
+最小修复：
+- `calls/member.rs`：`nominal_type_parts` 同步解包 `UnitTypeKind::EnumCase { root: inner, .. }`，并在 `member_call_candidates` 写入 `candidate.receiver` 时将 `EnumCase` 归一为其底层 `root` 枚举名义类型，保证所有权与后端降级拿到真实的枚举接收者类型；
+- `members.rs`：`inaccessible_member_span` 循环同步解包 `UnitTypeKind::EnumCase { root: inner, .. }`，使私有方法调用精确报告 `L0080`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::smart_casted_enum_case_method_calls_and_private_visibility_resolve`：
+  修前红测复现 `forward.calls().len() < 6`（全部退化为 `Deferred`），修后正反文件顺序覆盖
+  直接方法、继承接口默认方法、泛型枚举方法与 `this` 自调并通过 `validate()`，同时锁定外部
+  私有方法 `c.secret()` 精确报 `L0080`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 310 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 `when (c) { is lib.Color.Red -> c.label(); is lib.Color.Blue -> c.greet() }`，退出 0 且 stdout 精确为 `lbl:red-hi:blue`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
