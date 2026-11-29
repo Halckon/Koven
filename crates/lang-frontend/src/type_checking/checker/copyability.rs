@@ -1,6 +1,34 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::*;
+
+struct CopyabilityFrame<'a> {
+    parent: Option<&'a CopyabilityFrame<'a>>,
+    nominal: NominalId,
+    bindings: BTreeMap<SymbolId, TypeId>,
+}
+
+impl<'a> CopyabilityFrame<'a> {
+    fn contains(mut frame: Option<&'a Self>, nominal: NominalId) -> bool {
+        while let Some(node) = frame {
+            if node.nominal == nominal {
+                return true;
+            }
+            frame = node.parent;
+        }
+        false
+    }
+
+    fn lookup(mut frame: Option<&'a Self>, symbol: SymbolId) -> Option<(TypeId, Option<&'a Self>)> {
+        while let Some(node) = frame {
+            if let Some(&actual) = node.bindings.get(&symbol) {
+                return Some((actual, node.parent));
+            }
+            frame = node.parent;
+        }
+        None
+    }
+}
 
 impl Checker<'_> {
     pub(super) fn all_copyabilities(&self) -> Vec<Copyability> {
@@ -10,15 +38,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn copyability_of(&self, ty: TypeId) -> Copyability {
-        self.copyability_with(ty, &BTreeMap::new(), &mut BTreeSet::new())
+        self.copyability_with(ty, None)
     }
 
-    fn copyability_with(
-        &self,
-        ty: TypeId,
-        substitutions: &BTreeMap<SymbolId, TypeId>,
-        active: &mut BTreeSet<NominalId>,
-    ) -> Copyability {
+    fn copyability_with(&self, ty: TypeId, frame: Option<&CopyabilityFrame<'_>>) -> Copyability {
         match self.kind(ty) {
             TypeKind::Builtin(
                 BuiltinType::Byte
@@ -42,16 +65,14 @@ impl Checker<'_> {
             TypeKind::Builtin(BuiltinType::String | BuiltinType::Any)
             | TypeKind::Function { .. }
             | TypeKind::Intrinsic { .. } => Copyability::MoveOnly,
-            TypeKind::Nullable(inner) => self.copyability_with(*inner, substitutions, active),
+            TypeKind::Nullable(inner) => self.copyability_with(*inner, frame),
             TypeKind::Nominal { nominal, arguments } => {
-                self.nominal_copyability(*nominal, arguments, substitutions, active)
+                self.nominal_copyability(*nominal, arguments, frame)
             }
-            TypeKind::EnumCase { root, .. } => self.copyability_with(*root, substitutions, active),
+            TypeKind::EnumCase { root, .. } => self.copyability_with(*root, frame),
             TypeKind::TypeParameter(symbol) => {
-                if let Some(actual) = substitutions.get(symbol).copied()
-                    && actual != ty
-                {
-                    return self.copyability_with(actual, substitutions, active);
+                if let Some((actual, parent)) = CopyabilityFrame::lookup(frame, *symbol) {
+                    return self.copyability_with(actual, parent);
                 }
                 match self
                     .type_parameters
@@ -85,10 +106,11 @@ impl Checker<'_> {
         &self,
         nominal: NominalId,
         arguments: &[TypeId],
-        outer: &BTreeMap<SymbolId, TypeId>,
-        active: &mut BTreeSet<NominalId>,
+        frame: Option<&CopyabilityFrame<'_>>,
     ) -> Copyability {
-        if self.invalid_inline_nominals.contains(&nominal) || !active.insert(nominal) {
+        if self.invalid_inline_nominals.contains(&nominal)
+            || CopyabilityFrame::contains(frame, nominal)
+        {
             return Copyability::Error;
         }
         let Some(descriptor) = self
@@ -97,21 +119,22 @@ impl Checker<'_> {
             .find(|descriptor| descriptor.id() == nominal)
             .cloned()
         else {
-            active.remove(&nominal);
             return Copyability::Error;
         };
-        let result = match descriptor.kind() {
+        match descriptor.kind() {
             NominalKind::Class | NominalKind::Object => Copyability::MoveOnly,
             NominalKind::Interface => Copyability::Error,
             NominalKind::ValueClass | NominalKind::EnumClass => {
-                let mut substitutions = outer.clone();
-                substitutions.extend(
-                    descriptor
+                let next = CopyabilityFrame {
+                    parent: frame,
+                    nominal,
+                    bindings: descriptor
                         .type_parameters()
                         .iter()
                         .copied()
-                        .zip(arguments.iter().copied()),
-                );
+                        .zip(arguments.iter().copied())
+                        .collect(),
+                };
                 let component_types = if descriptor.kind() == NominalKind::ValueClass {
                     let Some(fields) = descriptor
                         .fields()
@@ -119,7 +142,6 @@ impl Checker<'_> {
                         .map(|field| self.symbol_type(*field))
                         .collect::<Option<Vec<_>>>()
                     else {
-                        active.remove(&nominal);
                         return Copyability::Error;
                     };
                     fields
@@ -133,15 +155,10 @@ impl Checker<'_> {
                 component_types
                     .into_iter()
                     .fold(Copyability::Copyable, |state, component| {
-                        combine(
-                            state,
-                            self.copyability_with(component, &substitutions, active),
-                        )
+                        combine(state, self.copyability_with(component, Some(&next)))
                     })
             }
-        };
-        active.remove(&nominal);
-        result
+        }
     }
 }
 

@@ -17023,3 +17023,28 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 111 + 68 + 168 = 667 passed、0 failed；
 - `kovenc check --project` 实测上述 11 项正例（含 `Result` 的 `Ok(...)`）全部通过，负对照 `Holder("hi")` 报 `L0084`、`Holder(128)` 报 `L0090`；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（971 / 766 / 197 / 781 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 599. 同名嵌套泛型实例化（`Maybe<Maybe<Int>>`/`Holder<Holder<Int>>`）改用词法栈帧修复能力与布局环检测（`SPEC-0392` E5）
+
+在 `bf18e850` 上实测 `kovenc check --project` 时发现：凡涉及同名泛型 `value class` / `enum class` 嵌套实例化，前端存在三处同类缺陷：
+1. `Maybe<Maybe<Int>> = Maybe.Some(Maybe.None)`、`Holder<Holder<Int>> = Holder(Holder(1))`、`Result<Result<Int, String>, String> = Ok(Ok(1))` 在所有权检查阶段触发内部错误 `ownership checking failed: invalid compilation-unit construction`（`Copyability::Error`）；
+2. `value class PairOfMaybe(val x: Maybe<Maybe<Int>>)` 在签名内联布局检查阶段误报 `L0116: inline value layout forms an infinite recursive cycle`；
+3. `Transferable` 检查中（`SendOnly<Maybe<Maybe<Rc<Int>>>>`、`SendOnly<Node<Node<Rc<Int>>>>`）因内层同名 nominal 命中 `active` 集合直接余归纳返回 `Transferable`，漏掉内层 `Rc<Int>` 的非可转移诊断 `L0141`。
+
+根因：前端 6 处能力与内联布局遍历器（Unit/Single 的 `copyability`、`transferability`、`walk_inline_layout` 与 `ownership_checking/capture.rs`）共用平面 `active: BTreeSet<DeclarationId/NominalId>` 与扁平覆盖的 `substitutions: BTreeMap`，未区分“声明体内部的词法递归自引用”与“调用方传入的外层同名类型实参”。
+
+修复与回归：
+- 在以下 6 个文件统一引入词法栈帧（`CapabilityFrame` / `CopyabilityFrame` / `TransferabilityFrame` / `LayoutFrame`），查表 `TypeParameter` 时连同其外层父帧一起回退求值，仅在词法父帧链命中同声明时判定为真递归环：
+  - `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/copyability.rs`
+  - `crates/lang-frontend/src/type_checking/compilation_unit/signatures/capabilities.rs`
+  - `crates/lang-frontend/src/type_checking/checker/copyability.rs`
+  - `crates/lang-frontend/src/type_checking/checker/callable/generic.rs`
+  - `crates/lang-frontend/src/type_checking/checker/layout.rs`
+  - `crates/lang-frontend/src/ownership_checking/capture.rs`
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 新增 2 项 Unit + Single 回归（正例：`PairOfMaybe`、`CopyOnly<Maybe<Maybe<Int>>>`、`CopyOnly<Holder<Holder<Int>>>`、`SendOnly<Maybe<Maybe<Int>>>`、`SendOnly<Node<Node<Int>>>`；负对照：`Wrap<Wrap<Bad>>` 报 `L0116`、`CopyOnly<Maybe<Maybe<String>>>` 报 `L0115`、`SendOnly<Maybe<Maybe<Rc<Int>>>>` 与 `SendOnly<Node<Node<Rc<Int>>>>` 报 `L0141`）；
+- 在 `crates/lang-frontend/tests/multifile_ownership_checking/constructions.rs` 新增 1 项所有权回归（`Maybe<Maybe<Int>>` 与 `Holder<Holder<Int>>` 复用不报移动错、`Maybe<Maybe<String>>` 二次使用仍报 `L0131`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 113 + 68 + 169 = 670 passed、0 failed；
+- `kovenc check --project` 实测 7 项正例全部通过、5 项负对照均按预期报 `L0115`/`L0141`/`L0116`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 792 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

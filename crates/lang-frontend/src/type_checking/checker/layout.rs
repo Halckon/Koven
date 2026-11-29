@@ -1,13 +1,41 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::diagnostic::{Diagnostic, Severity};
 
 use super::*;
 
-#[derive(Clone)]
-struct InlineTarget {
+struct LayoutFrame<'a> {
+    parent: Option<&'a LayoutFrame<'a>>,
     nominal: NominalId,
-    substitutions: BTreeMap<SymbolId, TypeId>,
+    bindings: BTreeMap<SymbolId, TypeId>,
+}
+
+impl<'a> LayoutFrame<'a> {
+    fn contains(mut frame: Option<&'a Self>, nominal: NominalId) -> bool {
+        while let Some(node) = frame {
+            if node.nominal == nominal {
+                return true;
+            }
+            frame = node.parent;
+        }
+        false
+    }
+
+    fn lookup(mut frame: Option<&'a Self>, symbol: SymbolId) -> Option<(TypeId, Option<&'a Self>)> {
+        while let Some(node) = frame {
+            if let Some(&actual) = node.bindings.get(&symbol) {
+                return Some((actual, node.parent));
+            }
+            frame = node.parent;
+        }
+        None
+    }
+}
+
+struct InlineTarget<'a> {
+    nominal: NominalId,
+    parent: Option<&'a LayoutFrame<'a>>,
+    bindings: BTreeMap<SymbolId, TypeId>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,8 +71,12 @@ impl Checker<'_> {
             if self.invalid_inline_nominals.contains(&root) {
                 continue;
             }
-            let substitutions = self.identity_substitutions(root);
-            match self.walk_inline_layout(root, &substitutions, &mut Vec::new(), &mut Vec::new())? {
+            let frame = LayoutFrame {
+                parent: None,
+                nominal: root,
+                bindings: BTreeMap::new(),
+            };
+            match self.walk_inline_layout(&frame, &mut Vec::new(), &mut Vec::new())? {
                 LayoutWalk::Finite => {}
                 LayoutWalk::ReachesInvalid => {
                     self.invalid_inline_nominals.insert(root);
@@ -58,37 +90,27 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn identity_substitutions(&self, nominal: NominalId) -> BTreeMap<SymbolId, TypeId> {
-        self.nominals
-            .iter()
-            .find(|descriptor| descriptor.id() == nominal)
-            .into_iter()
-            .flat_map(|descriptor| descriptor.type_parameters())
-            .filter_map(|parameter| self.symbol_type(*parameter).map(|ty| (*parameter, ty)))
-            .collect()
-    }
-
     fn walk_inline_layout(
         &self,
-        nominal: NominalId,
-        substitutions: &BTreeMap<SymbolId, TypeId>,
+        frame: &LayoutFrame<'_>,
         path: &mut Vec<NominalId>,
         edges: &mut Vec<InlineEdge>,
     ) -> Result<LayoutWalk, TypeCheckingError> {
-        path.push(nominal);
-        for (component, span) in self.inline_components(nominal)? {
-            let Some(target) = self.inline_target(component, substitutions) else {
+        path.push(frame.nominal);
+        for (component, span) in self.inline_components(frame.nominal)? {
+            let Some(target) = self.inline_target(component, Some(frame)) else {
                 continue;
             };
             let edge = InlineEdge {
-                from: nominal,
+                from: frame.nominal,
                 to: target.nominal,
                 span,
             };
-            if let Some(position) = path
-                .iter()
-                .position(|candidate| *candidate == target.nominal)
-            {
+            if LayoutFrame::contains(target.parent, target.nominal) {
+                let position = path
+                    .iter()
+                    .rposition(|candidate| *candidate == target.nominal)
+                    .unwrap_or(0);
                 let mut cycle_edges = edges[position..].to_vec();
                 cycle_edges.push(edge);
                 let affected = path.clone();
@@ -103,8 +125,12 @@ impl Checker<'_> {
                 return Ok(LayoutWalk::ReachesInvalid);
             }
             edges.push(edge);
-            let result =
-                self.walk_inline_layout(target.nominal, &target.substitutions, path, edges)?;
+            let next = LayoutFrame {
+                parent: target.parent,
+                nominal: target.nominal,
+                bindings: target.bindings,
+            };
+            let result = self.walk_inline_layout(&next, path, edges)?;
             edges.pop();
             if !matches!(result, LayoutWalk::Finite) {
                 path.pop();
@@ -146,20 +172,17 @@ impl Checker<'_> {
             .collect()
     }
 
-    fn inline_target(
+    fn inline_target<'a>(
         &self,
         mut ty: TypeId,
-        substitutions: &BTreeMap<SymbolId, TypeId>,
-    ) -> Option<InlineTarget> {
-        let mut seen_parameters = BTreeSet::new();
+        mut frame: Option<&'a LayoutFrame<'a>>,
+    ) -> Option<InlineTarget<'a>> {
         loop {
             match self.kind(ty) {
                 TypeKind::TypeParameter(symbol) => {
-                    let actual = substitutions.get(symbol).copied()?;
-                    if actual == ty || !seen_parameters.insert(*symbol) {
-                        return None;
-                    }
+                    let (actual, parent) = LayoutFrame::lookup(frame, *symbol)?;
                     ty = actual;
+                    frame = parent;
                 }
                 TypeKind::Nullable(inner) => ty = *inner,
                 TypeKind::Nominal { nominal, arguments } => {
@@ -173,17 +196,15 @@ impl Checker<'_> {
                     ) {
                         return None;
                     }
-                    let mut child = substitutions.clone();
-                    child.extend(
-                        descriptor
+                    return Some(InlineTarget {
+                        nominal: *nominal,
+                        parent: frame,
+                        bindings: descriptor
                             .type_parameters()
                             .iter()
                             .copied()
-                            .zip(arguments.iter().copied()),
-                    );
-                    return Some(InlineTarget {
-                        nominal: *nominal,
-                        substitutions: child,
+                            .zip(arguments.iter().copied())
+                            .collect(),
                     });
                 }
                 TypeKind::Builtin(_)
