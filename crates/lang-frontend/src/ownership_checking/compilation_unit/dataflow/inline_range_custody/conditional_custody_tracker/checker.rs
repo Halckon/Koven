@@ -59,8 +59,8 @@ impl Checker<'_> {
         };
         let range_first = int_shape(a.parameter_type(), IntrinsicTypeConstructor::View)
             && int_shape(b.parameter_type(), IntrinsicTypeConstructor::List);
-        if !range_first
-            && !(int_shape(a.parameter_type(), IntrinsicTypeConstructor::List)
+        if !(range_first
+            || int_shape(a.parameter_type(), IntrinsicTypeConstructor::List)
                 && int_shape(b.parameter_type(), IntrinsicTypeConstructor::View))
         {
             return None;

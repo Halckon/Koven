@@ -64,11 +64,20 @@ pub(super) fn analyze_inner(
         names,
         environment,
         typed,
-        constant_control,
-        #[cfg(test)]
-        super::finite_route::TestPolicy::Normal,
-        !constant_control,
+        AnalysisPolicy {
+            constant_control,
+            #[cfg(test)]
+            finite_route: super::finite_route::TestPolicy::Normal,
+            select_nested: !constant_control,
+        },
     )
+}
+
+pub(super) struct AnalysisPolicy {
+    pub(super) constant_control: bool,
+    #[cfg(test)]
+    pub(super) finite_route: super::finite_route::TestPolicy,
+    pub(super) select_nested: bool,
 }
 
 pub(super) fn analyze_inner_with_policy(
@@ -77,10 +86,14 @@ pub(super) fn analyze_inner_with_policy(
     names: &CompilationUnitNames,
     environment: &TypeEnvironment,
     typed: &CompilationUnitTypes,
-    constant_control: bool,
-    #[cfg(test)] finite_policy: super::finite_route::TestPolicy,
-    select_nested: bool,
+    policy: AnalysisPolicy,
 ) -> Result<AnalysisOutput, OwnershipCheckingError> {
+    let AnalysisPolicy {
+        constant_control,
+        #[cfg(test)]
+            finite_route: finite_policy,
+        select_nested,
+    } = policy;
     if !typed.is_compatible_with_raw(sources, inputs, names, environment) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
     }
@@ -204,10 +217,10 @@ pub(super) fn analyze_inner_with_policy(
     if !owned.nested_ranges.is_empty() && !owned.has_valid_ownership_model() {
         owned.nested_ranges.clear();
     }
-    if let Some(request) = nullable_recurrence {
-        if let Some(sealed) = request.seal(&owned, typed) {
-            owned.nullable_owned_loop = Some(sealed);
-        }
+    if let Some(request) = nullable_recurrence
+        && let Some(sealed) = request.seal(&owned, typed)
+    {
+        owned.nullable_owned_loop = Some(sealed);
     }
     dataflow::drop_planner::nested_shared::finish_unit(
         marker_reader.as_ref(),

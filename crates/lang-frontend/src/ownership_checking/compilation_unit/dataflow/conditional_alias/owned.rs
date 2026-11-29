@@ -188,8 +188,52 @@ mod tests {
                     .iter()
                     .any(|row| matches!(row.target(), UnitDropTarget::Captured { .. }))
             );
+            // The later same-root contract moves the same owner on mutually
+            // exclusive arms, not twice on one path.
+            let same_root = OWNED_ALIAS.replace("move { read(ys) }", "move { read(xs) }");
+            let fixture =
+                Fixture::standard_source("owned-move-alias-same-root.ko", &same_root, rooted);
+            let shared = fixture.shared();
+            assert!(shared.clone().validate().is_ok());
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            let [same] = raw.owned_conditional_aliases.as_slice() else {
+                panic!("one same-root move receipt");
+            };
+            assert!(raw.conditional_aliases.is_empty());
+            let site = &same.witness.site;
+            assert!(site.same_owned_source());
+            assert_eq!(site.chosen, fixture.local(0, "g"));
+            assert_ne!(site.arms[0].formation, site.arms[1].formation);
+            let [left, right] = same.witness.moves;
+            assert!(left.start() < right.start());
+            let original_owner_start = same_root.find("own xs:").unwrap() + "own ".len();
+            for (index, moved) in [left, right].into_iter().enumerate() {
+                assert_eq!(fixture.sources.slice(moved), Ok("xs"));
+                assert_eq!(site.arms[index].origin, moved);
+                let capture = &same.captures[index];
+                assert_eq!(capture.formation, site.arms[index].formation);
+                assert_eq!(capture.source, site.arms[index].source);
+                assert_eq!(capture.field, 0);
+                assert_eq!(capture.origin.source_id(), moved.source_id());
+                assert_eq!(capture.origin.start(), original_owner_start);
+                assert_eq!(fixture.sources.slice(capture.origin), Ok("xs"));
+            }
+            assert!(same.skipped.is_none());
+            assert!(
+                !raw.drops
+                    .iter()
+                    .any(|row| row.target() == UnitDropTarget::Named(site.arms[0].source))
+            );
+            assert_eq!(same.terminal.point(), UnitDropPoint::CallReturn(site.call));
+            assert_eq!(same.terminal.target(), UnitDropTarget::Named(site.chosen));
+            assert_eq!(
+                raw.drops
+                    .iter()
+                    .filter(|row| **row == same.terminal)
+                    .count(),
+                1
+            );
             for invalid in [
-                OWNED_ALIAS.replace("move { read(ys) }", "move { read(xs) }"),
                 OWNED_ALIAS.replace("if (flag)", "if (true)"),
                 OWNED_ALIAS.replace("val g = f", "f = move {}\nval g = f"),
                 OWNED_ALIAS.replace("val used = g()", "val used = g()\nval repeated = g()"),

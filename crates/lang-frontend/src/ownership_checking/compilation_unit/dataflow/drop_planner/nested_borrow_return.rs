@@ -195,8 +195,8 @@ impl DropPlanner<'_, '_> {
             || !place.is_root()
             || expected_parent.target() != binding_fact.origin()
             || expected_child.target() != binding_fact.origin()
-            || &parent.0 != &Action::EndCallLoan(expected_parent.clone())
-            || &child.0 != &Action::EndCallLoan(expected_child.clone())
+            || parent.0 != Action::EndCallLoan(expected_parent.clone())
+            || child.0 != Action::EndCallLoan(expected_child.clone())
             || parent.1 != child.1
             || !parent_token.precedes(child_token)
         {

@@ -612,7 +612,7 @@ pub(super) fn settle(
                     }
                     if matches!(guard.transfer, Kind::Break(_)) {
                         return exit.actions()
-                            == &[
+                            == [
                                 Action::EndElement(expected),
                                 Action::FinishProvider(expected),
                                 Action::EndSource(expected),
@@ -621,19 +621,19 @@ pub(super) fn settle(
                                 .get_or_insert_with(|| dropped_owner_roots(&analysis.drops))
                                 .contains(&site.owner);
                     }
-                    exit.actions() == &[Action::EndElement(expected)]
+                    exit.actions() == [Action::EndElement(expected)]
                 })
             })
             && plan.exits().iter().any(|exit| {
                 exit.kind() == Kind::Fallthrough
                     && site.at_body_if_selected(exit.point())
-                    && exit.actions() == &[Action::EndElement(expected)]
+                    && exit.actions() == [Action::EndElement(expected)]
             })
             && plan.exits().iter().any(|exit| {
                 exit.kind() == Kind::Exhaustion
                     && (guarded_jump.is_none() || exit.point() == UnitDropPoint::LoopExit(expected))
                     && exit.actions()
-                        == &[
+                        == [
                             Action::FinishProvider(expected),
                             Action::EndSource(expected),
                         ]

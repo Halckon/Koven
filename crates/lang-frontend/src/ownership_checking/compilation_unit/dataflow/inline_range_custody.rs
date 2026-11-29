@@ -56,9 +56,9 @@ impl Checker<'_> {
         if argument == carrier
             && let Some(([first, second], _, _)) = self.paired_range_return_site(consumer)
         {
-            let distinct = !self
+            let distinct = self
                 .active_same_backing_scope()
-                .is_some_and(|scope| scope.consumer() == self.unit_expression(consumer));
+                .is_none_or(|scope| scope.consumer() != self.unit_expression(consumer));
             return self.inline_range_pair(consumer, carrier, first, second, distinct);
         }
         if outer.aborts()

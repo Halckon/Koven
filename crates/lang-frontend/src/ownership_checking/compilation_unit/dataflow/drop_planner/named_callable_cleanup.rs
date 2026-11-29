@@ -182,11 +182,11 @@ impl DropPlanner<'_, '_> {
 
     pub(super) fn finish_named_callable_cleanup(&mut self, call: ExpressionId) {
         let call = self.checker.unit_expression(call);
-        if !self
+        if self
             .named_callable_cleanup
             .pending
             .as_deref()
-            .is_some_and(|p| p.witness.call == call)
+            .is_none_or(|p| p.witness.call != call)
         {
             return;
         }

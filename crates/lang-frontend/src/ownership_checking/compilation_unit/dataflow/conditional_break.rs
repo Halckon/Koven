@@ -151,42 +151,37 @@ pub(super) fn plan(
     }
     let obstruction = checker.diagnostics.pop().expect("one actual obstruction");
     let planned = plan_conditional_break(checker, ready);
-    match planned {
-        Ok(result) => {
-            let (receipt, residual) = result.into_partition();
-            let provider = receipt.provider();
-            if checker
+    if let Ok(result) = planned {
+        let (receipt, residual) = result.into_partition();
+        let provider = receipt.provider();
+        if checker
+            .iterations
+            .get(&provider)
+            .is_some_and(|template| receipt.authenticates_template(template))
+            && !residual
                 .iterations
-                .get(&provider)
-                .is_some_and(|template| receipt.authenticates_template(template))
-                && !residual
-                    .iterations
-                    .iter()
-                    .any(|plan| plan.descriptor().statement() == provider)
-                && !residual
-                    .iteration_required_exits
-                    .iter()
-                    .any(|(owner, _, _)| *owner == provider)
-                && !residual
-                    .iteration_owner_scopes
-                    .iter()
-                    .any(|(owner, _, _)| *owner == provider)
-                && residual.deferred.is_empty()
-            {
-                if let Some(readers) =
-                    ReaderEnds::collect(checker, &receipt, &residual.loan_action_observations)
-                {
-                    checker.iterations.remove(&provider);
-                    checker.test_state.conditional_break_pending = Some(Box::new(Pending {
-                        receipt,
-                        readers,
-                        obstruction,
-                    }));
-                    return Ok(Some(residual));
-                }
-            }
+                .iter()
+                .any(|plan| plan.descriptor().statement() == provider)
+            && !residual
+                .iteration_required_exits
+                .iter()
+                .any(|(owner, _, _)| *owner == provider)
+            && !residual
+                .iteration_owner_scopes
+                .iter()
+                .any(|(owner, _, _)| *owner == provider)
+            && residual.deferred.is_empty()
+            && let Some(readers) =
+                ReaderEnds::collect(checker, &receipt, &residual.loan_action_observations)
+        {
+            checker.iterations.remove(&provider);
+            checker.test_state.conditional_break_pending = Some(Box::new(Pending {
+                receipt,
+                readers,
+                obstruction,
+            }));
+            return Ok(Some(residual));
         }
-        Err(_) => {}
     }
     checker.diagnostics.push(obstruction);
     Ok(None)
@@ -443,15 +438,9 @@ pub struct ConditionalBreakArm<'a> {
     /// Actual thin holder retirement after RHS.
     prior: crate::ownership_checking::UnitDropFact,
     /// Exact original Break cleanup records.
-    jump: &'a [(
-        crate::ownership_checking::UnitDropPoint,
-        crate::ownership_checking::UnitIterationCleanupAction,
-    ); 4],
+    jump: &'a [Event; 4],
     /// Exact selected lexical terminal cleanup records.
-    terminal: &'a [(
-        crate::ownership_checking::UnitDropPoint,
-        crate::ownership_checking::UnitIterationCleanupAction,
-    ); 3],
+    terminal: &'a [Event; 3],
 }
 
 impl ConditionalBreakArm<'_> {
@@ -482,18 +471,7 @@ impl ConditionalBreakArm<'_> {
     }
 
     /// Exact taken Break event sequence and original lexical CallReturn.
-    pub fn events(
-        &self,
-    ) -> (
-        &[(
-            crate::ownership_checking::UnitDropPoint,
-            crate::ownership_checking::UnitIterationCleanupAction,
-        ); 4],
-        &[(
-            crate::ownership_checking::UnitDropPoint,
-            crate::ownership_checking::UnitIterationCleanupAction,
-        ); 3],
-    ) {
+    pub fn events(&self) -> (&[Event; 4], &[Event; 3]) {
         (self.jump, self.terminal)
     }
 }

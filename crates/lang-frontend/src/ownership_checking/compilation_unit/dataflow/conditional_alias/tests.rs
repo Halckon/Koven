@@ -108,13 +108,65 @@ fn original_conditional_alias_retires_the_actual_moved_lineage() {
             assert_eq!(backing.target(), UnitDropTarget::Named(selected.source));
             assert!(!raw.drops.contains(backing));
         }
+        // The later two-dispatch contract keeps the same capture live
+        // through the first call and retires it only after the second.
+        let twice = ORIGINAL.replace(
+            "val used = chosen()",
+            "val used = chosen()\nval again = chosen()",
+        );
+        let fixture = Fixture::standard_source("conditional-alias-twice.ko", &twice, rooted);
+        let shared = fixture.shared();
+        assert!(shared.clone().validate().is_ok());
+        let raw = fixture.dataflow(&fixture.parts(&shared));
+        let [twice_receipt] = raw.conditional_aliases.as_slice() else {
+            panic!("one two-dispatch capture receipt");
+        };
+        let witness = &twice_receipt.witness;
+        let (_, prefix) = witness.site.prefix.expect("real first dispatch");
+        let terminal = witness.site.call;
+        assert_ne!(prefix, terminal);
+        assert_eq!(prefix.source_unit(), fixture.source(0));
+        assert_eq!(terminal.source_unit(), fixture.source(0));
+        assert_eq!(witness.site.chosen, fixture.local(0, "chosen"));
+        for (id, local) in [(prefix, "val used = "), (terminal, "val again = ")] {
+            let span = fixture.parsed[0]
+                .ast()
+                .expressions()
+                .get(id.expression())
+                .unwrap()
+                .span();
+            assert_eq!(fixture.sources.slice(span), Ok("chosen()"));
+            assert_eq!(span.start(), twice.rfind(local).unwrap() + local.len());
+        }
+        assert!(
+            !raw.drops
+                .iter()
+                .any(|row| row.point() == UnitDropPoint::CallReturn(prefix))
+        );
+        let returned = UnitDropPoint::CallReturn(terminal);
+        assert_eq!(twice_receipt.flat_chosen.point(), returned);
+        assert_eq!(
+            twice_receipt.flat_chosen.target(),
+            UnitDropTarget::Named(witness.site.chosen)
+        );
+        for (arm, actions) in witness.site.arms.iter().zip(&twice_receipt.arms) {
+            let [
+                Action::EndCaptureLoan { closure, source },
+                Action::Drop(environment),
+                Action::Drop(backing),
+            ] = actions
+            else {
+                panic!("one terminal capture retirement per alternative");
+            };
+            assert_eq!(*closure, arm.formation);
+            assert_eq!(*source, UnitClosureCaptureSource::Symbol(arm.source));
+            assert_eq!(*environment, twice_receipt.flat_chosen);
+            assert_eq!(backing.point(), returned);
+            assert_eq!(backing.target(), UnitDropTarget::Named(arm.source));
+        }
         for invalid in [
             ORIGINAL.replace("read(ys)", "read(xs)"),
             ORIGINAL.replace("val chosen = f", "var chosen = f"),
-            ORIGINAL.replace(
-                "val used = chosen()",
-                "val used = chosen()\nval again = chosen()",
-            ),
             ORIGINAL.replace("val chosen = f", "val spare = 0\nval chosen = f"),
         ] {
             let fixture =

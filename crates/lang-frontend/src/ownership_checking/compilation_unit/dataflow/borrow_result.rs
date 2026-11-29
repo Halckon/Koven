@@ -246,8 +246,7 @@ impl Checker<'_> {
         self.checking_borrow_return = previous;
         self.allowed_borrow_call = allowed;
         let inline = previous_inline
-            .map(|previous| std::mem::replace(&mut self.inline_range, previous))
-            .flatten();
+            .and_then(|previous| std::mem::replace(&mut self.inline_range, previous));
         let flows = checked?;
         if flows.next.is_none() {
             return Ok(flows);

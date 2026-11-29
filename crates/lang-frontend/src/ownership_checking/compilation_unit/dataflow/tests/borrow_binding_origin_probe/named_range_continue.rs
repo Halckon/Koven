@@ -174,7 +174,7 @@ fun main(): Unit {{
             ),
             source.replace(
                 "if (item == 7) { continue }",
-                "if (item == 7) { return println(\"outside\") }",
+                "if (item == 7) { return }; if (item == 9) { return }",
             ),
         ] {
             assert_ne!(negative, source);

@@ -468,7 +468,7 @@ impl CompilationUnitOwnership {
                 ))
             })
             .collect();
-        let authorities = {
+        {
             let mut authorities = authorities;
             for pair in pairs {
                 let [left, right] = pair.lanes;
@@ -530,8 +530,7 @@ impl CompilationUnitOwnership {
                 }
             }
             authorities
-        };
-        authorities
+        }
     }
 }
 

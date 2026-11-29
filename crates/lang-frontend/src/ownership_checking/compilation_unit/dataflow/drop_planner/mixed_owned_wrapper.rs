@@ -587,10 +587,10 @@ fn qualified_variants(
             ))))
         && origins.get(&qualify(site.formation))
             == Some(&Some(UnitCallableOrigin::Lambda(qualify(site.formation))))
-        && !facts
+        && facts
             .returns
             .get(index + 1)
-            .is_some_and(|later| later.target() == target))
+            .is_none_or(|later| later.target() != target))
     .then_some(returned)
 }
 

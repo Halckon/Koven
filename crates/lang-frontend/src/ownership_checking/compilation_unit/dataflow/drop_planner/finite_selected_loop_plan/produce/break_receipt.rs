@@ -21,6 +21,11 @@ pub(in super::super::super::super) struct ScopedBreakReceipt {
     template: UnitIterationOwnershipPlan,
 }
 
+pub(super) struct BreakAuthority {
+    pub(super) jump: UnitExpressionId,
+    pub(super) owner: Arc<()>,
+}
+
 struct TakenReceipt {
     closure: UnitExpressionId,
     root: UnitSymbolId,
@@ -98,8 +103,7 @@ impl ScopedBreakReceipt {
     }
     pub(super) fn seal(
         site: Site,
-        jump: UnitExpressionId,
-        owner: Arc<()>,
+        authority: BreakAuthority,
         prefix: BreakPrefix,
         parent: ActionSource,
         parent_facts: Vec<PlannerDropFact>,
@@ -132,8 +136,8 @@ impl ScopedBreakReceipt {
             template,
             zero_actions,
             site,
-            jump,
-            owner,
+            jump: authority.jump,
+            owner: authority.owner,
             zero: zero.try_into().ok()?,
             taken: [arm(left)?, arm(right)?],
         };

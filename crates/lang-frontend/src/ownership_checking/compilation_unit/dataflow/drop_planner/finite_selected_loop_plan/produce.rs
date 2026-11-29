@@ -323,12 +323,11 @@ impl DropPlanner<'_, '_> {
             } else {
                 incoming.clone()
             };
-            if let Some(arm) = arm {
-                if state.closures.insert(site.holder, arm.closure).is_some()
-                    || state.closure_asap.insert(site.holder, arm.asap).is_some()
-                {
-                    return None;
-                }
+            if let Some(arm) = arm
+                && (state.closures.insert(site.holder, arm.closure).is_some()
+                    || state.closure_asap.insert(site.holder, arm.asap).is_some())
+            {
+                return None;
             }
             self.plan_exhaustion_suffix(
                 provider,
@@ -398,8 +397,10 @@ impl DropPlanner<'_, '_> {
     }
 }
 
+type ZeroBreakActions = (ActionSource, ActionHandle, Vec<LocatedAction>);
+
 struct BreakPrefix {
-    zero: (ActionSource, ActionHandle, Vec<LocatedAction>),
+    zero: ZeroBreakActions,
     arms: [BreakArm; 2],
 }
 
@@ -794,10 +795,7 @@ impl DropPlanner<'_, '_> {
         &mut self,
         site: Site,
         mut zero: ValueState,
-    ) -> Result<
-        Result<(ActionSource, ActionHandle, Vec<LocatedAction>), &'static str>,
-        OwnershipCheckingError,
-    > {
+    ) -> Result<Result<ZeroBreakActions, &'static str>, OwnershipCheckingError> {
         let mut lane = DropPlanner::with_indices(self.checker, self.liveness.share(), Some(self));
         lane.scope_depth = self.scope_depth - 1;
         lane.owner_observation_enabled = false;
@@ -917,8 +915,10 @@ pub(in super::super::super) fn plan_conditional_break(
     let jump = checker.unit_expression(isolated.txn.armed.jump.ok_or("missing exact jump")?);
     let scoped = ScopedBreakReceipt::seal(
         isolated.txn.armed.site,
-        jump,
-        ready.owner,
+        break_receipt::BreakAuthority {
+            jump,
+            owner: ready.owner,
+        },
         isolated
             .txn
             .break_prefix

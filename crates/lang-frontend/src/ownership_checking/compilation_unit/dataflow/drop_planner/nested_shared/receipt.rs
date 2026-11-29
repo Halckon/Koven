@@ -1,6 +1,16 @@
 //! Typed nested callable receipt with original Planner authority.
 use super::*;
 
+/// Checked seed, ordered wrapper fields, child capture and lexical reader loan.
+pub type NestedCallableEvidence<'a> = (
+    UnitExpressionId,
+    [UnitClosureCaptureDescriptor; 2],
+    UnitClosureCaptureDescriptor,
+    UnitExpressionId,
+    &'a crate::ownership_checking::UnitLoanFact,
+    crate::name_resolution::DeclarationId,
+);
+
 /// Read-only named body receipt tied to the owning typed product.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ScopedNestedCallableReceipt {
@@ -22,14 +32,7 @@ impl ScopedNestedCallableReceipt {
         typed: &crate::type_checking::CompilationUnitTypes,
         owner: crate::name_resolution::DeclarationId,
         item: crate::type_checking::UnitItemId,
-    ) -> Option<(
-        UnitExpressionId,
-        [UnitClosureCaptureDescriptor; 2],
-        UnitClosureCaptureDescriptor,
-        UnitExpressionId,
-        &crate::ownership_checking::UnitLoanFact,
-        crate::name_resolution::DeclarationId,
-    )> {
+    ) -> Option<NestedCallableEvidence<'_>> {
         (std::sync::Arc::ptr_eq(&self.call.typed_brand, typed.analysis_owner())
             && self.call.owner == owner
             && self.item == item

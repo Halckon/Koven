@@ -340,6 +340,6 @@ mod tests {
         assert_eq!(index.len(), 2);
         assert!(std::ptr::eq(index[&a], &facts[0]));
         assert!(std::ptr::eq(index[&b], &facts[1]));
-        assert!(index_range_uses(&[]).get(&a).is_none());
+        assert!(!index_range_uses(&[]).contains_key(&a));
     }
 }

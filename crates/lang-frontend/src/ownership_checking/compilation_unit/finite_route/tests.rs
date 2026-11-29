@@ -43,9 +43,11 @@ fun run(own xs: List<Int>, own ys: List<Int>, flags: List<Boolean>) {
                 names.names(),
                 &environment,
                 typed.types(),
-                false,
-                policy,
-                false,
+                analysis::AnalysisPolicy {
+                    constant_control: false,
+                    finite_route: policy,
+                    select_nested: false,
+                },
             )
             .unwrap();
             #[cfg(not(feature = "d10-catalog-experiment"))]

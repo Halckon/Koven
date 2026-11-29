@@ -679,10 +679,8 @@ impl ActionSource {
                 let other: Vec<_> = records
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, record)| {
-                        (!matches!(record, Record::Cleanup(_)))
-                            .then(|| (index, std::mem::discriminant(record)))
-                    })
+                    .filter(|(_, record)| !matches!(record, Record::Cleanup(_)))
+                    .map(|(index, record)| (index, std::mem::discriminant(record)))
                     .collect();
                 eprintln!(
                     "finite stream rejected: expected={N} raw={} cleanups={cleanups:?} other={other:?}",

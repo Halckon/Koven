@@ -64,7 +64,6 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
 
     /// Exact scoped body awaiting mandatory named lowering.
     #[doc(hidden)]
-
     fn scoped_nested_callable(
         &self,
         _item: crate::type_checking::UnitItemId,
@@ -127,7 +126,6 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     }
 
     /// Exact comma-when terminal ownership for this complete source-qualified scope.
-
     fn comma_when_cleanup(&self, _scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
         None
     }

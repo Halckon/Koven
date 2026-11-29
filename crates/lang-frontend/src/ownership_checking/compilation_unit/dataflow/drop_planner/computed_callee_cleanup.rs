@@ -189,11 +189,11 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(in super::super) fn finish_computed_callee(&mut self, call: ExpressionId) {
-        if !self
+        if self
             .computed_callee
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.retirement.call == self.checker.unit_expression(call))
+            .is_none_or(|pending| pending.retirement.call != self.checker.unit_expression(call))
         {
             return;
         }

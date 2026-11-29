@@ -422,7 +422,6 @@ pub(super) fn retire(
 
 /// The qualified nested receipt supplies a previously observed physical
 /// source-slot move, not a generic inference from a named callable type.
-
 pub(super) fn hold_observed_first_wrapper(
     state: &mut ValueState,
     holder: UnitSymbolId,

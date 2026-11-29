@@ -8,6 +8,9 @@ use declaration::DirectShared;
 
 pub type Row = (UnitDropPoint, Action);
 
+/// First retirement, current element end and the two exhaustion sequences.
+pub type DirectCleanupRows<'a> = (&'a [Row; 3], &'a Row, [&'a [Row]; 2]);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Completion {
     Fallthrough,
@@ -242,7 +245,7 @@ impl Receipt {
         typed: &crate::type_checking::CompilationUnitTypes,
         item: crate::type_checking::UnitItemId,
         owner: crate::name_resolution::DeclarationId,
-    ) -> Option<(&[Row; 3], &Row, [&[Row]; 2])> {
+    ) -> Option<DirectCleanupRows<'_>> {
         self.authenticated_identity(typed, item, owner)?;
         Some((
             &self.first,

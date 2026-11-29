@@ -8,8 +8,8 @@ use lang_codegen::{
 };
 use lang_frontend::{
     analysis::{
-        UnitNameAnalysisError, UnitNameSnapshot, analyze_basic_unit_ownership,
-        complete_unit_display_types,
+        BasicOwnershipOutcome, UnitNameAnalysisError, UnitNameSnapshot,
+        analyze_basic_unit_ownership, complete_unit_display_types,
     },
     ast::AstError,
     diagnostic::Diagnostic,
@@ -280,42 +280,23 @@ fn check_typed_unit<'a>(
     }
     let outcome = analyze_basic_unit_ownership(sources, &inputs, names, type_environment, typed)
         .map_err(UnitBuildError::Ownership)?;
+    finish_checked_unit(sources, &inputs, names, type_environment, outcome)
+}
+
+// Keep the mutually exclusive validation and product construction out of
+// the frame that calls the ordinary ownership traversal.
+#[inline(never)]
+fn finish_checked_unit<'a>(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &'a ValidatedCompilationUnitNames,
+    type_environment: &TypeEnvironment,
+    outcome: BasicOwnershipOutcome,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let (typed, owned) = match outcome.into_result() {
         Ok(products) => products,
         Err(typed) => {
-            // 基础 capability 拒绝常量；交给 frontend 专用 gate，不从 AST 猜测能力。
-            let typed = match typed.validate_constants() {
-                Ok(typed) => typed,
-                Err(typed) => {
-                    return Err(frontend_diagnostics(
-                        sources,
-                        names.names().index().source_units(),
-                        typed.diagnostics(),
-                    )?);
-                }
-            };
-            let owned = check_compilation_unit_constant_ownership(
-                sources,
-                &inputs,
-                names,
-                type_environment,
-                &typed,
-            )
-            .map_err(UnitBuildError::Ownership)?;
-            if !owned.ownership().diagnostics().is_empty() {
-                return Err(frontend_diagnostics(
-                    sources,
-                    names.names().index().source_units(),
-                    owned.ownership().diagnostics(),
-                )?);
-            }
-            let owned = owned
-                .validate()
-                .map_err(|_| UnitBuildError::IncompleteOwnership)?;
-            return Ok(CheckedUnit {
-                names,
-                products: CheckedProducts::Constant { typed, owned },
-            });
+            return check_constant_typed_unit(sources, inputs, names, type_environment, *typed);
         }
     };
     if !owned.diagnostics().is_empty() {
@@ -332,6 +313,45 @@ fn check_typed_unit<'a>(
     Ok(CheckedUnit {
         names,
         products: CheckedProducts::Basic { typed, owned },
+    })
+}
+
+// Keep the constant-only alternatives off the ordinary admission path.
+#[inline(never)]
+fn check_constant_typed_unit<'a>(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &'a ValidatedCompilationUnitNames,
+    type_environment: &TypeEnvironment,
+    typed: CompilationUnitTypes,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    // 基础 capability 拒绝常量；交给 frontend 专用 gate，不从 AST 猜测能力。
+    let typed = match typed.validate_constants() {
+        Ok(typed) => typed,
+        Err(typed) => {
+            return Err(frontend_diagnostics(
+                sources,
+                names.names().index().source_units(),
+                typed.diagnostics(),
+            )?);
+        }
+    };
+    let owned =
+        check_compilation_unit_constant_ownership(sources, inputs, names, type_environment, &typed)
+            .map_err(UnitBuildError::Ownership)?;
+    if !owned.ownership().diagnostics().is_empty() {
+        return Err(frontend_diagnostics(
+            sources,
+            names.names().index().source_units(),
+            owned.ownership().diagnostics(),
+        )?);
+    }
+    let owned = owned
+        .validate()
+        .map_err(|_| UnitBuildError::IncompleteOwnership)?;
+    Ok(CheckedUnit {
+        names,
+        products: CheckedProducts::Constant { typed, owned },
     })
 }
 

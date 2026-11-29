@@ -37,7 +37,7 @@ impl DropPlanner<'_, '_> {
                 && borrow.mode() == ClosureCaptureMode::Shared && borrow.borrow_kind() == Some(LoanKind::Shared))
         {
             Err("actual descriptor order and inherited source")
-        } else if !moved.is_some_and(|value| value.symbol == watch.g)
+        } else if moved.is_none_or(|value| value.symbol != watch.g)
             || state.position(watch.g).is_some()
             || state.closures.contains_key(&watch.g)
             || state.position(watch.root).is_none()

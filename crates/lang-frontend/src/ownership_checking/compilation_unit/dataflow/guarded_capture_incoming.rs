@@ -194,10 +194,10 @@ impl Checker<'_> {
         checked: &Result<Flows, crate::ownership_checking::OwnershipCheckingError>,
     ) {
         if let Some(site) = site
-            && (!self
+            && (self
                 .guarded_capture_inputs
                 .get(&site.control)
-                .is_some_and(|pair| pair.as_ref().is_some_and(|pair| pair.retirement.is_some()))
+                .is_none_or(|pair| pair.as_ref().is_none_or(|pair| pair.retirement.is_none()))
                 || !checked.as_ref().is_ok_and(|flow| {
                     flow.next.is_none() && flow.breaks.is_some() && flow.continues.is_none()
                 })

@@ -216,21 +216,15 @@ impl Checker<'_> {
         string_factory: bool,
     ) -> Option<Option<ExpressionId>> {
         let ast = self.parsed.ast();
-        let Some(condition) = ast
+        let condition = ast
             .expressions()
             .get(condition)
             .ok()
-            .and_then(|node| self.reference_symbol(node.span()))
-        else {
-            return None;
-        };
-        let Some(&item) = self
+            .and_then(|node| self.reference_symbol(node.span()))?;
+        let &item = self
             .direct_return_borrow_callers
             .get_or_init(|| self.index_direct_return_callers())
-            .get(&self.unit_expression(outer))
-        else {
-            return None;
-        };
+            .get(&self.unit_expression(outer))?;
         let Ok(node) = ast.items().get(item) else {
             return None;
         };
@@ -350,15 +344,11 @@ impl Checker<'_> {
         {
             return None;
         }
-        let Some(tail) = self.probe_expression_statement(*tail) else {
-            return None;
-        };
+        let tail = self.probe_expression_statement(*tail)?;
         let Some([arg]) = self.plain_call_arguments(tail) else {
             return None;
         };
-        let Some(call) = self.typed.call(self.unit_expression(tail)) else {
-            return None;
-        };
+        let call = self.typed.call(self.unit_expression(tail))?;
         (matches!(call.target(), UnitCallTarget::Declaration(_))
             && !call.aborts()
             && call.receiver().is_none()

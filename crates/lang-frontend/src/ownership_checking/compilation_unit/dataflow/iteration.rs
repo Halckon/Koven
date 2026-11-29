@@ -16,6 +16,20 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+struct IterationSeed {
+    prefix: Flows,
+    statement: UnitStatementId,
+    symbols: Vec<UnitSymbolId>,
+    span: Span,
+    errors: usize,
+}
+
+enum IterationPrefix {
+    Complete(Flows),
+    Recovery { prefix: Flows, errors: usize },
+    Ready(IterationSeed),
+}
+
 impl Checker<'_> {
     pub(super) fn check_iteration(
         &mut self,
@@ -25,24 +39,66 @@ impl Checker<'_> {
         state: State,
         witness_count: Option<usize>,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let statement_id = UnitStatementId::new(self.source_unit, statement);
         #[cfg(test)]
-        super::tests::record_iteration_entry(statement_id);
+        super::tests::record_iteration_entry(UnitStatementId::new(self.source_unit, statement));
+        let mut seed = match self.prepare_iteration(statement, source, body, state)? {
+            IterationPrefix::Complete(prefix) => return Ok(prefix),
+            IterationPrefix::Recovery { mut prefix, errors } => {
+                let Some(base) = prefix.next.as_mut() else {
+                    return Ok(prefix);
+                };
+                base.origins.attach(&self.callable_sources.arena);
+                let headers = base.origins.begin_loop();
+                return self
+                    .check_maybe_loop(prefix, body, body, errors, &headers, true)
+                    .map(|(flows, _)| flows);
+            }
+            IterationPrefix::Ready(seed) => seed,
+        };
+        let Some(mut next) = seed.prefix.next.take() else {
+            return Ok(seed.prefix);
+        };
+        let statement = seed.statement;
+        next.origins.attach(&self.callable_sources.arena);
+        let headers = next.origins.begin_loop();
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.provider(statement))
+        {
+            chosen.state(
+                super::drop_planner::finite_selected_loop_plan::Stage::Entry,
+                &next,
+            );
+        }
+        let fresh = super::fresh_list_body::begin(self, statement, body, &next);
+        self.fresh_list_body.enter(fresh);
+        let body_flows = self.check_statement(body, next.clone());
+        super::fresh_list_body::finish(self, fresh, &next, &body_flows);
+        let body_flows = body_flows?;
+        self.finish_iteration(seed, body, next, &headers, body_flows, witness_count)
+    }
+
+    // Descriptor resolution and registration do not recurse into the iteration
+    // body. Keep their debug-build temporaries off the recursive frame.
+    #[inline(never)]
+    fn prepare_iteration(
+        &mut self,
+        statement: StatementId,
+        source: ExpressionId,
+        body: StatementId,
+        state: State,
+    ) -> Result<IterationPrefix, OwnershipCheckingError> {
+        let statement_id = UnitStatementId::new(self.source_unit, statement);
         if self
             .typed
             .diagnostic_iteration_header_rejected(statement_id)
             || self.typed.diagnostic_iteration_source_pending(statement_id)
         {
             let errors = self.diagnostics.len();
-            let mut prefix = self.check_expression(source, state, ExpressionUse::Read)?;
-            let Some(base) = prefix.next.as_mut() else {
-                return Ok(prefix);
-            };
-            base.origins.attach(&self.callable_sources.arena);
-            let headers = base.origins.begin_loop();
-            return self
-                .check_maybe_loop(prefix, body, body, errors, &headers, true)
-                .map(|(flows, _)| flows);
+            let prefix = self.check_expression(source, state, ExpressionUse::Read)?;
+            return Ok(IterationPrefix::Recovery { prefix, errors });
         }
         if !crate::type_checking::map_iteration_validation::validate_unit_map_iteration_facts(
             self.parsed,
@@ -110,14 +166,10 @@ impl Checker<'_> {
         }
         let mut prefix = checked?;
         let Some(base) = prefix.next.as_mut() else {
-            return Ok(prefix);
+            return Ok(IterationPrefix::Complete(prefix));
         };
         if map_descriptor.is_some() && self.diagnostics.len() != errors {
-            base.origins.attach(&self.callable_sources.arena);
-            let headers = base.origins.begin_loop();
-            return self
-                .check_maybe_loop(prefix, body, body, errors, &headers, true)
-                .map(|(flows, _)| flows);
+            return Ok(IterationPrefix::Recovery { prefix, errors });
         }
         let statement = UnitStatementId::new(self.source_unit, statement);
         let descriptor = self
@@ -317,27 +369,36 @@ impl Checker<'_> {
                 },
             );
         }
-        let Some(mut next) = prefix.next.take() else {
-            return Ok(prefix);
-        };
-        next.origins.attach(&self.callable_sources.arena);
-        let headers = next.origins.begin_loop();
-        if let Some(chosen) = self
-            .test_state
-            .selected_owned_loop
-            .as_deref_mut()
-            .filter(|c| c.provider(statement))
-        {
-            chosen.state(
-                super::drop_planner::finite_selected_loop_plan::Stage::Entry,
-                &next,
-            );
-        }
-        let fresh = super::fresh_list_body::begin(self, statement, body, &next);
-        self.fresh_list_body.enter(fresh);
-        let body_flows = self.check_statement(body, next.clone());
-        super::fresh_list_body::finish(self, fresh, &next, &body_flows);
-        let body_flows = body_flows?;
+        Ok(IterationPrefix::Ready(IterationSeed {
+            prefix,
+            statement,
+            symbols,
+            span,
+            errors,
+        }))
+    }
+
+    // Commit/exhaustion bookkeeping is only live after recursion returns.
+    #[inline(never)]
+    fn finish_iteration(
+        &mut self,
+        seed: IterationSeed,
+        body: StatementId,
+        mut next: State,
+        headers: &[(
+            UnitSymbolId,
+            crate::ownership_checking::callable_provenance::graph::NodeId,
+        )],
+        body_flows: Flows,
+        witness_count: Option<usize>,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let IterationSeed {
+            mut prefix,
+            statement,
+            symbols,
+            span,
+            errors,
+        } = seed;
         if let Some(chosen) = self
             .test_state
             .selected_owned_loop
@@ -379,7 +440,7 @@ impl Checker<'_> {
             }
         }
         let origins = next.origins.loop_exit(
-            &headers,
+            headers,
             body_flows.next.as_ref().map(|state| &state.origins),
             body_flows.continues.as_ref().map(|state| &state.origins),
             body_flows.breaks.as_ref().map(|state| &state.origins),

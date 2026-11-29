@@ -33,7 +33,8 @@ if (flag) { val left = "left" } else { val right = "right" }"#,
             ),
         ])
     {
-        let fixture = Fixture::new(&[("root.ko", &text)]);
+        let source = super::read_only_fixture::legalize(&text);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let shared = fixture.shared();
         assert!(shared.clone().validate().is_ok());
         let parts = fixture.parts(&shared);

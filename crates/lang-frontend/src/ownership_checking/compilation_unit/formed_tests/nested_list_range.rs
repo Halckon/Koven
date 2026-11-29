@@ -25,7 +25,7 @@ fun run(): Unit {
     TAIL
 }
 "#;
-    let app = APP.replace("CARRIER", &carrier).replace("TAIL", tail);
+    let app = APP.replace("CARRIER", carrier).replace("TAIL", tail);
     if rooted {
         (
             Fixture::with_range_setup(

@@ -223,7 +223,7 @@ pub(super) fn certify(
                         end_element,
                         Action::FinishProvider(statement),
                         Action::EndSource(statement),
-                        Action::Drop(drop.clone()),
+                        Action::Drop(*drop),
                     ]
             {
                 return None;

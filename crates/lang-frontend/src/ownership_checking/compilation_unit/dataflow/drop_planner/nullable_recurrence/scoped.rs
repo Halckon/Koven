@@ -92,13 +92,15 @@ impl Request {
     }
 }
 
+type CleanupRow = (UnitDropPoint, Action);
+
 /// One immutable named-body proof sealed from the same fully checked Unit.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SealedNullableLoop {
     site: NullableLoopSite,
-    normal: [(UnitDropPoint, Action); 2],
-    carried_exit: [(UnitDropPoint, Action); 4],
+    normal: [CleanupRow; 2],
+    carried_exit: [CleanupRow; 4],
     overwrite: (UnitExpressionId, UnitExpressionId, UnitDropFact),
 }
 
@@ -108,7 +110,7 @@ impl SealedNullableLoop {
         self.site
     }
     /// The two genuine normal predecessor rows and four independently sealed exit rows.
-    pub fn actions(&self) -> (&[(UnitDropPoint, Action); 2], &[(UnitDropPoint, Action); 4]) {
+    pub fn actions(&self) -> (&[CleanupRow; 2], &[CleanupRow; 4]) {
         (&self.normal, &self.carried_exit)
     }
     /// True-arm overwrite source point; not a dynamic-generation identity.
@@ -169,9 +171,7 @@ impl Request {
         // actual transferred field is an owned, loan-free builtin List<Int>.
         {
             let mut captures = owned.captures_of(site.formation);
-            let Some(capture) = captures.next() else {
-                return None;
-            };
+            let capture = captures.next()?;
             let list_of_int = matches!(typed.types().get(capture.ty()),
         Some(UnitTypeKind::Intrinsic {
             constructor: crate::type_checking::IntrinsicTypeConstructor::List,
@@ -188,12 +188,8 @@ impl Request {
             }
         }
         let product = owned;
-        let Some(point) = typed.call(site.call) else {
-            return None;
-        };
-        let Some(plan) = product.iteration(site.provider) else {
-            return None;
-        };
+        let point = typed.call(site.call)?;
+        let plan = product.iteration(site.provider)?;
         if point.target() != UnitCallTarget::FunctionValue
             || point.aborts()
             || !point.arguments().is_empty()
