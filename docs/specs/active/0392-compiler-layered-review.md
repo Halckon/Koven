@@ -16678,3 +16678,31 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`intrinsic.rs` 277 行、`container.rs` 635 行、`intrinsic_box_rc.rs` 575 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 587. R2 智能转换枚举初始化无标注 `var` 时的根类型放宽修复
+
+在 `84413956` 上，`when` 分支内以智能转换后的枚举值初始化无显式类型标注的可变局部变量
+（`var cur = c` / `var cur = m`）时，`checker.rs::check_local_variable` 直接把内部流细化类型
+`UnitTypeKind::EnumCase { case, root }` 写入符号的声明存储类型：
+- 随后给 `cur` 重新赋同枚举兄弟变体（`cur = lib.Color.Blue` / `cur = lib.Maybe.None`）时，
+  分别误报 `L0084`（并暴露内部 `EnumCase { ... }` 调试串）或 `L0144`；
+- 将 `&cur` 传入 `inout target: lib.Color` / `inout target: lib.Maybe<Int>` 形参时同样误报 `L0084`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker.rs`：
+  在 `check_local_variable` 推导无显式标注的 `VariableKind::Var` 存储类型时复用
+  `widen_inferred_storage_type`，将 `EnumCase { root, .. }` 放宽为根枚举类型 `root`，同时保持
+  不可变 `val` 别名（如 `val alias = m; alias.value`）的流细化语义不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::assignments::mutable_var_inferred_from_smart_casted_enum_case_widens_to_root_enum`：
+  修前红测复现 4 条诊断（`L0084` ×3、`L0144` ×1），修后覆盖跨包普通枚举 `lib.Color` 与泛型枚举
+  `lib.Maybe<Int>` 的无标注 `var` 重赋值、`&cur` `inout` 传递及不可变 `val alias = m; alias.value`
+  正控，正反文件顺序一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 314 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 0（原生 `kovenc run` 命中的
+  `UnsupportedNode` 为既定后端枚举降级边界，非前端 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`checker.rs` 995 行、`assignments.rs` 627 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
