@@ -22,6 +22,11 @@ mod const_handoff;
 mod constant;
 mod construction;
 mod element_index;
+mod element_index_kernel;
+#[cfg(kani)]
+mod element_index_kernel_kani;
+#[cfg(test)]
+mod element_index_kernel_tests;
 mod error;
 mod handoff;
 mod handoff_kernel;
