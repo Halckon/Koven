@@ -212,3 +212,42 @@ fn trusted_range_two_list_results_publish_only_the_real_lexical_handoff() {
         }
     }
 }
+
+#[test]
+fn grouped_two_hop_range_reports_the_actual_early_owner_move_without_publishing_facts() {
+    for rooted in [false, true] {
+        let (fixture, app_index) = composed_fixture(
+            rooted,
+            "(take(second(first(xs)), 1))",
+            "consume(xs); observe(part)",
+        );
+        let file = &fixture.parsed[app_index];
+        let ast = file.ast();
+        let consume = fixture.expression(app_index, "consume(xs)");
+        let node = ast.expressions().get(consume).unwrap();
+        let crate::parser::Expression::Call { arguments, .. } = node.payload() else {
+            panic!("actual terminal owner move");
+        };
+        let [operand] = arguments.as_slice() else {
+            panic!("sole consuming argument");
+        };
+        let offending = ast.expressions().get(operand.value).unwrap().span();
+        assert_eq!(offending.source_id(), file.source_id());
+        assert_eq!(fixture.sources.slice(offending), Ok("xs"));
+
+        let owned = fixture.shared();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!(
+                "expected only the attempted move conflict: {:?}",
+                owned.diagnostics()
+            );
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0135");
+        assert_eq!(diagnostic.primary_span(), offending);
+        assert!(owned.deferred().is_empty());
+        assert!(owned.borrow_results().bindings().is_empty());
+        assert!(owned.borrow_results().ends().is_empty());
+        assert!(owned.value_deliveries().is_empty());
+        assert!(owned.validate().is_err());
+    }
+}
