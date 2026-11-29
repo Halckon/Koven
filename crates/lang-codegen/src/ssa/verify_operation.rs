@@ -153,8 +153,14 @@ pub(super) fn verify_operation(
             callee,
             receiver: None,
             arguments,
-        } if matches!(arguments.as_slice(), [arg] if super::verify::scoped_owning_callable::is_carrier(module, function, *arg)) => {
-            results.is_empty() && super::verify::scoped_owning_callable::is_worker(module, *callee)
+        } if arguments.first().is_some_and(|arg| {
+            super::verify::scoped_owning_callable::is_carrier(module, function, *arg)
+        }) =>
+        {
+            results.is_empty()
+                && super::verify::scoped_owning_callable::direct_worker_arguments(
+                    module, function, *callee, arguments,
+                )
         }
         Operation::DirectCall { .. } => {
             direct_call_contract(module, function, instruction, &results)

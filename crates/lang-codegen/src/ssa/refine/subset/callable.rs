@@ -717,7 +717,7 @@ impl Checker<'_, '_> {
             .scoped_site(self.inputs.source_token, id)
             .is_some()
         {
-            let [only] = values else {
+            let [only, ..] = values else {
                 return false;
             };
             let Some((symbol, layout)) = self

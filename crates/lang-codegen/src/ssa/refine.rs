@@ -1039,7 +1039,7 @@ mod conditional_range_custody;
 pub(in crate::ssa) use named_rotation_entry::emit_conditional_break;
 
 /// The worker already passed exact source admission, the real worklist, and
-/// physical declaration. Bind its sole Value by identity without putting the
+/// physical declaration. Bind its affine Value by identity without putting the
 /// carrier into the normal source type map. Use the existing Refine builder
 /// and emitter for the actual body, invocation, and all frontend drop facts.
 pub(in crate::ssa) fn lower_scoped_worker(
@@ -1056,7 +1056,7 @@ pub(in crate::ssa) fn lower_scoped_worker(
             inputs.span,
         )
     };
-    let [parameter @ EntityId::Value(_)] = parameters else {
+    let [parameter @ EntityId::Value(_), ..] = parameters else {
         return Err(refused());
     };
     let Some(EntityType::Value(physical)) = function.entity(*parameter).map(|entity| entity.ty)
@@ -1068,8 +1068,15 @@ pub(in crate::ssa) fn lower_scoped_worker(
     };
     if inputs.source_plan.scoped_worker(source) != Some(receipt)
         || inputs.function_ids.get(source) != Some(&function.id())
-        || inputs.parameters.as_slice() != [receipt.formal]
-        || inputs.modes.as_slice() != [lang_frontend::type_checking::ParameterMode::Value]
+        || inputs.parameters.first() != Some(&receipt.formal)
+        || match receipt.invariant_provider {
+            None => inputs.modes.as_slice() != [ParameterMode::Value] || parameters.len() != 1,
+            Some(provider) => {
+                provider.source_unit() != inputs.source_unit
+                    || inputs.modes.as_slice() != [ParameterMode::Value, ParameterMode::Borrow]
+                    || !matches!(parameters, [EntityId::Value(_), EntityId::Loan(_)])
+            }
+        }
         || inputs.receiver.is_some()
         || inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -1103,11 +1110,22 @@ pub(in crate::ssa) fn lower_scoped_worker(
         .expressions()
         .get(receipt.invoke.expression())
         .map_err(|_| refused())?;
-    let invokes = function.instructions.iter().filter(|inst| matches!(inst.operation,
-        super::model::Operation::CallableInvoke { callable, .. } if EntityId::Value(callable) == *parameter))
+    let invokes = function
+        .instructions
+        .iter()
+        .filter(|inst| {
+            matches!(
+                inst.operation,
+                super::model::Operation::CallableInvoke { .. }
+            )
+        })
         .collect::<Vec<_>>();
     if receipt.invoke.source_unit() != inputs.source_unit
-        || !matches!(invokes.as_slice(), [only] if only.origin.span() == invocation.span())
+        || !matches!(invokes.as_slice(), [only] if only.origin.span() == invocation.span()
+            && matches!(only.operation, super::model::Operation::CallableInvoke { callable, .. }
+                if function.entity(EntityId::Value(callable)).is_some_and(|entity|
+                    entity.ty == EntityType::Value(physical))
+                    && (receipt.invariant_provider.is_some() || EntityId::Value(callable) == *parameter)))
     {
         return Err(refused());
     }
@@ -1143,7 +1161,7 @@ impl RefineInputs<'_> {
         };
         let key = UnitFunctionInstanceKey::for_entry(target);
         let route = self.source_plan.call_site(self.source_token, site)?;
-        let [mapping] = call.arguments() else {
+        let [mapping, ..] = call.arguments() else {
             return None;
         };
         let expected = mapping.parameter_type();

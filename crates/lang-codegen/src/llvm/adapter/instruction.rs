@@ -20,6 +20,16 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         &mut self,
         instruction: &Instruction,
     ) -> Result<(), LlvmAdapterError> {
+        if self.scoped_slot.is_some()
+            && !matches!(
+                instruction.operation,
+                Operation::DirectCall { receiver: None, .. }
+            )
+        {
+            return Err(unsupported(
+                "scoped pack must immediately feed a direct call",
+            ));
+        }
         let results = if matches!(
             instruction.operation,
             Operation::TaggedPayloadPlace { .. }
@@ -60,12 +70,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 receiver: None,
                 callee,
                 arguments,
-            } if matches!(arguments.as_slice(), [EntityId::Value(value)] if self.is_scoped_owner(*value)) =>
-            {
-                let [EntityId::Value(argument)] = arguments.as_slice() else {
-                    unreachable!()
-                };
-                self.lower_scoped_direct_call(*callee, *argument)?;
+            } if self.scoped_slot.is_some() => {
+                self.lower_scoped_direct_call(*callee, arguments, &results)?;
             }
             Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {
                 self.lower_scoped_worker_use(*callable, false)?;

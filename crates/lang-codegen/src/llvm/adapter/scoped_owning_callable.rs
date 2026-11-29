@@ -150,31 +150,27 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
     pub(super) fn lower_scoped_direct_call(
         &mut self,
         callee: FunctionId,
-        argument: ValueId,
+        arguments: &[EntityId],
+        results: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
+        use crate::abi::{CallResult, CallSitePlan};
+
         let Some(packed) = self.scoped_slot.take() else {
             return Err(unsupported("missing verified caller slot"));
         };
-        if packed.slot != argument {
-            return Err(unsupported("mismatched caller slot"));
-        }
-        // This slot is private to the same internal ABI plan. It cannot be
-        // selected by generic direct/indirect operand marshalling.
         let declaration = self
             .dependencies
             .functions
             .get(&callee)
             .ok_or_else(|| unsupported("scoped worker declaration missing"))?;
-        let [ParamAbi::ScopedOwner { ty, .. }] = declaration.abi.parameters.as_slice() else {
-            return Err(unsupported("scoped worker ABI mismatch"));
-        };
-        if *ty != value_type(self.function, argument)?
-            || !matches!(declaration.abi.result, crate::abi::ResultAbi::Void)
-        {
-            return Err(unsupported("scoped worker ABI mismatch"));
+        let plan = CallSitePlan::direct(&declaration.abi, arguments, results)
+            .map_err(super::call::call_abi_error)?;
+        if !matches!(plan.result, CallResult::Void) {
+            return Err(unsupported("scoped worker must return Unit"));
         }
+        let arguments = self.lower_call_arguments(&plan, Some((packed.slot, packed.value)))?;
         self.builder
-            .build_call(declaration.value, &[packed.value.into()], "")?
+            .build_call(declaration.value, &arguments, "")?
             .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
         lifetime(
             self.context,
@@ -192,19 +188,13 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         dispose: bool,
     ) -> Result<(), LlvmAdapterError> {
         let descriptor = self.struct_value(owner)?;
-        let raw = if let Some((previous, raw)) = self.scoped_worker_raw {
-            if previous != owner {
-                return Err(unsupported("scoped worker owner mismatch"));
-            }
-            raw
-        } else {
-            let raw = self
-                .builder
-                .build_extract_value(descriptor, 0, "selected.raw")?
-                .into_pointer_value();
-            self.scoped_worker_raw = Some((owner, raw));
-            raw
-        };
+        // Edge parameters already carry the descriptor through ordinary phis.
+        // Read this instruction's actual SSA input, not a pointer cached at a
+        // different use (which need not dominate this block).
+        let raw = self
+            .builder
+            .build_extract_value(descriptor, 0, "selected.raw")?
+            .into_pointer_value();
         let (index, name) = if dispose {
             (2, "selected.dispose")
         } else {
@@ -440,7 +430,23 @@ mod tests {
 
         let ir = crate::llvm::render_verified_program(&program).expect("actual ordinary emitter");
         assert_eq!(ir.matches("notail call void @f0.worker").count(), 2, "{ir}");
-        assert_eq!(ir.matches("ptr %selected.raw)").count(), 2, "{ir}");
+        let raws: Vec<_> = ir
+            .lines()
+            .filter_map(|line| line.trim().split_once(" = extractvalue "))
+            .filter(|(name, _)| name.starts_with("%selected.raw"))
+            .collect();
+        let [(invoke_raw, invoke_input), (dispose_raw, dispose_input)] = raws.as_slice() else {
+            panic!("expected both raw selections: {ir}");
+        };
+        assert_eq!(invoke_input, dispose_input, "{ir}");
+        assert!(
+            ir.contains(&format!("%selected.invoke(ptr {invoke_raw})")),
+            "{ir}"
+        );
+        assert!(
+            ir.contains(&format!("%selected.dispose(ptr {dispose_raw})")),
+            "{ir}"
+        );
         assert_eq!(
             ir.matches("call void @llvm.lifetime.start").count(),
             2,

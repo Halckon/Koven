@@ -141,6 +141,7 @@ pub(crate) enum CallAbiError {
 pub(crate) enum ArgumentAbi {
     Value(ValueId),
     LoanAddress(LoanId),
+    ScopedOwner { entity: ValueId, ty: SsaTypeId },
 }
 
 impl<'a> CallSitePlan<'a> {
@@ -239,6 +240,12 @@ impl<'a> CallSitePlan<'a> {
                 (ParamAbi::Value { .. }, EntityId::Value(value)) => Ok(ArgumentAbi::Value(*value)),
                 (ParamAbi::LoanAddress { .. }, EntityId::Loan(loan)) => {
                     Ok(ArgumentAbi::LoanAddress(*loan))
+                }
+                (ParamAbi::ScopedOwner { ty, .. }, EntityId::Value(entity)) => {
+                    Ok(ArgumentAbi::ScopedOwner {
+                        entity: *entity,
+                        ty: *ty,
+                    })
                 }
                 _ => Err(CallAbiError::ArgumentRole),
             })

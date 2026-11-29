@@ -117,7 +117,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         } else {
             "call"
         };
-        let arguments = self.lower_call_arguments(&plan)?;
+        let arguments = self.lower_call_arguments(&plan, None)?;
         let call = self
             .builder
             .build_call(llvm_callee, &arguments, call_name)?;
@@ -162,7 +162,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             .ok_or_else(|| unsupported("borrow call target missing"))?;
         let plan = CallSitePlan::borrow(&declaration.abi, arguments, source, *result)
             .map_err(call_abi_error)?;
-        let arguments = self.lower_call_arguments(&plan)?;
+        let arguments = self.lower_call_arguments(&plan, None)?;
         let call = self
             .builder
             .build_call(declaration.value, &arguments, "borrow.call")?;
@@ -177,22 +177,39 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         Ok(())
     }
 
-    fn lower_call_arguments(
+    pub(super) fn lower_call_arguments(
         &self,
         plan: &CallSitePlan<'_>,
+        mut scoped: Option<(ValueId, inkwell::values::StructValue<'ctx>)>,
     ) -> Result<Vec<BasicMetadataValueEnum<'ctx>>, LlvmAdapterError> {
-        plan.operands()
+        let arguments = plan
+            .operands()
             .map(|argument| match argument.map_err(call_abi_error)? {
                 ArgumentAbi::Value(value) => self.value(value).map(BasicMetadataValueEnum::from),
                 ArgumentAbi::LoanAddress(loan) => self
                     .access(PlaceAccess::Loan(loan))
                     .map(BasicMetadataValueEnum::from),
+                ArgumentAbi::ScopedOwner { entity, ty } => {
+                    let Some((owner, descriptor)) = scoped.take() else {
+                        return Err(unsupported("missing unique scoped call operand"));
+                    };
+                    if owner != entity || value_type(self.function, entity)? != ty {
+                        return Err(unsupported(
+                            "scoped descriptor does not match the formal slot",
+                        ));
+                    }
+                    Ok(descriptor.into())
+                }
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if scoped.is_some() {
+            return Err(unsupported("scoped pack not used by its direct call"));
+        }
+        Ok(arguments)
     }
 }
 
-fn call_abi_error(error: CallAbiError) -> LlvmAdapterError {
+pub(super) fn call_abi_error(error: CallAbiError) -> LlvmAdapterError {
     match error {
         CallAbiError::Arity => {
             LlvmAdapterError::InvalidSsa("call 参数数量与 LLVM 声明 ABI 不一致".to_owned())

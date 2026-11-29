@@ -4,10 +4,15 @@ use lang_frontend::{
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, UnitCallableOrigin, UnitClosureCaptureDescriptor,
         UnitClosureCaptureSource, UnitDropFact, UnitDropPoint, UnitDropTarget,
-        UnitValueDeliveryFact, UnitValueDeliveryKind,
+        UnitIterationCleanupAction as Action, UnitIterationExitKind, UnitIterationSourceAccess,
+        UnitLoanTarget, UnitValueDeliveryFact, UnitValueDeliveryKind,
     },
-    parser::{Expression, FunctionBody, FunctionForm, Statement, VariableKind},
-    type_checking::{BuiltinType, ParameterMode, UnitCallDescriptor},
+    parser::{Expression, FunctionBody, FunctionForm, LiteralKind, Statement, VariableKind},
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, IterationProvider, ParameterMode,
+        SequentialContainerKind, UnitCallDescriptor, UnitCallableParameter,
+        UnitSequentialIterationBinding, UnitStatementId,
+    },
 };
 use std::{cell::OnceCell, collections::HashMap};
 
@@ -16,6 +21,7 @@ pub(crate) struct Worker {
     pub(crate) formal: UnitSymbolId,
     pub(crate) invoke: UnitExpressionId,
     pub(crate) parameter_span: Span,
+    pub(crate) invariant_provider: Option<UnitStatementId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +102,14 @@ fn is_unit(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
     typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
 }
 
+fn borrowed_boolean_list(typed: &CompilationUnitTypes, formal: &UnitCallableParameter) -> bool {
+    formal.mode() == ParameterMode::Borrow
+        && matches!(typed.types().get(formal.ty()), Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::List, arguments
+        }) if matches!(arguments.as_slice(), [element] if typed.types().get(*element)
+            == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))))
+}
+
 pub(super) fn can_receive(typed: &CompilationUnitTypes, key: &UnitFunctionInstanceKey) -> bool {
     if key.is_specialized() || !matches!(key.target(), UnitCallableTarget::Declaration(_)) {
         return false;
@@ -103,10 +117,11 @@ pub(super) fn can_receive(typed: &CompilationUnitTypes, key: &UnitFunctionInstan
     let Some(signature) = unit_callable_signature(typed, key.target()) else {
         return false;
     };
-    let [formal] = signature.parameters() else {
+    let ([formal] | [formal, _]) = signature.parameters() else {
         return false;
     };
-    signature.receiver().is_none()
+    (signature.parameters().len() == 1 || borrowed_boolean_list(typed, &signature.parameters()[1]))
+        && signature.receiver().is_none()
         && signature.type_parameters().is_empty()
         && signature.has_body()
         && is_unit(typed, signature.return_type())
@@ -125,7 +140,7 @@ pub(super) fn worker(
 ) -> Option<Worker> {
     let source = template.source_unit;
     let signature = unit_callable_signature(typed, template.target)?;
-    let [formal] = signature.parameters() else {
+    let ([formal] | [formal, _]) = signature.parameters() else {
         return None;
     };
     let owner = formal
@@ -137,7 +152,7 @@ pub(super) fn worker(
     else {
         return None;
     };
-    let [formal_source] = parameters.as_slice() else {
+    let ([formal_source] | [formal_source, _]) = parameters.as_slice() else {
         return None;
     };
     let NameMarker::Present(marker) = formal_source.name else {
@@ -154,10 +169,22 @@ pub(super) fn worker(
     let Statement::Block { elements } = parsed.ast().statements().get(block).ok()?.payload() else {
         return None;
     };
-    let [only] = elements.as_slice() else {
-        return None;
+    let (only, invariant_provider) = match (elements.as_slice(), signature.parameters()) {
+        ([only], [_]) => (*only, None),
+        ([provider, only], [_, flags]) => (
+            *only,
+            Some(invariant_loop(
+                source,
+                *provider,
+                flags.symbol()?,
+                parsed,
+                typed,
+                owned,
+            )?),
+        ),
+        _ => return None,
     };
-    let expression = match parsed.ast().statements().get(*only).ok()?.payload() {
+    let expression = match parsed.ast().statements().get(only).ok()?.payload() {
         Statement::Expression { expression } => *expression,
         Statement::LocalVariable { declaration } => {
             let Item::Variable {
@@ -198,8 +225,79 @@ pub(super) fn worker(
             formal: owner,
             invoke,
             parameter_span: formal.span(),
+            invariant_provider,
         },
     )
+}
+
+// Restrict the first loop body to effect-free scalar bindings, rather than
+// assuming that liveness or matching names alone prove unchanged ownership.
+fn invariant_loop(
+    unit: SourceUnitId,
+    statement: lang_frontend::ast::StatementId,
+    flags: UnitSymbolId,
+    parsed: &ParsedFile,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+) -> Option<UnitStatementId> {
+    let Statement::For { source, body, .. } =
+        parsed.ast().statements().get(statement).ok()?.payload()
+    else {
+        return None;
+    };
+    let Statement::Block { elements } = parsed.ast().statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    for element in elements {
+        let Statement::LocalVariable { declaration } =
+            parsed.ast().statements().get(*element).ok()?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            initializer,
+            ..
+        } = parsed.ast().items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        if !matches!(
+            parsed.ast().expressions().get(*initializer).ok()?.payload(),
+            Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_))
+        ) {
+            return None;
+        }
+    }
+    let qualified = UnitStatementId::new(unit, statement);
+    let plan = owned.iteration(qualified)?;
+    let descriptor = plan.descriptor();
+    if typed.sequential_iteration(qualified) != Some(descriptor)
+        || descriptor.source() != UnitExpressionId::new(unit, *source)
+        || descriptor.statement() != qualified
+        || descriptor.provider() != IterationProvider::Sequential(SequentialContainerKind::List)
+        || !matches!(
+            descriptor.binding(),
+            UnitSequentialIterationBinding::Discard
+        )
+        || plan.source_access() != UnitIterationSourceAccess::Shared
+        || !matches!(plan.source(), Some(UnitLoanTarget::Place(place))
+            if place.is_root() && place.root() == flags)
+    {
+        return None;
+    }
+    let [back, done] = plan.exits() else {
+        return None;
+    };
+    (back.kind() == UnitIterationExitKind::Fallthrough
+        && back.actions() == [Action::EndElement(qualified)]
+        && done.kind() == UnitIterationExitKind::Exhaustion
+        && done.actions()
+            == [
+                Action::FinishProvider(qualified),
+                Action::EndSource(qualified),
+            ])
+    .then_some(qualified)
 }
 
 pub(super) fn delivery(
@@ -212,9 +310,26 @@ pub(super) fn delivery(
     worker: Worker,
 ) -> Option<Delivery> {
     let site = call.expression();
-    let [mapping] = call.arguments() else {
+    let mappings = call.arguments();
+    let [mapping, ..] = mappings else { return None };
+    if mappings.len()
+        != if worker.invariant_provider.is_some() {
+            2
+        } else {
+            1
+        }
+    {
         return None;
-    };
+    }
+    if let [_, provider] = mappings
+        && (
+            provider.argument_index(),
+            provider.parameter_index(),
+            provider.mode(),
+        ) != (1, 1, ParameterMode::Borrow)
+    {
+        return None;
+    }
     let ty = typed.symbol_type(worker.formal)?;
     if site.source_unit() != source
         || call.receiver().is_some()
@@ -240,9 +355,18 @@ pub(super) fn delivery(
     else {
         return None;
     };
-    let [actual] = arguments.as_slice() else {
+    if arguments.len() != mappings.len() {
         return None;
-    };
+    }
+    let actual = &arguments[0];
+    if let [_, provider] = arguments.as_slice() {
+        let provider = UnitExpressionId::new(source, provider.value);
+        if !owned.call_argument_completed(provider)
+            || typed.expression_falls_through(provider) != Some(true)
+        {
+            return None;
+        }
+    }
     let argument = UnitExpressionId::new(source, actual.value);
     if typed.expression_type(argument) != Some(ty)
         || !owned.call_argument_completed(argument)

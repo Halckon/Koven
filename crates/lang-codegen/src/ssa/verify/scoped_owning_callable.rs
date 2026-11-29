@@ -1,4 +1,6 @@
 //! Verify the sealed carrier and restrict every use to one synchronous direct edge.
+mod invariant_loop;
+
 use super::{VerifyError, VerifyErrorKind, VerifyLocation};
 use crate::ssa::model::{
     ClosureCaptureMode, Definition, EntityId, EntityType, Function, Module, Operation, SsaTypeId,
@@ -52,31 +54,51 @@ pub(in crate::ssa) fn verify_pack(
 }
 
 fn worker_parameter(module: &Module, function: &Function) -> Option<EntityId> {
-    let [block] = function.blocks.as_slice() else {
-        return None;
+    let block = function.blocks.first()?;
+    let params = match block.parameters.as_slice() {
+        [param]
+            if function.blocks.len() == 1 && block.terminator.as_ref().is_some_and(|term| {
+                term.abort.is_none()
+                    && matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty())
+            }) =>
+        {
+            param
+        }
+        [param, loan]
+            if invariant_loop::list_parameter(module, function, *loan)
+                && function.blocks.len() == 4 =>
+        {
+            param
+        }
+        _ => return None,
     };
-    let [param] = block.parameters.as_slice() else {
-        return None;
-    };
-    (is_carrier(module, function, *param)
-        && matches!(param, EntityId::Value(_))
+    (is_carrier(module, function, *params)
+        && matches!(params, EntityId::Value(_))
         && function.receiver.is_none()
         && function.return_types.is_empty()
         && function.borrow_return.is_none()
         && function.carrier_return.is_none()
-        && !function.never_returns
-        && block.terminator.as_ref().is_some_and(|term| {
-            matches!(&term.kind,
-            TerminatorKind::Return { values } if values.is_empty())
-                && term.abort.is_none()
-        }))
-    .then_some(*param)
+        && !function.never_returns)
+        .then_some(*params)
 }
 
-pub(in crate::ssa) fn is_worker(module: &Module, callee: crate::ssa::model::FunctionId) -> bool {
-    module
-        .function(callee)
-        .is_some_and(|function| worker_parameter(module, function).is_some())
+pub(in crate::ssa) fn direct_worker_arguments(
+    module: &Module,
+    caller: &Function,
+    callee: crate::ssa::model::FunctionId,
+    arguments: &[EntityId],
+) -> bool {
+    let Some(callee) = module.function(callee) else {
+        return false;
+    };
+    if worker_parameter(module, callee).is_none() {
+        return false;
+    }
+    let parameters = &callee.blocks[0].parameters;
+    parameters.len() == arguments.len()
+        && arguments.iter().zip(parameters).all(|(arg, formal)| {
+            caller.entity(*arg).map(|data| data.ty) == callee.entity(*formal).map(|data| data.ty)
+        })
 }
 
 pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyError>) {
@@ -128,6 +150,18 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
     for function in &module.functions {
         let worker = worker_parameter(module, function);
         let carrier = |id| is_carrier(module, function, id);
+        if let Some(formal) = worker
+            && function.blocks.len() != 1
+        {
+            if invariant_loop::verify(module, function, formal).is_none() {
+                report(
+                    errors,
+                    VerifyLocation::Function(function.id),
+                    Some(function.origin.clone()),
+                );
+            }
+            continue;
+        }
         if function.return_types.iter().copied().any(ct)
             || function.receiver.is_some_and(|receiver| ct(receiver.semantic_type()))
             || worker.is_some_and(|param| {
@@ -147,7 +181,8 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                 };
                 if matches!(pack.operation, Operation::PackScopedOwningCallable { .. })
                     && matches!(&next.operation, Operation::DirectCall { receiver: None, arguments, .. }
-                        if arguments == &pack.results)
+                        if matches!(pack.results.as_slice(), [id] if arguments.first() == Some(id)
+                            && arguments.iter().copied().filter(|&arg| carrier(arg)).count() == 1))
                 {
                     sealed_packs.insert(pack.id);
                 }
@@ -180,14 +215,12 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                     receiver: None,
                     arguments,
                 } if arguments.iter().copied().any(carrier) => {
-                    let from_pack = matches!(arguments.as_slice(), [id] if matches!(function.entity(*id)
+                    let from_pack = matches!(arguments.as_slice(), [id] | [id, EntityId::Loan(_)] if matches!(function.entity(*id)
                         .map(|e| e.definition), Some(Definition::InstructionResult { instruction: pack, .. })
                         if function.instruction(pack).is_some_and(|source| matches!(source.operation,
                             Operation::PackScopedOwningCallable { .. }))));
                     from_pack
-                        && module
-                            .function(*callee)
-                            .is_some_and(|f| worker_parameter(module, f).is_some())
+                        && direct_worker_arguments(module, function, *callee, arguments)
                         && instruction.results.is_empty()
                 }
                 Operation::FunctionAddress { target }

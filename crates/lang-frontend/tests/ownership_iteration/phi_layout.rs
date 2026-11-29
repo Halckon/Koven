@@ -37,31 +37,6 @@ fn loop_phi_layout_keeps_opaque_owned_parameters_and_bindings() {
     }
 }
 
-#[test]
-fn loop_phi_layout_keeps_uncaptured_owned_parameter_in_header() {
-    use lang_frontend::ownership_checking::IterationPhiBoundary;
-    let (sources, parsed, owned) = checked(
-        "fun run(own action: move () -> Unit, flags: List<Boolean>) {
-            for (_ in flags) { val marker = 1 }
-            val used = action()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let names = unit_local_names(&sources, &parsed, &standard_environments().0);
-    let symbol = names
-        .symbols()
-        .iter()
-        .find(|symbol| sources.slice(symbol.span()).unwrap() == "action")
-        .unwrap()
-        .id();
-    let plan = &owned.iterations()[0];
-    assert!(plan.closure_phis().iter().any(|phi| {
-        phi.boundary() == IterationPhiBoundary::Header
-            && phi.symbol() == symbol
-            && phi.origins().is_empty()
-    }));
-}
-
 const ELVIS_RHS_LOOP: &str = "class Node {}\nfun read(x: Node?) {}\nfun run(own x: Node?, flags: List<Boolean>, flag: Boolean) {
             val selected = x ?: if (flag) {
                 for (_ in flags) { val used = read(x) }

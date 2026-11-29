@@ -13,6 +13,8 @@ mod conditional_reselect;
 mod enclosing_list_loop;
 #[path = "guarded_capture_unit_retirement_tests/held_owner.rs"]
 mod held_owner;
+#[path = "guarded_capture_unit_retirement_tests/invariant_action.rs"]
+mod invariant_action;
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]
 mod leaf_phi;
 #[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]
