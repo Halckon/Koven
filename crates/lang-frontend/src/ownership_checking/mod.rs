@@ -2,6 +2,11 @@
 #![allow(unexpected_cfgs)]
 
 mod borrow_last_use;
+mod borrow_last_use_kernel;
+#[cfg(kani)]
+mod borrow_last_use_kernel_kani;
+#[cfg(test)]
+mod borrow_last_use_kernel_tests;
 mod borrow_result;
 mod callable_provenance;
 mod capture;
@@ -17,8 +22,18 @@ mod const_handoff;
 mod constant;
 mod construction;
 mod element_index;
+mod element_index_kernel;
+#[cfg(kani)]
+mod element_index_kernel_kani;
+#[cfg(test)]
+mod element_index_kernel_tests;
 mod error;
 mod handoff;
+mod handoff_kernel;
+#[cfg(kani)]
+mod handoff_kernel_kani;
+#[cfg(test)]
+mod handoff_kernel_tests;
 mod iteration;
 mod iteration_source;
 mod loan_conflict_kernel;
@@ -27,6 +42,11 @@ mod loan_conflict_kernel_kani;
 #[cfg(test)]
 mod loan_conflict_kernel_tests;
 mod loop_no_carry;
+mod loop_no_carry_kernel;
+#[cfg(kani)]
+mod loop_no_carry_kernel_kani;
+#[cfg(test)]
+mod loop_no_carry_kernel_tests;
 mod map_iteration;
 mod map_iteration_validation;
 mod place_overlap_kernel;
@@ -187,14 +207,21 @@ pub fn check_ownership(
     typed: &TypedFile,
 ) -> Result<OwnershipCheckedFile, OwnershipCheckingError> {
     let source_id = parsed.source_id();
-    if names.source_id() != source_id {
-        return Err(OwnershipCheckingError::MismatchedNameSource);
-    }
-    if typed.source_id() != source_id {
-        return Err(OwnershipCheckingError::MismatchedTypedSource);
-    }
-    if !typed.is_compatible_with_names(names) {
-        return Err(OwnershipCheckingError::MismatchedAnalysisIdentity);
+    match crate::type_checking::final_admission_kernel::classify_ownership_entry_identity_by(
+        names.source_id() == source_id,
+        typed.source_id() == source_id,
+        || typed.is_compatible_with_names(names),
+    ) {
+        crate::type_checking::final_admission_kernel::OwnershipEntryIdentity::Valid => {}
+        crate::type_checking::final_admission_kernel::OwnershipEntryIdentity::MismatchedNameSource => {
+            return Err(OwnershipCheckingError::MismatchedNameSource);
+        }
+        crate::type_checking::final_admission_kernel::OwnershipEntryIdentity::MismatchedTypedSource => {
+            return Err(OwnershipCheckingError::MismatchedTypedSource);
+        }
+        crate::type_checking::final_admission_kernel::OwnershipEntryIdentity::MismatchedAnalysisIdentity => {
+            return Err(OwnershipCheckingError::MismatchedAnalysisIdentity);
+        }
     }
     checker::check(sources, parsed, names, typed)
 }

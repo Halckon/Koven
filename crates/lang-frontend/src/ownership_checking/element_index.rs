@@ -1,5 +1,10 @@
 //! Shared syntax-only logical index identity; caller-specific place/source gates stay upstream.
-use super::{ElementIndexIdentity, OwnershipCheckingError};
+use super::{
+    ElementIndexIdentity, OwnershipCheckingError,
+    element_index_kernel::{
+        fold_integer_magnitude, fold_prefix_identity, index_identity_from_value,
+    },
+};
 use crate::{
     ast::ExpressionId,
     parser::{Expression, LiteralKind, PrefixOperator},
@@ -11,33 +16,33 @@ pub(super) fn element_index_identity(
     expression: ExpressionId,
 ) -> Result<ElementIndexIdentity, OwnershipCheckingError> {
     let node = parsed.ast().expressions().get(expression)?;
-    let value = match node.payload() {
+    match node.payload() {
         Expression::Literal(LiteralKind::Integer(kind)) => {
-            crate::type_checking::integer_literal_magnitude(sources.slice(node.span())?, *kind)
-                .and_then(|value| i128::try_from(value).ok())
+            let value = fold_integer_magnitude(crate::type_checking::integer_literal_magnitude(
+                sources.slice(node.span())?,
+                *kind,
+            ));
+            Ok(index_identity_from_value(value))
         }
-        Expression::Group { expression } => {
-            return element_index_identity(sources, parsed, *expression);
-        }
+        Expression::Group { expression } => element_index_identity(sources, parsed, *expression),
         Expression::Prefix {
             operator: PrefixOperator::Minus,
             operand,
             ..
-        } => match element_index_identity(sources, parsed, *operand)? {
-            ElementIndexIdentity::Known(value) => value.checked_neg(),
-            ElementIndexIdentity::Unknown => None,
-        },
+        } => Ok(fold_prefix_identity(
+            true,
+            element_index_identity(sources, parsed, *operand)?,
+        )),
         Expression::Prefix {
             operator: PrefixOperator::Plus,
             operand,
             ..
-        } => match element_index_identity(sources, parsed, *operand)? {
-            ElementIndexIdentity::Known(value) => Some(value),
-            ElementIndexIdentity::Unknown => None,
-        },
-        _ => None,
-    };
-    Ok(value.map_or(ElementIndexIdentity::Unknown, ElementIndexIdentity::Known))
+        } => Ok(fold_prefix_identity(
+            false,
+            element_index_identity(sources, parsed, *operand)?,
+        )),
+        _ => Ok(ElementIndexIdentity::Unknown),
+    }
 }
 
 #[cfg(test)]

@@ -70,16 +70,15 @@ pub fn const_owned_compilation_unit_view<'view, 'parsed: 'view>(
     typed: &'view ConstEnabledTypedUnit,
     owned: &'view ConstEnabledOwnedUnit,
 ) -> Result<ConstOwnedCompilationUnitView<'view, 'parsed>, OwnedCompilationUnitViewError> {
-    super::handoff::validate_source_analysis(
+    let source_gate = super::handoff::validate_source_analysis(
         sources,
         inputs,
         names,
         environment,
         typed.types().signatures(),
-    )?;
-    if !owned.is_compatible_with(typed) {
-        return Err(OwnedCompilationUnitViewError::MismatchedAnalysis);
-    }
+    );
+    let ownership_ok = source_gate.is_ok() && owned.is_compatible_with(typed);
+    super::handoff_kernel::validate_owned_handoff_gate(source_gate, ownership_ok)?;
     Ok(ConstOwnedCompilationUnitView {
         sources,
         inputs,
