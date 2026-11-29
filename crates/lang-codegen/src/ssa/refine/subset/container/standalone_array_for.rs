@@ -5,7 +5,7 @@ use lang_frontend::{
     ast::StatementId,
     ownership_checking::{
         LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
-        UnitIterationExitKind::{Break, Continue, Exhaustion, Fallthrough},
+        UnitIterationExitKind::{Break, Continue, Exhaustion, Fallthrough, Return},
         UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
     },
     parser::{CallArgument, Expression, LiteralKind, Statement, StringPart},
@@ -21,6 +21,7 @@ use lang_frontend::{
 enum TemporaryArrayEdges {
     Normal,
     MixedJumps,
+    UnitReturn,
 }
 
 impl Checker<'_, '_> {
@@ -117,7 +118,13 @@ impl Checker<'_, '_> {
                     statement,
                     plan,
                     TemporaryArrayEdges::MixedJumps,
-                );
+                )
+                || (self.unit(self.inputs.return_type)
+                    && self.standalone_temporary_array_edges(
+                        statement,
+                        plan,
+                        TemporaryArrayEdges::UnitReturn,
+                    ));
         }
         if !self.standalone_array_owned_call(
             source,
@@ -192,7 +199,7 @@ impl Checker<'_, '_> {
                     exhaustion = true
                 }
                 Break(jump)
-                    if !matches!(permitted, TemporaryArrayEdges::Normal)
+                    if matches!(permitted, TemporaryArrayEdges::MixedJumps)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump) =>
@@ -210,19 +217,51 @@ impl Checker<'_, '_> {
                 // ordinary jump executor advances the cursor on this same edge
                 // and preserves the temporary and its source loan on the backedge.
                 Continue(jump)
-                    if !matches!(permitted, TemporaryArrayEdges::Normal)
+                    if matches!(permitted, TemporaryArrayEdges::MixedJumps)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump)
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
                             [Action::EndElement(provider)] if *provider == id) => {}
+                // A bare Unit return needs no operand ownership work, but still
+                // closes the current element and this exact temporary Array. The
+                // common return emitter consumes the point-indexed cleanup row.
+                Return(jump)
+                    if matches!(permitted, TemporaryArrayEdges::UnitReturn)
+                        && jumps.is_empty()
+                        && jump.source_unit() == self.inputs.source_unit
+                        && point == UnitDropPoint::ControlTransfer(jump)
+                        && self
+                            .inputs
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(jump.expression())
+                            .is_ok_and(|node| {
+                                matches!(node.payload(), Expression::Return { value: None, .. })
+                            })
+                        && self.inputs.owned.iteration_cleanup_at(point)
+                            == Some(exit.actions()) =>
+                {
+                    let [Action::EndElement(provider), tail @ ..] =
+                        strip_element_binding(id, *binding, exit.actions())
+                    else {
+                        return false;
+                    };
+                    if *provider != id || !close_provider(point, tail) {
+                        return false;
+                    }
+                    jumps.insert(jump);
+                }
                 _ => return false,
             }
         }
         exhaustion
             && match permitted {
                 TemporaryArrayEdges::Normal => fallthrough,
-                TemporaryArrayEdges::MixedJumps => !jumps.is_empty(),
+                TemporaryArrayEdges::MixedJumps | TemporaryArrayEdges::UnitReturn => {
+                    !jumps.is_empty()
+                }
             }
     }
 
