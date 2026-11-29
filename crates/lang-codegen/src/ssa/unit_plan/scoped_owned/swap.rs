@@ -242,6 +242,7 @@ pub(super) fn worker(
         second: Some(second),
         locals: Some([f, g, saved]),
         rhs: None,
+        nested: None,
         invariant_provider: Some(provider),
     })
 }

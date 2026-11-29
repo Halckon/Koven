@@ -390,7 +390,7 @@ mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{Operation, ScalarConstant};
+pub(crate) use operation::{Operation, ScalarConstant, ScopedOwningBody};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {

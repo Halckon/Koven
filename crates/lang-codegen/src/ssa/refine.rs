@@ -1039,6 +1039,8 @@ mod conditional_range_custody;
 
 pub(in crate::ssa) use named_rotation_entry::emit_conditional_break;
 
+mod scoped_nested;
+
 /// The worker already passed exact source admission, the real worklist, and
 /// physical declaration. Bind its affine Value by identity without putting the
 /// carrier into the normal source type map. Use the existing Refine builder
@@ -1141,14 +1143,20 @@ pub(in crate::ssa) fn lower_scoped_worker(
         }
         *binding = (formal.formal, physical);
     }
-    let refined = build::build(
-        inputs,
-        parameters,
-        types,
-        None,
-        &owned_formals[..receipt.owners()],
-        receipt.rhs.map(|rhs| (receipt.formal, rhs)),
-    )?;
+    let refined = if let Some(nested) = receipt.nested {
+        scoped_nested::build(
+            inputs, function, parameters, types, receipt, nested, physical,
+        )?
+    } else {
+        build::build(
+            inputs,
+            parameters,
+            types,
+            None,
+            &owned_formals[..receipt.owners()],
+            receipt.rhs.map(|rhs| (receipt.formal, rhs)),
+        )?
+    };
     emit::emit(&refined, function, entry, parameters, inputs.span)?;
     let mut invokes = function.instructions.iter().filter(|inst| {
         matches!(

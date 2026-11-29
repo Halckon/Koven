@@ -54,7 +54,7 @@ fn binding(parsed: &ParsedFile, id: StatementId) -> Option<(Span, ExpressionId)>
     Some((*marker, *initializer))
 }
 
-fn arm_value(parsed: &ParsedFile, arm: StatementId) -> Option<ExpressionId> {
+pub(super) fn arm_value(parsed: &ParsedFile, arm: StatementId) -> Option<ExpressionId> {
     let [only] = (match parsed.ast().statements().get(arm).ok()?.payload() {
         Statement::Expression { expression } => return ungroup(parsed, *expression),
         Statement::ControlBody { elements } => elements.as_slice(),
@@ -268,6 +268,7 @@ pub(super) fn worker(
         second: None,
         locals: None,
         invariant_provider: None,
+        nested: None,
         rhs: Some(Rhs {
             list: list_symbol,
             list_parameter_span: list.span(),

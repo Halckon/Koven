@@ -1,6 +1,13 @@
 //! SSA operation 与显式 operand 枚举合同。
 use super::*;
 
+/// Only the verifier-sealed nested worker can construct this one-field wrapper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScopedOwningBody {
+    Empty { callable: ValueId },
+    Capture { inner: ValueId },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
     Constant(ScalarConstant),
@@ -166,6 +173,9 @@ pub(crate) enum Operation {
     },
     PackScopedOwningCallable {
         payload: ValueId,
+    },
+    WrapScopedOwningCallable {
+        body: ScopedOwningBody,
     },
     CallableInvoke {
         callable: ValueId,
@@ -587,7 +597,13 @@ impl Operation {
                     ClosureCaptureOperand::Owned(value) => EntityId::Value(*value),
                 })
                 .collect(),
-            Self::PackScopedOwningCallable { payload } => vec![EntityId::Value(*payload)],
+            Self::PackScopedOwningCallable { payload }
+            | Self::WrapScopedOwningCallable {
+                body: ScopedOwningBody::Empty { callable: payload },
+            }
+            | Self::WrapScopedOwningCallable {
+                body: ScopedOwningBody::Capture { inner: payload },
+            } => vec![EntityId::Value(*payload)],
             Self::CallableInvoke {
                 callable,
                 arguments,

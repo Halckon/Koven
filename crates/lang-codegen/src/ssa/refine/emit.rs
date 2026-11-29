@@ -434,6 +434,20 @@ impl Emitter<'_> {
             ROp::PackScopedOwningCallable { payload } => Operation::PackScopedOwningCallable {
                 payload: self.value(*payload, span)?,
             },
+            ROp::WrapScopedOwningCallable { body } => {
+                use super::body::RScopedOwningBody;
+                use crate::ssa::model::ScopedOwningBody;
+                Operation::WrapScopedOwningCallable {
+                    body: match body {
+                        RScopedOwningBody::Empty { callable } => ScopedOwningBody::Empty {
+                            callable: self.value(*callable, span)?,
+                        },
+                        RScopedOwningBody::Capture { inner } => ScopedOwningBody::Capture {
+                            inner: self.value(*inner, span)?,
+                        },
+                    },
+                }
+            }
             ROp::DirectCall {
                 callee,
                 receiver,

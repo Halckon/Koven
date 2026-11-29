@@ -193,16 +193,24 @@ impl<'a> CallablePlanner<'a> {
             )
             .ok_or_else(refused)?
         };
-        if let Some(rhs) = worker.rhs {
+        let formations = match (worker.rhs, worker.nested) {
+            (Some(rhs), None) => [Some(rhs.local), None],
+            (None, Some(nested)) => [Some(nested.thin), Some(nested.first_local)],
+            (None, None) => [None, None],
+            _ => return Err(refused()),
+        };
+        if formations[0].is_some() {
             let template_span = template.span;
             let owner = self.reserve_source(key, template_span)?;
-            let token = self
-                .origin(owner, &BTreeMap::new(), rhs.local, pending, template_span)?
-                .ok_or_else(refused)?;
-            if !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner: actual, expression })
-                if *actual == owner && *expression == rhs.local)
-            {
-                return Err(refused());
+            for formation in formations.into_iter().flatten() {
+                let token = self
+                    .origin(owner, &BTreeMap::new(), formation, pending, template_span)?
+                    .ok_or_else(refused)?;
+                if !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner: actual, expression })
+                    if *actual == owner && *expression == formation)
+                {
+                    return Err(refused());
+                }
             }
         }
         let site = call.expression();

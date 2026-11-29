@@ -537,6 +537,20 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("experimental.pack.scoped-owning-callable ")?;
             write_entity_id(output, EntityId::Value(*payload))
         }
+        #[cfg(test)]
+        Operation::WrapScopedOwningCallable { body } => {
+            use crate::ssa::model::ScopedOwningBody;
+            match body {
+                ScopedOwningBody::Empty { callable } => {
+                    output.write_str("wrap.scoped-owning-callable.empty ")?;
+                    write_entity_id(output, EntityId::Value(*callable))
+                }
+                ScopedOwningBody::Capture { inner } => {
+                    output.write_str("wrap.scoped-owning-callable.capture ")?;
+                    write_entity_id(output, EntityId::Value(*inner))
+                }
+            }
+        }
         Operation::CallableViewOf { source } => {
             output.write_str("callable.view ")?;
             write_entity_id(output, EntityId::Loan(*source))

@@ -190,6 +190,9 @@ pub(super) fn verify_operation(
         Operation::PackScopedOwningCallable { payload } => {
             super::verify::scoped_owning_callable::verify_pack(module, function, *payload, &results)
         }
+        Operation::WrapScopedOwningCallable { body } => {
+            super::verify::scoped_owning_callable::verify_wrap(module, function, *body, &results)
+        }
         Operation::CallableInvoke {
             callable,
             arguments,

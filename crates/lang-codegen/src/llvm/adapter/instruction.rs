@@ -67,6 +67,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 };
                 self.lower_scoped_pack(*payload, *result)?;
             }
+            Operation::WrapScopedOwningCallable { body } => {
+                let [result] = results.as_slice() else {
+                    return Err(unsupported("missing verified scoped wrap result"));
+                };
+                self.lower_scoped_wrap(*body, *result)?;
+            }
             Operation::DirectCall {
                 receiver: None,
                 callee,

@@ -1,6 +1,8 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
+mod nested;
 mod rhs;
 mod swap;
+pub(crate) use nested::Nested;
 pub(crate) use rhs::Rhs;
 
 use super::*;
@@ -32,6 +34,7 @@ pub(crate) struct Worker {
     pub(crate) second: Option<CoOwner>,
     pub(crate) locals: Option<[UnitSymbolId; 3]>,
     pub(crate) rhs: Option<Rhs>,
+    pub(crate) nested: Option<Nested>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +252,20 @@ pub(super) fn worker(
     let Statement::Block { elements } = parsed.ast().statements().get(block).ok()?.payload() else {
         return None;
     };
+    if let ([first, provider, invoke], [cb, flags]) = (elements.as_slice(), signature.parameters())
+    {
+        return nested::worker(
+            source,
+            parsed,
+            typed,
+            owned,
+            evidence,
+            names,
+            cb,
+            flags,
+            [*first, *provider, *invoke],
+        );
+    }
     let (only, invariant_provider) = match (elements.as_slice(), signature.parameters()) {
         ([only], [_]) => (*only, None),
         ([provider, only], [_, flags]) => (
@@ -309,6 +326,7 @@ pub(super) fn worker(
             second: None,
             locals: None,
             rhs: None,
+            nested: None,
         },
     )
 }

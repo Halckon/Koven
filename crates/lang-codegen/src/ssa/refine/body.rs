@@ -24,6 +24,12 @@ pub(super) struct Slot(pub(super) usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct BlockRef(pub(super) usize);
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RScopedOwningBody {
+    Empty { callable: Slot },
+    Capture { inner: Slot },
+}
+
 /// Operations with slot operands; each maps to exactly one SSA `Operation`.
 #[derive(Clone, Debug)]
 pub(super) enum ROp {
@@ -143,6 +149,9 @@ pub(super) enum ROp {
     },
     PackScopedOwningCallable {
         payload: Slot,
+    },
+    WrapScopedOwningCallable {
+        body: RScopedOwningBody,
     },
     DirectCall {
         callee: FunctionId,
@@ -528,7 +537,13 @@ impl ROp {
             | Self::NullableNull { .. }
             | Self::FunctionAddress { .. }
             | Self::MapConstruct { .. } => Vec::new(),
-            Self::PackScopedOwningCallable { payload } => vec![*payload],
+            Self::PackScopedOwningCallable { payload }
+            | Self::WrapScopedOwningCallable {
+                body: RScopedOwningBody::Empty { callable: payload },
+            }
+            | Self::WrapScopedOwningCallable {
+                body: RScopedOwningBody::Capture { inner: payload },
+            } => vec![*payload],
             Self::CallableViewOf { source }
             | Self::SharedReferenceFollow { source }
             | Self::SharedPayloadLoan { source } => {
@@ -808,7 +823,13 @@ impl ROp {
         }
 
         match self {
-            Self::PackScopedOwningCallable { payload } => vec![*payload],
+            Self::PackScopedOwningCallable { payload }
+            | Self::WrapScopedOwningCallable {
+                body: RScopedOwningBody::Empty { callable: payload },
+            }
+            | Self::WrapScopedOwningCallable {
+                body: RScopedOwningBody::Capture { inner: payload },
+            } => vec![*payload],
             Self::Drop { owner }
             | Self::BorrowEnd { loan: owner }
             | Self::AggregateExplode { aggregate: owner }

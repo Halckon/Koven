@@ -3,8 +3,6 @@
 mod callable_slots;
 #[path = "guarded_capture_unit_retirement_tests/callback_prefix.rs"]
 mod callback_prefix;
-#[path = "guarded_capture_unit_retirement_tests/opaque_rhs_verifier_negative.rs"]
-mod opaque_rhs_verifier_negative;
 #[path = "guarded_capture_unit_retirement_tests/computed_callee.rs"]
 mod computed_callee;
 #[path = "guarded_capture_unit_retirement_tests/conditional_alias.rs"]
@@ -17,8 +15,6 @@ mod enclosing_list_loop;
 mod held_owner;
 #[path = "guarded_capture_unit_retirement_tests/invariant_action.rs"]
 mod invariant_action;
-#[path = "guarded_capture_unit_retirement_tests/opaque_swap.rs"]
-mod opaque_swap;
 #[path = "guarded_capture_unit_retirement_tests/leaf_phi.rs"]
 mod leaf_phi;
 #[path = "guarded_capture_unit_retirement_tests/loop_origin.rs"]
@@ -31,8 +27,14 @@ mod mutable_iteration;
 mod named_callable;
 #[path = "guarded_capture_unit_retirement_tests/nested.rs"]
 mod nested;
+#[path = "guarded_capture_unit_retirement_tests/nested_opaque_adapter.rs"]
+mod nested_opaque_adapter;
 #[path = "guarded_capture_unit_retirement_tests/opaque_rhs_acceptance.rs"]
 mod opaque_rhs_acceptance;
+#[path = "guarded_capture_unit_retirement_tests/opaque_rhs_verifier_negative.rs"]
+mod opaque_rhs_verifier_negative;
+#[path = "guarded_capture_unit_retirement_tests/opaque_swap.rs"]
+mod opaque_swap;
 
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,

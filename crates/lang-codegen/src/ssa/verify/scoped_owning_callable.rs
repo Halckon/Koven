@@ -1,11 +1,12 @@
 //! Verify the sealed carrier and restrict every use to one synchronous direct edge.
 mod invariant_loop;
+mod nested;
 mod rhs;
 
 use super::{VerifyError, VerifyErrorKind, VerifyLocation};
 use crate::ssa::model::{
-    ClosureCaptureMode, EntityId, EntityType, Function, Module, Operation, SsaTypeId, SsaTypeKind,
-    TerminatorKind, ValueId,
+    ClosureCaptureMode, EntityId, EntityType, Function, Module, Operation, ScopedOwningBody,
+    SsaTypeId, SsaTypeKind, TerminatorKind, ValueId,
 };
 
 fn carrier_type(module: &Module, ty: SsaTypeId) -> bool {
@@ -52,11 +53,38 @@ pub(in crate::ssa) fn verify_pack(
                 )
         }) || (matches!(captures.as_slice(), [capture] if capture.mode == ClosureCaptureMode::Owned
             && rhs::is_int_list(module, capture.ty))
-            && function
-                .blocks
-                .first()
-                .is_some_and(|entry| rhs::signature(module, function, &entry.parameters))))
+            && function.blocks.first().is_some_and(|entry| {
+                rhs::signature(module, function, &entry.parameters)
+                    || nested::signature(module, function, &entry.parameters)
+            })))
         && matches!(results, [EntityType::Value(result)] if carrier_type(module, *result))
+}
+
+pub(in crate::ssa) fn verify_wrap(
+    module: &Module,
+    function: &Function,
+    body: ScopedOwningBody,
+    results: &[EntityType],
+) -> bool {
+    if !function
+        .blocks
+        .first()
+        .is_some_and(|entry| nested::signature(module, function, &entry.parameters))
+        || !matches!(results, [EntityType::Value(result)] if carrier_type(module, *result))
+    {
+        return false;
+    }
+    match body {
+        ScopedOwningBody::Empty { callable } => nested::empty_thunk(module, function, callable),
+        ScopedOwningBody::Capture { inner } => is_carrier(module, function, EntityId::Value(inner)),
+    }
+}
+
+pub(super) fn nested_worker_signature(module: &Module, function: &Function) -> bool {
+    function
+        .blocks
+        .first()
+        .is_some_and(|entry| nested::signature(module, function, &entry.parameters))
 }
 
 fn worker_parameters<'a>(module: &Module, function: &'a Function) -> Option<&'a [EntityId]> {
@@ -72,6 +100,9 @@ fn worker_parameters<'a>(module: &Module, function: &'a Function) -> Option<&'a 
             }) =>
         {
             std::slice::from_ref(param)
+        }
+        parameters @ [incoming, _] if nested::signature(module, function, parameters) => {
+            std::slice::from_ref(incoming)
         }
         [owners @ .., loan]
             if matches!(owners.len(), 1 | 2)
@@ -169,6 +200,8 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
             let rhs = rhs::signature(module, function, &function.blocks[0].parameters);
             if (if rhs {
                 rhs::verify(module, function)
+            } else if nested_worker_signature(module, function) {
+                nested::verify(module, function)
             } else {
                 invariant_loop::verify(module, function, formals)
             })

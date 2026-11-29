@@ -282,13 +282,21 @@ pub(in crate::ssa) mod layout {
             let mixed_break = mixed_owned_wrapper::break_proof(parsed, instance, owned);
             let rotating_site =
                 rotating_outer::checked(instance, parsed, names, typed, owned, &references);
+            // A sealed nested worker lowers just this wrapper through the
+            // dedicated affine operation. It is not an ordinary Function
+            // capture and must never reach conventional layout inference.
+            let scoped_wrapper = source_plan
+                .and_then(|plan| plan.scoped_worker(instance.key()))
+                .and_then(|worker| worker.nested)
+                .map(|worker| worker.wrapping);
             let lambdas = parsed
                 .ast()
                 .expressions()
                 .iter()
                 .filter_map(|(expression, node)| {
                     let id = UnitExpressionId::new(instance.source_unit(), expression);
-                    (matches!(node.payload(), Expression::Lambda { .. })
+                    (scoped_wrapper != Some(id)
+                        && matches!(node.payload(), Expression::Lambda { .. })
                         // Static descriptors also include lambdas after a terminating prefix.
                         && owned.callable_origin(id).is_some_and(|fact| {
                             fact.origin()

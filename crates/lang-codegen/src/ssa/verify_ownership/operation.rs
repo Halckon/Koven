@@ -85,7 +85,13 @@ pub(super) fn apply_operation(
             state,
             errors,
         ),
-        Operation::PackScopedOwningCallable { payload } => {
+        Operation::PackScopedOwningCallable { payload }
+        | Operation::WrapScopedOwningCallable {
+            body: crate::ssa::model::ScopedOwningBody::Empty { callable: payload },
+        }
+        | Operation::WrapScopedOwningCallable {
+            body: crate::ssa::model::ScopedOwningBody::Capture { inner: payload },
+        } => {
             consume_value(
                 module,
                 function,

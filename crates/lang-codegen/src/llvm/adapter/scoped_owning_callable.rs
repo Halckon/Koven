@@ -1,5 +1,6 @@
 //! Materialize a verified scoped owning callable in the ordinary FunctionLowerer.
 use super::*;
+use crate::ssa::model::ScopedOwningBody;
 use inkwell::{AddressSpace, values::LLVMTailCallKind};
 
 pub(super) struct PackedSlot<'ctx> {
@@ -50,27 +51,76 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
     pub(super) fn prepare_scoped_local_backing(&mut self) -> Result<(), LlvmAdapterError> {
         use crate::ssa::model::SsaTypeKind;
 
-        let [
+        let rhs = if let [
             ParamAbi::Value { ty: list, .. },
             ParamAbi::ScopedOwner { .. },
             ParamAbi::LoanAddress { entity: flag },
         ] = self.abi.parameters.as_slice()
-        else {
-            return Ok(());
-        };
-        // A carrier at ordinal one is only legal for the verified closed RHS worker.
-        // Reject metadata combinations that cannot describe that admitted worker.
-        if !matches!(self.module.type_kind(*list),
-            Some(SsaTypeKind::SequentialContainer { kind: crate::ssa::model::SequentialContainerKind::List, element })
-                if self.module.type_kind(*element) == Some(&SsaTypeKind::Integer { bits: 32, signed: true }))
-            || !matches!(self.function.entity(EntityId::Loan(*flag)).map(|entity| entity.ty),
-                Some(EntityType::Loan { kind: crate::ssa::model::LoanKind::Shared, target })
-                    if self.module.type_kind(target) == Some(&SsaTypeKind::Boolean))
         {
-            return Err(unsupported("invalid scoped RHS worker signature"));
+            if !matches!(self.module.type_kind(*list),
+                Some(SsaTypeKind::SequentialContainer { kind: crate::ssa::model::SequentialContainerKind::List, element })
+                    if self.module.type_kind(*element) == Some(&SsaTypeKind::Integer { bits: 32, signed: true }))
+                || !matches!(self.function.entity(EntityId::Loan(*flag)).map(|entity| entity.ty),
+                    Some(EntityType::Loan { kind: crate::ssa::model::LoanKind::Shared, target })
+                        if self.module.type_kind(target) == Some(&SsaTypeKind::Boolean))
+            {
+                return Err(unsupported("invalid scoped RHS worker signature"));
+            }
+            true
+        } else {
+            false
+        };
+        if !rhs {
+            if !matches!(
+                self.abi.parameters.as_slice(),
+                [ParamAbi::ScopedOwner { .. }, ParamAbi::LoanAddress { .. }]
+            ) {
+                return Ok(());
+            }
+            let mut captures = self.function.instructions.iter().filter_map(|inst| {
+                if let Operation::WrapScopedOwningCallable {
+                    body: ScopedOwningBody::Capture { inner },
+                } = inst.operation
+                {
+                    Some((inst, inner))
+                } else {
+                    None
+                }
+            });
+            let Some((inst, inner)) = captures.next() else {
+                // The existing invariant worker has identical formal slots but no wrapper.
+                return Ok(());
+            };
+            if captures.next().is_some() {
+                return Err(unsupported("multiple local scoped outer fields"));
+            }
+            let [EntityId::Value(result)] = inst.results.as_slice() else {
+                return Err(unsupported("invalid scoped outer descriptor result"));
+            };
+            let carrier = self
+                .dependencies
+                .type_map
+                .basic_type(value_type(self.function, inner)?)?;
+            let structure = self.context.struct_type(&[carrier], false);
+            let data_layout = self.llvm.get_data_layout();
+            let target = inkwell::targets::TargetData::create(
+                data_layout
+                    .as_str()
+                    .to_str()
+                    .map_err(|_| unsupported("missing scoped outer target layout"))?,
+            );
+            let bytes = target.get_abi_size(&structure);
+            let raw = self.entry_alloca(structure.into(), "scoped.nested.raw")?;
+            lifetime(self.context, self.llvm, &self.builder, true, raw, bytes)?;
+            self.scoped_nested = Some(LocalSlot {
+                result: *result,
+                payload: inner,
+                raw,
+                bytes,
+            });
         }
-        // Only the RHS worker pays this local search. Verification independently
-        // seals the actual true arm, its pack, and the sole normal join and return.
+        // A sealed RHS or nested worker has one concrete local formation.
+        // Verification independently seals its actual branch and local lifetime.
         let mut packs = self.function.instructions.iter().filter_map(|inst| {
             if let Operation::PackScopedOwningCallable { payload } = inst.operation {
                 Some((inst, payload))
@@ -79,7 +129,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             }
         });
         let Some((inst, payload)) = packs.next() else {
-            return Err(unsupported("missing scoped RHS local formation"));
+            return Err(unsupported("missing scoped local formation"));
         };
         let [EntityId::Value(result)] = inst.results.as_slice() else {
             return Err(unsupported("invalid scoped RHS formation result"));
@@ -115,7 +165,10 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
     }
 
     pub(super) fn end_scoped_local_backing(&self) -> Result<(), LlvmAdapterError> {
-        if let Some(local) = self.scoped_local {
+        for local in [self.scoped_local, self.scoped_nested]
+            .into_iter()
+            .flatten()
+        {
             lifetime(
                 self.context,
                 self.llvm,
@@ -227,7 +280,29 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             (raw, Some(index))
         };
         self.builder.build_store(raw, basic)?;
-        let mut descriptor = physical.into_struct_type().get_undef();
+        let descriptor =
+            self.scoped_descriptor(physical.into_struct_type(), raw, invoke, dispose)?;
+        if let Some(index) = external {
+            self.scoped_slots[index] = Some(PackedSlot {
+                slot: result,
+                raw,
+                value: descriptor,
+                bytes: layout.abi_bytes,
+            });
+        } else {
+            self.values.insert(result, descriptor.into());
+        }
+        Ok(())
+    }
+
+    fn scoped_descriptor(
+        &self,
+        physical: inkwell::types::StructType<'ctx>,
+        raw: PointerValue<'ctx>,
+        invoke: FunctionValue<'ctx>,
+        dispose: FunctionValue<'ctx>,
+    ) -> Result<StructValue<'ctx>, LlvmAdapterError> {
+        let mut descriptor = physical.get_undef();
         for (index, pointer) in [
             raw,
             invoke.as_global_value().as_pointer_value(),
@@ -241,17 +316,96 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 .build_insert_value(descriptor, pointer, index as u32, "scoped.pack")?
                 .into_struct_value();
         }
-        if let Some(index) = external {
-            self.scoped_slots[index] = Some(PackedSlot {
-                slot: result,
-                raw,
-                value: descriptor,
-                bytes: layout.abi_bytes,
-            });
-        } else {
-            self.values.insert(result, descriptor.into());
-        }
+        Ok(descriptor)
+    }
+
+    pub(super) fn lower_scoped_wrap(
+        &mut self,
+        body: ScopedOwningBody,
+        result: ValueId,
+    ) -> Result<(), LlvmAdapterError> {
+        let local = self
+            .scoped_nested
+            .ok_or_else(|| unsupported("unsealed scoped wrapper"))?;
+        let physical = self
+            .dependencies
+            .type_map
+            .basic_type(value_type(self.function, result)?)?
+            .into_struct_type();
+        let (raw, compound) = match body {
+            ScopedOwningBody::Empty { callable } => (self.pointer_value(callable)?, false),
+            ScopedOwningBody::Capture { inner } => {
+                if (local.payload, local.result) != (inner, result) {
+                    return Err(unsupported("mismatched scoped outer field"));
+                }
+                let inner = self.struct_value(inner)?;
+                if inner.get_type() != physical {
+                    return Err(unsupported("invalid scoped inner descriptor layout"));
+                }
+                let outer = self.context.struct_type(&[physical.into()], false);
+                let field =
+                    self.builder
+                        .build_struct_gep(outer, local.raw, 0, "scoped.nested.field")?;
+                self.builder.build_store(field, inner)?;
+                (local.raw, true)
+            }
+        };
+        let invoke = self.scoped_wrap_witness(physical, compound, false)?;
+        let dispose = self.scoped_wrap_witness(physical, compound, true)?;
+        let descriptor = self.scoped_descriptor(physical, raw, invoke, dispose)?;
+        self.values.insert(result, descriptor.into());
         Ok(())
+    }
+
+    /// Only the single verified nested field has this ABI. No source type
+    /// can name the enclosing storage, erase into it, or project it.
+    fn scoped_wrap_witness(
+        &self,
+        carrier: inkwell::types::StructType<'ctx>,
+        compound: bool,
+        dispose: bool,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let name = match (compound, dispose) {
+            (false, false) => "scoped.empty.invoke",
+            (false, true) => "scoped.empty.dispose",
+            (true, false) => "scoped.nested.invoke",
+            (true, true) => "scoped.nested.dispose",
+        };
+        if let Some(witness) = self.llvm.get_function(name) {
+            return Ok(witness);
+        }
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let abi = self.context.void_type().fn_type(&[pointer.into()], false);
+        let witness = self.llvm.add_function(name, abi, Some(Linkage::Private));
+        let builder = self.context.create_builder();
+        builder.position_at_end(self.context.append_basic_block(witness, "entry"));
+        let raw = witness
+            .get_first_param()
+            .ok_or_else(|| unsupported("missing scoped wrapper backing"))?
+            .into_pointer_value();
+        if compound {
+            let outer = self.context.struct_type(&[carrier.into()], false);
+            let field = builder.build_struct_gep(outer, raw, 0, "selected.child.field")?;
+            let child = builder
+                .build_load(carrier, field, "selected.child")?
+                .into_struct_value();
+            let child_raw = builder
+                .build_extract_value(child, 0, "selected.child.raw")?
+                .into_pointer_value();
+            let callable = builder
+                .build_extract_value(child, if dispose { 2 } else { 1 }, "selected.child.action")?
+                .into_pointer_value();
+            builder
+                .build_indirect_call(abi, callable, &[child_raw.into()], "")?
+                .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
+        } else if !dispose {
+            let thin = self.context.void_type().fn_type(&[], false);
+            builder
+                .build_indirect_call(thin, raw, &[], "")?
+                .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
+        }
+        builder.build_return(None)?;
+        Ok(witness)
     }
 
     pub(super) fn lower_scoped_direct_call(

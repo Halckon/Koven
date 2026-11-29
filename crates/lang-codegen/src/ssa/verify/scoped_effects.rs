@@ -78,7 +78,8 @@ fn source_thunk<'a>(
         [capture]
             if capture.mode == ClosureCaptureMode::Owned
                 && int_list(module, capture.ty)
-                && rhs_worker_abi(module, caller, capture.ty) =>
+                && (rhs_worker_abi(module, caller, capture.ty)
+                    || super::scoped_owning_callable::nested_worker_signature(module, caller)) =>
         {
             Some(capture.ty)
         }
