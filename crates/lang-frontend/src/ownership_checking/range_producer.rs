@@ -4,13 +4,17 @@ mod unit;
 use super::{OwnershipCheckingError, borrow_result::marker_span};
 use crate::{
     ast::ExpressionId,
-    name_resolution::{NameResolution, ReferenceTarget},
     parser::{
         BorrowReturnSource, Expression, FunctionBody, FunctionForm, FunctionResultSource, Item,
         NameMarker, ParsedFile, Statement,
     },
     source::{SourceMap, Span},
-    type_checking::{BorrowReturnOrigin, CallableResultSource, CallableTarget, TypedFile},
+    type_checking::{BorrowReturnOrigin, CallableResultSource},
+};
+#[cfg(test)]
+use crate::{
+    name_resolution::{NameResolution, ReferenceTarget},
+    type_checking::{CallableTarget, TypedFile},
 };
 pub(super) use unit::{UnitRangeProducers, collect_unit};
 
@@ -194,6 +198,7 @@ pub(super) fn source_argument(
     syntax.get(index).map(|argument| argument.value)
 }
 
+#[cfg(test)]
 pub(super) fn collect_single(
     sources: &SourceMap,
     parsed: &ParsedFile,

@@ -1,62 +1,6 @@
 //! SPEC-0211：循环 provider 的 source 与 element 必须保持借用能力。
-use lang_frontend::{
-    name_resolution::{
-        NameEnvironment, NameResolution, SourceUnitInput, index_compilation_unit,
-        resolve_compilation_unit_names,
-    },
-    ownership_checking::{OwnershipCheckedFile, check_ownership},
-    parser::ParsedFile,
-    source::SourceMap,
-    type_checking::{check_types, standard_environments},
-};
-
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
-
-// The remaining Single type/ownership oracles still need file-local symbol IDs,
-// but name admission now goes through the normal MemoryDocument compilation unit.
-fn unit_local_names(
-    sources: &SourceMap,
-    parsed: &ParsedFile,
-    environment: &NameEnvironment,
-) -> NameResolution {
-    let source = parsed.source_id();
-    let inputs = [SourceUnitInput::memory_document(source, parsed)];
-    let index = index_compilation_unit(sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(sources, &inputs, &index, environment).unwrap();
-    let names = names.validate().expect("strict Unit name admission");
-    let [local] = names.names().source_units() else {
-        panic!("one actual source");
-    };
-    let local = local.resolution();
-    assert_eq!(local.source_id(), source);
-    local.clone()
-}
-
-fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("iteration.ko", text).unwrap();
-    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "iteration ownership");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (names, types) = standard_environments();
-    let names = unit_local_names(&sources, &parsed, &names);
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    assert!(
-        owned.drops().iter().all(|fact| !matches!(
-            fact.target(),
-            lang_frontend::ownership_checking::DropTarget::Named(_)
-        ) || fact.owner().is_some()),
-        "every named cleanup must identify its value definition"
-    );
-    (sources, parsed, owned)
-}
 
 #[path = "ownership_iteration/elvis_continuations.rs"]
 mod elvis_continuations;

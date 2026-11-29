@@ -1,35 +1,6 @@
 use super::*;
 
 #[test]
-fn nested_known_and_opaque_capture_defers_until_full_origin_is_saved() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let (_, _, owned) = checked(
-        "fun read(xs: List<Int>) {}\nfun run(own cb: move () -> Unit, flags: List<Boolean>) {
-            var f: move () -> Unit = move {}
-            for (flag in flags) {
-                val xs = listOf(1)
-                var g: move () -> Unit = cb
-                if (flag) { g = move { read(xs) } }
-                f = move { val used = g() }
-                break
-            }
-            val used = f()
-        }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.deferred().len(), 1, "{:?}", owned.deferred());
-    assert_eq!(
-        owned.deferred()[0].reason(),
-        OwnershipDeferredReason::AmbiguousClosureInstanceTransport
-    );
-    assert!(owned.iterations().is_empty());
-    assert!(owned.cleanup_steps().is_empty());
-    assert!(owned.drops().is_empty());
-    assert!(owned.loan_ends().is_empty());
-}
-
-#[test]
 fn original_nested_replay_rejects_iteration_local_borrow_escape() {
     use lang_frontend::diagnostic::DiagnosticDetail;
     for (transfer, bytes) in [("", 199), ("continue", 207), ("break", 204)] {

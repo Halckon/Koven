@@ -6,6 +6,7 @@ use crate::{
 };
 
 pub use super::checked_file::OwnershipCheckedFile;
+#[cfg(test)]
 pub(crate) use super::checked_file::OwnershipCheckedParts;
 
 /// 可由 Phase 3 精确识别的源码 place。
@@ -17,6 +18,7 @@ pub struct OwnershipPlace {
 }
 
 impl OwnershipPlace {
+    #[cfg(test)]
     pub(crate) fn new(root: SymbolId, fields: Vec<SymbolId>) -> Self {
         Self {
             root,
@@ -25,6 +27,7 @@ impl OwnershipPlace {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn push_field(&mut self, field: SymbolId) -> bool {
         if !self.elements.is_empty() {
             return false;
@@ -33,6 +36,7 @@ impl OwnershipPlace {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn push_element(&mut self, element: ElementIndexIdentity) {
         self.elements.push(element);
     }
@@ -125,6 +129,7 @@ pub struct OwnershipBindingDescriptor {
 }
 
 impl OwnershipBindingDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(symbol: SymbolId, kind: OwnershipBindingKind) -> Self {
         Self { symbol, kind }
     }
@@ -176,6 +181,7 @@ pub struct LoanFact {
 }
 
 impl LoanFact {
+    #[cfg(test)]
     pub(crate) const fn new(
         call: ExpressionId,
         argument: ExpressionId,
@@ -196,11 +202,13 @@ impl LoanFact {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reserve_receiver(mut self) -> Self {
         self.receiver_reservation = true;
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn activate_receiver(&mut self) {
         self.activation_point = Some(DropPoint::CallEntry(self.call));
     }
@@ -376,6 +384,7 @@ pub struct ClosureCaptureDescriptor {
 }
 
 impl ClosureCaptureDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         lambda: ExpressionId,
         source: ClosureCaptureSource,
@@ -453,6 +462,7 @@ pub struct ClosureDescriptor {
 }
 
 impl ClosureDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         move_owned: bool,
@@ -485,6 +495,7 @@ impl ClosureDescriptor {
 }
 
 impl DropFact {
+    #[cfg(test)]
     pub(crate) const fn new(point: DropPoint, target: DropTarget, value_origin: Span) -> Self {
         Self {
             owner: None,
@@ -526,16 +537,19 @@ impl DropFact {
         self.instance_address
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_owner(mut self, owner: super::CleanupOwnerValueId) -> Self {
         self.owner = Some(owner);
         self
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_capture_slot(mut self, slot: super::CleanupCaptureSlotId) -> Self {
         self.capture_slot = Some(slot);
         self
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_instance_address(
         mut self,
         address: super::CleanupInstanceAddressId,
@@ -544,6 +558,7 @@ impl DropFact {
         self
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_condition(mut self, condition: super::CleanupConditionId) -> Self {
         self.condition = Some(condition);
         self
@@ -597,6 +612,7 @@ pub struct OwnershipDeferredFact {
 }
 
 impl OwnershipDeferredFact {
+    #[cfg(test)]
     pub(crate) const fn new(expression: ExpressionId, reason: OwnershipDeferredReason) -> Self {
         Self { expression, reason }
     }

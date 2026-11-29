@@ -12,6 +12,7 @@ pub struct MapConstructionDescriptor {
 }
 
 impl MapConstructionDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         callable: IntrinsicCallable,
@@ -68,6 +69,7 @@ pub struct MapSizeDescriptor {
 }
 
 impl MapSizeDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -109,6 +111,7 @@ pub struct MapContainsDescriptor {
 }
 
 impl MapContainsDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -160,6 +163,7 @@ pub struct MapGetDescriptor {
 }
 
 impl MapGetDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -227,6 +231,7 @@ pub struct MapPutDescriptor {
 }
 
 impl MapPutDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -294,6 +299,7 @@ pub struct MapRemoveDescriptor {
 }
 
 impl MapRemoveDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,

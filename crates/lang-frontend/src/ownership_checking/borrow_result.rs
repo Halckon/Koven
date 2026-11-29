@@ -500,6 +500,7 @@ impl super::CompilationUnitOwnership {
 }
 
 /// 本片只发布直线 caller 事实，不将短期结果/source 链推送到未证明 CFG。
+#[cfg(test)]
 pub(crate) fn call_use_is_straight_line(parsed: &ParsedFile, call: ExpressionId) -> bool {
     use crate::parser::{Item, PrefixOperator, Statement};
     let Ok(call_node) = parsed.ast().expressions().get(call) else {

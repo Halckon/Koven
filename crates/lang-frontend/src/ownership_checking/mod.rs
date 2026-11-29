@@ -3,9 +3,11 @@
 mod borrow_last_use;
 mod borrow_result;
 mod callable_provenance;
+#[cfg(test)]
 mod capture;
 mod capture_rules;
 mod checked_file;
+#[cfg(test)]
 mod checker;
 mod cleanup_condition;
 mod compilation_unit;
@@ -34,6 +36,7 @@ pub(crate) use compilation_unit::check_compilation_unit_ownership_recovering;
 mod rc;
 mod string;
 
+#[cfg(test)]
 use crate::{
     name_resolution::NameResolution, parser::ParsedFile, source::SourceMap,
     type_checking::TypedFile,
@@ -174,8 +177,9 @@ pub use nullable_when::{
 pub use rc::{RcOwnershipEffect, RcOwnershipEffectKind};
 pub use string::{StringOwnershipEffect, UnitStringCloneLoanEndFact, UnitStringOwnershipEffect};
 
-/// 对同一源码的名称、类型产物执行变量所有权检查。
-pub fn check_ownership(
+/// Historical file-local ownership oracle, never a production stage entry.
+#[cfg(test)]
+pub(crate) fn check_ownership(
     sources: &SourceMap,
     parsed: &ParsedFile,
     names: &NameResolution,

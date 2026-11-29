@@ -52,6 +52,7 @@ pub struct OwnershipCheckedFile {
     deferred: Vec<OwnershipDeferredFact>,
 }
 
+#[cfg(test)]
 pub(crate) struct OwnershipCheckedParts {
     pub(super) callable_provenance: super::callable_provenance::FileCallableFacts,
     pub(crate) cleanup_steps: Vec<(DropPoint, super::IterationCleanupAction)>,
@@ -199,6 +200,7 @@ impl OwnershipCheckedFile {
             .iter()
             .find(|plan| plan.expression() == expression)
     }
+    #[cfg(test)]
     pub(crate) fn new(
         source_id: SourceId,
         environment_owner: Arc<()>,

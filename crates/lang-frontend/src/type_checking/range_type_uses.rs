@@ -1,9 +1,9 @@
 //! 只消费已规范化类型 identity 的 N1a 使用位置检查；single/unit 共用规则。
 use std::collections::BTreeSet;
 
-use super::{
-    IntrinsicTypeConstructor, TypeId, TypeKind, TypeTable, UnitTypeId, UnitTypeKind, UnitTypeTable,
-};
+#[cfg(test)]
+use super::{TypeId, TypeKind, TypeTable};
+use super::{IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind, UnitTypeTable};
 use crate::{
     ast::{AstError, ExpressionId, TypeRefId},
     diagnostic::codes,
@@ -17,6 +17,7 @@ pub(super) struct RangeTypeIssue {
     pub(super) span: Span,
 }
 
+#[cfg(test)]
 pub(super) fn file_contains_range(table: &TypeTable, ty: TypeId) -> bool {
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {

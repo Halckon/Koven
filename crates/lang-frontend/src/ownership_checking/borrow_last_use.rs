@@ -15,6 +15,7 @@ pub(crate) struct StraightLineBorrowUses<S> {
 
 impl<S: Copy + Ord> StraightLineBorrowUses<S> {
     /// Opaque control flow/capture makes the entire sequence conservative.
+    #[cfg(test)]
     pub(crate) fn build(
         parsed: &ParsedFile,
         elements: &[StatementId],

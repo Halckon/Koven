@@ -2,6 +2,7 @@
 use super::*;
 
 impl TypedFile {
+    #[cfg(test)]
     pub(crate) fn new(
         source_id: SourceId,
         environment_owner: Arc<()>,
@@ -81,6 +82,7 @@ impl TypedFile {
         &self.environment_owner
     }
 
+    #[cfg(test)]
     pub(in crate::type_checking) fn environment_snapshot_owner(&self) -> &Arc<()> {
         &self.environment_snapshot_owner
     }

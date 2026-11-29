@@ -183,3 +183,22 @@ fn final_type_admission_only_exports_the_unit_capability() {
         );
     }
 }
+
+#[test]
+fn type_and_ownership_admission_only_export_unit_entries() {
+    accepts(
+        "Unit type and ownership stages remain public",
+        "use lang_frontend::{type_checking::check_compilation_unit_types, ownership_checking::check_compilation_unit_ownership};",
+    );
+    for (module, name) in [
+        ("type_checking", "check_types"),
+        ("ownership_checking", "check_ownership"),
+    ] {
+        rejects(
+            "historical Single checker is not an external stage entry",
+            &format!("use lang_frontend::{module}::{name};"),
+            "E0432",
+            &[name],
+        );
+    }
+}

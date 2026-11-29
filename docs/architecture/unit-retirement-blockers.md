@@ -53,11 +53,11 @@ D10-03 的直线 opaque owning callable 已迁移到[原样普通 Unit 回归](.
 范围限于精确的内部具体布局实参与后续裸 return，不等价于普遍 opaque 拥有形参或跨布局合流；
 无 Linux 原生或全量 CI 声明。标量 Borrow 的原 SSA 正例与 Unit 型参数的不支持边界照常覆盖。
 
-**D10 剩余 1 条旧见证：按缺失的正式合同退役，不把入口拒绝、借用对照或测试观察器当作替代。**
+**D10：`ownership_iteration` 中旧 Single 入口见证已清零。**
 
-| 合同 | 旧见证 | 当前边界 / 退役条件 |
-| --- | --- | --- |
-| 嵌套捕获与提前退出 | `nested_known_and_opaque_capture_defers_until_full_origin_is_saved` | 原样 Unit 验证通过但未给出旧精确延期，且仍有迭代与 drop 事实；不能把后续 Unsupported 当作等价。需在实际 Break/零轮边证明内外 owner 绑定，或在发布不可用的执行事实前正式拒绝。 |
+最后一条 `nested_known_and_opaque_capture_defers_until_full_origin_is_saved` 由[原样普通 Unit 验收](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/nested_opaque_adapter.rs)替代。零轮保留原薄闭包；首轮真实 Break 时，真臂移交本轮 List 闭包，假臂移交原参数闭包。外层只拥有实际选中的内层描述符，沿真实边抵达 `f()`，再唯一析构。独立 verifier 拒绝类型与支配仍合法的真实条件边互换；Mac 原生核对三路输出及七个分配身份各唯一释放。没有把旧延期或普通 lowering 拒绝当作替代。
+
+生产公开的 Single 类型与所有权入口 `check_types`、`check_ownership` 不再导出。其历史内部断言留在测试构建；普通 Unit 名称解析还共用逐文件解析实现，Unit 最终类型检查也保留共享内部逻辑。不扩大为任意 owning callable、任意嵌套字段或公开 ABI。
 
 这里的参数来源不等于 owner 身份：[现有 Unit owner 观察器](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport.rs)的 `parameter_owner` 只为内建 `String` 建立身份，其他类型会拒绝该观察路径。不能用闭包来源和 Drop 事实拼出 opaque owner，也不能靠放宽观察器完成迁移。
 
@@ -101,7 +101,7 @@ Rooted 前端中，共享捕获的一个原用例在 `xs`（闭包内借用处�
 
 | 原测试位置 | 具体形状 | 当前卡点 |
 |---|---|---|
-| [nested_instance_replay.rs](../../crates/lang-frontend/tests/ownership_iteration/nested_instance_replay.rs) | 具体 lambda 与 opaque 参数混用 | `own cb: move () -> Unit`，与 owned callable Value 参数 ABI 另算 |
+| [原样普通 Unit 验收](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/nested_opaque_adapter.rs) | 具体 lambda 与 opaque 参数混用 | 最后一个旧 Single 见证已迁移；仅封闭的零轮／真实首轮 Break，输入参数与两处 worker 私有背靠的寿命独立 |
 | [原样默认 SSA/LLVM 与 Mac 原生](../../crates/lang-codegen/src/ssa/unit_lower/closure/mixed_owned_wrapper/break_tests.rs) | 具体 lambda 与函数返回的 callable 混用 | 461 B 原样已迁移；零轮保留薄 `f`，首轮 Break 两臂各把选中包装经实际 `next → f` 传出。先结束 provider，再调用／析构同一物理 holder；无回边或共同 callable phi。两布局的原样驱动及可观察近邻验证选中／未选 List 各唯一释放，额外末次调用仍拒绝。仅移除该旧延后见证，保留 opaque 参数用例 |
 | [recursive_capture_graph.rs](../../crates/lang-frontend/tests/ownership_iteration/recursive_capture_graph.rs) | 同一个 owner 分别进入互斥的两条父环境路径 | 捕获 `base` |
 | 同上 | 同一 lambda 的两次动态形成经两条父环境路径共存 | 捕获 `first` |

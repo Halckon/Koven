@@ -209,6 +209,7 @@ impl<K: Ord + Copy> BooleanResultWrites<K> {
     }
 }
 
+#[cfg(test)]
 pub(in crate::type_checking) fn restore_bypassed_writes<'a, K: Copy + Ord + 'a, T: Copy>(
     facts: &mut BTreeMap<K, T>,
     versions: &mut BTreeMap<K, u64>,
@@ -223,6 +224,7 @@ pub(in crate::type_checking) fn restore_bypassed_writes<'a, K: Copy + Ord + 'a, 
     });
 }
 
+#[cfg(test)]
 pub(in crate::type_checking) fn restore_bypassed_versions<'a, K: Copy + Ord + 'a>(
     versions: &mut BTreeMap<K, u64>,
     before_versions: &BTreeMap<K, u64>,
