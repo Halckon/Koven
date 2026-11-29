@@ -221,7 +221,15 @@ impl UnitResolver<'_> {
         );
         // Local owner visibility belongs to the type checker; private functions are not missing.
         if targets.is_empty() {
-            if spans.len() == 2 && !self.object_has_supertypes(declaration.id()) {
+            let already_unresolved = resolution.references().iter().any(|reference| {
+                reference.span() == spans[1]
+                    && reference.namespace() == Namespace::Value
+                    && matches!(reference.target(), ReferenceTarget::Unresolved)
+            });
+            if spans.len() == 2
+                && !already_unresolved
+                && !self.object_has_supertypes(declaration.id())
+            {
                 self.replace_qualified_root_with_error(source, spans, 1)?;
             }
             return Ok(());

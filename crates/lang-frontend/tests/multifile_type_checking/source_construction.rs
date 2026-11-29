@@ -631,3 +631,58 @@ fn bare_payload_enum_case_without_call_reports_l0121_instead_of_l0165() {
     assert_eq!(typed.constructions().len(), 4);
     assert!(typed.validate().is_err());
 }
+
+#[test]
+fn same_file_missing_enum_case_emits_single_l0080_without_duplicate() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "missing_enum.ko",
+        "package app\n\
+         enum class Color { Red }\n\
+         class Holder(val n: Int)\n\
+         fun badValue(): Color = Color.Missing\n\
+         fun badCall(): Color = Color.Missing()\n\
+         fun badClass(): Int = Holder.unknown",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/missing_enum.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, _) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).expect("index missing enum");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .expect("resolve missing enum");
+
+    assert_eq!(
+        names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                diagnostic.message().to_owned(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "L0080".to_owned(),
+                "unresolved enum case value".to_owned(),
+                "Missing",
+            ),
+            (
+                "L0080".to_owned(),
+                "unresolved enum case value".to_owned(),
+                "Missing",
+            ),
+            (
+                "L0080".to_owned(),
+                "unresolved qualified name".to_owned(),
+                "unknown",
+            ),
+        ]
+    );
+    assert!(names.validate().is_err());
+}

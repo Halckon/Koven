@@ -16768,3 +16768,30 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
   改动文件行数检查（`construction.rs` 963 行、`bounds.rs` 211 行、`call.rs` 133 行、`adapters.rs` 992 行、
   `source_construction.rs` 633 行，均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。
   未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 590. R1 同文件不存在枚举变体去重（消除重复 `L0080`）
+
+在 `cdd2c9b5` 上，同文件引用不存在的枚举变体（如 `Color.Missing` 或 `Color.Missing()`）时，
+Phase 1 局部解析器已在 `Missing` Span 上发射 `L0080: unresolved enum case value` 并登记
+`ReferenceTarget::Unresolved`，随后 `qualified.rs::resolve_local_constant_path` 看到
+`targets.is_empty() && spans.len() == 2` 又在同一 Span 额外发射一条重复的
+`L0080: unresolved qualified name`。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`：
+  在 `resolve_local_constant_path` 的 `targets.is_empty()` 分支先检查局部解析是否已为 `spans[1]`
+  的 `Namespace::Value` 登记 `ReferenceTarget::Unresolved`；若已登记则不再重复发射
+  `unresolved qualified name`，同时保留普通类缺失静态成员（如 `Holder.unknown`）的单条
+  `L0080: unresolved qualified name`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::same_file_missing_enum_case_emits_single_l0080_without_duplicate`：
+  修前红测复现 5 条诊断（`Color.Missing` 与 `Color.Missing()` 各双报 `L0080`），修后精确收缩为 3 条
+  （两处 `unresolved enum case value` + `Holder.unknown` 的单条 `unresolved qualified name`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 317 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实项目 `kovenc check --project` 对 `Color.Missing` / `Color.Missing()` 退出 1 且每处
+  仅报单条 `L0080: unresolved enum case value`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`qualified.rs` 796 行、`source_construction.rs` 688 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
