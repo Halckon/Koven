@@ -16979,3 +16979,24 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：319 + 109 + 67 + 168 = 663 passed、0 failed；
 - `kovenc check --project` 实测全部 10 项正例转绿、`Byte? = 128` 仍报 `L0090`；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 964 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 597. 包限定非可调用目标调用（`lib.Singleton()`/`lib.TOP_CONST()`）消除误报包名作值诊断（`SPEC-0392` E5）
+
+在 `e583a278` 上实测 `kovenc check --project` 时发现：调用包限定的非可调用顶层声明（如 `lib.Singleton()`、`lib.TOP_CONST()`、`lib.sub.Nested()`）会同时报两条错误：
+1. 误报 `error[L0080]: package name cannot be used as a value`（锚定在包限定符 `lib` 上）；
+2. `error[L0119]: call target does not have a callable type`（锚定在 `lib.Singleton` 上）。
+
+根因：`calls.rs::check_call` 在顶层 callable 候选为空时回退调用 `calls/member.rs::member_call_candidates`，
+而 `member_call_candidates` 是 `calls/` 下唯一未用 `self.is_resolved_package_receiver(source, receiver)?`
+拦截已解析包前缀接收者的路径，直接对 `receiver`（包名）调用 `check_expression` 触发 `fallback_name_type` 的 `L0080`。
+
+修复与回归：
+- 在 `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/member.rs::member_call_candidates`
+  入口跳过已解析包前缀接收者（与 `container_operations.rs`/`map.rs`/`rc.rs`/`string.rs`/`integer.rs` 一致），
+  使 `lib.Singleton()`、`lib.TOP_CONST()`、`lib.sub.Nested()` 仅在 `callee` 上报单条 `L0119`（与裸写 `Singleton()`、同文件 `S()` 一致）；
+- 在 `crates/lang-frontend/tests/final_type_admission/member_qualifier_scaling.rs` 新增
+  `package_qualified_non_callable_call_reports_l0119_without_package_as_value` 回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_type_checking --test type_checking --test multifile_ownership_checking`：68 + 319 + 109 + 168 = 664 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（501 / 251 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
