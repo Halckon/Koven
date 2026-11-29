@@ -811,3 +811,80 @@ fn internal_abi_plan_keeps_direct_entry_and_call_result_in_sync() {
         assert_diagnostic!(ir.contains(needle), "missing {needle}: {ir}");
     }
 }
+
+#[test]
+fn koven_native_boundary_materializes_a_mixed_parameter_and_borrow_result() {
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("mixed_abi");
+    let module = program.module_mut(module_id).expect("module");
+    let int = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let string = module.intern_type(SsaTypeKind::StringOwner);
+    let shared = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: string,
+    };
+    let parameters = vec![EntityType::Value(int), shared];
+    let view = module
+        .add_function("view", vec![string], origin.clone())
+        .expect("view");
+    let function = module.function_mut(view).expect("view");
+    function.borrow_return = Some(1);
+    let entry = function
+        .add_block(parameters.clone(), origin.clone())
+        .expect("entry");
+    let EntityId::Loan(loan) = function.blocks[0].parameters[1] else {
+        panic!("shared input");
+    };
+    function
+        .set_terminator(entry, TerminatorKind::BorrowReturn { loan }, origin.clone())
+        .expect("return");
+
+    let caller = module
+        .add_function("caller", vec![], origin.clone())
+        .expect("caller");
+    let function = module.function_mut(caller).expect("caller");
+    let entry = function
+        .add_block(parameters, origin.clone())
+        .expect("entry");
+    let arguments = function.blocks[0].parameters.clone();
+    let EntityId::Loan(source) = arguments[1] else {
+        panic!("shared input");
+    };
+    let EntityId::Loan(result) = append(
+        function,
+        entry,
+        Operation::BorrowCall {
+            callee: view,
+            arguments,
+            source,
+        },
+        vec![shared],
+        &origin,
+    )[0] else {
+        panic!("borrow result");
+    };
+    append(
+        function,
+        entry,
+        Operation::BorrowEnd { loan: result },
+        vec![],
+        &origin,
+    );
+    function
+        .set_terminator(entry, TerminatorKind::Return { values: vec![] }, origin)
+        .expect("return");
+
+    let ir = render_verified_program(&program, None).expect("verified mixed ABI LLVM");
+    for needle in [
+        "define internal ptr @f0.view(i32 %v0, ptr %l0)",
+        "ret ptr %l0",
+        "define internal void @f1.caller(i32 %v0, ptr %l0)",
+        "call ptr @f0.view(i32 %v0, ptr %l0)",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing {needle}: {ir}");
+    }
+}

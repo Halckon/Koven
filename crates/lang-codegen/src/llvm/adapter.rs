@@ -47,6 +47,7 @@ use inkwell::{
     },
 };
 
+use crate::abi::{FnAbiPlan, ParamAbi};
 use crate::ssa::model::{
     BinaryOperator, BlockId, CheckedArithmeticOperator, ComparisonOperator, Edge, EntityId,
     EntityType, Function, FunctionId, Instruction, LoanId, Module, Operation, Ownership,
@@ -90,9 +91,9 @@ pub(super) use module_lowering::render_verified_program_with_debug;
 #[cfg(feature = "d10-catalog-experiment")]
 pub(super) use module_lowering::verified_library_object_bytes;
 
-struct DeclaredFunction<'ctx, 'ssa> {
+struct DeclaredFunction<'ctx> {
     value: FunctionValue<'ctx>,
-    abi: call::FnAbiPlan<'ctx, 'ssa>,
+    abi: FnAbiPlan,
 }
 
 struct ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
@@ -101,7 +102,7 @@ struct ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     ssa: &'ssa Module,
     type_map: TypeMap<'ctx>,
     runtime: RuntimeAbi<'ctx>,
-    functions: BTreeMap<FunctionId, DeclaredFunction<'ctx, 'ssa>>,
+    functions: BTreeMap<FunctionId, DeclaredFunction<'ctx>>,
     debug: Option<DebugEmitter<'ctx, 'sources>>,
 }
 
@@ -184,14 +185,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 }
 
 #[derive(Clone, Copy)]
-struct FunctionDependencies<'ctx, 'ssa, 'functions, 'sources> {
+struct FunctionDependencies<'ctx, 'functions, 'sources> {
     type_map: &'functions TypeMap<'ctx>,
     runtime: &'functions RuntimeAbi<'ctx>,
-    functions: &'functions BTreeMap<FunctionId, DeclaredFunction<'ctx, 'ssa>>,
+    functions: &'functions BTreeMap<FunctionId, DeclaredFunction<'ctx>>,
     debug: Option<&'functions DebugEmitter<'ctx, 'sources>>,
 }
 
-impl<'ctx> FunctionDependencies<'ctx, '_, '_, '_> {
+impl<'ctx> FunctionDependencies<'ctx, '_, '_> {
     fn declared_value(&self, id: FunctionId) -> Option<FunctionValue<'ctx>> {
         self.functions.get(&id).map(|declaration| declaration.value)
     }
@@ -203,7 +204,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     module: &'ssa Module,
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
-    dependencies: FunctionDependencies<'ctx, 'ssa, 'functions, 'sources>,
+    dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
     values: BTreeMap<ValueId, BasicValueEnum<'ctx>>,
@@ -225,7 +226,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         module: &'ssa Module,
         function: &'ssa Function,
         llvm_function: FunctionValue<'ctx>,
-        dependencies: FunctionDependencies<'ctx, 'ssa, 'functions, 'sources>,
+        dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     ) -> Self {
         Self {
             context,
@@ -302,11 +303,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 .get_nth_param(index as u32)
                 .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM function 参数".to_owned()))?;
             match entity {
-                EntityId::Value(value) => {
+                ParamAbi::Value { entity: value, .. } => {
                     llvm_value.set_name(&value_name(*value));
                     self.values.insert(*value, llvm_value);
                 }
-                EntityId::Loan(loan) => {
+                ParamAbi::LoanAddress { entity: loan } => {
                     let BasicValueEnum::PointerValue(pointer) = llvm_value else {
                         return Err(LlvmAdapterError::InvalidSsa(
                             "LLVM Borrow 参数不是 pointer".to_owned(),
@@ -314,9 +315,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     };
                     pointer.set_name(&format!("l{}", loan.index()));
                     self.loans.insert(*loan, pointer);
-                }
-                EntityId::Place(_) => {
-                    return Err(unsupported("LLVM entry 参数不能是 place"));
                 }
             }
         }
