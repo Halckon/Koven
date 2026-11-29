@@ -79,15 +79,25 @@ impl Checker<'_, '_> {
             // The initializer never establishes the binding or its result loan.
             return self.expression(initializer);
         }
-        if let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.initializer() == initializer_id)
-        {
-            return self.local_borrow_binding(fact.binding(), initializer);
+        let bindings = self.inputs.owned.borrow_results().bindings();
+        let fact = if bindings.is_empty() {
+            None
+        } else if let Some(index) = self.inputs.drop_index {
+            let row = index.binding_initializer(bindings, initializer_id, None);
+            #[cfg(test)]
+            if row.is_some() {
+                super::super::drop_index::range_use_work::visit(|work| {
+                    work.named_binding_probes += 1
+                });
+            }
+            row
+        } else {
+            bindings
+                .iter()
+                .find(|fact| fact.initializer() == initializer_id)
+        };
+        if let Some(fact) = fact.cloned() {
+            return self.local_borrow_binding(fact, initializer);
         }
         if self
             .inputs

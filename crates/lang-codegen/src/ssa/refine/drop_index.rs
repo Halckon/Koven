@@ -11,7 +11,7 @@ pub(super) mod guarded_capture_work;
 #[cfg(test)]
 mod nullable_when_work;
 #[cfg(test)]
-mod range_use_work;
+pub(super) mod range_use_work;
 pub(super) mod temporary_regions;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
