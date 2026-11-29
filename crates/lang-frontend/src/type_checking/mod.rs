@@ -18,6 +18,9 @@ mod constant_evaluation;
 mod constant_evaluation_tests;
 mod constant_graph;
 mod constant_value;
+mod constant_value_kernel;
+#[cfg(kani)]
+mod constant_value_kernel_kani;
 mod construction;
 mod container;
 mod control_body;

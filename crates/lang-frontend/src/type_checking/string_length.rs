@@ -12,8 +12,7 @@ use crate::{
 
 /// Check before materializing bytes, including constant-folded concatenations.
 pub(super) fn checked_string_length(left: u64, right: u64) -> Option<u64> {
-    left.checked_add(right)
-        .filter(|length| *length <= MAX_STRING_BYTE_LENGTH)
+    super::constant_value_kernel::checked_string_length(left, right)
 }
 
 fn length_diagnostic(

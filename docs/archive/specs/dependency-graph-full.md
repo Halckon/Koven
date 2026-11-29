@@ -527,6 +527,7 @@ subgraph Gactive["现行 active"]
   S0536["S0536<br/>F6 第三十六片 type_checking/literal_value 整数字面量幅值解码双轨证明"]
   S0537["S0537<br/>F6 第三十七片 ownership_checking/capture_rules 闭包捕获作用域、源码包含与传递能力半格双轨证明"]
   S0538["S0538<br/>F6 第三十八片 type_checking/integer_range 整数内建与范围运算派发双轨证明"]
+  S0539["S0539<br/>F6 第三十九片 type_checking/constant_value 常量整数运算与字符串长度不变量双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1634,6 +1635,7 @@ S0534 --> S0535
 S0535 --> S0536
 S0536 --> S0537
 S0537 --> S0538
+S0538 --> S0539
 ```
 
 ## 节点链接
@@ -2156,6 +2158,7 @@ S0537 --> S0538
 | SPEC-0536 | active | [0536-f6-literal-value-machine-proof.md](../../specs/active/0536-f6-literal-value-machine-proof.md) |
 | SPEC-0537 | active | [0537-f6-capture-rules-machine-proof.md](../../specs/active/0537-f6-capture-rules-machine-proof.md) |
 | SPEC-0538 | active | [0538-f6-integer-range-machine-proof.md](../../specs/active/0538-f6-integer-range-machine-proof.md) |
+| SPEC-0539 | active | [0539-f6-constant-value-machine-proof.md](../../specs/active/0539-f6-constant-value-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

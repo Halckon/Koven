@@ -3,6 +3,10 @@
 use std::sync::Arc;
 
 use super::BuiltinType;
+pub(super) use super::constant_value_kernel::{
+    accepts_binary_operand, accepts_constant_type, accepts_prefix_operand,
+};
+use super::constant_value_kernel::{eval_integer_div_rem, integer_bitwise, integer_in_bounds};
 use crate::parser::{BinaryOperator as Binary, PrefixOperator as Prefix};
 
 /// 编译器持有的精确常量值；整数类型保留 width/signedness。
@@ -25,8 +29,7 @@ pub enum ConstValue {
 
 impl ConstValue {
     pub(super) fn integer(ty: BuiltinType, value: i128) -> Option<Self> {
-        let (min, max) = integer_bounds(ty)?;
-        (min <= value && value <= max).then_some(Self::Integer { ty, value })
+        integer_in_bounds(ty, value).then_some(Self::Integer { ty, value })
     }
 
     pub(super) fn prefix(self, operator: Prefix) -> Option<Self> {
@@ -58,15 +61,7 @@ impl ConstValue {
                     | Binary::Shr
                     | Binary::Ushr => integer_bitwise(ty, operator, left, right)?,
                     Binary::Divide | Binary::Remainder => {
-                        // Remainder must reject MIN/-1 too, even though its mathematical result is zero.
-                        if right == 0 || (left == integer_bounds(ty)?.0 && right == -1) {
-                            return None;
-                        }
-                        if operator == Binary::Divide {
-                            left / right
-                        } else {
-                            left % right
-                        }
+                        eval_integer_div_rem(ty, operator, left, right)?
                     }
                     Binary::Equal => return Some(Self::Boolean(left == right)),
                     Binary::NotEqual => return Some(Self::Boolean(left != right)),
@@ -100,42 +95,6 @@ impl ConstValue {
             _ => None,
         }
     }
-}
-
-fn integer_bounds(ty: BuiltinType) -> Option<(i128, i128)> {
-    Some(match ty {
-        BuiltinType::Byte => (i8::MIN.into(), i8::MAX.into()),
-        BuiltinType::Short => (i16::MIN.into(), i16::MAX.into()),
-        BuiltinType::Int => (i32::MIN.into(), i32::MAX.into()),
-        BuiltinType::Long => (i64::MIN.into(), i64::MAX.into()),
-        BuiltinType::UByte => (0, u8::MAX.into()),
-        BuiltinType::UShort => (0, u16::MAX.into()),
-        BuiltinType::UInt => (0, u32::MAX.into()),
-        BuiltinType::ULong => (0, u64::MAX.into()),
-        _ => return None,
-    })
-}
-
-/// Bit-level operations truncate to the declared width; they never use checked arithmetic.
-fn integer_bitwise(ty: BuiltinType, operator: Binary, left: i128, right: i128) -> Option<i128> {
-    let (min, max) = integer_bounds(ty)?;
-    let mask = max - min;
-    let width = mask.count_ones();
-    // Mask the count's bit pattern, including negative and out-of-width counts.
-    let shift = (right & i128::from(width - 1)) as u32;
-    let bits = match operator {
-        Binary::BitwiseAnd => left & right,
-        Binary::BitwiseOr => left | right,
-        Binary::BitwiseXor => left ^ right,
-        // At most 64 operand bits plus 63 shifted bits fit in the i128 intermediate.
-        Binary::Shl => left << shift,
-        // Canonical signed values sign-extend; unsigned values are already nonnegative.
-        Binary::Shr => left >> shift,
-        Binary::Ushr => (left & mask) >> shift,
-        _ => return None,
-    } & mask;
-    // Restore the declared signed interpretation, including zero-count logical shifts.
-    Some(if bits > max { bits - (mask + 1) } else { bits })
 }
 
 /// Decode the lexer-approved escape set without importing a backend or executing user code.
@@ -181,46 +140,6 @@ fn visit_decoded_text(text: &str, mut emit: impl FnMut(char)) -> Option<()> {
         });
     }
     Some(())
-}
-
-pub(super) fn accepts_prefix_operand(operator: Prefix, ty: BuiltinType) -> bool {
-    match operator {
-        Prefix::Not => ty == BuiltinType::Boolean,
-        Prefix::Plus | Prefix::Minus => integer_bounds(ty).is_some(),
-    }
-}
-
-pub(super) fn accepts_binary_operand(operator: Binary, ty: BuiltinType) -> bool {
-    match operator {
-        Binary::LogicalAnd | Binary::LogicalOr => ty == BuiltinType::Boolean,
-        Binary::Add | Binary::Equal | Binary::NotEqual => {
-            integer_bounds(ty).is_some() || ty == BuiltinType::String
-        }
-        Binary::Subtract
-        | Binary::Multiply
-        | Binary::Divide
-        | Binary::Remainder
-        | Binary::Less
-        | Binary::Greater
-        | Binary::LessEqual
-        | Binary::GreaterEqual
-        | Binary::BitwiseAnd
-        | Binary::BitwiseOr
-        | Binary::BitwiseXor
-        | Binary::Shl
-        | Binary::Shr
-        | Binary::Ushr => integer_bounds(ty).is_some(),
-        _ => false,
-    }
-}
-
-/// The enabled constant value domain, shared by single-file and compilation-unit gates.
-pub(super) fn accepts_constant_type(ty: BuiltinType) -> bool {
-    integer_bounds(ty).is_some()
-        || matches!(
-            ty,
-            BuiltinType::Boolean | BuiltinType::Char | BuiltinType::String
-        )
 }
 
 #[cfg(test)]

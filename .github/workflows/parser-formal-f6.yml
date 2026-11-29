@@ -43,6 +43,7 @@ on:
       - 'formal/parser/f6_literal_value/**'
       - 'formal/parser/f6_capture_rules/**'
       - 'formal/parser/f6_integer_range/**'
+      - 'formal/parser/f6_constant_value/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -133,6 +134,10 @@ on:
       - 'crates/lang-frontend/src/type_checking/integer.rs'
       - 'crates/lang-frontend/src/type_checking/integer_range.rs'
       - 'crates/lang-frontend/src/type_checking/integer_range_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/string_length.rs'
       - 'crates/lang-frontend/src/ownership_checking/mod.rs'
       - 'crates/lang-frontend/src/ownership_checking/capture_rules.rs'
       - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel.rs'
@@ -180,6 +185,7 @@ on:
       - 'formal/parser/f6_literal_value/**'
       - 'formal/parser/f6_capture_rules/**'
       - 'formal/parser/f6_integer_range/**'
+      - 'formal/parser/f6_constant_value/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -270,6 +276,10 @@ on:
       - 'crates/lang-frontend/src/type_checking/integer.rs'
       - 'crates/lang-frontend/src/type_checking/integer_range.rs'
       - 'crates/lang-frontend/src/type_checking/integer_range_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_value_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/string_length.rs'
       - 'crates/lang-frontend/src/ownership_checking/mod.rs'
       - 'crates/lang-frontend/src/ownership_checking/capture_rules.rs'
       - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel.rs'
@@ -286,7 +296,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 38 F6 slices, 234 theorems)
+    name: F6 Lean 4 Model Proofs (all 39 F6 slices, 240 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -334,7 +344,8 @@ jobs:
             formal/parser/f6_literal_value/.lake
             formal/parser/f6_capture_rules/.lake
             formal/parser/f6_integer_range/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain') }}
+            formal/parser/f6_constant_value/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -2570,8 +2581,67 @@ jobs:
           print("all 6 F6IntegerRange theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6ConstantValue with warnings as errors
+        working-directory: formal/parser/f6_constant_value
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6ConstantValue.lean
+      - name: Verify F6ConstantValue theorem axiom dependencies
+        working-directory: formal/parser/f6_constant_value
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6ConstantValue
+          #print axioms F6ConstantValue.checkedStringLength_exact_and_bounded
+          #print axioms F6ConstantValue.integerBounds_width_and_signedness
+          #print axioms F6ConstantValue.evalIntegerDivRem_rejects_zero_and_min_neg1
+          #print axioms F6ConstantValue.restoreSigned_in_bounds_and_shiftMask_lt_width
+          #print axioms F6ConstantValue.acceptsPrefix_and_constantType_exact
+          #print axioms F6ConstantValue.acceptsBinary_exact_domain_partition
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6ConstantValue.checkedStringLength_exact_and_bounded",
+              "F6ConstantValue.integerBounds_width_and_signedness",
+              "F6ConstantValue.evalIntegerDivRem_rejects_zero_and_min_neg1",
+              "F6ConstantValue.restoreSigned_in_bounds_and_shiftMask_lt_width",
+              "F6ConstantValue.acceptsPrefix_and_constantType_exact",
+              "F6ConstantValue.acceptsBinary_exact_domain_partition",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6ConstantValue theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 38 F6 slices, 107 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 39 F6 slices, 110 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2704,4 +2774,7 @@ jobs:
             --harness verify_scope_chain_contains_reflexive_and_bounded_len_6 \
             --harness verify_integer_builtin_and_range_endpoint_partition \
             --harness verify_select_range_operation_operator_roundtrip_and_construction \
-            --harness verify_select_range_operation_membership_and_equality_exact
+            --harness verify_select_range_operation_membership_and_equality_exact \
+            --harness verify_integer_bounds_and_constant_domain_exhaustive \
+            --harness verify_integer_bitwise_and_div_rem_in_bounds \
+            --harness verify_checked_string_length_exact_and_commutative
