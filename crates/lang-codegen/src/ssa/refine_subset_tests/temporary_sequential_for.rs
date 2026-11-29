@@ -986,3 +986,6 @@ fn grouped_scalar_array_factory_ends_the_same_real_loans_before_the_provider() {
 mod literal_array_exits;
 #[path = "temporary_sequential_for/provider_loop_edges.rs"]
 mod provider_loop_edges;
+
+#[path = "temporary_sequential_for/factory_array_unit_return.rs"]
+mod factory_array_unit_return;

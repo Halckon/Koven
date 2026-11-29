@@ -75,6 +75,26 @@ impl LoopEscapeShadowState {
     }
 }
 impl LoopEscapeShadow {
+    pub(in super::super) fn has_borrowed_seed(&self, symbol: UnitSymbolId) -> bool {
+        self.0.as_ref().is_some_and(|row| {
+            row.candidates.contains(&symbol)
+                && row
+                    .bindings
+                    .get(&symbol)
+                    .is_some_and(|witnesses| !witnesses.is_empty())
+        })
+    }
+
+    /// Only the zero-iteration state sees the proven literal-null initializer.
+    /// Leave invalid/incomplete flags and every already evaluated body state intact.
+    pub(in super::super) fn restrict_zero_to_null(&mut self, symbol: UnitSymbolId) {
+        if let Some(row) = &mut self.0
+            && let Some(witnesses) = row.bindings.get_mut(&symbol)
+        {
+            witnesses.clear();
+        }
+    }
+
     pub(in super::super) fn seed(
         &mut self,
         symbol: UnitSymbolId,

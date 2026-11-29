@@ -22,6 +22,7 @@ enum TemporaryArrayEdges {
     Normal,
     MixedJumps,
     UnitReturn,
+    ContinueAndUnitReturn,
 }
 
 impl Checker<'_, '_> {
@@ -112,6 +113,22 @@ impl Checker<'_, '_> {
         let normal_edges = matches!(plan.exits(), [first, second]
             if matches!((first.kind(), second.kind()),
                 (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)));
+        let exact_unit_return = || {
+            self.unit(self.inputs.return_type)
+                && self.standalone_temporary_array_edges(
+                    statement,
+                    plan,
+                    TemporaryArrayEdges::UnitReturn,
+                )
+        };
+        let exact_continue_and_unit_return = || {
+            self.unit(self.inputs.return_type)
+                && self.standalone_temporary_array_edges(
+                    statement,
+                    plan,
+                    TemporaryArrayEdges::ContinueAndUnitReturn,
+                )
+        };
         if literal_source {
             return normal_edges
                 || self.standalone_temporary_array_edges(
@@ -119,12 +136,8 @@ impl Checker<'_, '_> {
                     plan,
                     TemporaryArrayEdges::MixedJumps,
                 )
-                || (self.unit(self.inputs.return_type)
-                    && self.standalone_temporary_array_edges(
-                        statement,
-                        plan,
-                        TemporaryArrayEdges::UnitReturn,
-                    ));
+                || exact_unit_return()
+                || exact_continue_and_unit_return();
         }
         if !self.standalone_array_owned_call(
             source,
@@ -133,12 +146,16 @@ impl Checker<'_, '_> {
         ) {
             return false;
         }
+        // The factory's short argument loans must already be closed before
+        // iteration opens. This is a separate proof from retiring its returned
+        // temporary on Return, so neither receipt can stand in for the other.
         let explicit_edges = !normal_edges
-            && self.standalone_temporary_array_edges(
+            && (self.standalone_temporary_array_edges(
                 statement,
                 plan,
                 TemporaryArrayEdges::MixedJumps,
-            );
+            ) || exact_unit_return()
+                || (arguments.len() == 1 && exact_continue_and_unit_return()));
         (normal_edges || explicit_edges)
             && (arguments.is_empty()
                 || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
@@ -181,6 +198,8 @@ impl Checker<'_, '_> {
         let mut fallthrough = false;
         let mut exhaustion = false;
         let mut jumps = std::collections::HashSet::new();
+        let mut continuing = false;
+        let mut returning = false;
         for exit in plan.exits() {
             let point = exit.point();
             match exit.kind() {
@@ -223,12 +242,28 @@ impl Checker<'_, '_> {
                         && jumps.insert(jump)
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
                             [Action::EndElement(provider)] if *provider == id) => {}
+                Continue(jump)
+                    if matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                        && !continuing
+                        && jump.source_unit() == self.inputs.source_unit
+                        && point == UnitDropPoint::ControlTransfer(jump)
+                        && jumps.insert(jump)
+                        && self.inputs.owned.iteration_cleanup_at(point)
+                            == Some(exit.actions())
+                        && matches!(strip_element_binding(id, *binding, exit.actions()),
+                            [Action::EndElement(provider)] if *provider == id) =>
+                {
+                    continuing = true;
+                }
                 // A bare Unit return needs no operand ownership work, but still
                 // closes the current element and this exact temporary Array. The
                 // common return emitter consumes the point-indexed cleanup row.
                 Return(jump)
-                    if matches!(permitted, TemporaryArrayEdges::UnitReturn)
+                    if (matches!(permitted, TemporaryArrayEdges::UnitReturn)
                         && jumps.is_empty()
+                        || matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                            && !returning)
+                        && !jumps.contains(&jump)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && self
@@ -252,6 +287,7 @@ impl Checker<'_, '_> {
                         return false;
                     }
                     jumps.insert(jump);
+                    returning = true;
                 }
                 _ => return false,
             }
@@ -261,6 +297,9 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::Normal => fallthrough,
                 TemporaryArrayEdges::MixedJumps | TemporaryArrayEdges::UnitReturn => {
                     !jumps.is_empty()
+                }
+                TemporaryArrayEdges::ContinueAndUnitReturn => {
+                    fallthrough && continuing && returning
                 }
             }
     }

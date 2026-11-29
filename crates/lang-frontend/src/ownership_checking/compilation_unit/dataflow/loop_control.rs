@@ -112,6 +112,13 @@ impl Checker<'_> {
             body.breaks.as_ref().map(|state| &state.origins),
         );
         let mut next = base;
+        if no_backedge
+            && self.diagnostics.len() == errors
+            && let Some((site, slot)) = self.conditional_while_zero
+            && site == crate::type_checking::UnitStatementId::new(self.source_unit, repeated)
+        {
+            next.loop_escape_shadow.restrict_zero_to_null(slot);
+        }
         for state in [body.next, body.breaks, body.continues]
             .into_iter()
             .flatten()

@@ -296,7 +296,11 @@ impl Checker<'_> {
     }
 }
 
+mod conditional_for;
+mod conditional_while;
+pub(super) use conditional_for::ConditionalForExit;
 mod for_exit;
+pub(super) use for_exit::IterationWitness;
 
 impl Checker<'_> {
     /// Classify only a direct, typed canonical List form and an ordinary

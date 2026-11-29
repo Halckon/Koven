@@ -37,7 +37,7 @@ impl Checker<'_> {
         source: ExpressionId,
         body: StatementId,
         state: State,
-        witness_count: Option<usize>,
+        witness: super::escape_witness::IterationWitness,
     ) -> Result<Flows, OwnershipCheckingError> {
         #[cfg(test)]
         super::tests::record_iteration_entry(UnitStatementId::new(self.source_unit, statement));
@@ -77,7 +77,7 @@ impl Checker<'_> {
         let body_flows = self.check_statement(body, next.clone());
         super::fresh_list_body::finish(self, fresh, &next, &body_flows);
         let body_flows = body_flows?;
-        self.finish_iteration(seed, body, next, &headers, body_flows, witness_count)
+        self.finish_iteration(seed, body, next, &headers, body_flows, witness)
     }
 
     // Descriptor resolution and registration do not recurse into the iteration
@@ -390,7 +390,7 @@ impl Checker<'_> {
             crate::ownership_checking::callable_provenance::graph::NodeId,
         )],
         body_flows: Flows,
-        witness_count: Option<usize>,
+        witness: super::escape_witness::IterationWitness,
     ) -> Result<Flows, OwnershipCheckingError> {
         let IterationSeed {
             mut prefix,
@@ -446,21 +446,25 @@ impl Checker<'_> {
             body_flows.breaks.as_ref().map(|state| &state.origins),
         );
         let body_edges = [body_flows.next, body_flows.breaks, body_flows.continues];
-        let selected_witnesses = match witness_count {
-            // The body is still traversed for all other analyses. Only select
-            // diagnostic facts from edges reachable for this exact List count.
-            Some(0) => Some(next.mutable_for_exit()),
-            Some(1) => Some(
-                body_edges
-                    .iter()
-                    .flatten()
-                    .map(State::mutable_for_exit)
-                    .reduce(|mut left, right| {
-                        left.merge(right);
-                        left
+        use super::escape_witness::IterationWitness;
+        let from_body = || body_edges.iter().flatten().map(State::mutable_for_exit);
+        let selected_witnesses = match witness {
+            // Only select diagnostic facts; all ordinary flow still merges.
+            IterationWitness::Count(Some(0)) => Some(next.mutable_for_exit()),
+            IterationWitness::Count(Some(1)) => Some(
+                from_body()
+                    .reduce(|mut a, b| {
+                        a.merge(b);
+                        a
                     })
                     .unwrap_or_default(),
             ),
+            IterationWitness::Conditional(skipped) => {
+                Some(from_body().fold(*skipped, |mut a, b| {
+                    a.merge(b);
+                    a
+                }))
+            }
             _ => None,
         };
         for state in body_edges.into_iter().flatten() {

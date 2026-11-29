@@ -203,6 +203,9 @@ impl Checker<'_> {
             }
             checker.observe_callback_arm(split, index, &flows);
             checker.conditional_alias_arm(split, index, &flows);
+            if checker.diagnostics.len() == diagnostic_count {
+                checker.observe_conditional_for_arm(control, index, flows.next.as_ref());
+            }
             checker.previous_pick_arm(split, index, &flows);
             checker.replacement_choice.observe_arm(split, index, &flows);
             computed_arms[index] = computed.as_ref().and_then(|site| site.arm(index, &flows));

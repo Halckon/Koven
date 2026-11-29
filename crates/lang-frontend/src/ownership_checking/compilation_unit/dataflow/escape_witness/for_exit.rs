@@ -2,6 +2,11 @@
 use super::{Checker, EscapeWitnesses, LoopEscapeShadow, State};
 use crate::ast::ExpressionId;
 
+pub(in super::super) enum IterationWitness {
+    Count(Option<usize>),
+    Conditional(Box<MutableForExit>),
+}
+
 #[derive(Default)]
 pub(in super::super) struct MutableForExit {
     active: EscapeWitnesses,
@@ -16,6 +21,15 @@ impl MutableForExit {
 }
 
 impl State {
+    pub(in super::super) fn has_positive_mutable_escape(&self) -> bool {
+        let facts = &self.escape_witnesses;
+        facts
+            .mutable_locals
+            .iter()
+            .chain(&facts.opaque_for_positive)
+            .any(|symbol| facts.bindings.contains_key(symbol))
+    }
+
     pub(in super::super) fn mutable_for_exit(&self) -> MutableForExit {
         let current = &*self.escape_witnesses;
         let locals = current
@@ -70,14 +84,8 @@ impl Checker<'_> {
         source: ExpressionId,
         state: &mut State,
     ) -> (Option<usize>, bool) {
-        let active = &state.escape_witnesses;
-        let has_positive = active
-            .mutable_locals
-            .iter()
-            .chain(&active.opaque_for_positive)
-            .any(|symbol| active.bindings.contains_key(symbol));
         let count = (!state.inside_loop_escape_shadow()
-            && (has_positive || state.has_loop_escape_shadow()))
+            && (state.has_positive_mutable_escape() || state.has_loop_escape_shadow()))
         .then(|| self.nullable_witness_list_count(source))
         .flatten();
         let opaque = state.has_loop_escape_shadow() && count.is_none();

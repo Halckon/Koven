@@ -251,7 +251,16 @@ impl Builder<'_, '_> {
             || prefix.last().is_none_or(|metadata| {
                 *metadata == view || prefix[..prefix.len() - 1].contains(metadata)
             })
-            || self.short_ranges.len() != 1
+            // The expression index also retains retired descriptors. Only
+            // the actual pending prefix may contribute another protector.
+            || prefix.iter().any(|&loan| {
+                loan != protecting && self.short_ranges.view_protected_by(loan).is_some()
+            })
+            // A loop-held short Range is not necessarily in call loans.
+            || (self.short_ranges.len() != 1
+                && self.loops.iter().any(|frame| {
+                    frame.seq_for.is_some_and(|seq| seq.range_source.is_some())
+                }))
             || !self.active_views.is_empty()
             || !self.pending_views.is_empty()
             || !matches!(
