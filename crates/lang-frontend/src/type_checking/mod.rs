@@ -93,6 +93,11 @@ mod ownership_primitive;
 mod parameter;
 mod projection;
 mod range_type_uses;
+mod range_type_uses_kernel;
+#[cfg(kani)]
+mod range_type_uses_kernel_kani;
+#[cfg(test)]
+mod range_type_uses_kernel_tests;
 mod rc;
 mod resource;
 mod string;
