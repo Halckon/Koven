@@ -755,11 +755,7 @@ impl Checker<'_> {
         );
         // Only a completed call can deliver a borrowed result. Prefix jumps never
         // create that result, even when another branch of the same operand completes.
-        for (flow, completes) in [
-            (&mut flows.next, true),
-            (&mut flows.breaks, false),
-            (&mut flows.continues, false),
-        ] {
+        for (flow, completes) in flows.tagged_states_mut() {
             if let Some(state) = flow {
                 let alias_view = completes
                     .then(|| self.alias_view_at_dispatch(call, state))

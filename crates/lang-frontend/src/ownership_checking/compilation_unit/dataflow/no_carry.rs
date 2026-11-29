@@ -550,13 +550,11 @@ impl Checker<'_> {
         let exact =
             s.valid && (s.counter.is_none() || s.update_completed) && self.no_carry_facts(&s);
         let exit_flow = if s.exit.is_some() {
-            &flows.breaks
+            flows.breaks.as_deref()
         } else {
-            &flows.next
+            flows.next.as_ref()
         };
-        let actual = exit_flow
-            .as_ref()
-            .map(|state| self.resource_snapshot(state));
+        let actual = exit_flow.map(|state| self.resource_snapshot(state));
         let expected_edge = if s.conditional.is_some() {
             s.broke
                 && flows.continues.is_none()

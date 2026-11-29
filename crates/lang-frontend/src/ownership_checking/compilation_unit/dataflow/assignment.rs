@@ -97,10 +97,7 @@ impl Checker<'_> {
             }
         };
         if root.is_some() {
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
+            for state in flows.states_mut() {
                 state.replacements.pop();
             }
         }
@@ -291,10 +288,8 @@ impl Checker<'_> {
     }
 
     fn restore_flow_states(mut flows: Flows, entry: &State) -> Flows {
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues] {
-            if state.is_some() {
-                *state = Some(entry.clone());
-            }
+        for state in flows.states_mut() {
+            *state = entry.clone();
         }
         flows
     }

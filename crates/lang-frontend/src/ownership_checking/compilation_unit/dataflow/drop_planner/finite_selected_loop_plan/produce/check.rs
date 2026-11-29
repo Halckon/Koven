@@ -118,11 +118,11 @@ impl Collector {
         let state = match (self.completion, stage) {
             (Completion::Break(_), Stage::Completed) => flows
                 .breaks
-                .as_ref()
+                .as_deref()
                 .filter(|_| flows.next.is_none() && flows.continues.is_none()),
             (Completion::Continue(_), Stage::Completed) => flows
                 .continues
-                .as_ref()
+                .as_deref()
                 .filter(|_| flows.next.is_none() && flows.breaks.is_none()),
             _ => state,
         };

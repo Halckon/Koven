@@ -63,8 +63,8 @@ impl Checker<'_> {
 
         for (state, repeating) in [
             (flows.next.as_ref(), true),
-            (flows.continues.as_ref(), true),
-            (flows.breaks.as_ref(), false),
+            (flows.continues.as_deref(), true),
+            (flows.breaks.as_deref(), false),
         ] {
             let Some(state) = state else { continue };
             for (&holder, origins) in &state.closures {

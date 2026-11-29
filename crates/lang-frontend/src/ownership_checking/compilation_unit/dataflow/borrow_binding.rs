@@ -613,10 +613,7 @@ impl Checker<'_> {
         parents: &std::collections::BTreeSet<crate::name_resolution::UnitSymbolId>,
         flows: &mut Flows,
     ) {
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-            .into_iter()
-            .flatten()
-        {
+        for state in flows.states_mut() {
             Self::project_borrow_scope_state(parents, state);
         }
     }

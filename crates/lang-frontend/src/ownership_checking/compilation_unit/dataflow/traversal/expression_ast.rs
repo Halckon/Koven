@@ -75,12 +75,12 @@ impl Checker<'_> {
                 );
                 self.no_carry_break(id, &state);
                 Ok(Flows {
-                    breaks: Some(state),
+                    breaks: Some(Box::new(state)),
                     ..Flows::default()
                 })
             }
             Expression::Continue { .. } => Ok(Flows {
-                continues: Some(state),
+                continues: Some(Box::new(state)),
                 ..Flows::default()
             }),
             Expression::NonNullAssert { operand, .. } => {

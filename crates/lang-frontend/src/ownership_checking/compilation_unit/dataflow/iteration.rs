@@ -419,7 +419,7 @@ impl Checker<'_> {
                 retention.observe_provider(plan, &next, &body_flows);
             }
             self.check_loop_capture_transport(statement.statement(), body, &next, &body_flows)?;
-            for state in [&body_flows.next, &body_flows.continues]
+            for state in [body_flows.next.as_ref(), body_flows.continues.as_deref()]
                 .into_iter()
                 .flatten()
             {
@@ -445,7 +445,11 @@ impl Checker<'_> {
             body_flows.continues.as_ref().map(|state| &state.origins),
             body_flows.breaks.as_ref().map(|state| &state.origins),
         );
-        let body_edges = [body_flows.next, body_flows.breaks, body_flows.continues];
+        let body_edges = [
+            body_flows.next,
+            body_flows.breaks.map(|state| *state),
+            body_flows.continues.map(|state| *state),
+        ];
         use super::escape_witness::IterationWitness;
         let from_body = || body_edges.iter().flatten().map(State::mutable_for_exit);
         let selected_witnesses = match witness {

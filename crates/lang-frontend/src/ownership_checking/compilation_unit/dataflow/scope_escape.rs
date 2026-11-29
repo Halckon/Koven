@@ -54,11 +54,7 @@ impl Checker<'_> {
         }
         let tail = tail.map(|expression| self.unit_expression(expression));
         let mut escaping = Vec::<(Span, Span)>::new();
-        for (state, completes) in [
-            (&mut flows.next, true),
-            (&mut flows.breaks, false),
-            (&mut flows.continues, false),
-        ] {
+        for (state, completes) in flows.tagged_states_mut() {
             let Some(state) = state else { continue };
             state
                 .loop_escape_shadow

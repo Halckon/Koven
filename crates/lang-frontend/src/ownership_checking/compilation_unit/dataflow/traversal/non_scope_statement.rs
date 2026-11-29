@@ -52,10 +52,7 @@ impl Checker<'_> {
                     && let Some(symbol) = self.marker_symbol(name).copied()
                     && !self.statement_live_after[id.index()].contains(&symbol)
                 {
-                    for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                        .into_iter()
-                        .flatten()
-                    {
+                    for state in flows.states_mut() {
                         self.release_closure(symbol, state);
                     }
                 }
@@ -104,7 +101,10 @@ impl Checker<'_> {
                 let headers = state.origins.begin_loop();
                 let entry = state.clone();
                 let body = self.check_statement(body, state)?;
-                for state in [&body.next, &body.continues].into_iter().flatten() {
+                for state in [body.next.as_ref(), body.continues.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
                     state.origins.backedge(&headers);
                 }
                 if self.diagnostics.len() == errors {
@@ -115,7 +115,7 @@ impl Checker<'_> {
                 self.loop_has_exit.insert(id.index(), body.breaks.is_some());
                 let no_backedge = body.next.is_none() && body.continues.is_none();
                 let mut flows = Flows {
-                    next: body.breaks,
+                    next: body.breaks.map(|state| *state),
                     ..Flows::default()
                 };
                 flows.finish_loop_escape_shadow(no_backedge && self.diagnostics.len() == errors);

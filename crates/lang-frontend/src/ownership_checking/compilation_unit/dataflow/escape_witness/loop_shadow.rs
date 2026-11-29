@@ -285,10 +285,7 @@ impl State {
 }
 impl Flows {
     pub(in super::super) fn finish_loop_escape_shadow(&mut self, supported: bool) {
-        for state in [&mut self.next, &mut self.breaks, &mut self.continues]
-            .into_iter()
-            .flatten()
-        {
+        for state in self.states_mut() {
             state.finish_loop_escape_shadow(supported);
             #[cfg(test)]
             tests::observe(state, supported);

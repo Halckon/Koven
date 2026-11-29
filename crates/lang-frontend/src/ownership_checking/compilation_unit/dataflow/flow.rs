@@ -117,8 +117,10 @@ impl State {
 #[derive(Default)]
 pub(super) struct Flows {
     pub(super) next: Option<State>,
-    pub(super) breaks: Option<State>,
-    pub(super) continues: Option<State>,
+    // Most expressions only fall through. Store actual abrupt states out of
+    // line so every recursive frame does not reserve two unused full states.
+    pub(super) breaks: Option<Box<State>>,
+    pub(super) continues: Option<Box<State>>,
 }
 
 impl Flows {
@@ -131,8 +133,31 @@ impl Flows {
 
     pub(super) fn merge(&mut self, other: Self) {
         merge_optional_state(&mut self.next, other.next);
-        merge_optional_state(&mut self.breaks, other.breaks);
-        merge_optional_state(&mut self.continues, other.continues);
+        merge_jump_state(&mut self.breaks, other.breaks);
+        merge_jump_state(&mut self.continues, other.continues);
+    }
+
+    pub(super) fn tagged_states_mut(&mut self) -> [(Option<&mut State>, bool); 3] {
+        [
+            (self.next.as_mut(), true),
+            (self.breaks.as_deref_mut(), false),
+            (self.continues.as_deref_mut(), false),
+        ]
+    }
+
+    pub(super) fn states_mut(&mut self) -> impl Iterator<Item = &mut State> {
+        self.tagged_states_mut()
+            .into_iter()
+            .filter_map(|(state, _)| state)
+    }
+}
+
+fn merge_jump_state(target: &mut Option<Box<State>>, source: Option<Box<State>>) {
+    let Some(source) = source else { return };
+    if let Some(target) = target {
+        merge_state(target, *source);
+    } else {
+        *target = Some(source);
     }
 }
 

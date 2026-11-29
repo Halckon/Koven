@@ -130,11 +130,7 @@ impl Checker<'_> {
         let mut replace_watch = self.replacement_choice.before_call(call, flows);
         let mut alias_watch = self.start_conditional_alias_retirement(call, flows);
         let mut computed_watch = computed.and_then(|site| site.watch(flow_normal(flows)?));
-        for (state, normal) in [
-            (&mut flows.next, true),
-            (&mut flows.breaks, false),
-            (&mut flows.continues, false),
-        ] {
+        for (state, normal) in flows.tagged_states_mut() {
             let Some(state) = state else { continue };
             #[cfg(test)]
             super::super::closure_lifecycle_probe::record("before_finish", call, state);
@@ -212,17 +208,11 @@ impl Checker<'_> {
             if self.expression_live_after[expression.index()].contains(&symbol) {
                 return Ok(());
             }
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
+            for state in flows.states_mut() {
                 self.release_closure(symbol, state);
             }
         } else {
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
+            for state in flows.states_mut() {
                 // The completed argument owns its actual result, including a consumed branch-local tail.
                 let temporaries = self.closure_origins(expression, state)?;
                 for closure in temporaries {

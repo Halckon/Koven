@@ -420,10 +420,10 @@ pub(super) fn finish(
     let abrupt = match site.guard.map(|guard| guard.transfer) {
         None => flow.breaks.is_none() && flow.continues.is_none(),
         Some(UnitIterationExitKind::Continue(_)) => {
-            flow.breaks.is_none() && flow.continues.as_ref().is_some_and(cleaned)
+            flow.breaks.is_none() && flow.continues.as_deref().is_some_and(cleaned)
         }
         Some(UnitIterationExitKind::Break(_)) => {
-            flow.continues.is_none() && flow.breaks.as_ref().is_some_and(cleaned)
+            flow.continues.is_none() && flow.breaks.as_deref().is_some_and(cleaned)
         }
         _ => false,
     };

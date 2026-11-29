@@ -17,7 +17,10 @@ impl Checker<'_> {
         let mut moved = std::collections::BTreeMap::new();
         let mut moved_this = None;
         let mut exclusive_capture = None;
-        for state in [&flows.next, &flows.continues].into_iter().flatten() {
+        for state in [flows.next.as_ref(), flows.continues.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             // Repeating edges have no capture-loan fixed point yet. Do not carry
             // a newly formed exclusive environment back to an unchecked header.
             if exclusive_capture.is_none()
@@ -99,10 +102,13 @@ impl Checker<'_> {
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         self.research_loop_finish(research, &body);
         if !can_skip {
-            for state in [&body.next, &body.continues].into_iter().flatten() {
+            for state in [body.next.as_ref(), body.continues.as_deref()]
+                .into_iter()
+                .flatten()
+            {
                 state.origins.backedge(headers);
             }
-            prefix.next = body.breaks;
+            prefix.next = body.breaks.map(|state| *state);
             return Ok((prefix, no_backedge));
         }
         let origins = base.origins.loop_exit(
@@ -119,9 +125,13 @@ impl Checker<'_> {
         {
             next.loop_escape_shadow.restrict_zero_to_null(slot);
         }
-        for state in [body.next, body.breaks, body.continues]
-            .into_iter()
-            .flatten()
+        for state in [
+            body.next,
+            body.breaks.map(|state| *state),
+            body.continues.map(|state| *state),
+        ]
+        .into_iter()
+        .flatten()
         {
             merge_state(&mut next, state);
         }
