@@ -215,16 +215,12 @@ Range 循环的 `continue` 不在本片。凭据每个 Unit 只索引一次，8/
 
 E2-01 的独立覆盖：旧 `spare` 未被读取时，本地 `49bd994a` 已在 Rooted 与 MemoryDocument 验证普通 SSA/LLVM。
 旧值仅在声明后析构一次；两臂各生成新值，合流后读取并移交选中值，Range 结束后才移动原 backing。
-若两臂 RHS 都经同步 Shared 实参读取仍存活的同一旧 `spare`，是另一个合同。MemoryDocument 词法块
-探针已实测前端在各自 CallReturn 结束实参借用、随后在各自 RHS 后析构原值；普通 lowering 对整个 `if`
-返回 `UnsupportedNode`，未生成 SSA/LLVM。后续需可复用的词法分支凭据，绑定各臂借用结束、
-同一旧值的实际析构和共同退出；不借用前一用例的声明后析构凭据，也不放宽一般 last-use。
-
-内部候选接口（未启用）：仅在真实词法块正常退出并按子→父结束借用时，记录同一 Planner frame 的下一条直接语句；
-仅匹配该语句已解析的同步拥有式实参、实际移出的同一原值，以及该语句本身正常完成。额外语句、嵌套、
-终止、跨源码、换根、更新后同名的值、重复移出均使凭据失效；不以源码次序或扁平 Move 事实补证。
-现有嵌套 Range 路径携带预选的末尾操作数，不见证该直接语句正常完成；双 Range 的两条后缀移交也属不同合同。
-所以暂不改旧路径；有实际消费者后才在 Planner 内落地，不新增公开类型或放宽 ABI。
+若两臂 RHS 都经同步 Shared 实参读取仍存活的同一旧 `spare`，本地 `5f546baa` 已在两种布局验证普通
+SSA/LLVM。各臂先在自身 CallReturn 结束旧值的实参借用，再在自身 RHS 后析构同一原始旧值；两臂的新值
+正常合流。真实显式块关闭时先结束子→父借用；只有同一 Planner frame 的下一条直接语句实际移出同一原
+容器并正常完成，才授予这两个绑定对应的条件表达式。
+Rooted 负控均通过前端：插入共享读取、先移出其他值、显式块内提前返回，均不发布授权。未运行该场景
+的原生或远端 CI；不推广到普通 flat last-use、嵌套/混合臂，也不改现有嵌套 Range 或双 Range 的合同。
 
 直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
 [前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)保留唯一末尾跳转的旧合同；`6635a7ba` 另验证唯一前置 `if (stop) { continue }; observe(item)`：实际 continue 不调用 observer、只结束本轮元素并回到原循环头，另一臂正常观察。两种输入顺序验证实际 SSA/LLVM；Mac 原生区分零轮、正常读取 7／9 与全跳过，各原 List 唯一释放。带 else 或计算条件的前置跳转仍不准入；
