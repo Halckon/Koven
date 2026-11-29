@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    name_resolution::UnitSymbolId,
     ownership_checking::{
         BorrowBindingStorage, BorrowSourceLoan, UnitDropPoint,
         UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
