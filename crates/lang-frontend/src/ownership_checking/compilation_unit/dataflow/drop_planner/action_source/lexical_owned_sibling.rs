@@ -247,11 +247,13 @@ impl Tracker {
         &mut self,
         assignment: UnitExpressionId,
         old: Option<&OwnedValue>,
-        new: Option<&OwnedValue>,
+        state: &ValueState,
+        symbol: UnitSymbolId,
     ) {
         let Some(active) = &mut self.split else {
             return;
         };
+        let new = value(state, symbol);
         let valid = active.observing.as_ref().is_some_and(|(side, _)| {
             active.arms[*side].assignment == assignment
                 && old == Some(&active.old)

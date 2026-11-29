@@ -279,9 +279,8 @@ impl DropPlanner<'_, '_> {
                         .insert(symbol, closure_asap == Some(true));
                 }
             }
-            self.lexical_replacement.commit(
-                assignment, old.as_ref(), state.position(symbol).map(|pos| &state.values[pos]),
-            );
+            self.lexical_replacement
+                .commit(assignment, old.as_ref(), state, symbol);
             if let Some(active) = &mut self.mixed_break_active {
                 active.committed(id, symbol, old.as_ref(), state);
             }
