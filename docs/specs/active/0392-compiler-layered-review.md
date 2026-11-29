@@ -16328,3 +16328,602 @@ L0084。显式 super 使用隐式 receiver，预扫描现按源码顺序
 SourceMap 的 UTF-16 反查仅修剪真实 CRLF 中的 CR。短用例
 校验 `"x\r"` 的 EOF 往返，长行对照同时涵盖 CRLF、孤立 CR、
 补充平面字符和越界位置。故障注入仍由 CI 执行。
+
+## 576. R2 跨包裸写导入具名单例成员调用的声明映射与接收者角色
+
+在主干 `e428bc5d` 上复现 §574 登记的前端问题：跨包导入具名单例
+后裸写 `Counter.ping(...)`、`AliasCounter.ping(...)`、`lib.Counter.ping(...)`
+以及在其他类方法中调用 `Counter.ping(...)` 时，Phase 1 的
+`resolve_static_tail` 会把 `object` 成员解析为 `Namespace::Value`
+符号引用，导致 Phase 2 `check_call` 走入 `symbol_candidate` 并把
+显式成员调用当作隐式 `this` 调用：顶层上下文因缺少 `current_receiver`
+报 `MissingDeclarationSymbol`，类方法上下文则会误用外层类的接收者。
+同时，`try_relative_static_path` 仅在接收者 `Counter` 上发布
+`Namespace::Type` 引用并抑制了 `Namespace::Value` 解析，使所有权
+`names_singleton` 与后端 `object_name` 无法识别跨包裸写单例。
+
+最小修复分三处：
+- `calls.rs` 与 `calls/member.rs`：显式 `Expression::Member` 调用不
+  从 `symbol_candidate` 接收需要隐式接收者的实例成员（保留 companion
+  静态成员），统一落入 `member_call_candidates` 检查显式接收者并发布
+  `UnitCallReceiverOrigin::Expression`；
+- `qualified.rs`：`try_relative_static_path` 对已解析的 `object` 根
+  额外保留对应的 `Namespace::Value`（`SymbolKind::ObjectValue`）引用，
+  与同文件具名单例限定符双角色合同保持一致；
+- `final_admission/adapters.rs` 与 `final_admission/walk.rs`：对真实
+  `UnitReferenceTarget::Package` 前缀调用 `selector` 而非要求包名具备
+  运行时表达式类型，使完全限定 `lib.Counter.ping(...)` 同样通过最终类型准入。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）在 `fix/spec-0392-imported-singleton-member-call`
+验证：
+- 新增 `dispatch_receivers::cross_package_bare_imported_singleton_member_calls_preserve_receiver_and_object_value_role`
+  修前实跑复现 `MissingDeclarationSymbol`，修后在正反文件顺序下全部通过
+  （覆盖裸导入、别名导入、分组对照、完全限定、类方法内调用、重载与 companion 对照、
+  `ObjectValue` 角色与 `complete_compilation_unit_types`）；
+- `lang-frontend` 回归：`multifile_type_checking` 304 项、`final_type_admission`、
+  `multifile_name_resolution`、`multifile_ownership_checking`、`lang-frontend --lib`、
+  `unit_direct_call_loan_ends` 364 项均通过，零失败、零忽略；
+- `lang-cli --test check_cli` 12 项与 `lang-codegen --lib native_local_object_constant_qualifier_tests`
+  均通过；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖裸导入、
+  别名导入、类方法内调用、重载以及 §572/§573 借用返回转发（含提前退出 String
+  临时实参），均退出 0 且输出精确匹配 `ok / held / temp / dispatch / held`；
+- `cargo clippy --locked --offline -p lang-frontend --all-targets -- -D warnings`、
+  `cargo fmt --all -- --check`、`python3 scripts/check_rust_sizes.py --base e428bc5d`
+  （2844 文件，2 个既有例外）与 `python3 scripts/check_docs.py` 通过。
+  本批未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 577. R1/R2 带父接口具名单例的继承默认方法解析
+
+在 `159b7c75` 上复现同文件与跨包具名单例的相邻边界：`interface Base { fun greet(): Int = 42 }`、
+`object Counter: Base {}` 时，分组 `(Counter).greet()` 可编译运行，裸写
+`Counter.greet()`（同文件与跨包导入）及 `lib.Counter.greet()` 均在 Phase 1
+因 `static_members` 仅扫描自身 `Classifier`/`Companion` 作用域而误报 `L0080`。
+
+最小修复在 `qualified.rs` 新增 `object_has_supertypes` 判定：仅当 `object`
+声明了父类型且末端 `Namespace::Value` 成员未在自身作用域命中时，跳过 Phase 1
+的早报 `L0080`，交由 Phase 2 `member_call_candidates` 完成继承接口（含泛型
+与多跳父接口）默认方法解析，同时保留私有成员的 `L0080` 与缺失成员的 `L0165`
+拒绝，以及无父接口 `object` 的既有 Phase 1 合同。
+
+本机验收：
+- `dispatch_receivers::bare_singleton_calls_resolve_inherited_interface_defaults_and_reject_private_or_missing`
+  修前红测复现 `L0080`，修后在正反文件顺序下通过（覆盖同文件、跨包导入、完全限定、
+  泛型/多跳父接口、私有 `L0080` 与缺失 `L0165` 负控）；
+- `multifile_type_checking` 305 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项均通过，零失败、零忽略；
+- `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与
+  `check_docs.py` 通过。原生端到端与 Clippy 随下一批一并复验。
+
+## 578. R3/R4 包限定具名单例调用的所有权 ICE 与原生降级
+
+在 `db97285d` 上复现跨包完全限定具名单例调用 `lib.Counter.ping(7)` 的
+Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
+`ownership checking failed: invalid compilation-unit argument place`。
+根因是 `try_absolute_qualified_path` 仅在 `Counter` 段发布了
+`Namespace::Type` 引用而未发布 `Namespace::Value`（`ObjectValue`），导致
+`is_syntactic_place` 误把 `Expression::Member` 接收者 `lib.Counter` 判为
+`Place`，所有权阶段尝试构建字段 place 失败。
+
+最小修复跨四处：
+- `qualified.rs`：`try_absolute_qualified_path` 对已解析的 `object` 根
+  同步保留 `Namespace::Value`（`SymbolKind::ObjectValue`）引用，恢复
+  `ExpressionCategory::Temporary` 分类，消除 Phase 3 ICE；
+- `call_loan_end.rs`：`names_singleton` 识别包限定 `Expression::Member`
+  上的 `ObjectValue` 符号，补齐包限定具名单例临时实参的退出借用结束事实；
+- `refine/subset/expression.rs` 与 `refine/subset/field.rs`：`object_name`
+  通过 `package_qualifier` 识别包限定无状态具名单例接收者；
+- `refine/build/expression.rs`：将包限定具名单例接收者降级为空聚合构造。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_ownership_checking::package_qualified_singleton_member_calls_admit_ownership_and_temporary_unwinds`
+  修前红测精确复现 `InvalidUnitArgumentPlace`，修后在正反文件顺序下通过，
+  验证无诊断、无 deferred 且发布 1 条 `singleton_temporary_argument_unwinds`；
+- `lang-frontend` 五大套件通过：`multifile_ownership_checking`、`multifile_type_checking`
+  305 项、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、
+  `unit_direct_call_loan_ends` 364 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 §577
+  同文件/跨包/完全限定多跳泛型接口默认方法及 §578 完全限定具名单例的
+  `borrow String from source` 提前退出与正常派发，均退出 0 且 stdout 精确为
+  `ok / held / temp / dispatch / held`；
+- `cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与
+  `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+
+
+### 579. E5 多包完全限定分类器构造调用（R1/R2 合同修复）
+
+在未导入目标包而直接通过包前缀构造跨包类或值类时（例如 `lib.Impl()`、
+`lib.Marker()`、`lib.Boxed<Int>(7)` 或多段包前缀 `lib.deep.Pair(second = 2, first = 1)`），
+此前存在两处跨阶段断口：
+- Phase 1（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）：
+  `try_absolute_qualified_path` 在 `remaining.is_empty()` 且 `namespace == Namespace::Value`
+  时仅查 `Namespace::Value`，未像裸调用 `Impl()`（`names.rs::type_fallback_spans`）
+  那样对 `Expression::Call { callee }` 回退到 `Namespace::Type`，导致合法包限定构造调用
+  误报 `L0080 unresolved qualified name`；
+- Phase 2（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`）：
+  `construction_target` 对 `Expression::Member` 仅识别 `enum_case_by_value_symbol` 后即
+  直接返回 `Ok(None)`，未对包限定接收者（`UnitReferenceTarget::Package(_)`）的 `name_span`
+  继续进入 `Namespace::Type` 分类器构造目标解析。
+
+最小修复：
+- `qualified.rs`：`resolve_qualified_expression_paths` 标记 `Expression::Call { callee }`
+  位置并传入 `try_absolute_qualified_path(..., allow_type_fallback)`；仅在调用位置且
+  `remaining.is_empty()` 且 `Namespace::Value` 无命中时回退查询 `Namespace::Type`，
+  保持非调用值位置（如 `val x = lib.Impl`）仍报 `L0080`，私有类仍报 `L0149`；
+- `construction.rs`：`construction_target` 在 `Expression::Member { receiver, name_span, safe: false }`
+  未命中 enum case 时，若 `receiver` 对应 `UnitReferenceTarget::Package(_)`，则以 `name_span`
+  继续走常规 `Namespace::Type` 分类器构造目标识别（接口仍报 `L0143`，实参个数错报 `L0121`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::package_qualified_source_constructions_resolve_and_preserve_diagnostics`：
+  修前红测复现 `L0080`，修后覆盖单段/多段包限定类与值类构造、显式泛型实参与预期类型推导、
+  通过 `validate()` 终审，并锁定 `val x = lib.Impl`（`L0080`）、私有类 `lib.Secret()`（`L0149`）、
+  接口 `lib.Service()`（`L0143`）与参数个数错误 `lib.deep.Pair(1)`（`L0121`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 306 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking`，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 `super<lib.Base>.greet()`、
+  `Delegated(lib.Impl()).greet()`、`lib.Boxed<Int>(7)` 与 `lib.deep.Pair(second = 2, first = 1)`，
+  退出 0 且 stdout 为 `base-impl-7-1-2`；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+### 580. E5 限定常量与单元枚举变体上的链式成员调用（R1 静态路径边界修复）
+
+当表达式在限定常量、同文件对象/伴生常量或单元枚举变体之后继续链式访问运行时成员
+或调用方法时（例如 `Color.Red.toString()`、`lib.Color.Blue.toString()`、
+`lib.NUM.inv()`、`lib.MSG.clone()`、`Config.STEP.inv()`、`lib.Config.STEP.inv()`、
+`Holder.TAG.inv()`、`lib.Holder.TAG.inv()` 或同文件 `LocalConfig.STEP.inv()`），
+此前 Phase 1（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）
+将整条 `Expression::Member` 链展平并一律当作静态路径解析，导致三处断口：
+- `resolve_local_constant_path` 仅接受 `spans.len() == 2`，跳过同文件 3 段及以上的
+  `LocalConfig.STEP.inv()`，使 Phase 2 缺失常量绑定并报 `L0165`；
+- `try_absolute_qualified_path` 在 `!remaining.is_empty()` 时只查 `Namespace::Type`，
+  未对包限定顶层值声明（`SymbolKind::Constant | SymbolKind::Variable`）终止静态路径，
+  导致 `lib.NUM.inv()` / `lib.MSG.clone()` 误报 `L0080`；
+- `resolve_static_tail` 在 `index + 1 < spans.len()` 时强制按 `Namespace::Type` 解析
+  中间段并继续追查静态成员，导致 `Config.STEP.inv()`、`Holder.TAG.inv()` 与
+  `Color.Red.toString()` / `lib.Color.Blue.toString()` 误报 `L0080`。
+
+最小修复（仅 `qualified.rs`）：
+- `resolve_local_constant_path` 放宽为 `spans.len() >= 2`（仅在 `spans.len() == 2` 时
+  保留原缺失成员报错），使同文件 `LocalConfig.STEP.inv()` 正确发布常量引用；
+- `try_absolute_qualified_path` 在 `namespace == Namespace::Value && !remaining.is_empty()`
+  且 `Namespace::Type` 无命中时，回退匹配 `Namespace::Value` 中的 `Constant | Variable`
+  并在此终止静态路径，将后续成员链留给 Phase 2（私有声明仍报 `L0149`）；
+- `resolve_static_tail` 在 `namespace == Namespace::Value && index + 1 < spans.len()` 时，
+  若中间段在 `Namespace::Value` 唯一命中 `Constant | EnumVariant`，即记录该值引用并
+  终止静态路径（私有伴生/对象常量仍由 Phase 2 报 `L0154`，缺失静态成员仍报 `L0080`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::chained_member_calls_on_qualified_constants_and_enum_cases_resolve_and_admit`：
+  修前红测对 8 处跨包链式调用全部复现 `L0080`，修后在正反文件顺序下覆盖全部 9 种场景并
+  通过 `validate_constants()`，同时锁定私有常量链式调用（`L0154`）与缺失枚举变体（`L0080`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 307 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking`，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖上述全部 9 种链式调用，
+  退出 0 且 stdout 精确为 `red-blue--6-hi--8--8--12--12--14`；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+### 581. E5 安全调用（`?.`）前的限定表达式前缀解析（R1 静态路径根集合修复）
+
+当限定表达式直接作为安全成员访问或安全调用 `?.` 的接收者时（例如 `Color.Red?.label()`、
+`lib.Color.Blue?.label()`、`lib.Counter?.greet()`、`lib.NUM?.inv()`、`Config.STEP?.inv()`、
+`lib.Config.STEP?.inv()` 或同文件 `LocalConfig.STEP?.inv()`），此前 Phase 1
+（`crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`）中
+`resolve_qualified_expression_paths` 收集 `member_receivers` 时未过滤 `safe: false`，
+导致所有 `?.` 的直接接收者（即整条 `safe: false` 的限定前缀）既被 `member_receivers`
+排除在 `roots` 之外，又因外层 `?.` 节点为 `safe: true` 而被跳过，最终整个限定前缀完全
+未走限定路径解析，并在根段（`lib` / `Color` / `Config`）误报 `L0080 unresolved name`。
+
+最小修复（仅 `qualified.rs`）：
+- `resolve_qualified_expression_paths` 构建 `member_receivers` 时仅收集
+  `Expression::Member { receiver, safe: false, .. }` 的 `receiver`，使紧接在 `?.`
+  之前的非安全限定前缀保留为 `roots`，正常走相对/绝对/局部常量限定路径解析。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::safe_member_calls_after_qualified_paths_preserve_prefix_resolution`：
+  修前红测复现 `L0080 unresolved name`，修后正反文件顺序覆盖全部 7 种限定前缀接 `?.`
+  场景并通过 `validate_constants()`，同时锁定 `lib.Config.SECRET?.inv()` 在 `SECRET` 上报
+  `L0154`、`lib.Color.Missing?.label()` 在 `Missing`（而非 `lib`）上报 `L0080`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 308 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针确认全部 7 处不再于 Phase 1 误报 `L0080`，
+  统一进入既有 `?.` 成员未定形边界（`L0165`），与局部接收者 `c?.label()` 行为一致；
+- `cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 582. E5 同文件私有 `companion` 方法调用的可见性诊断（R2 静态接收者修复）
+
+在同文件内从声明分类器外部调用私有 `companion` 方法时（例如 `class Holder { companion { private fun secret(): Int = 42 } }` 与 `interface Tagged { companion { private fun hidden(): Int = 7 } }` 外部的 `Holder.secret()` / `Tagged.hidden()`），此前 Phase 2（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/members.rs`）中 `inaccessible_member_span` 仅检查 `owner.fields()` 与 `owner.members()`，未对静态分类器接收者检查 `owner.companion_members()`，导致最终泄露 `L0165 type checking could not complete: the member's type is unresolved` 而非 `L0080 member is private to its declaring classifier`（与同文件私有 `object` 方法行为不一致）；同时 `calls/member.rs` 中 `member_call_candidates` 提取 `static_owner` 时直接使用 `receiver.span()` 而未取 `Expression::Member { name_span, .. }` 的末端段 span。
+
+最小修复：
+- `members.rs`：`inaccessible_member_span` 接收 `(source, receiver, receiver_type, name_span)`，当 `receiver` 对应 `Namespace::Type` 的非 `object` 静态分类器声明（兼容裸名与包限定 `Expression::Member`）时，查询 `owner.companion_members()` 中的私有方法并返回其声明 span 以触发 `L0080` 及 `private member declared here` 标签；
+- `calls/member.rs`：`member_call_candidates` 提取 `static_owner` 时对 `Expression::Member { name_span, .. }` 取 `*name_span`，与 `inaccessible_member_span` 保持对称。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::same_file_private_companion_method_call_reports_l0080_instead_of_deferred`：修前红测复现 `body_diagnostics` 为空（终审落入 `L0165`），修后在 `Holder.secret()` 与 `Tagged.hidden()` 上精确报告 `L0080`（同时保留类内 `Holder.secret()` 与伴生内 `secret()` 合法）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 309 项、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实 `kovenc check --project` 探针确认 `Holder.secret()` 与 `Tagged.hidden()` 精确输出 `error[L0080] ... member is private to its declaring classifier` 及 `private member declared here` 标签，无 `L0165`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 583. E5 智能转换枚举变体上的成员方法调用与私有可见性（R2 `EnumCase` 解包修复）
+
+在 `when` 分支对枚举值完成 `is Enum.Case` 细化后，接收者的流敏感类型为
+`UnitTypeKind::EnumCase { case, root }`；此前 Phase 2 存在两处未解包 `EnumCase` 的断口：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/member.rs`：
+  `nominal_type_parts` 仅解包 `UnitTypeKind::StaticSelf(inner)`，未解包
+  `UnitTypeKind::EnumCase { root: inner, .. }`，导致在 `when (c) { is Color.Red -> c.label(); is Color.Blue -> c.greet() }` 或 `enum` 内部 `when (this) { is Color.Red -> this.label() }`
+  中调用枚举自身方法或继承接口默认方法时全部落入 `L0165`（成员类型未解析）；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/members.rs`：
+  `inaccessible_member_span` 仅解包 `Nullable` 与 `StaticSelf`，未解包 `EnumCase`，
+  导致在智能转换后的枚举值上调用私有方法（如 `c.secret()`）同样泄露 `L0165` 而非 `L0080`。
+
+最小修复：
+- `calls/member.rs`：`nominal_type_parts` 同步解包 `UnitTypeKind::EnumCase { root: inner, .. }`，并在 `member_call_candidates` 写入 `candidate.receiver` 时将 `EnumCase` 归一为其底层 `root` 枚举名义类型，保证所有权与后端降级拿到真实的枚举接收者类型；
+- `members.rs`：`inaccessible_member_span` 循环同步解包 `UnitTypeKind::EnumCase { root: inner, .. }`，使私有方法调用精确报告 `L0080`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::smart_casted_enum_case_method_calls_and_private_visibility_resolve`：
+  修前红测复现 `forward.calls().len() < 6`（全部退化为 `Deferred`），修后正反文件顺序覆盖
+  直接方法、继承接口默认方法、泛型枚举方法与 `this` 自调并通过 `validate()`，同时锁定外部
+  私有方法 `c.secret()` 精确报 `L0080`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 310 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 `when (c) { is lib.Color.Red -> c.label(); is lib.Color.Blue -> c.greet() }`，退出 0 且 stdout 精确为 `lbl:red-hi:blue`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 584. E5 智能转换枚举变体的用户接口约束满足与泛型枚举实参推导（R2 `EnumCase` 合同修复）
+
+当枚举值在 `when` 的 `is Enum.Case` 分支内被细化为 `UnitTypeKind::EnumCase { case, root }` 后，
+将其传入带用户接口上界或泛型枚举模板参数的泛型函数/构造器时（例如 `fun <T: lib.Greet> callGreet(x: T)`、`class Holder<T: lib.Greet>(val item: T)` 或 `fun <T: Copyable> takeMaybe(m: lib.Maybe<T>, fallback: T)`），
+此前 Phase 2 存在两处断口：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/type_refs.rs`：
+  `matches_interface` 中 `UnitTypeKind::EnumCase { root, .. }` 分支带了 `if display` 守卫，
+  仅对内建 `Display` 接口解包到 `root`，对所有用户自定义接口直接返回 `false`，导致合法调用
+  误报 `L0093 type argument does not satisfy its interface bound`；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/generic.rs`：
+  `infer_unit_type_arguments_tracking` 在模板为 `UnitTypeKind::Nominal`（如 `lib.Maybe<T>`）、
+  实参为 `UnitTypeKind::EnumCase { root, .. }`（如细化后的 `lib.Maybe.Some`）时未递归解包 `root`，
+  导致泛型枚举实参推导失败。
+
+最小修复：
+- `type_refs.rs`：移除 `matches_interface` 中 `UnitTypeKind::EnumCase { root, .. }` 的 `if display`
+  守卫，使其与 `StaticSelf` 一致地对所有接口转发至 `root`；
+- `calls/generic.rs`：在保留裸类型参数 `T` 保留流细化契约（`unit_generic_body_closed_enum_refinement_is_an_actual_seed`）的前提下，
+  在 `match (template, actual)` 中补充 `(UnitTypeKind::Nominal { .. }, UnitTypeKind::EnumCase { root, .. })`
+  分支，将实参解包至 `*root` 后继续推导名义类型实参。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::smart_casted_enum_case_satisfies_user_interface_bounds`：
+  修前红测对 4 处用户接口上界调用全部复现 `L0093`，修后正反文件顺序覆盖 `callGreet(c)`、
+  `Holder(c)`、`enum` 内 `passGreet(this)` 与 `takeMaybe(m, ...)` 并通过 `validate()`，
+  同时锁定未实现接口的智能转换枚举（`lib.Plain`）仍精确报 `L0093`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 311 项（含既有 `unit_generic_body_closed_enum_refinement_is_an_actual_seed`）、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针覆盖 `callGreet(c)`、`val h = Holder(c); h.item.greet()` 与 `takeMaybe(m, ...)` 全部退出 0（原生 `kovenc run` 命中的 `UnsupportedNode` 为既定后端泛型枚举降级边界，非 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+
+## 585. R2 包限定顶层函数与内建成员名冲突时的 UnsupportedBody 修复
+
+在 `880d50f7` 上，跨包探针 `lib.clone(1)`、`lib.inv(1)`、`lib.toLong(1)`、`lib.share(1)`、
+`lib.add(1)`、`lib.clear(1)`、`lib.removeAt(1)`、`lib.removeLast(1)`、`lib.removeFirst(1)`、
+`lib.insertAt(1)` 以及嵌套包路径 `lib.sub.clone(1)` / `lib.sub.inv(1)` / `lib.sub.share(1)` /
+`lib.sub.add(1)` 全部在真实 `kovenc check --project` 中以退出码 2 崩溃，返回内部错误
+`UnsupportedBody`（指向包名 `lib`）。同源 `lib.get(1)` 正常通过，因为仅 `map.rs` 的
+`check_map_method_call` 在检查 receiver 前跳过了已解析的 `UnitReferenceTarget::Package(_)`
+路径。
+
+根因：
+- `calls.rs` 与 `container.rs` 的内建成员调用分发钩子（`integer.rs::check_integer_operation_call`、
+  `string.rs::check_string_clone_call`、`rc.rs::check_rc_share_call` 与
+  `container_operations.rs::prepare_mutable_list_method_call`）在普通 `Namespace::Value`
+  引用解析之前执行；
+- 四处钩子匹配到成员名后均直接调用 `self.check_expression(source, receiver, ...)`，当
+  `receiver` 为已解析的包路径前缀（命名空间而非运行期值）时触发 `UnsupportedBody` ICE。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/map.rs`：
+  将既有包路径接收者判断抽取为共享辅助函数 `is_resolved_package_receiver`，在
+  `check_map_method_call` 中复用；
+- `container_operations.rs`、`integer.rs`、`string.rs`、`rc.rs`：在调用
+  `self.check_expression(source, receiver, ...)` 之前统一守卫
+  `self.is_resolved_package_receiver(source, receiver)?`，命中包路径时立即返回 `Ok(None)`，
+  交由后续常规 `Namespace::Value` 顶层函数调用解析处理。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::package_qualified_calls_colliding_with_intrinsic_member_names_do_not_ice`：
+  修前红测复现 `UnsupportedBody`，修后覆盖单层包、嵌套包、伴生对象与单例对象共 23 处冲突调用，
+  正反文件输入顺序完全一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 312 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实多文件 `kovenc check --project` 23 路全量退出 0，19 路非伴生调用
+  （单层包 + 嵌套包 + `lib.Counter`）原生 `kovenc run --project` 退出 0 且精确输出 `377`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、
+  全量 conformance 或 Linux sanitizer。
+
+## 586. R2 智能转换枚举在 Box / Rc 与顺序容器首元素推导中的放宽修复
+
+在 `9f3a360c` 上，`when` 分支内被智能转换为 `UnitTypeKind::EnumCase { case, root }` 的枚举值
+传入无显式类型实参的 `Box(c)`、`Rc(c)`、`listOf(c, ...)`、`arrayOf(c, ...)` 或
+`mutableListOf(c)` 时，内部细化类型 `EnumCase` 泄漏为容器/堆存储的元素类型实参：
+- `Box(c)` 与 `Box(m)` 在 `construction/intrinsic.rs::is_concrete_boxable` 处因仅匹配
+  `UnitTypeKind::Nominal` 而误报 `L0117 Box type argument must be a concrete value class or enum class instance`；
+- `Rc(c)` 与 `Rc(m)` 产出非法的 `Rc<EnumCase>`，传递给 `Rc<Color>` / `Rc<Maybe<Int>>` 参数时报 `L0084`；
+- `listOf(c, lib.Color.Blue)`、`arrayOf(c, lib.Color.Blue)`、`mutableListOf(c); mut.add(lib.Color.Blue)`
+  与 `listOf(m, lib.Maybe.None)` 因首元素推导出 `EnumCase`，后续同枚举兄弟变体报 `L0084` 或 `L0144`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction/intrinsic.rs`：
+  新增共享辅助函数 `widen_inferred_storage_type`，将 `EnumCase { root, .. }`（及 `Nullable(EnumCase { root, .. })`）
+  放宽为根枚举类型 `root`（或 `Nullable(root)`），并在 `check_intrinsic_construction` 无显式类型实参推导分支调用；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/container.rs`：
+  在 `check_list_form_construction` 从首元素推导容器元素类型时调用 `widen_inferred_storage_type`。
+  局部 `val` 别名（如 `val cur = m; cur.item`）与既有 `when` 流细化契约保持不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::intrinsic_box_rc::smart_casted_enum_case_widens_for_inferred_box_rc_and_container_elements`：
+  修前红测复现 8 条诊断（`L0117` ×2、`L0084` ×5、`L0144` ×1），修后覆盖跨包普通枚举 `lib.Color`
+  与泛型枚举 `lib.Maybe<Int>` 的 `Box`/`Rc`/`listOf`/`arrayOf`/`mutableListOf`，正反文件顺序一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 313 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针全部退出 0（原生 `kovenc run` 命中的 `UnsupportedNode`
+  为既定后端枚举容器/Box 降级边界，非前端 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`intrinsic.rs` 277 行、`container.rs` 635 行、`intrinsic_box_rc.rs` 575 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 587. R2 智能转换枚举初始化无标注 `var` 时的根类型放宽修复
+
+在 `84413956` 上，`when` 分支内以智能转换后的枚举值初始化无显式类型标注的可变局部变量
+（`var cur = c` / `var cur = m`）时，`checker.rs::check_local_variable` 直接把内部流细化类型
+`UnitTypeKind::EnumCase { case, root }` 写入符号的声明存储类型：
+- 随后给 `cur` 重新赋同枚举兄弟变体（`cur = lib.Color.Blue` / `cur = lib.Maybe.None`）时，
+  分别误报 `L0084`（并暴露内部 `EnumCase { ... }` 调试串）或 `L0144`；
+- 将 `&cur` 传入 `inout target: lib.Color` / `inout target: lib.Maybe<Int>` 形参时同样误报 `L0084`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker.rs`：
+  在 `check_local_variable` 推导无显式标注的 `VariableKind::Var` 存储类型时复用
+  `widen_inferred_storage_type`，将 `EnumCase { root, .. }` 放宽为根枚举类型 `root`，同时保持
+  不可变 `val` 别名（如 `val alias = m; alias.value`）的流细化语义不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::assignments::mutable_var_inferred_from_smart_casted_enum_case_widens_to_root_enum`：
+  修前红测复现 4 条诊断（`L0084` ×3、`L0144` ×1），修后覆盖跨包普通枚举 `lib.Color` 与泛型枚举
+  `lib.Maybe<Int>` 的无标注 `var` 重赋值、`&cur` `inout` 传递及不可变 `val alias = m; alias.value`
+  正控，正反文件顺序一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 314 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 0（原生 `kovenc run` 命中的
+  `UnsupportedNode` 为既定后端枚举降级边界，非前端 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`checker.rs` 995 行、`assignments.rs` 627 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 588. R1/R2 同文件枚举 `companion` 方法解析与私有可见性修复
+
+在 `4f894e8a` 上，同文件 `enum class` 的伴生方法调用（包括公开的 `Color.defaultColor()` 与枚举/伴生
+内部的 `Color.secret()`）在 Phase 1 名称解析即全部误报 `L0080: unresolved enum case value`，枚举外调用
+私有伴生方法也同样误报为未解析变体而非私有成员诊断。根因在于
+`crates/lang-frontend/src/name_resolution/resolver.rs::has_companion_constant` 仅匹配
+`Item::Constant`，漏掉了 `Item::Function`，导致 `resolver/expression.rs` 在遇到枚举名作为接收者的成员
+访问时将其提前判为未解析变体。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/resolver.rs`：将 `has_companion_constant` 泛化为
+  `has_companion_member`，同时匹配伴生块中的 `Item::Constant` 与 `Item::Function`；
+- `crates/lang-frontend/src/name_resolution/resolver/expression.rs`：在枚举成员解析分支改调
+  `has_companion_member`，将伴生方法的重载选择与私有可见性交由 Phase 2 统一处理。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::same_file_enum_companion_method_calls_and_privacy_resolve`：
+  修前红测复现 Phase 1 `Unresolved`（`Color.secret` / `Color.defaultColor` / `Color.viaCompanion`）；
+  修后覆盖同文件公开与枚举/伴生内部伴生方法调用（5 个调用描述符，通过 `validate_constants()`）、
+  枚举外私有伴生方法报 `L0080: member is private to its declaring classifier` 及不存在变体
+  `Color.Missing` 保持 `L0080: unresolved enum case value`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 315 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实项目 `kovenc check --project` 正控退出 0，外部私有调用负控退出 1 并精确报告
+  `L0080: member is private to its declaring classifier` 及声明处 label；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`resolver.rs` 924 行、`expression.rs` 201 行、`source_construction.rs` 551 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 589. R2 无括号载荷枚举变体报 `L0121` 而非泄漏 `L0165`
+
+在 `05428ed6` 上，携带载荷参数的枚举变体被当作裸值引用而未提供构造括号时（如 `Shape.Circle`、
+`lib.Maybe.Some`，或枚举体内的裸 `Circle`），`check_bare_enum_construction` 在检测到
+`!shape.parameters.is_empty()` 后直接返回 `Ok(None)`，导致：
+- 限定形式（`Shape.Circle` / `lib.Maybe.Some`）落入 `members.rs` 返回 `Deferred(MemberAccess)`，
+  在最终准入阶段向用户泄漏 `L0165: type checking could not complete: the member's type is unresolved`；
+- 枚举体内裸 `Circle` 则落入普通名字查找并误报 `L0084`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`：
+  在 `check_bare_enum_construction` 中，当枚举变体声明了载荷参数时直接发射 `L0121`
+  （`enum case constructor requires payload arguments`，附变体声明处 label）并返回失败构造，
+  同时将 `complete_construction_expected` 迁至 `construction/bounds.rs` 保持主文件低于 1000 行；
+- `crates/lang-frontend/src/type_checking/final_admission/walk/call.rs` 与
+  `crates/lang-frontend/src/type_checking/final_admission/adapters.rs`：
+  在 `rejected_bare_enum_case` 中纳入 `CALL_ARGUMENT_ARITY`（`L0121`）并放宽载荷变体匹配，
+  使最终准入识别已拒绝的裸枚举构造并恢复静态限定符，不触发缺失事实内部错误或额外 `L0165`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::bare_payload_enum_case_without_call_reports_l0121_instead_of_l0165`：
+  修前红测复现 `Circle` 误报 `L0084` 且 `Shape.Circle` / `lib.Maybe.Some` 缺失主体诊断并泄漏 `L0165`；
+  修后验证三处均精确报 `L0121`、`complete_compilation_unit_types` 返回三条 `L0121` 且零 `L0165`，
+  同时 `Shape.Point` / `Shape.Circle(5)` / `lib.Maybe.None` / `lib.Maybe.Some(7)` 4 处合法构造正常发布；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 316 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 负控退出 1 并精确报两条 `L0121`（含跨文件声明 label，
+  零 `L0165`），正控退出 0；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`construction.rs` 963 行、`bounds.rs` 211 行、`call.rs` 133 行、`adapters.rs` 992 行、
+  `source_construction.rs` 633 行，均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。
+  未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 590. R1 同文件不存在枚举变体去重（消除重复 `L0080`）
+
+在 `cdd2c9b5` 上，同文件引用不存在的枚举变体（如 `Color.Missing` 或 `Color.Missing()`）时，
+Phase 1 局部解析器已在 `Missing` Span 上发射 `L0080: unresolved enum case value` 并登记
+`ReferenceTarget::Unresolved`，随后 `qualified.rs::resolve_local_constant_path` 看到
+`targets.is_empty() && spans.len() == 2` 又在同一 Span 额外发射一条重复的
+`L0080: unresolved qualified name`。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`：
+  在 `resolve_local_constant_path` 的 `targets.is_empty()` 分支先检查局部解析是否已为 `spans[1]`
+  的 `Namespace::Value` 登记 `ReferenceTarget::Unresolved`；若已登记则不再重复发射
+  `unresolved qualified name`，同时保留普通类缺失静态成员（如 `Holder.unknown`）的单条
+  `L0080: unresolved qualified name`。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::same_file_missing_enum_case_emits_single_l0080_without_duplicate`：
+  修前红测复现 5 条诊断（`Color.Missing` 与 `Color.Missing()` 各双报 `L0080`），修后精确收缩为 3 条
+  （两处 `unresolved enum case value` + `Holder.unknown` 的单条 `unresolved qualified name`）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 317 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实项目 `kovenc check --project` 对 `Color.Missing` / `Color.Missing()` 退出 1 且每处
+  仅报单条 `L0080: unresolved enum case value`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`qualified.rs` 796 行、`source_construction.rs` 688 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 591. R2 智能转换枚举在泛型调用与名义构造器推导中的根类型放宽
+
+在 `a267b55f` 上，智能转换后的枚举值（流类型为内部 `UnitTypeKind::EnumCase { case, root }`）参与泛型
+调用与名义泛型构造器类型实参推导时存在两类缺陷：
+- 多实参泛型调用将 `EnumCase` 与根枚举或兄弟变体绑定到同一类型参数 `T` 时（如 `pick(c, lib.Color.Blue)`、
+  `pick(lib.Color.Blue, c)`、`pick(m, lib.Maybe.Some(2))`），`calls/generic.rs::infer_unit_type_arguments_tracking`
+  因 `previous != actual` 误报 `L0140`；
+- 名义泛型构造器（如 `lib.Holder(c)`、`lib.Pair(c, lib.Color.Blue)`）直接把 `EnumCase` 写入泛型存储实参，
+  导致双实参构造误报 `L0144`，单实参 `val h = lib.Holder(c)` 推导出内部 `Holder<EnumCase>` 并在传给
+  `Holder<lib.Color>` 时误报 `L0084`（且报错信息出现 `expected declaration#N, found declaration#N`）。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/generic.rs`：
+  新增 `common_enum_root` 并在 `infer_unit_type_arguments_tracking` 遇到已有绑定与新实参不同时，
+  若二者共享同一根枚举（`EnumCase` 与 `root` 或同根兄弟 `EnumCase`），将 `substitutions[T]` 放宽至共同根
+  枚举类型 `root`，同时保留单实参泛型函数 `probe(shape)` 的流细化种子合同
+  （`unit_generic_body_closed_enum_refinement_is_an_actual_seed` 不变）；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs`：
+  在 `infer_construction_instance` 推导名义构造器实参前调用 `widen_inferred_storage_type(actual)`，
+  确保泛型名义存储字段实参与 §586 的 `Box`/`Rc`/顺序容器保持一致。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::generics::generic_call_and_constructor_inference_widen_smart_casted_enum_case_to_root`：
+  修前红测复现 6 条诊断（`L0140` ×3、`L0144` ×1、`L0084` ×2），修后覆盖跨包 `lib.Color` 与泛型枚举
+  `lib.Maybe<Int>` 的泛型函数双序推导、名义 `Pair`/`Holder` 构造及后续参数传递，正反文件顺序一致并通过
+  `validate()`，且负控 `pick(c, 42)` / `lib.Pair(c, 42)` 继续精确报 `L0140` / `L0144`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 0；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`generic.rs` 803 行、`construction.rs` 964 行、`generics.rs` 609 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 592. R1 跨文件私有静态成员诊断与声明标签统一
+
+在 `55413e64` 上，跨文件访问 `object` / `class` / `enum class` 的私有静态或伴生方法（如
+`lib.Util.hidden()`、`lib.Host.secret()`、`lib.Color.hiddenColor()`、`Color.hiddenColor()`）时，
+`qualified.rs::resolve_static_tail` 仅按 `include_private = false` 查询并在为空时统一回退到
+`replace_qualified_root_with_error`，导致误报无声明标签的 `L0080: unresolved qualified name`，与同文件
+私有伴生诊断（`L0080: member is private to its declaring classifier` + `private member declared here`
+声明标签）不一致。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/qualified.rs`：
+  在 `resolve_static_tail` 的 `resolved.is_empty()` 分支中，保留带父接口单例延迟至 Phase 2 的既有路径后，
+  再按 `include_private = true` 检查是否存在同名私有静态成员；若存在，则调用新增的
+  `replace_qualified_root_with_private_member` 发射 `L0080: member is private to its declaring classifier`
+  并附加跨文件声明处 label（`private member declared here`）；真正不存在的成员（如 `lib.Color.Missing`）
+  及既有公私重载并存场景保持原行为不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_name_resolution::cross_file_private_static_member_reports_privacy_message_and_declaration_label`：
+  修前红测复现 4 处跨文件私有成员均报无标签 `unresolved qualified name`，修后 4 处均精确报
+  `L0080: member is private to its declaring classifier` 且各带 1 条声明标签，`lib.Color.Missing` 保持
+  无标签 `L0080: unresolved qualified name`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 20 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实跨包 `kovenc check --project` 探针退出 1，4 处跨文件私有静态成员均精确报告
+  `L0080: member is private to its declaring classifier` 及 `src/lib/models.ko` 声明处 label；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`qualified.rs` 837 行、`multifile_name_resolution.rs` 804 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 593. PR #506 P2（`x.field` 引用表同键二分范围查询）与包名当值/接收者诊断收敛（`SPEC-0392` E5 收尾）
+
+PR #506 复审指出两个问题：
+1. 普通 `x.field` / `x.method()` 在 `final_admission`（`adapters.rs::Unit::static_qualifier`、`Unit::package_qualifier`）
+   和 `BodyChecker`（`map.rs::is_resolved_package_receiver`、`construction.rs::construction_target`）每次都会
+   线性扫描整个编译单元 `references` 表，随引用数与成员访问数同步增长呈 $O(M \times R)$ 平方开销；而 `CompilationUnitNames::references()`
+   本来已按 `(source_unit.key(), span.start(), span.end(), namespace)` 排序，可直接复用同键二分范围查询而无需另建索引。
+2. 把包名当值或接收者时（如 `val bad = lib.overloaded` 在名称解析有效时由 `check_member` 进入 `name_type`，
+   或 `val x = lib.missing` / `lib.sub` / `lib.sub.missing` 在恢复路径中 `spans[0]` 被 `suppressed_unresolved` 抑制），
+   `BodyChecker::name_type` 因 `Namespace::Value`/`Type` 均未命中而返回 `CompilationUnitTypeError::UnsupportedBody`，
+   上报内部错误而非正常源码诊断。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/compilation_unit/names_model.rs`：
+  新增 `CompilationUnitNames::references_at(&self, source: SourceUnitId, span: Span) -> &[UnitNameReference]`，
+  复用与 `references` 排序完全一致的 `(unit.key(), span.start(), span.end())` 键执行两次 `partition_point` 二分范围查询。
+- `crates/lang-frontend/src/type_checking/final_admission/adapters.rs` 与 `walk.rs`：
+  `Unit::static_qualifier` 与 `Unit::package_qualifier` 改用 `self.names.names().references_at(self.source, span)`；
+  `walk.rs` 的 `Expression::Name` 对空 `self.poisoned` 集合短路跳过 `referenced_symbol` 查询。
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/map.rs`、`construction.rs` 与 `checker.rs`：
+  新增 `BodyChecker::is_package_reference` 复用 `self.names.references_at(source, span)`，替换 `map.rs` 与 `construction.rs`
+  中的全表线性扫描；并在 `checker.rs::name_type` 未命中 `Value`/`Type` 声明时，对 `is_package_reference` 发射
+  `L0080: package name cannot be used as a value` 并返回 `error_type()`，对 `UnitReferenceTarget::Unresolved` 或
+  已有名称错误抑制后的空引用返回 `error_type()`，不再抛出 `UnsupportedBody` 内部错误。
+- `crates/lang-frontend/tests/final_type_admission/member_qualifier_scaling.rs`（注册于 `final_type_admission.rs`）：
+  新增规模回归（120 vs 480 个成员访问同步验证 `references_at` 二分范围命中与 `complete_compilation_unit_types` 完成）、
+  普通接收者缺失成员负对照（`x.missing` 仍报 `L0165`），以及包名当值/接收者回归（覆盖 `lib.overloaded` 及恢复路径下的
+  `lib`、`lib.missing`、`lib.sub`、`lib.sub.missing`、`(lib).helper()`、`lib?.helper()`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 318 项、`multifile_name_resolution` 20 项、
+  `final_type_admission` 67 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动 Rust 文件行数检查（全部 ≤ 995 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 594. PR #506 Refine 引用表同键二分复用、访问计数规模回归与 `private`/`EnumCase` 同源码对照（`SPEC-0392` E5 收尾）
+
+在 `40690e22` 上完成 PR #506 复审要求的两项核查：
+
+1. **Refine 引用表全表扫描收口与访问计数规模回归**：
+   - `crates/lang-codegen/src/ssa/refine/subset/` 中 `expression.rs::package_qualifier`、
+     `field.rs::object_name` 与 `callable.rs::known_function` 仍直接线性扫描
+     `self.inputs.names.names().references().iter()`，此前仅在 `lang-frontend` 的规模回归无法触及该路径。
+   - 在 `crates/lang-codegen/src/ssa/refine/subset.rs` 新增 `Checker::references_at(span)` 复用
+     `CompilationUnitNames::references_at(self.inputs.source_unit, span)`，并在 `#[cfg(test)]`
+     下通过 `single_receiver_work_count.rs` 的 `Counts::{subset_reference_probes, subset_reference_rows}`
+     记录实际探针次数与访问行数。
+   - 新增 `crates/lang-codegen/src/ssa/refine/subset/reference_scaling_probe.rs`
+     （`refine_subset_reference_queries_scale_without_full_table_scan`）：
+     以跨包 `lib.Singleton`、`lib.Box` 与本地函数值 `inc` 构建 `N = 16` 与 `N = 64` 两档输入并实际走
+     `lower_scalar_unit_with_entry` + `verify_program`，验证引用表从 `211` 增至 `787` 时，
+     实际访问行数仅从 `probes=50, rows=67` 线性增至 `probes=194, rows=259`（每探针约 1.34 行），
+     未出现 $O(N \times R)$ 全表扫描。
+
+2. **同源码 `base`（`e428bc5d`）vs `head`（`40690e22`）`private` 与 `EnumCase` 对照**：
+   - 以同一跨包/同文件源码矩阵在 `e428bc5d` 与 `40690e22` 分别构建 `kovenc check --project` 实测：
+     - `private` 伴生常量（`lib.Host.SECRET` 与同文件 `L.S`）：两端均一致报无标签
+       `L0154: associated constant is private to its declaring classifier`，属旧行为而非本 PR 回归；
+       实例私有字段/方法与 `h?.secretMethod()` 两端均一致报 `L0080` + 声明标签；`head` 在跨文件/同文件
+       私有静态与伴生方法及 `EnumCase` 私有方法（`col.hidden()`）上已收敛为 `L0080` + 声明标签。
+     - `EnumCase`：分支合流（`if (flag) c else lib.Color.Blue`）与兄弟判等（`c == lib.Color.Blue`）
+       在 `base` 与 `head` 均退出 0；此前 `base` 失败的 5 项（成员调用 `L0165`、泛型调用推导 `L0140`、
+       名义构造 `L0080`、`var` 重赋值 `L0084`、`listOf` `L0084`）在 `head` 均通过且退出 0。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-codegen --lib ssa::refine::`：104 passed、0 failed、60 ignored（CI-only 故障注入）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
+  改动文件行数检查（全部 ≤ 991 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不合入或推送。

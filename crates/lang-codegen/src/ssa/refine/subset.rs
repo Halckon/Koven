@@ -14,6 +14,8 @@ pub(super) mod named_route;
 mod nullable_when;
 mod owned_receiver_sequence_route;
 mod range_borrow;
+#[cfg(test)]
+mod reference_scaling_probe;
 mod scalar_text;
 mod when_control;
 mod whole_nominal_exit;
@@ -559,6 +561,23 @@ impl Checker<'_, '_> {
             .references
             .get(&(span.start(), span.end()))
             .copied()
+    }
+
+    pub(super) fn references_at(
+        &self,
+        span: lang_frontend::source::Span,
+    ) -> &[lang_frontend::name_resolution::UnitNameReference] {
+        let slice = self
+            .inputs
+            .names
+            .names()
+            .references_at(self.inputs.source_unit, span);
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| {
+            c.subset_reference_probes += 1;
+            c.subset_reference_rows += slice.len();
+        });
+        slice
     }
 
     fn statement(&mut self, statement: StatementId) -> bool {

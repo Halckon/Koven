@@ -55,6 +55,9 @@ impl BodyChecker<'_> {
         let Some((operation_kind, target_builtin)) = integer_member(member) else {
             return Ok(None);
         };
+        if self.is_resolved_package_receiver(source, receiver)? {
+            return Ok(None);
+        }
         let deferred = self.deferred_facts.len();
         let receiver_result = self.check_expression(source, receiver, None, None, return_type)?;
         if !matches!(

@@ -360,7 +360,7 @@ impl BodyChecker<'_> {
             });
         }
         if let Some(declaration_span) =
-            self.inaccessible_member_span(receiver_result.ty, name_span)?
+            self.inaccessible_member_span(source, receiver, receiver_result.ty, name_span)?
         {
             self.emit_private_member_access(name_span, declaration_span)?;
             return Ok(ExpressionCheck {
@@ -547,12 +547,17 @@ impl BodyChecker<'_> {
 
     fn inaccessible_member_span(
         &self,
+        source: SourceUnitId,
+        receiver: ExpressionId,
         receiver_type: UnitTypeId,
         name_span: Span,
     ) -> Result<Option<Span>, CompilationUnitTypeError> {
         let mut receiver_type = receiver_type;
-        while let Some(UnitTypeKind::Nullable(inner) | UnitTypeKind::StaticSelf(inner)) =
-            self.signatures.types().get(receiver_type)
+        while let Some(
+            UnitTypeKind::Nullable(inner)
+            | UnitTypeKind::StaticSelf(inner)
+            | UnitTypeKind::EnumCase { root: inner, .. },
+        ) = self.signatures.types().get(receiver_type)
         {
             receiver_type = *inner;
         }
@@ -566,6 +571,32 @@ impl BodyChecker<'_> {
             .sources
             .slice(name_span)
             .map_err(TypeCheckingError::from)?;
+        let receiver_node = self
+            .file(source)
+            .ast()
+            .expressions()
+            .get(receiver)
+            .map_err(TypeCheckingError::from)?;
+        let receiver_span = match receiver_node.payload() {
+            crate::parser::Expression::Member { name_span, .. } => *name_span,
+            _ => receiver_node.span(),
+        };
+        let static_owner = match self.reference(source, receiver_span, Namespace::Type) {
+            Some(UnitReferenceTarget::Declaration(declaration)) => Some(*declaration),
+            _ => None,
+        };
+        if static_owner == Some(owner.declaration())
+            && owner.kind() != crate::type_checking::NominalKind::Object
+        {
+            return Ok(owner
+                .companion_members()
+                .iter()
+                .find(|callable| {
+                    callable.name() == name
+                        && callable.visibility() == DeclarationVisibility::Private
+                })
+                .map(UnitCallableSignature::name_span));
+        }
         Ok(owner
             .fields()
             .iter()

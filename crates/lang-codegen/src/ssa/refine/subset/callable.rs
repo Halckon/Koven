@@ -147,32 +147,25 @@ impl Checker<'_, '_> {
             && self
                 .expression_type(root)
                 .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::Function { .. })))
-            && self
-                .inputs
-                .names
-                .names()
-                .references()
-                .iter()
-                .any(|reference| {
-                    reference.source_unit() == self.inputs.source_unit
-                        && reference.span() == node.span()
-                        && reference.namespace() == Some(Namespace::Value)
-                        && match (target, reference.target()) {
-                            (
-                                UnitCallableTarget::Declaration(expected),
-                                UnitReferenceTarget::Declaration(actual),
-                            ) => expected == *actual,
-                            (
-                                UnitCallableTarget::Declaration(expected),
-                                UnitReferenceTarget::OverloadSet(actual),
-                            ) => actual.contains(&expected),
-                            (
-                                UnitCallableTarget::Symbol(expected),
-                                UnitReferenceTarget::Symbol(actual),
-                            ) => expected == *actual,
-                            _ => false,
-                        }
-                })
+            && self.references_at(node.span()).iter().any(|reference| {
+                reference.source_unit() == self.inputs.source_unit
+                    && reference.namespace() == Some(Namespace::Value)
+                    && match (target, reference.target()) {
+                        (
+                            UnitCallableTarget::Declaration(expected),
+                            UnitReferenceTarget::Declaration(actual),
+                        ) => expected == *actual,
+                        (
+                            UnitCallableTarget::Declaration(expected),
+                            UnitReferenceTarget::OverloadSet(actual),
+                        ) => actual.contains(&expected),
+                        (
+                            UnitCallableTarget::Symbol(expected),
+                            UnitReferenceTarget::Symbol(actual),
+                        ) => expected == *actual,
+                        _ => false,
+                    }
+            })
     }
 
     pub(super) fn lambda_formation(&self, lambda: ExpressionId) -> bool {

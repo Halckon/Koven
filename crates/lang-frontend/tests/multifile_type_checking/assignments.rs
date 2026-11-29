@@ -561,3 +561,67 @@ fn failed_and_ambiguous_assignment_trials_leak_no_candidate_facts() {
     }
     assert!(forward.validate().is_err());
 }
+
+#[test]
+fn mutable_var_inferred_from_smart_casted_enum_case_widens_to_root_enum() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Color { Red, Blue }\n\
+         enum class Maybe<T> { Some(value: T), None }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun setBlue(inout target: lib.Color): Unit { target = lib.Color.Blue }\n\
+         fun setNone(inout target: lib.Maybe<Int>): Unit { target = lib.Maybe.None }\n\
+         fun runColor(c: lib.Color): lib.Color = when (c) {\n\
+             is lib.Color.Red -> {\n\
+                 var cur = c\n\
+                 cur = lib.Color.Blue\n\
+                 setBlue(&cur)\n\
+                 cur\n\
+             }\n\
+             is lib.Color.Blue -> c\n\
+         }\n\
+         fun runMaybe(m: lib.Maybe<Int>): Int = when (m) {\n\
+             is lib.Maybe.Some -> {\n\
+                 val alias = m\n\
+                 val kept = alias.value\n\
+                 var cur = m\n\
+                 cur = lib.Maybe.None\n\
+                 setNone(&cur)\n\
+                 kept\n\
+             }\n\
+             is lib.Maybe.None -> 0\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("mutable var inferred from smart-casted enum type checks cleanly");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed mutable var inferred from smart-casted enum type checks cleanly");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.assignments(), reverse.assignments());
+    assert_eq!(forward.calls(), reverse.calls());
+    assert!(forward.validate().is_ok());
+}

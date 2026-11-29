@@ -402,6 +402,9 @@ mod iteration_recovery;
 #[path = "final_type_admission/primitive_arity.rs"]
 mod primitive_arity;
 
+#[path = "final_type_admission/member_qualifier_scaling.rs"]
+mod member_qualifier_scaling;
+
 #[test]
 fn legacy_final_admission_rejects_a_changed_environment_in_the_same_name_domain() {
     use lang_frontend::type_checking::{FinalTypeAdmissionError, complete_file_types};

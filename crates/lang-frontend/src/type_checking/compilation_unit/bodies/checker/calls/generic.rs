@@ -584,11 +584,15 @@ impl BodyChecker<'_> {
                 return Ok(());
             }
             return match substitutions.get(parameter).copied() {
-                Some(previous)
-                    if previous != actual
-                        && (pending.is_none() || !self.types_could_be_equal(previous, actual)) =>
-                {
-                    Err(*parameter)
+                Some(previous) if previous != actual => {
+                    if let Some(common_root) = self.common_enum_root(previous, actual) {
+                        substitutions.insert(*parameter, common_root);
+                        Ok(())
+                    } else if pending.is_none() || !self.types_could_be_equal(previous, actual) {
+                        Err(*parameter)
+                    } else {
+                        Ok(())
+                    }
                 }
                 Some(_) => Ok(()),
                 None => {
@@ -681,6 +685,16 @@ impl BodyChecker<'_> {
                     pending,
                 )
             }
+            (Some(UnitTypeKind::Nominal { .. }), Some(UnitTypeKind::EnumCase { root, .. })) => self
+                .infer_unit_type_arguments_tracking(
+                    template,
+                    *root,
+                    parameters,
+                    substitutions,
+                    origins,
+                    origin,
+                    pending,
+                ),
             (
                 Some(UnitTypeKind::Intrinsic {
                     constructor: template_constructor,
@@ -772,5 +786,18 @@ impl BodyChecker<'_> {
         };
         active.remove(&ty);
         result
+    }
+
+    fn common_enum_root(&self, left: UnitTypeId, right: UnitTypeId) -> Option<UnitTypeId> {
+        let root_of = |ty| match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => Some(*root),
+            _ => None,
+        };
+        match (root_of(left), root_of(right)) {
+            (Some(r1), Some(r2)) if r1 == r2 => Some(r1),
+            (Some(r), None) if r == right => Some(r),
+            (None, Some(r)) if r == left => Some(r),
+            _ => None,
+        }
     }
 }

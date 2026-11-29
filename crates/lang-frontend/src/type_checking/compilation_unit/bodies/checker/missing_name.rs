@@ -11,6 +11,30 @@ use crate::{
 };
 
 impl BodyChecker<'_> {
+    pub(super) fn fallback_name_type(
+        &mut self,
+        source: SourceUnitId,
+        span: Span,
+    ) -> Result<UnitTypeId, CompilationUnitTypeError> {
+        if self.is_package_reference(source, span) {
+            self.emit(
+                codes::UNRESOLVED_NAME,
+                "package name cannot be used as a value",
+                span,
+            )?;
+            return Ok(self.error_type());
+        }
+        let references = self.names.references_at(source, span);
+        if references
+            .iter()
+            .any(|reference| matches!(reference.target(), UnitReferenceTarget::Unresolved))
+            || (references.is_empty() && !self.names.diagnostics().is_empty())
+        {
+            return Ok(self.error_type());
+        }
+        Err(CompilationUnitTypeError::UnsupportedBody(span))
+    }
+
     pub(super) fn diagnosed_missing_name(&self, source: SourceUnitId, name: NameMarker) -> bool {
         diagnosed_missing_name(self.file(source), name)
     }
