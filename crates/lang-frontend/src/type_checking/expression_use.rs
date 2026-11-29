@@ -5,6 +5,12 @@ use crate::{
     parser::{Expression, ParameterModeMarker, ParsedFile, Statement},
 };
 
+use super::expression_use_kernel::{
+    ControlTailAction, ControlTailKind, ExpressionNodeShape, InoutStorageStep,
+    StatementContainerKind, StatementPropagationKind, control_tail_action, inout_storage_step,
+    is_statement_position_element, statement_propagation_kind,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExpressionUse {
     Value,
@@ -12,21 +18,36 @@ pub(crate) enum ExpressionUse {
     InoutStorage,
 }
 
+fn expression_node_shape(expression: &Expression) -> ExpressionNodeShape {
+    match expression {
+        Expression::Group { .. } => ExpressionNodeShape::Group,
+        Expression::Name => ExpressionNodeShape::Name,
+        Expression::If { .. } => ExpressionNodeShape::If,
+        Expression::When { .. } => ExpressionNodeShape::When,
+        _ => ExpressionNodeShape::Other,
+    }
+}
+
 pub(crate) fn collect_expression_uses(parsed: &ParsedFile) -> Vec<ExpressionUse> {
     let mut uses = vec![ExpressionUse::Value; parsed.ast().expressions().len()];
     for (_, node) in parsed.ast().statements().iter() {
-        let elements = match node.payload() {
-            Statement::Block { elements } => Some((elements.as_slice(), false)),
-            Statement::LambdaBody { elements } | Statement::ControlBody { elements } => {
-                Some((elements.as_slice(), true))
+        let container = match node.payload() {
+            Statement::Block { elements } => {
+                Some((StatementContainerKind::Block, elements.as_slice()))
+            }
+            Statement::LambdaBody { elements } => {
+                Some((StatementContainerKind::LambdaBody, elements.as_slice()))
+            }
+            Statement::ControlBody { elements } => {
+                Some((StatementContainerKind::ControlBody, elements.as_slice()))
             }
             _ => None,
         };
-        let Some((elements, tail_is_value)) = elements else {
+        let Some((container_kind, elements)) = container else {
             continue;
         };
         for (index, &statement) in elements.iter().enumerate() {
-            if tail_is_value && index + 1 == elements.len() {
+            if !is_statement_position_element(container_kind, index, elements.len()) {
                 continue;
             }
             if let Ok(statement) = parsed.ast().statements().get(statement)
@@ -51,13 +72,17 @@ pub(crate) fn collect_expression_uses(parsed: &ParsedFile) -> Vec<ExpressionUse>
 fn mark_inout_storage_name(parsed: &ParsedFile, mut id: ExpressionId, uses: &mut [ExpressionUse]) {
     // Only the direct place changes use. Field receivers and index operands still read values.
     while let Ok(node) = parsed.ast().expressions().get(id) {
-        match node.payload() {
-            Expression::Group { expression } => id = *expression,
-            Expression::Name => {
+        match inout_storage_step(expression_node_shape(node.payload())) {
+            InoutStorageStep::UnwrapGroup => {
+                if let Expression::Group { expression } = node.payload() {
+                    id = *expression;
+                }
+            }
+            InoutStorageStep::MarkInoutStorage => {
                 uses[id.index()] = ExpressionUse::InoutStorage;
                 break;
             }
-            _ => break,
+            InoutStorageStep::Stop => break,
         }
     }
 }
@@ -67,24 +92,33 @@ fn mark_statement_expression(parsed: &ParsedFile, id: ExpressionId, uses: &mut [
     let Ok(node) = parsed.ast().expressions().get(id) else {
         return;
     };
-    match node.payload() {
-        Expression::Group { expression } => mark_statement_expression(parsed, *expression, uses),
-        Expression::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            mark_control_tail(parsed, *then_branch, uses);
-            if let Some(else_branch) = else_branch {
-                mark_control_tail(parsed, *else_branch, uses);
+    match statement_propagation_kind(expression_node_shape(node.payload())) {
+        StatementPropagationKind::UnwrapGroup => {
+            if let Expression::Group { expression } = node.payload() {
+                mark_statement_expression(parsed, *expression, uses);
             }
         }
-        Expression::When { entries, .. } => {
-            for entry in entries {
-                mark_control_tail(parsed, entry.body, uses);
+        StatementPropagationKind::ControlIf => {
+            if let Expression::If {
+                then_branch,
+                else_branch,
+                ..
+            } = node.payload()
+            {
+                mark_control_tail(parsed, *then_branch, uses);
+                if let Some(else_branch) = else_branch {
+                    mark_control_tail(parsed, *else_branch, uses);
+                }
             }
         }
-        _ => {}
+        StatementPropagationKind::ControlWhen => {
+            if let Expression::When { entries, .. } = node.payload() {
+                for entry in entries {
+                    mark_control_tail(parsed, entry.body, uses);
+                }
+            }
+        }
+        StatementPropagationKind::Leaf => {}
     }
 }
 
@@ -92,19 +126,26 @@ fn mark_control_tail(parsed: &ParsedFile, statement: StatementId, uses: &mut [Ex
     let Ok(node) = parsed.ast().statements().get(statement) else {
         return;
     };
-    if let Statement::Expression { expression } = node.payload() {
-        mark_statement_expression(parsed, *expression, uses);
-        return;
-    }
-    let Statement::ControlBody { elements } = node.payload() else {
-        return;
+    let (kind, has_last) = match node.payload() {
+        Statement::Expression { .. } => (ControlTailKind::Expression, false),
+        Statement::ControlBody { elements } => (ControlTailKind::ControlBody, !elements.is_empty()),
+        _ => (ControlTailKind::Other, false),
     };
-    let Some(last) = elements.last() else {
-        return;
-    };
-    if let Ok(statement) = parsed.ast().statements().get(*last)
-        && let Statement::Expression { expression } = statement.payload()
-    {
-        mark_statement_expression(parsed, *expression, uses);
+    match control_tail_action(kind, has_last) {
+        ControlTailAction::MarkExpression => {
+            if let Statement::Expression { expression } = node.payload() {
+                mark_statement_expression(parsed, *expression, uses);
+            }
+        }
+        ControlTailAction::InspectLastElement => {
+            if let Statement::ControlBody { elements } = node.payload()
+                && let Some(last) = elements.last()
+                && let Ok(statement) = parsed.ast().statements().get(*last)
+                && let Statement::Expression { expression } = statement.payload()
+            {
+                mark_statement_expression(parsed, *expression, uses);
+            }
+        }
+        ControlTailAction::Stop => {}
     }
 }

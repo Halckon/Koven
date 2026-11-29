@@ -3,6 +3,8 @@ use crate::{
     parser::{WhenCondition, WhenEntry},
 };
 
+use super::when_prefix_jumps_kernel::{when_condition_outcome, when_condition_step};
+
 /// Walk the selector prefixes that can be evaluated. The return value says
 /// whether all entries can be missed without a control transfer.
 pub(super) fn visit_when_prefix<'a>(
@@ -20,18 +22,24 @@ pub(super) fn visit_when_prefix<'a>(
 
         let mut may_match = false;
         for (index, condition) in entry.conditions.iter().enumerate() {
-            if let Some(operand) = when_operand(condition)
-                && operand_stops(operand)?
-            {
-                visit(entry, &entry.conditions[..=index], may_match);
-                return Ok(false);
-            }
-            let (yes, no) = match condition {
-                WhenCondition::Expression(operand) if !subjectful => possible_results(*operand),
-                _ => (true, true),
+            let stops = if let Some(operand) = when_operand(condition) {
+                operand_stops(operand)?
+            } else {
+                false
             };
-            may_match |= yes;
-            if !no {
+            let outcome = if stops {
+                (false, true)
+            } else {
+                match condition {
+                    WhenCondition::Expression(operand) => {
+                        when_condition_outcome(subjectful, true, possible_results(*operand))
+                    }
+                    _ => when_condition_outcome(subjectful, false, (true, true)),
+                }
+            };
+            let step = when_condition_step(may_match, stops, outcome);
+            may_match = step.may_match;
+            if step.terminates_when {
                 visit(entry, &entry.conditions[..=index], may_match);
                 return Ok(false);
             }

@@ -16,6 +16,16 @@ use crate::{
 pub(super) mod result_edges;
 mod syntactic_jumps;
 mod when_prefix;
+mod when_prefix_jumps_kernel;
+#[cfg(kani)]
+mod when_prefix_jumps_kernel_kani;
+#[cfg(test)]
+mod when_prefix_jumps_kernel_tests;
+use super::flow_effects_kernel::{
+    boolean_literal_outcomes, logical_and_child_demands, logical_and_outcomes,
+    logical_or_child_demands, logical_or_outcomes, negate_outcomes,
+    rhs_is_bypassed as kernel_rhs_is_bypassed,
+};
 use syntactic_jumps::SyntacticJumps;
 use when_prefix::{visit_when_prefix, when_operand};
 
@@ -166,7 +176,9 @@ impl<'a> SyntacticBooleanOutcomes<'a> {
             let mut values = Vec::with_capacity(self.ast.expressions().len());
             for (_, node) in self.ast.expressions().iter() {
                 let value = match node.payload() {
-                    Expression::Literal(LiteralKind::Boolean(value)) => (*value, !*value),
+                    Expression::Literal(LiteralKind::Boolean(value)) => {
+                        boolean_literal_outcomes(*value)
+                    }
                     expression => structural_outcomes(expression, |child| {
                         values.get(child.index()).copied().unwrap_or((true, true))
                     }),
@@ -206,10 +218,10 @@ impl<'a> SyntacticBooleanOutcomes<'a> {
     }
 
     pub(super) fn rhs_is_bypassed(&self, left: ExpressionId, operator: BinaryOperator) -> bool {
-        let (yes, no) = self.possible_results(left);
+        let outcomes = self.possible_results(left);
         match operator {
-            BinaryOperator::LogicalAnd => !yes,
-            BinaryOperator::LogicalOr => !no,
+            BinaryOperator::LogicalAnd => kernel_rhs_is_bypassed(outcomes, true),
+            BinaryOperator::LogicalOr => kernel_rhs_is_bypassed(outcomes, false),
             _ => false,
         }
     }
@@ -225,22 +237,19 @@ pub(super) fn structural_outcomes(
             operator: PrefixOperator::Not,
             operand,
             ..
-        } => {
-            let (yes, no) = outcomes(*operand);
-            (no, yes)
-        }
+        } => negate_outcomes(outcomes(*operand)),
         Expression::Binary {
             left,
             operator: operator @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
             right,
             ..
         } => {
-            let (yes, no) = outcomes(*left);
-            let (rhs_yes, rhs_no) = outcomes(*right);
+            let lhs = outcomes(*left);
+            let rhs = outcomes(*right);
             if *operator == BinaryOperator::LogicalAnd {
-                (yes && rhs_yes, no || (yes && rhs_no))
+                logical_and_outcomes(lhs, rhs)
             } else {
-                (yes || (no && rhs_yes), no && rhs_no)
+                logical_or_outcomes(lhs, rhs)
             }
         }
         _ => (true, true),
@@ -876,7 +885,7 @@ fn checked_boolean_outcomes(
             }
         }
         let outcome = match expression {
-            Expression::Literal(LiteralKind::Boolean(value)) => (*value, !*value),
+            Expression::Literal(LiteralKind::Boolean(value)) => boolean_literal_outcomes(*value),
             expression => structural_outcomes(expression, |child| results[&child.index()]),
         };
         results.insert(id.index(), outcome);
@@ -912,7 +921,8 @@ fn writes_on_boolean_edge(
                 operand,
                 ..
             } => {
-                pending.push((*operand, want_false, want_true));
+                let (next_true, next_false) = negate_outcomes((want_true, want_false));
+                pending.push((*operand, next_true, next_false));
             }
             Expression::Binary {
                 left,
@@ -921,17 +931,11 @@ fn writes_on_boolean_edge(
                 ..
             } => {
                 let (left_true, _) = results(*left)?;
-                let (right_true, right_false) = results(*right)?;
-                pending.push((
-                    *right,
-                    left_true && want_true && right_true,
-                    left_true && want_false && right_false,
-                ));
-                pending.push((
-                    *left,
-                    (want_true && right_true) || (want_false && right_false),
-                    want_false,
-                ));
+                let right_outcomes = results(*right)?;
+                let ((left_want_true, left_want_false), (right_want_true, right_want_false)) =
+                    logical_and_child_demands((want_true, want_false), left_true, right_outcomes);
+                pending.push((*right, right_want_true, right_want_false));
+                pending.push((*left, left_want_true, left_want_false));
             }
             Expression::Binary {
                 left,
@@ -940,17 +944,11 @@ fn writes_on_boolean_edge(
                 ..
             } => {
                 let (_, left_false) = results(*left)?;
-                let (right_true, right_false) = results(*right)?;
-                pending.push((
-                    *right,
-                    left_false && want_true && right_true,
-                    left_false && want_false && right_false,
-                ));
-                pending.push((
-                    *left,
-                    want_true,
-                    (want_true && right_true) || (want_false && right_false),
-                ));
+                let right_outcomes = results(*right)?;
+                let ((left_want_true, left_want_false), (right_want_true, right_want_false)) =
+                    logical_or_child_demands((want_true, want_false), left_false, right_outcomes);
+                pending.push((*right, right_want_true, right_want_false));
+                pending.push((*left, left_want_true, left_want_false));
             }
             _ => {}
         }

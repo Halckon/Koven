@@ -2,6 +2,10 @@
 use super::*;
 
 mod compound;
+#[cfg(kani)]
+mod compound_kani;
+#[cfg(test)]
+mod compound_tests;
 
 use compound::CompoundScan;
 

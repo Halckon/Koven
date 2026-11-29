@@ -1,4 +1,11 @@
 //! 结构化诊断模型、错误码目录与确定性聚合顺序。
+#![allow(unexpected_cfgs)]
+
+mod kernel;
+#[cfg(kani)]
+mod kernel_kani;
+#[cfg(test)]
+mod kernel_tests;
 
 use std::{error::Error, fmt};
 
@@ -405,12 +412,11 @@ impl DiagnosticCodeCatalog {
         }
 
         codes.sort_unstable_by_key(|code| code.0);
-        if let Some(code) = codes
-            .windows(2)
-            .find(|pair| pair[0] == pair[1])
-            .map(|pair| pair[0])
-        {
-            return Err(DiagnosticCodeError::DuplicateCode { code });
+        let raw_numbers: Vec<u16> = codes.iter().map(|code| code.0).collect();
+        if let Some(duplicate) = kernel::first_duplicate_in_sorted(&raw_numbers) {
+            return Err(DiagnosticCodeError::DuplicateCode {
+                code: DiagnosticCode(duplicate),
+            });
         }
 
         Ok(Self { codes })
@@ -496,10 +502,7 @@ pub enum Severity {
 
 impl Severity {
     const fn sort_rank(self) -> u8 {
-        match self {
-            Self::Error => 0,
-            Self::Warning => 1,
-        }
+        kernel::severity_sort_rank(self)
     }
 }
 
@@ -839,14 +842,11 @@ fn checked_text(
     field: TextField,
 ) -> Result<DiagnosticText, DiagnosticError> {
     let text = text.into();
-    if text.is_empty() {
-        return Err(DiagnosticError::EmptyText { field });
+    match kernel::validate_text_bytes(text.as_bytes()) {
+        kernel::TextValidation::Empty => Err(DiagnosticError::EmptyText { field }),
+        kernel::TextValidation::Multiline => Err(DiagnosticError::MultilineText { field }),
+        kernel::TextValidation::Valid => Ok(DiagnosticText(text)),
     }
-    if text.contains('\r') || text.contains('\n') {
-        return Err(DiagnosticError::MultilineText { field });
-    }
-
-    Ok(DiagnosticText(text))
 }
 
 fn validate_span(sources: &SourceMap, span: Span, role: SpanRole) -> Result<(), DiagnosticError> {
@@ -857,17 +857,11 @@ fn validate_span(sources: &SourceMap, span: Span, role: SpanRole) -> Result<(), 
 }
 
 fn parse_code(raw: &str) -> Result<DiagnosticCode, DiagnosticCodeError> {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 5 || bytes[0] != b'L' || !bytes[1..].iter().all(u8::is_ascii_digit) {
-        return Err(DiagnosticCodeError::InvalidFormat {
+    kernel::parse_code_bytes(raw.as_bytes())
+        .map(DiagnosticCode)
+        .ok_or_else(|| DiagnosticCodeError::InvalidFormat {
             code: raw.to_owned(),
-        });
-    }
-
-    let number = bytes[1..]
-        .iter()
-        .fold(0_u16, |value, digit| value * 10 + u16::from(*digit - b'0'));
-    Ok(DiagnosticCode(number))
+        })
 }
 
 #[cfg(test)]

@@ -217,42 +217,56 @@ impl NameEnvironment {
         name: String,
         kind: ExternalSymbolKind,
     ) -> Result<ExternalSymbolId, NameEnvironmentError> {
-        let namespace = if kind == ExternalSymbolKind::Type {
-            Namespace::Type
-        } else {
-            Namespace::Value
-        };
+        let namespace = super::kernel::external_namespace(kind);
         let table = if namespace == Namespace::Type {
             &mut self.types
         } else {
             &mut self.values
         };
-        if let Some(existing) = table.get_mut(&name) {
-            if kind == ExternalSymbolKind::Function
-                && let ExternalBinding::Functions(ids) = existing
-            {
+        let existing_kind = table.get(&name).map(|binding| match binding {
+            ExternalBinding::Single(_) => super::kernel::ExistingBindingKind::Single,
+            ExternalBinding::Functions(_) => super::kernel::ExistingBindingKind::Functions,
+        });
+        match super::kernel::decide_external_declare(existing_kind, kind) {
+            super::kernel::ExternalDeclareAction::Conflict => {
+                Err(NameEnvironmentError { name, namespace })
+            }
+            super::kernel::ExternalDeclareAction::AppendOverload => {
                 let symbols = Arc::make_mut(&mut self.declarations.symbols);
                 let id = ExternalSymbolId(symbols.len());
-                symbols.push(ExternalSymbol { id, name, kind });
-                ids.push(id);
-                return Ok(id);
+                symbols.push(ExternalSymbol {
+                    id,
+                    name: name.clone(),
+                    kind,
+                });
+                if let Some(ExternalBinding::Functions(ids)) = table.get_mut(&name) {
+                    ids.push(id);
+                }
+                Ok(id)
             }
-            return Err(NameEnvironmentError { name, namespace });
+            super::kernel::ExternalDeclareAction::InsertSingle => {
+                let symbols = Arc::make_mut(&mut self.declarations.symbols);
+                let id = ExternalSymbolId(symbols.len());
+                symbols.push(ExternalSymbol {
+                    id,
+                    name: name.clone(),
+                    kind,
+                });
+                table.insert(name, ExternalBinding::Single(id));
+                Ok(id)
+            }
+            super::kernel::ExternalDeclareAction::InsertFunctions => {
+                let symbols = Arc::make_mut(&mut self.declarations.symbols);
+                let id = ExternalSymbolId(symbols.len());
+                symbols.push(ExternalSymbol {
+                    id,
+                    name: name.clone(),
+                    kind,
+                });
+                table.insert(name, ExternalBinding::Functions(vec![id]));
+                Ok(id)
+            }
         }
-        let symbols = Arc::make_mut(&mut self.declarations.symbols);
-        let id = ExternalSymbolId(symbols.len());
-        symbols.push(ExternalSymbol {
-            id,
-            name: name.clone(),
-            kind,
-        });
-        let binding = if kind == ExternalSymbolKind::Function {
-            ExternalBinding::Functions(vec![id])
-        } else {
-            ExternalBinding::Single(id)
-        };
-        table.insert(name, binding);
-        Ok(id)
     }
 
     pub(crate) fn lookup(&self, namespace: Namespace, name: &str) -> Option<&ExternalBinding> {

@@ -1,4 +1,7 @@
 use super::ParameterMode;
+use super::borrow_result_kernel::{
+    ParameterBorrowStep, receiver_allows_borrow_return, step_parameter_borrow_return,
+};
 use crate::{
     parser::{
         BorrowReturnSource, FunctionForm, FunctionResultSource, NameMarker, ParameterModeMarker,
@@ -66,9 +69,7 @@ pub(crate) fn resolve_borrow_return(
         return Ok(Ok(None));
     };
     let (origin, source_span) = match syntax.source {
-        BorrowReturnSource::Receiver(span)
-            if matches!(receiver, Some(ParameterMode::Borrow | ParameterMode::Inout)) =>
-        {
+        BorrowReturnSource::Receiver(span) if receiver_allows_borrow_return(receiver) => {
             (BorrowReturnOrigin::Receiver, span)
         }
         BorrowReturnSource::Receiver(span) => {
@@ -81,17 +82,23 @@ pub(crate) fn resolve_borrow_return(
             let name = sources.slice(span)?;
             let mut source = None;
             for (index, parameter) in parameters.iter().enumerate() {
-                if let NameMarker::Present(parameter_name) = parameter.name
-                    && sources.slice(parameter_name)? == name
-                {
-                    if matches!(parameter.mode_marker, Some(ParameterModeMarker::Own(_))) {
+                let name_matches = match parameter.name {
+                    NameMarker::Present(parameter_name) => sources.slice(parameter_name)? == name,
+                    NameMarker::Missing(_) | NameMarker::Error(_) => false,
+                };
+                let is_owned = matches!(parameter.mode_marker, Some(ParameterModeMarker::Own(_)));
+                match step_parameter_borrow_return(index, name_matches, is_owned) {
+                    ParameterBorrowStep::Continue => {}
+                    ParameterBorrowStep::Accept(selected) => {
+                        source = Some(selected);
+                        break;
+                    }
+                    ParameterBorrowStep::RejectOwned => {
                         return Ok(Err(BorrowReturnIssue {
                             span,
                             message: "owned parameter cannot be a borrow result source",
                         }));
                     }
-                    source = Some(index);
-                    break;
                 }
             }
             let Some(index) = source else {
