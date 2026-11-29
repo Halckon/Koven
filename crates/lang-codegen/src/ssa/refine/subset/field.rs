@@ -768,15 +768,11 @@ impl Checker<'_, '_> {
         let Some(type_record) = declarations.get(type_decl.index()) else {
             return false;
         };
-        self.inputs
-            .names
-            .names()
-            .references()
+        self.references_at(name_span)
             .iter()
             .find(|reference| {
                 reference.source_unit() == self.inputs.source_unit
                     && reference.namespace() == Some(Namespace::Value)
-                    && reference.span() == name_span
             })
             .and_then(|reference| match reference.target() {
                 UnitReferenceTarget::Declaration(decl) => declarations.get(decl.index()),

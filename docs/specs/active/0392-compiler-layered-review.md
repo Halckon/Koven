@@ -16893,3 +16893,37 @@ PR #506 复审指出两个问题：
   `final_type_admission` 67 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动 Rust 文件行数检查（全部 ≤ 995 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 594. PR #506 Refine 引用表同键二分复用、访问计数规模回归与 `private`/`EnumCase` 同源码对照（`SPEC-0392` E5 收尾）
+
+在 `40690e22` 上完成 PR #506 复审要求的两项核查：
+
+1. **Refine 引用表全表扫描收口与访问计数规模回归**：
+   - `crates/lang-codegen/src/ssa/refine/subset/` 中 `expression.rs::package_qualifier`、
+     `field.rs::object_name` 与 `callable.rs::known_function` 仍直接线性扫描
+     `self.inputs.names.names().references().iter()`，此前仅在 `lang-frontend` 的规模回归无法触及该路径。
+   - 在 `crates/lang-codegen/src/ssa/refine/subset.rs` 新增 `Checker::references_at(span)` 复用
+     `CompilationUnitNames::references_at(self.inputs.source_unit, span)`，并在 `#[cfg(test)]`
+     下通过 `single_receiver_work_count.rs` 的 `Counts::{subset_reference_probes, subset_reference_rows}`
+     记录实际探针次数与访问行数。
+   - 新增 `crates/lang-codegen/src/ssa/refine/subset/reference_scaling_probe.rs`
+     （`refine_subset_reference_queries_scale_without_full_table_scan`）：
+     以跨包 `lib.Singleton`、`lib.Box` 与本地函数值 `inc` 构建 `N = 16` 与 `N = 64` 两档输入并实际走
+     `lower_scalar_unit_with_entry` + `verify_program`，验证引用表从 `211` 增至 `787` 时，
+     实际访问行数仅从 `probes=50, rows=67` 线性增至 `probes=194, rows=259`（每探针约 1.34 行），
+     未出现 $O(N \times R)$ 全表扫描。
+
+2. **同源码 `base`（`e428bc5d`）vs `head`（`40690e22`）`private` 与 `EnumCase` 对照**：
+   - 以同一跨包/同文件源码矩阵在 `e428bc5d` 与 `40690e22` 分别构建 `kovenc check --project` 实测：
+     - `private` 伴生常量（`lib.Host.SECRET` 与同文件 `L.S`）：两端均一致报无标签
+       `L0154: associated constant is private to its declaring classifier`，属旧行为而非本 PR 回归；
+       实例私有字段/方法与 `h?.secretMethod()` 两端均一致报 `L0080` + 声明标签；`head` 在跨文件/同文件
+       私有静态与伴生方法及 `EnumCase` 私有方法（`col.hidden()`）上已收敛为 `L0080` + 声明标签。
+     - `EnumCase`：分支合流（`if (flag) c else lib.Color.Blue`）与兄弟判等（`c == lib.Color.Blue`）
+       在 `base` 与 `head` 均退出 0；此前 `base` 失败的 5 项（成员调用 `L0165`、泛型调用推导 `L0140`、
+       名义构造 `L0080`、`var` 重赋值 `L0084`、`listOf` `L0084`）在 `head` 均通过且退出 0。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-codegen --lib ssa::refine::`：104 passed、0 failed、60 ignored（CI-only 故障注入）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
+  改动文件行数检查（全部 ≤ 991 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不合入或推送。

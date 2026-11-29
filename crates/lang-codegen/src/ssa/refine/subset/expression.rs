@@ -594,9 +594,8 @@ impl Checker<'_, '_> {
             Expression::Member { name_span, .. } => *name_span,
             _ => node.span(),
         };
-        self.inputs.names.names().references().iter().any(|r| {
+        self.references_at(span).iter().any(|r| {
             r.source_unit() == self.inputs.source_unit
-                && r.span() == span
                 && matches!(r.target(), UnitReferenceTarget::Package(_))
         })
     }
