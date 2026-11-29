@@ -174,13 +174,16 @@ impl BodyChecker<'_> {
         name_span: Span,
         return_type: UnitTypeId,
     ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
-        let receiver_span = self
+        let receiver_node = self
             .file(source)
             .ast()
             .expressions()
             .get(receiver)
-            .map_err(TypeCheckingError::from)?
-            .span();
+            .map_err(TypeCheckingError::from)?;
+        let receiver_span = match receiver_node.payload() {
+            crate::parser::Expression::Member { name_span, .. } => *name_span,
+            _ => receiver_node.span(),
+        };
         let static_owner = match self.reference(source, receiver_span, Namespace::Type) {
             Some(UnitReferenceTarget::Declaration(declaration)) => Some(*declaration),
             _ => None,

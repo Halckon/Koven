@@ -550,3 +550,53 @@ fn safe_member_calls_after_qualified_paths_preserve_prefix_resolution() {
         [("L0080".to_owned(), "Missing")]
     );
 }
+
+#[test]
+fn same_file_private_companion_method_call_reports_l0080_instead_of_deferred() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "companion_privacy.ko",
+        "package app\n\
+         class Holder {\n\
+             fun viaClass(): Int = Holder.secret()\n\
+             companion {\n\
+                 private fun secret(): Int = 42\n\
+                 fun open(): Int = secret()\n\
+             }\n\
+         }\n\
+         interface Tagged {\n\
+             companion {\n\
+                 private fun hidden(): Int = 7\n\
+             }\n\
+         }\n\
+         fun outsideClass(): Int = Holder.secret()\n\
+         fun outsideInterface(): Int = Tagged.hidden()",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/companion_privacy.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("private companion calls stay in the recovery product");
+
+    assert_eq!(
+        typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("L0080".to_owned(), "secret"),
+            ("L0080".to_owned(), "hidden"),
+        ]
+    );
+    assert!(typed.validate().is_err());
+}

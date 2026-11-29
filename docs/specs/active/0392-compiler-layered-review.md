@@ -16538,3 +16538,17 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
   `cargo fmt --all -- --check`、`check_rust_sizes.py --base e428bc5d` 与 `check_docs.py` 通过。
   未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+## 582. E5 同文件私有 `companion` 方法调用的可见性诊断（R2 静态接收者修复）
+
+在同文件内从声明分类器外部调用私有 `companion` 方法时（例如 `class Holder { companion { private fun secret(): Int = 42 } }` 与 `interface Tagged { companion { private fun hidden(): Int = 7 } }` 外部的 `Holder.secret()` / `Tagged.hidden()`），此前 Phase 2（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/members.rs`）中 `inaccessible_member_span` 仅检查 `owner.fields()` 与 `owner.members()`，未对静态分类器接收者检查 `owner.companion_members()`，导致最终泄露 `L0165 type checking could not complete: the member's type is unresolved` 而非 `L0080 member is private to its declaring classifier`（与同文件私有 `object` 方法行为不一致）；同时 `calls/member.rs` 中 `member_call_candidates` 提取 `static_owner` 时直接使用 `receiver.span()` 而未取 `Expression::Member { name_span, .. }` 的末端段 span。
+
+最小修复：
+- `members.rs`：`inaccessible_member_span` 接收 `(source, receiver, receiver_type, name_span)`，当 `receiver` 对应 `Namespace::Type` 的非 `object` 静态分类器声明（兼容裸名与包限定 `Expression::Member`）时，查询 `owner.companion_members()` 中的私有方法并返回其声明 span 以触发 `L0080` 及 `private member declared here` 标签；
+- `calls/member.rs`：`member_call_candidates` 提取 `static_owner` 时对 `Expression::Member { name_span, .. }` 取 `*name_span`，与 `inaccessible_member_span` 保持对称。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::same_file_private_companion_method_call_reports_l0080_instead_of_deferred`：修前红测复现 `body_diagnostics` 为空（终审落入 `L0165`），修后在 `Holder.secret()` 与 `Tagged.hidden()` 上精确报告 `L0080`（同时保留类内 `Holder.secret()` 与伴生内 `secret()` 合法）；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 309 项、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实 `kovenc check --project` 探针确认 `Holder.secret()` 与 `Tagged.hidden()` 精确输出 `error[L0080] ... member is private to its declaring classifier` 及 `private member declared here` 标签，无 `L0165`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
