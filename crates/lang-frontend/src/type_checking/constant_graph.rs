@@ -54,7 +54,11 @@ fn collect_components(edges: &[Vec<usize>], include_acyclic: bool) -> Vec<Vec<us
                 }
             }
         }
-        if include_acyclic || component.len() > 1 || edges[root].contains(&root) {
+        if super::constant_graph_kernel::should_emit_scc_component_by(
+            include_acyclic,
+            component.len(),
+            || super::constant_graph_kernel::has_self_loop(root, &edges[root]),
+        ) {
             components.push(component);
         }
     }

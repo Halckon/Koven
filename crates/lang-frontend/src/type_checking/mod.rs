@@ -22,6 +22,11 @@ mod constant_evaluation;
 #[cfg(test)]
 mod constant_evaluation_tests;
 mod constant_graph;
+mod constant_graph_kernel;
+#[cfg(kani)]
+mod constant_graph_kernel_kani;
+#[cfg(test)]
+mod constant_graph_kernel_tests;
 mod constant_value;
 mod constant_value_kernel;
 #[cfg(kani)]

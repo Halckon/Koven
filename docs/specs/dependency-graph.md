@@ -43,6 +43,7 @@ subgraph Gactive["现行 active"]
   S0549["S0549<br/>F6 第四十七片 type_checking/flow_effects（when_prefix 与 syntactic_jumps）前缀扫描与语法必停双轨证明"]
   S0550["S0550<br/>F6 第四十八片 type_checking/result_source 与 declaration_frontier 载体来源准入与声明前沿双轨证明"]
   S0551["S0551<br/>F6 第四十九片 ownership_checking/handoff 与 const_handoff 交接身份门双轨证明"]
+  S0552["S0552<br/>F6 第五十片 type_checking/constant_graph SCC 循环过滤与短路自环检测双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -78,6 +79,7 @@ S0547 --> S0548
 S0548 --> S0549
 S0549 --> S0550
 S0550 --> S0551
+S0551 --> S0552
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -128,6 +130,7 @@ ARCH --> S0529
 | SPEC-0549 | active | [0549-f6-when-prefix-jumps-machine-proof.md](active/0549-f6-when-prefix-jumps-machine-proof.md) |
 | SPEC-0550 | active | [0550-f6-result-source-machine-proof.md](active/0550-f6-result-source-machine-proof.md) |
 | SPEC-0551 | active | [0551-f6-handoff-gate-machine-proof.md](active/0551-f6-handoff-gate-machine-proof.md) |
+| SPEC-0552 | active | [0552-f6-constant-graph-machine-proof.md](active/0552-f6-constant-graph-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

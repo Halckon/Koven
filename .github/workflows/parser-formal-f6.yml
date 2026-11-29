@@ -54,6 +54,7 @@ on:
       - 'formal/parser/f6_when_prefix_jumps/**'
       - 'formal/parser/f6_result_source/**'
       - 'formal/parser/f6_handoff_gate/**'
+      - 'formal/parser/f6_constant_graph/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -192,6 +193,9 @@ on:
       - 'crates/lang-frontend/src/ownership_checking/const_handoff.rs'
       - 'crates/lang-frontend/src/ownership_checking/handoff_kernel.rs'
       - 'crates/lang-frontend/src/ownership_checking/handoff_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   push:
     branches:
@@ -246,6 +250,7 @@ on:
       - 'formal/parser/f6_when_prefix_jumps/**'
       - 'formal/parser/f6_result_source/**'
       - 'formal/parser/f6_handoff_gate/**'
+      - 'formal/parser/f6_constant_graph/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -384,6 +389,9 @@ on:
       - 'crates/lang-frontend/src/ownership_checking/const_handoff.rs'
       - 'crates/lang-frontend/src/ownership_checking/handoff_kernel.rs'
       - 'crates/lang-frontend/src/ownership_checking/handoff_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/constant_graph_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   workflow_dispatch:
 
@@ -396,7 +404,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 49 F6 slices, 300 theorems)
+    name: F6 Lean 4 Model Proofs (all 50 F6 slices, 306 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -455,7 +463,8 @@ jobs:
             formal/parser/f6_when_prefix_jumps/.lake
             formal/parser/f6_result_source/.lake
             formal/parser/f6_handoff_gate/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain') }}
+            formal/parser/f6_constant_graph/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain', 'formal/parser/f6_constant_value/lean-toolchain', 'formal/parser/f6_place_overlap/lean-toolchain', 'formal/parser/f6_borrow_return/lean-toolchain', 'formal/parser/f6_loan_conflict/lean-toolchain', 'formal/parser/f6_expression_use/lean-toolchain', 'formal/parser/f6_source_authority/lean-toolchain', 'formal/parser/f6_flow_effects/lean-toolchain', 'formal/parser/f6_nullable_when/lean-toolchain', 'formal/parser/f6_when_prefix_jumps/lean-toolchain', 'formal/parser/f6_result_source/lean-toolchain', 'formal/parser/f6_handoff_gate/lean-toolchain', 'formal/parser/f6_constant_graph/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -3340,8 +3349,67 @@ jobs:
           print("all 6 F6HandoffGate theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6ConstantGraph with warnings as errors
+        working-directory: formal/parser/f6_constant_graph
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6ConstantGraph.lean
+      - name: Verify F6ConstantGraph theorem axiom dependencies
+        working-directory: formal/parser/f6_constant_graph
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6ConstantGraph
+          #print axioms F6ConstantGraph.hasSelfLoop_iff_mem
+          #print axioms F6ConstantGraph.hasSelfLoop_append
+          #print axioms F6ConstantGraph.shortCircuit_implies_emit_true
+          #print axioms F6ConstantGraph.emit_monotone_in_includeAcyclic
+          #print axioms F6ConstantGraph.multiNode_component_always_cyclic
+          #print axioms F6ConstantGraph.singleton_component_cyclic_iff_selfLoop
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6ConstantGraph.hasSelfLoop_iff_mem",
+              "F6ConstantGraph.hasSelfLoop_append",
+              "F6ConstantGraph.shortCircuit_implies_emit_true",
+              "F6ConstantGraph.emit_monotone_in_includeAcyclic",
+              "F6ConstantGraph.multiNode_component_always_cyclic",
+              "F6ConstantGraph.singleton_component_cyclic_iff_selfLoop",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6ConstantGraph theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 49 F6 slices, 140 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 50 F6 slices, 143 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -3507,4 +3575,7 @@ jobs:
             --harness verify_declaration_frontier_precedence_and_monotonicity_exhaustive \
             --harness verify_source_analysis_gate_precedence_and_exactness_exhaustive \
             --harness verify_owned_handoff_gate_composition_and_error_preservation_exhaustive \
-            --harness verify_owned_handoff_gate_short_circuit_equivalence_exhaustive
+            --harness verify_owned_handoff_gate_short_circuit_equivalence_exhaustive \
+            --harness verify_has_self_loop_exact_and_append_homomorphism_len_6 \
+            --harness verify_should_emit_scc_component_short_circuit_full_usize_domain \
+            --harness verify_should_emit_scc_component_monotonicity_full_usize_domain
