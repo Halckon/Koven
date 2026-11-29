@@ -457,8 +457,18 @@ impl Builder<'_, '_> {
         let invariant = self.invariant_if_entry(expression, span)?;
         let arm_lease = self.arm_if_lease(expression, span)?;
         let control = self.unit(expression);
+        let scoped_rhs = self.scoped_rhs.filter(|(_, rhs)| rhs.control == control);
         let ty = self.expression_type(expression)?;
-        let result = if self.is_unit(ty) || self.is_nothing(ty) {
+        let result = if let Some((_, rhs)) = scoped_rhs {
+            if rhs.condition != self.unit(condition) || else_branch.is_none() {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let carrier = self
+                .types
+                .scoped_owner_type
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+            Some(self.body.slot(EntityType::Value(carrier)))
+        } else if self.is_unit(ty) || self.is_nothing(ty) {
             None
         } else {
             let ssa_ty = self.expression_ssa_type(expression, ty, span)?;
@@ -652,8 +662,40 @@ impl Builder<'_, '_> {
             if let Some(result) = result {
                 let (slot, source) =
                     value.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                let slot = self.adapt(slot, source, ty)?;
-                self.deliver(source);
+                let slot = if let Some((formal, rhs)) = scoped_rhs {
+                    let fail = || error(LoweringErrorKind::InvalidModel, span);
+                    let root = self.unit(self.ungrouped_expr(source)?);
+                    if index == 0 {
+                        let callable = self.inputs.callables.get(&rhs.local).ok_or_else(fail)?;
+                        if root != rhs.local
+                            || self.body.slots.get(slot.0)
+                                != Some(&EntityType::Value(callable.callable))
+                        {
+                            return Err(fail());
+                        }
+                        // This operand is the verifier-authorized worker-local formation,
+                        // while the other branch transfers the original caller descriptor.
+                        self.deliver(source);
+                        self.value(
+                            ROp::PackScopedOwningCallable { payload: slot },
+                            self.body.slots[result.0],
+                            self.span(source),
+                        )?
+                    } else {
+                        if root != rhs.incoming
+                            || self.bindings.get(&formal) != Some(&slot)
+                            || self.body.slots[slot.0] != self.body.slots[result.0]
+                        {
+                            return Err(fail());
+                        }
+                        self.deliver(source);
+                        slot
+                    }
+                } else {
+                    let slot = self.adapt(slot, source, ty)?;
+                    self.deliver(source);
+                    slot
+                };
                 self.push(ROp::Alias { source: slot }, vec![result], span)?;
             }
             self.drops(exit_point)?;
@@ -705,6 +747,9 @@ impl Builder<'_, '_> {
         self.short_ranges = outer_short_ranges;
         self.temporaries = continuing_temporaries.unwrap_or_default();
         let branch_predecessors = predecessors.iter().map(|p| p.block).collect::<Vec<_>>();
+        if scoped_rhs.is_some() && branch_predecessors.len() != 2 {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
         self.body
             .arm_loop_plans
             .join(control, join, &branch_predecessors, span)?;

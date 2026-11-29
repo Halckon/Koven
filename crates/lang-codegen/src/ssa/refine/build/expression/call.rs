@@ -624,8 +624,15 @@ impl Builder<'_, '_> {
             let lowered = if let Some(site) = scoped_site {
                 let mut lowered = lowered;
                 let owners = site.owners();
-                let flags = lowered.get(owners);
-                if !matches!((owners, lowered.len()), (1, 1 | 2) | (2, 3))
+                let rhs = site.argument_ordinal(0) == Some(1);
+                let shape_matches = if rhs {
+                    owners == 1
+                        && matches!(lowered.as_slice(), [list, _, _] if matches!(self.body.slots[list.0], EntityType::Value(_)))
+                } else {
+                    matches!((owners, lowered.len()), (1, 1 | 2) | (2, 3))
+                };
+                let flags = lowered.get(if rhs { 2 } else { owners });
+                if !shape_matches
                     || flags.is_some_and(|slot| {
                         !matches!(
                             self.body.slots[slot.0],
@@ -643,9 +650,14 @@ impl Builder<'_, '_> {
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, span));
                 }
-                for (index, expected) in scoped_payloads.into_iter().take(owners).enumerate() {
-                    let Some((payload, carrier)) =
-                        expected.filter(|(payload, _)| lowered[index] == *payload)
+                for logical in 0..owners {
+                    let fail = || error(LoweringErrorKind::UnsupportedNode, span);
+                    let index = site.argument_ordinal(logical).ok_or_else(fail)?;
+                    let Some((payload, carrier)) = scoped_payloads
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .filter(|(payload, _)| lowered.get(index) == Some(payload))
                     else {
                         return Err(error(LoweringErrorKind::UnsupportedNode, span));
                     };

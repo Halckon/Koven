@@ -3,6 +3,8 @@
 mod callable_slots;
 #[path = "guarded_capture_unit_retirement_tests/callback_prefix.rs"]
 mod callback_prefix;
+#[path = "guarded_capture_unit_retirement_tests/opaque_rhs_verifier_negative.rs"]
+mod opaque_rhs_verifier_negative;
 #[path = "guarded_capture_unit_retirement_tests/computed_callee.rs"]
 mod computed_callee;
 #[path = "guarded_capture_unit_retirement_tests/conditional_alias.rs"]
@@ -29,6 +31,8 @@ mod mutable_iteration;
 mod named_callable;
 #[path = "guarded_capture_unit_retirement_tests/nested.rs"]
 mod nested;
+#[path = "guarded_capture_unit_retirement_tests/opaque_rhs_acceptance.rs"]
+mod opaque_rhs_acceptance;
 
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,

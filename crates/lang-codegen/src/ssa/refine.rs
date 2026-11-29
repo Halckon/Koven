@@ -886,6 +886,7 @@ pub(in crate::ssa) fn lower_routed(
         types,
         selected_list,
         pending_owned_formal.as_slice(),
+        None,
     )?;
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
@@ -1056,7 +1057,8 @@ pub(in crate::ssa) fn lower_scoped_worker(
             inputs.span,
         )
     };
-    let [parameter @ EntityId::Value(_), ..] = parameters else {
+    let primary = receipt.argument_ordinal(0).ok_or_else(refused)?;
+    let Some(parameter @ EntityId::Value(_)) = parameters.get(primary) else {
         return Err(refused());
     };
     let Some(EntityType::Value(physical)) = function.entity(*parameter).map(|entity| entity.ty)
@@ -1066,14 +1068,31 @@ pub(in crate::ssa) fn lower_scoped_worker(
     let Some(source) = inputs.source_plan.source(inputs.source_token) else {
         return Err(refused());
     };
-    let call_shape_matches = match (receipt.owners(), receipt.invariant_provider) {
-        (1, None) => inputs.modes.as_slice() == [ParameterMode::Value] && parameters.len() == 1,
-        (1, Some(provider)) => {
+    let call_shape_matches = match (receipt.owners(), receipt.invariant_provider, receipt.rhs) {
+        (1, None, None) => {
+            inputs.modes.as_slice() == [ParameterMode::Value] && parameters.len() == 1
+        }
+        (1, None, Some(rhs)) => {
+            primary == 1
+                && rhs.control.source_unit() == inputs.source_unit
+                && inputs.parameters.first() == Some(&rhs.list)
+                && inputs.modes.as_slice()
+                    == [
+                        ParameterMode::Value,
+                        ParameterMode::Value,
+                        ParameterMode::Borrow,
+                    ]
+                && matches!(
+                    parameters,
+                    [EntityId::Value(_), EntityId::Value(_), EntityId::Loan(_)]
+                )
+        }
+        (1, Some(provider), None) => {
             provider.source_unit() == inputs.source_unit
                 && inputs.modes.as_slice() == [ParameterMode::Value, ParameterMode::Borrow]
                 && matches!(parameters, [EntityId::Value(_), EntityId::Loan(_)])
         }
-        (2, Some(provider)) => {
+        (2, Some(provider), None) => {
             provider.source_unit() == inputs.source_unit
                 && inputs.modes.as_slice()
                     == [
@@ -1112,9 +1131,10 @@ pub(in crate::ssa) fn lower_scoped_worker(
     }
     let mut owned_formals = [(receipt.formal, physical); 2];
     for (ordinal, binding) in owned_formals.iter_mut().take(receipt.owners()).enumerate() {
-        let actual = parameters.get(ordinal).ok_or_else(refused)?;
+        let index = receipt.argument_ordinal(ordinal).ok_or_else(refused)?;
+        let actual = parameters.get(index).ok_or_else(refused)?;
         let formal = receipt.at(ordinal).ok_or_else(refused)?;
-        if inputs.parameters.get(ordinal) != Some(&formal.formal)
+        if inputs.parameters.get(index) != Some(&formal.formal)
             || function.entity(*actual).map(|entity| entity.ty) != Some(EntityType::Value(physical))
         {
             return Err(refused());
@@ -1127,6 +1147,7 @@ pub(in crate::ssa) fn lower_scoped_worker(
         types,
         None,
         &owned_formals[..receipt.owners()],
+        receipt.rhs.map(|rhs| (receipt.formal, rhs)),
     )?;
     emit::emit(&refined, function, entry, parameters, inputs.span)?;
     let mut invokes = function.instructions.iter().filter(|inst| {
@@ -1135,7 +1156,9 @@ pub(in crate::ssa) fn lower_scoped_worker(
             super::model::Operation::CallableInvoke { .. }
         )
     });
-    for (ordinal, actual) in parameters.iter().take(receipt.owners()).enumerate() {
+    for ordinal in 0..receipt.owners() {
+        let index = receipt.argument_ordinal(ordinal).ok_or_else(refused)?;
+        let actual = parameters.get(index).ok_or_else(refused)?;
         let formal = receipt.at(ordinal).ok_or_else(refused)?;
         let invocation = inputs
             .parsed
@@ -1148,7 +1171,9 @@ pub(in crate::ssa) fn lower_scoped_worker(
                 && matches!(inst.operation, super::model::Operation::CallableInvoke { callable, .. }
                     if function.entity(EntityId::Value(callable)).is_some_and(|entity|
                         entity.ty == EntityType::Value(physical))
-                    && (receipt.invariant_provider.is_some() || EntityId::Value(callable) == *actual)))
+                    && (receipt.invariant_provider.is_some()
+                        || receipt.rhs.is_some()
+                        || EntityId::Value(callable) == *actual)))
         {
             return Err(refused());
         }

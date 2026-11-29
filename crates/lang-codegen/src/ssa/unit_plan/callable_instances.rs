@@ -87,9 +87,17 @@ pub(crate) struct ScopedCallArgument {
 
 impl ScopedCallSite {
     pub(crate) fn at(self, ordinal: usize) -> Option<ScopedCallArgument> {
-        match ordinal {
-            0 => Some(self.first),
-            1 => self.second,
+        if self.first.delivery.ordinal == ordinal {
+            return Some(self.first);
+        }
+        self.second
+            .filter(|argument| argument.delivery.ordinal == ordinal)
+    }
+
+    pub(crate) fn argument_ordinal(self, logical: usize) -> Option<usize> {
+        match logical {
+            0 => Some(self.first.delivery.ordinal),
+            1 => self.second.map(|argument| argument.delivery.ordinal),
             _ => None,
         }
     }
@@ -185,6 +193,18 @@ impl<'a> CallablePlanner<'a> {
             )
             .ok_or_else(refused)?
         };
+        if let Some(rhs) = worker.rhs {
+            let template_span = template.span;
+            let owner = self.reserve_source(key, template_span)?;
+            let token = self
+                .origin(owner, &BTreeMap::new(), rhs.local, pending, template_span)?
+                .ok_or_else(refused)?;
+            if !matches!(self.plan.callable(token), Some(CallableKey::Lambda { owner: actual, expression })
+                if *actual == owner && *expression == rhs.local)
+            {
+                return Err(refused());
+            }
+        }
         let site = call.expression();
         let mut scoped_argument = |ordinal| {
             let delivery = scoped_owned::delivery(
@@ -209,10 +229,12 @@ impl<'a> CallablePlanner<'a> {
             }
             Ok(ScopedCallArgument { delivery, token })
         };
-        let first = scoped_argument(0)?;
+        let first = scoped_argument(worker.argument_ordinal(0).ok_or_else(refused)?)?;
         let second = match worker.owners() {
             1 => None,
-            2 => Some(scoped_argument(1)?),
+            2 => Some(scoped_argument(
+                worker.argument_ordinal(1).ok_or_else(refused)?,
+            )?),
             _ => return Err(refused()),
         };
         if second.is_some_and(|second| {

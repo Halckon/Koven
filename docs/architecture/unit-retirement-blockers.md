@@ -40,10 +40,7 @@ D10-03 的直线 opaque owning callable 已迁移到[原样普通 Unit 回归](.
 直接将 `run` 选作 host entry 仍拒绝；Borrow callable view 是独立的非拥有对照。
 原样 `loop_phi_layout_keeps_uncaptured_owned_parameter_in_header` 已由[普通 Unit 回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/invariant_action.rs)取代：原 `action` 从入口进入实际循环头，在回边和耗尽边沿同一拥有值传递，不使用猜测的 lambda；原 `flags` 保持共享借用，耗尽先结束 provider 借用，再调用 `action()` 并唯一析构该 owner。普通 SSA/LLVM 与 macOS 原生验证空列表和多元素列表，不扩大到 owner 交换、一般循环或可恢复展开。
 原样 `loop_phi_layout_keeps_opaque_owned_parameters_and_bindings` 已由[普通 Unit 回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/opaque_swap.rs)取代。两个实际 owner 按原参数顺序进入循环，真实回边交换两列，耗尽先结束传到出口的 provider 借用，再按 `f()`、`g()` 的顺序分别调用和析构。只复制一个回边 owner 的同类型反例在结构和支配检查后仍被 scoped verifier 拒绝。Mac 原生零／一／两轮验证调用顺序和 11 个分配的逐一释放。
-[旧快照用例](../../crates/lang-frontend/tests/ownership_iteration/replacement_snapshots.rs)
-`snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` 也含 `own cb`，但另有不能丢掉的
-合流合同：两臂都绑定完整 RHS，只有本地形成的一臂提供捕获来源，opaque 臂不应被编造来源。
-仍保留原见证；正常入口拒绝或只检查本地闭包一臂都不能替换它。
+原样 `snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` 已由[普通 Unit 回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/opaque_rhs_acceptance.rs)取代。真臂把同一个原 List 移入局部闭包并释放未选的传入闭包；假臂转移原闭包并释放未选 List。两臂把实际完整值传给同一个 `f()`，随后唯一析构。LLVM 中 worker 和 caller 的存储各自按原地址结束，不借用合流指针结束寿命。Mac 原生执行两臂并校验四个分配逐一释放。
 
 旧 pending-callee 的两个原样 `f(consume(f))` 和条件臂 `consume(f)` 已退役
 （修复 `b5e7633f`，退役 `fae25771`）：具名的实际 MoveOnly 闭包在实参求值期间
@@ -56,17 +53,16 @@ D10-03 的直线 opaque owning callable 已迁移到[原样普通 Unit 回归](.
 范围限于精确的内部具体布局实参与后续裸 return，不等价于普遍 opaque 拥有形参或跨布局合流；
 无 Linux 原生或全量 CI 声明。标量 Borrow 的原 SSA 正例与 Unit 型参数的不支持边界照常覆盖。
 
-**D10 剩余 2 条旧见证：按缺失的正式合同退役，不把入口拒绝、借用对照或测试观察器当作替代。**
+**D10 剩余 1 条旧见证：按缺失的正式合同退役，不把入口拒绝、借用对照或测试观察器当作替代。**
 
 | 合同 | 旧见证 | 当前边界 / 退役条件 |
 | --- | --- | --- |
-| 完整 RHS 安装 | `snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque` | 已有原样来源诊断对照；它没有证明选中整值安装到同一 owner 后仅一臂持有本地捕获。需以真实安装状态和选中臂共同验证。 |
 | 嵌套捕获与提前退出 | `nested_known_and_opaque_capture_defers_until_full_origin_is_saved` | 原样 Unit 验证通过但未给出旧精确延期，且仍有迭代与 drop 事实；不能把后续 Unsupported 当作等价。需在实际 Break/零轮边证明内外 owner 绑定，或在发布不可用的执行事实前正式拒绝。 |
 
 这里的参数来源不等于 owner 身份：[现有 Unit owner 观察器](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport.rs)的 `parameter_owner` 只为内建 `String` 建立身份，其他类型会拒绝该观察路径。不能用闭包来源和 Drop 事实拼出 opaque owner，也不能靠放宽观察器完成迁移。
 
-已迁移的直线、不变单 owner 循环及双 owner 交换仅覆盖 [ADR-0034 §4.1](../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) 与
-[ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md) 限定的内部同步直边。其余两条仍分别需要完整 RHS 安装和嵌套提前退出的证据。
+已迁移的直线、不变单 owner 循环、双 owner 交换及封闭两臂 RHS 安装仅覆盖 [ADR-0034 §4.1](../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) 与
+[ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md) 限定的内部同步直边。最后一条仍需要嵌套捕获和实际提前退出的证据。
 
 D10-02 已迁移旧 `pending_temporary_capture_loan_end_names_its_created_environment`，只移除对应 Single 测试。
 原样 `(if (flag) ({ read(xs) }) else ({ read(ys) }))()` 在[严格 Unit 前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/computed_callee.rs)和[默认 Unit 后端](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/computed_callee.rs)双布局验证：只求值一次条件，各臂持有自己的实际借用、调用并析构同一个临时环境，再释放两个 backing owners；只合流 Unit，不发布无守卫的 End。

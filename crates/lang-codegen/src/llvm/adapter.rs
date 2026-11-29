@@ -207,6 +207,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     llvm_function: FunctionValue<'ctx>,
     abi: &'functions FnAbiPlan,
     scoped_slots: [Option<scoped_owning_callable::PackedSlot<'ctx>>; 2],
+    scoped_local: Option<scoped_owning_callable::LocalSlot<'ctx>>,
     dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
@@ -239,6 +240,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             llvm_function: declaration.value,
             abi: &declaration.abi,
             scoped_slots: [None, None],
+            scoped_local: None,
             dependencies,
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
@@ -259,6 +261,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             let llvm_block = self.block(block.id)?;
             self.builder.position_at_end(llvm_block);
             self.builder.unset_current_debug_location();
+            if block.id.index() == 0 {
+                self.prepare_scoped_local_backing()?;
+            }
             for instruction in &block.instructions {
                 let instruction = self.function.instruction(*instruction).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("block 引用未知 instruction".to_owned())
@@ -812,6 +817,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             TerminatorKind::Return { .. }
             | TerminatorKind::RangeReturn { .. }
             | TerminatorKind::BorrowReturn { .. } => {
+                self.end_scoped_local_backing()?;
                 let operand = self.abi.bind_return(terminator).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("return 与 LLVM 声明 ABI 不一致".to_owned())
                 })?;

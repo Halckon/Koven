@@ -946,13 +946,22 @@ pub(super) fn scoped_owned_parameter(
     span: Span,
 ) -> Result<crate::ssa::model::SsaTypeId, LoweringError> {
     use crate::ssa::model::{EntityType, SsaTypeKind};
-    if receipt
-        .at(previous.len())
-        .is_none_or(|formal| formal.formal != symbol)
-        || previous.iter().any(|slot| {
-            !matches!(slot, EntityType::Value(ty)
+    let prefix_matches = if receipt.rhs.is_some() {
+        matches!(previous, [EntityType::Value(list)] if matches!(
+            module.type_kind(*list), Some(SsaTypeKind::SequentialContainer {
+                kind: crate::ssa::model::SequentialContainerKind::List, element
+            }) if module.type_kind(*element) == Some(&SsaTypeKind::Integer { bits: 32, signed: true })
+        ))
+    } else {
+        previous.iter().all(|slot| {
+            matches!(slot, EntityType::Value(ty)
                 if module.type_kind(*ty) == Some(&SsaTypeKind::ScopedOwningCallable))
         })
+    };
+    if !prefix_matches
+        || receipt
+            .at_argument(previous.len())
+            .is_none_or(|formal| formal.formal != symbol)
         || mode != lang_frontend::type_checking::ParameterMode::Value
         || typed.symbol_type(symbol) != Some(concrete)
         || !matches!(typed.types().get(concrete), Some(UnitTypeKind::Function {

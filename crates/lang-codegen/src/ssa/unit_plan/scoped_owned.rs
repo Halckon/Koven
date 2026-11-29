@@ -1,5 +1,7 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
+mod rhs;
 mod swap;
+pub(crate) use rhs::Rhs;
 
 use super::*;
 use lang_frontend::{
@@ -29,6 +31,7 @@ pub(crate) struct Worker {
     pub(crate) invariant_provider: Option<UnitStatementId>,
     pub(crate) second: Option<CoOwner>,
     pub(crate) locals: Option<[UnitSymbolId; 3]>,
+    pub(crate) rhs: Option<Rhs>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +44,15 @@ pub(crate) struct CoOwner {
 impl Worker {
     pub(crate) fn owners(self) -> usize {
         if self.second.is_some() { 2 } else { 1 }
+    }
+
+    pub(crate) fn argument_ordinal(self, logical: usize) -> Option<usize> {
+        self.at(logical)?;
+        Some(logical + usize::from(self.rhs.is_some()))
+    }
+
+    pub(crate) fn at_argument(self, ordinal: usize) -> Option<CoOwner> {
+        self.at(ordinal.checked_sub(usize::from(self.rhs.is_some()))?)
     }
 
     pub(crate) fn at(self, ordinal: usize) -> Option<CoOwner> {
@@ -70,7 +82,7 @@ pub(super) struct Evidence {
     drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
     moves: OnceCell<HashMap<MoveKey, Option<usize>>>,
     captures: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
-    swap_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
+    local_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
 }
 
 impl Evidence {
@@ -161,10 +173,13 @@ pub(super) fn can_receive(typed: &CompilationUnitTypes, key: &UnitFunctionInstan
         [formal] => formal_ok(formal),
         [formal, flags] => formal_ok(formal) && borrowed_boolean_list(typed, flags),
         [left, right, flags] => {
-            formal_ok(left)
+            (formal_ok(left)
                 && formal_ok(right)
                 && left.ty() == right.ty()
-                && borrowed_boolean_list(typed, flags)
+                && borrowed_boolean_list(typed, flags))
+                || (rhs::is_input_list(typed, left)
+                    && formal_ok(right)
+                    && rhs::is_flag(typed, flags))
         }
         _ => false,
     }) && signature.receiver().is_none()
@@ -184,6 +199,17 @@ pub(super) fn worker(
     let source = template.source_unit;
     let signature = unit_callable_signature(typed, template.target)?;
     if let [left, right, flags] = signature.parameters() {
+        if rhs::is_input_list(typed, left) {
+            return rhs::worker(
+                template,
+                parsed,
+                typed,
+                owned,
+                evidence,
+                names,
+                [left, right, flags],
+            );
+        }
         return swap::worker(
             template,
             parsed,
@@ -282,6 +308,7 @@ pub(super) fn worker(
             invariant_provider,
             second: None,
             locals: None,
+            rhs: None,
         },
     )
 }
@@ -379,11 +406,17 @@ pub(super) fn delivery(
 ) -> Option<Delivery> {
     let site = call.expression();
     let mappings = call.arguments();
-    let owner = worker.at(ordinal)?;
+    let owner = worker.at_argument(ordinal)?;
     let owners = worker.owners();
     let mapping = mappings.get(ordinal)?;
     let provider = worker.invariant_provider.is_some();
-    if mappings.len() != owners + usize::from(provider) {
+    if mappings.len()
+        != if worker.rhs.is_some() {
+            3
+        } else {
+            owners + usize::from(provider)
+        }
+    {
         return None;
     }
     if provider {
@@ -428,7 +461,42 @@ pub(super) fn delivery(
         return None;
     }
     let actual = &arguments[ordinal];
-    if let Some(provider) = arguments.get(owners) {
+    let mut rhs_list_root = None;
+    if let Some(rhs) = worker.rhs {
+        let list = &mappings[0];
+        let flag = &mappings[2];
+        if (
+            list.argument_index(),
+            list.parameter_index(),
+            list.mode(),
+            list.parameter_type(),
+        ) != (0, 0, ParameterMode::Value, typed.symbol_type(rhs.list)?)
+            || (flag.argument_index(), flag.parameter_index(), flag.mode())
+                != (2, 2, ParameterMode::Borrow)
+            || typed.types().get(flag.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            || list.crosses_thread()
+            || flag.crosses_thread()
+        {
+            return None;
+        }
+        let list_argument = UnitExpressionId::new(source, arguments[0].value);
+        let flag_argument = UnitExpressionId::new(source, arguments[2].value);
+        let list_move = evidence.unique_move(owned.value_deliveries(), (site, list_argument))?;
+        let list_root = list_move.place().filter(|p| p.is_root())?.root();
+        rhs_list_root = Some(list_root);
+        if list_move.kind() != UnitValueDeliveryKind::Move
+            || list_root.source_unit() != source
+            || list_move.parameter_span() != Some(rhs.list_parameter_span)
+            || typed.expression_type(list_argument) != Some(list.parameter_type())
+            || !owned.call_argument_completed(list_argument)
+            || typed.expression_falls_through(list_argument) != Some(true)
+            || !owned.call_argument_completed(flag_argument)
+            || typed.expression_falls_through(flag_argument) != Some(true)
+        {
+            return None;
+        }
+    } else if let Some(provider) = arguments.get(owners) {
         let provider = UnitExpressionId::new(source, provider.value);
         if !owned.call_argument_completed(provider)
             || typed.expression_falls_through(provider) != Some(true)
@@ -448,6 +516,7 @@ pub(super) fn delivery(
     if movement.kind() != UnitValueDeliveryKind::Move
         || place.root().source_unit() != source
         || movement.parameter_span() != Some(owner.parameter_span)
+        || rhs_list_root == Some(place.root())
     {
         return None;
     }

@@ -9,6 +9,16 @@ pub(super) struct PackedSlot<'ctx> {
     bytes: u64,
 }
 
+/// The verified replacement form has one local concrete producer, while its
+/// incoming descriptor still refers to a distinct caller-owned stack slot.
+#[derive(Clone, Copy)]
+pub(super) struct LocalSlot<'ctx> {
+    result: ValueId,
+    payload: ValueId,
+    raw: PointerValue<'ctx>,
+    bytes: u64,
+}
+
 fn lifetime<'ctx>(
     context: &'ctx Context,
     llvm: &LlvmModule<'ctx>,
@@ -37,6 +47,87 @@ fn lifetime<'ctx>(
 }
 
 impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
+    pub(super) fn prepare_scoped_local_backing(&mut self) -> Result<(), LlvmAdapterError> {
+        use crate::ssa::model::SsaTypeKind;
+
+        let [
+            ParamAbi::Value { ty: list, .. },
+            ParamAbi::ScopedOwner { .. },
+            ParamAbi::LoanAddress { entity: flag },
+        ] = self.abi.parameters.as_slice()
+        else {
+            return Ok(());
+        };
+        // A carrier at ordinal one is only legal for the verified closed RHS worker.
+        // Reject metadata combinations that cannot describe that admitted worker.
+        if !matches!(self.module.type_kind(*list),
+            Some(SsaTypeKind::SequentialContainer { kind: crate::ssa::model::SequentialContainerKind::List, element })
+                if self.module.type_kind(*element) == Some(&SsaTypeKind::Integer { bits: 32, signed: true }))
+            || !matches!(self.function.entity(EntityId::Loan(*flag)).map(|entity| entity.ty),
+                Some(EntityType::Loan { kind: crate::ssa::model::LoanKind::Shared, target })
+                    if self.module.type_kind(target) == Some(&SsaTypeKind::Boolean))
+        {
+            return Err(unsupported("invalid scoped RHS worker signature"));
+        }
+        // Only the RHS worker pays this local search. Verification independently
+        // seals the actual true arm, its pack, and the sole normal join and return.
+        let mut packs = self.function.instructions.iter().filter_map(|inst| {
+            if let Operation::PackScopedOwningCallable { payload } = inst.operation {
+                Some((inst, payload))
+            } else {
+                None
+            }
+        });
+        let Some((inst, payload)) = packs.next() else {
+            return Err(unsupported("missing scoped RHS local formation"));
+        };
+        let [EntityId::Value(result)] = inst.results.as_slice() else {
+            return Err(unsupported("invalid scoped RHS formation result"));
+        };
+        if packs.next().is_some() {
+            return Err(unsupported(
+                "scoped RHS requires exactly one local formation",
+            ));
+        }
+        let layout = self
+            .dependencies
+            .type_map
+            .closure_layout(value_type(self.function, payload)?)?;
+        let raw = self.entry_alloca(layout.value.into(), "scoped.local.raw")?;
+        // Start an empty slot for this worker execution; only the true edge
+        // constructs or disposes its contents. Ending this storage lifetime
+        // on return never ends the caller's independent raw backing.
+        lifetime(
+            self.context,
+            self.llvm,
+            &self.builder,
+            true,
+            raw,
+            layout.abi_bytes,
+        )?;
+        self.scoped_local = Some(LocalSlot {
+            result: *result,
+            payload,
+            raw,
+            bytes: layout.abi_bytes,
+        });
+        Ok(())
+    }
+
+    pub(super) fn end_scoped_local_backing(&self) -> Result<(), LlvmAdapterError> {
+        if let Some(local) = self.scoped_local {
+            lifetime(
+                self.context,
+                self.llvm,
+                &self.builder,
+                false,
+                local.raw,
+                local.bytes,
+            )?;
+        }
+        Ok(())
+    }
+
     fn scoped_witness(
         &self,
         concrete: SsaTypeId,
@@ -100,11 +191,6 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         payload: ValueId,
         result: ValueId,
     ) -> Result<(), LlvmAdapterError> {
-        let index = self
-            .scoped_slots
-            .iter()
-            .position(Option::is_none)
-            .ok_or_else(|| unsupported("more than two simultaneous scoped slots"))?;
         let concrete = value_type(self.function, payload)?;
         let layout = self.dependencies.type_map.closure_layout(concrete)?;
         let physical = self
@@ -116,15 +202,30 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             return Err(unsupported("scoped payload layout mismatch"));
         }
         let (invoke, dispose) = self.scoped_witness(concrete)?;
-        let raw = self.builder.build_alloca(layout.value, "scoped.raw")?;
-        lifetime(
-            self.context,
-            self.llvm,
-            &self.builder,
-            true,
-            raw,
-            layout.abi_bytes,
-        )?;
+        let (raw, external) = if let Some(local) = self.scoped_local {
+            if (local.payload, local.result, local.bytes) != (payload, result, layout.abi_bytes)
+                || self.values.contains_key(&result)
+            {
+                return Err(unsupported("invalid scoped RHS local formation identity"));
+            }
+            (local.raw, None)
+        } else {
+            let index = self
+                .scoped_slots
+                .iter()
+                .position(Option::is_none)
+                .ok_or_else(|| unsupported("more than two simultaneous scoped slots"))?;
+            let raw = self.builder.build_alloca(layout.value, "scoped.raw")?;
+            lifetime(
+                self.context,
+                self.llvm,
+                &self.builder,
+                true,
+                raw,
+                layout.abi_bytes,
+            )?;
+            (raw, Some(index))
+        };
         self.builder.build_store(raw, basic)?;
         let mut descriptor = physical.into_struct_type().get_undef();
         for (index, pointer) in [
@@ -140,12 +241,16 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 .build_insert_value(descriptor, pointer, index as u32, "scoped.pack")?
                 .into_struct_value();
         }
-        self.scoped_slots[index] = Some(PackedSlot {
-            slot: result,
-            raw,
-            value: descriptor,
-            bytes: layout.abi_bytes,
-        });
+        if let Some(index) = external {
+            self.scoped_slots[index] = Some(PackedSlot {
+                slot: result,
+                raw,
+                value: descriptor,
+                bytes: layout.abi_bytes,
+            });
+        } else {
+            self.values.insert(result, descriptor.into());
+        }
         Ok(())
     }
 

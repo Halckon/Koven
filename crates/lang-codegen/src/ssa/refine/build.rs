@@ -157,6 +157,7 @@ pub(super) struct Builder<'i, 'a> {
     expected_nullable: Option<SsaTypeId>,
     nested_borrowed_rebind: first_borrowed_rebind::State,
     selected_list: Option<super::OwnedNestedSite>,
+    scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
 }
 
 pub(super) fn build(
@@ -165,6 +166,7 @@ pub(super) fn build(
     types: &RefineTypes<'_>,
     selected_list: Option<super::OwnedNestedSite>,
     pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
+    scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,
@@ -248,6 +250,7 @@ pub(super) fn build(
         expected_nullable: None,
         nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
         selected_list,
+        scoped_rhs,
     };
     builder.check_multi_root_plan_exclusivity()?;
     let entry = builder.body.block();

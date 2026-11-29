@@ -252,7 +252,7 @@ pub(super) fn declare(
             let scoped_ty = if let Some(receipt) =
                 source_plan.scoped_worker(instance.key()).filter(|receipt| {
                     receipt
-                        .at(parameter_types.len())
+                        .at_argument(parameter_types.len())
                         .is_some_and(|formal| formal.formal == symbol)
                 }) {
                 Some(type_plan::scoped_owned_parameter(

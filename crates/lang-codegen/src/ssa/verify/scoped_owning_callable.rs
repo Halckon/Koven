@@ -1,5 +1,6 @@
 //! Verify the sealed carrier and restrict every use to one synchronous direct edge.
 mod invariant_loop;
+mod rhs;
 
 use super::{VerifyError, VerifyErrorKind, VerifyLocation};
 use crate::ssa::model::{
@@ -43,19 +44,27 @@ pub(in crate::ssa) fn verify_pack(
         && signature.returns.is_empty()
         && !signature.never_returns
         && !captures.is_empty()
-        && captures.iter().all(|capture| {
+        && (captures.iter().all(|capture| {
             capture.mode == ClosureCaptureMode::Owned
                 && matches!(
                     module.type_kind(capture.ty),
                     Some(SsaTypeKind::StringOwner | SsaTypeKind::Integer { .. })
                 )
-        })
+        }) || (matches!(captures.as_slice(), [capture] if capture.mode == ClosureCaptureMode::Owned
+            && rhs::is_int_list(module, capture.ty))
+            && function
+                .blocks
+                .first()
+                .is_some_and(|entry| rhs::signature(module, function, &entry.parameters))))
         && matches!(results, [EntityType::Value(result)] if carrier_type(module, *result))
 }
 
 fn worker_parameters<'a>(module: &Module, function: &'a Function) -> Option<&'a [EntityId]> {
     let block = function.blocks.first()?;
     let owners = match block.parameters.as_slice() {
+        parameters @ [_, carrier, _] if rhs::signature(module, function, parameters) => {
+            std::slice::from_ref(carrier)
+        }
         [param]
             if function.blocks.len() == 1 && block.terminator.as_ref().is_some_and(|term| {
                 term.abort.is_none()
@@ -157,7 +166,14 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
         if let Some(formals) = workers
             && function.blocks.len() != 1
         {
-            if invariant_loop::verify(module, function, formals).is_none() {
+            let rhs = rhs::signature(module, function, &function.blocks[0].parameters);
+            if (if rhs {
+                rhs::verify(module, function)
+            } else {
+                invariant_loop::verify(module, function, formals)
+            })
+            .is_none()
+            {
                 report(
                     errors,
                     VerifyLocation::Function(function.id),
@@ -204,7 +220,8 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                 if !direct_worker_arguments(module, function, *callee, arguments) {
                     continue;
                 }
-                if run.iter().zip(arguments).all(|(pack, arg)| {
+                let at = usize::from(rhs::signature(module, target, &target.blocks[0].parameters));
+                if run.iter().zip(&arguments[at..]).all(|(pack, arg)| {
                     function.instruction(*pack).is_some_and(|inst| {
                         matches!(inst.operation, Operation::PackScopedOwningCallable { .. })
                             && inst.results.as_slice() == [*arg]

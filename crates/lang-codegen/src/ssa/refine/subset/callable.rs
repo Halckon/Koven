@@ -716,7 +716,10 @@ impl Checker<'_, '_> {
             .source_plan
             .scoped_site(self.inputs.source_token, id);
         if let Some(scoped) = scoped {
-            for ordinal in 0..scoped.owners() {
+            for logical in 0..scoped.owners() {
+                let Some(ordinal) = scoped.argument_ordinal(logical) else {
+                    return false;
+                };
                 let Some(&value) = values.get(ordinal) else {
                     return false;
                 };

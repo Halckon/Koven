@@ -361,58 +361,8 @@ fn unit_opaque_rhs_distinguishes_parameter_from_local_capture() {
         assert!(
             matches!(capture.source(), UnitClosureCaptureSource::Symbol(symbol) if symbol.source_unit() == unit)
         );
-        // Operand provenance is not a whole-RHS owner snapshot. The old
-        // transport oracle remains below until the complete binding is proven.
+        // The ordinary Unit backend has a separate exact test of the full
+        // selected value; this frontend test retains the operand provenance.
         assert!(owned.clone().validate().is_ok());
     });
-}
-
-#[test]
-fn snapshot_binds_the_full_rhs_even_when_its_capture_origin_is_opaque() {
-    use lang_frontend::ownership_checking::{CleanupCondition, IterationCleanupAction as Action};
-    let (sources, parsed, owned) = checked(OPAQUE_RHS);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let (
-        _,
-        Action::SaveOwnerSnapshot {
-            owner,
-            value,
-            condition,
-        },
-    ) = owned
-        .cleanup_steps()
-        .iter()
-        .find(|(_, action)| matches!(action, Action::SaveOwnerSnapshot { .. }))
-        .unwrap()
-    else {
-        unreachable!()
-    };
-    assert!(condition.is_none(), "both arms reach the save");
-    let snapshot = owned.cleanup_conditions().owner_snapshot(*owner).unwrap();
-    assert_eq!(snapshot.value(), *value);
-    assert_eq!(
-        sources
-            .slice(parsed.ast().expressions().get(*value).unwrap().span())
-            .unwrap(),
-        "if (flag) (move { read(xs) }) else cb"
-    );
-    assert_eq!(snapshot.capture_inputs().len(), 1);
-    let CleanupCondition::Choice { branches, .. } = owned
-        .cleanup_conditions()
-        .get(snapshot.capture_inputs()[0].condition())
-        .unwrap()
-    else {
-        panic!("conditional provenance")
-    };
-    for (arm, expected) in [CleanupCondition::Always, CleanupCondition::Never]
-        .iter()
-        .enumerate()
-    {
-        assert_eq!(
-            owned.cleanup_conditions().get(branches[arm]).unwrap(),
-            expected
-        );
-        // The opaque arm has no local capture provenance, but still binds the complete RHS value.
-        assert_eq!(snapshot.value(), *value);
-    }
 }

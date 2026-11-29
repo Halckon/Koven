@@ -13,7 +13,7 @@ pub(super) struct Names {
 }
 
 impl Names {
-    fn new(unit: SourceUnitId, local: &NameResolution) -> Self {
+    pub(super) fn new(unit: SourceUnitId, local: &NameResolution) -> Self {
         Self {
             binders: local
                 .symbols()
@@ -35,7 +35,11 @@ impl Names {
         }
     }
 
-    fn reference(&self, parsed: &ParsedFile, id: ExpressionId) -> Option<UnitSymbolId> {
+    pub(super) fn binder(&self, marker: Span) -> Option<UnitSymbolId> {
+        self.binders.get(&marker).copied()
+    }
+
+    pub(super) fn reference(&self, parsed: &ParsedFile, id: ExpressionId) -> Option<UnitSymbolId> {
         let node = parsed.ast().expressions().get(id).ok()?;
         matches!(node.payload(), Expression::Name).then_some(())?;
         self.reads.get(&node.span()).copied()
@@ -181,7 +185,7 @@ pub(super) fn worker(
     if source.source_unit() != unit {
         return None;
     }
-    let mut names = evidence.swap_names.borrow_mut();
+    let mut names = evidence.local_names.borrow_mut();
     let names = names
         .entry(unit)
         .or_insert_with(|| Names::new(unit, source.resolution()));
@@ -237,6 +241,7 @@ pub(super) fn worker(
         parameter_span: first.parameter_span,
         second: Some(second),
         locals: Some([f, g, saved]),
+        rhs: None,
         invariant_provider: Some(provider),
     })
 }

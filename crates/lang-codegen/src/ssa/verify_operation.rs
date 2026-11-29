@@ -153,7 +153,7 @@ pub(super) fn verify_operation(
             callee,
             receiver: None,
             arguments,
-        } if arguments.first().is_some_and(|arg| {
+        } if arguments.iter().take(2).any(|arg| {
             super::verify::scoped_owning_callable::is_carrier(module, function, *arg)
         }) =>
         {

@@ -5,7 +5,8 @@
 
 use crate::ssa::model::{
     ClosureCaptureMode, Definition, EntityId, EntityType, Function, FunctionId, LoanKind, Module,
-    Operation, ScalarConstant, SsaTypeKind, TerminatorKind, ValueId,
+    Operation, ScalarConstant, SequentialContainerKind, SsaTypeId, SsaTypeKind, TerminatorKind,
+    ValueId,
 };
 use std::collections::BTreeSet;
 
@@ -28,11 +29,14 @@ pub(crate) fn certify_source_packs(module: &Module) -> Result<(), ScopedEffectEr
             };
             found = true;
             has_pack = true;
-            let Some(thunk) = source_thunk(module, caller, payload) else {
+            let Some((thunk, list_capture)) = source_thunk(module, caller, payload) else {
                 return Err(ScopedEffectError::UnboundConcreteProducer);
             };
-            if checked_thunks.insert(thunk.id())
-                && !finite_thunk_has_no_recoverable_exit(module, thunk)
+            if checked_thunks.insert((thunk.id(), list_capture))
+                && !match list_capture {
+                    Some(list) => finite_owned_list_thunk(module, thunk, list),
+                    None => finite_thunk_has_no_recoverable_exit(module, thunk),
+                }
             {
                 return Err(ScopedEffectError::UncertifiedThunk(thunk.id()));
             }
@@ -55,7 +59,7 @@ fn source_thunk<'a>(
     module: &'a Module,
     caller: &Function,
     payload: ValueId,
-) -> Option<&'a Function> {
+) -> Option<(&'a Function, Option<SsaTypeId>)> {
     let data = caller.entity(EntityId::Value(payload))?;
     let (EntityType::Value(ty), Definition::InstructionResult { instruction, .. }) =
         (data.ty, data.definition)
@@ -70,14 +74,25 @@ fn source_thunk<'a>(
     else {
         return None;
     };
-    if captures.is_empty()
-        || captures.iter().any(|capture| {
-            capture.mode != ClosureCaptureMode::Owned
-                || module.type_kind(capture.ty) != Some(&SsaTypeKind::StringOwner)
-        })
-    {
-        return None;
-    }
+    let list_capture = match captures.as_slice() {
+        [capture]
+            if capture.mode == ClosureCaptureMode::Owned
+                && int_list(module, capture.ty)
+                && rhs_worker_abi(module, caller, capture.ty) =>
+        {
+            Some(capture.ty)
+        }
+        captures
+            if !captures.is_empty()
+                && captures.iter().all(|capture| {
+                    capture.mode == ClosureCaptureMode::Owned
+                        && module.type_kind(capture.ty) == Some(&SsaTypeKind::StringOwner)
+                }) =>
+        {
+            None
+        }
+        _ => return None,
+    };
     let formation = caller.instruction(instruction)?;
     let Operation::ClosureConstruct { closure, thunk, .. } = formation.operation else {
         return None;
@@ -97,7 +112,7 @@ fn source_thunk<'a>(
             kind: LoanKind::Shared,
             target: *environment,
         })
-    .then_some(thunk)
+    .then_some((thunk, list_capture))
 }
 
 fn finite_thunk_has_no_recoverable_exit(module: &Module, thunk: &Function) -> bool {
@@ -144,6 +159,127 @@ fn finite_thunk_has_no_recoverable_exit(module: &Module, thunk: &Function) -> bo
         }
     }
     captured_string_loans.is_empty()
+}
+
+fn int_list(module: &Module, ty: SsaTypeId) -> bool {
+    matches!(module.type_kind(ty),
+        Some(SsaTypeKind::SequentialContainer { kind: SequentialContainerKind::List, element })
+            if matches!(module.type_kind(*element), Some(SsaTypeKind::Integer { bits: 32, signed: true })))
+}
+
+fn rhs_worker_abi(module: &Module, caller: &Function, list: SsaTypeId) -> bool {
+    // The full scoped verifier separately checks the exact two branches and
+    // the single use of this local pack. Never bless an external caller pack
+    // just because it happens to carry the same concrete List layout.
+    let Some(entry) = caller.blocks.first() else {
+        return false;
+    };
+    let [owner, callback, flag] = entry.parameters.as_slice() else {
+        return false;
+    };
+    caller.entity(*owner).map(|e| e.ty) == Some(EntityType::Value(list))
+        && matches!(caller.entity(*callback).map(|e| e.ty),
+            Some(EntityType::Value(ty))
+                if module.type_kind(ty) == Some(&SsaTypeKind::ScopedOwningCallable))
+        && matches!(caller.entity(*flag).map(|e| e.ty),
+            Some(EntityType::Loan { kind: LoanKind::Shared, target })
+                if module.type_kind(target) == Some(&SsaTypeKind::Boolean))
+}
+
+fn single_unit_exit(function: &Function) -> bool {
+    let [entry] = function.blocks.as_slice() else {
+        return false;
+    };
+    !function.never_returns
+        && function.receiver.is_none()
+        && function.return_types.is_empty()
+        && function.borrow_return.is_none()
+        && function.carrier_return.is_none()
+        && entry.terminator.as_ref().is_some_and(|term| {
+            term.abort.is_none()
+                && matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty())
+        })
+}
+
+fn finite_owned_list_thunk(module: &Module, thunk: &Function, list: SsaTypeId) -> bool {
+    if !single_unit_exit(thunk) {
+        return false;
+    }
+    let entry = &thunk.blocks[0];
+    let env = entry.parameters[0];
+    let list_loan = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: list,
+    };
+    let mut loans = Vec::new();
+    let mut projected = false;
+    let mut called = false;
+    for id in &entry.instructions {
+        let Some(i) = thunk.instruction(*id) else {
+            return false;
+        };
+        match i.operation {
+            Operation::SharedFieldLoan { base, field: 0 }
+                if !projected && !called && EntityId::Loan(base) == env =>
+            {
+                projected = true;
+            }
+            Operation::SharedReborrow { source } if !called && loans.last() == Some(&source) => {}
+            Operation::DirectCall {
+                callee,
+                receiver: None,
+                ref arguments,
+            } if !called
+                && projected
+                && arguments.len() == 1
+                && loans
+                    .last()
+                    .is_some_and(|&loan| arguments[0] == EntityId::Loan(loan))
+                && i.results.is_empty()
+                && module
+                    .function(callee)
+                    .is_some_and(|reader| list_reader(reader, list_loan)) =>
+            {
+                called = true;
+                continue;
+            }
+            Operation::BorrowEnd { loan } if called && loans.last() == Some(&loan) => {
+                loans.pop();
+                continue;
+            }
+            Operation::Constant(ScalarConstant::Unit) => continue,
+            _ => return false,
+        }
+        let [result @ EntityId::Loan(loan)] = i.results.as_slice() else {
+            return false;
+        };
+        if thunk.entity(*result).map(|entity| entity.ty) != Some(list_loan) {
+            return false;
+        }
+        loans.push(*loan);
+    }
+    called && loans.is_empty()
+}
+
+fn list_reader(reader: &Function, list_loan: EntityType) -> bool {
+    if !single_unit_exit(reader) {
+        return false;
+    }
+    let entry = &reader.blocks[0];
+    let [list] = entry.parameters.as_slice() else {
+        return false;
+    };
+    reader.entity(*list).map(|e| e.ty) == Some(list_loan)
+        && entry.instructions.iter().all(|&id| {
+            reader.instruction(id).is_some_and(|i| {
+                // Direct checked scalar I/O has the existing process-fatal
+                // write failure, not a recoverable exit or arbitrary callback.
+                matches!(
+                    i.operation,
+                    Operation::Constant(ScalarConstant::Unit) | Operation::PrintLiteral { .. }
+                )
+            })
+        })
 }
 
 fn acyclic(function: &Function) -> bool {
