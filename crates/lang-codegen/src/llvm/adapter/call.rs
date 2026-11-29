@@ -1,45 +1,84 @@
 //! LLVM direct-call 与普通 shared 返回的内部 ABI。
 use super::*;
 
+/// Physical signature for an already verified internal SSA declaration. Value/Loan
+/// identity is supplied by SSA; this plan neither infers ownership nor chooses a new ABI.
+pub(super) struct FnAbiPlan<'ctx, 'ssa> {
+    pub(super) parameters: &'ssa [EntityId],
+    function_type: inkwell::types::FunctionType<'ctx>,
+    result: DirectResult,
+}
+
+#[derive(Clone, Copy)]
+enum DirectResult {
+    Void,
+    Value,
+    Borrow,
+}
+
+impl<'ctx, 'ssa> FnAbiPlan<'ctx, 'ssa> {
+    fn new(
+        context: &'ctx Context,
+        module: &Module,
+        types: &TypeMap<'ctx>,
+        function: &'ssa Function,
+    ) -> Result<Self, LlvmAdapterError> {
+        let entry = function
+            .blocks
+            .first()
+            .ok_or_else(|| LlvmAdapterError::InvalidSsa("function 缺少 entry block".to_owned()))?;
+        let lowered_parameters = entry
+            .parameters
+            .iter()
+            .map(|entity| match entity {
+                EntityId::Value(value) => {
+                    let ty = value_type(function, *value)?;
+                    local_value_type(context, module, types, ty).map(BasicMetadataTypeEnum::from)
+                }
+                EntityId::Loan(_) => Ok(BasicMetadataTypeEnum::from(
+                    context.ptr_type(inkwell::AddressSpace::default()),
+                )),
+                EntityId::Place(_) => Err(unsupported("LLVM function 参数不能是 place")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (function_type, result) = if function.borrow_return.is_some() {
+            (
+                context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .fn_type(&lowered_parameters, false),
+                DirectResult::Borrow,
+            )
+        } else {
+            match function.return_types.as_slice() {
+                [] => (
+                    context.void_type().fn_type(&lowered_parameters, false),
+                    DirectResult::Void,
+                ),
+                [result] => (
+                    types
+                        .basic_type(*result)?
+                        .fn_type(&lowered_parameters, false),
+                    DirectResult::Value,
+                ),
+                _ => return Err(unsupported("当前 LLVM adapter 不支持多返回值 ABI")),
+            }
+        };
+        Ok(Self {
+            parameters: &entry.parameters,
+            function_type,
+            result,
+        })
+    }
+}
+
 impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     pub(super) fn declare_functions(&mut self) -> Result<(), LlvmAdapterError> {
         for function in &self.ssa.functions {
-            let entry = function.blocks.first().ok_or_else(|| {
-                LlvmAdapterError::InvalidSsa("function 缺少 entry block".to_owned())
-            })?;
-            let parameters = entry
-                .parameters
-                .iter()
-                .map(|entity| match entity {
-                    EntityId::Value(value) => {
-                        let ty = value_type(function, *value)?;
-                        local_value_type(self.context, self.ssa, &self.type_map, ty)
-                            .map(BasicMetadataTypeEnum::from)
-                    }
-                    EntityId::Loan(_) => Ok(BasicMetadataTypeEnum::from(
-                        self.context.ptr_type(inkwell::AddressSpace::default()),
-                    )),
-                    EntityId::Place(_) => Err(unsupported("LLVM function 参数不能是 place")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let function_type = if function.borrow_return.is_some() {
-                self.context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .fn_type(&parameters, false)
-            } else {
-                match function.return_types.as_slice() {
-                    [] => self.context.void_type().fn_type(&parameters, false),
-                    [result] => self
-                        .type_map
-                        .basic_type(*result)?
-                        .fn_type(&parameters, false),
-                    _ => return Err(unsupported("当前 LLVM adapter 不支持多返回值 ABI")),
-                }
-            };
+            let plan = FnAbiPlan::new(self.context, self.ssa, &self.type_map, function)?;
             let name = format!("f{}.{}", function.id.index(), function.name);
             let llvm_function =
                 self.llvm
-                    .add_function(&name, function_type, Some(Linkage::Internal));
+                    .add_function(&name, plan.function_type, Some(Linkage::Internal));
             if function.never_returns {
                 crate::llvm::runtime::add_noreturn_attribute(self.context, llvm_function);
             }
@@ -47,6 +86,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 debug.attach_function(function, llvm_function)?;
             }
             self.functions.insert(function.id, llvm_function);
+            self.function_abi.insert(function.id, plan);
         }
         Ok(())
     }
@@ -65,13 +105,25 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             *self.dependencies.functions.get(&callee).ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("direct call target 不存在".to_owned())
             })?;
+        let result_mode = self
+            .dependencies
+            .function_abi
+            .get(&callee)
+            .ok_or_else(|| LlvmAdapterError::Build("缺少 direct call ABI plan".to_owned()))?
+            .result;
+        let call_name = match (result_mode, results) {
+            (DirectResult::Void, []) => "",
+            (DirectResult::Value, [_]) => "call",
+            (_, [_, _, ..]) => {
+                return Err(unsupported("当前 LLVM adapter 不支持多返回值 direct call"));
+            }
+            _ => {
+                return Err(LlvmAdapterError::InvalidSsa(
+                    "direct call result 与 LLVM 声明 ABI 不一致".to_owned(),
+                ));
+            }
+        };
         let arguments = self.lower_call_arguments(arguments)?;
-        let call_name = results.first().map_or("", |result| {
-            // LLVM 的 void call 不能有名称；非空 result 已由 SSA verifier 对齐 callee 签名。
-            // 临时 String 只存活到本次 build_call。
-            let _ = result;
-            "call"
-        });
         let call = self
             .builder
             .build_call(llvm_callee, &arguments, call_name)?;

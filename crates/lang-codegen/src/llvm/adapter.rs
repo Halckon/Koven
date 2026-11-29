@@ -97,6 +97,7 @@ struct ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     type_map: TypeMap<'ctx>,
     runtime: RuntimeAbi<'ctx>,
     functions: BTreeMap<FunctionId, FunctionValue<'ctx>>,
+    function_abi: BTreeMap<FunctionId, call::FnAbiPlan<'ctx, 'ssa>>,
     debug: Option<DebugEmitter<'ctx, 'sources>>,
 }
 
@@ -118,6 +119,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             type_map,
             runtime,
             functions: BTreeMap::new(),
+            function_abi: BTreeMap::new(),
             debug,
         })
     }
@@ -144,6 +146,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     type_map: &self.type_map,
                     runtime: &self.runtime,
                     functions: &self.functions,
+                    function_abi: &self.function_abi,
                     debug: self.debug.as_ref(),
                 },
             )
@@ -175,10 +178,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 }
 
 #[derive(Clone, Copy)]
-struct FunctionDependencies<'ctx, 'functions, 'sources> {
+struct FunctionDependencies<'ctx, 'ssa, 'functions, 'sources> {
     type_map: &'functions TypeMap<'ctx>,
     runtime: &'functions RuntimeAbi<'ctx>,
     functions: &'functions BTreeMap<FunctionId, FunctionValue<'ctx>>,
+    function_abi: &'functions BTreeMap<FunctionId, call::FnAbiPlan<'ctx, 'ssa>>,
     debug: Option<&'functions DebugEmitter<'ctx, 'sources>>,
 }
 
@@ -188,7 +192,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     module: &'ssa Module,
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
-    dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
+    dependencies: FunctionDependencies<'ctx, 'ssa, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
     values: BTreeMap<ValueId, BasicValueEnum<'ctx>>,
@@ -210,7 +214,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         module: &'ssa Module,
         function: &'ssa Function,
         llvm_function: FunctionValue<'ctx>,
-        dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
+        dependencies: FunctionDependencies<'ctx, 'ssa, 'functions, 'sources>,
     ) -> Self {
         Self {
             context,
@@ -270,16 +274,17 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             self.blocks.insert(block.id, llvm_block);
         }
 
-        let entry =
-            self.function.blocks.first().ok_or_else(|| {
-                LlvmAdapterError::InvalidSsa("function 缺少 entry block".to_owned())
-            })?;
-        if entry.parameters.len() != self.llvm_function.count_params() as usize {
+        let plan = self
+            .dependencies
+            .function_abi
+            .get(&self.function.id)
+            .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM entry ABI plan".to_owned()))?;
+        if plan.parameters.len() != self.llvm_function.count_params() as usize {
             return Err(LlvmAdapterError::InvalidSsa(
                 "SSA entry 参数与 LLVM 签名数量不一致".to_owned(),
             ));
         }
-        for (index, entity) in entry.parameters.iter().enumerate() {
+        for (index, entity) in plan.parameters.iter().enumerate() {
             let llvm_value = self
                 .llvm_function
                 .get_nth_param(index as u32)

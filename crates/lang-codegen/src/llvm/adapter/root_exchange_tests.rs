@@ -420,6 +420,7 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             type_map: &module_lowerer.type_map,
             runtime: &module_lowerer.runtime,
             functions: &module_lowerer.functions,
+            function_abi: &module_lowerer.function_abi,
             debug: None,
         };
         let mut lowerer = FunctionLowerer::new(
@@ -736,5 +737,78 @@ fn field_exchange_moves_all_native_storage_without_drop_or_runtime_calls() {
             assert_diagnostic!(!body.contains("alloca"), "{case:?}: {body}");
             assert_eq_diagnostic!(body.contains("phi ptr"), across_cfg, "{case:?}: {body}");
         }
+    }
+}
+
+#[test]
+fn internal_abi_plan_keeps_direct_entry_and_call_result_in_sync() {
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("internal_abi_plan");
+    let module = program.module_mut(module_id).expect("module");
+    let int = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let sink = module
+        .add_function("sink", vec![], origin.clone())
+        .expect("sink");
+    let identity = module
+        .add_function("identity", vec![int], origin.clone())
+        .expect("identity");
+    let caller = module
+        .add_function("caller", vec![int], origin.clone())
+        .expect("caller");
+
+    for id in [sink, identity, caller] {
+        let function = module.function_mut(id).expect("function");
+        let entry = function
+            .add_block(vec![EntityType::Value(int)], origin.clone())
+            .expect("entry");
+        let input = function.block(entry).expect("entry").parameters[0];
+        let values = if id == sink {
+            vec![]
+        } else if id == identity {
+            vec![value(input)]
+        } else {
+            append(
+                function,
+                entry,
+                Operation::DirectCall {
+                    callee: sink,
+                    receiver: None,
+                    arguments: vec![input],
+                },
+                vec![],
+                &origin,
+            );
+            let result = append(
+                function,
+                entry,
+                Operation::DirectCall {
+                    callee: identity,
+                    receiver: None,
+                    arguments: vec![input],
+                },
+                vec![EntityType::Value(int)],
+                &origin,
+            );
+            vec![value(result[0])]
+        };
+        function
+            .set_terminator(entry, TerminatorKind::Return { values }, origin.clone())
+            .expect("return");
+    }
+
+    let ir = render_verified_program(&program, None).expect("verified LLVM");
+    for needle in [
+        "define internal void @f0.sink(i32 %v0)",
+        "define internal i32 @f1.identity(i32 %v0)",
+        "define internal i32 @f2.caller(i32 %v0)",
+        "call void @f0.sink(i32 %v0)",
+        "%v1 = call i32 @f1.identity(i32 %v0)",
+        "ret i32 %v1",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing {needle}: {ir}");
     }
 }
