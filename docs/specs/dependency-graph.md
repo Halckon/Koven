@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 495 份"))
+ARCH(("已完成<br/>archive 496 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -20,7 +20,6 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0528["S0528<br/>DWARF String 调试类型与参数/局部变量信息"]
   S0529["S0529<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
   S0530["S0530<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
   S0531["S0531<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
@@ -85,7 +84,6 @@ ARCH --> S0338
 ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
-ARCH --> S0528
 ARCH --> S0529
 ```
 
@@ -103,7 +101,6 @@ ARCH --> S0529
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0528 | active | [0528-dwarf-string-variables.md](active/0528-dwarf-string-variables.md) |
 | SPEC-0529 | active | [0529-f6-when-compound-machine-proof.md](active/0529-f6-when-compound-machine-proof.md) |
 | SPEC-0530 | active | [0530-f6-declaration-recovery-machine-proof.md](active/0530-f6-declaration-recovery-machine-proof.md) |
 | SPEC-0531 | active | [0531-f6-lexer-modes-machine-proof.md](active/0531-f6-lexer-modes-machine-proof.md) |
@@ -133,4 +130,4 @@ ARCH --> S0529
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（495 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（496 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0528](0528-dwarf-string-variables.md)：DWARF `String` 调试类型与参数/局部变量信息（共享 `DICompositeType`、`bytes` 不透明指针、借用形参 `DW_OP_deref` 与 `var String` 重赋值 `store` + 本机 `lldb` 实测），按 PR #505 实现提交 `0e7e2085` 双宿主 CI（run `46240049113`）验收归档。
 - [SPEC-0527](0527-dwarf-local-variables-and-parameters.md)：DWARF 函数参数与局部变量调试信息（SSA `debug_locals` 旁路 + LLVM `FullDebug` / `DILocalVariable` 发射 + 本机 `lldb` `frame variable` 实测），按 PR #504 实现提交 `a3919844` 双宿主 CI（run `46209208747`）验收归档。
 - [SPEC-0526](0526-f6-boundary-machine-proof.md)：F6 第二十六片 `boundary` 起始集层级、`NameContext` 停止一致性与修饰符/恢复映射双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（26 片 / 162 条 Lean 定理 / 71 个 Kani harness）。
 - [SPEC-0525](0525-f6-core-machine-proof.md)：F6 第二十五片 `core` 递归守卫、逆向有效词法扫描与上下文传播双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（25 片 / 157 条 Lean 定理 / 68 个 Kani harness）。
@@ -66,7 +67,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 495 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 496 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

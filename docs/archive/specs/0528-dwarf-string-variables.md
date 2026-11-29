@@ -1,10 +1,10 @@
 # SPEC-0528: DWARF `String` 调试类型与参数/局部变量信息
 
-> **性质**：Phase 4 调试信息增量合同 · **状态**：in-progress · **读取时机**：扩展或验收 `lang-codegen` 的 DWARF `String` 参数与局部变量发射时 · **唯一真源**：本 Spec
+> **性质**：Phase 4 调试信息增量合同 · **状态**：done · **读取时机**：追溯 `lang-codegen` DWARF `String` 参数与局部变量调试发射历史时 · **唯一真源**：本 Spec
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P4-0528` |
 | 所属 Phase | Phase 4 Codegen & Debug Info；不改变语言语义、ABI 或非 debug LLVM IR |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |
@@ -45,13 +45,16 @@
 - [x] 新增 `lang-codegen` 单元测试：验证 `String` 值变量（字面量/堆拼接/`var` 重赋值）与 `Borrow`/`own` `String` 形参生成确定性 LLVM debug IR（共享 `String` 复合类型、`bytes` 指向无 `baseType` 的不透明指针、`bytes`/`length`/`capacity` 按目标指针位宽对齐偏移与总大小、`DW_OP_deref` 精确绑定到借用形参声明、`var` 双 `store`），显式钉住 `Compatibility` 路径覆盖，且 foreign `SourceMap` 仍失败不写 object。
 - [x] macOS `dwarfdump --debug-info` 验证：`DW_TAG_structure_type` (`"String"`)、`DW_TAG_member`（`"bytes"`、`"length"`、`"capacity"`）、`DW_TAG_formal_parameter` 与 `DW_TAG_variable` 均具备完整位置记录，且链接后原生执行结果正确。
 - [x] 本机 macOS 手动 `/usr/bin/lldb --batch` 端到端断点验收（`#[ignore]`，单独记录结果，不计入 CI 已覆盖）：覆盖 `Borrow` `String` 形参、`literal` 对照、`var` `String` 初值与重赋值（含动态拼接）、`own` `String` 形参，分别通过 `frame variable <name>` 核对字段并限读 `.bytes` 字节内容（`borrowStr` 为 `ko`、`literal` 为 `hi`、`dynamic` 为 `hi!` 与 `koven`）。
-- [ ] `cargo fmt --all -- --check`、`cargo clippy -p lang-codegen --all-targets -- -D warnings`、改动 Rust 文件均 ≤ 1000 物理行、`python3 scripts/check_docs.py` 与 PR 双宿主 CI 通过。
+- [x] `cargo fmt --all -- --check`、`cargo clippy --locked --offline --workspace --all-targets -- -D warnings`、改动 Rust 文件均 ≤ 1000 物理行、`python3 scripts/check_docs.py` 与 PR 双宿主 CI 通过。
 
 ## 5. 实施与验收记录（2026-11-29）
 
-分支 `feature/spec-0528`（基于 `main` `a0b3af88`）：
+分支 `feature/spec-0528`（基于 `main` `b8a5ca20`，实现提交 `0e7e2085`，[PR #505](https://github.com/Halckon/Koven/pull/505)）：
 
-- **LLVM 调试与原生定位测试**：`cargo test --locked --offline -p lang-codegen --lib llvm::debug_tests` 11 passed / 0 failed / 3 ignored（含 Refine 与显式钉住的 Compatibility 两条路径：`String` 共享复合类型、无 `baseType` 的 `bytes` 不透明指针、按目标指针位宽对齐的偏移与总大小、`DW_OP_deref` 精确绑定到借用形参声明、`var String` 双 `store`，以及 `dwarfdump --debug-info` 与运行输出 `"hi!\nkoven\nkoven\n"`）。
-- **本机 macOS 手动 `#[ignore]` LLDB 用例（不计入 CI 已覆盖）**：沙盒内运行因 macOS `debugserver` task-port 权限被拒（`Not allowed to attach to process`），需在非沙盒 macOS 终端手动执行 `cargo test --locked --offline -p lang-codegen --lib llvm::debug_tests::local_variables::lldb_reads_koven_string_parameter_and_local_values -- --ignored --nocapture` 并单独记录结果。
-- **静态与门禁**：`cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-codegen --all-targets -- -D warnings`、`python3 scripts/check_rust_sizes.py --base origin/main`（全部改动文件 ≤ 1000 物理行）与 `python3 scripts/check_docs.py`（1100 篇 Markdown）。
-- **待办**：推送新 head 触发双宿主（macOS + Linux）正式 CI 验收，并在 macOS 非沙盒终端补跑手动 LLDB 用例记录结果后合入。
+- **双宿主正式 CI 全绿**：[PR #505 CI](https://github.com/Halckon/Koven/actions/runs/46240049113)（Ubuntu 26.04 + macOS 15 `Workspace Check & Clippy` / `Targeted Tests` / `Targeted Tests D10 & Receipts` / `Targeted Tests E2` / `Preview Producer & Independent Consumer` / `Docs & Spec Structural Gate` / `Rust Code Formatting` / `Rust Physical Line Guard` / `Direct Workspace Dependency Guard` / `Parser Formal F5` / `Code CI Evidence v1` / `CI Passed` 共 26 项全部通过，11 项按路径跳过）。
+- **LLVM 调试与原生定位测试**：`cargo test --locked --offline -p lang-codegen --lib llvm::debug_tests::` 11 passed / 0 failed / 3 ignored（含 Refine 与显式钉住的 Compatibility 两条路径：`String` 共享复合类型、无 `baseType` 的 `bytes` 不透明指针、按目标指针位宽对齐的偏移与总大小、`DW_OP_deref` 精确绑定到借用形参声明、`var String` 双 `store`，以及 `dwarfdump --debug-info` 与运行输出 `"hi!
+koven
+koven
+"`）。
+- **本机 macOS 非沙盒真实 `lldb` 端到端验收**：`cargo test --locked --offline -p lang-codegen --lib llvm::debug_tests:: -- --ignored` 3 passed / 0 failed（含 `lldb_reads_koven_string_parameter_and_local_values`，断点与 `frame variable` 校验通过）。
+- **静态与门禁**：`cargo fmt --all -- --check`、`cargo clippy --locked --offline --workspace --all-targets -- -D warnings`、`python3 scripts/check_rust_sizes.py --base origin/main`（2909 个手写 Rust 文件，全部改动文件 ≤ 1000 物理行）与 `python3 scripts/check_docs.py`（1121 篇 Markdown）均已通过。

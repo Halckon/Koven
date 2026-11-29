@@ -6,14 +6,14 @@
   </defs>
   <rect width="4848" height="3520" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，495 份）</text>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，496 份）</text>
   <rect x="384" y="30" width="2128" height="3418" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1448" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2576" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2716" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="2920" y="186" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="3852" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
-  <path d="M 1316 312 C 1316 344, 524 344, 524 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1052 312 C 1052 344, 524 344, 524 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 468 C 524 500, 524 500, 524 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 624 C 524 656, 524 656, 524 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 780 C 524 812, 524 812, 524 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -43,8 +43,7 @@
   <path d="M 300 92 C 2280 92, 2280 257, 4260 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 2412 92, 2412 266, 4524 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 484 92, 484 266, 668 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 300 92 C 616 92, 616 257, 932 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 300 92 C 748 92, 748 266, 1196 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 616 92, 616 266, 932 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -123,15 +122,11 @@
   <text x="2372" y="105" text-anchor="middle" font-size="13">lang-lsp 显式工作区</text>
   <text x="2372" y="123" text-anchor="middle" font-size="13"> manifest 加载与诊</text>
   <text x="2372" y="141" text-anchor="middle" font-size="13">断源码片段上下文</text>
-  <rect x="932" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="1052" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0528</text>
-  <text x="1052" y="261" text-anchor="middle" font-size="13">DWARF String 调</text>
-  <text x="1052" y="279" text-anchor="middle" font-size="13">试类型与参数/局部变量信息</text>
-  <rect x="1196" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="1316" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0529</text>
-  <text x="1316" y="261" text-anchor="middle" font-size="13">F6 第二十七片 when_</text>
-  <text x="1316" y="279" text-anchor="middle" font-size="13">boundary/compo</text>
-  <text x="1316" y="297" text-anchor="middle" font-size="13">und 复合选择器栈扫描、…</text>
+  <rect x="932" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1052" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0529</text>
+  <text x="1052" y="261" text-anchor="middle" font-size="13">F6 第二十七片 when_</text>
+  <text x="1052" y="279" text-anchor="middle" font-size="13">boundary/compo</text>
+  <text x="1052" y="297" text-anchor="middle" font-size="13">und 复合选择器栈扫描、…</text>
   <rect x="404" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0530</text>
   <text x="524" y="417" text-anchor="middle" font-size="13">F6 第二十八片 recov</text>
@@ -234,5 +229,5 @@
   <text x="524" y="3417" text-anchor="middle" font-size="13">effects（when_…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，495 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，496 份</text>
 </svg>

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，495 份）"]
+subgraph Garchive["已完成（archive，496 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -504,6 +504,7 @@ subgraph Garchive["已完成（archive，495 份）"]
   S0525["S0525<br/>F6 第二十五片 core 递归守卫、逆向有效词法扫描与上下文传播双轨证明"]
   S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
   S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
+  S0528["S0528<br/>DWARF String 调试类型与参数/局部变量信息"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -516,7 +517,6 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0528["S0528<br/>DWARF String 调试类型与参数/局部变量信息"]
   S0529["S0529<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
   S0530["S0530<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
   S0531["S0531<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
@@ -2156,6 +2156,7 @@ S0548 --> S0549
 | SPEC-0525 | archive | [0525-f6-core-machine-proof.md](0525-f6-core-machine-proof.md) |
 | SPEC-0526 | archive | [0526-f6-boundary-machine-proof.md](0526-f6-boundary-machine-proof.md) |
 | SPEC-0527 | archive | [0527-dwarf-local-variables-and-parameters.md](0527-dwarf-local-variables-and-parameters.md) |
+| SPEC-0528 | archive | [0528-dwarf-string-variables.md](0528-dwarf-string-variables.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2166,7 +2167,6 @@ S0548 --> S0549
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0528 | active | [0528-dwarf-string-variables.md](../../specs/active/0528-dwarf-string-variables.md) |
 | SPEC-0529 | active | [0529-f6-when-compound-machine-proof.md](../../specs/active/0529-f6-when-compound-machine-proof.md) |
 | SPEC-0530 | active | [0530-f6-declaration-recovery-machine-proof.md](../../specs/active/0530-f6-declaration-recovery-machine-proof.md) |
 | SPEC-0531 | active | [0531-f6-lexer-modes-machine-proof.md](../../specs/active/0531-f6-lexer-modes-machine-proof.md) |
