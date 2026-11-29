@@ -328,8 +328,12 @@ impl Checker<'_> {
                     return self.reject_construction_inference(callee_span, type_parameters);
                 }
             }
+            let expected_nominal = expected.map(|ty| match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            });
             if !self.candidate_local_expected
-                && let Some(expected) = expected
+                && let Some(expected) = expected_nominal
                 && let TypeKind::Nominal { nominal, arguments } = self.kind(expected).clone()
                 && nominal == root
                 && arguments.len() == type_parameters.len()
@@ -728,7 +732,10 @@ impl Checker<'_> {
                 Vec::new(),
             )
         } else if !self.candidate_local_expected
-            && let Some(expected) = expected
+            && let Some(expected) = expected.map(|ty| match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            })
             && let TypeKind::Nominal {
                 nominal: root,
                 arguments,

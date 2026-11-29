@@ -16947,3 +16947,35 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：318 + 107 + 67 + 168 = 660 passed、0 failed；
 - `kovenc check --project` 实测跨包/同文件探针全部转绿（`is Some && is None` 负对照仍报 `L0113`）；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 989 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 596. 可空期望类型（`T?`）下的泛型构造、容器列表/映射构造与整数字面量上下文推导（`SPEC-0392` E5）
+
+在 `fe42d3a6` 上继续探针时发现：虽然 Koven 允许非空值 `T` 隐式适配到 `T?`（`assignable(T, T?)`），
+但 4 类依赖外层期望类型的上下文推导点在 Unit 与 Single checker 中均未解包单层 `Nullable(inner)`：
+
+1. **名义/无载荷枚举构造**：Unit `bodies/checker/construction.rs::add_expected_construction_arguments`
+   与 Single `checker/construction.rs`（`infer_construction_instance`、`check_bare_enum_construction`）
+   仅匹配 `Nominal`，导致 `fun f(): Maybe<Int>? = Maybe.None`、`if (flag) null else Maybe.None`
+   与 `fun f(): Marker<Int>? = Marker()` 误报 `L0144`。
+2. **顺序容器列表式构造（`listOf`/`arrayOf`/`mutableListOf`）**：Unit `bodies/checker/container.rs`
+   与 Single `checker/container/construction.rs` 仅对未解包的 `expected` 调用 `container_parts`，
+   导致 `fun f(): List<Int>? = listOf()`、`arrayOf()` 误报 `L0126`，`fun f(): List<Byte>? = listOf(1)`
+   退回默认 `Int` 并误报 `L0084`。
+3. **映射构造（`mapOf`/`mutableMapOf`）**：Unit `bodies/checker/map_construction.rs` 与 Single
+   `checker/map.rs` 仅对未解包的 `expected` 调用 `map_parts`，导致 `fun f(): Map<String, Int>? = mapOf()`
+   误报 `L0126`。
+4. **整数字面量上下文定型**：Unit `bodies/checker/literals.rs::literal_type` 与 Single
+   `checker/literal.rs::check_integer_literal` 仅直接匹配 `Builtin`，导致 `fun f(): Byte? = 1`、
+   `fun f(): Byte? = -128` 与 `fun f(): UByte? = 255u` 退回默认 `Int`/`UInt` 并误报 `L0084`。
+
+修复方案：仅在上述 4 类上下文期望类型入口解包单层 `Nullable(inner)`（不修改 `container_parts`/
+`map_parts` 自身，避免误放宽可空接收者的成员/索引/迭代检查），表达式结果类型仍保持非空 `T` 并经由
+原有 `assignable(T, T?)` 适配；越界字面量（如 `fun f(): Byte? = 128`）仍精确报 `L0090`。
+
+回归与本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 与
+  `crates/lang-frontend/tests/multifile_type_checking/source_construction.rs` 新增 3 项 Unit + Single
+  双入口回归（含 `Byte? = 128` 越界 `L0090` 负对照）；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：319 + 109 + 67 + 168 = 663 passed、0 failed；
+- `kovenc check --project` 实测全部 10 项正例转绿、`Byte? = 128` 仍报 `L0090`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 964 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

@@ -616,6 +616,10 @@ impl BodyChecker<'_> {
         if self.candidate_local_expected {
             return Ok(None);
         }
+        let expected = expected.map(|ty| match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        });
         let Some(UnitTypeKind::Nominal {
             declaration,
             arguments,

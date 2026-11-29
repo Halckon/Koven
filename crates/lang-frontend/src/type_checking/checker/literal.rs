@@ -59,9 +59,15 @@ impl Checker<'_> {
             self.set_expression(id, error);
             return Ok(error);
         };
-        let expected_builtin = expected.and_then(|ty| match self.kind(ty) {
-            TypeKind::Builtin(builtin) => Some(*builtin),
-            _ => None,
+        let expected_builtin = expected.and_then(|ty| {
+            let inner = match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            };
+            match self.kind(inner) {
+                TypeKind::Builtin(builtin) => Some(*builtin),
+                _ => None,
+            }
         });
         let selected = match kind {
             IntegerLiteralKind::Unsuffixed => {
