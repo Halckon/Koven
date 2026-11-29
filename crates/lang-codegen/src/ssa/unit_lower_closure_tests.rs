@@ -6,10 +6,7 @@ use lang_frontend::{
 
 use super::{
     LoweringErrorKind,
-    model::{
-        ClosureCaptureMode, EntityId, EntityType, Function, LoanKind, Operation, SsaTypeKind,
-        TerminatorKind, ValueId,
-    },
+    model::{ClosureCaptureMode, EntityId, EntityType, LoanKind, Operation, SsaTypeKind},
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
     unit_lower_test_support::{analyze, declaration, parsed},
@@ -950,68 +947,6 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
     );
 }
 
-fn function<'a>(module: &'a super::model::Module, name: &str) -> &'a Function {
-    module
-        .functions
-        .iter()
-        .find(|function| function.name.contains(name))
-        .unwrap_or_else(|| panic!("reachable function {name} exists"))
-}
-
-fn operation_count(function: &Function, predicate: fn(&Operation) -> bool) -> usize {
-    function
-        .instructions
-        .iter()
-        .filter(|instruction| predicate(&instruction.operation))
-        .count()
-}
-
-fn returned(function: &Function) -> &[ValueId] {
-    function
-        .blocks
-        .iter()
-        .find_map(
-            |block| match block.terminator.as_ref().map(|term| &term.kind) {
-                Some(TerminatorKind::Return { values }) => Some(values.as_slice()),
-                _ => None,
-            },
-        )
-        .expect("function returns")
-}
-
-fn dropped(function: &Function) -> Vec<ValueId> {
-    function
-        .instructions
-        .iter()
-        .filter_map(|instruction| match instruction.operation {
-            Operation::Drop { owner } => Some(owner),
-            _ => None,
-        })
-        .collect()
-}
-
-fn is_closure_construct(operation: &Operation) -> bool {
-    matches!(operation, Operation::ClosureConstruct { .. })
-}
-fn is_function_address(operation: &Operation) -> bool {
-    matches!(operation, Operation::FunctionAddress { .. })
-}
-fn is_callable_invoke(operation: &Operation) -> bool {
-    matches!(operation, Operation::CallableInvoke { .. })
-}
-fn is_shared_field_loan(operation: &Operation) -> bool {
-    matches!(operation, Operation::SharedFieldLoan { .. })
-}
-
-fn is_direct_call(operation: &Operation) -> bool {
-    matches!(operation, Operation::DirectCall { .. })
-}
-fn is_drop(operation: &Operation) -> bool {
-    matches!(operation, Operation::Drop { .. })
-}
-fn is_string_literal(operation: &Operation) -> bool {
-    matches!(operation, Operation::StringLiteral { .. })
-}
-fn is_string_concat(operation: &Operation) -> bool {
-    matches!(operation, Operation::StringConcat { .. })
-}
+#[path = "unit_lower_closure_tests/assertions.rs"]
+mod assertions;
+use assertions::*;
