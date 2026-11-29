@@ -15,6 +15,11 @@ mod borrow_result_kernel_kani;
 mod borrow_result_kernel_tests;
 mod call;
 mod canonical;
+mod canonical_kernel;
+#[cfg(kani)]
+mod canonical_kernel_kani;
+#[cfg(test)]
+mod canonical_kernel_tests;
 mod checker;
 mod compilation_unit;
 mod constant;
