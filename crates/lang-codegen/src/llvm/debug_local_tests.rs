@@ -68,9 +68,7 @@ fn extract_metadata_ref<'a>(node: &'a str, field: &str) -> Option<&'a str> {
     let needle = format!("{field}: ");
     let start = node.find(&needle)? + needle.len();
     let rest = &node[start..];
-    let end = rest
-        .find(|ch: char| ch == ',' || ch == ')' || ch == ' ')
-        .unwrap_or(rest.len());
+    let end = rest.find([',', ')', ' ']).unwrap_or(rest.len());
     Some(&rest[..end])
 }
 
