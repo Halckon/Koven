@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
@@ -47,6 +49,135 @@ fn lower_koven_source_for_debug(
     );
     let (program, entry_fn) = unit.lower_entry(entry_decl).expect("ssa lowering");
     (unit, program, entry_fn)
+}
+
+fn parse_ir_metadata(ir: &str) -> BTreeMap<&str, &str> {
+    ir.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('!') {
+                return None;
+            }
+            let (id, rest) = trimmed.split_once(" = ")?;
+            Some((id, rest))
+        })
+        .collect()
+}
+
+fn extract_metadata_ref<'a>(node: &'a str, field: &str) -> Option<&'a str> {
+    let needle = format!("{field}: ");
+    let start = node.find(&needle)? + needle.len();
+    let rest = &node[start..];
+    let end = rest
+        .find(|ch: char| ch == ',' || ch == ')' || ch == ' ')
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// 按目标指针位宽校验 DWARF `String` 结构体布局、`bytes` 无 `baseType` 不透明指针，
+/// 以及借用形参声明与 `DW_OP_deref` 的绑定关系。
+fn assert_dwarf_string_layout_and_borrow_param(ir: &str, borrow_param: &str) {
+    let ptr_bits = (std::mem::size_of::<usize>() as u64) * 8;
+    let total_bits = ptr_bits * 3;
+    let usize_name = if ptr_bits == 32 { "UInt" } else { "ULong" };
+    let metadata = parse_ir_metadata(ir);
+
+    let string_nodes: Vec<(&str, &str)> = metadata
+        .iter()
+        .filter(|(_, body)| {
+            body.contains("!DICompositeType(tag: DW_TAG_structure_type, name: \"String\"")
+        })
+        .map(|(&id, &body)| (id, body))
+        .collect();
+    assert_eq!(
+        string_nodes.len(),
+        1,
+        "expected a single shared DWARF String struct type:\n{ir}"
+    );
+    let (string_id, string_body) = string_nodes[0];
+    assert!(
+        string_body.contains(&format!("size: {total_bits}")),
+        "String composite size must match 3 * pointer_bits ({total_bits}): {string_body}"
+    );
+    let elements_id = extract_metadata_ref(string_body, "elements")
+        .unwrap_or_else(|| panic!("String composite missing elements: {string_body}"));
+    let elements_body = metadata
+        .get(elements_id)
+        .unwrap_or_else(|| panic!("missing elements node {elements_id}"));
+    let member_ids: Vec<&str> = elements_body
+        .trim_start_matches("!{")
+        .trim_end_matches('}')
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    assert_eq!(
+        member_ids.len(),
+        3,
+        "String struct must have 3 members: {elements_body}"
+    );
+
+    let bytes_member = metadata[member_ids[0]];
+    assert!(
+        bytes_member.contains("!DIDerivedType(tag: DW_TAG_member, name: \"bytes\"")
+            && bytes_member.contains(&format!("size: {ptr_bits}"))
+            && !bytes_member.contains("offset:"),
+        "String.bytes must be at offset 0 with size {ptr_bits}: {bytes_member}"
+    );
+    let bytes_ty_id = extract_metadata_ref(bytes_member, "baseType")
+        .unwrap_or_else(|| panic!("String.bytes missing baseType: {bytes_member}"));
+    let bytes_ty = metadata
+        .get(bytes_ty_id)
+        .unwrap_or_else(|| panic!("missing String.bytes type node {bytes_ty_id}"));
+    assert!(
+        bytes_ty.contains("!DIDerivedType(tag: DW_TAG_pointer_type,")
+            && bytes_ty.contains(&format!("size: {ptr_bits}"))
+            && extract_metadata_ref(bytes_ty, "baseType").is_none_or(|target| target == "null"),
+        "String.bytes type must be an opaque pointer without non-null baseType: {bytes_ty}"
+    );
+
+    for (member_id, name, expected_offset) in [
+        (member_ids[1], "length", ptr_bits),
+        (member_ids[2], "capacity", ptr_bits * 2),
+    ] {
+        let member = metadata[member_id];
+        assert!(
+            member.contains(&format!(
+                "!DIDerivedType(tag: DW_TAG_member, name: \"{name}\""
+            )) && member.contains(&format!("size: {ptr_bits}"))
+                && member.contains(&format!("offset: {expected_offset}")),
+            "String.{name} must have size {ptr_bits} and offset {expected_offset}: {member}"
+        );
+        let base_id = extract_metadata_ref(member, "baseType")
+            .unwrap_or_else(|| panic!("String.{name} missing baseType: {member}"));
+        let base_ty = metadata
+            .get(base_id)
+            .unwrap_or_else(|| panic!("missing String.{name} type node {base_id}"));
+        assert!(
+            base_ty.contains(&format!(
+                "!DIBasicType(name: \"{usize_name}\", size: {ptr_bits}, encoding: DW_ATE_unsigned)"
+            )),
+            "String.{name} must be unsigned target-width integer {usize_name}: {base_ty}"
+        );
+    }
+
+    let borrow_var_id = metadata
+        .iter()
+        .find_map(|(&id, &body)| {
+            (body.contains(&format!(
+                "!DILocalVariable(name: \"{borrow_param}\", arg: 1,"
+            )) && body.contains(&format!("type: {string_id}")))
+            .then_some(id)
+        })
+        .unwrap_or_else(|| {
+            panic!("missing DILocalVariable for `{borrow_param}` with type {string_id}:\n{ir}")
+        });
+    assert!(
+        ir.contains(&format!(
+            "#dbg_declare(ptr %dbg.{borrow_param}, {borrow_var_id}, !DIExpression(DW_OP_deref),"
+        )),
+        "expected #dbg_declare binding `%dbg.{borrow_param}` ({borrow_var_id}) to !DIExpression(DW_OP_deref):\n{ir}"
+    );
 }
 
 #[test]
@@ -124,29 +255,7 @@ fn dwarf_full_debug_emits_string_struct_and_borrow_variables_deterministically()
         render_verified_program_with_debug(&program, unit.sources(), entry).expect("debug IR");
     crate::test_support::diagnostics::assert_text_eq!(first, second);
 
-    assert_eq!(
-        first
-            .matches("!DICompositeType(tag: DW_TAG_structure_type, name: \"String\"")
-            .count(),
-        1,
-        "expected a single shared DWARF String struct type:\n{first}"
-    );
-    assert!(
-        first.contains("!DIDerivedType(tag: DW_TAG_member, name: \"bytes\""),
-        "{first}"
-    );
-    assert!(
-        first.contains("!DIDerivedType(tag: DW_TAG_member, name: \"length\""),
-        "{first}"
-    );
-    assert!(
-        first.contains("!DIDerivedType(tag: DW_TAG_member, name: \"capacity\""),
-        "{first}"
-    );
-    assert!(
-        first.contains("!DILocalVariable(name: \"borrowStr\", arg: 1,"),
-        "{first}"
-    );
+    assert_dwarf_string_layout_and_borrow_param(&first, "borrowStr");
     assert!(
         first.contains("!DILocalVariable(name: \"ownStr\", arg: 2,"),
         "{first}"
@@ -160,10 +269,6 @@ fn dwarf_full_debug_emits_string_struct_and_borrow_variables_deterministically()
         "{first}"
     );
     assert!(first.contains("!DILocalVariable(name: \"out\","), "{first}");
-    assert!(
-        first.contains("!DIExpression(DW_OP_deref)"),
-        "borrowed String parameter must use DW_OP_deref location:\n{first}"
-    );
     assert_eq!(
         first.matches(", ptr %dbg.dynamic,").count(),
         2,
@@ -349,6 +454,18 @@ fn lldb_reads_koven_parameter_and_local_variable_values() {
     assert!(after_continue.contains("current = 34"), "{after_continue}");
 }
 
+#[cfg(target_os = "macos")]
+fn lldb_command_output<'a>(transcript: &'a str, command: &str) -> &'a str {
+    let marker = format!("(lldb) {command}\n");
+    let start = transcript
+        .find(&marker)
+        .unwrap_or_else(|| panic!("missing lldb command `{command}` in:\n{transcript}"))
+        + marker.len();
+    let rest = &transcript[start..];
+    let end = rest.find("(lldb) ").unwrap_or(rest.len());
+    &rest[..end]
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires debugserver task-port permission unavailable in ordinary sandbox or CI"]
@@ -383,13 +500,23 @@ fn lldb_reads_koven_string_parameter_and_local_values() {
             .arg("-o")
             .arg("run")
             .arg("-o")
-            .arg("frame variable")
+            .arg("frame variable borrowStr")
+            .arg("-o")
+            .arg("memory read -c 2 borrowStr.bytes")
+            .arg("-o")
+            .arg("frame variable literal")
+            .arg("-o")
+            .arg("memory read -c 2 literal.bytes")
+            .arg("-o")
+            .arg("frame variable ownStr")
+            .arg("-o")
+            .arg("frame variable dynamic")
             .arg("-o")
             .arg("memory read -c 3 dynamic.bytes")
             .arg("-o")
             .arg("continue")
             .arg("-o")
-            .arg("frame variable")
+            .arg("frame variable dynamic")
             .arg("-o")
             .arg("memory read -c 5 dynamic.bytes"),
         "lldb string variables",
@@ -403,36 +530,65 @@ fn lldb_reads_koven_string_parameter_and_local_values() {
         before_continue.contains("stop reason = breakpoint 1."),
         "{before_continue}"
     );
+
+    let borrow_var = lldb_command_output(before_continue, "frame variable borrowStr");
     assert!(
-        before_continue.contains("(String) borrowStr = (bytes ="),
-        "{before_continue}"
+        borrow_var.contains("(String) borrowStr = (bytes =")
+            && borrow_var.contains("length = 2, capacity = 0"),
+        "borrowStr fields mismatch:\n{borrow_var}"
     );
+    let borrow_bytes = lldb_command_output(before_continue, "memory read -c 2 borrowStr.bytes");
     assert!(
-        before_continue.contains("length = 2, capacity = 0"),
-        "{before_continue}"
+        borrow_bytes.contains("ko") && !borrow_bytes.contains("hi"),
+        "borrowStr.bytes must read `ko` (not `hi`):\n{borrow_bytes}"
     );
+
+    let literal_var = lldb_command_output(before_continue, "frame variable literal");
     assert!(
-        before_continue.contains("(String) ownStr = (bytes ="),
-        "{before_continue}"
+        literal_var.contains("(String) literal = (bytes =")
+            && literal_var.contains("length = 2, capacity = 0"),
+        "literal fields mismatch:\n{literal_var}"
     );
+    let literal_bytes = lldb_command_output(before_continue, "memory read -c 2 literal.bytes");
     assert!(
-        before_continue.contains("length = 3, capacity = 0"),
-        "{before_continue}"
+        literal_bytes.contains("hi") && !literal_bytes.contains("ko"),
+        "literal.bytes control must read `hi`:\n{literal_bytes}"
     );
+
+    let own_var = lldb_command_output(before_continue, "frame variable ownStr");
     assert!(
-        before_continue.contains("length = 3, capacity = 3"),
-        "{before_continue}"
+        own_var.contains("(String) ownStr = (bytes =")
+            && own_var.contains("length = 3, capacity = 0"),
+        "ownStr fields mismatch:\n{own_var}"
     );
-    assert!(before_continue.contains("hi!"), "{before_continue}");
+    let dynamic_before = lldb_command_output(before_continue, "frame variable dynamic");
+    assert!(
+        dynamic_before.contains("(String) dynamic = (bytes =")
+            && dynamic_before.contains("length = 3, capacity = 3"),
+        "dynamic initial fields mismatch:\n{dynamic_before}"
+    );
+    let dynamic_before_bytes =
+        lldb_command_output(before_continue, "memory read -c 3 dynamic.bytes");
+    assert!(
+        dynamic_before_bytes.contains("hi!"),
+        "dynamic initial bytes must read `hi!`:\n{dynamic_before_bytes}"
+    );
+
     assert!(
         after_continue.contains("stop reason = breakpoint 2."),
         "{after_continue}"
     );
+    let dynamic_after = lldb_command_output(after_continue, "frame variable dynamic");
     assert!(
-        after_continue.contains("length = 5, capacity = 5"),
-        "{after_continue}"
+        dynamic_after.contains("(String) dynamic = (bytes =")
+            && dynamic_after.contains("length = 5, capacity = 5"),
+        "dynamic reassigned fields mismatch:\n{dynamic_after}"
     );
-    assert!(after_continue.contains("koven"), "{after_continue}");
+    let dynamic_after_bytes = lldb_command_output(after_continue, "memory read -c 5 dynamic.bytes");
+    assert!(
+        dynamic_after_bytes.contains("koven"),
+        "dynamic reassigned bytes must read `koven`:\n{dynamic_after_bytes}"
+    );
 }
 
 #[test]
@@ -440,9 +596,6 @@ fn compatibility_dwarf_emits_string_struct_and_reassignment_stores() {
     let source = "\
 fun greet(prefix: String, own suffix: String): String {
     var msg = prefix + \"-\"
-    for (tag in arrayOf(\"ok\")) {
-        println(tag)
-    }
     println(msg)
     msg = prefix + suffix
     return msg
@@ -451,24 +604,35 @@ fun entry() {
     println(greet(\"ko\", \"ven\"))
 }
 ";
-    let (unit, program, entry) = lower_koven_source_for_debug("compat_str.ko", source);
-    let ir = render_verified_program_with_debug(&program, unit.sources(), entry).expect("debug IR");
-    assert_eq!(
-        ir.matches("!DICompositeType(tag: DW_TAG_structure_type, name: \"String\"")
-            .count(),
-        1,
-        "{ir}"
+    let unit = UnitSource::analyze("compat_str.ko", source).expect("frontend analysis");
+    unit.assert_frontend_clean();
+    let entry_decl = unit.declaration(
+        "entry",
+        lang_frontend::name_resolution::SymbolKind::Function,
     );
+    // 显式强制走 Compatibility（per-family）路径并断言 greet 未被 Refine 接管，
+    // 避免依赖正在迁移中的 Array<String> 循环碰巧回退。
+    let ((program, entry), refined_routes) = crate::ssa::observe_routing(|| {
+        crate::ssa::with_per_family_lowering(|| unit.lower_entry(entry_decl))
+            .expect("compatibility ssa lowering")
+    });
+    let greet_fn = program.modules[0]
+        .functions
+        .iter()
+        .find(|function| function.name.contains(".greet."))
+        .expect("lowered greet function");
     assert!(
-        ir.contains("!DILocalVariable(name: \"prefix\", arg: 1,"),
-        "{ir}"
+        !refined_routes.contains(&greet_fn.name),
+        "greet must lower through Compatibility rather than Refine; refined={refined_routes:?}"
     );
+
+    let ir = render_verified_program_with_debug(&program, unit.sources(), entry).expect("debug IR");
+    assert_dwarf_string_layout_and_borrow_param(&ir, "prefix");
     assert!(
         ir.contains("!DILocalVariable(name: \"suffix\", arg: 2,"),
         "{ir}"
     );
     assert!(ir.contains("!DILocalVariable(name: \"msg\","), "{ir}");
-    assert!(ir.contains("!DIExpression(DW_OP_deref)"), "{ir}");
     assert_eq!(
         ir.matches(", ptr %dbg.msg,").count(),
         2,
