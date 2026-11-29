@@ -808,3 +808,104 @@ fn smart_casted_enum_case_satisfies_user_interface_bounds() {
     );
     assert!(bad_typed.validate().is_err());
 }
+
+#[test]
+fn package_qualified_calls_colliding_with_intrinsic_member_names_do_not_ice() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         fun clone(x: Int): Int = x + 1\n\
+         fun inv(x: Int): Int = x + 2\n\
+         fun toLong(x: Int): Int = x + 3\n\
+         fun share(x: Int): Int = x + 4\n\
+         fun add(x: Int): Int = x + 5\n\
+         fun clear(x: Int): Int = x + 6\n\
+         fun removeAt(x: Int): Int = x + 7\n\
+         fun removeLast(x: Int): Int = x + 8\n\
+         fun removeFirst(x: Int): Int = x + 9\n\
+         fun insertAt(x: Int): Int = x + 10\n\
+         fun get(x: Int): Int = x + 11\n\
+         class Holder {\n\
+             companion {\n\
+                 fun clone(x: Int): Int = x + 20\n\
+                 fun inv(x: Int): Int = x + 21\n\
+                 fun share(x: Int): Int = x + 22\n\
+                 fun add(x: Int): Int = x + 23\n\
+             }\n\
+         }\n\
+         object Counter {\n\
+             fun clone(x: Int): Int = x + 30\n\
+             fun inv(x: Int): Int = x + 31\n\
+             fun share(x: Int): Int = x + 32\n\
+             fun clear(x: Int): Int = x + 33\n\
+         }",
+    );
+    let (sub_source, sub) = parsed(
+        &mut sources,
+        "sub.ko",
+        "package lib.sub\n\
+         fun clone(x: Int): Int = x + 40\n\
+         fun inv(x: Int): Int = x + 41\n\
+         fun share(x: Int): Int = x + 42\n\
+         fun add(x: Int): Int = x + 43",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun run(): Int {\n\
+             val a = lib.clone(1)\n\
+             val b = lib.inv(1)\n\
+             val c = lib.toLong(1)\n\
+             val d = lib.share(1)\n\
+             val e = lib.add(1)\n\
+             val f = lib.clear(1)\n\
+             val g = lib.removeAt(1)\n\
+             val h = lib.removeLast(1)\n\
+             val i = lib.removeFirst(1)\n\
+             val j = lib.insertAt(1)\n\
+             val k = lib.get(1)\n\
+             val l = lib.sub.clone(1)\n\
+             val m = lib.sub.inv(1)\n\
+             val n = lib.sub.share(1)\n\
+             val o = lib.sub.add(1)\n\
+             val p = lib.Holder.clone(1)\n\
+             val q = lib.Holder.inv(1)\n\
+             val r = lib.Holder.share(1)\n\
+             val s = lib.Holder.add(1)\n\
+             val t = lib.Counter.clone(1)\n\
+             val u = lib.Counter.inv(1)\n\
+             val v = lib.Counter.share(1)\n\
+             val w = lib.Counter.clear(1)\n\
+             return a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t + u + v + w\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+        SourceUnitInput::new("root", "lib/sub/sub.ko", sub_source, &sub),
+    ];
+    let reverse_inputs = [forward_inputs[2], forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("package-qualified calls colliding with intrinsic names type check cleanly");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed package-qualified calls type check cleanly");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.calls(), reverse.calls());
+    assert_eq!(forward.calls().len(), 23);
+    assert!(forward.validate().is_ok());
+}

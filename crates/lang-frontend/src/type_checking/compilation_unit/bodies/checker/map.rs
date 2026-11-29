@@ -94,6 +94,37 @@ impl BodyChecker<'_> {
         Ok(None)
     }
 
+    /// 判断成员表达式接收者是否为已解析的包路径前缀（命名空间而非运行期接收者）。
+    pub(super) fn is_resolved_package_receiver(
+        &self,
+        source: SourceUnitId,
+        receiver: ExpressionId,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let receiver_node = self
+            .file(source)
+            .ast()
+            .expressions()
+            .get(receiver)
+            .map_err(TypeCheckingError::from)?;
+        let receiver_name_span = match receiver_node.payload() {
+            Expression::Name => Some(receiver_node.span()),
+            Expression::Member {
+                name_span,
+                safe: false,
+                ..
+            } => Some(*name_span),
+            _ => None,
+        };
+        Ok(receiver_name_span.is_some_and(|span| {
+            self.names.references().iter().any(|reference| {
+                reference.source_unit() == source
+                    && reference.span() == span
+                    && reference.namespace().is_none()
+                    && matches!(reference.target(), UnitReferenceTarget::Package(_))
+            })
+        }))
+    }
+
     /// 检查 Map 相关的成员方法调用（`get`, `put`, `remove`, `contains`）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_map_method_call(
@@ -136,30 +167,7 @@ impl BodyChecker<'_> {
             return Ok(None);
         }
 
-        let receiver_node = self
-            .file(source)
-            .ast()
-            .expressions()
-            .get(receiver)
-            .map_err(TypeCheckingError::from)?;
-        let receiver_name_span = match receiver_node.payload() {
-            Expression::Name => Some(receiver_node.span()),
-            Expression::Member {
-                name_span,
-                safe: false,
-                ..
-            } => Some(*name_span),
-            _ => None,
-        };
-        // A resolved package path is a namespace, never a runtime Map receiver.
-        if receiver_name_span.is_some_and(|span| {
-            self.names.references().iter().any(|reference| {
-                reference.source_unit() == source
-                    && reference.span() == span
-                    && reference.namespace().is_none()
-                    && matches!(reference.target(), UnitReferenceTarget::Package(_))
-            })
-        }) {
+        if self.is_resolved_package_receiver(source, receiver)? {
             return Ok(None);
         }
 

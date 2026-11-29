@@ -16608,3 +16608,42 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - 真实跨包 `kovenc check --project` 探针覆盖 `callGreet(c)`、`val h = Holder(c); h.item.greet()` 与 `takeMaybe(m, ...)` 全部退出 0（原生 `kovenc run` 命中的 `UnsupportedNode` 为既定后端泛型枚举降级边界，非 ICE）；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+
+## 585. R2 包限定顶层函数与内建成员名冲突时的 UnsupportedBody 修复
+
+在 `880d50f7` 上，跨包探针 `lib.clone(1)`、`lib.inv(1)`、`lib.toLong(1)`、`lib.share(1)`、
+`lib.add(1)`、`lib.clear(1)`、`lib.removeAt(1)`、`lib.removeLast(1)`、`lib.removeFirst(1)`、
+`lib.insertAt(1)` 以及嵌套包路径 `lib.sub.clone(1)` / `lib.sub.inv(1)` / `lib.sub.share(1)` /
+`lib.sub.add(1)` 全部在真实 `kovenc check --project` 中以退出码 2 崩溃，返回内部错误
+`UnsupportedBody`（指向包名 `lib`）。同源 `lib.get(1)` 正常通过，因为仅 `map.rs` 的
+`check_map_method_call` 在检查 receiver 前跳过了已解析的 `UnitReferenceTarget::Package(_)`
+路径。
+
+根因：
+- `calls.rs` 与 `container.rs` 的内建成员调用分发钩子（`integer.rs::check_integer_operation_call`、
+  `string.rs::check_string_clone_call`、`rc.rs::check_rc_share_call` 与
+  `container_operations.rs::prepare_mutable_list_method_call`）在普通 `Namespace::Value`
+  引用解析之前执行；
+- 四处钩子匹配到成员名后均直接调用 `self.check_expression(source, receiver, ...)`，当
+  `receiver` 为已解析的包路径前缀（命名空间而非运行期值）时触发 `UnsupportedBody` ICE。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/map.rs`：
+  将既有包路径接收者判断抽取为共享辅助函数 `is_resolved_package_receiver`，在
+  `check_map_method_call` 中复用；
+- `container_operations.rs`、`integer.rs`、`string.rs`、`rc.rs`：在调用
+  `self.check_expression(source, receiver, ...)` 之前统一守卫
+  `self.is_resolved_package_receiver(source, receiver)?`，命中包路径时立即返回 `Ok(None)`，
+  交由后续常规 `Namespace::Value` 顶层函数调用解析处理。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::package_qualified_calls_colliding_with_intrinsic_member_names_do_not_ice`：
+  修前红测复现 `UnsupportedBody`，修后覆盖单层包、嵌套包、伴生对象与单例对象共 23 处冲突调用，
+  正反文件输入顺序完全一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 312 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实多文件 `kovenc check --project` 23 路全量退出 0，19 路非伴生调用
+  （单层包 + 嵌套包 + `lib.Counter`）原生 `kovenc run --project` 退出 0 且精确输出 `377`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、
+  全量 conformance 或 Linux sanitizer。

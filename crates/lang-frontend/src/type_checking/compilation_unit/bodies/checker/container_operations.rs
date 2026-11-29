@@ -301,6 +301,7 @@ impl BodyChecker<'_> {
                 .slice(name_span)
                 .map_err(TypeCheckingError::from)?
                 != expected_name
+            || self.is_resolved_package_receiver(source, receiver)?
         {
             return Ok(None);
         }
