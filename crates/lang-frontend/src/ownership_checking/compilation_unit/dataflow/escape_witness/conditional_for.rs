@@ -5,19 +5,19 @@ use crate::{
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::OwnershipBindingKind,
     parser::{Expression, Statement},
-    type_checking::{BuiltinType, UnitTypeKind},
+    type_checking::{BuiltinType, UnitExpressionId, UnitStatementId, UnitTypeKind},
 };
 
 pub(in super::super) struct ConditionalForExit {
-    statement: StatementId,
-    split: ExpressionId,
-    loop_site: StatementId,
+    statement: UnitStatementId,
+    split: UnitExpressionId,
+    loop_site: UnitStatementId,
     skip_arm: usize,
     skipped: Option<MutableForExit>,
 }
 
 impl ConditionalForExit {
-    pub(in super::super) fn awaits_loop(&self, after: StatementId) -> bool {
+    pub(in super::super) fn awaits_loop(&self, after: UnitStatementId) -> bool {
         self.statement == after && self.skipped.is_some()
     }
 }
@@ -29,9 +29,6 @@ impl Checker<'_> {
         following: Option<StatementId>,
         state: &State,
     ) -> Option<Box<ConditionalForExit>> {
-        if state.inside_loop_escape_shadow() || !state.has_positive_mutable_escape() {
-            return None;
-        }
         let loop_site = following?;
         let ast = self.parsed.ast();
         let Statement::For { source, .. } = ast.statements().get(loop_site).ok()?.payload() else {
@@ -57,7 +54,11 @@ impl Checker<'_> {
         else {
             return None;
         };
-        if self.stable_boolean_parameter(*condition)? != self.stable_boolean_parameter(*prior)? {
+        if state.inside_loop_escape_shadow()
+            || !state.has_positive_mutable_escape()
+            || self.stable_boolean_parameter(*condition)?
+                != self.stable_boolean_parameter(*prior)?
+        {
             return None;
         }
         let count = |arm| {
@@ -73,9 +74,9 @@ impl Checker<'_> {
             _ => return None,
         };
         Some(Box::new(ConditionalForExit {
-            statement,
-            split: *split,
-            loop_site,
+            statement: UnitStatementId::new(self.source_unit, statement),
+            split: self.unit_expression(*split),
+            loop_site: UnitStatementId::new(self.source_unit, loop_site),
             skip_arm,
             skipped: None,
         }))
@@ -105,6 +106,7 @@ impl Checker<'_> {
         arm: usize,
         state: Option<&State>,
     ) {
+        let split = self.unit_expression(split);
         if let Some(site) = &mut self.conditional_for_escape
             && site.split == split
             && site.skip_arm == arm
@@ -118,7 +120,7 @@ impl Checker<'_> {
         statement: StatementId,
     ) -> Option<Box<MutableForExit>> {
         let site = self.conditional_for_escape.as_mut()?;
-        (site.loop_site == statement)
+        (site.loop_site == UnitStatementId::new(self.source_unit, statement))
             .then(|| site.skipped.take())
             .flatten()
             .map(Box::new)

@@ -101,7 +101,12 @@ impl Checker<'_> {
             };
             if let Some(prior) = prior_watch {
                 conditional_for = std::mem::replace(&mut self.conditional_for_escape, prior)
-                    .filter(|watch| watch.awaits_loop(element));
+                    .filter(|watch| {
+                        watch.awaits_loop(crate::type_checking::UnitStatementId::new(
+                            self.source_unit,
+                            element,
+                        ))
+                    });
             }
             let mut checked = checked?;
             self.conditional_alias_statement(element, &checked);
