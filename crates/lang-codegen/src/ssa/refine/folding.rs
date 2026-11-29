@@ -1,13 +1,83 @@
 //! Straight-line CFG folding with receipt relocation.
 use super::*;
 
+use crate::ssa::debug_locals::DebugLocalUpdate;
+
+pub(super) fn record_slot_def(
+    slot_defs: &mut BTreeMap<Slot, Vec<DebugLocalUpdate>>,
+    slot: Slot,
+    update: DebugLocalUpdate,
+) {
+    let list = slot_defs.entry(slot).or_default();
+    if list.last().is_some_and(|prev| {
+        prev.entity == update.entity
+            && prev.block == update.block
+            && prev.after_instruction == update.after_instruction
+    }) {
+        return;
+    }
+    list.push(update);
+}
+
+pub(super) fn new_emitter<'f>(function: &'f mut Function) -> Emitter<'f> {
+    Emitter {
+        function,
+        current: BTreeMap::new(),
+        defined: BTreeMap::new(),
+        slot_defs: BTreeMap::new(),
+    }
+}
+
+pub(super) fn enter_block(
+    emitter: &mut Emitter<'_>,
+    body: &RefinedBody,
+    block: BlockRef,
+    target: BlockId,
+    slots: &[Slot],
+    entities: &[EntityId],
+    span: Span,
+) {
+    emitter.current = slots
+        .iter()
+        .copied()
+        .zip(entities.iter().copied())
+        .collect();
+    emitter
+        .defined
+        .extend(emitter.current.iter().map(|(k, v)| (*k, *v)));
+    let origin = Origin::Source(body.blocks[block.0].origin.unwrap_or(span));
+    for (&slot, &entity) in slots.iter().zip(entities.iter()) {
+        record_slot_def(
+            &mut emitter.slot_defs,
+            slot,
+            DebugLocalUpdate {
+                entity,
+                block: Some(target),
+                after_instruction: None,
+                origin: origin.clone(),
+            },
+        );
+    }
+}
+
 pub(super) fn emit_debug_locals(
     body: &RefinedBody,
     defined: &BTreeMap<Slot, EntityId>,
+    slot_defs: &BTreeMap<Slot, Vec<DebugLocalUpdate>>,
     function: &mut Function,
 ) {
     for (name, slot, arg_index, span) in &body.debug_locals {
-        if let Some(&entity) = defined.get(slot) {
+        if let Some(updates) = slot_defs.get(slot)
+            && let Some(first) = updates.first()
+        {
+            function.add_debug_local_with_updates(
+                name.clone(),
+                first.entity,
+                updates.clone(),
+                *arg_index,
+                Origin::Source(*span),
+            );
+        } else if let Some(&entity) = defined.get(slot) {
             function.add_debug_local(name.clone(), entity, *arg_index, Origin::Source(*span));
         }
     }

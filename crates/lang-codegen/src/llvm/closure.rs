@@ -483,6 +483,9 @@ pub(crate) mod debug {
                 plan.validate_origin(&function.origin)?;
                 for local in &function.debug_locals {
                     plan.validate_origin(&local.origin)?;
+                    for update in &local.updates {
+                        plan.validate_origin(&update.origin)?;
+                    }
                     plan.has_debug_locals = true;
                 }
                 for block in &function.blocks {

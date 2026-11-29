@@ -747,8 +747,12 @@ mod local_variables {
 fun compute(a: Int, flag: Boolean): Int {
     val sum = a + 10
     val ratio = 2.5
+    var current = a + 1
+    val first = current
+    current = a + 2
+    val second = current
     if (flag) {
-        return sum
+        return sum + second - first - 1
     }
     return a
 }
@@ -796,8 +800,17 @@ fun entry() {
             "{first}"
         );
         assert!(
+            first.contains("!DILocalVariable(name: \"current\","),
+            "{first}"
+        );
+        assert!(
             first.contains("!DILocalVariable(name: \"result\","),
             "{first}"
+        );
+        assert_eq!(
+            first.matches(", ptr %dbg.current,").count(),
+            2,
+            "mutable `var current` must emit two stores (initial + reassignment):\n{first}"
         );
         assert!(!first.contains("!DILocalVariable(name: \"_\""), "{first}");
         assert!(
@@ -904,17 +917,38 @@ fun entry() {
                 .arg("-o")
                 .arg("breakpoint set --file vars.ko --line 5")
                 .arg("-o")
+                .arg("breakpoint set --file vars.ko --line 7")
+                .arg("-o")
                 .arg("run")
+                .arg("-o")
+                .arg("frame variable")
+                .arg("-o")
+                .arg("continue")
                 .arg("-o")
                 .arg("frame variable"),
             "lldb frame variable",
         );
         assert_success(&lldb, "lldb frame variable");
         let stdout = String::from_utf8_lossy(&lldb.stdout);
-        assert!(stdout.contains("stop reason = breakpoint 1."), "{stdout}");
-        assert!(stdout.contains("a = 32"), "{stdout}");
-        assert!(stdout.contains("flag = true"), "{stdout}");
-        assert!(stdout.contains("sum = 42"), "{stdout}");
-        assert!(stdout.contains("ratio = 2.5"), "{stdout}");
+        let (before_continue, after_continue) = stdout
+            .split_once("(lldb) continue")
+            .unwrap_or_else(|| panic!("expected two breakpoint stops:\n{stdout}"));
+        assert!(
+            before_continue.contains("stop reason = breakpoint 1."),
+            "{before_continue}"
+        );
+        assert!(before_continue.contains("a = 32"), "{before_continue}");
+        assert!(before_continue.contains("flag = true"), "{before_continue}");
+        assert!(before_continue.contains("sum = 42"), "{before_continue}");
+        assert!(before_continue.contains("ratio = 2.5"), "{before_continue}");
+        assert!(
+            before_continue.contains("current = 33"),
+            "{before_continue}"
+        );
+        assert!(
+            after_continue.contains("stop reason = breakpoint 2."),
+            "{after_continue}"
+        );
+        assert!(after_continue.contains("current = 34"), "{after_continue}");
     }
 }

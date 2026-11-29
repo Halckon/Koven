@@ -44,5 +44,5 @@
 
 - **双宿主正式 CI 全绿**：[PR #504 CI](https://github.com/Halckon/Koven/actions/runs/46209208747)（macOS 14 + Ubuntu 24.04 Targeted Tests / D10 / E2 / Preview Producer & Independent Consumer / Clippy / Formatting / Docs & Line Guard 全部通过）；
 - **本地定向单测**：`cargo test -p lang-codegen --lib llvm::debug_tests`：8 passed / 0 failed / 2 ignored（含 `dwarf_full_debug_emits_parameter_and_local_variables_deterministically` 与 `macho_full_debug_dwarfdump_contains_parameters_and_locals`）；
-- **本机 macOS 真实 `lldb` 端到端验收**：`lldb_reads_koven_parameter_and_local_variable_values`（`--ignored`）passed（断点命中 `vars.ko:5`，`frame variable` 观测到 `a = 32`、`flag = true`、`sum = 42`、`ratio = 2.5`）；
+- **本机 macOS 真实 `lldb` 端到端验收**：`lldb_reads_koven_parameter_and_local_variable_values`（`--ignored`）passed（双断点实测：`vars.ko:5` 读出 `a = 32`、`flag = true`、`sum = 42`、`ratio = 2.5`、`current = 33`；`continue` 至 `vars.ko:7` 读出 `current = 34`，验证可变 `var` 重赋值调试位置跟踪）；
 - **文档与尺寸门禁**：`python3 scripts/check_docs.py` 与 1000 物理行上限均通过；归档 head 与合并后 main CI 另行跟踪。
