@@ -5,7 +5,7 @@ use lang_frontend::{
     ast::StatementId,
     ownership_checking::{
         LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
-        UnitIterationExitKind::{Exhaustion, Fallthrough},
+        UnitIterationExitKind::{Break, Exhaustion, Fallthrough},
         UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
     },
     parser::{CallArgument, Expression, LiteralKind, Statement, StringPart},
@@ -50,9 +50,6 @@ impl Checker<'_, '_> {
             return false;
         };
         let Expression::Call { arguments, .. } = node.payload() else {
-            return false;
-        };
-        let [first, second] = plan.exits() else {
             return false;
         };
         if self.kind(element) == Some(&UnitTypeKind::Builtin(BuiltinType::String)) {
@@ -105,18 +102,21 @@ impl Checker<'_, '_> {
                             })
                     })
             });
-        (literal_source
-            || (self.standalone_array_owned_call(
+        let normal_edges = matches!(plan.exits(), [first, second]
+            if matches!((first.kind(), second.kind()),
+                (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)));
+        if literal_source {
+            return normal_edges || self.standalone_temporary_array_edges(statement, plan, true);
+        }
+        normal_edges
+            && self.standalone_array_owned_call(
                 source,
                 plan.descriptor().source_type(),
                 arguments.len(),
-            ) && (arguments.is_empty()
-                || (self.standalone_temporary_array_cleanup(statement, plan)
-                    && self.standalone_array_scalar_borrow_arguments(source, arguments)))))
-            && matches!(
-                (first.kind(), second.kind()),
-                (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)
             )
+            && (arguments.is_empty()
+                || (self.standalone_temporary_array_cleanup(statement, plan)
+                    && self.standalone_array_scalar_borrow_arguments(source, arguments)))
     }
 
     fn standalone_temporary_array_cleanup(
@@ -124,8 +124,15 @@ impl Checker<'_, '_> {
         statement: StatementId,
         plan: &UnitIterationOwnershipPlan,
     ) -> bool {
-        use lang_frontend::ownership_checking::UnitIterationExitPlan;
+        self.standalone_temporary_array_edges(statement, plan, false)
+    }
 
+    fn standalone_temporary_array_edges(
+        &self,
+        statement: StatementId,
+        plan: &UnitIterationOwnershipPlan,
+        allow_break: bool,
+    ) -> bool {
         let id = UnitStatementId::new(self.inputs.source_unit, statement);
         let source = plan.descriptor().source();
         let UnitSequentialIterationBinding::Name(binding) = plan.descriptor().binding() else {
@@ -137,35 +144,58 @@ impl Checker<'_, '_> {
         let Statement::For { body, .. } = node.payload() else {
             return false;
         };
-        let [first, second] = plan.exits() else {
-            return false;
+        let body_end =
+            UnitDropPoint::AfterStatement(UnitStatementId::new(self.inputs.source_unit, *body));
+        let close_provider = |point, actions: &[_]| {
+            matches!(actions, [Action::FinishProvider(provider), Action::EndSource(owner), Action::Drop(drop)]
+                if *provider == id && *owner == id
+                    && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
+                    && !drop.is_conditional_temporary())
         };
-        let fallthrough = |exit: &UnitIterationExitPlan| {
-            exit.kind() == Fallthrough
-                && exit.point()
-                    == UnitDropPoint::AfterStatement(UnitStatementId::new(
-                        self.inputs.source_unit,
-                        *body,
-                    ))
-                && match exit.actions() {
-                    [Action::EndElement(provider)] => *provider == id,
-                    [
-                        Action::EndBinding { statement, symbol },
-                        Action::EndElement(provider),
-                    ] => *statement == id && *symbol == *binding && *provider == id,
-                    _ => false,
+        let mut fallthrough = false;
+        let mut exhaustion = false;
+        let mut breaks = std::collections::HashSet::new();
+        for exit in plan.exits() {
+            let point = exit.point();
+            match exit.kind() {
+                Fallthrough
+                    if !fallthrough
+                        && point == body_end
+                        && matches!(strip_element_binding(id, *binding, exit.actions()), [Action::EndElement(provider)] if *provider == id) =>
+                {
+                    fallthrough = true
                 }
-        };
-        let exhaustion = |exit: &UnitIterationExitPlan| {
-            let point = UnitDropPoint::LoopExit(id);
-            exit.kind() == Exhaustion
-                && exit.point() == point
-                && matches!(exit.actions(), [Action::FinishProvider(provider), Action::EndSource(owner), Action::Drop(drop)]
-                    if *provider == id && *owner == id
-                        && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
-                        && !drop.is_conditional_temporary())
-        };
-        fallthrough(first) && exhaustion(second) || fallthrough(second) && exhaustion(first)
+                Exhaustion
+                    if !exhaustion
+                        && point == UnitDropPoint::LoopExit(id)
+                        && close_provider(point, exit.actions()) =>
+                {
+                    exhaustion = true
+                }
+                Break(jump)
+                    if allow_break
+                        && jump.source_unit() == self.inputs.source_unit
+                        && point == UnitDropPoint::ControlTransfer(jump)
+                        && breaks.insert(jump) =>
+                {
+                    let [Action::EndElement(provider), tail @ ..] =
+                        strip_element_binding(id, *binding, exit.actions())
+                    else {
+                        return false;
+                    };
+                    if *provider != id || !close_provider(point, tail) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        exhaustion
+            && if allow_break {
+                !breaks.is_empty()
+            } else {
+                fallthrough
+            }
     }
 
     /// Ordinary call lowering already owns argument evaluation and cleanup.
@@ -276,5 +306,20 @@ impl Checker<'_, '_> {
                             .dispatch_key()
                             .is_some_and(|key| inputs.function_ids.contains_key(key))
                 })
+    }
+}
+
+fn strip_element_binding(
+    id: UnitStatementId,
+    binding: lang_frontend::name_resolution::UnitSymbolId,
+    actions: &[Action],
+) -> &[Action] {
+    match actions {
+        [Action::EndBinding { statement, symbol }, rest @ ..]
+            if *statement == id && *symbol == binding =>
+        {
+            rest
+        }
+        _ => actions,
     }
 }

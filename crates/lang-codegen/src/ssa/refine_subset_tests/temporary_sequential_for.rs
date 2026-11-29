@@ -715,14 +715,6 @@ fn standalone_scalar_array_iteration_no_longer_requires_an_unrelated_anchor() {
     }
     let output = crate::native_tests::emit_link_and_run("standalone-array-for.ko", &plain, "f");
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"two\n");
-
-    let transfer = plain.replace("println(\"two\")", "break");
-    let (result, routed) = route(&transfer);
-    assert!(
-        !routed,
-        "an explicit transfer still requires its original route"
-    );
-    crate::ssa::verify::verify_program(&result.expect("compatibility transfer")).unwrap();
 }
 
 #[test]
@@ -988,6 +980,143 @@ fn grouped_scalar_array_factory_ends_the_same_real_loans_before_the_provider() {
     let computed = grouped.replace("in make((0))", "in make((0 + 0))");
     assert_ne!(computed, grouped);
     let (result, routed) = route(&computed);
-    assert!(!routed, "the computed operand has no scalar short-end witness");
+    assert!(
+        !routed,
+        "the computed operand has no scalar short-end witness"
+    );
     crate::ssa::verify::verify_program(&result.expect("valid Compatibility control")).unwrap();
+}
+
+#[test]
+fn literal_array_break_and_exhaustion_end_the_same_original_provider_on_distinct_edges() {
+    use super::routing::{from_same_producer, routes_from_entry};
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
+        model::{EntityId, LoanKind, Operation, TerminatorKind},
+    };
+
+    // Keep the original Compatibility control's conditional Break and add an
+    // independent control condition; the provider cleanup, not syntax, admits both.
+    const SOURCE: &str = r#"fun f(): Unit {
+    for (item in arrayOf(1, 2)) {
+        if (item == 2) { break }
+    }
+}
+fun observe(stop: Boolean): Unit {
+    for (item in arrayOf(1, 2)) {
+        println("visit")
+        if (stop) { break }
+    }
+}
+fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
+    let (lowered, routes) = routes_from_entry(SOURCE, "main");
+    let program = lowered.expect("ordinary provider SSA");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    for name in ["f", "observe"] {
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with(&format!("koven.p.{name}.d")))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        let owner = function
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::ContainerConstruct { .. }, [EntityId::Value(owner)]) => Some(*owner),
+                _ => None,
+            })
+            .expect("the real literal array owner");
+        let place = function
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::RootPlace { owner: root }, [EntityId::Place(place)])
+                    if *root == owner =>
+                {
+                    Some(*place)
+                }
+                _ => None,
+            })
+            .expect("source root place");
+        let shared = |place| {
+            function
+                .instructions
+                .iter()
+                .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                    (
+                        Operation::BorrowBegin {
+                            place: origin,
+                            kind: LoanKind::Shared,
+                        },
+                        [loan @ EntityId::Loan(_)],
+                    ) if *origin == place => Some(*loan),
+                    _ => None,
+                })
+                .expect("real shared borrow")
+        };
+        let source_loan = shared(place);
+        let elem_place = function
+            .instructions
+            .iter()
+            .find_map(|inst| match (&inst.operation, inst.results.as_slice()) {
+                (Operation::ContainerElementPlace { owner, .. }, [EntityId::Place(place)])
+                    if from_same_producer(function, *owner, source_loan) =>
+                {
+                    Some(*place)
+                }
+                _ => None,
+            })
+            .expect("element from the original source");
+        let element_loan = shared(elem_place);
+
+        let closes = function
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let ops = instructions(function, block.id).unwrap();
+                let owner_drop = ops.iter().position(|inst| {
+                    matches!(inst.operation, Operation::Drop { owner: dropped }
+                if from_same_producer(function, EntityId::Value(dropped), EntityId::Value(owner)))
+                })?;
+                let loan_end = |expected| {
+                    ops.iter().position(|inst| {
+                        matches!(inst.operation, Operation::BorrowEnd { loan }
+                if from_same_producer(function, EntityId::Loan(loan), expected))
+                    })
+                };
+                let source_end = loan_end(source_loan).expect("original source end on this edge");
+                assert!(source_end < owner_drop);
+                let element_end = loan_end(element_loan);
+                assert!(element_end.is_none_or(|element_end| element_end < source_end));
+                let TerminatorKind::Branch(edge) = &block.terminator.as_ref().unwrap().kind else {
+                    panic!("each cleanup path then joins the loop exit")
+                };
+                Some((block.id, edge.target, element_end.is_some()))
+            })
+            .collect::<Vec<_>>();
+        let [first, second] = closes.as_slice() else {
+            panic!("one cleanup per Break and exhaustion edge: {closes:?}")
+        };
+        assert_ne!(first.0, second.0);
+        assert_eq!(first.1, second.1, "both actual paths join after cleanup");
+        assert_ne!(
+            first.2, second.2,
+            "only Break carries the active element to end"
+        );
+    }
+
+    let unrelated_edge = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { continue }");
+    assert_ne!(unrelated_edge, SOURCE);
+    let (lowered, routed) = route(&unrelated_edge);
+    assert!(!routed, "continue retains independent routing");
+    crate::ssa::verify::verify_program(&lowered.expect("legal continue on old route")).unwrap();
+
+    let output = crate::native_tests::emit_link_and_run("literal-array-break.ko", SOURCE, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"visit\nbetween\nvisit\nvisit\n",
+    );
 }
