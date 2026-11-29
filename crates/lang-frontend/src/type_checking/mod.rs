@@ -40,6 +40,11 @@ mod expression_use_kernel_kani;
 mod expression_use_kernel_tests;
 mod final_admission;
 mod flow_effects;
+mod flow_effects_kernel;
+#[cfg(kani)]
+mod flow_effects_kernel_kani;
+#[cfg(test)]
+mod flow_effects_kernel_tests;
 #[cfg(test)]
 mod short_circuit_cost_tests;
 pub use final_admission::{

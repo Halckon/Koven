@@ -38,6 +38,7 @@ subgraph Gactive["现行 active"]
   S0542["S0542<br/>F6 第四十二片 ownership_checking/loan_conflict 借用冲突矩阵与访问降级双轨证明"]
   S0543["S0543<br/>F6 第四十三片 type_checking/expression_use 表达式语境与 inout 存储解包双轨证明"]
   S0544["S0544<br/>F6 第四十四片 type_checking/source_authority、rc 与 string 来源授权与内建所有权模式双轨证明"]
+  S0545["S0545<br/>F6 第四十五片 type_checking/flow_effects 布尔抽象代数、反向需求与流版本恢复双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -68,6 +69,7 @@ S0540 --> S0541
 S0541 --> S0542
 S0542 --> S0543
 S0543 --> S0544
+S0544 --> S0545
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -113,6 +115,7 @@ ARCH --> S0527
 | SPEC-0542 | active | [0542-f6-loan-conflict-machine-proof.md](active/0542-f6-loan-conflict-machine-proof.md) |
 | SPEC-0543 | active | [0543-f6-expression-use-machine-proof.md](active/0543-f6-expression-use-machine-proof.md) |
 | SPEC-0544 | active | [0544-f6-source-authority-machine-proof.md](active/0544-f6-source-authority-machine-proof.md) |
+| SPEC-0545 | active | [0545-f6-flow-effects-machine-proof.md](active/0545-f6-flow-effects-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
