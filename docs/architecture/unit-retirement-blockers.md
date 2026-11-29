@@ -219,8 +219,10 @@ E2-01 的独立覆盖：旧 `spare` 未被读取时，本地 `49bd994a` 已在 R
 SSA/LLVM。各臂先在自身 CallReturn 结束旧值的实参借用，再在自身 RHS 后析构同一原始旧值；两臂的新值
 正常合流。真实显式块关闭时先结束子→父借用；只有同一 Planner frame 的下一条直接语句实际移出同一原
 容器并正常完成，才授予这两个绑定对应的条件表达式。
-Rooted 负控均通过前端：插入共享读取、先移出其他值、显式块内提前返回，均不发布授权。未运行该场景
-的原生或远端 CI；不推广到普通 flat last-use、嵌套/混合臂，也不改现有嵌套 Range 或双 Range 的合同。
+Rooted 负控均通过前端：插入共享读取、先移出其他值、显式块内提前返回，均不发布授权。独立 Mac 原生回归
+（`325a9ef8`）验证两臂均读取旧值，尾部只读取实际选中的新值；两次执行的 12 条原始分配各释放一次。
+读与释放的先后仍由 SSA 验收给出。未运行 Linux 或远端 CI；不推广到普通 flat last-use、嵌套/混合臂，
+也不改现有嵌套 Range 或双 Range 的合同。
 
 直接 Range 循环的窄切片已本地支持 `for (item in take(id(xs), n)) { observe(item); if (stop) { continue } }`，其中 `stop` 必须为可解析的 Boolean 名称。
 [前端](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/inline_range_custody.rs)保留唯一末尾跳转的旧合同；`6635a7ba` 另验证唯一前置 `if (stop) { continue }; observe(item)`：实际 continue 不调用 observer、只结束本轮元素并回到原循环头，另一臂正常观察。两种输入顺序验证实际 SSA/LLVM；Mac 原生区分零轮、正常读取 7／9 与全跳过，各原 List 唯一释放。带 else 或计算条件的前置跳转仍不准入；
