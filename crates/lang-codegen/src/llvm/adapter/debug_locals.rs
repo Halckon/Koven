@@ -62,6 +62,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             return None;
         };
         let &llvm_val = self.values.get(&val_id)?;
+        let entry_block = entry_first_inst.get_parent();
         let insert_before = if let Some(inst_id) = after_instruction
             && let Some(&end_inst) = self.instruction_ends.get(&inst_id)
         {
@@ -69,7 +70,11 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         } else if let Some(block_id) = block
             && let Some(&llvm_block) = self.blocks.get(&block_id)
         {
-            first_non_phi_in_block(llvm_block)
+            if entry_block == Some(llvm_block) {
+                Some(entry_first_inst)
+            } else {
+                first_non_phi_in_block(llvm_block)
+            }
         } else if let Some(def_inst) = llvm_val.as_instruction_value() {
             first_non_phi_after(def_inst)
         } else {
