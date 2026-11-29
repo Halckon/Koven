@@ -657,6 +657,7 @@ pub(super) fn analyze(
 #[allow(clippy::too_many_arguments)]
 struct Checker<'a> {
     conditional_alias: conditional_alias::Observations,
+    conditional_for_escape: Option<Box<escape_witness::ConditionalForExit>>,
     replacement_choice: replacement_choice::Observations,
     callback_prefix: callback_prefix::Observations,
     named_callable_prefix: Option<named_callable_prefix::Scope>,
@@ -924,6 +925,7 @@ impl<'a> Checker<'a> {
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
             replacement_choice: Default::default(),
+            conditional_for_escape: None,
             callback_prefix: Default::default(),
             named_callable_prefix: None,
             named_callable_prefixes: BTreeMap::new(),

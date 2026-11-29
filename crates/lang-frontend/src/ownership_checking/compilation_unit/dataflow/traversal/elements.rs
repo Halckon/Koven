@@ -68,11 +68,17 @@ impl Checker<'_> {
         let mut scoped_rows = (uses.is_some() && inherited.is_empty())
             .then(|| super::super::borrow_binding::LastUseBindingRows::new(first_binding));
         let mut flows = Flows::next(state);
-        for &element in &elements[..prefix_len] {
+        let elements = &elements[..prefix_len];
+        let mut conditional_for = None;
+        for (index, &element) in elements.iter().enumerate() {
             let Some(next) = flows.next.take() else {
                 break;
             };
-            let mut checked = if let Some(site) = alias
+            let watch = conditional_for.take().or_else(|| {
+                self.recognize_conditional_for(element, elements.get(index + 1).copied(), &next)
+            });
+            let prior_watch = watch.map(|watch| self.conditional_for_escape.replace(watch));
+            let checked = if let Some(site) = alias
                 .as_ref()
                 .filter(|site| site.control_statement == element)
             {
@@ -83,7 +89,7 @@ impl Checker<'_> {
                     .take()
                     .is_some_and(|site| site.proven);
                 self.alias_range_replacement = prior;
-                checked?
+                checked
             } else {
                 self.check_range_join_element(
                     element,
@@ -91,8 +97,13 @@ impl Checker<'_> {
                     closed_if.is_some_and(|(statement, ..)| element == statement),
                     (&independent_arm, &replacement_arm),
                     (&mut independent_proven, &mut replacement_proven),
-                )?
+                )
             };
+            if let Some(prior) = prior_watch {
+                conditional_for = std::mem::replace(&mut self.conditional_for_escape, prior)
+                    .filter(|watch| watch.awaits_loop(element));
+            }
+            let mut checked = checked?;
             self.conditional_alias_statement(element, &checked);
             self.replacement_choice.observe_statement(element, &checked);
             // The typed candidate never manufactures a source receipt. Only a

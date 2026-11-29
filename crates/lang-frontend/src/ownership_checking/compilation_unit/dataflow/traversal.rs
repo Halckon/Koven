@@ -308,8 +308,14 @@ impl Checker<'_> {
             }
             Statement::For { source, body, .. } => {
                 let mut state = state;
-                let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
-                let mut checked = self.check_iteration(id, source, body, state, count)?;
+                use super::escape_witness::IterationWitness;
+                let (witness, opaque) = if let Some(skipped) = self.take_conditional_for_skip(id) {
+                    (IterationWitness::Conditional(skipped), false)
+                } else {
+                    let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
+                    (IterationWitness::Count(count), opaque)
+                };
+                let mut checked = self.check_iteration(id, source, body, state, witness)?;
                 if opaque {
                     checked.finish_loop_escape_shadow(false);
                 }
