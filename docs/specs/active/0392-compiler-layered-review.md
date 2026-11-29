@@ -16647,3 +16647,34 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（均低于 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、
   全量 conformance 或 Linux sanitizer。
+
+## 586. R2 智能转换枚举在 Box / Rc 与顺序容器首元素推导中的放宽修复
+
+在 `9f3a360c` 上，`when` 分支内被智能转换为 `UnitTypeKind::EnumCase { case, root }` 的枚举值
+传入无显式类型实参的 `Box(c)`、`Rc(c)`、`listOf(c, ...)`、`arrayOf(c, ...)` 或
+`mutableListOf(c)` 时，内部细化类型 `EnumCase` 泄漏为容器/堆存储的元素类型实参：
+- `Box(c)` 与 `Box(m)` 在 `construction/intrinsic.rs::is_concrete_boxable` 处因仅匹配
+  `UnitTypeKind::Nominal` 而误报 `L0117 Box type argument must be a concrete value class or enum class instance`；
+- `Rc(c)` 与 `Rc(m)` 产出非法的 `Rc<EnumCase>`，传递给 `Rc<Color>` / `Rc<Maybe<Int>>` 参数时报 `L0084`；
+- `listOf(c, lib.Color.Blue)`、`arrayOf(c, lib.Color.Blue)`、`mutableListOf(c); mut.add(lib.Color.Blue)`
+  与 `listOf(m, lib.Maybe.None)` 因首元素推导出 `EnumCase`，后续同枚举兄弟变体报 `L0084` 或 `L0144`。
+
+最小修复：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction/intrinsic.rs`：
+  新增共享辅助函数 `widen_inferred_storage_type`，将 `EnumCase { root, .. }`（及 `Nullable(EnumCase { root, .. })`）
+  放宽为根枚举类型 `root`（或 `Nullable(root)`），并在 `check_intrinsic_construction` 无显式类型实参推导分支调用；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/container.rs`：
+  在 `check_list_form_construction` 从首元素推导容器元素类型时调用 `widen_inferred_storage_type`。
+  局部 `val` 别名（如 `val cur = m; cur.item`）与既有 `when` 流细化契约保持不变。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::intrinsic_box_rc::smart_casted_enum_case_widens_for_inferred_box_rc_and_container_elements`：
+  修前红测复现 8 条诊断（`L0117` ×2、`L0084` ×5、`L0144` ×1），修后覆盖跨包普通枚举 `lib.Color`
+  与泛型枚举 `lib.Maybe<Int>` 的 `Box`/`Rc`/`listOf`/`arrayOf`/`mutableListOf`，正反文件顺序一致并通过 `validate()`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 313 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针全部退出 0（原生 `kovenc run` 命中的 `UnsupportedNode`
+  为既定后端枚举容器/Box 降级边界，非前端 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`intrinsic.rs` 277 行、`container.rs` 635 行、`intrinsic_box_rc.rs` 575 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
