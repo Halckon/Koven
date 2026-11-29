@@ -936,13 +936,7 @@ impl Checker<'_, '_> {
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_return_origins()
-            .iter()
-            .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
-        else {
+        let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
             return false;
         };
         let UnitLoanTarget::Place(place) = fact.origin() else {
