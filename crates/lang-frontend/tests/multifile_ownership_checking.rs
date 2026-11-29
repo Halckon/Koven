@@ -157,3 +157,60 @@ mod nullable_when_unit;
 
 #[path = "multifile_ownership_checking/receiver_admission.rs"]
 mod receiver_admission;
+
+#[test]
+fn package_qualified_singleton_member_calls_admit_ownership_and_temporary_unwinds() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib_file) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         public interface Base {\n\
+             fun greet(): Int = 42\n\
+         }\n\
+         public object Counter: Base {\n\
+             fun ping(value: Int): Int = value\n\
+             fun consume(tag: String, flag: Int): Int = flag\n\
+         }",
+    );
+    let (app_source, app_file) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun direct(): Int = lib.Counter.ping(7) + lib.Counter.greet()\n\
+         fun earlyExit(flag: Boolean): Int {\n\
+             return lib.Counter.consume(\"temp\", if (flag) { return 0 } else { 1 })\n\
+         }",
+    );
+    let (name_environment, type_environment) = standard_environments();
+    let forward = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app_file),
+    ];
+    let reverse = [forward[1], forward[0]];
+
+    for inputs in [forward, reverse] {
+        let names = validated_names(&sources, &inputs, &name_environment);
+        let types = validated_types(&sources, &inputs, &names, &type_environment);
+        let ownership =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &types)
+                .expect(
+                    "package-qualified singleton member calls must not fail ownership checking",
+                );
+        assert!(
+            ownership.diagnostics().is_empty(),
+            "{:?}",
+            ownership.diagnostics()
+        );
+        assert!(
+            ownership.deferred().is_empty(),
+            "{:?}",
+            ownership.deferred()
+        );
+        assert_eq!(
+            ownership.singleton_temporary_argument_unwinds().len(),
+            1,
+            "package-qualified singleton call must record its temporary argument unwind"
+        );
+    }
+}

@@ -77,8 +77,10 @@ impl BodyChecker<'_> {
         let deferred = self.deferred_facts.len();
         let payload = match type_arguments {
             [] => {
-                self.check_expression(source, operand, None, None, return_type)?
-                    .ty
+                let inferred = self
+                    .check_expression(source, operand, None, None, return_type)?
+                    .ty;
+                self.widen_inferred_storage_type(inferred)
             }
             [type_ref] => self.resolve_body_type_ref(source, *type_ref)?,
             _ => {
@@ -239,6 +241,22 @@ impl BodyChecker<'_> {
             ty: result_type,
             falls_through: checked.falls_through,
         })
+    }
+
+    pub(in super::super) fn widen_inferred_storage_type(&mut self, ty: UnitTypeId) -> UnitTypeId {
+        match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+            Some(UnitTypeKind::Nullable(inner)) => match self.signatures.types().get(*inner) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => {
+                    let root = *root;
+                    self.signatures
+                        .types_mut()
+                        .intern(UnitTypeKind::Nullable(root))
+                }
+                _ => ty,
+            },
+            _ => ty,
+        }
     }
 
     fn is_concrete_boxable(&self, ty: UnitTypeId) -> bool {

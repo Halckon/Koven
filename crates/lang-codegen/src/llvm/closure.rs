@@ -420,10 +420,9 @@ pub(crate) mod utf8 {
 pub(crate) mod debug {
     //! ADR-0011 的首个 DWARF source line 映射边界。
 
-    use std::collections::BTreeMap;
+    use std::{cell::OnceCell, collections::BTreeMap};
 
     use inkwell::{
-        AddressSpace,
         builder::Builder,
         context::Context,
         debug_info::{
@@ -447,6 +446,7 @@ pub(crate) mod debug {
     const DW_ATE_SIGNED: u32 = 0x05;
     const DW_ATE_UNSIGNED: u32 = 0x07;
     const DW_ATE_UTF: u32 = 0x10;
+    const DW_OP_DEREF: i64 = 0x06;
 
     pub(crate) struct DebugPlan<'sources> {
         sources: &'sources SourceMap,
@@ -550,16 +550,19 @@ pub(crate) mod debug {
         pub(crate) local: &'a DebugLocal,
         pub(crate) ssa_ty: SsaTypeId,
         pub(crate) is_pointer_value: bool,
+        pub(crate) deref: bool,
         pub(crate) storage: PointerValue<'ctx>,
         pub(crate) before: InstructionValue<'ctx>,
     }
 
     pub(crate) struct DebugEmitter<'ctx, 'sources> {
         builder: DebugInfoBuilder<'ctx>,
+        primary_file: DIFile<'ctx>,
         files: BTreeMap<String, DIFile<'ctx>>,
         subprograms: BTreeMap<FunctionId, DISubprogram<'ctx>>,
         plan: DebugPlan<'sources>,
         pointer_bits: u64,
+        string_type: OnceCell<DIType<'ctx>>,
     }
 
     impl<'ctx, 'sources> DebugEmitter<'ctx, 'sources> {
@@ -595,8 +598,9 @@ pub(crate) mod debug {
                 "",
                 "",
             );
+            let primary_file = compile_unit.get_file();
             let mut files = BTreeMap::new();
-            files.insert(plan.primary_source.clone(), compile_unit.get_file());
+            files.insert(plan.primary_source.clone(), primary_file);
             for (source_name, file_name) in &plan.source_files {
                 if source_name != &plan.primary_source {
                     files.insert(source_name.clone(), builder.create_file(file_name, ""));
@@ -604,10 +608,12 @@ pub(crate) mod debug {
             }
             Self {
                 builder,
+                primary_file,
                 files,
                 subprograms: BTreeMap::new(),
                 plan,
                 pointer_bits: u64::from(pointer_bytes) * 8,
+                string_type: OnceCell::new(),
             }
         }
 
@@ -670,14 +676,15 @@ pub(crate) mod debug {
             ))
         }
 
-        /// 为基础标量或指针类型的源码参数/局部变量发射 `DILocalVariable` 与 `LLVMDIBuilderInsertDeclareRecordBefore`。
+        /// 为基础标量、`String` 或指针类型的源码参数/局部变量发射 `DILocalVariable` 与 `LLVMDIBuilderInsertDeclareRecordBefore`。
         pub(crate) fn declare_variable_before(
             &self,
             context: &'ctx Context,
             module: &Module,
             decl: DebugVarDecl<'_, 'ctx>,
         ) -> Result<(), LlvmAdapterError> {
-            let Some(di_type) = self.di_type_for_ssa(module, decl.ssa_ty, decl.is_pointer_value)?
+            let Some(di_type) =
+                self.di_type_for_ssa(context, module, decl.ssa_ty, decl.is_pointer_value)?
             else {
                 return Ok(());
             };
@@ -720,7 +727,11 @@ pub(crate) mod debug {
                 scope,
                 None,
             );
-            let expr = self.builder.create_expression(Vec::new());
+            let expr = if decl.deref {
+                self.builder.create_expression(vec![DW_OP_DEREF])
+            } else {
+                self.builder.create_expression(Vec::new())
+            };
             unsafe extern "C" {
                 fn LLVMDIBuilderInsertDeclareRecordBefore(
                     builder: *mut std::ffi::c_void,
@@ -748,7 +759,7 @@ pub(crate) mod debug {
             Ok(())
         }
 
-        pub(crate) fn is_scalar_debug_type(module: &Module, ssa_ty: SsaTypeId) -> bool {
+        pub(crate) fn supports_debug_type(module: &Module, ssa_ty: SsaTypeId) -> bool {
             matches!(
                 module.type_kind(ssa_ty),
                 Some(
@@ -757,12 +768,126 @@ pub(crate) mod debug {
                         | SsaTypeKind::Integer { .. }
                         | SsaTypeKind::Float32
                         | SsaTypeKind::Float64
+                        | SsaTypeKind::StringOwner
                 )
             )
         }
 
+        fn opaque_pointer_di_type(&self) -> Result<DIType<'ctx>, LlvmAdapterError> {
+            unsafe extern "C" {
+                fn LLVMDIBuilderCreatePointerType(
+                    builder: *mut std::ffi::c_void,
+                    pointee_ty: *mut std::ffi::c_void,
+                    size_in_bits: u64,
+                    align_in_bits: u32,
+                    address_space: std::ffi::c_uint,
+                    name: *const std::ffi::c_char,
+                    name_len: usize,
+                ) -> *mut std::ffi::c_void;
+            }
+            let align_bits = u32::try_from(self.pointer_bits).unwrap_or(64);
+            let name = "ptr";
+            // SAFETY: `self.builder` is a valid LLVM DIBuilder for the module; passing null
+            // `pointee_ty` emits an opaque DWARF pointer (`void *`) so non-NUL-terminated byte
+            // slices are not printed past their length as C strings.
+            let raw = unsafe {
+                LLVMDIBuilderCreatePointerType(
+                    self.builder.as_mut_ptr().cast(),
+                    std::ptr::null_mut(),
+                    self.pointer_bits,
+                    align_bits,
+                    0,
+                    name.as_ptr().cast(),
+                    name.len(),
+                )
+            };
+            if raw.is_null() {
+                return Err(LlvmAdapterError::Debug(
+                    "创建 DWARF opaque pointer 类型失败".to_owned(),
+                ));
+            }
+            // SAFETY: `raw` is a non-null `LLVMMetadataRef` (`DIDerivedType`) owned by LLVM
+            // context/DIBuilder for `'ctx`, and `DIType<'ctx>` is a `NonNull` wrapper around it.
+            let ty = unsafe { std::mem::transmute::<*mut std::ffi::c_void, DIType<'ctx>>(raw) };
+            Ok(ty)
+        }
+
+        fn string_debug_type(
+            &self,
+            context: &'ctx Context,
+        ) -> Result<DIType<'ctx>, LlvmAdapterError> {
+            if let Some(&cached) = self.string_type.get() {
+                return Ok(cached);
+            }
+            let ptr_bits = self.pointer_bits;
+            let align_bits = u32::try_from(ptr_bits).unwrap_or(64);
+            let usize_name = if ptr_bits == 32 { "UInt" } else { "ULong" };
+            let usize_ty = self
+                .builder
+                .create_basic_type(usize_name, ptr_bits, DW_ATE_UNSIGNED, DIFlags::ZERO)
+                .map_err(|error| LlvmAdapterError::Debug(error.to_string()))?
+                .as_type();
+            let bytes_ptr_ty = self.opaque_pointer_di_type()?;
+            // SAFETY: `self.builder` and `context` belong to the same LLVM module/context, and
+            // each placeholder is replaced immediately below before `finalize()`.
+            let placeholders = unsafe {
+                [
+                    self.builder.create_placeholder_derived_type(context),
+                    self.builder.create_placeholder_derived_type(context),
+                    self.builder.create_placeholder_derived_type(context),
+                ]
+            };
+            let placeholder_types = [
+                placeholders[0].as_type(),
+                placeholders[1].as_type(),
+                placeholders[2].as_type(),
+            ];
+            let struct_ty = self.builder.create_struct_type(
+                self.primary_file.as_debug_info_scope(),
+                "String",
+                self.primary_file,
+                0,
+                ptr_bits * 3,
+                align_bits,
+                DIFlags::ZERO,
+                None,
+                &placeholder_types,
+                0,
+                None,
+                "koven.String",
+            );
+            let members = [
+                ("bytes", bytes_ptr_ty, 0),
+                ("length", usize_ty, ptr_bits),
+                ("capacity", usize_ty, ptr_bits * 2),
+            ];
+            for (placeholder, (name, member_ty, offset)) in placeholders.into_iter().zip(members) {
+                let member = self.builder.create_member_type(
+                    struct_ty.as_debug_info_scope(),
+                    name,
+                    self.primary_file,
+                    0,
+                    ptr_bits,
+                    align_bits,
+                    offset,
+                    DIFlags::ZERO,
+                    member_ty,
+                );
+                // SAFETY: `placeholder` is an un-replaced temporary node created in `context`
+                // above and `member` is its replacement `DIDerivedType` in the same struct scope.
+                unsafe {
+                    self.builder
+                        .replace_placeholder_derived_type(placeholder, member);
+                }
+            }
+            let ty = struct_ty.as_type();
+            let _ = self.string_type.set(ty);
+            Ok(ty)
+        }
+
         fn di_type_for_ssa(
             &self,
+            context: &'ctx Context,
             module: &Module,
             ssa_ty: SsaTypeId,
             is_pointer_value: bool,
@@ -797,20 +922,8 @@ pub(crate) mod debug {
                 }
                 Some(SsaTypeKind::Float32) => make_basic("Float", 32, DW_ATE_FLOAT),
                 Some(SsaTypeKind::Float64) => make_basic("Double", 64, DW_ATE_FLOAT),
-                Some(_) if is_pointer_value => {
-                    let byte_ty = self
-                        .builder
-                        .create_basic_type("UByte", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
-                        .map_err(|error| LlvmAdapterError::Debug(error.to_string()))?;
-                    let ptr_ty = self.builder.create_pointer_type(
-                        "ptr",
-                        byte_ty.as_type(),
-                        self.pointer_bits,
-                        u32::try_from(self.pointer_bits).unwrap_or(64),
-                        AddressSpace::default(),
-                    );
-                    Ok(Some(ptr_ty.as_type()))
-                }
+                Some(SsaTypeKind::StringOwner) => Ok(Some(self.string_debug_type(context)?)),
+                Some(_) if is_pointer_value => Ok(Some(self.opaque_pointer_di_type()?)),
                 _ => Ok(None),
             }
         }

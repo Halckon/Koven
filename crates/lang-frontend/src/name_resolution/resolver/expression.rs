@@ -147,7 +147,7 @@ impl Resolver<'_> {
                             ReferenceTarget::Symbol(symbol),
                         ));
                     } else if self.enum_cases.iter().any(|case| case.root() == root)
-                        && !self.has_companion_constant(root, &name)?
+                        && !self.has_companion_member(root, &name)?
                     {
                         self.diagnostics.push(Diagnostic::new(
                             self.sources,

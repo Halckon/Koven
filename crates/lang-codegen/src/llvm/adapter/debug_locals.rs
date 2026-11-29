@@ -41,6 +41,17 @@ fn first_non_phi_in_block<'ctx>(
     None
 }
 
+fn block_entry_anchor<'ctx>(
+    entry_first_inst: InstructionValue<'ctx>,
+    block: inkwell::basic_block::BasicBlock<'ctx>,
+) -> Option<InstructionValue<'ctx>> {
+    if entry_first_inst.get_parent() == Some(block) {
+        Some(entry_first_inst)
+    } else {
+        first_non_phi_in_block(block)
+    }
+}
+
 struct PendingDebugStore<'ctx> {
     alloca: PointerValue<'ctx>,
     value: BasicValueEnum<'ctx>,
@@ -62,19 +73,17 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             return None;
         };
         let &llvm_val = self.values.get(&val_id)?;
-        let entry_block = entry_first_inst.get_parent();
         let insert_before = if let Some(inst_id) = after_instruction
-            && let Some(&end_inst) = self.instruction_ends.get(&inst_id)
+            && let Some(&(end_block, end_inst)) = self.instruction_ends.get(&inst_id)
         {
-            first_non_phi_after(end_inst)
+            match end_inst {
+                Some(inst) => first_non_phi_after(inst),
+                None => block_entry_anchor(entry_first_inst, end_block),
+            }
         } else if let Some(block_id) = block
             && let Some(&llvm_block) = self.blocks.get(&block_id)
         {
-            if entry_block == Some(llvm_block) {
-                Some(entry_first_inst)
-            } else {
-                first_non_phi_in_block(llvm_block)
-            }
+            block_entry_anchor(entry_first_inst, llvm_block)
         } else if let Some(def_inst) = llvm_val.as_instruction_value() {
             first_non_phi_after(def_inst)
         } else {
@@ -113,7 +122,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                         continue;
                     };
                     let is_ptr = llvm_val.is_pointer_value();
-                    if !DebugEmitter::is_scalar_debug_type(self.module, ssa_ty) && !is_ptr {
+                    if !DebugEmitter::supports_debug_type(self.module, ssa_ty) && !is_ptr {
                         continue;
                     }
                     self.builder.unset_current_debug_location();
@@ -129,6 +138,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                             local,
                             ssa_ty,
                             is_pointer_value: is_ptr,
+                            deref: false,
                             storage: alloca,
                             before: first_inst,
                         },
@@ -166,29 +176,41 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                     }
                 }
                 (EntityId::Loan(loan_id), EntityType::Loan { target, .. }) => {
-                    if !DebugEmitter::is_scalar_debug_type(self.module, target) {
+                    if !DebugEmitter::supports_debug_type(self.module, target) {
                         continue;
                     }
                     let Some(&ptr) = self.loans.get(&loan_id) else {
                         continue;
                     };
-                    let anchor = match ptr.as_instruction_value() {
+                    self.builder.unset_current_debug_location();
+                    self.builder.position_before(&first_inst);
+                    let alloca = self
+                        .builder
+                        .build_alloca(ptr.get_type(), &format!("dbg.{}", local.name))?;
+                    debug.declare_variable_before(
+                        self.context,
+                        self.module,
+                        DebugVarDecl {
+                            function: self.function.id,
+                            local,
+                            ssa_ty: target,
+                            is_pointer_value: false,
+                            deref: true,
+                            storage: alloca,
+                            before: first_inst,
+                        },
+                    )?;
+                    let insert_before = match ptr.as_instruction_value() {
                         Some(def_inst) => first_non_phi_after(def_inst),
                         None => Some(first_inst),
                     };
-                    if let Some(before) = anchor {
-                        debug.declare_variable_before(
-                            self.context,
-                            self.module,
-                            DebugVarDecl {
-                                function: self.function.id,
-                                local,
-                                ssa_ty: target,
-                                is_pointer_value: false,
-                                storage: ptr,
-                                before,
-                            },
-                        )?;
+                    if let Some(insert_before) = insert_before {
+                        pending_stores.push(PendingDebugStore {
+                            alloca,
+                            value: ptr.as_basic_value_enum(),
+                            insert_before,
+                            origin: local.origin.clone(),
+                        });
                     }
                 }
                 _ => {}

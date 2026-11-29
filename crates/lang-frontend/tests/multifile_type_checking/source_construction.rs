@@ -328,3 +328,361 @@ fn cross_file_constructor_overload_trials_are_transactional_and_ignore_candidate
         1
     );
 }
+
+#[test]
+fn package_qualified_source_constructions_resolve_and_preserve_diagnostics() {
+    let mut sources = SourceMap::new();
+    let (models_source, models) = parsed(
+        &mut sources,
+        "models.ko",
+        "package lib\n\
+         class Impl {}\n\
+         class Marker<T> {}\n\
+         value class Boxed<T>(val value: T)\n\
+         private class Secret {}\n\
+         interface Service",
+    );
+    let (deep_source, deep) = parsed(
+        &mut sources,
+        "deep.ko",
+        "package lib.deep\n\
+         value class Pair<T>(val first: T, val second: T)",
+    );
+    let (uses_source, uses) = parsed(
+        &mut sources,
+        "uses.ko",
+        "package app\n\
+         fun makeImpl(): lib.Impl = lib.Impl()\n\
+         fun makeMarker(): lib.Marker<Int> = lib.Marker()\n\
+         fun makeExplicit(): lib.Boxed<Int> = lib.Boxed<Int>(7)\n\
+         fun makeDeep(): lib.deep.Pair<Int> = lib.deep.Pair(second = 2, first = 1)",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "app/uses.ko", uses_source, &uses),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("package-qualified constructions type check internally");
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    assert!(typed.calls().is_empty());
+    assert_eq!(typed.constructions().len(), 4);
+    assert_eq!(
+        typed.constructions()[0].target(),
+        UnitConstructionTarget::Nominal(declaration(&names, "Impl"))
+    );
+    assert_eq!(
+        typed.constructions()[3].target(),
+        UnitConstructionTarget::Nominal(declaration(&names, "Pair"))
+    );
+    let validated = typed
+        .validate()
+        .expect("package-qualified constructions pass final type admission");
+    assert_eq!(validated.types().constructions().len(), 4);
+
+    // Non-call value position stays L0080, private class is L0149, interface is L0143, bad arity is L0121.
+    let (bad_source, bad) = parsed(
+        &mut sources,
+        "bad.ko",
+        "package app\n\
+         fun nonCall(): Unit { val x = lib.Impl }\n\
+         fun hidden(): Unit { lib.Secret() }\n\
+         fun iface(): Unit { lib.Service() }\n\
+         fun badArity(): Unit { lib.deep.Pair(1) }",
+    );
+    let bad_inputs = [
+        SourceUnitInput::new("root", "app/bad.ko", bad_source, &bad),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let index = index_compilation_unit(&sources, &bad_inputs).expect("index bad inputs");
+    let raw_names =
+        resolve_compilation_unit_names(&sources, &bad_inputs, &index, &name_environment)
+            .expect("resolve bad inputs");
+    assert_eq!(
+        raw_names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0080", "L0149"]
+    );
+    let (bad_type_source, bad_type) = parsed(
+        &mut sources,
+        "bad_type.ko",
+        "package app\n\
+         fun iface(): Unit { lib.Service() }\n\
+         fun badArity(): Unit { lib.deep.Pair(1) }",
+    );
+    let bad_type_inputs = [
+        SourceUnitInput::new("root", "app/bad_type.ko", bad_type_source, &bad_type),
+        SourceUnitInput::new("root", "lib/models.ko", models_source, &models),
+        SourceUnitInput::new("root", "lib/deep/deep.ko", deep_source, &deep),
+    ];
+    let bad_type_names = validated_names(&sources, &bad_type_inputs, &name_environment);
+    let bad_typed = check_compilation_unit_types(
+        &sources,
+        &bad_type_inputs,
+        &bad_type_names,
+        &type_environment,
+    )
+    .expect("package-qualified construction errors remain recoverable");
+    assert_eq!(
+        bad_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0143", "L0121"]
+    );
+    assert!(bad_typed.constructions().is_empty());
+    assert!(bad_typed.validate().is_err());
+}
+
+#[test]
+fn same_file_enum_companion_method_calls_and_privacy_resolve() {
+    let mut sources = SourceMap::new();
+    let (valid_source, valid_file) = parsed(
+        &mut sources,
+        "enum_companion_valid.ko",
+        "package app\n\
+         enum class Color {\n\
+             Red,\n\
+             Blue;\n\
+             fun viaEnum(): Color = Color.secret()\n\
+             companion {\n\
+                 const val DEFAULT_CODE: Int = 1\n\
+                 private fun secret(): Color = Color.Blue\n\
+                 fun defaultColor(): Color = Color.Red\n\
+                 fun viaCompanion(): Color = Color.secret()\n\
+             }\n\
+         }\n\
+         fun caller(): Int {\n\
+             val c: Color = Color.defaultColor()\n\
+             val d: Color = c.viaEnum()\n\
+             val e: Color = Color.viaCompanion()\n\
+             return Color.DEFAULT_CODE\n\
+         }",
+    );
+    let valid_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_valid.ko",
+        valid_source,
+        &valid_file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let valid_names = validated_names(&sources, &valid_inputs, &name_environment);
+    let valid_typed =
+        check_compilation_unit_types(&sources, &valid_inputs, &valid_names, &type_environment)
+            .expect("same-file enum companion method calls type check cleanly");
+    assert!(
+        valid_typed.diagnostics().is_empty(),
+        "{:?}",
+        valid_typed.diagnostics()
+    );
+    assert_eq!(valid_typed.calls().len(), 5);
+    assert!(valid_typed.validate_constants().is_ok());
+
+    let (priv_source, priv_file) = parsed(
+        &mut sources,
+        "enum_companion_priv.ko",
+        "package app\n\
+         enum class Color {\n\
+             Red;\n\
+             companion {\n\
+                 private fun secret(): Color = Color.Red\n\
+             }\n\
+         }\n\
+         fun outside(): Color = Color.secret()",
+    );
+    let priv_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_priv.ko",
+        priv_source,
+        &priv_file,
+    )];
+    let priv_names = validated_names(&sources, &priv_inputs, &name_environment);
+    let priv_typed =
+        check_compilation_unit_types(&sources, &priv_inputs, &priv_names, &type_environment)
+            .expect("private enum companion call stays recoverable");
+    assert_eq!(
+        priv_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                diagnostic.message().to_owned(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [(
+            "L0080".to_owned(),
+            "member is private to its declaring classifier".to_owned(),
+            "secret",
+        )]
+    );
+    assert!(priv_typed.validate().is_err());
+
+    let (missing_source, missing_file) = parsed(
+        &mut sources,
+        "enum_companion_missing.ko",
+        "package app\n\
+         enum class Color { Red }\n\
+         fun missing(): Color = Color.Missing",
+    );
+    let missing_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_missing.ko",
+        missing_source,
+        &missing_file,
+    )];
+    let index = index_compilation_unit(&sources, &missing_inputs).expect("index missing");
+    let missing_names =
+        resolve_compilation_unit_names(&sources, &missing_inputs, &index, &name_environment)
+            .expect("resolve missing");
+    assert!(missing_names.diagnostics().iter().any(|diagnostic| {
+        diagnostic.code().to_string() == "L0080"
+            && diagnostic.message() == "unresolved enum case value"
+            && sources.slice(diagnostic.primary_span()) == Ok("Missing")
+    }));
+    assert!(missing_names.validate().is_err());
+}
+
+#[test]
+fn bare_payload_enum_case_without_call_reports_l0121_instead_of_l0165() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Maybe<T> {\n\
+             Some(value: T),\n\
+             None\n\
+         }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         enum class Shape {\n\
+             Circle(radius: Int),\n\
+             Point;\n\
+             fun badInner(): Shape = Circle\n\
+         }\n\
+         fun badLocal(): Shape = Shape.Circle\n\
+         fun badCross(): lib.Maybe<Int> = lib.Maybe.Some\n\
+         fun okPoint(): Shape = Shape.Point\n\
+         fun okCircle(): Shape = Shape.Circle(5)\n\
+         fun okCrossNone(): lib.Maybe<Int> = lib.Maybe.None\n\
+         fun okCrossSome(): lib.Maybe<Int> = lib.Maybe.Some(7)",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("bare payload enum cases stay in the recovery product");
+
+    assert_eq!(
+        typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("L0121".to_owned(), "Circle"),
+            ("L0121".to_owned(), "Circle"),
+            ("L0121".to_owned(), "Some"),
+        ]
+    );
+    let final_admission = lang_frontend::type_checking::complete_compilation_unit_types(
+        &sources,
+        &inputs,
+        &names,
+        &type_environment,
+        &typed,
+    )
+    .expect_err("bare payload enum cases must be rejected by final admission");
+    let lang_frontend::type_checking::FinalTypeAdmissionError::Diagnostics(final_diagnostics) =
+        final_admission
+    else {
+        panic!("expected final admission diagnostics, got internal error: {final_admission:?}");
+    };
+    assert!(
+        final_diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code().to_string() != "L0165"),
+        "unexpected L0165 leak: {final_diagnostics:?}"
+    );
+    assert_eq!(
+        final_diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0121", "L0121", "L0121"]
+    );
+    assert_eq!(typed.constructions().len(), 4);
+    assert!(typed.validate().is_err());
+}
+
+#[test]
+fn same_file_missing_enum_case_emits_single_l0080_without_duplicate() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "missing_enum.ko",
+        "package app\n\
+         enum class Color { Red }\n\
+         class Holder(val n: Int)\n\
+         fun badValue(): Color = Color.Missing\n\
+         fun badCall(): Color = Color.Missing()\n\
+         fun badClass(): Int = Holder.unknown",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/missing_enum.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, _) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).expect("index missing enum");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_environment)
+        .expect("resolve missing enum");
+
+    assert_eq!(
+        names
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                diagnostic.message().to_owned(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "L0080".to_owned(),
+                "unresolved enum case value".to_owned(),
+                "Missing",
+            ),
+            (
+                "L0080".to_owned(),
+                "unresolved enum case value".to_owned(),
+                "Missing",
+            ),
+            (
+                "L0080".to_owned(),
+                "unresolved qualified name".to_owned(),
+                "unknown",
+            ),
+        ]
+    );
+    assert!(names.validate().is_err());
+}

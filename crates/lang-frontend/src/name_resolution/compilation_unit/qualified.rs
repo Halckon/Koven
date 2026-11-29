@@ -54,7 +54,7 @@ impl UnitResolver<'_> {
             if !self.try_relative_static_path(source, &spans, Namespace::Type)?
                 && !self.has_external_root(source, spans[0])
             {
-                self.try_absolute_qualified_path(source, &spans, Namespace::Type)?;
+                self.try_absolute_qualified_path(source, &spans, Namespace::Type, false)?;
             }
         }
         Ok(())
@@ -122,7 +122,19 @@ impl UnitResolver<'_> {
             .expressions()
             .iter()
             .filter_map(|(_, node)| match node.payload() {
-                Expression::Member { receiver, .. } => Some(receiver.index()),
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } => Some(receiver.index()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let call_callees = ast
+            .expressions()
+            .iter()
+            .filter_map(|(_, node)| match node.payload() {
+                Expression::Call { callee, .. } => Some(callee.index()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
@@ -136,10 +148,11 @@ impl UnitResolver<'_> {
                     return None;
                 }
                 flatten_member_path(ast, id)
+                    .map(|spans| (call_callees.contains(&id.index()), spans))
             })
             .collect::<Vec<_>>();
         let source = source_unit_id(source_index);
-        for spans in roots {
+        for (allow_type_fallback, spans) in roots {
             if self.has_lexical_root(source, spans[0]) {
                 self.resolve_local_constant_path(source, &spans)?;
                 continue;
@@ -147,7 +160,12 @@ impl UnitResolver<'_> {
             if !self.try_relative_static_path(source, &spans, Namespace::Value)?
                 && !self.has_external_root(source, spans[0])
             {
-                self.try_absolute_qualified_path(source, &spans, Namespace::Value)?;
+                self.try_absolute_qualified_path(
+                    source,
+                    &spans,
+                    Namespace::Value,
+                    allow_type_fallback,
+                )?;
             }
         }
         Ok(())
@@ -159,7 +177,7 @@ impl UnitResolver<'_> {
         source: SourceUnitId,
         spans: &[Span],
     ) -> Result<(), CompilationUnitNameError> {
-        if spans.len() != 2 {
+        if spans.len() < 2 {
             return Ok(());
         }
         let resolution = &self.local[source.index()];
@@ -203,7 +221,17 @@ impl UnitResolver<'_> {
         );
         // Local owner visibility belongs to the type checker; private functions are not missing.
         if targets.is_empty() {
-            self.replace_qualified_root_with_error(source, spans, 1)?;
+            let already_unresolved = resolution.references().iter().any(|reference| {
+                reference.span() == spans[1]
+                    && reference.namespace() == Namespace::Value
+                    && matches!(reference.target(), ReferenceTarget::Unresolved)
+            });
+            if spans.len() == 2
+                && !already_unresolved
+                && !self.object_has_supertypes(declaration.id())
+            {
+                self.replace_qualified_root_with_error(source, spans, 1)?;
+            }
             return Ok(());
         }
         if let [target] = targets.as_slice()
@@ -297,6 +325,27 @@ impl UnitResolver<'_> {
         if !self.resolve_static_tail(source, spans, 1, namespace, root_declaration, &mut target)? {
             return Ok(true);
         }
+        if namespace == Namespace::Value
+            && let Some(type_decl) = root_declaration
+            && self.is_object(type_decl)
+            && let Some(Ok(value_binding)) =
+                self.lookup_file_binding(source, Namespace::Value, root_name)
+            && let [value_decl] = value_binding.0.as_slice()
+        {
+            let type_record = &self.index.declarations()[type_decl.index()];
+            let value_record = &self.index.declarations()[value_decl.index()];
+            if value_record.kind() == crate::name_resolution::SymbolKind::ObjectValue
+                && value_record.source_unit() == type_record.source_unit()
+                && value_record.root() == type_record.root()
+            {
+                self.references.push(UnitNameReference::new(
+                    source,
+                    spans[0],
+                    Some(Namespace::Value),
+                    value_binding.target(),
+                ));
+            }
+        }
         for span in spans {
             self.suppressed_unresolved[source.index()].insert(span_key(*span));
         }
@@ -308,6 +357,7 @@ impl UnitResolver<'_> {
         source: SourceUnitId,
         spans: &[Span],
         namespace: Namespace,
+        allow_type_fallback: bool,
     ) -> Result<(), CompilationUnitNameError> {
         let names = spans
             .iter()
@@ -324,12 +374,13 @@ impl UnitResolver<'_> {
         };
         let terminal = &names[prefix_len];
         let remaining = &names[prefix_len + 1..];
-        let selected_namespace = if remaining.is_empty() {
+        let mut selected_namespace = if remaining.is_empty() {
             namespace
         } else {
             Namespace::Type
         };
-        let Some(binding) = self
+        let mut runtime_value_root = false;
+        let binding = self
             .declarations
             .get(&(
                 package,
@@ -337,7 +388,39 @@ impl UnitResolver<'_> {
                 terminal.clone(),
             ))
             .cloned()
-        else {
+            .or_else(|| {
+                (remaining.is_empty() && namespace == Namespace::Value && allow_type_fallback)
+                    .then(|| {
+                        self.declarations
+                            .get(&(package, namespace_rank(Namespace::Type), terminal.clone()))
+                            .cloned()
+                    })
+                    .flatten()
+                    .inspect(|_| selected_namespace = Namespace::Type)
+            })
+            .or_else(|| {
+                (!remaining.is_empty() && namespace == Namespace::Value)
+                    .then(|| {
+                        self.declarations
+                            .get(&(package, namespace_rank(Namespace::Value), terminal.clone()))
+                            .filter(|binding| {
+                                binding.0.iter().all(|id| {
+                                    matches!(
+                                        self.index.declarations()[id.index()].kind(),
+                                        crate::name_resolution::SymbolKind::Constant
+                                            | crate::name_resolution::SymbolKind::Variable
+                                    )
+                                })
+                            })
+                            .cloned()
+                    })
+                    .flatten()
+                    .inspect(|_| {
+                        selected_namespace = Namespace::Value;
+                        runtime_value_root = true;
+                    })
+            });
+        let Some(binding) = binding else {
             self.replace_qualified_root_with_error(source, spans, prefix_len)?;
             return Ok(());
         };
@@ -360,6 +443,12 @@ impl UnitResolver<'_> {
             Some(selected_namespace),
             visible.target(),
         ));
+        if runtime_value_root {
+            for span in &spans[..=prefix_len] {
+                self.suppressed_unresolved[source.index()].insert(span_key(*span));
+            }
+            return Ok(());
+        }
         let root_declaration = visible.0.first().copied();
         let mut target = root_declaration
             .and_then(|id| self.declaration_symbols.get(&id))
@@ -373,6 +462,32 @@ impl UnitResolver<'_> {
             &mut target,
         )? {
             return Ok(());
+        }
+        if namespace == Namespace::Value
+            && !remaining.is_empty()
+            && let Some(type_decl) = root_declaration
+            && self.is_object(type_decl)
+            && let Some(value_binding) = self
+                .declarations
+                .get(&(package, namespace_rank(Namespace::Value), terminal.clone()))
+                .cloned()
+        {
+            let visible_value = self.visible_binding(&value_binding, source);
+            if let [value_decl] = visible_value.0.as_slice() {
+                let type_record = &self.index.declarations()[type_decl.index()];
+                let value_record = &self.index.declarations()[value_decl.index()];
+                if value_record.kind() == crate::name_resolution::SymbolKind::ObjectValue
+                    && value_record.source_unit() == type_record.source_unit()
+                    && value_record.root() == type_record.root()
+                {
+                    self.references.push(UnitNameReference::new(
+                        source,
+                        spans[prefix_len],
+                        Some(Namespace::Value),
+                        visible_value.target(),
+                    ));
+                }
+            }
         }
         for span in spans {
             self.suppressed_unresolved[source.index()].insert(span_key(*span));
@@ -402,10 +517,54 @@ impl UnitResolver<'_> {
                 .map_err(NameResolutionError::from)?;
             let allow_direct = offset == 0
                 && root_declaration.is_some_and(|declaration| self.is_object(declaration));
+            if namespace == Namespace::Value && index + 1 < spans.len() {
+                let value_members = target.map_or_else(Vec::new, |root| {
+                    self.static_members(root, member, Namespace::Value, allow_direct, false)
+                });
+                if let [symbol] = value_members.as_slice()
+                    && matches!(
+                        self.local[symbol.source_unit().index()].symbols()[symbol.symbol().index()]
+                            .kind(),
+                        crate::name_resolution::SymbolKind::Constant
+                            | crate::name_resolution::SymbolKind::EnumVariant
+                    )
+                {
+                    self.references.push(UnitNameReference::new(
+                        source,
+                        *span,
+                        Some(Namespace::Value),
+                        UnitReferenceTarget::Symbol(*symbol),
+                    ));
+                    return Ok(true);
+                }
+            }
             let resolved = target.map_or_else(Vec::new, |root| {
                 self.static_members(root, member, member_namespace, allow_direct, false)
             });
             if resolved.is_empty() || (index + 1 < spans.len() && resolved.len() != 1) {
+                if resolved.is_empty() {
+                    if allow_direct
+                        && index + 1 == spans.len()
+                        && member_namespace == Namespace::Value
+                        && root_declaration
+                            .is_some_and(|declaration| self.object_has_supertypes(declaration))
+                    {
+                        // Inherited interface members on a named singleton are resolved in Phase 2.
+                        return Ok(true);
+                    }
+                    let private_members = target.map_or_else(Vec::new, |root| {
+                        self.static_members(root, member, member_namespace, allow_direct, true)
+                    });
+                    if !private_members.is_empty() {
+                        self.replace_qualified_root_with_private_member(
+                            source,
+                            spans,
+                            index,
+                            &private_members,
+                        )?;
+                        return Ok(false);
+                    }
+                }
                 self.replace_qualified_root_with_error(source, spans, index)?;
                 return Ok(false);
             }
@@ -526,30 +685,36 @@ impl UnitResolver<'_> {
         true
     }
 
-    fn is_object(&self, declaration: DeclarationId) -> bool {
+    fn object_classifier(
+        &self,
+        declaration: DeclarationId,
+    ) -> Option<&crate::parser::ClassifierDeclaration> {
         let declaration = &self.index.declarations()[declaration.index()];
         let ast = self.inputs[declaration.source_unit().index()].ast();
-        let Ok(mut item) = ast
-            .items()
-            .get(declaration.root())
-            .map(|node| node.payload())
-        else {
-            return false;
-        };
+        let mut item = ast.items().get(declaration.root()).ok()?.payload();
         while let Item::Modified {
             declaration: inner, ..
         } = item
         {
-            let Ok(node) = ast.items().get(*inner) else {
-                return false;
-            };
-            item = node.payload();
+            item = ast.items().get(*inner).ok()?.payload();
         }
-        matches!(
-            item,
+        match item {
             Item::Classifier(classifier)
-                if matches!(classifier.kind, ClassifierKind::Object { .. })
-        )
+                if matches!(classifier.kind, ClassifierKind::Object { .. }) =>
+            {
+                Some(classifier)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_object(&self, declaration: DeclarationId) -> bool {
+        self.object_classifier(declaration).is_some()
+    }
+
+    fn object_has_supertypes(&self, declaration: DeclarationId) -> bool {
+        self.object_classifier(declaration)
+            .is_some_and(|classifier| !classifier.supertypes.is_empty())
     }
 
     fn replace_qualified_root_with_invisible(
@@ -577,6 +742,34 @@ impl UnitResolver<'_> {
                 self.index.declarations()[declaration.index()].name_span(),
                 "private declaration is here",
             )?;
+        }
+        self.diagnostics.push(diagnostic);
+        Ok(())
+    }
+
+    fn replace_qualified_root_with_private_member(
+        &mut self,
+        source: SourceUnitId,
+        spans: &[Span],
+        failed: usize,
+        members: &[UnitSymbolId],
+    ) -> Result<(), CompilationUnitNameError> {
+        self.suppressed_unresolved[source.index()].insert(span_key(spans[0]));
+        self.references.push(UnitNameReference::new(
+            source,
+            spans[failed],
+            None,
+            UnitReferenceTarget::Unresolved,
+        ));
+        let mut diagnostic = self.new_diagnostic(
+            codes::UNRESOLVED_NAME,
+            "member is private to its declaring classifier",
+            spans[failed],
+        )?;
+        for member in members {
+            let span =
+                self.local[member.source_unit().index()].symbols()[member.symbol().index()].span();
+            diagnostic.add_label(self.sources, span, "private member declared here")?;
         }
         self.diagnostics.push(diagnostic);
         Ok(())

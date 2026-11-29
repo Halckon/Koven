@@ -6,7 +6,7 @@
   </defs>
   <rect width="54480" height="9844" fill="#ffffff"/>
   <rect x="40" y="30" width="49912" height="9742" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="24996" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，495 份）</text>
+  <text x="24996" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，496 份）</text>
   <rect x="50016" y="30" width="2128" height="7162" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="51080" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="52208" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1096,6 +1096,7 @@
   <path d="M 708 1716 C 708 1748, 444 1748, 444 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 444 1872 C 444 1904, 1764 1904, 1764 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1884 1982 C 25960 1982, 25960 2138, 50036 2138" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 49812 138 C 49812 170, 3876 188, 3876 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 2184 C 50156 2216, 50156 2216, 50156 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 2340 C 50156 2372, 50156 2372, 50156 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 2496 C 50156 2528, 50156 2528, 50156 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -3346,6 +3347,10 @@
   <text x="49812" y="87" text-anchor="middle" font-size="13">SPEC-0527</text>
   <text x="49812" y="105" text-anchor="middle" font-size="13">DWARF 函数参数与局部变</text>
   <text x="49812" y="123" text-anchor="middle" font-size="13">量调试信息</text>
+  <rect x="3756" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3876" y="243" text-anchor="middle" font-size="13">SPEC-0528</text>
+  <text x="3876" y="261" text-anchor="middle" font-size="13">DWARF String 调</text>
+  <text x="3876" y="279" text-anchor="middle" font-size="13">试类型与参数/局部变量信息</text>
   <rect x="50036" y="2092" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="50156" y="2115" text-anchor="middle" font-size="13" font-weight="600">SPEC-0529</text>
   <text x="50156" y="2133" text-anchor="middle" font-size="13">F6 第二十七片 when_</text>

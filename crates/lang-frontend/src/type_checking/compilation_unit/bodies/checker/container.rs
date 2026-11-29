@@ -352,7 +352,7 @@ impl BodyChecker<'_> {
                 )?;
                 self.error_type()
             } else {
-                first_result.ty
+                self.widen_inferred_storage_type(first_result.ty)
             }
         } else {
             self.emit(

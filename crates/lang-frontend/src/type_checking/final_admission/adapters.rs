@@ -60,6 +60,9 @@ pub(super) trait Facts {
     }
 
     fn static_qualifier(&self, span: Span) -> bool;
+    fn package_qualifier(&self, _span: Span) -> bool {
+        false
+    }
     fn static_candidate(&self, span: Span) -> bool;
     fn ownership_primitive_candidate(&self, span: Span) -> bool;
     fn rejected_function_overload(&self, callee_span: Span, no_match_code: DiagnosticCode) -> bool;
@@ -767,21 +770,30 @@ impl Facts for Unit<'_> {
             .iter()
             .filter_map(|declaration| declaration.nominal())
             .flat_map(|nominal| nominal.enum_cases())
-            .any(|case| case.value_symbol() == symbol && case.payloads().is_empty())
+            .any(|case| case.value_symbol() == symbol)
     }
     fn static_qualifier(&self, span: Span) -> bool {
-        self.names.names().references().iter().any(|r| {
-            r.span() == span
-                && r.source_unit() == self.source
-                && (matches!(r.target(), UnitReferenceTarget::Package(_))
+        self.names
+            .names()
+            .references_at(self.source, span)
+            .iter()
+            .any(|r| {
+                matches!(r.target(), UnitReferenceTarget::Package(_))
                     || (r.namespace() == Some(Namespace::Type)
                         && matches!(
                             r.target(),
                             UnitReferenceTarget::Declaration(_)
                                 | UnitReferenceTarget::Symbol(_)
                                 | UnitReferenceTarget::External(_)
-                        )))
-        })
+                        ))
+            })
+    }
+    fn package_qualifier(&self, span: Span) -> bool {
+        self.names
+            .names()
+            .references_at(self.source, span)
+            .iter()
+            .any(|r| matches!(r.target(), UnitReferenceTarget::Package(_)))
     }
     fn static_candidate(&self, span: Span) -> bool {
         let declaration = |id| {

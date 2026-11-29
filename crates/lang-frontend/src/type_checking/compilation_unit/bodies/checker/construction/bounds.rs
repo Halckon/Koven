@@ -163,4 +163,49 @@ impl BodyChecker<'_> {
         }
         Ok(result)
     }
+
+    pub(super) fn complete_construction_expected(&self, ty: UnitTypeId) -> bool {
+        use crate::type_checking::UnitTypeKind;
+        fn complete(
+            checker: &BodyChecker<'_>,
+            ty: UnitTypeId,
+            active: &mut BTreeSet<UnitTypeId>,
+        ) -> bool {
+            if !active.insert(ty) {
+                return true;
+            }
+            let result = match checker.signatures.types().get(ty) {
+                Some(
+                    UnitTypeKind::Error
+                    | UnitTypeKind::Deferred(_)
+                    | UnitTypeKind::TypeParameter(_)
+                    | UnitTypeKind::StaticSelf(_)
+                    | UnitTypeKind::Capability(_),
+                )
+                | None => false,
+                Some(UnitTypeKind::Nullable(inner)) => complete(checker, *inner, active),
+                Some(UnitTypeKind::Function {
+                    parameters,
+                    return_type,
+                    ..
+                }) => {
+                    parameters
+                        .iter()
+                        .all(|parameter| complete(checker, parameter.ty(), active))
+                        && complete(checker, *return_type, active)
+                }
+                Some(
+                    UnitTypeKind::Nominal { arguments, .. }
+                    | UnitTypeKind::Intrinsic { arguments, .. },
+                ) => arguments
+                    .iter()
+                    .all(|argument| complete(checker, *argument, active)),
+                Some(UnitTypeKind::EnumCase { root, .. }) => complete(checker, *root, active),
+                Some(UnitTypeKind::Builtin(_) | UnitTypeKind::IntegerLiteral(_)) => true,
+            };
+            active.remove(&ty);
+            result
+        }
+        complete(self, ty, &mut BTreeSet::new())
+    }
 }
