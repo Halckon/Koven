@@ -705,3 +705,106 @@ fn smart_casted_enum_case_method_calls_and_private_visibility_resolve() {
     );
     assert!(bad_typed.validate().is_err());
 }
+
+#[test]
+fn smart_casted_enum_case_satisfies_user_interface_bounds() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         interface Greet {\n\
+             fun tag(): String\n\
+             fun greet(): String = \"hi:\" + this.tag()\n\
+         }\n\
+         enum class Color: Greet {\n\
+             Red,\n\
+             Blue;\n\
+             override fun tag(): String = when (this) {\n\
+                 is Color.Red -> \"red\"\n\
+                 is Color.Blue -> \"blue\"\n\
+             }\n\
+             fun viaGenericSelf(): String = when (this) {\n\
+                 is Color.Red -> passGreet(this)\n\
+                 is Color.Blue -> passGreet(this)\n\
+             }\n\
+         }\n\
+         enum class Plain { A, B }\n\
+         enum class Maybe<T> {\n\
+             Some(value: T),\n\
+             None\n\
+         }\n\
+         fun <T: Greet> passGreet(x: T): String = x.greet()",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun <T: lib.Greet> callGreet(x: T): String = x.greet()\n\
+         class Holder<T: lib.Greet>(val item: T)\n\
+         fun <T: Copyable> takeMaybe(m: lib.Maybe<T>, fallback: T): T = when (m) {\n\
+             is lib.Maybe.Some -> m.value\n\
+             is lib.Maybe.None -> fallback\n\
+         }\n\
+         fun runColor(c: lib.Color): String = when (c) {\n\
+             is lib.Color.Red -> callGreet(c)\n\
+             is lib.Color.Blue -> Holder(c).item.greet()\n\
+         }\n\
+         fun runMaybe(m: lib.Maybe<Int>): Int = when (m) {\n\
+             is lib.Maybe.Some -> takeMaybe(m, 0)\n\
+             is lib.Maybe.None -> takeMaybe(m, 99)\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("smart-casted enum interface bounds type check internally");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed smart-casted enum interface bounds type check internally");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.calls(), reverse.calls());
+    assert!(forward.validate().is_ok());
+
+    let (bad_source, bad) = parsed(
+        &mut sources,
+        "bad_bound.ko",
+        "package app\n\
+         fun <T: lib.Greet> callGreet(x: T): String = x.greet()\n\
+         fun bad(p: lib.Plain): String = when (p) {\n\
+             is lib.Plain.A -> callGreet(p)\n\
+             is lib.Plain.B -> \"ok\"\n\
+         }",
+    );
+    let bad_inputs = [
+        SourceUnitInput::new("root", "app/bad_bound.ko", bad_source, &bad),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let bad_names = validated_names(&sources, &bad_inputs, &name_environment);
+    let bad_typed =
+        check_compilation_unit_types(&sources, &bad_inputs, &bad_names, &type_environment)
+            .expect("unimplemented interface bound on smart-casted enum stays recoverable");
+    assert_eq!(
+        bad_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0093"]
+    );
+    assert!(bad_typed.validate().is_err());
+}

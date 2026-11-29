@@ -16578,3 +16578,33 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - 真实跨包 `kovenc check --project` 与 `kovenc run --project` 探针覆盖 `when (c) { is lib.Color.Red -> c.label(); is lib.Color.Blue -> c.greet() }`，退出 0 且 stdout 精确为 `lbl:red-hi:blue`；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
 
+## 584. E5 智能转换枚举变体的用户接口约束满足与泛型枚举实参推导（R2 `EnumCase` 合同修复）
+
+当枚举值在 `when` 的 `is Enum.Case` 分支内被细化为 `UnitTypeKind::EnumCase { case, root }` 后，
+将其传入带用户接口上界或泛型枚举模板参数的泛型函数/构造器时（例如 `fun <T: lib.Greet> callGreet(x: T)`、`class Holder<T: lib.Greet>(val item: T)` 或 `fun <T: Copyable> takeMaybe(m: lib.Maybe<T>, fallback: T)`），
+此前 Phase 2 存在两处断口：
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/type_refs.rs`：
+  `matches_interface` 中 `UnitTypeKind::EnumCase { root, .. }` 分支带了 `if display` 守卫，
+  仅对内建 `Display` 接口解包到 `root`，对所有用户自定义接口直接返回 `false`，导致合法调用
+  误报 `L0093 type argument does not satisfy its interface bound`；
+- `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/generic.rs`：
+  `infer_unit_type_arguments_tracking` 在模板为 `UnitTypeKind::Nominal`（如 `lib.Maybe<T>`）、
+  实参为 `UnitTypeKind::EnumCase { root, .. }`（如细化后的 `lib.Maybe.Some`）时未递归解包 `root`，
+  导致泛型枚举实参推导失败。
+
+最小修复：
+- `type_refs.rs`：移除 `matches_interface` 中 `UnitTypeKind::EnumCase { root, .. }` 的 `if display`
+  守卫，使其与 `StaticSelf` 一致地对所有接口转发至 `root`；
+- `calls/generic.rs`：在保留裸类型参数 `T` 保留流细化契约（`unit_generic_body_closed_enum_refinement_is_an_actual_seed`）的前提下，
+  在 `match (template, actual)` 中补充 `(UnitTypeKind::Nominal { .. }, UnitTypeKind::EnumCase { root, .. })`
+  分支，将实参解包至 `*root` 后继续推导名义类型实参。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::members::smart_casted_enum_case_satisfies_user_interface_bounds`：
+  修前红测对 4 处用户接口上界调用全部复现 `L0093`，修后正反文件顺序覆盖 `callGreet(c)`、
+  `Holder(c)`、`enum` 内 `passGreet(this)` 与 `takeMaybe(m, ...)` 并通过 `validate()`，
+  同时锁定未实现接口的智能转换枚举（`lib.Plain`）仍精确报 `L0093`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 311 项（含既有 `unit_generic_body_closed_enum_refinement_is_an_actual_seed`）、`multifile_name_resolution` 19 项、`final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 真实跨包 `kovenc check --project` 探针覆盖 `callGreet(c)`、`val h = Holder(c); h.item.greet()` 与 `takeMaybe(m, ...)` 全部退出 0（原生 `kovenc run` 命中的 `UnsupportedNode` 为既定后端泛型枚举降级边界，非 ICE）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动文件行数检查（均低于 1000 行）与 `check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+

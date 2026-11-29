@@ -681,6 +681,16 @@ impl BodyChecker<'_> {
                     pending,
                 )
             }
+            (Some(UnitTypeKind::Nominal { .. }), Some(UnitTypeKind::EnumCase { root, .. })) => self
+                .infer_unit_type_arguments_tracking(
+                    template,
+                    *root,
+                    parameters,
+                    substitutions,
+                    origins,
+                    origin,
+                    pending,
+                ),
             (
                 Some(UnitTypeKind::Intrinsic {
                     constructor: template_constructor,
