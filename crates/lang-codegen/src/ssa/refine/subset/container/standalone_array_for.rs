@@ -202,6 +202,7 @@ impl Checker<'_, '_> {
         let mut jumps = std::collections::HashSet::new();
         let mut continuing = false;
         let mut returning = false;
+        let mut breaking = false;
         for exit in plan.exits() {
             let point = exit.point();
             match exit.kind() {
@@ -220,7 +221,11 @@ impl Checker<'_, '_> {
                     exhaustion = true
                 }
                 Break(jump)
-                    if matches!(permitted, TemporaryArrayEdges::MixedJumps)
+                    if (matches!(permitted, TemporaryArrayEdges::MixedJumps)
+                        || matches!(permitted, TemporaryArrayEdges::ContinueAndUnitReturn)
+                            && !breaking
+                            && self.inputs.owned.iteration_cleanup_at(point)
+                                == Some(exit.actions()))
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump) =>
@@ -233,6 +238,7 @@ impl Checker<'_, '_> {
                     if *provider != id || !close_provider(point, tail) {
                         return false;
                     }
+                    breaking = true;
                 }
                 // Continue closes the current element, not the provider. The
                 // ordinary jump executor advances the cursor on this same edge
