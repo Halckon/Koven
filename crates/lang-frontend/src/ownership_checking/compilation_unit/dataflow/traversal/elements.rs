@@ -78,6 +78,10 @@ impl Checker<'_> {
                 self.recognize_conditional_for(element, elements.get(index + 1).copied(), &next)
             });
             let prior_watch = watch.map(|watch| self.conditional_for_escape.replace(watch));
+            let previous_while = index
+                .checked_sub(1)
+                .and_then(|i| self.recognize_conditional_while(elements[i], element, &next))
+                .map(|site| self.conditional_while_zero.replace(site));
             let checked = if let Some(site) = alias
                 .as_ref()
                 .filter(|site| site.control_statement == element)
@@ -107,6 +111,9 @@ impl Checker<'_> {
                             element,
                         ))
                     });
+            }
+            if let Some(prior) = previous_while {
+                self.conditional_while_zero = prior;
             }
             let mut checked = checked?;
             self.conditional_alias_statement(element, &checked);

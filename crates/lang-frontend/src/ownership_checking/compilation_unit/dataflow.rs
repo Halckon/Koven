@@ -658,6 +658,7 @@ pub(super) fn analyze(
 struct Checker<'a> {
     conditional_alias: conditional_alias::Observations,
     conditional_for_escape: Option<Box<escape_witness::ConditionalForExit>>,
+    conditional_while_zero: Option<(crate::type_checking::UnitStatementId, UnitSymbolId)>,
     replacement_choice: replacement_choice::Observations,
     callback_prefix: callback_prefix::Observations,
     named_callable_prefix: Option<named_callable_prefix::Scope>,
@@ -926,6 +927,7 @@ impl<'a> Checker<'a> {
             conditional_alias: Default::default(),
             replacement_choice: Default::default(),
             conditional_for_escape: None,
+            conditional_while_zero: None,
             callback_prefix: Default::default(),
             named_callable_prefix: None,
             named_callable_prefixes: BTreeMap::new(),

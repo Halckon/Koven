@@ -82,7 +82,7 @@ impl Checker<'_> {
         }))
     }
 
-    fn stable_boolean_parameter(&self, id: ExpressionId) -> Option<UnitSymbolId> {
+    pub(super) fn stable_boolean_parameter(&self, id: ExpressionId) -> Option<UnitSymbolId> {
         let node = self.parsed.ast().expressions().get(id).ok()?;
         if !matches!(node.payload(), Expression::Name)
             || self.ordinary_condition_outcomes(id) != (true, true)

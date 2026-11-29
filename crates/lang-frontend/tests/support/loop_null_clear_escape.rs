@@ -19,6 +19,24 @@ fn loop_mutable_alias_preserves_zero_iteration_escape_rejection() {
             true,
         ),
         (
+            "same_guard_clears_before_borrowed_return",
+            true,
+            "var optional = if (iterate) f else null; while (iterate) { optional = null; break }; return optional!!",
+            false,
+        ),
+        (
+            "inverse_guard_can_skip_with_borrow",
+            true,
+            "var optional = if (iterate) null else f; while (iterate) { optional = null; break }; return optional!!",
+            true,
+        ),
+        (
+            "entered_edge_can_skip_the_clear",
+            true,
+            "var optional = if (iterate) f else null; while (iterate) { if (choose) { optional = null }; break }; return optional!!",
+            true,
+        ),
+        (
             "definite_overwrite",
             true,
             "var optional = if (choose) f else null; loop { optional = null; break }; return optional!!",
