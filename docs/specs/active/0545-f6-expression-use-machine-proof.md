@@ -1,4 +1,4 @@
-# SPEC-0543：F6 第四十三片 `type_checking/expression_use` 表达式语境与 `inout` 存储解包双轨证明
+# SPEC-0545：F6 第四十三片 `type_checking/expression_use` 表达式语境与 `inout` 存储解包双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第四十三片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 2 / Type Checking 形式化验证 F6 第四十三片 |
-| 前置 Spec | [SPEC-0542](0542-f6-loan-conflict-machine-proof.md) |
+| 前置 Spec | [SPEC-0544](0544-f6-loan-conflict-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 

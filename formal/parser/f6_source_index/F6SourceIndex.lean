@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 31 (`SPEC-0531`): Phase 1 `source` line-start index partitioning, span line-break
+  F6 Slice 31 (`SPEC-0533`): Phase 1 `source` line-start index partitioning, span line-break
   query equivalence, UTF-16 column stepping / surrogate-pair detection, and CRLF line-content-end
   invariants.
 

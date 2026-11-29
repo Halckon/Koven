@@ -534,6 +534,10 @@ impl UnitExpressionLowerer<'_> {
         if self.nullable_proofs.contains_key(&symbol) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }
+        if let LoweredValue::Value(value_id) = assigned {
+            self.function
+                .record_debug_local_update(symbol, value_id, self.block, span);
+        }
         self.bindings.insert(symbol, assigned);
         Ok(LoweredValue::Unit)
     }

@@ -1,4 +1,4 @@
-//! Shared pure kernels for the declaration token recovery loop (`SPEC-0528`).
+//! Shared pure kernels for the declaration token recovery loop (`SPEC-0530`).
 
 use super::super::boundary::DeclarationStops;
 use super::super::class::ClassifierHeaderOwner;

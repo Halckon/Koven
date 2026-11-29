@@ -1,5 +1,5 @@
 //! Shared zero-allocation pure kernels for line-start indexing, span line-break queries,
-//! column checkpoints, and UTF-16 offset stepping (`SPEC-0531`).
+//! column checkpoints, and UTF-16 offset stepping (`SPEC-0533`).
 
 use super::{COLUMN_CHECKPOINT_INTERVAL, ColumnCheckpoint, Utf16Offset};
 

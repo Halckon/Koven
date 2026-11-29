@@ -1,6 +1,6 @@
 //! Shared zero-allocation pure kernels for diagnostic code parsing (`Ldddd`),
 //! sorted-catalog duplicate detection, single-line text validation, and deterministic
-//! severity/detail ordering ranks (`SPEC-0533`).
+//! severity/detail ordering ranks (`SPEC-0535`).
 
 use super::Severity;
 

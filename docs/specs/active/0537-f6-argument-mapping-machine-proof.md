@@ -1,4 +1,4 @@
-# SPEC-0535：F6 第三十五片 `type_checking/argument_mapping` 实参映射与参数模式兼容性双轨证明
+# SPEC-0537：F6 第三十五片 `type_checking/argument_mapping` 实参映射与参数模式兼容性双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十五片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 2 / Type Checking 形式化验证 F6 第三十五片 |
-| 前置 Spec | [SPEC-0534](0534-f6-name-resolution-machine-proof.md) |
+| 前置 Spec | [SPEC-0536](0536-f6-name-resolution-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0534](0534-f6-name-resolution-machine-proof.md) 进入 Phase 2 类型检查验证阶段，将单文件与 compilation-unit checker 共用的确定性实参映射与参数传递模式判定抽离至零分配共享纯内核 `crates/lang-frontend/src/type_checking/argument_mapping_kernel.rs`（`step_argument_mapping`、`is_mapping_complete`、`argument_mode_matches`、`requires_inout_place_check`），由 `crates/lang-frontend/src/type_checking/argument_mapping.rs` 直接共享，补齐双轨机器证明（累计至 35 片 / 216 条 Lean 4 定理 / 98 个 Kani harness）。不改变任何现有类型检查语义、短路求值顺序或公开 Rust API。
+沿 [SPEC-0536](0536-f6-name-resolution-machine-proof.md) 进入 Phase 2 类型检查验证阶段，将单文件与 compilation-unit checker 共用的确定性实参映射与参数传递模式判定抽离至零分配共享纯内核 `crates/lang-frontend/src/type_checking/argument_mapping_kernel.rs`（`step_argument_mapping`、`is_mapping_complete`、`argument_mode_matches`、`requires_inout_place_check`），由 `crates/lang-frontend/src/type_checking/argument_mapping.rs` 直接共享，补齐双轨机器证明（累计至 35 片 / 216 条 Lean 4 定理 / 98 个 Kani harness）。不改变任何现有类型检查语义、短路求值顺序或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 

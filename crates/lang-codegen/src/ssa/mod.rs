@@ -42,6 +42,8 @@ pub(crate) use refine::{observe_routing, with_per_family_lowering};
 mod lowering_support;
 pub(crate) use lowering_support::{LoweringError, LoweringErrorKind};
 #[deny(dead_code)]
+pub(crate) mod debug_locals;
+#[deny(dead_code)]
 pub(crate) mod model;
 pub(crate) mod provider;
 #[cfg(test)]

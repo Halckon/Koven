@@ -1,4 +1,4 @@
-# SPEC-0530：F6 第三十片 `lexer/numeric_and_words` 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明
+# SPEC-0532：F6 第三十片 `lexer/numeric_and_words` 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Lexer & Parser 形式化验证 F6 第三十片 |
-| 前置 Spec | [SPEC-0529](0529-f6-lexer-modes-machine-proof.md) |
+| 前置 Spec | [SPEC-0531](0531-f6-lexer-modes-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0529](0529-f6-lexer-modes-machine-proof.md) 确立的词法层双轨证明路线，对 `crates/lang-frontend/src/lexer/scanner.rs` 中的数字/下划线分隔扫描状态机（十进制/十六进制/二进制/小数部分共享）、数值字面量后缀分类（`L` / `u` / `U` / `uL` / `UL` / `f` / `F`）、标识符 ASCII 字节层级、`!in`/`!is` 复合词边界守卫、40 项 `FIXED_SYMBOLS` 最长匹配前缀顺序及 36 个关键字与 11 个保留字互不相交性提取零分配共享纯内核至 `crates/lang-frontend/src/lexer/numeric_and_words.rs`，补齐双轨机器证明（累计至 30 片 / 186 条 Lean 4 定理 / 83 个 Kani harness）。不改变任何现有词法行为、span 或诊断。
+沿 [SPEC-0531](0531-f6-lexer-modes-machine-proof.md) 确立的词法层双轨证明路线，对 `crates/lang-frontend/src/lexer/scanner.rs` 中的数字/下划线分隔扫描状态机（十进制/十六进制/二进制/小数部分共享）、数值字面量后缀分类（`L` / `u` / `U` / `uL` / `UL` / `f` / `F`）、标识符 ASCII 字节层级、`!in`/`!is` 复合词边界守卫、40 项 `FIXED_SYMBOLS` 最长匹配前缀顺序及 36 个关键字与 11 个保留字互不相交性提取零分配共享纯内核至 `crates/lang-frontend/src/lexer/numeric_and_words.rs`，补齐双轨机器证明（累计至 30 片 / 186 条 Lean 4 定理 / 83 个 Kani harness）。不改变任何现有词法行为、span 或诊断。
 
 ### 1.1 证明对象与源码对应
 

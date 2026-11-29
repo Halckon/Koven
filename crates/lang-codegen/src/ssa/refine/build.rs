@@ -490,19 +490,28 @@ impl Builder<'_, '_> {
         if self.inputs.modes.len() != self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         }
-        for ((symbol, entity), mode) in self
+        for (param_index, ((symbol, entity), mode)) in self
             .inputs
             .parameters
             .iter()
             .zip(entities)
             .zip(&self.inputs.modes)
+            .enumerate()
         {
             let ty = self.symbol_ssa_type(*symbol, self.inputs.span)?;
+            let arg_no = u32::try_from(param_index + 1).ok();
             match (entity, loan_kind(*mode)) {
                 (crate::ssa::model::EntityId::Value(_), None) => {
                     let slot = self.body.slot(EntityType::Value(ty));
                     self.body.parameters.push(slot);
                     self.bindings.insert(*symbol, slot);
+                    if let Some((name, param_span)) =
+                        crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
+                    {
+                        self.body
+                            .debug_locals
+                            .push((name, slot, arg_no, param_span));
+                    }
                     self.open_loop_parameter_bound(*symbol, *mode, slot)?;
                     self.header_parameter_bound(*symbol, *mode, slot)?;
                 }
@@ -510,6 +519,13 @@ impl Builder<'_, '_> {
                     let slot = self.body.slot(EntityType::Loan { kind, target: ty });
                     self.body.parameters.push(slot);
                     self.borrowed.insert(*symbol, slot);
+                    if let Some((name, param_span)) =
+                        crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
+                    {
+                        self.body
+                            .debug_locals
+                            .push((name, slot, arg_no, param_span));
+                    }
                 }
                 _ => return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span)),
             }

@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 28 (`SPEC-0528`): `recovery.rs` main declaration recovery loop +
+  F6 Slice 28 (`SPEC-0530`): `recovery.rs` main declaration recovery loop +
   `trial/recovery.rs` machine-checked model proofs.
 
   Covers:

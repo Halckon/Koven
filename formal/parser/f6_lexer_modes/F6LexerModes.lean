@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 29 (`SPEC-0529`): Phase 1 Lexer `Mode` stack, string/interpolation nesting,
+  F6 Slice 29 (`SPEC-0531`): Phase 1 Lexer `Mode` stack, string/interpolation nesting,
   interpolation brace depth, escape classification, and char literal finish rules.
 
   Covers:

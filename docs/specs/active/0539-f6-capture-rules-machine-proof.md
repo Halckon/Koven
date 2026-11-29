@@ -1,4 +1,4 @@
-# SPEC-0537：F6 第三十七片 `ownership_checking/capture_rules` 闭包捕获作用域、源码包含与传递能力半格双轨证明
+# SPEC-0539：F6 第三十七片 `ownership_checking/capture_rules` 闭包捕获作用域、源码包含与传递能力半格双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十七片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 3 / Ownership Checking 形式化验证 F6 第三十七片 |
-| 前置 Spec | [SPEC-0536](0536-f6-literal-value-machine-proof.md) |
+| 前置 Spec | [SPEC-0538](0538-f6-literal-value-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 

@@ -1,5 +1,5 @@
 //! Shared zero-allocation pure kernels for numeric literals, identifiers, and
-//! keyword/reserved-word/symbol classification (`SPEC-0530`).
+//! keyword/reserved-word/symbol classification (`SPEC-0532`).
 
 use super::{FloatLiteralSuffix, IntegerLiteralSuffix, Keyword, ReservedWord, Symbol, TokenKind};
 

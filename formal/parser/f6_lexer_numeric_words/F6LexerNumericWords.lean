@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 30 (`SPEC-0530`): Phase 1 Lexer numeric literal digit/underscore state machine,
+  F6 Slice 30 (`SPEC-0532`): Phase 1 Lexer numeric literal digit/underscore state machine,
   numeric suffix classification, identifier byte hierarchy, compound word boundary guard,
   and fixed-symbol longest-match / keyword-reserved-word disjointness invariants.
 

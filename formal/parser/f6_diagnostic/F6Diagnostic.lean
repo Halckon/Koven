@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 33 (`SPEC-0533`): Phase 1 `diagnostic` code parsing (`Ldddd` bijection & range),
+  F6 Slice 33 (`SPEC-0535`): Phase 1 `diagnostic` code parsing (`Ldddd` bijection & range),
   single-line text validation, sorted-catalog duplicate detection, and deterministic
   severity / detail ordering ranks.
 

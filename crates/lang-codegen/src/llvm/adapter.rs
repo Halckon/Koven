@@ -5,6 +5,7 @@ pub(crate) use module_lowering::abort;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::borrowed_generate;
 pub(crate) mod call;
+mod debug_locals;
 #[allow(unused_imports)]
 pub(crate) use call::integer_range;
 #[allow(unused_imports)]
@@ -199,6 +200,8 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     phis: BTreeMap<ValueId, PhiValue<'ctx>>,
     loan_phis: BTreeMap<LoanId, PhiValue<'ctx>>,
     place_phis: BTreeMap<PlaceId, PhiValue<'ctx>>,
+    instruction_ends:
+        BTreeMap<crate::ssa::model::InstructionId, inkwell::values::InstructionValue<'ctx>>,
 }
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -229,6 +232,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             phis: BTreeMap::new(),
             loan_phis: BTreeMap::new(),
             place_phis: BTreeMap::new(),
+            instruction_ends: BTreeMap::new(),
         }
     }
 
@@ -238,13 +242,19 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             let llvm_block = self.block(block.id)?;
             self.builder.position_at_end(llvm_block);
             self.builder.unset_current_debug_location();
-            for instruction in &block.instructions {
-                let instruction = self.function.instruction(*instruction).ok_or_else(|| {
+            for instruction_id in &block.instructions {
+                let instruction = self.function.instruction(*instruction_id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("block 引用未知 instruction".to_owned())
                 })?;
                 self.set_debug_location(&instruction.origin)?;
                 self.set_abort_location(&instruction.origin)?;
                 self.lower_instruction(instruction)?;
+                if self.dependencies.debug.is_some()
+                    && !self.function.debug_locals.is_empty()
+                    && let Some(end_inst) = llvm_block.get_last_instruction()
+                {
+                    self.instruction_ends.insert(*instruction_id, end_inst);
+                }
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("basic block 缺少 terminator".to_owned())
@@ -257,6 +267,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_terminator(&terminator.kind)?;
             }
         }
+        self.emit_debug_locals()?;
         self.dependencies.runtime.set_abort_location(None);
         self.builder.unset_current_debug_location();
         Ok(())

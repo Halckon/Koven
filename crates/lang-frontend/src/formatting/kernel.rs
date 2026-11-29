@@ -1,5 +1,5 @@
 //! Shared zero-allocation pure kernels for conservative formatter delimiter stack matching,
-//! indentation computation, and horizontal token spacing rules (`SPEC-0532`).
+//! indentation computation, and horizontal token spacing rules (`SPEC-0534`).
 
 use crate::lexer::{Keyword, Symbol, TokenKind};
 

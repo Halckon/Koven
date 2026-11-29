@@ -1,4 +1,4 @@
-# SPEC-0529：F6 第二十九片 `lexer` 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明
+# SPEC-0531：F6 第二十九片 `lexer` 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十九片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Lexer & Parser 形式化验证 F6 第二十九片 |
-| 前置 Spec | [SPEC-0528](0528-f6-declaration-recovery-machine-proof.md) |
+| 前置 Spec | [SPEC-0530](0530-f6-declaration-recovery-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0528](0528-f6-declaration-recovery-machine-proof.md) 确立的「Lean 4 模型证明 + Kani 有界生产 Rust 符号验证 + 路径触发轻量 CI」双轨路线，将 Phase 1 形式化验证向词法层延伸，对 `crates/lang-frontend/src/lexer/scanner.rs` 中的 `Mode` 模式栈（`Normal` / `String` / `Interpolation`）、插值花括号嵌套深度、字符串/字符转义分类与字符字面量闭合规则提取零分配共享纯内核至 `crates/lang-frontend/src/lexer/kernel.rs`，补齐双轨机器证明（累计至 29 片 / 180 条 Lean 4 定理 / 80 个 Kani harness）。不改变任何现有词法行为、span 或诊断。
+沿 [SPEC-0530](0530-f6-declaration-recovery-machine-proof.md) 确立的「Lean 4 模型证明 + Kani 有界生产 Rust 符号验证 + 路径触发轻量 CI」双轨路线，将 Phase 1 形式化验证向词法层延伸，对 `crates/lang-frontend/src/lexer/scanner.rs` 中的 `Mode` 模式栈（`Normal` / `String` / `Interpolation`）、插值花括号嵌套深度、字符串/字符转义分类与字符字面量闭合规则提取零分配共享纯内核至 `crates/lang-frontend/src/lexer/kernel.rs`，补齐双轨机器证明（累计至 29 片 / 180 条 Lean 4 定理 / 80 个 Kani harness）。不改变任何现有词法行为、span 或诊断。
 
 ### 1.1 证明对象与源码对应
 

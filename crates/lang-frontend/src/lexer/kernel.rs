@@ -1,4 +1,4 @@
-//! Shared zero-allocation pure kernels for the Phase 1 Lexer (`SPEC-0529`).
+//! Shared zero-allocation pure kernels for the Phase 1 Lexer (`SPEC-0531`).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LexerModeTag {

@@ -1,4 +1,4 @@
-# SPEC-0531：F6 第三十一片 `source` 行索引、换行查询、列检查点与 UTF-16 偏移双轨证明
+# SPEC-0533：F6 第三十一片 `source` 行索引、换行查询、列检查点与 UTF-16 偏移双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十一片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Source, Lexer & Parser 形式化验证 F6 第三十一片 |
-| 前置 Spec | [SPEC-0530](0530-f6-lexer-numeric-words-machine-proof.md) |
+| 前置 Spec | [SPEC-0532](0532-f6-lexer-numeric-words-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0530](0530-f6-lexer-numeric-words-machine-proof.md) 确立的双轨路线，将 Phase 1 形式化验证延伸至源码位置基础设施 `crates/lang-frontend/src/source.rs`：提取行起始偏移二分索引（`line_index_for_offset`）、跨行查询（`span_has_line_break_in`）、行尾与 CRLF 内容边界（`line_end_for` / `line_content_end`）、UTF-16 列步进与代理对中点检出（`step_utf16_column` / `finish_utf16_column`）及长行列检查点选择（`select_checkpoint_before_offset` / `select_checkpoint_before_column`）至零分配共享纯内核 `crates/lang-frontend/src/source/kernel.rs`，补齐双轨机器证明（累计至 31 片 / 192 条 Lean 4 定理 / 86 个 Kani harness）。不改变任何现有行列换算行为、诊断或公开 Rust API。
+沿 [SPEC-0532](0532-f6-lexer-numeric-words-machine-proof.md) 确立的双轨路线，将 Phase 1 形式化验证延伸至源码位置基础设施 `crates/lang-frontend/src/source.rs`：提取行起始偏移二分索引（`line_index_for_offset`）、跨行查询（`span_has_line_break_in`）、行尾与 CRLF 内容边界（`line_end_for` / `line_content_end`）、UTF-16 列步进与代理对中点检出（`step_utf16_column` / `finish_utf16_column`）及长行列检查点选择（`select_checkpoint_before_offset` / `select_checkpoint_before_column`）至零分配共享纯内核 `crates/lang-frontend/src/source/kernel.rs`，补齐双轨机器证明（累计至 31 片 / 192 条 Lean 4 定理 / 86 个 Kani harness）。不改变任何现有行列换算行为、诊断或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 

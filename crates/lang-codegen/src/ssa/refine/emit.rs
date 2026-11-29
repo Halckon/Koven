@@ -4,6 +4,7 @@ mod folding;
 mod heap_fields;
 use super::body::{BlockRef, RAbort, ROp, RTerm, RefinedBody, Slot};
 use crate::ssa::{
+    debug_locals::DebugLocalUpdate,
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{
         AbortReason, BlockId, Edge, EntityId, Function, LoanId, Operation, Origin, PlaceId,
@@ -257,6 +258,7 @@ pub(in crate::ssa::refine) struct Emitter<'f> {
     pub(in crate::ssa::refine) function: &'f mut Function,
     pub(in crate::ssa::refine) current: BTreeMap<Slot, EntityId>,
     pub(in crate::ssa::refine) defined: BTreeMap<Slot, EntityId>,
+    pub(in crate::ssa::refine) slot_defs: BTreeMap<Slot, Vec<DebugLocalUpdate>>,
 }
 
 impl Emitter<'_> {
@@ -860,21 +862,18 @@ pub(super) fn emit(
     }
     let mut receipts = super::statements::LoanReceipts::new(body, function, span)?;
     receipts.layout(body, function, &blocks, &parameters, &entities, span)?;
-    let mut emitter = Emitter {
-        function,
-        current: BTreeMap::new(),
-        defined: BTreeMap::new(),
-    };
+    let mut emitter = folding::new_emitter(function);
     for block in &reachable {
         let target = blocks[block];
-        emitter.current = parameters[block]
-            .iter()
-            .copied()
-            .zip(entities[block].iter().copied())
-            .collect();
-        emitter
-            .defined
-            .extend(emitter.current.iter().map(|(k, v)| (*k, *v)));
+        folding::enter_block(
+            &mut emitter,
+            body,
+            *block,
+            target,
+            &parameters[block],
+            &entities[block],
+            span,
+        );
         emitter.statements(body, *block, target, &mut receipts)?;
         let (terminator, term_span) = body.blocks[block.0].terminator.as_ref().expect("reachable");
         let origin = Origin::Source(*term_span);
@@ -992,5 +991,6 @@ pub(super) fn emit(
     #[cfg(test)]
     super::statements::inject_owner_final(body, emitter.function, &mut receipts);
     receipts.finish(body, emitter.function, span)?;
+    folding::emit_debug_locals(body, &emitter.defined, &emitter.slot_defs, emitter.function);
     Ok(())
 }

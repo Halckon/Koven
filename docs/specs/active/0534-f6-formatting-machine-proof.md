@@ -1,4 +1,4 @@
-# SPEC-0532：F6 第三十二片 `formatting` 保守格式化分隔符栈、缩进与水平空白规则双轨证明
+# SPEC-0534：F6 第三十二片 `formatting` 保守格式化分隔符栈、缩进与水平空白规则双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十二片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Formatting, Source, Lexer & Parser 形式化验证 F6 第三十二片 |
-| 前置 Spec | [SPEC-0531](0531-f6-source-index-machine-proof.md) |
+| 前置 Spec | [SPEC-0533](0533-f6-source-index-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0531](0531-f6-source-index-machine-proof.md) 确立的双轨路线，将 Phase 1 形式化验证延伸至保守源码格式化器 `crates/lang-frontend/src/formatting.rs`：提取分隔符开闭分类与配对动作（`is_opening` / `is_closing` / `delimiters_match` / `classify_delimiter_action`）、行首闭合缩进计算（`indent_for_top`）以及 5 级优先级的水平空白决策内核（`space_between_tokens`、`space_before_comment_after_token`、`is_unary_plus_or_minus`、`is_contextual_spacing`、`is_operator`、`is_string_join`、`is_postfix_open`）至零分配共享纯内核 `crates/lang-frontend/src/formatting/kernel.rs`，补齐双轨机器证明（累计至 32 片 / 198 条 Lean 4 定理 / 89 个 Kani harness）。不改变任何现有格式化输出、幂等性或公开 Rust API。
+沿 [SPEC-0533](0533-f6-source-index-machine-proof.md) 确立的双轨路线，将 Phase 1 形式化验证延伸至保守源码格式化器 `crates/lang-frontend/src/formatting.rs`：提取分隔符开闭分类与配对动作（`is_opening` / `is_closing` / `delimiters_match` / `classify_delimiter_action`）、行首闭合缩进计算（`indent_for_top`）以及 5 级优先级的水平空白决策内核（`space_between_tokens`、`space_before_comment_after_token`、`is_unary_plus_or_minus`、`is_contextual_spacing`、`is_operator`、`is_string_join`、`is_postfix_open`）至零分配共享纯内核 `crates/lang-frontend/src/formatting/kernel.rs`，补齐双轨机器证明（累计至 32 片 / 198 条 Lean 4 定理 / 89 个 Kani harness）。不改变任何现有格式化输出、幂等性或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 

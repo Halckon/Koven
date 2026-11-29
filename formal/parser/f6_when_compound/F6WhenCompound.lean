@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 27 (`SPEC-0527`): `when_boundary/compound.rs` machine-checked model proofs.
+  F6 Slice 27 (`SPEC-0529`): `when_boundary/compound.rs` machine-checked model proofs.
 
   Covers:
   1. `CompoundScan` stack/rejection conservation, `(first, 0)` bottom preservation,

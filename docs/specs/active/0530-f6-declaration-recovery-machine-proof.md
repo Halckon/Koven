@@ -1,4 +1,4 @@
-# SPEC-0528：F6 第二十八片 `recovery` 声明主恢复循环与 `trial/recovery` 类型列表闭合双轨证明
+# SPEC-0530：F6 第二十八片 `recovery` 声明主恢复循环与 `trial/recovery` 类型列表闭合双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第二十八片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Parser 形式化验证 F6 第二十八片 |
-| 前置 Spec | [SPEC-0527](0527-f6-when-compound-machine-proof.md) |
+| 前置 Spec | [SPEC-0529](0529-f6-when-compound-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0527](0527-f6-when-compound-machine-proof.md) 确立的「Lean 4 模型证明 + Kani 有界生产 Rust 符号验证 + 路径触发轻量 CI」双轨路线，收口原设计 §1 候选 C 剩余的 `crates/lang-frontend/src/parser/engine/recovery.rs` 主恢复循环（`recover_declaration_tokens` / `recover_declaration_region`）与 `crates/lang-frontend/src/parser/trial/recovery.rs`（`recovery_type_list_closer`）核心状态机与守卫判定，将零分配纯内核提取至同级模块 `crates/lang-frontend/src/parser/engine/recovery/declaration_recovery.rs` 与 `trial/recovery.rs` 并补齐双轨机器证明（累计至 28 片 / 174 条 Lean 4 定理 / 77 个 Kani harness）。保持 `recovery.rs` 低于 1000 物理行上限，不改变任何现有解析行为、AST 或诊断。
+沿 [SPEC-0529](0529-f6-when-compound-machine-proof.md) 确立的「Lean 4 模型证明 + Kani 有界生产 Rust 符号验证 + 路径触发轻量 CI」双轨路线，收口原设计 §1 候选 C 剩余的 `crates/lang-frontend/src/parser/engine/recovery.rs` 主恢复循环（`recover_declaration_tokens` / `recover_declaration_region`）与 `crates/lang-frontend/src/parser/trial/recovery.rs`（`recovery_type_list_closer`）核心状态机与守卫判定，将零分配纯内核提取至同级模块 `crates/lang-frontend/src/parser/engine/recovery/declaration_recovery.rs` 与 `trial/recovery.rs` 并补齐双轨机器证明（累计至 28 片 / 174 条 Lean 4 定理 / 77 个 Kani harness）。保持 `recovery.rs` 低于 1000 物理行上限，不改变任何现有解析行为、AST 或诊断。
 
 ### 1.1 证明对象与源码对应
 

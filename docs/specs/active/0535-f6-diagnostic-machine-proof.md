@@ -1,4 +1,4 @@
-# SPEC-0533：F6 第三十三片 `diagnostic` 错误码解析、单行文本校验、目录去重与排序秩双轨证明
+# SPEC-0535：F6 第三十三片 `diagnostic` 错误码解析、单行文本校验、目录去重与排序秩双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十三片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 1 / Diagnostic, Formatting, Source, Lexer & Parser 形式化验证 F6 第三十三片 |
-| 前置 Spec | [SPEC-0532](0532-f6-formatting-machine-proof.md) |
+| 前置 Spec | [SPEC-0534](0534-f6-formatting-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0532](0532-f6-formatting-machine-proof.md) 确立的双轨路线，完成 Phase 1 前端基础设施的最后一片 `crates/lang-frontend/src/diagnostic.rs`：提取 `Ldddd` ASCII 错误码字节解析（`parse_code_bytes`）、单行非空诊断文本字节校验（`validate_text_bytes`）、已排序目录重复项检测（`first_duplicate_in_sorted`）及确定性严重级别排序秩（`severity_sort_rank`）至零分配共享纯内核 `crates/lang-frontend/src/diagnostic/kernel.rs`，补齐双轨机器证明（累计至 33 片 / 204 条 Lean 4 定理 / 92 个 Kani harness）。不改变任何现有诊断模型、排序结果或公开 Rust API。
+沿 [SPEC-0534](0534-f6-formatting-machine-proof.md) 确立的双轨路线，完成 Phase 1 前端基础设施的最后一片 `crates/lang-frontend/src/diagnostic.rs`：提取 `Ldddd` ASCII 错误码字节解析（`parse_code_bytes`）、单行非空诊断文本字节校验（`validate_text_bytes`）、已排序目录重复项检测（`first_duplicate_in_sorted`）及确定性严重级别排序秩（`severity_sort_rank`）至零分配共享纯内核 `crates/lang-frontend/src/diagnostic/kernel.rs`，补齐双轨机器证明（累计至 33 片 / 204 条 Lean 4 定理 / 92 个 Kani harness）。不改变任何现有诊断模型、排序结果或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 

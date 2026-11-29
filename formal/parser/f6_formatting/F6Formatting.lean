@@ -1,5 +1,5 @@
 /-!
-  F6 Slice 32 (`SPEC-0532`): Phase 1 `formatting` conservative formatter delimiter stack
+  F6 Slice 32 (`SPEC-0534`): Phase 1 `formatting` conservative formatter delimiter stack
   matching, indentation computation, and horizontal token spacing priority hierarchy.
 
   Covers:

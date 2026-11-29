@@ -1,4 +1,4 @@
-# SPEC-0536：F6 第三十六片 `type_checking/literal_value` 整数字面量幅值解码双轨证明
+# SPEC-0538：F6 第三十六片 `type_checking/literal_value` 整数字面量幅值解码双轨证明
 
 > **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 F6 第三十六片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
@@ -7,13 +7,13 @@
 | 状态 | in-progress |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 2 / Type Checking 形式化验证 F6 第三十六片 |
-| 前置 Spec | [SPEC-0535](0535-f6-argument-mapping-machine-proof.md) |
+| 前置 Spec | [SPEC-0537](0537-f6-argument-mapping-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0535](0535-f6-argument-mapping-machine-proof.md) 推进 Phase 2 类型检查与常量求值共享字面量解码，将 `crates/lang-frontend/src/type_checking/literal_value.rs` 中的整数字面量幅值解码抽离至零分配纯字节共享内核 `crates/lang-frontend/src/type_checking/literal_value_kernel.rs`（`strip_integer_suffix`、`split_integer_radix`、`ascii_digit_value`、`integer_literal_magnitude_bytes`），由生产入口 `integer_literal_magnitude` 直接调用，补齐双轨机器证明（累计至 36 片 / 222 条 Lean 4 定理 / 101 个 Kani harness）。不改变任何字面量解码语义或公开 Rust API。
+沿 [SPEC-0537](0537-f6-argument-mapping-machine-proof.md) 推进 Phase 2 类型检查与常量求值共享字面量解码，将 `crates/lang-frontend/src/type_checking/literal_value.rs` 中的整数字面量幅值解码抽离至零分配纯字节共享内核 `crates/lang-frontend/src/type_checking/literal_value_kernel.rs`（`strip_integer_suffix`、`split_integer_radix`、`ascii_digit_value`、`integer_literal_magnitude_bytes`），由生产入口 `integer_literal_magnitude` 直接调用，补齐双轨机器证明（累计至 36 片 / 222 条 Lean 4 定理 / 101 个 Kani harness）。不改变任何字面量解码语义或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 
