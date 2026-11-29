@@ -853,6 +853,14 @@ pub(in crate::ssa::refine::build) mod field {
                     span,
                 )?;
                 self.bindings.insert(symbol, binding);
+                if let Ok(name) = self.inputs.sources.slice(name_span)
+                    && !name.is_empty()
+                    && name != "_"
+                {
+                    self.body
+                        .debug_locals
+                        .push((name.to_owned(), binding, None, name_span));
+                }
                 return Ok(Lowered::Unit);
             }
             let saved_expected = self.expected_nullable;
@@ -900,6 +908,14 @@ pub(in crate::ssa::refine::build) mod field {
             self.bridge_suffix_emitted(suffix, Some(binding), span)?;
             self.bridge_entry_emitted(entry, binding, span)?;
             self.bindings.insert(symbol, binding);
+            if let Ok(name) = self.inputs.sources.slice(name_span)
+                && !name.is_empty()
+                && name != "_"
+            {
+                self.body
+                    .debug_locals
+                    .push((name.to_owned(), binding, None, name_span));
+            }
             #[cfg(feature = "d10-catalog-experiment")]
             self.entry_scalar(
                 declaration,

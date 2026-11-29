@@ -423,26 +423,37 @@ pub(crate) mod debug {
     use std::collections::BTreeMap;
 
     use inkwell::{
+        AddressSpace,
         builder::Builder,
         context::Context,
         debug_info::{
-            AsDIScope, DIFile, DIFlags, DIFlagsConstants, DISubprogram, DWARFEmissionKind,
+            AsDIScope, DIFile, DIFlags, DIFlagsConstants, DISubprogram, DIType, DWARFEmissionKind,
             DWARFSourceLanguage, DebugInfoBuilder, debug_metadata_version,
         },
         module::{FlagBehavior, Module as LlvmModule},
-        values::FunctionValue,
+        values::{AsValueRef, FunctionValue, InstructionValue, PointerValue},
     };
     use lang_frontend::source::{SourceId, SourceMap};
 
-    use crate::ssa::model::{Function, FunctionId, Module, Origin};
+    use crate::ssa::{
+        debug_locals::DebugLocal,
+        model::{Function, FunctionId, Module, Origin, SsaTypeId, SsaTypeKind},
+    };
 
     use super::super::LlvmAdapterError;
+
+    const DW_ATE_BOOLEAN: u32 = 0x02;
+    const DW_ATE_FLOAT: u32 = 0x04;
+    const DW_ATE_SIGNED: u32 = 0x05;
+    const DW_ATE_UNSIGNED: u32 = 0x07;
+    const DW_ATE_UTF: u32 = 0x10;
 
     pub(crate) struct DebugPlan<'sources> {
         sources: &'sources SourceMap,
         primary_source: String,
         primary_file_name: String,
         source_files: BTreeMap<String, String>,
+        has_debug_locals: bool,
     }
 
     impl<'sources> DebugPlan<'sources> {
@@ -465,10 +476,15 @@ pub(crate) mod debug {
                 primary_source,
                 primary_file_name,
                 source_files: BTreeMap::new(),
+                has_debug_locals: false,
             };
 
             for function in &module.functions {
                 plan.validate_origin(&function.origin)?;
+                for local in &function.debug_locals {
+                    plan.validate_origin(&local.origin)?;
+                    plan.has_debug_locals = true;
+                }
                 for block in &function.blocks {
                     plan.validate_origin(&block.origin)?;
                     for entity in &block.parameters {
@@ -526,11 +542,21 @@ pub(crate) mod debug {
         }
     }
 
+    pub(crate) struct DebugVarDecl<'a, 'ctx> {
+        pub(crate) function: FunctionId,
+        pub(crate) local: &'a DebugLocal,
+        pub(crate) ssa_ty: SsaTypeId,
+        pub(crate) is_pointer_value: bool,
+        pub(crate) storage: PointerValue<'ctx>,
+        pub(crate) before: InstructionValue<'ctx>,
+    }
+
     pub(crate) struct DebugEmitter<'ctx, 'sources> {
         builder: DebugInfoBuilder<'ctx>,
         files: BTreeMap<String, DIFile<'ctx>>,
         subprograms: BTreeMap<FunctionId, DISubprogram<'ctx>>,
         plan: DebugPlan<'sources>,
+        pointer_bits: u64,
     }
 
     impl<'ctx, 'sources> DebugEmitter<'ctx, 'sources> {
@@ -538,11 +564,17 @@ pub(crate) mod debug {
             context: &'ctx Context,
             llvm: &LlvmModule<'ctx>,
             plan: DebugPlan<'sources>,
+            pointer_bytes: u32,
         ) -> Self {
             let version = context
                 .i32_type()
                 .const_int(u64::from(debug_metadata_version()), false);
             llvm.add_basic_value_flag("Debug Info Version", FlagBehavior::Warning, version);
+            let emission_kind = if plan.has_debug_locals {
+                DWARFEmissionKind::Full
+            } else {
+                DWARFEmissionKind::LineTablesOnly
+            };
             let (builder, compile_unit) = llvm.create_debug_info_builder(
                 false,
                 DWARFSourceLanguage::C,
@@ -553,7 +585,7 @@ pub(crate) mod debug {
                 "",
                 0,
                 "",
-                DWARFEmissionKind::LineTablesOnly,
+                emission_kind,
                 0,
                 false,
                 false,
@@ -572,6 +604,7 @@ pub(crate) mod debug {
                 files,
                 subprograms: BTreeMap::new(),
                 plan,
+                pointer_bits: u64::from(pointer_bytes) * 8,
             }
         }
 
@@ -632,6 +665,151 @@ pub(crate) mod debug {
                 "  at {}:{}:{}\n",
                 position.source_name, position.line, position.column
             ))
+        }
+
+        /// 为基础标量或指针类型的源码参数/局部变量发射 `DILocalVariable` 与 `LLVMDIBuilderInsertDeclareRecordBefore`。
+        pub(crate) fn declare_variable_before(
+            &self,
+            context: &'ctx Context,
+            module: &Module,
+            decl: DebugVarDecl<'_, 'ctx>,
+        ) -> Result<(), LlvmAdapterError> {
+            let Some(di_type) = self.di_type_for_ssa(module, decl.ssa_ty, decl.is_pointer_value)?
+            else {
+                return Ok(());
+            };
+            let position = self.plan.position(&decl.local.origin)?;
+            let file = self.file(&position.source_name)?;
+            let subprogram = self
+                .subprograms
+                .get(&decl.function)
+                .copied()
+                .ok_or_else(|| {
+                    LlvmAdapterError::Debug("Koven function 缺少 debug subprogram".to_owned())
+                })?;
+            let scope = subprogram.as_debug_info_scope();
+            let di_var = match decl.local.arg_index {
+                Some(arg_no) => self.builder.create_parameter_variable(
+                    scope,
+                    &decl.local.name,
+                    arg_no,
+                    file,
+                    position.line,
+                    di_type,
+                    true,
+                    DIFlags::ZERO,
+                ),
+                None => self.builder.create_auto_variable(
+                    scope,
+                    &decl.local.name,
+                    file,
+                    position.line,
+                    di_type,
+                    true,
+                    DIFlags::ZERO,
+                    0,
+                ),
+            };
+            let location = self.builder.create_debug_location(
+                context,
+                position.line,
+                position.column,
+                scope,
+                None,
+            );
+            let expr = self.builder.create_expression(Vec::new());
+            unsafe extern "C" {
+                fn LLVMDIBuilderInsertDeclareRecordBefore(
+                    builder: *mut std::ffi::c_void,
+                    storage: *mut std::ffi::c_void,
+                    var_info: *mut std::ffi::c_void,
+                    expr: *mut std::ffi::c_void,
+                    debug_loc: *mut std::ffi::c_void,
+                    instr: *mut std::ffi::c_void,
+                ) -> *mut std::ffi::c_void;
+            }
+            // SAFETY: `self.builder`, `decl.storage`, `di_var`, `expr`, `location`, and `decl.before`
+            // are valid non-null LLVM 21 handles from the same `Context`/`Module` under LLVM 21's
+            // default NewDbgInfoFormat; ignoring the returned `LLVMDbgRecordRef` avoids Inkwell
+            // 0.11's invalid cast of `LLVMDbgRecordRef` to `LLVMValueRef`.
+            unsafe {
+                let _ = LLVMDIBuilderInsertDeclareRecordBefore(
+                    self.builder.as_mut_ptr().cast(),
+                    decl.storage.as_value_ref().cast(),
+                    di_var.as_mut_ptr().cast(),
+                    expr.as_mut_ptr().cast(),
+                    location.as_mut_ptr().cast(),
+                    decl.before.as_value_ref().cast(),
+                );
+            }
+            Ok(())
+        }
+
+        pub(crate) fn is_scalar_debug_type(module: &Module, ssa_ty: SsaTypeId) -> bool {
+            matches!(
+                module.type_kind(ssa_ty),
+                Some(
+                    SsaTypeKind::Boolean
+                        | SsaTypeKind::Char
+                        | SsaTypeKind::Integer { .. }
+                        | SsaTypeKind::Float32
+                        | SsaTypeKind::Float64
+                )
+            )
+        }
+
+        fn di_type_for_ssa(
+            &self,
+            module: &Module,
+            ssa_ty: SsaTypeId,
+            is_pointer_value: bool,
+        ) -> Result<Option<DIType<'ctx>>, LlvmAdapterError> {
+            let make_basic = |name: &str, bits: u64, encoding: u32| {
+                self.builder
+                    .create_basic_type(name, bits, encoding, DIFlags::ZERO)
+                    .map(|ty| Some(ty.as_type()))
+                    .map_err(|error| LlvmAdapterError::Debug(error.to_string()))
+            };
+            match module.type_kind(ssa_ty) {
+                Some(SsaTypeKind::Boolean) => make_basic("Boolean", 8, DW_ATE_BOOLEAN),
+                Some(SsaTypeKind::Char) => make_basic("Char", 32, DW_ATE_UTF),
+                Some(SsaTypeKind::Integer { bits, signed }) => {
+                    let name = match (*bits, *signed) {
+                        (8, true) => "Byte",
+                        (16, true) => "Short",
+                        (32, true) => "Int",
+                        (64, true) => "Long",
+                        (8, false) => "UByte",
+                        (16, false) => "UShort",
+                        (32, false) => "UInt",
+                        (64, false) => "ULong",
+                        _ => "Int",
+                    };
+                    let encoding = if *signed {
+                        DW_ATE_SIGNED
+                    } else {
+                        DW_ATE_UNSIGNED
+                    };
+                    make_basic(name, u64::from(*bits), encoding)
+                }
+                Some(SsaTypeKind::Float32) => make_basic("Float", 32, DW_ATE_FLOAT),
+                Some(SsaTypeKind::Float64) => make_basic("Double", 64, DW_ATE_FLOAT),
+                Some(_) if is_pointer_value => {
+                    let byte_ty = self
+                        .builder
+                        .create_basic_type("UByte", 8, DW_ATE_UNSIGNED, DIFlags::ZERO)
+                        .map_err(|error| LlvmAdapterError::Debug(error.to_string()))?;
+                    let ptr_ty = self.builder.create_pointer_type(
+                        "ptr",
+                        byte_ty.as_type(),
+                        self.pointer_bits,
+                        u32::try_from(self.pointer_bits).unwrap_or(64),
+                        AddressSpace::default(),
+                    );
+                    Ok(Some(ptr_ty.as_type()))
+                }
+                _ => Ok(None),
+            }
         }
 
         pub(crate) fn finalize(&self) {

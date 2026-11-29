@@ -992,5 +992,6 @@ pub(super) fn emit(
     #[cfg(test)]
     super::statements::inject_owner_final(body, emitter.function, &mut receipts);
     receipts.finish(body, emitter.function, span)?;
+    folding::emit_debug_locals(body, &emitter.defined, emitter.function);
     Ok(())
 }

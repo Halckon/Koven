@@ -126,12 +126,20 @@ fn lower_verified_module<'ctx>(
     };
     let llvm_module = context.create_module(&ssa_module.name);
     configure_module(&llvm_module, triple, target_machine);
-    let debug = debug_plan.map(|plan| debug::DebugEmitter::new(context, &llvm_module, plan));
+    let target_data = target_machine.get_target_data();
+    let debug = debug_plan.map(|plan| {
+        debug::DebugEmitter::new(
+            context,
+            &llvm_module,
+            plan,
+            target_data.get_pointer_byte_size(None),
+        )
+    });
     ModuleLowerer::new(
         context,
         &llvm_module,
         ssa_module,
-        &target_machine.get_target_data(),
+        &target_data,
         debug,
         native_entry,
     )?

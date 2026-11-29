@@ -28,6 +28,7 @@ subgraph Gactive["现行 active"]
   S0524["S0524<br/>F6 第二十四片 class 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明"]
   S0525["S0525<br/>F6 第二十五片 core 递归守卫、逆向有效词法扫描与上下文传播双轨证明"]
   S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
+  S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -83,6 +84,7 @@ ARCH --> S0519
 | SPEC-0524 | active | [0524-f6-class-machine-proof.md](active/0524-f6-class-machine-proof.md) |
 | SPEC-0525 | active | [0525-f6-core-machine-proof.md](active/0525-f6-core-machine-proof.md) |
 | SPEC-0526 | active | [0526-f6-boundary-machine-proof.md](active/0526-f6-boundary-machine-proof.md) |
+| SPEC-0527 | active | [0527-dwarf-local-variables-and-parameters.md](active/0527-dwarf-local-variables-and-parameters.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

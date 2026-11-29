@@ -5,6 +5,7 @@ pub(crate) use module_lowering::abort;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::borrowed_generate;
 pub(crate) mod call;
+mod debug_locals;
 #[allow(unused_imports)]
 pub(crate) use call::integer_range;
 #[allow(unused_imports)]
@@ -257,6 +258,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_terminator(&terminator.kind)?;
             }
         }
+        self.emit_debug_locals()?;
         self.dependencies.runtime.set_abort_location(None);
         self.builder.unset_current_debug_location();
         Ok(())

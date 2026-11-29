@@ -1,6 +1,18 @@
 //! Straight-line CFG folding with receipt relocation.
 use super::*;
 
+pub(super) fn emit_debug_locals(
+    body: &RefinedBody,
+    defined: &BTreeMap<Slot, EntityId>,
+    function: &mut Function,
+) {
+    for (name, slot, arg_index, span) in &body.debug_locals {
+        if let Some(&entity) = defined.get(slot) {
+            function.add_debug_local(name.clone(), entity, *arg_index, Origin::Source(*span));
+        }
+    }
+}
+
 pub(super) fn reachable(body: &RefinedBody, span: Span) -> Result<Vec<BlockRef>, LoweringError> {
     let mut seen = BTreeSet::new();
     let mut stack = vec![BlockRef(0)];

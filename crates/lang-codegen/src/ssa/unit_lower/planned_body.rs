@@ -246,11 +246,18 @@ impl PlannedBodyContext<'_> {
         let mut bindings = BTreeMap::new();
         let mut borrow_bindings = BTreeMap::new();
         let mut entry_boolean_roots = std::collections::BTreeSet::new();
-        for (symbol, entity) in plan
+        for (param_index, (symbol, entity)) in plan
             .parameter_symbols
             .into_iter()
             .zip(parameters.iter().copied())
+            .enumerate()
         {
+            let arg_no = u32::try_from(param_index + 1).ok();
+            if let Some((name, param_span)) =
+                crate::ssa::debug_locals::symbol_debug_info(names, symbol)
+            {
+                function.add_debug_local(name, entity, arg_no, Origin::Source(param_span));
+            }
             match entity {
                 EntityId::Value(value) => {
                     bindings.insert(symbol, LoweredValue::Value(value));
