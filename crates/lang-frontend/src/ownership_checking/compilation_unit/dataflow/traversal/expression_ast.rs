@@ -42,50 +42,7 @@ impl Checker<'_> {
             Expression::Group { expression } => {
                 self.check_expression_with_escape(expression, state, usage, escaping)
             }
-            Expression::String { parts } => {
-                let mut flows = Flows::next(state);
-                let mut planned = self
-                    .typed
-                    .interpolation_plan(self.unit_expression(id))
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|part| match *part {
-                        UnitInterpolationPart::Format { operand, target } => Some((
-                            operand,
-                            match target {
-                                UnitDisplayTarget::Requirement(target) => Some(target),
-                                UnitDisplayTarget::Builtin(_) => None,
-                            },
-                        )),
-                        UnitInterpolationPart::Exit(operand) => Some((operand, None)),
-                        UnitInterpolationPart::Text(_) => None,
-                    })
-                    .peekable();
-                for part in parts {
-                    if let StringPart::Interpolation { expression, .. } = part {
-                        flows = self.chain_expression(flows, expression, ExpressionUse::Read)?;
-                        let operand = self.unit_expression(expression);
-                        let completes = flows.next.is_some();
-                        if let Some(&(source, requirement)) = planned.peek()
-                            && source == operand
-                        {
-                            planned.next();
-                            merge_interpolation_evaluations(
-                                &mut self.interpolation_evaluations,
-                                [UnitInterpolationEvaluation {
-                                    operand,
-                                    requirement,
-                                    completes,
-                                }],
-                            );
-                        }
-                        if !completes {
-                            break;
-                        }
-                    }
-                }
-                Ok(flows)
-            }
+            Expression::String { parts } => self.check_interpolated_string(id, parts, state),
             Expression::Lambda { body, .. } => self.check_lambda(id, body, state),
             Expression::If {
                 condition,
@@ -109,27 +66,7 @@ impl Checker<'_> {
                 let branch_usage = self.control_result_usage(id)?;
                 self.check_when(id, subject, &entries, state, branch_usage, false)
             }
-            Expression::Return { value, .. } => {
-                let mut flows = if let Some(value) = value {
-                    self.check_return_expression(
-                        value,
-                        state,
-                        ExpressionUse::Consume {
-                            parameter_span: None,
-                        },
-                    )?
-                } else {
-                    Flows::next(state)
-                };
-                if value.is_none()
-                    && let Some(state) = &flows.next
-                {
-                    self.named_callable_return(id, state);
-                    self.observe_callback_return(id, state);
-                }
-                flows.next = None;
-                Ok(flows)
-            }
+            Expression::Return { value, .. } => self.check_ast_return(id, value, state),
             Expression::Break { .. } => {
                 #[cfg(test)]
                 super::super::tests::selected_capture_probe::break_edge(
@@ -174,29 +111,7 @@ impl Checker<'_> {
                 operator: crate::parser::BinaryOperator::Elvis,
                 right,
                 ..
-            } if escaping => {
-                let diagnostic_count = self.diagnostics.len();
-                let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
-                if let Some(next) = flows.next.take() {
-                    // A nullable left result can outlive its actual closure holder.
-                    // Consume only diagnostic provenance; keep the original read and release.
-                    if self.diagnostics.len() == diagnostic_count
-                        && let Some(witnesses) = next
-                            .escape_witnesses
-                            .results
-                            .get(&self.unit_expression(left))
-                            .cloned()
-                    {
-                        self.reject_borrowed_closure_roots(left, &next, witnesses)?;
-                    }
-                    flows.merge(self.check_escaping_expression(
-                        right,
-                        next,
-                        ExpressionUse::Read,
-                    )?);
-                }
-                Ok(flows)
-            }
+            } if escaping => self.check_escaping_elvis(left, right, state),
             Expression::Binary {
                 left,
                 operator,
@@ -262,6 +177,114 @@ impl Checker<'_> {
             }
         }
     }
+    // Cold paths that own Flows and State must not reserve that storage on
+    // every recursive dispatch, including ordinary calls nested in closures.
+
+    #[inline(never)]
+    fn check_interpolated_string(
+        &mut self,
+        id: ExpressionId,
+        parts: Vec<StringPart>,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let mut flows = Flows::next(state);
+        let mut planned = self
+            .typed
+            .interpolation_plan(self.unit_expression(id))
+            .into_iter()
+            .flatten()
+            .filter_map(|part| match *part {
+                UnitInterpolationPart::Format { operand, target } => Some((
+                    operand,
+                    match target {
+                        UnitDisplayTarget::Requirement(target) => Some(target),
+                        UnitDisplayTarget::Builtin(_) => None,
+                    },
+                )),
+                UnitInterpolationPart::Exit(operand) => Some((operand, None)),
+                UnitInterpolationPart::Text(_) => None,
+            })
+            .peekable();
+        for part in parts {
+            if let StringPart::Interpolation { expression, .. } = part {
+                flows = self.chain_expression(flows, expression, ExpressionUse::Read)?;
+                let operand = self.unit_expression(expression);
+                let completes = flows.next.is_some();
+                if let Some(&(source, requirement)) = planned.peek()
+                    && source == operand
+                {
+                    planned.next();
+                    merge_interpolation_evaluations(
+                        &mut self.interpolation_evaluations,
+                        [UnitInterpolationEvaluation {
+                            operand,
+                            requirement,
+                            completes,
+                        }],
+                    );
+                }
+                if !completes {
+                    break;
+                }
+            }
+        }
+        Ok(flows)
+    }
+
+    #[inline(never)]
+    fn check_escaping_elvis(
+        &mut self,
+        left: ExpressionId,
+        right: ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let diagnostic_count = self.diagnostics.len();
+        let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
+        if let Some(next) = flows.next.take() {
+            // A nullable left result can outlive its actual closure holder.
+            // Consume only diagnostic provenance; keep the original read and release.
+            if self.diagnostics.len() == diagnostic_count
+                && let Some(witnesses) = next
+                    .escape_witnesses
+                    .results
+                    .get(&self.unit_expression(left))
+                    .cloned()
+            {
+                self.reject_borrowed_closure_roots(left, &next, witnesses)?;
+            }
+            flows.merge(self.check_escaping_expression(right, next, ExpressionUse::Read)?);
+        }
+        Ok(flows)
+    }
+
+    #[inline(never)]
+    fn check_ast_return(
+        &mut self,
+        id: ExpressionId,
+        value: Option<ExpressionId>,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let mut flows = if let Some(value) = value {
+            self.check_return_expression(
+                value,
+                state,
+                ExpressionUse::Consume {
+                    parameter_span: None,
+                },
+            )?
+        } else {
+            Flows::next(state)
+        };
+        if value.is_none()
+            && let Some(state) = &flows.next
+        {
+            self.named_callable_return(id, state);
+            self.observe_callback_return(id, state);
+        }
+        flows.next = None;
+        Ok(flows)
+    }
+
     // Keep the inactive arm temporaries out of each recursive AST dispatch
     // frame (notably while descending through If, Assignment and Lambda).
     #[inline(never)]
