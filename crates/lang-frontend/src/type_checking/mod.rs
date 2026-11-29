@@ -90,6 +90,11 @@ pub(crate) use expression_use::{ExpressionUse, collect_expression_uses};
 pub use borrow_result::{BorrowReturnContract, BorrowReturnOrigin};
 mod result_source;
 mod source_authority;
+mod source_authority_kernel;
+#[cfg(kani)]
+mod source_authority_kernel_kani;
+#[cfg(test)]
+mod source_authority_kernel_tests;
 pub use call::*;
 pub use compilation_unit::*;
 pub use constant::*;
