@@ -87,12 +87,12 @@ pub(crate) const fn when_stops(
     subject_stops || (!may_miss && !may_complete_entry)
 }
 
-/// 顺序求值节点序列的语法必停规则：任意子节点必停则整体必停（无堆分配显式循环）。
+/// 顺序求值节点序列的语法必停规则：按序短路求值，遇首个必停子节点即刻返回 `true`（零堆分配）。
 #[inline]
-pub(crate) fn sequence_stops(child_stops: &[bool]) -> bool {
+pub(crate) fn sequence_stops_by<T>(items: &[T], mut item_stops: impl FnMut(&T) -> bool) -> bool {
     let mut index = 0;
-    while index < child_stops.len() {
-        if child_stops[index] {
+    while index < items.len() {
+        if item_stops(&items[index]) {
             return true;
         }
         index += 1;

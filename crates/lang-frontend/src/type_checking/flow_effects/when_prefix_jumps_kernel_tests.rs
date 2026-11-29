@@ -1,6 +1,6 @@
 use super::when_prefix_jumps_kernel::{
     CallCalleeShape, CallEvalScope, WhenConditionStepResult, call_callee_eval_scope, if_stops,
-    sequence_stops, when_condition_outcome, when_condition_step, when_stops,
+    sequence_stops_by, when_condition_outcome, when_condition_step, when_stops,
 };
 
 #[test]
@@ -53,9 +53,14 @@ fn syntactic_jump_stop_rules_and_call_scopes_match_contracts() {
     assert!(!when_stops(false, true, false));
     assert!(!when_stops(false, false, true));
 
-    assert!(!sequence_stops(&[]));
-    assert!(!sequence_stops(&[false, false]));
-    assert!(sequence_stops(&[false, true, false]));
+    assert!(!sequence_stops_by(&[] as &[bool], |&b| b));
+    assert!(!sequence_stops_by(&[false, false], |&b| b));
+    let mut visited = 0usize;
+    assert!(sequence_stops_by(&[false, true, false], |&b| {
+        visited += 1;
+        b
+    }));
+    assert_eq!(visited, 2);
 
     assert_eq!(
         call_callee_eval_scope(CallCalleeShape::NameOrSuper),

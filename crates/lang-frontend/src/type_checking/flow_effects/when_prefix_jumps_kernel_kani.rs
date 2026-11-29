@@ -1,7 +1,7 @@
 //! Kani 有界模型检验 harness：验证 `when_prefix_jumps_kernel` 的单调性、必停规则与序列同态。
 
 use super::when_prefix_jumps_kernel::{
-    CallCalleeShape, CallEvalScope, call_callee_eval_scope, if_stops, sequence_stops,
+    CallCalleeShape, CallEvalScope, call_callee_eval_scope, if_stops, sequence_stops_by,
     when_condition_outcome, when_condition_step, when_stops,
 };
 
@@ -135,18 +135,27 @@ fn verify_sequence_stops_homomorphism_len_6() {
         i += 1;
     }
 
-    let left_stop = sequence_stops(&combined[..left_len]);
-    let right_stop = sequence_stops(&combined[left_len..total]);
-    let all_stop = sequence_stops(&combined[..total]);
+    let left_stop = sequence_stops_by(&combined[..left_len], |&b| b);
+    let right_stop = sequence_stops_by(&combined[left_len..total], |&b| b);
+    let mut visited = 0usize;
+    let all_stop = sequence_stops_by(&combined[..total], |&b| {
+        visited += 1;
+        b
+    });
     assert_eq!(all_stop, left_stop || right_stop);
 
-    let mut ref_any = false;
+    let mut first_true: Option<usize> = None;
     let mut j = 0;
     while j < total {
-        if combined[j] {
-            ref_any = true;
+        if combined[j] && first_true.is_none() {
+            first_true = Some(j);
         }
         j += 1;
     }
-    assert_eq!(all_stop, ref_any);
+    assert_eq!(all_stop, first_true.is_some());
+    // 严格短路：遇首个 true 立即停止，不再访问后续节点
+    match first_true {
+        Some(pos) => assert_eq!(visited, pos + 1),
+        None => assert_eq!(visited, total),
+    }
 }

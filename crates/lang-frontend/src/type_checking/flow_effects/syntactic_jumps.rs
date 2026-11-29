@@ -6,7 +6,7 @@ use super::{
     SyntacticBooleanOutcomes,
     when_prefix::{visit_when_prefix, when_operand},
     when_prefix_jumps_kernel::{
-        CallCalleeShape, CallEvalScope, call_callee_eval_scope, if_stops, sequence_stops,
+        CallCalleeShape, CallEvalScope, call_callee_eval_scope, if_stops, sequence_stops_by,
         when_stops,
     },
 };
@@ -128,15 +128,20 @@ impl<'a, 'b> SyntacticJumps<'a, 'b> {
                     let stops = |child: Node| self.stops[&child.key()];
                     let result = match rule {
                         Rule::Known(value) => value,
-                        Rule::Sequence(nodes) => {
-                            let child_stops: Vec<bool> = nodes.into_iter().map(stops).collect();
-                            sequence_stops(&child_stops)
-                        }
+                        Rule::Sequence(nodes) => sequence_stops_by(&nodes, |&child| stops(child)),
                         Rule::If {
                             condition,
                             then_branch,
                             else_branch,
-                        } => if_stops(stops(condition), stops(then_branch), else_branch.map(stops)),
+                        } => {
+                            if stops(condition) {
+                                if_stops(true, false, None)
+                            } else if !stops(then_branch) {
+                                if_stops(false, false, None)
+                            } else {
+                                if_stops(false, true, else_branch.map(stops))
+                            }
+                        }
                         Rule::When { subject, entries } => {
                             let subject_stops =
                                 subject.is_some_and(|id| stops(Node::Expression(id)));

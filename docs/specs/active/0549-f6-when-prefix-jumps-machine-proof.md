@@ -13,7 +13,7 @@
 
 ## 1. Goal
 
-将 `crates/lang-frontend/src/type_checking/flow_effects/when_prefix.rs` 与 `crates/lang-frontend/src/type_checking/flow_effects/syntactic_jumps.rs` 中的 `when` 条件结果选取与单步前缀状态转移（`when_condition_outcome`、`when_condition_step`）、`if` / `when` / 节点序列的语法必停规则（`if_stops`、`when_stops`、`sequence_stops`）以及调用表达式 callee 无条件求值范围分类（`call_callee_eval_scope`）抽离至零分配共享纯内核 `crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel.rs`，由生产代码与 Kani harness 直接共享，补齐双轨机器证明（累计至 47 片 / 288 条 Lean 4 定理 / 134 个 Kani harness）。不改变任何流敏感分析语义或公开 Rust API。
+将 `crates/lang-frontend/src/type_checking/flow_effects/when_prefix.rs` 与 `crates/lang-frontend/src/type_checking/flow_effects/syntactic_jumps.rs` 中的 `when` 条件结果选取与单步前缀状态转移（`when_condition_outcome`、`when_condition_step`）、`if` / `when` / 节点序列的语法必停规则（`if_stops`、`when_stops`、`sequence_stops_by`）以及调用表达式 callee 无条件求值范围分类（`call_callee_eval_scope`）抽离至零分配共享纯内核 `crates/lang-frontend/src/type_checking/flow_effects/when_prefix_jumps_kernel.rs`，由生产代码与 Kani harness 直接共享，补齐双轨机器证明（累计至 47 片 / 288 条 Lean 4 定理 / 134 个 Kani harness）。不改变任何流敏感分析语义或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 
@@ -32,7 +32,7 @@
 
 - `verify_when_condition_step_and_prefix_monotonicity_len_6`：在长度 `<= 6` 的任意条件序列上验证 `when_condition_outcome`、`when_condition_step` 与 `may_match` 单调性及早停条件。
 - `verify_if_when_and_call_callee_stop_rules_exhaustive`：穷举 `if_stops`、`when_stops` 与 `call_callee_eval_scope` 的安全不变量。
-- `verify_sequence_stops_homomorphism_len_6`：在总长度 `<= 6` 的任意切片拼接上验证 `sequence_stops` 同态律与参考实现一致性。
+- `verify_sequence_stops_homomorphism_len_6`：在总长度 `<= 6` 的任意切片拼接上验证 `sequence_stops_by` 同态律与参考实现一致性。
 
 ## 2. 证据账本
 
