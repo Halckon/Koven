@@ -37,6 +37,12 @@ on:
       - 'formal/parser/f6_lexer_numeric_words/**'
       - 'formal/parser/f6_source_index/**'
       - 'formal/parser/f6_formatting/**'
+      - 'formal/parser/f6_diagnostic/**'
+      - 'formal/parser/f6_name_resolution/**'
+      - 'formal/parser/f6_argument_mapping/**'
+      - 'formal/parser/f6_literal_value/**'
+      - 'formal/parser/f6_capture_rules/**'
+      - 'formal/parser/f6_integer_range/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -108,6 +114,29 @@ on:
       - 'crates/lang-frontend/src/formatting.rs'
       - 'crates/lang-frontend/src/formatting/kernel.rs'
       - 'crates/lang-frontend/src/formatting/kernel_kani.rs'
+      - 'crates/lang-frontend/src/diagnostic.rs'
+      - 'crates/lang-frontend/src/diagnostic/kernel.rs'
+      - 'crates/lang-frontend/src/diagnostic/kernel_kani.rs'
+      - 'crates/lang-frontend/src/name_resolution/mod.rs'
+      - 'crates/lang-frontend/src/name_resolution/model.rs'
+      - 'crates/lang-frontend/src/name_resolution/resolver.rs'
+      - 'crates/lang-frontend/src/name_resolution/resolver/constant_context.rs'
+      - 'crates/lang-frontend/src/name_resolution/kernel.rs'
+      - 'crates/lang-frontend/src/name_resolution/kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/mod.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/integer.rs'
+      - 'crates/lang-frontend/src/type_checking/integer_range.rs'
+      - 'crates/lang-frontend/src/type_checking/integer_range_kani.rs'
+      - 'crates/lang-frontend/src/ownership_checking/mod.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   push:
     branches:
@@ -145,6 +174,12 @@ on:
       - 'formal/parser/f6_lexer_numeric_words/**'
       - 'formal/parser/f6_source_index/**'
       - 'formal/parser/f6_formatting/**'
+      - 'formal/parser/f6_diagnostic/**'
+      - 'formal/parser/f6_name_resolution/**'
+      - 'formal/parser/f6_argument_mapping/**'
+      - 'formal/parser/f6_literal_value/**'
+      - 'formal/parser/f6_capture_rules/**'
+      - 'formal/parser/f6_integer_range/**'
       - 'crates/lang-frontend/src/parser/lambda_trial.rs'
       - 'crates/lang-frontend/src/parser/trial.rs'
       - 'crates/lang-frontend/src/parser/trial/kernel.rs'
@@ -216,6 +251,29 @@ on:
       - 'crates/lang-frontend/src/formatting.rs'
       - 'crates/lang-frontend/src/formatting/kernel.rs'
       - 'crates/lang-frontend/src/formatting/kernel_kani.rs'
+      - 'crates/lang-frontend/src/diagnostic.rs'
+      - 'crates/lang-frontend/src/diagnostic/kernel.rs'
+      - 'crates/lang-frontend/src/diagnostic/kernel_kani.rs'
+      - 'crates/lang-frontend/src/name_resolution/mod.rs'
+      - 'crates/lang-frontend/src/name_resolution/model.rs'
+      - 'crates/lang-frontend/src/name_resolution/resolver.rs'
+      - 'crates/lang-frontend/src/name_resolution/resolver/constant_context.rs'
+      - 'crates/lang-frontend/src/name_resolution/kernel.rs'
+      - 'crates/lang-frontend/src/name_resolution/kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/mod.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/argument_mapping_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value_kernel.rs'
+      - 'crates/lang-frontend/src/type_checking/literal_value_kernel_kani.rs'
+      - 'crates/lang-frontend/src/type_checking/integer.rs'
+      - 'crates/lang-frontend/src/type_checking/integer_range.rs'
+      - 'crates/lang-frontend/src/type_checking/integer_range_kani.rs'
+      - 'crates/lang-frontend/src/ownership_checking/mod.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel.rs'
+      - 'crates/lang-frontend/src/ownership_checking/capture_rules_kernel_kani.rs'
       - '.github/workflows/parser-formal-f6.yml'
   workflow_dispatch:
 
@@ -228,7 +286,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 32 F6 slices, 198 theorems)
+    name: F6 Lean 4 Model Proofs (all 38 F6 slices, 234 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -270,7 +328,13 @@ jobs:
             formal/parser/f6_lexer_numeric_words/.lake
             formal/parser/f6_source_index/.lake
             formal/parser/f6_formatting/.lake
-          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain') }}
+            formal/parser/f6_diagnostic/.lake
+            formal/parser/f6_name_resolution/.lake
+            formal/parser/f6_argument_mapping/.lake
+            formal/parser/f6_literal_value/.lake
+            formal/parser/f6_capture_rules/.lake
+            formal/parser/f6_integer_range/.lake
+          key: f6-lean4-${{ hashFiles('formal/parser/f6_angle_groups/lean-toolchain', 'formal/parser/f6_ordinary_groups/lean-toolchain', 'formal/parser/f6_group_owners/lean-toolchain', 'formal/parser/f6_adjacent_poison/lean-toolchain', 'formal/parser/f6_pratt_precedence/lean-toolchain', 'formal/parser/f6_stops_lattice/lean-toolchain', 'formal/parser/f6_lambda_trial/lean-toolchain', 'formal/parser/f6_lexeme_stream/lean-toolchain', 'formal/parser/f6_diagnostic_anchor/lean-toolchain', 'formal/parser/f6_strict_call_trial/lean-toolchain', 'formal/parser/f6_owner_events/lean-toolchain', 'formal/parser/f6_when_boundary/lean-toolchain', 'formal/parser/f6_supertypes/lean-toolchain', 'formal/parser/f6_block_boundary/lean-toolchain', 'formal/parser/f6_postfix_boundary/lean-toolchain', 'formal/parser/f6_file_modifiers/lean-toolchain', 'formal/parser/f6_destructuring/lean-toolchain', 'formal/parser/f6_type_ref/lean-toolchain', 'formal/parser/f6_lambda_body/lean-toolchain', 'formal/parser/f6_borrow_result/lean-toolchain', 'formal/parser/f6_declaration/lean-toolchain', 'formal/parser/f6_operator/lean-toolchain', 'formal/parser/f6_expression/lean-toolchain', 'formal/parser/f6_class/lean-toolchain', 'formal/parser/f6_core/lean-toolchain', 'formal/parser/f6_boundary/lean-toolchain', 'formal/parser/f6_when_compound/lean-toolchain', 'formal/parser/f6_declaration_recovery/lean-toolchain', 'formal/parser/f6_lexer_modes/lean-toolchain', 'formal/parser/f6_lexer_numeric_words/lean-toolchain', 'formal/parser/f6_source_index/lean-toolchain', 'formal/parser/f6_formatting/lean-toolchain', 'formal/parser/f6_diagnostic/lean-toolchain', 'formal/parser/f6_name_resolution/lean-toolchain', 'formal/parser/f6_argument_mapping/lean-toolchain', 'formal/parser/f6_literal_value/lean-toolchain', 'formal/parser/f6_capture_rules/lean-toolchain', 'formal/parser/f6_integer_range/lean-toolchain') }}
       - name: Install elan if missing
         run: |
           if ! command -v elan >/dev/null 2>&1; then
@@ -2152,8 +2216,362 @@ jobs:
           print("all 6 F6Formatting theorems depend only on allowed core Lean axioms")
           PY
 
+      - name: Build F6Diagnostic with warnings as errors
+        working-directory: formal/parser/f6_diagnostic
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6Diagnostic.lean
+      - name: Verify F6Diagnostic theorem axiom dependencies
+        working-directory: formal/parser/f6_diagnostic
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6Diagnostic
+          #print axioms F6Diagnostic.parseCodeBytes_roundtrip_and_bound
+          #print axioms F6Diagnostic.parseCodeBytes_rejects_wrong_length_or_prefix
+          #print axioms F6Diagnostic.validateTextBytes_exact
+          #print axioms F6Diagnostic.firstDuplicateInSorted_none_iff_strictlyIncreasing
+          #print axioms F6Diagnostic.severityRank_strict_order_spec
+          #print axioms F6Diagnostic.detailKindRank_strict_total_order_spec
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6Diagnostic.parseCodeBytes_roundtrip_and_bound",
+              "F6Diagnostic.parseCodeBytes_rejects_wrong_length_or_prefix",
+              "F6Diagnostic.validateTextBytes_exact",
+              "F6Diagnostic.firstDuplicateInSorted_none_iff_strictlyIncreasing",
+              "F6Diagnostic.severityRank_strict_order_spec",
+              "F6Diagnostic.detailKindRank_strict_total_order_spec",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6Diagnostic theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6NameResolution with warnings as errors
+        working-directory: formal/parser/f6_name_resolution
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6NameResolution.lean
+      - name: Verify F6NameResolution theorem axiom dependencies
+        working-directory: formal/parser/f6_name_resolution
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6NameResolution
+          #print axioms F6NameResolution.lookupScopeChain_sound_and_innermost
+          #print axioms F6NameResolution.compatiblePrefix_refl_symm_append
+          #print axioms F6NameResolution.decideExternalDeclare_namespace_and_overload
+          #print axioms F6NameResolution.decideScopeInsert_exact_partition
+          #print axioms F6NameResolution.selectReferenceResolution_precedence_and_type_isolation
+          #print axioms F6NameResolution.isForbiddenCompanionConstantBinding_exact
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6NameResolution.lookupScopeChain_sound_and_innermost",
+              "F6NameResolution.compatiblePrefix_refl_symm_append",
+              "F6NameResolution.decideExternalDeclare_namespace_and_overload",
+              "F6NameResolution.decideScopeInsert_exact_partition",
+              "F6NameResolution.selectReferenceResolution_precedence_and_type_isolation",
+              "F6NameResolution.isForbiddenCompanionConstantBinding_exact",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6NameResolution theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6ArgumentMapping with warnings as errors
+        working-directory: formal/parser/f6_argument_mapping
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6ArgumentMapping.lean
+      - name: Verify F6ArgumentMapping theorem axiom dependencies
+        working-directory: formal/parser/f6_argument_mapping
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6ArgumentMapping
+          #print axioms F6ArgumentMapping.mapArguments_sound_bijection_and_count
+          #print axioms F6ArgumentMapping.mapArguments_rejects_arity_mismatch
+          #print axioms F6ArgumentMapping.stepArgument_rejects_positional_after_named
+          #print axioms F6ArgumentMapping.mapArguments_positional_identity
+          #print axioms F6ArgumentMapping.argumentModeMatches_exact_spec
+          #print axioms F6ArgumentMapping.requiresInoutPlaceCheck_sound_shortcircuit
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6ArgumentMapping.mapArguments_sound_bijection_and_count",
+              "F6ArgumentMapping.mapArguments_rejects_arity_mismatch",
+              "F6ArgumentMapping.stepArgument_rejects_positional_after_named",
+              "F6ArgumentMapping.mapArguments_positional_identity",
+              "F6ArgumentMapping.argumentModeMatches_exact_spec",
+              "F6ArgumentMapping.requiresInoutPlaceCheck_sound_shortcircuit",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6ArgumentMapping theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6LiteralValue with warnings as errors
+        working-directory: formal/parser/f6_literal_value
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6LiteralValue.lean
+      - name: Verify F6LiteralValue theorem axiom dependencies
+        working-directory: formal/parser/f6_literal_value
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6LiteralValue
+          #print axioms F6LiteralValue.asciiDigitValue_lt_radix
+          #print axioms F6LiteralValue.decodeDigits_rejects_malformed_underscores
+          #print axioms F6LiteralValue.decodeDigitsAux_append_digit
+          #print axioms F6LiteralValue.decodeDigitsAux_single_underscore
+          #print axioms F6LiteralValue.splitRadix_radix_and_length
+          #print axioms F6LiteralValue.stripSuffixRev_length_delta
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6LiteralValue.asciiDigitValue_lt_radix",
+              "F6LiteralValue.decodeDigits_rejects_malformed_underscores",
+              "F6LiteralValue.decodeDigitsAux_append_digit",
+              "F6LiteralValue.decodeDigitsAux_single_underscore",
+              "F6LiteralValue.splitRadix_radix_and_length",
+              "F6LiteralValue.stripSuffixRev_length_delta",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6LiteralValue theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6CaptureRules with warnings as errors
+        working-directory: formal/parser/f6_capture_rules
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6CaptureRules.lean
+      - name: Verify F6CaptureRules theorem axiom dependencies
+        working-directory: formal/parser/f6_capture_rules
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6CaptureRules
+          #print axioms F6CaptureRules.spanBoundsContain_partial_order
+          #print axioms F6CaptureRules.scopeChainContains_sound_and_reflexive
+          #print axioms F6CaptureRules.scopeChainContains_strict_upper_bound
+          #print axioms F6CaptureRules.combine_comm_assoc_idem
+          #print axioms F6CaptureRules.combine_identity_and_absorbing
+          #print axioms F6CaptureRules.combine_eq_max_rank
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6CaptureRules.spanBoundsContain_partial_order",
+              "F6CaptureRules.scopeChainContains_sound_and_reflexive",
+              "F6CaptureRules.scopeChainContains_strict_upper_bound",
+              "F6CaptureRules.combine_comm_assoc_idem",
+              "F6CaptureRules.combine_identity_and_absorbing",
+              "F6CaptureRules.combine_eq_max_rank",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6CaptureRules theorems depend only on allowed core Lean axioms")
+          PY
+
+      - name: Build F6IntegerRange with warnings as errors
+        working-directory: formal/parser/f6_integer_range
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true F6IntegerRange.lean
+      - name: Verify F6IntegerRange theorem axiom dependencies
+        working-directory: formal/parser/f6_integer_range
+        run: |
+          set -euo pipefail
+          axioms_out="$(lake env lean --stdin <<'EOF'
+          import F6IntegerRange
+          #print axioms F6IntegerRange.isIntegerBuiltin_and_rangeEndpoint_sound
+          #print axioms F6IntegerRange.rangeOpOperator_injective
+          #print axioms F6IntegerRange.selectRangeOp_construction_exact
+          #print axioms F6IntegerRange.selectRangeOp_membership_exact
+          #print axioms F6IntegerRange.selectRangeOp_equality_exact
+          #print axioms F6IntegerRange.selectRangeOp_operator_roundtrip
+          EOF
+          )"
+          printf '%s\n' "$axioms_out"
+          python3 - "$axioms_out" <<'PY'
+          import re, sys
+
+          expected = {
+              "F6IntegerRange.isIntegerBuiltin_and_rangeEndpoint_sound",
+              "F6IntegerRange.rangeOpOperator_injective",
+              "F6IntegerRange.selectRangeOp_construction_exact",
+              "F6IntegerRange.selectRangeOp_membership_exact",
+              "F6IntegerRange.selectRangeOp_equality_exact",
+              "F6IntegerRange.selectRangeOp_operator_roundtrip",
+          }
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          seen = set()
+
+          for raw_line in sys.argv[1].splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  continue
+              m_deps = re.fullmatch(r"'([^']+)' depends on axioms: \[([^\]]*)\]", line)
+              if m_deps:
+                  thm = m_deps.group(1)
+                  deps = {a.strip() for a in m_deps.group(2).split(",") if a.strip()}
+                  bad = deps - allowed
+                  if bad:
+                      sys.exit(f"error: theorem {thm} depends on disallowed axioms: {sorted(bad)}")
+                  seen.add(thm)
+                  continue
+              sys.exit(f"error: unexpected #print axioms output line: {line}")
+
+          missing = expected - seen
+          if missing:
+              sys.exit(f"error: missing axiom reports for: {sorted(missing)}")
+          print("all 6 F6IntegerRange theorems depend only on allowed core Lean axioms")
+          PY
+
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 32 F6 slices, 89 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 38 F6 slices, 107 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2268,4 +2686,22 @@ jobs:
             --harness verify_checkpoint_selection_invariants_len_4 \
             --harness verify_delimiter_stack_balance_and_indent_len_6 \
             --harness verify_spacing_suppression_and_unary_priority_exhaustive \
-            --harness verify_operator_contextual_and_comment_spacing_invariants
+            --harness verify_operator_contextual_and_comment_spacing_invariants \
+            --harness verify_parse_code_bytes_bijection_and_rejection \
+            --harness verify_validate_text_bytes_and_severity_rank_len_6 \
+            --harness verify_first_duplicate_in_sorted_len_6 \
+            --harness verify_external_declare_and_scope_insert_exact \
+            --harness verify_reference_resolution_and_companion_forbidden_exact \
+            --harness verify_lookup_scope_chain_innermost_len_6 \
+            --harness verify_argument_mode_matches_and_shortcircuit \
+            --harness verify_argument_mapping_bijection_and_errors_len_5 \
+            --harness verify_positional_mapping_is_identity_len_5 \
+            --harness verify_ascii_digit_value_and_radix_bounds \
+            --harness verify_strip_suffix_and_split_radix_len_6 \
+            --harness verify_integer_literal_magnitude_underscores_and_decimal_roundtrip \
+            --harness verify_transferability_semilattice_laws \
+            --harness verify_span_bounds_contain_partial_order \
+            --harness verify_scope_chain_contains_reflexive_and_bounded_len_6 \
+            --harness verify_integer_builtin_and_range_endpoint_partition \
+            --harness verify_select_range_operation_operator_roundtrip_and_construction \
+            --harness verify_select_range_operation_membership_and_equality_exact

@@ -35,6 +35,10 @@ pub use final_admission::{
 };
 mod integer;
 mod integer_range;
+#[cfg(kani)]
+mod integer_range_kani;
+#[cfg(test)]
+mod integer_range_tests;
 mod iteration;
 mod literal_value;
 mod literal_value_kernel;
