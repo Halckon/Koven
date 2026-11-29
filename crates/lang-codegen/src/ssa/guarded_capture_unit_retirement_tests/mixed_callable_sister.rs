@@ -689,8 +689,12 @@ fun entry(): Unit { run(true); run(false); run(true); run(false) }
             );
         }
         let outer = module.function(*thunk).unwrap();
-        let [projection, reborrow, construct, invoke, drop_child, end] =
-            outer.instructions.as_slice()
+        let child_lifecycle = outer
+            .instructions
+            .iter()
+            .filter(|inst| !super::is_unit_literal(inst))
+            .collect::<Vec<_>>();
+        let [projection, reborrow, construct, invoke, drop_child, end] = child_lifecycle.as_slice()
         else {
             panic!("one scoped child lifecycle: {:?}", outer.instructions);
         };

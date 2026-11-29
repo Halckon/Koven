@@ -50,11 +50,10 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
     assert_ne!(unrelated_edge, SOURCE);
     let (lowered, routed) = route(&unrelated_edge);
     assert!(
-        !routed,
-        "mixed Continue/Return is outside either exit proof"
+        routed,
+        "the ordinary literal provider now has its own mixed Continue/Return proof"
     );
-    crate::ssa::verify::verify_program(&lowered.expect("legal mixed exits on the old route"))
-        .unwrap();
+    crate::ssa::verify::verify_program(&lowered.expect("legal mixed exits on Refine")).unwrap();
 
     let output = crate::native_tests::emit_link_and_run("literal-array-break.ko", SOURCE, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
@@ -242,10 +241,10 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
     assert_ne!(other_exit, SOURCE);
     let (lowered, refined) = route(&other_exit);
     assert!(
-        !refined,
-        "zero-argument mixed Continue/Return remains outside the proof"
+        refined,
+        "the mixed proof accepts a real zero-argument provider result"
     );
-    crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
+    crate::ssa::verify::verify_program(&lowered.expect("legal mixed exits on Refine")).unwrap();
 
     let native = crate::native_tests::emit_link_and_run("factory-array-break.ko", SOURCE, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
@@ -335,13 +334,16 @@ fun main(): Unit { f() }"#;
         SOURCE,
     );
 
-    let unsupported = SOURCE.replace(
+    let mixed = SOURCE.replace(
         "if (item == 7) { continue }",
         "if (item == 7) { continue }; if (item == 8) { return }; if (item == 9) { break }",
     );
-    let (program, refined) = route(&unsupported);
-    assert!(!refined, "an extra Break remains outside the mixed proof");
-    crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
+    let (program, refined) = route(&mixed);
+    assert!(
+        refined,
+        "the mixed proof now owns distinct Continue, Return and Break edges"
+    );
+    crate::ssa::verify::verify_program(&program.expect("valid mixed exits on Refine")).unwrap();
 
     let output =
         crate::native_tests::emit_link_and_run("factory-array-continue.ko", SOURCE, "main");

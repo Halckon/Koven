@@ -614,9 +614,38 @@ fn lowers_while_loop_break_continue_and_nested_loop_targets_unit_comparison() {
     for name in ["increment", "exits", "nested", "spin"] {
         assert!(rendered.contains(&format!("func {name:?}")));
     }
-    assert!(rendered.matches("branch bb1(").count() >= 6);
-    assert!(rendered.matches("bb1(%v").count() >= 3);
-    assert!(!roots[3].body.contains("return"));
+    let increment = roots[0].function();
+    let entry = increment.entry_block().unwrap();
+    let zero = constant(increment, entry, ScalarConstant::Integer(0));
+    let initial = branch(increment, entry);
+    let header = increment.block(initial.target).unwrap();
+    let slot = initial
+        .arguments
+        .iter()
+        .position(|value| *value == zero)
+        .expect("the initial counter is transported to the real loop header");
+    let counter = header.parameters[slot];
+    assert!(matches!(counter, EntityId::Value(_)));
+    let predecessors = increment
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator.as_ref()?.kind {
+            TerminatorKind::Branch(edge) if edge.target == header.id => Some((block.id, edge)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        predecessors.len(),
+        2,
+        "initial and actual backward counter delivery"
+    );
+    let (_, backedge) = predecessors
+        .into_iter()
+        .find(|(id, _)| *id != entry)
+        .unwrap();
+    assert!(matches!(backedge.arguments[slot], EntityId::Value(_)));
+    assert_ne!(backedge.arguments[slot], zero);
+    assert!(returned(roots[3].function()).is_empty());
     for root in &roots[1..] {
         let function = root.function();
         let header = branch(function, function.entry_block().unwrap()).target;
@@ -642,13 +671,42 @@ fn lowers_while_loop_break_continue_and_nested_loop_targets_unit_comparison() {
     }
     let nested = roots[2].function();
     let outer_header = branch(nested, nested.entry_block().unwrap()).target;
-    let inner_header = branch(nested, outer_header).target;
-    assert_ne!(inner_header, outer_header);
+    // The inner while may test its condition directly in the outer loop header.
+    // Verify the break and false edges, not a separate label for every header.
+    let outer_term = nested
+        .block(outer_header)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap();
+    let inner_header = match &outer_term.kind {
+        TerminatorKind::Branch(edge) => edge.target,
+        TerminatorKind::Conditional { .. } => outer_header,
+        other => panic!("expected the inner while guard from the outer header: {other:?}"),
+    };
     let (inner_body, inner_false) = conditional(nested, inner_header);
     let inner_break = branch(nested, inner_body.target);
-    let inner_fallthrough = branch(nested, inner_false.target);
     assert_eq!(
-        inner_break.target, inner_fallthrough.target,
+        unit.sources().slice(
+            nested
+                .block(inner_body.target)
+                .unwrap()
+                .terminator
+                .as_ref()
+                .unwrap()
+                .origin
+                .span()
+        ),
+        Ok("break"),
+        "true inner guard reaches the original inner break"
+    );
+    let inner_exit = if inner_false.target == inner_break.target {
+        inner_false.target
+    } else {
+        branch(nested, inner_false.target).target
+    };
+    assert_eq!(
+        inner_break.target, inner_exit,
         "inner break reaches the inner exit"
     );
     assert_ne!(

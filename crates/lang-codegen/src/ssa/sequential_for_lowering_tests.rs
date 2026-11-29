@@ -795,7 +795,27 @@ fn temporary_source_boundaries_keep_call_and_length_in_preheader() {
             panic!("backedge cursor must advance by one");
         };
         assert_eq!(EntityId::Value(left), body_cursor);
-        let step = defining_instruction(run, EntityId::Value(right));
+        let mut step_value = EntityId::Value(right);
+        if let Some(column) = body
+            .parameters
+            .iter()
+            .position(|value| *value == step_value)
+        {
+            step_value = when_true.arguments[column];
+        }
+        if let Some(column) = header
+            .parameters
+            .iter()
+            .position(|value| *value == step_value)
+        {
+            assert_eq!(
+                backedge.arguments[column],
+                transport(step_value),
+                "the increment step is invariant across the actual backedge"
+            );
+            step_value = enter.arguments[column];
+        }
+        let step = defining_instruction(run, step_value);
         assert_eq!(step.block, preheader.id);
         assert_eq!(
             step.operation,

@@ -833,6 +833,28 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
              }",
         ),
     ] {
+        if path == "test/nested.ko" {
+            use crate::native_tests::boxed_enum_tests::unit_source::{
+                SourceRejectionKind, UnitSource,
+            };
+            let rejection = UnitSource::analyze_rooted(path, source).err().expect(
+                "moving from the enclosing read-only environment is rejected before lowering",
+            );
+            assert!(matches!(rejection.kind, SourceRejectionKind::Diagnostics));
+            let [(stage, diagnostic)] = rejection.report.diagnostics.as_slice() else {
+                panic!(
+                    "one original ownership diagnostic: {:?}",
+                    rejection.report.diagnostics
+                );
+            };
+            assert_eq!(*stage, "ownership");
+            assert_eq!(diagnostic.code().to_string(), "L0138");
+            assert_eq!(
+                rejection.sources.slice(diagnostic.primary_span()),
+                Ok("message")
+            );
+            continue;
+        }
         let mut sources = SourceMap::new();
         let source_id = sources.add_source(path, source).expect("unique source");
         let lexed = lex(&sources, source_id).expect("lexing succeeds internally");

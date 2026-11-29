@@ -174,8 +174,15 @@ fn original_borrowed_opaque_callable_invokes_the_incoming_view_without_owning_it
     let [EntityId::Loan(parameter)] = run.blocks[0].parameters.as_slice() else {
         panic!("one incoming callable-view loan");
     };
-    let [call] = run.instructions.as_slice() else {
-        panic!("invocation without synthetic closure, ownership transfer or retirement");
+    let effects = run
+        .instructions
+        .iter()
+        .filter(|inst| !super::is_unit_literal(inst))
+        .collect::<Vec<_>>();
+    let [call] = effects.as_slice() else {
+        panic!(
+            "invocation without synthetic closure, ownership transfer or retirement: {effects:?}"
+        );
     };
     assert!(
         matches!(&call.operation, Operation::CallableInvokeView { view, arguments }

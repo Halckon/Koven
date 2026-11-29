@@ -440,11 +440,12 @@ impl Builder<'_, '_> {
             {
                 return Err(missing());
             }
-            let (end, invoke, retire) = match (
+            let operations = self.before_terminal_unit_binding(
+                terminal,
                 &self.body.blocks[block.0].statements[begin..],
-                auxiliary,
-                already_ended,
-            ) {
+                span,
+            )?;
+            let (end, invoke, retire) = match (operations, auxiliary, already_ended) {
                 ([invoke, retire], None, true) => (None, invoke, retire),
                 ([end, invoke, retire], None, false) => (Some(end), invoke, retire),
                 ([end, dispose, invoke, retire], Some(aux), false) if matches!(dispose.op, ROp::Drop { owner } if owner == aux) => {

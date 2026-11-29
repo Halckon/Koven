@@ -93,6 +93,7 @@ fn scalar_capture_remains_inside_the_carried_environment() {
         .instructions
         .iter()
         .filter(|inst| inst.block == exit.id)
+        .filter(|inst| !super::is_unit_literal(inst))
         .map(|inst| &inst.operation)
         .collect::<Vec<_>>();
     assert!(matches!(

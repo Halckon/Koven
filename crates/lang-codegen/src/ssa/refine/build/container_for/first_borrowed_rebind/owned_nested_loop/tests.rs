@@ -652,8 +652,17 @@ val ignored = g() }
             .iter()
             .map(|id| run.instruction(*id).unwrap())
             .collect::<Vec<_>>();
-        let [end, invoke, retire] = ops.as_slice() else {
-            panic!("provider retirement then actual f call/drop");
+        let (terminal_unit, effects) = ops.split_last().expect("terminal lexical Unit");
+        assert_eq!(
+            terminal_unit.operation,
+            Operation::Constant(ScalarConstant::Unit),
+        );
+        assert_eq!(
+            unit.sources().slice(terminal_unit.origin.span()),
+            Ok("val used = f()"),
+        );
+        let [end, invoke, retire] = effects else {
+            panic!("provider retirement then actual f call/drop: {effects:?}");
         };
         assert!(matches!(end.operation, Operation::BorrowEnd { .. }));
         assert!(

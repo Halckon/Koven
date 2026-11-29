@@ -705,6 +705,7 @@ impl Checker<'_> {
             )
         });
         for (holder, origins) in self.release_dead_captures(live, state, include_shared) {
+            self.branch_release_holders.insert(holder);
             self.branch_capture_releases
                 .entry((self.unit_expression(control), branch))
                 .or_default()

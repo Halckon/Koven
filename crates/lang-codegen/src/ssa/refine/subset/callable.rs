@@ -224,21 +224,18 @@ impl Checker<'_, '_> {
         if let Some(ssa_ty) = self.callable_ssa_type(initializer) {
             self.callable_ssa_types.insert(symbol, ssa_ty);
         }
+        let lambda = self.id(self.ungrouped(initializer));
         if immutable
             && supported
-            && self
-                .inputs
-                .callables
-                .get(&self.id(self.ungrouped(initializer)))
-                .is_some_and(|lambda| {
-                    !lambda.captures.is_empty()
-                        && lambda.captures.iter().all(|capture| {
-                            capture.mode == ClosureCaptureMode::Shared
-                                && capture.effect == ClosureCaptureEffect::Borrow
-                        })
-                })
+            && self.inputs.callables.get(&lambda).is_some_and(|lambda| {
+                !lambda.captures.is_empty()
+                    && lambda.captures.iter().all(|capture| {
+                        capture.mode == ClosureCaptureMode::Shared
+                            && capture.effect == ClosureCaptureEffect::Borrow
+                    })
+            })
         {
-            self.shared_capture_bindings.insert(symbol);
+            self.shared_capture_bindings.insert(symbol, lambda);
         }
         self.callables.insert(symbol);
         self.known.insert(symbol);

@@ -873,6 +873,7 @@ fn nested_iteration_element_capture_survives_inner_loop() {
         .instructions
         .iter()
         .filter(|inst| inst.block == invoke.block && inst.id.index() > invoke.id.index())
+        .filter(|inst| !super::is_unit_literal(inst))
         .map(|inst| &inst.operation)
         .collect::<Vec<_>>();
     assert!(

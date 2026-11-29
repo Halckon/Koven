@@ -32,7 +32,7 @@ fn exact_prior_thin_capture_precedes_reset_and_drains_the_other_owner() {
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();
         let function = program.module(run.module()).unwrap().function(run).unwrap();
-        assert_physical_transport(function);
+        assert_physical_transport(function, unit.sources());
         let extra = SOURCE.replace("\ng = move {} }", "\ng = move {}\nval marker = 1 }");
         assert_ne!(extra, SOURCE);
         let near = if file == "Rooted" {
@@ -50,7 +50,7 @@ fn exact_prior_thin_capture_precedes_reset_and_drains_the_other_owner() {
     }
 }
 
-fn assert_physical_transport(function: &Function) {
+fn assert_physical_transport(function: &Function, sources: &lang_frontend::source::SourceMap) {
     let one = |op: &crate::ssa::model::Instruction| {
         let [EntityId::Value(v)] = op.results.as_slice() else {
             panic!("actual owner");
@@ -206,16 +206,26 @@ fn assert_physical_transport(function: &Function) {
         let ops: Vec<_> = exhausted
             .instructions
             .iter()
-            .map(|i| &function.instruction(*i).unwrap().operation)
+            .map(|i| function.instruction(*i).unwrap())
             .collect();
+        let (terminal_unit, effects) = ops.split_last().expect("terminal lexical Unit");
+        assert_eq!(
+            terminal_unit.operation,
+            Operation::Constant(crate::ssa::model::ScalarConstant::Unit),
+        );
+        assert_eq!(
+            sources.slice(terminal_unit.origin.span()),
+            Ok("val used = f()"),
+        );
+        let effects: Vec<_> = effects.iter().map(|inst| &inst.operation).collect();
         let [
             Operation::BorrowEnd { .. },
             Operation::Drop { owner: g },
             Operation::CallableInvoke { callable, .. },
             Operation::Drop { owner: f },
-        ] = ops.as_slice()
+        ] = effects.as_slice()
         else {
-            panic!("actual provider end then separate g and f terminal");
+            panic!("actual provider end then separate g and f terminal: {effects:?}");
         };
         assert_eq!(EntityId::Value(*g), carried_g);
         assert_eq!(EntityId::Value(*callable), carried_f);

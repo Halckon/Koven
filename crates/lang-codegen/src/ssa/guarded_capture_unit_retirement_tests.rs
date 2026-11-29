@@ -979,3 +979,12 @@ fn unit_transferred_closure_keeps_the_owner_selected_at_formation() {
     );
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"left\nright\n");
 }
+
+// Some Unit bodies now materialize the val-bound no-payload result. Keep the
+// same ordered ownership/call witness, ignoring only a literal Unit value.
+fn is_unit_literal(instruction: &crate::ssa::model::Instruction) -> bool {
+    matches!(
+        instruction.operation,
+        Operation::Constant(crate::ssa::model::ScalarConstant::Unit)
+    )
+}

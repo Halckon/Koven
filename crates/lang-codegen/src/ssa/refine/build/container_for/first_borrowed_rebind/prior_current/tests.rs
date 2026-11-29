@@ -315,7 +315,15 @@ fn assert_roles(
         .collect::<Vec<_>>();
     assert_eq!(drops, [old_g]);
     let terminal = |block: BlockId| {
-        let ops = operations(block);
+        let ops = operations(block)
+            .into_iter()
+            .filter(|op| {
+                !matches!(
+                    op.operation,
+                    Operation::Constant(crate::ssa::model::ScalarConstant::Unit)
+                )
+            })
+            .collect::<Vec<_>>();
         let [end, g, gd, f, fd] = ops.as_slice() else {
             panic!("source retirement and two terminal calls/drops: {ops:?}");
         };

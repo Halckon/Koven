@@ -167,19 +167,6 @@ fn assert_alias_native(text: &str) {
 }
 
 #[test]
-fn original_conditional_alias_with_an_extra_use_stays_closed() {
-    let source = ORIGINAL.replace(
-        "val used = chosen()",
-        "val used = chosen()\nval again = chosen()",
-    );
-    let unit = UnitSource::analyze("conditional-alias-extra-use.ko", &source).unwrap();
-    assert!(
-        unit.lower_entry(unit.declaration("run", SymbolKind::Function))
-            .is_err()
-    );
-}
-
-#[test]
 fn original_conditional_alias_borrowed_lowers_per_arm_in_both_layouts() {
     let text = ORIGINAL.replace("val used = chosen()", "val used = invoke(chosen)");
     for rooted in [false, true] {
@@ -852,6 +839,8 @@ fn exact_replacement_choice_native_calls_old_then_selected_and_releases_each_onc
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"old\nleft\nold\nright\n");
 }
 
+// Supersedes the original one-call limit: the same source with one extra
+// direct invocation is now covered positively; the third remains a negative.
 #[test]
 fn conditional_alias_reuses_each_selected_capture_until_its_second_call() {
     use crate::ssa::model::TerminatorKind;

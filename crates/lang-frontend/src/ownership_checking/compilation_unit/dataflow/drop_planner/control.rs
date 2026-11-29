@@ -153,7 +153,17 @@ impl DropPlanner<'_, '_> {
             })
             .chain(settled.iter().copied())
             .collect::<BTreeSet<_>>();
-        if required.keys().any(|symbol| !released.contains(symbol)) {
+        // A current owner still needs its exact BranchEntry row. An absent
+        // owner is settled only by a matching retirement on every predecessor,
+        // not just because the current planner state has no value.
+        if required.iter().any(|(symbol, origins)| {
+            !released.contains(symbol)
+                && !(state.position(*symbol).is_none()
+                    && !state.closures.contains_key(symbol)
+                    && state
+                        .shared_retirement(*symbol)
+                        .is_some_and(|origin| origins.contains(&origin)))
+        }) {
             self.defer_resource(control);
         }
     }

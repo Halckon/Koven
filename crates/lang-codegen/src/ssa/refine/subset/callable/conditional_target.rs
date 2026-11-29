@@ -62,7 +62,7 @@ impl Checker<'_, '_> {
                 .get(control.expression())
                 .is_ok_and(|node| matches!(node.payload(), Expression::If { .. }))
             && matches!(target, UnitDropTarget::Named(symbol)
-                if self.shared_capture_bindings.contains(&symbol)
+                if self.shared_capture_bindings.contains_key(&symbol)
                     || self.named_callable_backings.get(&control)
                         .is_some_and(|backings| backings[1 - branch] == symbol))
     }

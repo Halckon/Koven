@@ -56,7 +56,7 @@ struct Checker<'i, 'a> {
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
-    shared_capture_bindings: BTreeSet<UnitSymbolId>,
+    shared_capture_bindings: BTreeMap<UnitSymbolId, UnitExpressionId>,
     callback_transfer_drops: BTreeMap<
         (UnitExpressionId, UnitExpressionId),
         lang_frontend::ownership_checking::UnitDropFact,
@@ -114,7 +114,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         known,
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
-        shared_capture_bindings: BTreeSet::new(),
+        shared_capture_bindings: BTreeMap::new(),
         callback_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
@@ -401,7 +401,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         known: BTreeSet::new(),
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
-        shared_capture_bindings: BTreeSet::new(),
+        shared_capture_bindings: BTreeMap::new(),
         callback_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),

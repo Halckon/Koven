@@ -111,6 +111,19 @@ impl DropPlanner<'_, '_> {
         let closure = state.take_closure(symbol);
         if let Some(value) = state.remove_value(symbol) {
             self.drop_owned_value_with_binding_drop(point, value, closure, state, cause);
+            if let Some(closure) = closure
+                && self.checker.branch_release_holders.contains(&symbol)
+            {
+                let mut captures = self.checker.captures_of(closure).peekable();
+                if captures.peek().is_some()
+                    && captures.all(|capture| {
+                        capture.mode() == ClosureCaptureMode::Shared
+                            && capture.effect() == ClosureCaptureEffect::Borrow
+                    })
+                {
+                    state.remember_shared_retirement(symbol, self.checker.unit_expression(closure));
+                }
+            }
         }
     }
 

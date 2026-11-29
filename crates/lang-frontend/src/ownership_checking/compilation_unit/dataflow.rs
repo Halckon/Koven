@@ -102,7 +102,7 @@ use flow::{
     AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, ExpressionUse, Flows, State,
     merge_state,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod result;
 pub(super) use result::Analysis;
@@ -751,6 +751,7 @@ struct Checker<'a> {
         Vec<crate::ownership_checking::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
     expression_live_after: Vec<std::collections::BTreeSet<UnitSymbolId>>,
     branch_capture_releases: closure::BranchCaptureReleases,
+    branch_release_holders: BTreeSet<UnitSymbolId>,
     call_capture_sources: closure::CallCaptureSources,
     if_branch_live_in: BTreeMap<usize, [std::collections::BTreeSet<UnitSymbolId>; 2]>,
     when_entry_live_in: BTreeMap<(usize, usize), std::collections::BTreeSet<UnitSymbolId>>,
@@ -953,6 +954,7 @@ impl<'a> Checker<'a> {
             borrow_return_origins: Vec::new(),
             expression_live_after: Vec::new(),
             branch_capture_releases: BTreeMap::new(),
+            branch_release_holders: BTreeSet::new(),
             call_capture_sources: BTreeMap::new(),
             if_branch_live_in: BTreeMap::new(),
             when_entry_live_in: BTreeMap::new(),

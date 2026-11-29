@@ -371,7 +371,11 @@ impl Checker<'_, '_> {
         true
     }
     pub(super) fn drops_supported(&self) -> bool {
-        let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
+        // Drop facts are visited in their original emission order. A backing
+        // can only be released after the exact immutable shared holder on the
+        // same branch, never just because it has a matching source spelling.
+        let mut shared_backing_drops = std::collections::BTreeSet::new();
+        let mut supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
             super::super::receiver_receipt::work_count::visit(|c| c.subset_drop_rows += 1);
             if self.inputs.is_enclosing_capture_drop(fact.target()) {
@@ -392,7 +396,26 @@ impl Checker<'_, '_> {
                     {
                         return true;
                     }
-                    self.shared_if_entry_drop(control, branch, fact.target())
+                    let direct = self.shared_if_entry_drop(control, branch, fact.target());
+                    if let UnitDropTarget::Named(symbol) = fact.target()
+                        && self.fact_in_function(fact.value_origin())
+                        && !self.inside_lambda(fact.value_origin())
+                    {
+                        let backing = shared_backing_drops.remove(&(control, branch, symbol));
+                        if direct
+                            && let Some(lambda) = self.shared_capture_bindings.get(&symbol)
+                            && let Some(plan) = self.inputs.callables.get(lambda)
+                        {
+                            shared_backing_drops.extend(
+                                plan.captures
+                                    .iter()
+                                    .map(|capture| (control, branch, capture.symbol)),
+                            );
+                        }
+                        direct || backing
+                    } else {
+                        direct
+                    }
                 }
                 UnitDropPoint::AfterExpression(expression)
                 | UnitDropPoint::AfterBinaryOperands(expression) => {

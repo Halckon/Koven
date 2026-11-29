@@ -584,6 +584,7 @@ fn boundary_values(state: &ValueState) -> Option<&[OwnedValue]> {
         pending_capture_borrows,
         closures,
         closure_asap,
+        retired_shared_holders: _,
         this,
         inherited_shared: _,
     } = state;

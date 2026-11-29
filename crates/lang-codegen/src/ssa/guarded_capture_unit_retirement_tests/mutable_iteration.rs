@@ -259,6 +259,7 @@ fn dead_thin_placeholder_and_current_iteration_closure_use_distinct_slots() {
         .instructions
         .iter()
         .filter(|inst| inst.block == invoke.block && inst.id.index() > invoke.id.index())
+        .filter(|inst| !super::is_unit_literal(inst))
         .map(|inst| &inst.operation)
         .collect();
     assert!(

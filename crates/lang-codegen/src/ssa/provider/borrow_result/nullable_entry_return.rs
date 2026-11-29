@@ -564,7 +564,10 @@ fn nullable_entry_return_collector_reads_real_unit_rows_once() {
         assert_eq!(visits[0], names.names().index().declarations().len());
         assert_eq!(typed.types().non_null_uses().len(), (count + 1) * 2);
         if count == 0 {
-            assert_eq!(visits[1..], [0; 7]);
+            assert!(
+                visits[1..].iter().all(|&count| count == 0),
+                "no candidate means no fact-table visits: {visits:?}"
+            );
             return visits;
         }
         assert_eq!(
