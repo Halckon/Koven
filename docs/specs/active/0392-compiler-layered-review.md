@@ -16706,3 +16706,32 @@ Phase 3 ICE：`kovenc check` 与 `kovenc build` 均报
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
   改动文件行数检查（`checker.rs` 995 行、`assignments.rs` 627 行，均低于 1000 行）与
   `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。
+
+## 588. R1/R2 同文件枚举 `companion` 方法解析与私有可见性修复
+
+在 `4f894e8a` 上，同文件 `enum class` 的伴生方法调用（包括公开的 `Color.defaultColor()` 与枚举/伴生
+内部的 `Color.secret()`）在 Phase 1 名称解析即全部误报 `L0080: unresolved enum case value`，枚举外调用
+私有伴生方法也同样误报为未解析变体而非私有成员诊断。根因在于
+`crates/lang-frontend/src/name_resolution/resolver.rs::has_companion_constant` 仅匹配
+`Item::Constant`，漏掉了 `Item::Function`，导致 `resolver/expression.rs` 在遇到枚举名作为接收者的成员
+访问时将其提前判为未解析变体。
+
+最小修复：
+- `crates/lang-frontend/src/name_resolution/resolver.rs`：将 `has_companion_constant` 泛化为
+  `has_companion_member`，同时匹配伴生块中的 `Item::Constant` 与 `Item::Function`；
+- `crates/lang-frontend/src/name_resolution/resolver/expression.rs`：在枚举成员解析分支改调
+  `has_companion_member`，将伴生方法的重载选择与私有可见性交由 Phase 2 统一处理。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 新增 `multifile_type_checking::source_construction::same_file_enum_companion_method_calls_and_privacy_resolve`：
+  修前红测复现 Phase 1 `Unresolved`（`Color.secret` / `Color.defaultColor` / `Color.viaCompanion`）；
+  修后覆盖同文件公开与枚举/伴生内部伴生方法调用（5 个调用描述符，通过 `validate_constants()`）、
+  枚举外私有伴生方法报 `L0080: member is private to its declaring classifier` 及不存在变体
+  `Color.Missing` 保持 `L0080: unresolved enum case value`；
+- `lang-frontend` 四大套件通过：`multifile_type_checking` 315 项、`multifile_name_resolution` 19 项、
+  `final_type_admission` 64 项、`multifile_ownership_checking` 168 项，零失败、零忽略；
+- 重建 `lang-cli` 后，真实项目 `kovenc check --project` 正控退出 0，外部私有调用负控退出 1 并精确报告
+  `L0080: member is private to its declaring classifier` 及声明处 label；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、
+  改动文件行数检查（`resolver.rs` 924 行、`expression.rs` 201 行、`source_construction.rs` 551 行，均低于 1000 行）与
+  `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer。

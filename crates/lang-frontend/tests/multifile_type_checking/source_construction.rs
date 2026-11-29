@@ -440,3 +440,112 @@ fn package_qualified_source_constructions_resolve_and_preserve_diagnostics() {
     assert!(bad_typed.constructions().is_empty());
     assert!(bad_typed.validate().is_err());
 }
+
+#[test]
+fn same_file_enum_companion_method_calls_and_privacy_resolve() {
+    let mut sources = SourceMap::new();
+    let (valid_source, valid_file) = parsed(
+        &mut sources,
+        "enum_companion_valid.ko",
+        "package app\n\
+         enum class Color {\n\
+             Red,\n\
+             Blue;\n\
+             fun viaEnum(): Color = Color.secret()\n\
+             companion {\n\
+                 const val DEFAULT_CODE: Int = 1\n\
+                 private fun secret(): Color = Color.Blue\n\
+                 fun defaultColor(): Color = Color.Red\n\
+                 fun viaCompanion(): Color = Color.secret()\n\
+             }\n\
+         }\n\
+         fun caller(): Int {\n\
+             val c: Color = Color.defaultColor()\n\
+             val d: Color = c.viaEnum()\n\
+             val e: Color = Color.viaCompanion()\n\
+             return Color.DEFAULT_CODE\n\
+         }",
+    );
+    let valid_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_valid.ko",
+        valid_source,
+        &valid_file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let valid_names = validated_names(&sources, &valid_inputs, &name_environment);
+    let valid_typed =
+        check_compilation_unit_types(&sources, &valid_inputs, &valid_names, &type_environment)
+            .expect("same-file enum companion method calls type check cleanly");
+    assert!(
+        valid_typed.diagnostics().is_empty(),
+        "{:?}",
+        valid_typed.diagnostics()
+    );
+    assert_eq!(valid_typed.calls().len(), 5);
+    assert!(valid_typed.validate_constants().is_ok());
+
+    let (priv_source, priv_file) = parsed(
+        &mut sources,
+        "enum_companion_priv.ko",
+        "package app\n\
+         enum class Color {\n\
+             Red;\n\
+             companion {\n\
+                 private fun secret(): Color = Color.Red\n\
+             }\n\
+         }\n\
+         fun outside(): Color = Color.secret()",
+    );
+    let priv_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_priv.ko",
+        priv_source,
+        &priv_file,
+    )];
+    let priv_names = validated_names(&sources, &priv_inputs, &name_environment);
+    let priv_typed =
+        check_compilation_unit_types(&sources, &priv_inputs, &priv_names, &type_environment)
+            .expect("private enum companion call stays recoverable");
+    assert_eq!(
+        priv_typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                diagnostic.message().to_owned(),
+                sources.slice(diagnostic.primary_span()).expect("span"),
+            ))
+            .collect::<Vec<_>>(),
+        [(
+            "L0080".to_owned(),
+            "member is private to its declaring classifier".to_owned(),
+            "secret",
+        )]
+    );
+    assert!(priv_typed.validate().is_err());
+
+    let (missing_source, missing_file) = parsed(
+        &mut sources,
+        "enum_companion_missing.ko",
+        "package app\n\
+         enum class Color { Red }\n\
+         fun missing(): Color = Color.Missing",
+    );
+    let missing_inputs = [SourceUnitInput::new(
+        "root",
+        "app/enum_companion_missing.ko",
+        missing_source,
+        &missing_file,
+    )];
+    let index = index_compilation_unit(&sources, &missing_inputs).expect("index missing");
+    let missing_names =
+        resolve_compilation_unit_names(&sources, &missing_inputs, &index, &name_environment)
+            .expect("resolve missing");
+    assert!(missing_names.diagnostics().iter().any(|diagnostic| {
+        diagnostic.code().to_string() == "L0080"
+            && diagnostic.message() == "unresolved enum case value"
+            && sources.slice(diagnostic.primary_span()) == Ok("Missing")
+    }));
+    assert!(missing_names.validate().is_err());
+}

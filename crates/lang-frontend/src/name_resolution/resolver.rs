@@ -720,9 +720,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Enum member syntax can denote a companion constant; defer its selection/visibility
+    /// Enum member syntax can denote a companion constant or method; defer its selection/visibility
     /// to Phase 2 instead of publishing an erroneous unresolved-case diagnostic.
-    fn has_companion_constant(
+    fn has_companion_member(
         &self,
         root: SymbolId,
         name: &str,
@@ -742,11 +742,15 @@ impl<'a> Resolver<'a> {
                 let Item::Companion(companion) = self.unwrapped_associated_item(member)? else {
                     continue;
                 };
-                for &constant in &companion.body.members {
+                for &associated in &companion.body.members {
                     if let Item::Constant {
                         name: NameMarker::Present(span),
                         ..
-                    } = self.unwrapped_associated_item(constant)?
+                    }
+                    | Item::Function {
+                        name: NameMarker::Present(span),
+                        ..
+                    } = self.unwrapped_associated_item(associated)?
                         && self.sources.slice(*span)? == name
                     {
                         return Ok(true);
