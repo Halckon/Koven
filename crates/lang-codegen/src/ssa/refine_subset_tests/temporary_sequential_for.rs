@@ -1209,13 +1209,10 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
         assert_sequential_provider_break_and_exhaustion(function, *owner);
     }
 
-    let other_exit = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { continue }");
+    let other_exit = SOURCE.replace("if (item == 2) { break }", "if (item == 2) { return }");
     assert_ne!(other_exit, SOURCE);
     let (lowered, refined) = route(&other_exit);
-    assert!(
-        !refined,
-        "Continue does not have the closed provider Break proof"
-    );
+    assert!(!refined, "Return still needs a caller-exit cleanup proof");
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
 
     let native = crate::native_tests::emit_link_and_run("factory-array-break.ko", SOURCE, "main");
@@ -1223,4 +1220,261 @@ fun main(): Unit { f(); observe(true); println("between"); observe(false) }"#;
         &native,
         b"make\nproduce\nvisit\nbetween\nproduce\nvisit\nvisit\n",
     );
+}
+
+#[test]
+fn factory_array_continue_reuses_the_actual_provider_and_advances_its_cursor() {
+    use super::routing::{from_same_producer, routes_from_entry};
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, parameter},
+        model::{
+            BinaryOperator, ComparisonOperator, EntityId, LoanKind, Operation, ScalarConstant,
+            TerminatorKind,
+        },
+    };
+
+    const SOURCE: &str = r#"fun make(seed: Int): Array<Int> { println("make"); return arrayOf(seed, 8) }
+fun f(): Unit {
+    for (item in make(7)) {
+        if (item == 7) { continue }
+        println("visit")
+    }
+}
+fun main(): Unit { f() }"#;
+
+    let (program, routes) = routes_from_entry(SOURCE, "main");
+    let program = program.expect("ordinary Unit lowers the original Continue edge");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("actual f");
+    assert!(routes.contains(&function.name), "{routes:?}");
+    crate::ssa::verify::verify_program(&program).unwrap();
+
+    let [call] = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::DirectCall { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the factory is evaluated once");
+    };
+    let [EntityId::Value(provider_owner)] = call.results.as_slice() else {
+        panic!("the original factory result");
+    };
+    let Operation::DirectCall { arguments, .. } = &call.operation else {
+        unreachable!()
+    };
+    let [EntityId::Loan(factory_argument)] = arguments.as_slice() else {
+        panic!("the original scalar Borrow argument");
+    };
+    let preheader = instructions(function, call.block).unwrap();
+    let starts_at = preheader.iter().position(|i| i.id == call.id).unwrap();
+    let argument_ends = preheader
+        .iter()
+        .enumerate()
+        .filter_map(|(index, i)| {
+            (i.operation
+                == (Operation::BorrowEnd {
+                    loan: *factory_argument,
+                }))
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let [arg_end] = argument_ends.as_slice() else {
+        panic!("one actual short loan end");
+    };
+    let (root_at, root) = preheader
+        .iter()
+        .enumerate()
+        .find_map(|(index, i)| match (&i.operation, i.results.as_slice()) {
+            (Operation::RootPlace { owner }, [EntityId::Place(place)])
+                if owner == provider_owner =>
+            {
+                Some((index, *place))
+            }
+            _ => None,
+        })
+        .expect("iteration root is the direct factory result");
+    assert!(starts_at < *arg_end && *arg_end < root_at);
+    let shared_of = |place| {
+        function
+            .instructions
+            .iter()
+            .find_map(|i| match (&i.operation, i.results.as_slice()) {
+                (
+                    Operation::BorrowBegin {
+                        place: origin,
+                        kind: LoanKind::Shared,
+                    },
+                    [loan @ EntityId::Loan(_)],
+                ) if *origin == place => Some(*loan),
+                _ => None,
+            })
+            .expect("actual shared loan")
+    };
+    let source = shared_of(root);
+    let (element, cursor) = function
+        .instructions
+        .iter()
+        .find_map(|i| match (&i.operation, i.results.as_slice()) {
+            (Operation::ContainerElementPlace { owner, index }, [EntityId::Place(place)])
+                if from_same_producer(function, *owner, source) =>
+            {
+                Some((*place, *index))
+            }
+            _ => None,
+        })
+        .expect("element and cursor of the same provider");
+    let element = shared_of(element);
+    let header = function.blocks.iter().find(|b|
+        matches!(b.terminator.as_ref().map(|t| &t.kind), Some(TerminatorKind::Conditional { when_true, .. })
+            if function.block(when_true.target).is_some_and(|body|
+                body.instructions.iter().any(|id| matches!(function.instruction(*id).unwrap().operation,
+                    Operation::ContainerElementPlace { index, .. } if index == cursor))))
+    ).expect("the actual provider header");
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &header.terminator.as_ref().unwrap().kind
+    else {
+        unreachable!()
+    };
+    let header_test = instructions(function, header.id)
+        .unwrap()
+        .into_iter()
+        .find(|inst| inst.results == [EntityId::Value(*condition)])
+        .expect("actual provider header condition");
+    let Operation::Compare {
+        operator: ComparisonOperator::LessThan,
+        left: header_cursor,
+        ..
+    } = header_test.operation
+    else {
+        panic!("the real provider bound comparison")
+    };
+    let (_, cursor_slot) = parameter(function, EntityId::Value(header_cursor)).unwrap();
+    let (element_block, element_cursor_slot) =
+        parameter(function, EntityId::Value(cursor)).unwrap();
+    assert_eq!(element_block, when_true.target);
+    assert_eq!(
+        when_true.arguments[element_cursor_slot],
+        EntityId::Value(header_cursor)
+    );
+
+    let qualified_start = "package p\n".len() + SOURCE.find("continue").unwrap();
+    let back = function.blocks.iter().find(|block|
+        block.terminator.as_ref().is_some_and(|term| term.origin.span().start() == qualified_start
+            && matches!(&term.kind, TerminatorKind::Branch(edge) if edge.target == header.id))
+    ).expect("the actual qualified Continue branches to the same header");
+    let TerminatorKind::Branch(edge) = &back.terminator.as_ref().unwrap().kind else {
+        unreachable!()
+    };
+    let on_back = instructions(function, back.id).unwrap();
+    let closes = on_back
+        .iter()
+        .enumerate()
+        .filter_map(|(position, i)| match i.operation {
+            Operation::BorrowEnd { loan }
+                if from_same_producer(function, EntityId::Loan(loan), element) =>
+            {
+                Some(position)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [closes] = closes.as_slice() else {
+        panic!("Continue ends its own current element exactly once")
+    };
+    let advances = on_back
+        .iter()
+        .enumerate()
+        .filter_map(|(position, i)| match (&i.operation, i.results.as_slice()) {
+            (
+                Operation::Binary {
+                    operator: BinaryOperator::Add,
+                    right,
+                    ..
+                },
+                [next @ EntityId::Value(_)],
+            ) if edge.arguments[cursor_slot] == *next
+                && preheader.iter().any(|candidate| {
+                    matches!(
+                        candidate.operation,
+                        Operation::Constant(ScalarConstant::Integer(1))
+                    ) && matches!(candidate.results.as_slice(), [one]
+                        if from_same_producer(function, EntityId::Value(*right), *one))
+                }) =>
+            {
+                Some(position)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [advance] = advances.as_slice() else {
+        panic!("Continue advances a real carried cursor")
+    };
+    assert!(closes < advance);
+    assert!(
+        edge.arguments
+            .iter()
+            .copied()
+            .any(|actual| from_same_producer(function, actual, source))
+    );
+    assert!(
+        edge.arguments
+            .iter()
+            .copied()
+            .any(|actual| from_same_producer(function, actual, EntityId::Value(*provider_owner)))
+    );
+
+    let root_drops = function
+        .instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::Drop { owner }
+                if from_same_producer(
+                    function,
+                    EntityId::Value(owner),
+                    EntityId::Value(*provider_owner),
+                ) =>
+            {
+                Some(i)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [drop] = root_drops.as_slice() else {
+        panic!("only exhaustion drops the original provider");
+    };
+    assert_eq!(drop.block, when_false.target);
+    let exhaustion = instructions(function, drop.block).unwrap();
+    let drop_at = exhaustion.iter().position(|i| i.id == drop.id).unwrap();
+    let ends = exhaustion
+        .iter()
+        .enumerate()
+        .filter_map(|(index, i)| match i.operation {
+            Operation::BorrowEnd { loan }
+                if from_same_producer(function, EntityId::Loan(loan), source) =>
+            {
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [end] = ends.as_slice() else {
+        panic!("unique exhaustion end of the same provider");
+    };
+    assert!(*end < drop_at);
+
+    let unsupported = SOURCE.replace("{ continue }", "{ return }");
+    let (program, refined) = route(&unsupported);
+    assert!(!refined, "Return still needs a distinct caller-exit proof");
+    crate::ssa::verify::verify_program(&program.expect("valid Return on Compatibility")).unwrap();
+
+    let output =
+        crate::native_tests::emit_link_and_run("factory-array-continue.ko", SOURCE, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&output, b"make\nvisit\n");
 }

@@ -5,7 +5,7 @@ use lang_frontend::{
     ast::StatementId,
     ownership_checking::{
         LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
-        UnitIterationExitKind::{Break, Exhaustion, Fallthrough},
+        UnitIterationExitKind::{Break, Continue, Exhaustion, Fallthrough},
         UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
     },
     parser::{CallArgument, Expression, LiteralKind, Statement, StringPart},
@@ -16,6 +16,13 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
+
+#[derive(Clone, Copy)]
+enum TemporaryArrayEdges {
+    Normal,
+    Break,
+    BreakOrContinue,
+}
 
 impl Checker<'_, '_> {
     pub(super) fn standalone_scalar_array_for(
@@ -106,7 +113,12 @@ impl Checker<'_, '_> {
             if matches!((first.kind(), second.kind()),
                 (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)));
         if literal_source {
-            return normal_edges || self.standalone_temporary_array_edges(statement, plan, true);
+            return normal_edges
+                || self.standalone_temporary_array_edges(
+                    statement,
+                    plan,
+                    TemporaryArrayEdges::Break,
+                );
         }
         if !self.standalone_array_owned_call(
             source,
@@ -115,11 +127,15 @@ impl Checker<'_, '_> {
         ) {
             return false;
         }
-        let break_edges =
-            !normal_edges && self.standalone_temporary_array_edges(statement, plan, true);
-        (normal_edges || break_edges)
+        let explicit_edges = !normal_edges
+            && self.standalone_temporary_array_edges(
+                statement,
+                plan,
+                TemporaryArrayEdges::BreakOrContinue,
+            );
+        (normal_edges || explicit_edges)
             && (arguments.is_empty()
-                || ((break_edges || self.standalone_temporary_array_cleanup(statement, plan))
+                || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
                     && self.standalone_array_scalar_borrow_arguments(source, arguments)))
     }
 
@@ -128,14 +144,14 @@ impl Checker<'_, '_> {
         statement: StatementId,
         plan: &UnitIterationOwnershipPlan,
     ) -> bool {
-        self.standalone_temporary_array_edges(statement, plan, false)
+        self.standalone_temporary_array_edges(statement, plan, TemporaryArrayEdges::Normal)
     }
 
     fn standalone_temporary_array_edges(
         &self,
         statement: StatementId,
         plan: &UnitIterationOwnershipPlan,
-        allow_break: bool,
+        permitted: TemporaryArrayEdges,
     ) -> bool {
         let id = UnitStatementId::new(self.inputs.source_unit, statement);
         let source = plan.descriptor().source();
@@ -158,7 +174,7 @@ impl Checker<'_, '_> {
         };
         let mut fallthrough = false;
         let mut exhaustion = false;
-        let mut breaks = std::collections::HashSet::new();
+        let mut jumps = std::collections::HashSet::new();
         for exit in plan.exits() {
             let point = exit.point();
             match exit.kind() {
@@ -177,10 +193,10 @@ impl Checker<'_, '_> {
                     exhaustion = true
                 }
                 Break(jump)
-                    if allow_break
+                    if !matches!(permitted, TemporaryArrayEdges::Normal)
                         && jump.source_unit() == self.inputs.source_unit
                         && point == UnitDropPoint::ControlTransfer(jump)
-                        && breaks.insert(jump) =>
+                        && jumps.insert(jump) =>
                 {
                     let [Action::EndElement(provider), tail @ ..] =
                         strip_element_binding(id, *binding, exit.actions())
@@ -191,14 +207,25 @@ impl Checker<'_, '_> {
                         return false;
                     }
                 }
+                // Continue closes the current element, not the provider. The
+                // ordinary jump executor advances the cursor on this same edge
+                // and preserves the temporary and its source loan on the backedge.
+                Continue(jump)
+                    if matches!(permitted, TemporaryArrayEdges::BreakOrContinue)
+                        && jump.source_unit() == self.inputs.source_unit
+                        && point == UnitDropPoint::ControlTransfer(jump)
+                        && jumps.insert(jump)
+                        && matches!(strip_element_binding(id, *binding, exit.actions()),
+                            [Action::EndElement(provider)] if *provider == id) => {}
                 _ => return false,
             }
         }
         exhaustion
-            && if allow_break {
-                !breaks.is_empty()
-            } else {
-                fallthrough
+            && match permitted {
+                TemporaryArrayEdges::Normal => fallthrough,
+                TemporaryArrayEdges::Break | TemporaryArrayEdges::BreakOrContinue => {
+                    !jumps.is_empty()
+                }
             }
     }
 
