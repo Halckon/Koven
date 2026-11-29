@@ -61,7 +61,7 @@ enum Phase {
     },
     RangePrefix([UnitLoanFact; 3]),
     RangeFirstDelivered {
-        prefix: [UnitLoanFact; 3],
+        prefix: Box<[UnitLoanFact; 3]>,
         list: [UnitLoanFact; 2],
     },
     Poisoned,
@@ -74,7 +74,7 @@ struct Row {
 }
 
 enum Undo {
-    Row(Expr, Option<Row>),
+    Row(Expr, Option<Box<Row>>),
     Locator(Expr),
 }
 
@@ -104,7 +104,7 @@ impl Tracker {
         while self.undo.len() > checkpoint {
             match self.undo.pop().unwrap() {
                 Undo::Row(outer, Some(previous)) => {
-                    self.rows.insert(outer, previous);
+                    self.rows.insert(outer, *previous);
                 }
                 Undo::Row(outer, None) => {
                     self.rows.remove(&outer);
@@ -118,8 +118,8 @@ impl Tracker {
 
     fn set(&mut self, row: Row) {
         let outer = row.site.outer;
-        self.undo
-            .push(Undo::Row(outer, self.rows.insert(outer, row)));
+        let previous = self.rows.insert(outer, row).map(Box::new);
+        self.undo.push(Undo::Row(outer, previous));
     }
 
     fn poison(&mut self, outer: Expr) {
@@ -246,7 +246,7 @@ impl Tracker {
             self.set(Row {
                 site: site.clone(),
                 phase: Phase::RangeFirstDelivered {
-                    prefix: prefix.clone(),
+                    prefix: Box::new(prefix.clone()),
                     list: [child, source],
                 },
             });

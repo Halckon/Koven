@@ -100,11 +100,13 @@ impl<'a> CallablePlanner<'a> {
         let site = call.expression();
         let mut scoped_argument = |ordinal| {
             let delivery = scoped_owned::delivery(
-                site.source_unit(),
-                self.parsed[site.source_unit().index()],
-                self.typed,
-                self.owned,
-                &self.scoped_evidence,
+                &scoped_owned::CheckedSource {
+                    source: site.source_unit(),
+                    parsed: self.parsed[site.source_unit().index()],
+                    typed: self.typed,
+                    owned: self.owned,
+                    evidence: &self.scoped_evidence,
+                },
                 call,
                 worker,
                 ordinal,

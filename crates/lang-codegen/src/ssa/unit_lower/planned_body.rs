@@ -61,34 +61,14 @@ impl PlannedBodyContext<'_> {
             plan.instance.source_unit(),
             plan.function_item,
         )) {
-            return closure::nested_planned::lower(
-                module,
-                types,
-                sources,
-                parsed,
-                names,
-                typed,
-                source_plan,
-                function_ids,
-                plan,
-                scoped,
-            );
+            return closure::nested_planned::lower(self, module, types, plan, scoped);
         }
         if let Some(facts) = owned.conditional_break(
             typed,
             UnitItemId::new(plan.instance.source_unit(), plan.function_item),
         ) {
             return closure::rotating_outer::checked_shared::conditional_break::lower(
-                module,
-                sources,
-                parsed,
-                names,
-                typed,
-                source_plan,
-                function_ids,
-                types,
-                plan,
-                &facts,
+                self, module, types, plan, &facts,
             );
         }
         if let Some(readiness) =
@@ -97,16 +77,7 @@ impl PlannedBodyContext<'_> {
             // The residue intentionally lacks this scope's provider/drop rows.
             // A named failure is terminal; there is no compatibility fallback.
             return closure::rotating_outer::checked_shared::lower(
-                module,
-                sources,
-                parsed,
-                names,
-                typed,
-                source_plan,
-                function_ids,
-                types,
-                plan,
-                readiness,
+                self, module, types, plan, readiness,
             );
         }
         if let lang_frontend::type_checking::UnitCallableTarget::Declaration(owner) =
@@ -118,16 +89,7 @@ impl PlannedBodyContext<'_> {
             )
         {
             return closure::rotating_outer::checked_shared::direct::lower(
-                module,
-                sources,
-                parsed,
-                names,
-                typed,
-                source_plan,
-                function_ids,
-                types,
-                plan,
-                receipt,
+                self, module, types, plan, receipt,
             );
         }
         let references = symbol_references(names, plan.instance.source_unit(), Namespace::Value);

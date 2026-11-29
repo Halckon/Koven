@@ -2,7 +2,10 @@
 use super::*;
 use crate::ownership_checking::compilation_unit::{
     formed_tests::Fixture,
-    owner_transport_tests::terminal_return::{BRANCH_RETIREMENT, SOURCES, retirement_indexes},
+    owner_transport_tests::{
+        read_only_capture::clone_capture_return,
+        terminal_return::{BRANCH_RETIREMENT, SOURCES, retirement_indexes},
+    },
 };
 
 fn replay(observation: &UnitOwnerObservation, events: &[UnitOwnerTransportEvent]) -> Option<bool> {
@@ -34,8 +37,14 @@ fn replay(observation: &UnitOwnerObservation, events: &[UnitOwnerTransportEvent]
 #[test]
 fn location_replay_propagates_terminal_forks_and_rejects_all_successors() {
     for index in [0, 1, 4, 6] {
-        let fixture = Fixture::new(&[("root.ko", SOURCES[index].0)]);
+        let text = clone_capture_return(SOURCES[index].0);
+        let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
+        assert!(
+            owned.clone().validate().is_ok(),
+            "{:?}",
+            owned.diagnostics()
+        );
         let observation = &owned.owner_observations()[0];
         assert_eq!(observation.status(), UnitOwnerObservationStatus::Complete);
         assert_eq!(replay(observation, observation.events()), Some(false));

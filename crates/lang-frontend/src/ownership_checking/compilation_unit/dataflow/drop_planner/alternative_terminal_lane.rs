@@ -2,6 +2,17 @@
 use super::{owner_cleanup::OwnerTeardown, *};
 use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
 
+/// Holds both authenticated terminal lanes together across the planner boundary.
+#[derive(Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(in crate::ownership_checking::compilation_unit) struct TerminalPlanPair(Box<[Plan; 2]>);
+
+impl TerminalPlanPair {
+    pub(in crate::ownership_checking::compilation_unit) fn into_boxed(self) -> Box<[Plan; 2]> {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Site {
     scope: UnitStatementId,
@@ -435,7 +446,8 @@ impl DropPlanner<'_, '_> {
             replay.alternative_terminal.take()?.finish()
         };
         if let (Some(left), Some(right)) = (run(0, left), run(1, right)) {
-            self.alternative_terminals.push(Box::new([left, right]));
+            self.alternative_terminals
+                .push(TerminalPlanPair(Box::new([left, right])));
         }
     }
 }

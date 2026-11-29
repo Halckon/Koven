@@ -452,10 +452,13 @@ fn declare_physical_variants(
             module,
             &identity,
             signature.clone(),
-            (token, wrapper),
-            source.body,
-            source.return_type,
-            source.span,
+            token,
+            declaration::OwnedVariantSource {
+                expression: wrapper,
+                body: source.body,
+                return_type: source.return_type,
+                span: source.span,
+            },
             vec![CapturePlan {
                 symbol: child,
                 unit_ty: source.capture_type,

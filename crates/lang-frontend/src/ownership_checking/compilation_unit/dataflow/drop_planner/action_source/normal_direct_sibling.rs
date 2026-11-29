@@ -79,43 +79,48 @@ impl NormalDirectSibling {
         {
             return false;
         }
-        let resolve = || {
-            let checker = planner.checker;
-            let call = expression(planner, stmt)?;
-            let Expression::Call { arguments, .. } =
-                checker.parsed.ast().expressions().get(call).ok()?.payload()
-            else {
-                return None;
-            };
-            let [argument] = arguments.as_slice() else {
-                return None;
-            };
-            let call = checker.unit_expression(call);
-            let typed = checker.typed.call(call)?;
-            let [formal] = typed.arguments() else {
-                return None;
-            };
-            (name(planner, argument.value)? == self.backing.symbol
-                && argument.named_prefix.is_none()
-                && argument.mode_marker.is_none()
-                && formal.argument_index() == 0
-                && formal.parameter_index() == 0
-                && formal.mode() == ParameterMode::Value
-                && !formal.crosses_thread()
-                && matches!(typed.target(), UnitCallTarget::Declaration(_))
-                && typed.receiver().is_none()
-                && !typed.aborts()
-                && typed.result_source() == CallableResultSource::Owned
-                && checker.typed.types().get(typed.return_type())
-                    == Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
-            .then_some((
-                UnitStatementId::new(call.source_unit(), stmt),
-                call,
-                checker.unit_expression(argument.value),
-            ))
-        };
-        self.delivery = resolve();
+        self.delivery = self.resolve_delivery(planner, stmt);
         self.delivery.is_some()
+    }
+
+    fn resolve_delivery(
+        &self,
+        planner: &DropPlanner<'_, '_>,
+        stmt: StatementId,
+    ) -> Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)> {
+        let checker = planner.checker;
+        let call = expression(planner, stmt)?;
+        let Expression::Call { arguments, .. } =
+            checker.parsed.ast().expressions().get(call).ok()?.payload()
+        else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let call = checker.unit_expression(call);
+        let typed = checker.typed.call(call)?;
+        let [formal] = typed.arguments() else {
+            return None;
+        };
+        (name(planner, argument.value)? == self.backing.symbol
+            && argument.named_prefix.is_none()
+            && argument.mode_marker.is_none()
+            && formal.argument_index() == 0
+            && formal.parameter_index() == 0
+            && formal.mode() == ParameterMode::Value
+            && !formal.crosses_thread()
+            && matches!(typed.target(), UnitCallTarget::Declaration(_))
+            && typed.receiver().is_none()
+            && !typed.aborts()
+            && typed.result_source() == CallableResultSource::Owned
+            && checker.typed.types().get(typed.return_type())
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+        .then_some((
+            UnitStatementId::new(call.source_unit(), stmt),
+            call,
+            checker.unit_expression(argument.value),
+        ))
     }
 
     pub(super) fn observe_take(

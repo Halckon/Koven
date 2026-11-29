@@ -122,6 +122,13 @@ pub(super) fn allow(
     }
 }
 
+type DerivedBreakEvidence = (
+    UnitSymbolId,
+    UnitSymbolId,
+    Control,
+    Option<(UnitExpressionId, DerivedNamedRangeReturn)>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn prove<'a>(
     file: &ParsedFile,
@@ -134,12 +141,7 @@ fn prove<'a>(
     facts: &branch_child::Index<'_>,
     owned: &dyn UnitPreflightFacts,
     returns: &HashMap<UnitStatementId, DerivedNamedRangeReturn>,
-) -> Option<(
-    UnitSymbolId,
-    UnitSymbolId,
-    Control,
-    Option<(UnitExpressionId, DerivedNamedRangeReturn)>,
-)> {
+) -> Option<DerivedBreakEvidence> {
     let ast = file.ast();
     let id = |expression| UnitExpressionId::new(unit, expression);
     let stmt = |statement| UnitStatementId::new(unit, statement);

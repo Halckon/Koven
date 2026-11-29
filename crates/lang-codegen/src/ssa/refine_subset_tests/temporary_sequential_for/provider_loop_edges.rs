@@ -490,17 +490,13 @@ fn assert_sequential_provider_continue_and_exhaustion(
     let root_drops = function
         .instructions
         .iter()
-        .filter_map(|i| match i.operation {
-            Operation::Drop { owner: dropped }
-                if from_same_producer(
-                    function,
-                    EntityId::Value(dropped),
-                    EntityId::Value(owner),
-                ) =>
-            {
-                Some(i)
-            }
-            _ => None,
+        .filter(|i| {
+            matches!(i.operation, Operation::Drop { owner: dropped }
+            if from_same_producer(
+                function,
+                EntityId::Value(dropped),
+                EntityId::Value(owner),
+            ))
         })
         .collect::<Vec<_>>();
     let [drop] = root_drops.as_slice() else {

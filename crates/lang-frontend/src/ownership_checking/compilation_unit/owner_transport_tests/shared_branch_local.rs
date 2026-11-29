@@ -125,7 +125,8 @@ fn shared_capture_formed_and_retired_inside_if_is_observed() {
 #[test]
 fn branch_local_shared_capture_does_not_admit_escaping_or_other_kinds() {
     for text in BOUNDARIES {
-        let owned = checked(text);
+        let legal = super::read_only_capture::clone_capture_return(text);
+        let owned = checked(&legal);
         let observation = &owned.owner_observations()[0];
         assert!(
             matches!(

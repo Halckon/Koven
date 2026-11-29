@@ -11,31 +11,28 @@ use crate::ssa::{
     unit_lower::{
         FunctionPlan, FunctionPlanBody,
         closure::{capture_layout, declaration},
+        planned_body::PlannedBodyContext,
         symbol_references,
         type_lower::UnitTypeLowering,
     },
     unit_plan::UnitFunctionInstanceKey,
 };
-use lang_frontend::{
-    name_resolution::{Namespace, ValidatedCompilationUnitNames},
-    ownership_checking::UnitDirectSharedDeclaration,
-    parser::ParsedFile,
-    source::SourceMap,
-};
+use lang_frontend::{name_resolution::Namespace, ownership_checking::UnitDirectSharedDeclaration};
 use std::collections::BTreeMap;
 
 pub(in crate::ssa::unit_lower) fn lower(
+    context: &PlannedBodyContext<'_>,
     module: &mut Module,
-    sources: &SourceMap,
-    parsed: &ParsedFile,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    source_plan: &UnitCallablePlan,
-    function_ids: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     types: &mut UnitTypeLowering,
     plan: FunctionPlan,
     receipt: &UnitDirectSharedDeclaration,
 ) -> Result<(), LoweringError> {
+    let sources = context.sources;
+    let parsed = context.parsed_by_source[plan.instance.source_unit().index()];
+    let names = context.names;
+    let typed = context.typed;
+    let source_plan = context.source_plan;
+    let function_ids = context.function_ids;
     let span = plan.instance.span();
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
     let UnitCallableTarget::Declaration(owner) = plan.instance.key().target() else {

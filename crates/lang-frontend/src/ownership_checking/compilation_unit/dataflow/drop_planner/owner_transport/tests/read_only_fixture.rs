@@ -4,7 +4,19 @@ use crate::diagnostic::DiagnosticDetail;
 
 pub(super) fn legalize(original: &str) -> String {
     let mut expected = Vec::new();
-    for symbol in ["a", "text", "first", "second", "sibling_text"] {
+    for symbol in [
+        "a",
+        "text",
+        "first",
+        "second",
+        "sibling_text",
+        "local",
+        "chosen",
+        "previous",
+        "forwarded",
+        "source_a",
+        "source_b",
+    ] {
         let fragment = format!("move {{ {symbol} }}");
         expected.extend(
             original

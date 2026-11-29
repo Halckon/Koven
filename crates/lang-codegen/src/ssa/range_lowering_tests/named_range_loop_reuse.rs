@@ -323,7 +323,7 @@ fn assert_conditional_jump_ssa(source: &str, verify_continue_backedge: bool) {
                 "package app\nimport koven.algorithms.take\n{source}"
             ))
         } else {
-            memory_unit_with_entry(&source)
+            memory_unit_with_entry(source)
         };
         verify_program(&program).unwrap();
         let module = program.module(entry.module()).unwrap();
@@ -434,7 +434,7 @@ fn assert_return_cleanup_ssa(source: &str) {
                 "package app\nimport koven.algorithms.take\n{source}"
             ))
         } else {
-            memory_unit_with_entry(&source)
+            memory_unit_with_entry(source)
         };
         verify_program(&program).unwrap();
         let module = program.module(entry.module()).unwrap();

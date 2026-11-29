@@ -275,16 +275,25 @@ struct ScopeIndexes<'facts> {
         >,
     >,
 }
+struct BindingControls<'check, 'facts> {
+    allowed: Option<std::collections::BTreeSet<usize>>,
+    observer_loops: &'check std::collections::BTreeSet<usize>,
+    scope_indexes: Option<&'check ScopeIndexes<'facts>>,
+}
+
 fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     owned: &'facts dyn UnitPreflightFacts,
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
-    mut allowed_controls: Option<std::collections::BTreeSet<usize>>,
-    observer_loops: &std::collections::BTreeSet<usize>,
-    scope_indexes: Option<&ScopeIndexes<'facts>>,
+    controls: BindingControls<'_, 'facts>,
 ) -> Result<(), LoweringError> {
+    let BindingControls {
+        allowed: mut allowed_controls,
+        observer_loops,
+        scope_indexes,
+    } = controls;
     if file.source_id() != fact.marker_span().source_id() {
         return Err(lowering_error(
             LoweringErrorKind::MissingFact,
@@ -820,9 +829,11 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     typed,
                     owned,
                     fact,
-                    Some(allowed),
-                    &loops,
-                    Some(&scope_indexes),
+                    BindingControls {
+                        allowed: Some(allowed),
+                        observer_loops: &loops,
+                        scope_indexes: Some(&scope_indexes),
+                    },
                 )?;
             }
             Some(ordinary_local::Policy::NarrowedWhen) => {
@@ -890,9 +901,11 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     typed,
                     owned,
                     fact,
-                    allowed,
-                    &Default::default(),
-                    Some(&scope_indexes),
+                    BindingControls {
+                        allowed,
+                        observer_loops: &Default::default(),
+                        scope_indexes: Some(&scope_indexes),
+                    },
                 )?;
             }
             _ => {}

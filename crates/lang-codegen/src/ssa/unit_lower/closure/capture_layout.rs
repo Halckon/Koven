@@ -432,19 +432,23 @@ fn thin_factory_leaf(
     .then_some(())
 }
 
+/// Actual source and checked selection inputs for an owned thin capture.
+pub(super) struct ThinChoiceSource<'a> {
+    pub(super) parsed: &'a ParsedFile,
+    pub(super) layouts: &'a CallableLayouts,
+    pub(super) token: SourceToken,
+    pub(super) source_plan: Option<&'a crate::ssa::unit_plan::UnitCallablePlan>,
+    pub(super) names: &'a ValidatedCompilationUnitNames,
+    pub(super) typed: &'a CompilationUnitTypes,
+    pub(super) owned: &'a dyn UnitLoweringFacts,
+    pub(super) locals: &'a Initializers,
+}
+
 /// Admit an authenticated thin choice whose selected pointer retains its real
 /// address. The ordinary if builder and whole-program verifier still own CFG.
 pub(super) fn owned_thin_choice(
     module: &Module,
-    parsed: &ParsedFile,
-    (layouts, token): (&CallableLayouts, SourceToken),
-    source_plan: Option<&crate::ssa::unit_plan::UnitCallablePlan>,
-    (names, typed, owned): (
-        &ValidatedCompilationUnitNames,
-        &CompilationUnitTypes,
-        &dyn UnitLoweringFacts,
-    ),
-    locals: &Initializers,
+    source: ThinChoiceSource<'_>,
     symbol: UnitSymbolId,
     concrete: UnitTypeId,
     (scope, capture): (Span, Span),
@@ -452,6 +456,16 @@ pub(super) fn owned_thin_choice(
 ) -> Option<CapturedLayout> {
     use crate::ssa::model::{Ownership, SsaTypeKind};
     use lang_frontend::parser::Statement;
+    let ThinChoiceSource {
+        parsed,
+        layouts,
+        token,
+        source_plan,
+        names,
+        typed,
+        owned,
+        locals,
+    } = source;
     let source = symbol.source_unit();
     let unit = names.names().source_units().get(source.index())?;
     let declaration = unit.resolution().symbols().get(symbol.symbol().index())?;

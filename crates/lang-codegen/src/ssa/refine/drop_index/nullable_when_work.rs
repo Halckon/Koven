@@ -1,11 +1,13 @@
 //! Work counts at ordinary nullable When refinement, not wall-clock timings.
 use std::{cell::Cell, fmt::Write};
 
+type NullableWhenWork = (usize, usize, usize, usize, usize);
+
 thread_local! {
-    static COUNTS: Cell<Option<(usize, usize, usize, usize, usize)>> = const { Cell::new(None) };
+    static COUNTS: Cell<Option<NullableWhenWork>> = const { Cell::new(None) };
 }
 
-pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize, usize, usize))) {
+pub(super) fn visit(update: impl FnOnce(&mut NullableWhenWork)) {
     COUNTS.with(|counts| {
         if let Some(mut value) = counts.get() {
             update(&mut value);
@@ -14,7 +16,7 @@ pub(super) fn visit(update: impl FnOnce(&mut (usize, usize, usize, usize, usize)
     });
 }
 
-fn measure(work: impl FnOnce()) -> (usize, usize, usize, usize, usize) {
+fn measure(work: impl FnOnce()) -> NullableWhenWork {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

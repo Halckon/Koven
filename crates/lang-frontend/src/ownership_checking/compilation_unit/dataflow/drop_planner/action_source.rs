@@ -134,10 +134,10 @@ enum Record {
     BorrowConsumerRetired {
         transfer: Option<ActionHandle>,
         acquisition: Option<ActionHandle>,
-        transaction: crate::ownership_checking::UnitBorrowCallTransportFact,
+        transaction: Box<crate::ownership_checking::UnitBorrowCallTransportFact>,
     },
     BorrowForwardHandoff {
-        transaction: crate::ownership_checking::UnitBorrowForwardTransportFact,
+        transaction: Box<crate::ownership_checking::UnitBorrowForwardTransportFact>,
         cause: Option<super::borrow_forward_transport::ForwardCause>,
         completed: Option<super::borrow_forward_transport::ForwardScope>,
     },
@@ -419,7 +419,7 @@ impl ActionSource {
         self.records.push(Record::BorrowConsumerRetired {
             acquisition,
             transfer,
-            transaction,
+            transaction: Box::new(transaction),
         });
     }
 
@@ -429,7 +429,7 @@ impl ActionSource {
         self.records
             .iter()
             .filter_map(|record| match record {
-                Record::BorrowConsumerRetired { transaction, .. } => Some(transaction.clone()),
+                Record::BorrowConsumerRetired { transaction, .. } => Some((**transaction).clone()),
                 _ => None,
             })
             .collect()
@@ -446,7 +446,7 @@ impl ActionSource {
         self.record_forward_region_handoff(completed, handle);
         // This is the unique old-table source, even with observation disabled.
         self.records.push(Record::BorrowForwardHandoff {
-            transaction,
+            transaction: Box::new(transaction),
             cause,
             completed,
         });
@@ -458,7 +458,7 @@ impl ActionSource {
         self.records
             .iter()
             .filter_map(|record| match record {
-                Record::BorrowForwardHandoff { transaction, .. } => Some(transaction.clone()),
+                Record::BorrowForwardHandoff { transaction, .. } => Some((**transaction).clone()),
                 _ => None,
             })
             .collect()

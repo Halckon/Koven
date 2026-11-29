@@ -95,7 +95,7 @@ impl DropPlanner<'_, '_> {
             point,
             control,
             owner: place.root(),
-            chains: Chains::RangePair([left, right]),
+            chains: Chains::RangePair(Box::new([left, right])),
         });
     }
 }

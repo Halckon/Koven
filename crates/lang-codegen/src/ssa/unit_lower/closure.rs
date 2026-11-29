@@ -543,10 +543,12 @@ pub(in crate::ssa) mod layout {
                     let plans = previous_choice_preflight::declare(
                         module,
                         &closures,
-                        instance.source_token(),
-                        proof,
-                        span,
-                        &capture_facts,
+                        previous_choice_preflight::DeclarationEvidence {
+                            token: instance.source_token(),
+                            proof,
+                            span,
+                            captures: &capture_facts,
+                        },
                         crate::ssa::model::CallableSignature {
                             parameters: callable_parameter_types.clone(),
                             returns: callable_returns.clone(),
@@ -611,11 +613,13 @@ pub(in crate::ssa) mod layout {
                         module,
                         site,
                         owned,
-                        id,
                         &closures,
-                        span,
-                        *body,
-                        return_type,
+                        declaration::OwnedVariantSource {
+                            expression: id,
+                            body: *body,
+                            return_type,
+                            span,
+                        },
                         alternative,
                     )?
                 {
@@ -816,11 +820,19 @@ pub(in crate::ssa) mod layout {
                                 }
                                 capture_layout::owned_thin_choice(
                                     module,
-                                    parsed,
-                                    (&closures, instance.source_token()),
-                                    capture_layout::idle_factory_plan(source_plan, thin_parent),
-                                    (names, typed, owned),
-                                    locals,
+                                    capture_layout::ThinChoiceSource {
+                                        parsed,
+                                        layouts: &closures,
+                                        token: instance.source_token(),
+                                        source_plan: capture_layout::idle_factory_plan(
+                                            source_plan,
+                                            thin_parent,
+                                        ),
+                                        names,
+                                        typed,
+                                        owned,
+                                        locals,
+                                    },
                                     symbol,
                                     concrete,
                                     (

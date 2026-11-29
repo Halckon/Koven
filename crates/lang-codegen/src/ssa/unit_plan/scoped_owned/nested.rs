@@ -135,15 +135,19 @@ fn callable_use(
 }
 
 fn provider_edges(
-    unit: SourceUnitId,
-    parsed: &ParsedFile,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
+    proof: &CheckedSource<'_>,
     provider: StatementId,
     source: ExpressionId,
     flags: UnitSymbolId,
     jump: UnitExpressionId,
 ) -> Option<(UnitStatementId, UnitSymbolId)> {
+    let &CheckedSource {
+        source: unit,
+        parsed,
+        typed,
+        owned,
+        ..
+    } = proof;
     let qualified = UnitStatementId::new(unit, provider);
     let plan = owned.iteration(qualified)?;
     let descriptor = plan.descriptor();
@@ -193,16 +197,19 @@ fn provider_edges(
 }
 
 pub(super) fn worker(
-    unit: SourceUnitId,
-    parsed: &ParsedFile,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
-    evidence: &Evidence,
+    proof: &CheckedSource<'_>,
     validated_names: &ValidatedCompilationUnitNames,
     cb: &UnitCallableParameter,
     flags: &UnitCallableParameter,
     [before, provider, after]: [StatementId; 3],
 ) -> Option<Worker> {
+    let &CheckedSource {
+        source: unit,
+        parsed,
+        typed,
+        owned,
+        evidence,
+    } = proof;
     let source = validated_names.names().source_units().get(unit.index())?;
     if source.source_unit() != unit {
         return None;
@@ -242,16 +249,7 @@ pub(super) fn worker(
         return None;
     };
     let jump = qualified(expression(parsed, *break_stmt)?);
-    let (provider, flag) = provider_edges(
-        unit,
-        parsed,
-        typed,
-        owned,
-        provider,
-        *source,
-        flags_symbol,
-        jump,
-    )?;
+    let (provider, flag) = provider_edges(proof, provider, *source, flags_symbol, jump)?;
     let (list_marker, allocation) = binding(parsed, *list_stmt, VariableKind::Val)?;
     let list = names.binder(list_marker)?;
     let list_ty = typed.symbol_type(list)?;

@@ -320,7 +320,7 @@ fn assert_exact_derived_loop(transfer: &str) {
                     panic!("one backing Drop on the early edge");
                 };
                 assert_eq!(drop.point(), early);
-                actions.push(Action::Drop((*drop).clone()));
+                actions.push(Action::Drop(*(*drop)));
                 let ends = facts
                     .ends()
                     .iter()

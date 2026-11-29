@@ -106,7 +106,7 @@ impl<const N: usize> Retirement<N> {
 }
 
 pub(super) enum AliasRetirement {
-    Shared(Retirement<2>),
+    Shared(Box<Retirement<2>>),
     Owned { unexpected_loan: bool },
 }
 
@@ -482,11 +482,11 @@ impl Checker<'_> {
                 unexpected_loan: false,
             });
         }
-        Some(AliasRetirement::Shared(Retirement {
+        Some(AliasRetirement::Shared(Box::new(Retirement {
             loans: scope.live_pair(state)?,
             removed: [false; 2],
             invalid: false,
-        }))
+        })))
     }
 
     pub(super) fn finish_conditional_alias_retirement(

@@ -107,7 +107,7 @@ pub(super) struct Analysis {
     pub(super) mixed_owned_wrappers: Vec<mixed_owned_wrapper::Completed>,
     pub(super) mixed_break_completed: Vec<mixed_owned_wrapper::mixed_break_site::BreakCompleted>,
     pub(super) comma_when: Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
-    pub(super) alternative_terminals: Vec<Box<[alternative_terminal_lane::Plan; 2]>>,
+    pub(super) alternative_terminals: Vec<alternative_terminal_lane::TerminalPlanPair>,
     pub(super) common_backing_choices: Vec<replacement_choice::common_backing::Receipt>,
     pub(super) replacement_choices: Vec<replacement_choice::Receipt>,
     pub(super) previous_picks: Vec<conditional_alias_cleanup::PreviousPickReceipt>,
@@ -268,7 +268,7 @@ struct DropPlanner<'a, 'checker> {
     comma_when: when_terminal_take::Plans,
     alternative_terminal: Option<alternative_terminal_lane::Lane>,
     alternative_site: Option<alternative_terminal_lane::Site>,
-    alternative_terminals: Vec<Box<[alternative_terminal_lane::Plan; 2]>>,
+    alternative_terminals: Vec<alternative_terminal_lane::TerminalPlanPair>,
 
     #[cfg(test)]
     return_lookup_probe: std::cell::Cell<[usize; 2]>,

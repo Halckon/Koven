@@ -15,6 +15,8 @@ use lang_frontend::{
     type_checking::UnitCallTarget,
 };
 
+type PriorCallLoop = (StatementId, ExpressionId, StatementId);
+
 struct Leaf<'a> {
     formation: UnitExpressionId,
     source: UnitSymbolId,
@@ -22,7 +24,7 @@ struct Leaf<'a> {
     expected: &'a [UnitDropFact],
     sources: &'a [UnitSymbolId],
     actions: &'a [Action; 3],
-    prior_call: Option<(Span, Option<(StatementId, ExpressionId, StatementId)>)>,
+    prior_call: Option<(Span, Option<PriorCallLoop>)>,
 }
 
 type Borrowed = (FunctionId, SsaTypeId, Span);

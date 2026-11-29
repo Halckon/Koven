@@ -134,7 +134,7 @@ impl Checker<'_, '_> {
                 .iter()
                 .filter_map(|&ordinal| end_facts.get(ordinal))
                 .filter(|end| end.loan() == loan && end.point() == point);
-            if !ends.next().is_some_and(|end| end.preceding_drops() == 0) || ends.next().is_some() {
+            if ends.next().is_none_or(|end| end.preceding_drops() != 0) || ends.next().is_some() {
                 return None;
             }
             let drop_facts = inputs.owned.drops();

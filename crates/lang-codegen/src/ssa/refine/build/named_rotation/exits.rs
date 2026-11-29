@@ -7,8 +7,7 @@ impl NamedBuilder<'_> {
         request: Request,
         plan: &UnitRotationBody,
         independent: StatementId,
-        ordinal: usize,
-        role: ExitRole,
+        lane: (usize, ExitRole),
         variant: &crate::ssa::refine::RefineCallable,
         join: BlockRef,
     ) -> Result<(), LoweringError> {
@@ -16,6 +15,7 @@ impl NamedBuilder<'_> {
             ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
             UnitIterationCleanupAction as Action,
         };
+        let (ordinal, role) = lane;
         let (outer, field_facts) = plan.wrapper();
         let (_, span) = self.node(outer.expression())?;
         let missing = || error(LoweringErrorKind::MissingFact, span);

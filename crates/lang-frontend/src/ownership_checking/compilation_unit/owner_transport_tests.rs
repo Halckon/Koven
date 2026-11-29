@@ -10,6 +10,7 @@ pub(super) mod if_observation;
 pub(super) mod loop_boundaries;
 mod loop_closed_model;
 mod loop_continuation_model;
+pub(super) mod read_only_capture;
 pub(super) mod shared_branch_local;
 pub(super) mod shared_capture;
 pub(super) mod shared_return;

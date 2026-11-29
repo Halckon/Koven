@@ -256,25 +256,22 @@ fn assert_exclusive_owner_and_cleanup(run: &crate::ssa::model::Function) {
         }
         None
     };
-    let [true_entry, false_entry] = run
-        .blocks
-        .iter()
-        .filter_map(|block| {
-            let TerminatorKind::Conditional {
-                condition,
-                when_true,
-                when_false,
-            } = &block.terminator.as_ref()?.kind
-            else {
-                return None;
-            };
-            (resolve_flag(*condition) == Some(*flag))
-                .then_some([when_true.target, when_false.target])
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .reduce(|_, _| panic!("exactly one true original selector"))
-        .expect("one real flag dispatch");
+    let mut flag_edges = run.blocks.iter().filter_map(|block| {
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &block.terminator.as_ref()?.kind
+        else {
+            return None;
+        };
+        (resolve_flag(*condition) == Some(*flag)).then_some([when_true.target, when_false.target])
+    });
+    let [true_entry, false_entry] = flag_edges.next().expect("one real flag dispatch");
+    assert!(
+        flag_edges.next().is_none(),
+        "exactly one true original selector"
+    );
     for outer in actual_sites {
         let [EntityId::Value(outer_id)] = outer.results.as_slice() else {
             panic!("one concrete outer environment")

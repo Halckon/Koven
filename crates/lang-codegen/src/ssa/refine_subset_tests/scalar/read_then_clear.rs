@@ -110,7 +110,7 @@ pub(super) fn check_read_then_clear_frontend_facts(source: &str) {
         .collect::<Vec<_>>();
     let old_at_return = at_return
         .iter()
-        .position(|drop| old(drop))
+        .position(old)
         .expect("old owner has a real CallReturn drop");
     assert!(
         end.preceding_drops() <= old_at_return,

@@ -1,37 +1,36 @@
 //! Scoped conditional Break consumes normal planned declarations and reader instances.
 use super::*;
 use crate::ssa::{
-    model::{CallableSignature, FunctionId},
+    model::CallableSignature,
     refine::{
         NamedRotationInputs, NamedRotationThunkRole, RefineCallable, RefineThunk, RefineTypes,
         emit_conditional_break, emit_named_rotation_thunk,
     },
     unit_lower::{
-        FunctionPlan, FunctionPlanBody, closure::declaration, symbol_references,
-        type_lower::UnitTypeLowering,
+        FunctionPlan, FunctionPlanBody, closure::declaration, planned_body::PlannedBodyContext,
+        symbol_references, type_lower::UnitTypeLowering,
     },
-    unit_plan::UnitFunctionInstanceKey,
 };
 use lang_frontend::{
-    name_resolution::{Namespace, ValidatedCompilationUnitNames},
+    name_resolution::Namespace,
     ownership_checking::UnitLoanTarget,
-    parser::{Expression, ParsedFile, Statement},
-    source::SourceMap,
+    parser::{Expression, Statement},
 };
 use std::collections::BTreeMap;
 
 pub(in crate::ssa::unit_lower) fn lower(
+    context: &PlannedBodyContext<'_>,
     module: &mut Module,
-    sources: &SourceMap,
-    parsed: &ParsedFile,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    source_plan: &UnitCallablePlan,
-    function_ids: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     types: &mut UnitTypeLowering,
     plan: FunctionPlan,
     checked: &lang_frontend::ownership_checking::ConditionalBreakInputs<'_>,
 ) -> Result<(), LoweringError> {
+    let sources = context.sources;
+    let parsed = context.parsed_by_source[plan.instance.source_unit().index()];
+    let names = context.names;
+    let typed = context.typed;
+    let source_plan = context.source_plan;
+    let function_ids = context.function_ids;
     let at = plan.instance.span();
     let missing = || lowering_error(LoweringErrorKind::MissingFact, at);
     let invalid = || lowering_error(LoweringErrorKind::InvalidModel, at);

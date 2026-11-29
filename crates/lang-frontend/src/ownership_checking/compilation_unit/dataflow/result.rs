@@ -22,7 +22,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) comma_when:
         Vec<crate::ownership_checking::UnitCommaWhenCleanup>,
     pub(in crate::ownership_checking::compilation_unit) alternative_terminals:
-        Vec<Box<[AlternativeOwnedTerminalPlan; 2]>>,
+        Vec<drop_planner::alternative_terminal_lane::TerminalPlanPair>,
     pub(in crate::ownership_checking::compilation_unit) common_backing_choices:
         Vec<super::drop_planner::replacement_choice::common_backing::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) replacement_choices:

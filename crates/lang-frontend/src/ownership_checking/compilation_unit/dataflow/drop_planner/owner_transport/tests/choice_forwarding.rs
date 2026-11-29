@@ -188,6 +188,7 @@ fn post_choice_transfer_keeps_other_consumers_and_multiple_statements_closed() {
         let source = format!(
             "fun run(flag: Boolean): Unit {{ val chosen = if (flag) \"left\" else \"right\"; {suffix} }}\nfun consume(own value: String): Unit {{}}"
         );
+        let source = super::read_only_fixture::legalize(&source);
         let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{source}");

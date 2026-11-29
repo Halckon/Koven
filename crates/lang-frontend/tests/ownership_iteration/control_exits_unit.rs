@@ -833,7 +833,7 @@ fn iteration_local_shared_captures_cannot_escape_through_break_or_continue() {
         for (diagnostic, start) in owned.diagnostics().iter().zip(sites) {
             assert_eq!(diagnostic.code().to_string(), "L0135");
             let span = diagnostic.primary_span();
-            assert_eq!(span.start() as usize, start);
+            assert_eq!(span.start(), start);
             assert_eq!(sources.slice(span), Ok("xs"));
             let [DiagnosticDetail::Label(label)] = diagnostic.details() else {
                 panic!(
@@ -842,7 +842,7 @@ fn iteration_local_shared_captures_cannot_escape_through_break_or_continue() {
                 )
             };
             assert_eq!(
-                label.span().start() as usize,
+                label.span().start(),
                 text.find("val xs").unwrap() + "val ".len()
             );
             assert_eq!(sources.slice(label.span()), Ok("xs"));

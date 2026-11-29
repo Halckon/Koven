@@ -77,15 +77,11 @@ pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
         };
     }
     use build::first_borrowed_rebind::owned_nested_loop as carrier;
-    let matched = carrier::checked_first_body(inputs)
-        .map(OwnedNestedSite::SelectedList)
-        .or_else(|| carrier::prior_thin_site(inputs).map(OwnedNestedSite::PriorThin));
-    if let Some(site) = matched {
-        #[cfg(test)]
-        if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
-            return CallableRoute::ForcedPerFamily;
-        }
-        return CallableRoute::OwnedNested(site);
+    if let Some(proof) = carrier::checked_first_body(inputs) {
+        return admitted_owned_nested(|| OwnedNestedSite::SelectedList(Box::new(proof)));
+    }
+    if let Some(proof) = carrier::prior_thin_site(inputs) {
+        return admitted_owned_nested(|| OwnedNestedSite::PriorThin(Box::new(proof)));
     }
     if !accepts(inputs) {
         return CallableRoute::Compatibility;
@@ -95,6 +91,15 @@ pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
         return CallableRoute::ForcedPerFamily;
     }
     CallableRoute::Refine
+}
+
+// Indirect the admitted proof once, not on every route or for forced per-family tests.
+fn admitted_owned_nested(site: impl FnOnce() -> OwnedNestedSite) -> CallableRoute {
+    #[cfg(test)]
+    if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
+        return CallableRoute::ForcedPerFamily;
+    }
+    CallableRoute::OwnedNested(site())
 }
 
 #[cfg(test)]

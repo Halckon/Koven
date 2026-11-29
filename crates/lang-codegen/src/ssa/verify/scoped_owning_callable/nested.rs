@@ -362,7 +362,7 @@ impl Path {
             }
             target.parameters.get(slot).copied()
         };
-        for slot in [
+        for id in [
             &mut self.incoming,
             &mut self.thin,
             &mut self.list,
@@ -376,10 +376,11 @@ impl Path {
             &mut self.element,
             &mut self.nonempty_test,
             &mut self.selection_test,
-        ] {
-            if let Some(id) = slot {
-                *id = transport(*id)?;
-            }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *id = transport(*id)?;
         }
         if let Some((id, _)) = &mut self.outer {
             *id = transport(*id)?;

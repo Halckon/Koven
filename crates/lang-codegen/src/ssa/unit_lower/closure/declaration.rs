@@ -79,21 +79,31 @@ pub(super) fn thunk(
     Ok(thunk)
 }
 
+/// Source identity and body retained by each concrete variant declaration.
+#[derive(Clone, Copy)]
+pub(super) struct OwnedVariantSource {
+    pub(super) expression: UnitExpressionId,
+    pub(super) body: StatementId,
+    pub(super) return_type: UnitTypeId,
+    pub(super) span: Span,
+}
+
 /// Declare one zero-argument Unit variant with already authenticated owned fields.
 /// Source receipt, lane selection and body lowering remain the caller's responsibility.
 pub(super) fn owned_unit_variant(
     module: &mut Module,
     identity: &str,
     signature: CallableSignature,
-    source: (
-        crate::ssa::lowering_support::callable_instances::SourceToken,
-        UnitExpressionId,
-    ),
-    body: StatementId,
-    return_type: UnitTypeId,
-    span: Span,
+    token: crate::ssa::lowering_support::callable_instances::SourceToken,
+    source: OwnedVariantSource,
     captures: Vec<CapturePlan>,
 ) -> Result<CallablePlan, LoweringError> {
+    let OwnedVariantSource {
+        expression,
+        body,
+        return_type,
+        span,
+    } = source;
     let invalid = || lowering_error(LoweringErrorKind::InvalidModel, span);
     if !signature.parameters.is_empty()
         || !signature.returns.is_empty()
@@ -131,9 +141,9 @@ pub(super) fn owned_unit_variant(
     Ok(CallablePlan {
         scope: thunk,
         enclosing: None,
-        source_token: source.0,
-        source_unit: source.1.source_unit(),
-        expression: source.1,
+        source_token: token,
+        source_unit: expression.source_unit(),
+        expression,
         callable,
         environment: Some(environment),
         thunk,

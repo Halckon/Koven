@@ -26,9 +26,8 @@ fn synchronous_range_pair_retires_both_actual_backings_after_observing() {
     let owners = body
         .instructions
         .iter()
-        .filter_map(|inst| {
-            matches!(inst.operation, Operation::ContainerConstruct { .. }).then(|| inst.results[0])
-        })
+        .filter(|&inst| matches!(inst.operation, Operation::ContainerConstruct { .. }))
+        .map(|inst| inst.results[0])
         .collect::<Vec<_>>();
     let borrows = body
         .instructions

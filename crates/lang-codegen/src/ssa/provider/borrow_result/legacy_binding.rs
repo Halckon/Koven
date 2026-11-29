@@ -33,9 +33,11 @@ impl UnitExpressionLowerer<'_> {
                     self.typed,
                     self.owned,
                     fact,
-                    None,
-                    &Default::default(),
-                    None,
+                    BindingControls {
+                        allowed: None,
+                        observer_loops: &Default::default(),
+                        scope_indexes: None,
+                    },
                 )?;
                 return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
             }

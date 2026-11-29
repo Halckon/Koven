@@ -193,6 +193,7 @@ fn replaced_choice_forwarding_keeps_other_consumers_and_extra_steps_closed() {
         let source = format!(
             "fun run(flag: Boolean): Unit {{ {prefix} {suffix} }}\nfun make(own item: String): String = item\nfun sibling(): Unit {{ val safe = \"safe\" }}"
         );
+        let source = super::read_only_fixture::legalize(&source);
         let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{source}");

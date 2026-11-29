@@ -372,13 +372,13 @@ pub(super) fn declare_enclosing(
     module: &mut Module,
     site: &Exact,
     owned: &dyn UnitLoweringFacts,
-    expression: UnitExpressionId,
     layouts: &CallableLayouts,
-    span: Span,
-    body: StatementId,
-    return_type: UnitTypeId,
+    source: declaration::OwnedVariantSource,
     choices: &mut Choices,
 ) -> Result<bool, LoweringError> {
+    let declaration::OwnedVariantSource {
+        expression, span, ..
+    } = source;
     if expression != site.outer {
         return Ok(false);
     }
@@ -435,10 +435,8 @@ pub(super) fn declare_enclosing(
             module,
             &identity,
             signature.clone(),
-            (site.token, expression),
-            body,
-            return_type,
-            span,
+            site.token,
+            source,
             captures,
         )?);
     }

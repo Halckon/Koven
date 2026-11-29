@@ -109,14 +109,18 @@ impl Names {
 
     fn retire(
         &self,
-        parsed: &ParsedFile,
-        typed: &CompilationUnitTypes,
-        owned: &dyn UnitLoweringFacts,
-        evidence: &Evidence,
+        proof: &CheckedSource<'_>,
         statement: StatementId,
         binding: UnitSymbolId,
         formal: &UnitCallableParameter,
     ) -> Option<CoOwner> {
+        let &CheckedSource {
+            parsed,
+            typed,
+            owned,
+            evidence,
+            ..
+        } = proof;
         let unit = binding.source_unit();
         let Statement::LocalVariable { declaration } =
             parsed.ast().statements().get(statement).ok()?.payload()
@@ -233,8 +237,15 @@ pub(super) fn worker(
     }
     names.assignment(parsed, *into_left, f, g)?;
     names.assignment(parsed, *into_right, g, saved)?;
-    let first = names.retire(parsed, typed, owned, evidence, *call_left, f, left)?;
-    let second = names.retire(parsed, typed, owned, evidence, *call_right, g, right)?;
+    let proof = CheckedSource {
+        source: unit,
+        parsed,
+        typed,
+        owned,
+        evidence,
+    };
+    let first = names.retire(&proof, *call_left, f, left)?;
+    let second = names.retire(&proof, *call_right, g, right)?;
     Some(Worker {
         formal: first.formal,
         invoke: first.invoke,

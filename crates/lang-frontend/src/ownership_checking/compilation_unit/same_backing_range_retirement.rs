@@ -11,18 +11,21 @@ pub(super) struct TerminalSeal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Chains {
-    RangePair([[UnitLoanFact; 3]; 2]),
-    ListRange {
-        list: [UnitLoanFact; 2],
-        range: [UnitLoanFact; 3],
-    },
+    RangePair(Box<[[UnitLoanFact; 3]; 2]>),
+    ListRange(Box<ListRangeChains>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ListRangeChains {
+    pub(super) list: [UnitLoanFact; 2],
+    pub(super) range: [UnitLoanFact; 3],
 }
 
 impl Chains {
     pub(super) fn children(&self) -> [&UnitLoanFact; 2] {
         match self {
             Self::RangePair(pair) => [&pair[0][2], &pair[1][2]],
-            Self::ListRange { list, range } => [&list[1], &range[2]],
+            Self::ListRange(chains) => [&chains.list[1], &chains.range[2]],
         }
     }
 }
@@ -78,14 +81,14 @@ impl Receipt {
     pub fn chains(&self) -> Option<&[[UnitLoanFact; 3]; 2]> {
         match &self.early.chains {
             Chains::RangePair(chains) => Some(chains),
-            Chains::ListRange { .. } => None,
+            Chains::ListRange(_) => None,
         }
     }
 
     /// A plain returned List borrow followed by an independent Range carrier.
     pub fn mixed_chains(&self) -> Option<(&[UnitLoanFact; 2], &[UnitLoanFact; 3])> {
         match &self.early.chains {
-            Chains::ListRange { list, range } => Some((list, range)),
+            Chains::ListRange(chains) => Some((&chains.list, &chains.range)),
             Chains::RangePair(_) => None,
         }
     }

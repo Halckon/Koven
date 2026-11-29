@@ -37,9 +37,9 @@ impl Snapshot {
 enum Event {
     Branch(UnitExpressionId, usize, Snapshot),
     Formation(UnitExpressionId, Snapshot),
-    CallReturn(UnitExpressionId, Snapshot, Snapshot, Vec<ActiveLoan>),
+    CallReturn(UnitExpressionId, Box<[Snapshot; 2]>, Vec<ActiveLoan>),
     Removed(ActiveLoan),
-    PassiveBacking(super::super::replacement_choice::Witness),
+    PassiveBacking(Box<super::super::replacement_choice::Witness>),
     Break(UnitExpressionId, Snapshot),
 }
 
@@ -132,7 +132,8 @@ pub(in super::super) fn observe_selected_return<T>(
             .collect::<Vec<_>>()
     };
     let mut selected = trace.into_iter().filter_map(|event| match event {
-        Event::CallReturn(at, before, after, removed) if at == call => {
+        Event::CallReturn(at, states, removed) if at == call => {
+            let [before, after] = *states;
             let original = iter_loan(&before);
             Some(SelectedReturn {
                 call: at,
@@ -188,8 +189,7 @@ pub(in super::super) fn call_return(
                 .collect();
             events.push(Event::CallReturn(
                 call,
-                before.state,
-                Snapshot::new(after),
+                Box::new([before.state, Snapshot::new(after)]),
                 removed,
             ));
         });
@@ -261,12 +261,13 @@ fn branch_capture_enters_wrapper_and_leaves_checker_at_call_return_before_break(
             Event::Branch(_, 0, left),
             Event::Branch(_, 1, right),
             Event::Formation(_, formed),
-            Event::CallReturn(_, before, after, removed),
+            Event::CallReturn(_, states, removed),
             Event::Break(_, breaking),
         ] = relevant.as_slice()
         else {
             panic!("expected exact normal arm/formation/call/break sequence")
         };
+        let [before, after] = states.as_ref();
         assert_eq!(left.closures[&g], BTreeSet::from([yes]));
         assert_eq!(right.closures[&g], BTreeSet::from([no]));
         let left_loans = capture_loans(left);
@@ -376,7 +377,7 @@ fn conditional_replacement_forms_new_lease_before_calling_the_old_value() {
                 .collect::<Vec<_>>();
             let [
                 Event::Formation(_, formed),
-                Event::CallReturn(_, call_entry, call_return, retired),
+                Event::CallReturn(_, call_states, retired),
                 Event::Branch(_, _, delivered),
             ] = relevant[..]
             else {
@@ -387,6 +388,7 @@ fn conditional_replacement_forms_new_lease_before_calling_the_old_value() {
                     facts.deferred()
                 );
             };
+            let [call_entry, call_return] = call_states.as_ref();
             let lease = |state: &Snapshot, formation, point| {
                 let loans = state
                     .loans
@@ -448,7 +450,7 @@ fn conditional_replacement_forms_new_lease_before_calling_the_old_value() {
 pub(in super::super) fn passive_backing_witness(
     witness: &super::super::replacement_choice::Witness,
 ) {
-    record(|| Event::PassiveBacking(witness.clone()));
+    record(|| Event::PassiveBacking(Box::new(witness.clone())));
 }
 
 #[test]

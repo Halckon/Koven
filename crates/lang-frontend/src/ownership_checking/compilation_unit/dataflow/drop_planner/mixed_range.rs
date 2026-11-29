@@ -1,6 +1,6 @@
 //! A mixed terminal joins the actual transported List and Range association.
 use super::super::super::paired_range_retirement::Terminal;
-use super::super::super::same_backing_range_retirement::{Chains, TerminalSeal};
+use super::super::super::same_backing_range_retirement::{Chains, ListRangeChains, TerminalSeal};
 use super::super::inline_range_custody::mixed_return::MixedRangeSite;
 use super::{DropPlanner, ValueState};
 use crate::{
@@ -185,7 +185,7 @@ impl DropPlanner<'_, '_> {
                     point,
                     control: site.control,
                     owner: site.origins[0],
-                    chains: Chains::ListRange { list, range },
+                    chains: Chains::ListRange(Box::new(ListRangeChains { list, range })),
                 });
             }
         }

@@ -5,8 +5,8 @@ mod prior_thin;
 mod selected_list;
 pub(in crate::ssa::refine) use prior_thin::checked as prior_thin_site;
 pub(in crate::ssa) enum OwnedNestedSite {
-    SelectedList(selected_list::SelectedListSite),
-    PriorThin(prior_thin::PriorThinSite),
+    SelectedList(Box<selected_list::SelectedListSite>),
+    PriorThin(Box<prior_thin::PriorThinSite>),
 }
 impl OwnedNestedSite {
     fn matches(&self, provider: UnitStatementId, body: StatementId) -> bool {
@@ -41,9 +41,9 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             match proof {
                 OwnedNestedSite::SelectedList(proof) => {
-                    self.lower_selected_list_complete(proof, span)?
+                    self.lower_selected_list_complete(*proof, span)?
                 }
-                OwnedNestedSite::PriorThin(proof) => self.lower_prior_thin_carrier(proof, span)?,
+                OwnedNestedSite::PriorThin(proof) => self.lower_prior_thin_carrier(*proof, span)?,
             }
             return Ok(true);
         }
@@ -553,11 +553,14 @@ impl Builder<'_, '_> {
                     && self.bindings.get(&sym).is_some_and(|s| i.results == [*s])
             })
         };
-        if !(xs < g && g < f && f < drop && drop < init)
-            || !alias(xs_symbol, slot_of(xs)?)
-            || !alias(g_symbol, slot_of(g)?)
-            || !self.dead.contains(&g_symbol)
-            || !self.dead.contains(&xs_symbol)
+        if !(xs < g
+            && g < f
+            && f < drop
+            && drop < init
+            && alias(xs_symbol, slot_of(xs)?)
+            && alias(g_symbol, slot_of(g)?)
+            && self.dead.contains(&g_symbol)
+            && self.dead.contains(&xs_symbol))
         {
             return Err(miss());
         }

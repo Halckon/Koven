@@ -160,7 +160,7 @@ pub(super) fn declare(
         if !entry
             .parameters
             .iter()
-            .map(|id| function.entity(*id).map(|entity| entity.ty.clone()))
+            .map(|id| function.entity(*id).map(|entity| entity.ty))
             .eq(expected_parameters.map(Some))
         {
             return Err(invalid());

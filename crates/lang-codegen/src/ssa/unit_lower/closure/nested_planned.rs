@@ -6,28 +6,23 @@ use crate::ssa::{
         NamedRotationInputs, NamedRotationThunkRole, RefineThunk, RefineThunkCapture, RefineTypes,
         emit_named_rotation_thunk,
     },
-    unit_lower::FunctionPlanBody,
-    unit_plan::{UnitCallablePlan, UnitFunctionInstanceKey},
+    unit_lower::{FunctionPlanBody, planned_body::PlannedBodyContext},
 };
-use lang_frontend::{
-    ownership_checking::ScopedNestedCallableReceipt,
-    parser::ParsedFile,
-    source::SourceMap,
-    type_checking::{CompilationUnitTypes, UnitItemId},
-};
+use lang_frontend::{ownership_checking::ScopedNestedCallableReceipt, type_checking::UnitItemId};
 
 pub(in crate::ssa::unit_lower) fn lower(
+    context: &PlannedBodyContext<'_>,
     module: &mut Module,
     types: &mut UnitTypeLowering,
-    sources: &SourceMap,
-    parsed: &ParsedFile,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    source_plan: &UnitCallablePlan,
-    functions: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     plan: FunctionPlan,
     receipt: &ScopedNestedCallableReceipt,
 ) -> Result<(), LoweringError> {
+    let sources = context.sources;
+    let parsed = context.parsed_by_source[plan.instance.source_unit().index()];
+    let names = context.names;
+    let typed = context.typed;
+    let source_plan = context.source_plan;
+    let functions = context.function_ids;
     let at = plan.instance.span();
     let missing = || lowering_error(LoweringErrorKind::MissingFact, at);
     let source = plan.instance.source_unit();
@@ -299,10 +294,8 @@ pub(in crate::ssa::unit_lower) fn lower(
         &inputs,
         &table,
         receipt,
-        owner,
-        item,
-        plan.id,
-        reader_id,
+        (owner, item),
+        (plan.id, reader_id),
         [(g_thunk, &g), (f_thunk, &f), (thin_thunk, &thin_body)],
         &mut module.functions,
     )
@@ -314,10 +307,8 @@ fn emit_preallocated_nested_body(
     inputs: &NamedRotationInputs<'_>,
     types: &RefineTypes<'_>,
     receipt: &ScopedNestedCallableReceipt,
-    owner: lang_frontend::name_resolution::DeclarationId,
-    item: UnitItemId,
-    owner_id: FunctionId,
-    reader_id: FunctionId,
+    (owner, item): (lang_frontend::name_resolution::DeclarationId, UnitItemId),
+    (owner_id, reader_id): (FunctionId, FunctionId),
     [
         (child, child_body),
         (wrapper, wrapper_body),

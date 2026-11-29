@@ -175,6 +175,7 @@ fn if_result_groups_do_not_admit_other_wrappers_exits_or_extra_uses() {
         let source = format!(
             "fun run(flag: Boolean): Unit {{ {body} }}\nfun make(): String = \"made\"\nfun sibling(): Unit {{ val safe = \"safe\" }}"
         );
+        let source = super::read_only_fixture::legalize(&source);
         let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{source}");

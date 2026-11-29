@@ -134,10 +134,7 @@ fn bound_standard_take_with_named_count_rejects_invalid_counts_and_premature_mov
         assert_eq!(*stage, "ownership");
         assert_eq!(diagnostic.code().to_string(), code, "{body}: {rejected:?}");
         let span = diagnostic.primary_span();
-        assert_eq!(
-            &source[span.start() as usize..span.end() as usize],
-            rejected_expression,
-        );
+        assert_eq!(&source[span.start()..span.end()], rejected_expression,);
     }
 }
 
@@ -419,13 +416,11 @@ fn assert_standard_take(mode: StandardRangeMode) {
         }
         let retired = after_range
             .into_iter()
-            .filter_map(|op| match op {
-                Operation::BorrowEnd { loan } if *loan == returned || *loan == root => Some(op),
-                Operation::RangeEnd { .. } => Some(op),
-                Operation::DirectCall { arguments, .. } if arguments.as_slice() == [*owner] => {
-                    Some(op)
-                }
-                _ => None,
+            .filter(|op| match op {
+                Operation::BorrowEnd { loan } => *loan == returned || *loan == root,
+                Operation::RangeEnd { .. } => true,
+                Operation::DirectCall { arguments, .. } => arguments.as_slice() == [*owner],
+                _ => false,
             })
             .collect::<Vec<_>>();
         let [end_view, end_returned, end_root, move_owner] = retired.as_slice() else {

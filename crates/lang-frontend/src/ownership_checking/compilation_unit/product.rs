@@ -243,7 +243,10 @@ impl CompilationUnitOwnership {
                 dataflow
                     .alternative_terminals
                     .into_iter()
-                    .map(|plans| (plans[0].scope(), plans))
+                    .map(|pair| {
+                        let plans = pair.into_boxed();
+                        (plans[0].scope(), plans)
+                    })
                     .collect()
             } else {
                 Default::default()

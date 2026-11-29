@@ -425,7 +425,7 @@ fn check_same_iteration_element_capture(source: &str, rebind: bool) {
         let ops = &run.instructions;
         let index = |predicate: &dyn Fn(&crate::ssa::model::Instruction) -> bool| {
             ops.iter()
-                .position(|inst| predicate(inst))
+                .position(predicate)
                 .expect("actual operation in same iteration")
         };
         let place = ops

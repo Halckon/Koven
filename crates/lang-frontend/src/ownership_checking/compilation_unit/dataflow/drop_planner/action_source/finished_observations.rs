@@ -126,7 +126,7 @@ impl ActionSource {
                             source_begin: link.map(|&(begin, _)| begin),
                             callable: link.map(|&(_, callable)| callable),
                             branch: link.and_then(|_| cause.and_then(|cause| cause.scope.branch)),
-                            transaction,
+                            transaction: *transaction,
                         },
                     )
                 }

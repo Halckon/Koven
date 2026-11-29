@@ -68,15 +68,14 @@ fn assert_same_backedge(
         .find_map(|f| {
             f.blocks.iter().find_map(|block| {
                 let end = block.terminator.as_ref()?;
-                if end.origin.span() == span {
-                    if let TerminatorKind::Conditional {
+                if end.origin.span() == span
+                    && let TerminatorKind::Conditional {
                         when_true,
                         when_false,
                         ..
                     } = &end.kind
-                    {
-                        return Some((f, [when_true, when_false]));
-                    }
+                {
+                    return Some((f, [when_true, when_false]));
                 }
                 None
             })

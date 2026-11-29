@@ -185,8 +185,7 @@ pub(in crate::ssa::refine) fn checked_rotation_builder_body(
             request,
             plan,
             *independent,
-            ordinal,
-            role,
+            (ordinal, role),
             variant,
             join,
         )?;

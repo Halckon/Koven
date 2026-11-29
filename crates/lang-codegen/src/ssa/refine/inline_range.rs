@@ -634,11 +634,8 @@ impl RefineInputs<'_> {
         // The ownership receipt names the source-qualified provider, not the
         // authored Group retained by the binding. Do not cross other AST nodes.
         let mut initializer = binding.initializer().expression();
-        loop {
-            match ast.get(initializer).ok()?.payload() {
-                Expression::Group { expression } => initializer = *expression,
-                _ => break,
-            }
+        while let Expression::Group { expression } = ast.get(initializer).ok()?.payload() {
+            initializer = *expression;
         }
         if binding.storage() != BorrowBindingStorage::NewRangeDescriptor
             || symbol.source_unit() != self.source_unit

@@ -459,7 +459,8 @@ pub struct UnitLoanConsumerRetirement {
     pub(super) transfer: Option<usize>,
     pub(super) source_begin: Option<usize>,
     pub(super) consumer_begin: Option<usize>,
-    pub(super) transaction: super::UnitBorrowCallTransportFact,
+    // The raw action transfers this uncommon allocation directly into the published action.
+    pub(super) transaction: Box<super::UnitBorrowCallTransportFact>,
 }
 impl UnitLoanConsumerRetirement {
     /// Validated actual source acquisition; None is incomplete evidence, not absence.

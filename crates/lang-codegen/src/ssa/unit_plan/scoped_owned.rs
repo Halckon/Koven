@@ -79,6 +79,16 @@ pub(crate) struct Delivery {
     pub(crate) formation: UnitExpressionId,
 }
 
+/// The source-qualified AST and the same typed and ownership facts used to
+/// authenticate the exact lexical route or delivery site.
+pub(super) struct CheckedSource<'a> {
+    pub(super) source: SourceUnitId,
+    pub(super) parsed: &'a ParsedFile,
+    pub(super) typed: &'a CompilationUnitTypes,
+    pub(super) owned: &'a dyn UnitLoweringFacts,
+    pub(super) evidence: &'a Evidence,
+}
+
 type MoveKey = (UnitExpressionId, UnitExpressionId);
 #[derive(Default)]
 pub(super) struct Evidence {
@@ -255,11 +265,13 @@ pub(super) fn worker(
     if let ([first, provider, invoke], [cb, flags]) = (elements.as_slice(), signature.parameters())
     {
         return nested::worker(
-            source,
-            parsed,
-            typed,
-            owned,
-            evidence,
+            &CheckedSource {
+                source,
+                parsed,
+                typed,
+                owned,
+                evidence,
+            },
             names,
             cb,
             flags,
@@ -413,15 +425,18 @@ fn checked_provider(
 }
 
 pub(super) fn delivery(
-    source: SourceUnitId,
-    parsed: &ParsedFile,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
-    evidence: &Evidence,
+    proof: &CheckedSource<'_>,
     call: &UnitCallDescriptor,
     worker: Worker,
     ordinal: usize,
 ) -> Option<Delivery> {
+    let &CheckedSource {
+        source,
+        parsed,
+        typed,
+        owned,
+        evidence,
+    } = proof;
     let site = call.expression();
     let mappings = call.arguments();
     let owner = worker.at_argument(ordinal)?;

@@ -31,6 +31,13 @@ use crate::ssa::{
 
 type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
 
+struct ResultOperandEvidence<'a> {
+    local_policy: Option<Policy>,
+    forwarded_entry: Option<Slot>,
+    early_controls: Option<&'a BTreeSet<usize>>,
+    nested_range: &'a [BorrowSourceLoan<UnitExpressionId>],
+}
+
 #[derive(Clone, Copy)]
 enum SourceOperandContext<'a> {
     Ordinary,
@@ -165,10 +172,12 @@ impl Builder<'_, '_> {
             expression,
             source,
             span,
-            local_policy,
-            forwarded_entry,
-            early_controls,
-            &[],
+            ResultOperandEvidence {
+                local_policy,
+                forwarded_entry,
+                early_controls,
+                nested_range: &[],
+            },
         )
     }
 
@@ -177,11 +186,14 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         source: BorrowSourceLoan<UnitExpressionId>,
         span: Span,
-        local_policy: Option<Policy>,
-        forwarded_entry: Option<Slot>,
-        early_controls: Option<&BTreeSet<usize>>,
-        nested_range: &[BorrowSourceLoan<UnitExpressionId>],
+        evidence: ResultOperandEvidence<'_>,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        let ResultOperandEvidence {
+            local_policy,
+            forwarded_entry,
+            early_controls,
+            nested_range,
+        } = evidence;
         let actual = self.ungrouped_expr(expression)?;
         let id = self.unit(actual);
         self.body.forward_plans.source_call(id, source, span)?;
@@ -735,10 +747,12 @@ impl Builder<'_, '_> {
                         value_expr,
                         *source,
                         call_arg_span,
-                        Some(Policy::Scoped),
-                        None,
-                        None,
-                        rest,
+                        ResultOperandEvidence {
+                            local_policy: Some(Policy::Scoped),
+                            forwarded_entry: None,
+                            early_controls: None,
+                            nested_range: rest,
+                        },
                     )?
                 } else if param_slot == source_index
                     && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))

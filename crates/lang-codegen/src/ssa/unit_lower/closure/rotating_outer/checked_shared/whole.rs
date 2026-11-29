@@ -1,24 +1,27 @@
 use super::*;
 use crate::ssa::{
-    model::FunctionId,
-    unit_lower::{FunctionPlan, FunctionPlanBody, type_lower::UnitTypeLowering},
+    unit_lower::{
+        FunctionPlan, FunctionPlanBody, planned_body::PlannedBodyContext,
+        type_lower::UnitTypeLowering,
+    },
     unit_plan::UnitFunctionInstanceKey,
 };
 use lang_frontend::name_resolution::Namespace;
 
 /// Lower only the sealed named scope and its exact four source callables.
 pub(in crate::ssa::unit_lower) fn lower(
+    context: &PlannedBodyContext<'_>,
     module: &mut Module,
-    sources: &lang_frontend::source::SourceMap,
-    parsed: &lang_frontend::parser::ParsedFile,
-    names: &lang_frontend::name_resolution::ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    source_plan: &UnitCallablePlan,
-    function_ids: &std::collections::BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     types: &mut UnitTypeLowering,
     plan: FunctionPlan,
     readiness: lang_frontend::ownership_checking::UnitRotationDeclaration,
 ) -> Result<(), LoweringError> {
+    let sources = context.sources;
+    let parsed = context.parsed_by_source[plan.instance.source_unit().index()];
+    let names = context.names;
+    let typed = context.typed;
+    let source_plan = context.source_plan;
+    let function_ids = context.function_ids;
     use crate::ssa::refine::{
         self, NamedRotationInputs, NamedRotationThunkRole, RefineCallable, RefineCapture,
         RefineTypes,

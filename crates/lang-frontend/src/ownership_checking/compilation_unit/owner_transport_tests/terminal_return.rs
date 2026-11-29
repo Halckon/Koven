@@ -65,7 +65,8 @@ fn control_ids(events: &[UnitOwnerTransportEvent], ids: &mut Vec<UnitExpressionI
 #[test]
 fn terminal_if_paths_retire_each_actual_owner_and_capture_once() {
     for &(text, terminal_count, continuing_count) in SOURCES {
-        let fixture = Fixture::new(&[("root.ko", text)]);
+        let source = super::read_only_capture::clone_capture_return(text);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
         assert_eq!(owned, fixture.shared());
@@ -204,10 +205,10 @@ fn terminal_if_paths_retire_each_actual_owner_and_capture_once() {
 
 #[test]
 fn terminal_owned_capture_preserves_original_alias_cleanup_points() {
-    let fixture = Fixture::new(&[(
-        "root.ko",
+    let source = super::read_only_capture::clone_capture_return(
         super::capture_branch_release::BOTH_RETURN_RELEASE,
-    )]);
+    );
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = &owned.owner_observations()[0];
@@ -281,7 +282,8 @@ pub(in crate::ownership_checking::compilation_unit) const BOUNDARIES: &[&str] = 
 #[test]
 fn terminal_if_keeps_payload_implicit_loop_and_owned_branch_boundaries_closed() {
     for source in BOUNDARIES {
-        let owned = checked(source);
+        let legal = super::read_only_capture::clone_capture_return(source);
+        let owned = checked(&legal);
         let observation = &owned.owner_observations()[0];
         assert!(
             matches!(

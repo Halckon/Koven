@@ -48,16 +48,27 @@ pub(in crate::ssa) fn index(
     Ok(index)
 }
 
+/// Qualified proof and actual capture row for the previous-choice declaration.
+pub(super) struct DeclarationEvidence<'a> {
+    pub(super) token: SourceToken,
+    pub(super) proof: &'a UnitPreviousChoiceCleanup,
+    pub(super) span: Span,
+    pub(super) captures: &'a [&'a UnitClosureCaptureDescriptor],
+}
+
 pub(super) fn declare(
     module: &mut Module,
     layouts: &CallableLayouts,
-    token: crate::ssa::lowering_support::callable_instances::SourceToken,
-    proof: &UnitPreviousChoiceCleanup,
-    span: Span,
-    captures: &[&UnitClosureCaptureDescriptor],
+    evidence: DeclarationEvidence<'_>,
     signature: CallableSignature,
     mut make_plan: impl FnMut(SsaTypeId, SsaTypeId, FunctionId, CapturePlan) -> CallablePlan,
 ) -> Result<(Caller, [CallablePlan; 2]), LoweringError> {
+    let DeclarationEvidence {
+        token,
+        proof,
+        span,
+        captures,
+    } = evidence;
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
     let invalid = || lowering_error(LoweringErrorKind::InvalidModel, span);
     let [capture] = captures else {
@@ -118,7 +129,7 @@ pub(super) fn declare(
         if actual != environment
             || module.aggregate_fields(environment) != Some(&[storage])
             || !matches!(fields, [field] if field.mode == SsaCaptureMode::Shared && field.ty == view)
-            || function.entity(*parameter).map(|entity| entity.ty.clone())
+            || function.entity(*parameter).map(|entity| entity.ty)
                 != Some(EntityType::Loan {
                     kind: LoanKind::Shared,
                     target: environment,
