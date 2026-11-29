@@ -69,6 +69,11 @@ mod map_with_descriptor;
 mod model;
 mod non_null_assertion;
 mod nullable_when;
+mod nullable_when_kernel;
+#[cfg(kani)]
+mod nullable_when_kernel_kani;
+#[cfg(test)]
+mod nullable_when_kernel_tests;
 mod ownership_primitive;
 mod parameter;
 mod projection;

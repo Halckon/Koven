@@ -1114,6 +1114,7 @@
   <path d="M 49892 4524 C 49892 4556, 49892 4556, 49892 4588" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 49892 4680 C 49892 4712, 49892 4712, 49892 4744" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 49892 4836 C 49892 4868, 49892 4868, 49892 4900" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 49892 4992 C 49892 5024, 49892 5024, 49892 5056" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3429,4 +3430,9 @@
   <text x="49892" y="4941" text-anchor="middle" font-size="13">F6 第四十五片 type_</text>
   <text x="49892" y="4959" text-anchor="middle" font-size="13">checking/flow_</text>
   <text x="49892" y="4977" text-anchor="middle" font-size="13">effects 布尔抽象代…</text>
+  <rect x="49772" y="5056" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="49892" y="5079" text-anchor="middle" font-size="13" font-weight="600">SPEC-0546</text>
+  <text x="49892" y="5097" text-anchor="middle" font-size="13">F6 第四十六片 type_</text>
+  <text x="49892" y="5115" text-anchor="middle" font-size="13">checking/nulla</text>
+  <text x="49892" y="5133" text-anchor="middle" font-size="13">ble_when 与 co…</text>
 </svg>
