@@ -793,13 +793,191 @@ value class Pair(val first: Int, val second: Int)
         crate::native_tests::emit_link_and_run("standalone-array-for-call.ko", &plain, "f");
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"make\ntwo\n");
 
-    let with_argument = plain
-        .replace("fun make()", "fun make(seed: Int)")
-        .replace("in make()", "in make(0)");
     let transfer = plain.replace("println(\"two\")", "break");
-    for retained in [with_argument, transfer] {
-        let (result, routed) = route(&retained);
-        assert!(!routed, "retained Compatibility: {retained}");
-        crate::ssa::verify::verify_program(&result.expect("retained route lowers")).unwrap();
+    let (result, routed) = route(&transfer);
+    assert!(!routed, "retained Compatibility: {transfer}");
+    crate::ssa::verify::verify_program(&result.expect("retained route lowers")).unwrap();
+}
+
+#[test]
+fn standalone_array_factory_ends_real_scalar_loans_before_using_the_provider() {
+    use super::routing::from_same_producer;
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::{instructions, result},
+        model::{EntityId, LoanKind, Operation, ScalarConstant},
+    };
+
+    const SOURCE: &str = r#"
+fun make(seed: Int): Array<Int> { println("make"); return arrayOf(1, 2) }
+fun f(): Unit {
+    for (item in make(0)) { if (item == 2) { println("two") } }
+}
+fun pick(seed: Int, keep: Boolean): Array<Int> {
+    if (keep) { return arrayOf(seed) }
+    return arrayOf(0)
+}
+fun g(): Unit {
+    for (n in pick(7, true)) { if (n == 7) { println("selected") } }
+}
+fun main(): Unit { f(); g() }
+"#;
+    let (lowered, routes) = super::routing::routes_from_entry(SOURCE, "main");
+    let program = lowered.expect("ordinary provider lowering");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = &program.modules[0];
+    let named = |name| {
+        module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(&format!(".{name}.d")))
+            .unwrap()
+    };
+    for (caller, callee, expected) in [
+        ("f", "make", &[ScalarConstant::Integer(0)][..]),
+        (
+            "g",
+            "pick",
+            &[ScalarConstant::Integer(7), ScalarConstant::Boolean(true)][..],
+        ),
+    ] {
+        let function = named(caller);
+        assert!(routes.contains(&function.name), "{routes:?}");
+        let calls = function.instructions.iter().filter(|i| matches!(&i.operation,
+            Operation::DirectCall { callee: target, receiver: None, .. } if *target == named(callee).id)).collect::<Vec<_>>();
+        let [call] = calls.as_slice() else {
+            panic!("one actual factory call")
+        };
+        let Operation::DirectCall { arguments, .. } = &call.operation else {
+            unreachable!()
+        };
+        let [EntityId::Value(owner)] = call.results.as_slice() else {
+            panic!("actual owned Array result")
+        };
+        assert_eq!(arguments.len(), expected.len());
+
+        let block = function
+            .blocks
+            .iter()
+            .find(|block| block.instructions.contains(&call.id))
+            .expect("factory call block");
+        let ops = instructions(function, block.id).expect("real factory preheader");
+        let ordinal = |matches: &dyn Fn(&Operation) -> bool| {
+            let sites = ops
+                .iter()
+                .enumerate()
+                .filter_map(|(index, i)| matches(&i.operation).then_some(index))
+                .collect::<Vec<_>>();
+            let [only] = sites.as_slice() else {
+                panic!("one matching operation in the factory block: {sites:?}")
+            };
+            *only
+        };
+        let at = ops.iter().position(|i| i.id == call.id).unwrap();
+        let provider =
+            ordinal(&|op| matches!(op, Operation::RootPlace { owner: actual } if actual == owner));
+        let [EntityId::Place(provider_place)] = ops[provider].results.as_slice() else {
+            panic!("provider place")
+        };
+        let borrow_at = ordinal(&|op| {
+            matches!(op, Operation::BorrowBegin { place, kind: LoanKind::Shared }
+            if place == provider_place)
+        });
+        let [source @ EntityId::Loan(_)] = ops[borrow_at].results.as_slice() else {
+            panic!("provider source loan")
+        };
+
+        let mut previous_begin = None;
+        for (&actual, expected) in arguments.iter().zip(expected) {
+            let EntityId::Loan(loan) = actual else {
+                panic!("real loan, not copied ownership")
+            };
+            let begin = result(function, actual).expect("argument loan");
+            let Operation::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            } = begin.operation
+            else {
+                panic!("shared scalar loan")
+            };
+            let place = result(function, EntityId::Place(place)).unwrap();
+            let Operation::RootPlace { owner: temporary } = place.operation else {
+                panic!("scalar temporary place")
+            };
+            let constant = result(function, EntityId::Value(temporary)).unwrap();
+            assert!(matches!(&constant.operation, Operation::Constant(value) if value == expected));
+            let constant_at = ops
+                .iter()
+                .position(|i| i.id == constant.id)
+                .expect("constant in the actual factory block");
+            let begin_at = ops
+                .iter()
+                .position(|i| i.id == begin.id)
+                .expect("loan in the actual factory block");
+            let end_at = ordinal(
+                &|op| matches!(op, Operation::BorrowEnd { loan: actual } if *actual == loan),
+            );
+            assert!(previous_begin.is_none_or(|previous| previous < constant_at));
+            assert!(
+                constant_at < begin_at
+                    && begin_at < at
+                    && at < end_at
+                    && end_at < provider
+                    && provider < borrow_at
+            );
+            previous_begin = Some(begin_at);
+        }
+        let mut releases = 0;
+        let mut source_ends = 0;
+        for block in &function.blocks {
+            let ops = instructions(function, block.id).expect("verified block");
+            let mut ended_source = false;
+            for i in ops {
+                match i.operation {
+                    Operation::BorrowEnd { loan }
+                        if from_same_producer(function, EntityId::Loan(loan), *source) =>
+                    {
+                        source_ends += 1;
+                        ended_source = true;
+                    }
+                    Operation::Drop { owner: actual }
+                        if from_same_producer(
+                            function,
+                            EntityId::Value(actual),
+                            EntityId::Value(*owner),
+                        ) =>
+                    {
+                        releases += 1;
+                        assert!(
+                            ended_source,
+                            "finish the exact provider borrow before dropping its owner"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(
+            (source_ends, releases),
+            (1, 1),
+            "one real source end and original owner Drop"
+        );
     }
+    // Regression for today's direct end producer: it does not publish the
+    // scalar short-end when the literal is grouped. This is not a source
+    // restriction; shared group transparency can later expose the same proof.
+    let unproved = SOURCE.replace("in make(0)", "in make((0))");
+    assert_ne!(unproved, SOURCE);
+    let (result, routed) = route(&unproved);
+    assert!(
+        !routed,
+        "grouped argument lacks the published short-end witness"
+    );
+    crate::ssa::verify::verify_program(&result.expect("valid Compatibility control")).unwrap();
+    let run = crate::native_tests::emit_link_and_run(
+        "standalone-array-borrowed-scalars.ko",
+        SOURCE,
+        "main",
+    );
+    crate::native_tests::boxed_enum_tests::assert_success(&run, b"make\ntwo\nselected\n");
 }

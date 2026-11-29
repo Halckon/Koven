@@ -764,47 +764,50 @@ fun entry(): Unit {
     ));
 }
 
-#[test]
-fn ordinary_literal_string_array_checks_element_and_provider_lifetimes() {
-    use crate::ssa::{
-        borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, parameter},
-        model::{EntityId, Function, LoanKind},
-    };
+// Phi IDs are not ownership roots. Check every real input on each block
+// parameter, including backedges; a cycle without the expected concrete
+// producer cannot satisfy the exact singleton root check.
+pub(super) fn from_same_producer(
+    function: &crate::ssa::model::Function,
+    actual: EntityId,
+    expected: EntityId,
+) -> bool {
+    use crate::ssa::borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, parameter};
     use std::collections::BTreeSet;
 
-    // Phi IDs are not ownership roots. Check every real input on each block
-    // parameter, including backedges; a cycle without the expected concrete
-    // producer cannot satisfy the exact singleton root check.
-    fn from_same_producer(function: &Function, actual: EntityId, expected: EntityId) -> bool {
-        let mut pending = vec![actual];
-        let mut visited = BTreeSet::new();
-        let mut roots = BTreeSet::new();
-        while let Some(entity) = pending.pop() {
-            if !visited.insert(entity) {
-                continue;
-            }
-            if let Some((block, slot)) = parameter(function, entity)
-                && Some(block) != function.entry_block()
-            {
-                let predecessors = incoming(function, block);
-                assert!(
-                    !predecessors.is_empty(),
-                    "transported column needs a predecessor"
-                );
-                for (_, edge) in predecessors {
-                    let input = edge.arguments[slot];
-                    assert_eq!(
-                        function.entity(input).unwrap().ty,
-                        function.entity(entity).unwrap().ty
-                    );
-                    pending.push(input);
-                }
-            } else {
-                roots.insert(entity);
-            }
+    let mut pending = vec![actual];
+    let mut visited = BTreeSet::new();
+    let mut roots = BTreeSet::new();
+    while let Some(entity) = pending.pop() {
+        if !visited.insert(entity) {
+            continue;
         }
-        roots == BTreeSet::from([expected])
+        if let Some((block, slot)) = parameter(function, entity)
+            && Some(block) != function.entry_block()
+        {
+            let predecessors = incoming(function, block);
+            assert!(
+                !predecessors.is_empty(),
+                "transported column needs a predecessor"
+            );
+            for (_, edge) in predecessors {
+                let input = edge.arguments[slot];
+                assert_eq!(
+                    function.entity(input).unwrap().ty,
+                    function.entity(entity).unwrap().ty
+                );
+                pending.push(input);
+            }
+        } else {
+            roots.insert(entity);
+        }
     }
+    roots == BTreeSet::from([expected])
+}
+
+#[test]
+fn ordinary_literal_string_array_checks_element_and_provider_lifetimes() {
+    use crate::ssa::model::LoanKind;
 
     // The original Char case and a different ordinary body with a conditional
     // use and multiple elements exercise the same provider boundary.
