@@ -25,6 +25,8 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) invariant_loop_index_rows: usize,
     pub(in crate::ssa::refine) invariant_loop_candidate_rows: usize,
     pub(in crate::ssa::refine) invariant_loop_queries: usize,
+    pub(in crate::ssa::refine) exact_call_loan_index_rows: usize,
+    pub(in crate::ssa::refine) exact_call_loan_queries: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -236,6 +238,8 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 drop_candidates: callers,
                 shared_operand_rows: 0,
                 shared_operand_queries: 0,
+                exact_call_loan_index_rows: 0,
+                exact_call_loan_queries: 0,
                 route_bindings: callers,
                 route_ends: callers,
                 route_drops: callers,
@@ -847,5 +851,88 @@ fn invariant_loop_emission_admits_each_binding_row_once() {
         );
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[test]
+fn named_class_double_borrow_builds_one_exact_loan_index_and_rejects_duplicates() {
+    fn measure(n: usize) -> (usize, Counts) {
+        let mut text = String::from("class Node {}\nfun inspect(node: Node): Unit {}\n");
+        for i in 0..n.max(1) {
+            let statements = if n == 0 {
+                "inspect(node); inspect(node); inspect(node)"
+            } else {
+                "inspect(node); inspect(node)"
+            };
+            writeln!(text, "fun run{i}(own node: Node): Unit {{ {statements} }}").unwrap();
+        }
+        text.push_str("fun entry(): Unit {\n");
+        for i in 0..n.max(1) {
+            writeln!(text, "run{i}(Node())").unwrap();
+        }
+        text.push_str("}\n");
+
+        let mut sources = SourceMap::new();
+        let (source, parsed) =
+            unit_lower_test_support::parsed(&mut sources, "named-class-count.ko", &text);
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let (environment, types) = standard_environments();
+        let (names, typed, owned) =
+            unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
+        let entry = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.name() == "entry")
+            .unwrap()
+            .id();
+        let ((lowered, routes), counts) = observe(|| {
+            crate::ssa::refine::observe_routing(|| {
+                crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+                    &sources, &inputs, &names, &types, &typed, &owned, entry,
+                )
+            })
+        });
+        let (program, _) = lowered.expect("real ordinary Unit");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        assert_eq!(
+            routes.iter().filter(|name| name.contains(".run")).count(),
+            n
+        );
+
+        let loans = owned.ownership().loans();
+        if n != 0 {
+            let loan = &loans[0];
+            assert!(
+                super::super::RefineDropIndex::default()
+                    .exact_call_loan(loan.call(), loan.argument(), loans)
+                    .is_some()
+            );
+            let mut duplicate = loans.to_vec();
+            duplicate.push(loan.clone());
+            assert!(
+                super::super::RefineDropIndex::default()
+                    .exact_call_loan(loan.call(), loan.argument(), &duplicate)
+                    .is_none()
+            );
+        }
+        (loans.len(), counts)
+    }
+
+    let (_, none) = measure(0);
+    assert_eq!(none.exact_call_loan_index_rows, 0);
+    assert_eq!(none.exact_call_loan_queries, 0);
+    for n in [8, 16] {
+        let (loans, counts) = measure(n);
+        assert_eq!(
+            counts.exact_call_loan_index_rows, loans,
+            "one Unit index build"
+        );
+        assert_eq!(
+            counts.exact_call_loan_queries,
+            2 * n,
+            "two exact lookups per function"
+        );
     }
 }

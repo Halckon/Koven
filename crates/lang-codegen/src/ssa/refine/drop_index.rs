@@ -69,6 +69,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     fresh_null_comparisons: OnceCell<HashMap<UnitExpressionId, usize>>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
+    exact_call_loans: OnceCell<HashMap<BorrowUseKey, Option<usize>>>,
     direct_call_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
@@ -581,6 +582,29 @@ impl RefineDropIndex {
         });
         rows.get(&key)
             .is_some_and(|origins| origins.contains(&origin))
+    }
+
+    /// Lazy Unit-wide exact identity, not the existence-only shared operand set.
+    pub(super) fn exact_call_loan<'a>(
+        &self,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        facts: &'a [UnitLoanFact],
+    ) -> Option<&'a UnitLoanFact> {
+        let rows = self.exact_call_loans.get_or_init(|| {
+            let mut rows = HashMap::with_capacity(facts.len());
+            for (ordinal, row) in facts.iter().enumerate() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.exact_call_loan_index_rows += 1);
+                rows.entry((row.call(), row.argument()))
+                    .and_modify(|prior| *prior = None)
+                    .or_insert(Some(ordinal));
+            }
+            rows
+        });
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.exact_call_loan_queries += 1);
+        facts.get((*rows.get(&(call, argument))?)?)
     }
 
     /// Keep the real direct end sequence and point-relative drop counts.

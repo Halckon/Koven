@@ -74,14 +74,134 @@ impl Checker<'_, '_> {
         else {
             return None;
         };
-        let [statement] = elements.as_slice() else {
-            return None;
+        let (first, last) = match elements.as_slice() {
+            [only] => (None, *only),
+            [first, last] if class => (Some(*first), *last),
+            _ => return None,
         };
+        let ty = self.symbol_type(*symbol)?;
+        let supported_type = if class {
+            self.class(ty)
+                && inputs.typed.is_resource_type(ty) == Some(false)
+                && matches!(inputs.typed.types().get(ty),
+                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+                )
+        } else {
+            self.string(ty)
+        };
+        if !supported_type {
+            return None;
+        }
+        let binding = match first {
+            Some(_) => inputs.single_receiver_facts?.binding(inputs.owned, *symbol),
+            None => inputs
+                .owned
+                .bindings()
+                .iter()
+                .find(|b| b.symbol() == *symbol),
+        }?;
+        if binding.kind() != OwnershipBindingKind::Owned {
+            return None;
+        }
+        let last = self.named_borrow_statement(last, *symbol, ty)?;
+        let Some(first) = first else {
+            return self
+                .single_named_borrow_evidence(last, *symbol, class)
+                .then_some(last.0);
+        };
+        let first = self.named_borrow_statement(first, *symbol, ty)?;
+        let first_key = inputs
+            .source_plan
+            .call_site(inputs.source_token, first.0)?
+            .dispatch_key()?;
+        let last_key = inputs
+            .source_plan
+            .call_site(inputs.source_token, last.0)?
+            .dispatch_key()?;
+        if first_key != last_key {
+            return None;
+        }
+        let index = inputs.drop_index?;
+        for ((call, argument), final_use) in [(first, false), (last, true)] {
+            let loan = index.exact_call_loan(call, argument, inputs.owned.loans())?;
+            if !Self::named_loan_matches(loan, *symbol) {
+                return None;
+            }
+            let point = UnitDropPoint::CallReturn(call);
+            let end_facts = inputs.owned.direct_call_loan_ends();
+            let mut ends = index
+                .direct_call_end_rows(point, end_facts)
+                .iter()
+                .filter_map(|&ordinal| end_facts.get(ordinal))
+                .filter(|end| end.loan() == loan && end.point() == point);
+            if !ends.next().is_some_and(|end| end.preceding_drops() == 0) || ends.next().is_some() {
+                return None;
+            }
+            let drop_facts = inputs.owned.drops();
+            let mut drops = index
+                .emission_rows(point, drop_facts)
+                .iter()
+                .filter_map(|&ordinal| drop_facts.get(ordinal))
+                .filter(|drop| drop.target() == UnitDropTarget::Named(*symbol));
+            if drops.next().is_some() != final_use || drops.next().is_some() {
+                return None;
+            }
+        }
+        Some(last.0)
+    }
+
+    fn named_loan_matches(
+        loan: &lang_frontend::ownership_checking::UnitLoanFact,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        loan.kind() == LoanKind::Shared
+            && matches!(loan.target(),
+            UnitLoanTarget::Place(place) if place.is_root() && place.root() == symbol)
+    }
+
+    fn single_named_borrow_evidence(
+        &self,
+        (call, argument): (UnitExpressionId, UnitExpressionId),
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        exact: bool,
+    ) -> bool {
+        let owned = self.inputs.owned;
+        let mut loans = owned
+            .loans()
+            .iter()
+            .filter(|loan| loan.call() == call && loan.argument() == argument);
+        let Some(loan) = loans.next() else {
+            return false;
+        };
+        if loans.next().is_some() || !Self::named_loan_matches(loan, symbol) {
+            return false;
+        }
+        let point = UnitDropPoint::CallReturn(call);
+        let mut ends = owned
+            .direct_call_loan_ends()
+            .iter()
+            .filter(|end| end.loan() == loan && end.point() == point);
+        let mut drops = owned
+            .drops()
+            .iter()
+            .filter(|drop| drop.point() == point && drop.target() == UnitDropTarget::Named(symbol));
+        ends.next().is_some()
+            && drops.next().is_some()
+            && (!exact || ends.next().is_none() && drops.next().is_none())
+    }
+
+    fn named_borrow_statement(
+        &self,
+        statement: lang_frontend::ast::StatementId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        ty: lang_frontend::type_checking::UnitTypeId,
+    ) -> Option<(UnitExpressionId, UnitExpressionId)> {
+        let inputs = self.inputs;
         let Statement::Expression { expression } = inputs
             .parsed
             .ast()
             .statements()
-            .get(*statement)
+            .get(statement)
             .ok()?
             .payload()
         else {
@@ -100,29 +220,8 @@ impl Checker<'_, '_> {
         let source = argument.value;
         if !matches!(expressions.get(*callee).ok()?.payload(), Expression::Name)
             || !matches!(expressions.get(source).ok()?.payload(), Expression::Name)
-            || self.reference(source) != Some(*symbol)
+            || self.reference(source) != Some(symbol)
         {
-            return None;
-        }
-        let ty = self.symbol_type(*symbol)?;
-        let supported_type = if class {
-            self.class(ty)
-                && inputs.typed.is_resource_type(ty) == Some(false)
-                && matches!(inputs.typed.types().get(ty),
-                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
-                )
-        } else {
-            self.string(ty)
-        };
-        if !supported_type {
-            return None;
-        }
-        let binding = inputs
-            .owned
-            .bindings()
-            .iter()
-            .find(|b| b.symbol() == *symbol)?;
-        if binding.kind() != OwnershipBindingKind::Owned {
             return None;
         }
         let id = self.id(*expression);
@@ -153,35 +252,7 @@ impl Checker<'_, '_> {
         if site.dispatch_key().is_none() || !site.delegation().is_empty() {
             return None;
         }
-        let mut facts = inputs
-            .owned
-            .loans()
-            .iter()
-            .filter(|f| f.call() == id && f.argument() == self.id(source));
-        let fact = facts.next()?;
-        let UnitLoanTarget::Place(place) = fact.target() else {
-            return None;
-        };
-        if facts.next().is_some()
-            || fact.kind() != LoanKind::Shared
-            || !place.is_root()
-            || place.root() != *symbol
-        {
-            return None;
-        }
-        let point = UnitDropPoint::CallReturn(id);
-        let mut ends = inputs
-            .owned
-            .direct_call_loan_ends()
-            .iter()
-            .filter(|end| end.loan() == fact && end.point() == point);
-        let mut drops = inputs.owned.drops().iter().filter(|drop| {
-            drop.point() == point && drop.target() == UnitDropTarget::Named(*symbol)
-        });
-        (ends.next().is_some()
-            && drops.next().is_some()
-            && (!class || ends.next().is_none() && drops.next().is_none()))
-        .then_some(id)
+        Some((id, self.id(source)))
     }
 
     pub(super) fn bounded_receiver_route(&self) -> bool {
