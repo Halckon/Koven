@@ -297,8 +297,6 @@ impl Checker<'_> {
         self.prefix_init_before(id, &state);
         self.no_carry_update_before(id, &state);
         let statement = self.parsed.ast().statements().get(id)?.payload().clone();
-        // Nested providers recurse through two statement dispatches per
-        // source level. Keep large expression/loop arms off that stack path.
         match statement {
             Statement::Block { elements }
             | Statement::LambdaBody { elements }
@@ -307,22 +305,34 @@ impl Checker<'_> {
                 self.finish_checked_statement(id, false, checked)
             }
             Statement::For { source, body, .. } => {
-                let mut state = state;
-                use super::escape_witness::IterationWitness;
-                let (witness, opaque) = if let Some(skipped) = self.take_conditional_for_skip(id) {
-                    (IterationWitness::Conditional(skipped), false)
-                } else {
-                    let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
-                    (IterationWitness::Count(count), opaque)
-                };
-                let mut checked = self.check_iteration(id, source, body, state, witness)?;
-                if opaque {
-                    checked.finish_loop_escape_shadow(false);
-                }
-                self.finish_checked_statement(id, true, checked)
+                self.check_counted_iteration_statement(id, source, body, state)
             }
             other => self.check_non_scope_statement(id, other, state),
         }
+    }
+
+    // Do not reserve the counted-loop entry and exit states in every recursive
+    // statement frame: nested ordinary loop/when/block bodies never need them.
+    #[inline(never)]
+    fn check_counted_iteration_statement(
+        &mut self,
+        id: StatementId,
+        source: ExpressionId,
+        body: StatementId,
+        mut state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        use super::escape_witness::IterationWitness;
+        let (witness, opaque) = if let Some(skipped) = self.take_conditional_for_skip(id) {
+            (IterationWitness::Conditional(skipped), false)
+        } else {
+            let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
+            (IterationWitness::Count(count), opaque)
+        };
+        let mut checked = self.check_iteration(id, source, body, state, witness)?;
+        if opaque {
+            checked.finish_loop_escape_shadow(false);
+        }
+        self.finish_checked_statement(id, true, checked)
     }
 
     pub(super) fn check_elements(
