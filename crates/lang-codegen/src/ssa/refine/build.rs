@@ -58,6 +58,8 @@ mod owner_consumer;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support;
 mod range_borrow;
+mod short_range_index;
+use short_range_index::ShortRanges;
 pub(in crate::ssa) mod rc;
 mod while_loop;
 use rc::receiver;
@@ -153,7 +155,7 @@ pub(super) struct Builder<'i, 'a> {
     range_views: BTreeMap<UnitSymbolId, Slot>,
     /// Short-lived `RangeView` temporaries created for call arguments or `for` iteration:
     /// `(view_slot, protecting_loan, continued_loans)`.
-    short_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
+    short_ranges: ShortRanges,
     expected_nullable: Option<SsaTypeId>,
     nested_borrowed_rebind: first_borrowed_rebind::State,
     selected_list: Option<super::OwnedNestedSite>,
@@ -246,7 +248,7 @@ pub(super) fn build(
         index_receiver_loans: Vec::new(),
         result_source_loans: BTreeMap::new(),
         range_views: BTreeMap::new(),
-        short_ranges: BTreeMap::new(),
+        short_ranges: ShortRanges::default(),
         expected_nullable: None,
         nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
         selected_list,

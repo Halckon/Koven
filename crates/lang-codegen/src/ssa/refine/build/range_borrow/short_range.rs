@@ -93,10 +93,7 @@ impl Builder<'_, '_> {
         loan: Slot,
         span: Span,
     ) -> Result<(), LoweringError> {
-        let short_view = self
-            .short_ranges
-            .values()
-            .find_map(|&(view, protecting, _)| (protecting == loan).then_some(view));
+        let short_view = self.short_ranges.view_protected_by(loan);
         if let Some(view) = short_view {
             self.push(ROp::RangeEnd { view, source: loan }, Vec::new(), span)
         } else {
