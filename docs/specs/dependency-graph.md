@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 486 份"))
+ARCH(("已完成<br/>archive 487 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -28,7 +28,6 @@ subgraph Gactive["现行 active"]
   S0524["S0524<br/>F6 第二十四片 class 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明"]
   S0525["S0525<br/>F6 第二十五片 core 递归守卫、逆向有效词法扫描与上下文传播双轨证明"]
   S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
-  S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -84,7 +83,6 @@ ARCH --> S0519
 | SPEC-0524 | active | [0524-f6-class-machine-proof.md](active/0524-f6-class-machine-proof.md) |
 | SPEC-0525 | active | [0525-f6-core-machine-proof.md](active/0525-f6-core-machine-proof.md) |
 | SPEC-0526 | active | [0526-f6-boundary-machine-proof.md](active/0526-f6-boundary-machine-proof.md) |
-| SPEC-0527 | active | [0527-dwarf-local-variables-and-parameters.md](active/0527-dwarf-local-variables-and-parameters.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -93,4 +91,4 @@ ARCH --> S0519
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（486 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（487 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

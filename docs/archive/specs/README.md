@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-0527](0527-dwarf-local-variables-and-parameters.md)：DWARF 函数参数与局部变量调试信息（SSA `debug_locals` 旁路 + LLVM `FullDebug` / `DILocalVariable` 发射 + 本机 `lldb` `frame variable` 实测），按 PR #504 实现提交 `a3919844` 双宿主 CI（run `46209208747`）验收归档。
 - [SPEC-0518](0518-f6-type-ref-machine-proof.md)：F6 第十八片 `type_ref` 函数类型起始、扩展接收者点号停止、`proven_type_closer` 守卫与字符串毒化扫描双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（18 片 / 121 条 Lean 定理 / 47 个 Kani harness）。
 - [SPEC-0517](0517-f6-destructuring-machine-proof.md)：F6 第十七片 `destructuring` 局部解构起始、绑定循环防重报状态机与边界初始化器守卫双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（17 片 / 115 条 Lean 定理 / 44 个 Kani harness）。
 - [SPEC-0516](0516-f6-file-modifiers-machine-proof.md)：F6 第十六片 `file` 声明修饰符顺序状态机与文件头/顶层分隔符双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（16 片 / 109 条 Lean 定理 / 41 个 Kani harness）。
