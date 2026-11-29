@@ -32,6 +32,11 @@ mod loan_conflict_kernel_kani;
 #[cfg(test)]
 mod loan_conflict_kernel_tests;
 mod loop_no_carry;
+mod loop_no_carry_kernel;
+#[cfg(kani)]
+mod loop_no_carry_kernel_kani;
+#[cfg(test)]
+mod loop_no_carry_kernel_tests;
 mod map_iteration;
 mod map_iteration_validation;
 mod place_overlap_kernel;

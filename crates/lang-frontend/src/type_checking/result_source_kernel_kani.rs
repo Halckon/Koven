@@ -47,7 +47,9 @@ fn verify_carrier_shape_valid_full_u32_domain() {
     } else {
         match (res, src) {
             (Some(a), Some(b)) => assert_eq!(valid, a == b),
-            _ => assert!(!valid),
+            _ => {
+                assert!(!valid);
+            }
         }
     }
     // 交换对称性：carrier 形态有效性在 result 与 source 间对称
