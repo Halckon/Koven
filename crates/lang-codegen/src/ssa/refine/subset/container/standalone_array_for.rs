@@ -20,8 +20,6 @@ use lang_frontend::{
 #[derive(Clone, Copy)]
 enum TemporaryArrayEdges {
     Normal,
-    // Literal providers have independent proof for either jump, not both.
-    UnmixedJumps,
     MixedJumps,
 }
 
@@ -118,7 +116,7 @@ impl Checker<'_, '_> {
                 || self.standalone_temporary_array_edges(
                     statement,
                     plan,
-                    TemporaryArrayEdges::UnmixedJumps,
+                    TemporaryArrayEdges::MixedJumps,
                 );
         }
         if !self.standalone_array_owned_call(
@@ -176,8 +174,6 @@ impl Checker<'_, '_> {
         let mut fallthrough = false;
         let mut exhaustion = false;
         let mut jumps = std::collections::HashSet::new();
-        let mut seen_break = false;
-        let mut seen_continue = false;
         for exit in plan.exits() {
             let point = exit.point();
             match exit.kind() {
@@ -201,7 +197,6 @@ impl Checker<'_, '_> {
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump) =>
                 {
-                    seen_break = true;
                     let [Action::EndElement(provider), tail @ ..] =
                         strip_element_binding(id, *binding, exit.actions())
                     else {
@@ -220,17 +215,13 @@ impl Checker<'_, '_> {
                         && point == UnitDropPoint::ControlTransfer(jump)
                         && jumps.insert(jump)
                         && matches!(strip_element_binding(id, *binding, exit.actions()),
-                            [Action::EndElement(provider)] if *provider == id) =>
-                {
-                    seen_continue = true;
-                }
+                            [Action::EndElement(provider)] if *provider == id) => {}
                 _ => return false,
             }
         }
         exhaustion
             && match permitted {
                 TemporaryArrayEdges::Normal => fallthrough,
-                TemporaryArrayEdges::UnmixedJumps => seen_break ^ seen_continue,
                 TemporaryArrayEdges::MixedJumps => !jumps.is_empty(),
             }
     }

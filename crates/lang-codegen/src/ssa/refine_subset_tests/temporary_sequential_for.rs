@@ -1565,19 +1565,213 @@ fun main(): Unit { f() }"#;
         .expect("exact literal owner root");
     assert_sequential_provider_continue_and_exhaustion(function, *owner, root, &preheader, SOURCE);
 
-    let mixed = SOURCE.replace(
-        "if (item == 2) { println(\"second\") }",
-        "if (item == 2) { break }",
-    );
-    assert_ne!(mixed, SOURCE);
-    let (program, routed) = route(&mixed);
-    assert!(
-        !routed,
-        "mixed literal exits are still deferred to Compatibility"
-    );
-    crate::ssa::verify::verify_program(&program.expect("existing mixed-exit route")).unwrap();
-
     let output =
         crate::native_tests::emit_link_and_run("literal-int-array-continue.ko", SOURCE, "main");
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"second\n");
+}
+
+#[test]
+fn literal_integer_array_mixed_jumps_publish_exact_cleanup_on_refine() {
+    use crate::ssa::{
+        refine::observe_routing,
+        unit_lower::lower_scalar_unit_with_entry,
+        unit_lower_test_support::{analyze, declaration, parsed},
+        verify::verify_program,
+    };
+    use lang_frontend::{
+        name_resolution::SourceUnitInput,
+        ownership_checking::{
+            UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
+            UnitIterationExitKind as Exit, UnitIterationSourceAccess, UnitLoanTarget,
+        },
+        parser::{Expression, Statement},
+        source::SourceMap,
+        type_checking::{
+            IterationProvider, SequentialContainerKind, UnitExpressionId,
+            UnitSequentialIterationBinding, UnitStatementId, standard_environments,
+        },
+    };
+
+    // Exact mixed-exit control from the adjacent single-Continue test.
+    let text = r#"package p
+fun f(): Unit {
+    for (item in arrayOf(1, 2)) {
+        if (item == 1) { continue }
+        if (item == 2) { break }
+    }
+}
+fun main(): Unit { f() }"#;
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, "p/main.ko", text);
+    let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
+    let (environment, types) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+    let ast = file.ast();
+    let [source_unit] = names.names().index().source_units() else {
+        panic!("one actual source unit");
+    };
+    assert_eq!(source_unit.source_id(), source);
+    let source_unit = source_unit.id();
+    let mut loops = ast
+        .statements()
+        .iter()
+        .filter_map(|(id, node)| match node.payload() {
+            Statement::For { body, .. } => Some((id, *body)),
+            _ => None,
+        });
+    let (statement, body) = loops.next().expect("one actual for statement");
+    assert!(loops.next().is_none());
+    let loop_id = UnitStatementId::new(source_unit, statement);
+    let body_end = UnitDropPoint::AfterStatement(UnitStatementId::new(source_unit, body));
+    let [plan] = owned.ownership().iterations() else {
+        panic!("one actual complete iteration plan");
+    };
+    let descriptor = plan.descriptor();
+    assert_eq!(
+        descriptor.provider(),
+        IterationProvider::Sequential(SequentialContainerKind::Array)
+    );
+    let provider = descriptor.source();
+    assert_eq!(provider.source_unit(), source_unit);
+    assert_eq!(
+        sources.slice(ast.expressions().get(provider.expression()).unwrap().span()),
+        Ok("arrayOf(1, 2)")
+    );
+    assert_eq!(plan.source_access(), UnitIterationSourceAccess::Temporary);
+    assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(provider)));
+    let UnitSequentialIterationBinding::Name(binding) = descriptor.binding() else {
+        panic!("exact element binding");
+    };
+    assert_eq!(binding.source_unit(), source_unit);
+
+    let mut seen = [false; 4];
+    for exit in plan.exits() {
+        let (row, actions, closes_provider) = match exit.kind() {
+            Exit::Fallthrough => {
+                assert_eq!(exit.point(), body_end);
+                (
+                    0,
+                    enter_element_end(exit.actions(), loop_id, *binding),
+                    false,
+                )
+            }
+            Exit::Exhaustion => {
+                assert_eq!(exit.point(), UnitDropPoint::LoopExit(loop_id));
+                (1, exit.actions(), true)
+            }
+            Exit::Break(jump) | Exit::Continue(jump) => {
+                let breaking = matches!(exit.kind(), Exit::Break(_));
+                let label = if breaking { "break" } else { "continue" };
+                let actual: Vec<_> = ast
+                    .expressions()
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        (sources.slice(node.span()) == Ok(label)
+                            && matches!(
+                                (breaking, node.payload()),
+                                (true, Expression::Break { .. })
+                                    | (false, Expression::Continue { .. })
+                            ))
+                        .then_some(UnitExpressionId::new(source_unit, id))
+                    })
+                    .collect();
+                assert_eq!(actual, [jump], "actual qualified {label} identity");
+                assert_eq!(exit.point(), UnitDropPoint::ControlTransfer(jump));
+                (
+                    if breaking { 2 } else { 3 },
+                    enter_element_end(exit.actions(), loop_id, *binding),
+                    breaking,
+                )
+            }
+            extra => panic!("unexpected exit receipt: {extra:?}"),
+        };
+        assert!(
+            !std::mem::replace(&mut seen[row], true),
+            "duplicate receipt: {:?}",
+            exit.kind()
+        );
+        if closes_provider {
+            let [
+                Action::FinishProvider(finished),
+                Action::EndSource(ended),
+                Action::Drop(drop),
+            ] = actions
+            else {
+                panic!("ordered provider/source/drop receipt: {actions:?}");
+            };
+            assert_eq!((*finished, *ended), (loop_id, loop_id));
+            assert_eq!(drop.point(), exit.point());
+            assert_eq!(drop.target(), UnitDropTarget::Temporary(provider));
+            assert!(!drop.is_conditional_temporary());
+        } else {
+            assert!(
+                actions.is_empty(),
+                "no provider closure on an element-only exit: {actions:?}"
+            );
+        }
+    }
+    assert_eq!(seen, [true; 4], "each real exit needs one complete receipt");
+
+    let (lowered, routed) = observe_routing(|| {
+        lower_scalar_unit_with_entry(
+            &sources,
+            &inputs,
+            &names,
+            &types,
+            &typed,
+            &owned,
+            declaration(&names, "p", "f"),
+        )
+    });
+    assert!(
+        routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+        "the verified mixed control must route through Refine: {routed:?}"
+    );
+    let (program, entry) = lowered.expect("ordinary Refine mixed literal Array body");
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+
+    #[cfg(target_os = "macos")]
+    {
+        // Include a reachable post-jump item and one normal fallthrough.
+        // The second run keeps both syntax edges but bypasses Break at runtime.
+        for (values, expected) in [
+            ("1, 2, 3, 4", b"second\ndone\n".as_slice()),
+            ("1, 2, 4", b"second\nother\ndone\n".as_slice()),
+        ] {
+            let source = format!(
+                "fun f(): Unit {{ for (item in arrayOf({values})) {{\nif (item == 1) {{ continue }}\nif (item == 3) {{ break }}\nif (item == 2) {{ println(\"second\") }} else {{ println(\"other\") }}\n}} }}\nfun main(): Unit {{ f(); println(\"done\") }}"
+            );
+            let (result, refined) = route(&source);
+            assert!(refined, "native control stays on ordinary Refine: {values}");
+            verify_program(&result.expect("native control lowers")).unwrap();
+            let output = crate::native_tests::emit_link_and_run(
+                "literal-int-array-mixed-jumps.ko",
+                &source,
+                "main",
+            );
+            crate::native_tests::boxed_enum_tests::assert_success(&output, expected);
+        }
+    }
+}
+
+fn enter_element_end(
+    actions: &[lang_frontend::ownership_checking::UnitIterationCleanupAction],
+    loop_id: lang_frontend::type_checking::UnitStatementId,
+    binding: lang_frontend::name_resolution::UnitSymbolId,
+) -> &[lang_frontend::ownership_checking::UnitIterationCleanupAction] {
+    use lang_frontend::ownership_checking::UnitIterationCleanupAction as Action;
+    let [
+        Action::EndBinding { statement, symbol },
+        Action::EndElement(provider),
+        rest @ ..,
+    ] = actions
+    else {
+        panic!("exact element binding must end before its element: {actions:?}");
+    };
+    assert_eq!(
+        (*statement, *symbol, *provider),
+        (loop_id, binding, loop_id)
+    );
+    rest
 }
