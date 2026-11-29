@@ -1,8 +1,14 @@
 //! 显式内存源码的纯分析编排与封闭只读产物；不承担宿主 IO 或推进策略。
+#![allow(unexpected_cfgs)]
 
 mod display_source;
 mod unit_basic_ownership;
 mod unit_display_completion;
+mod unit_display_completion_kernel;
+#[cfg(kani)]
+mod unit_display_completion_kernel_kani;
+#[cfg(test)]
+mod unit_display_completion_kernel_tests;
 mod unit_names;
 mod unit_recovery;
 pub use display_source::{DISPLAY_PATH, append_builtin_display};
