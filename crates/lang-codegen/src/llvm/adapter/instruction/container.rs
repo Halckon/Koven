@@ -46,10 +46,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     return Err(invalid_result_count("container generate", 1, results.len()));
                 };
                 let initializer =
-                    *self
-                        .dependencies
-                        .functions
-                        .get(initializer)
+                    self.dependencies
+                        .declared_value(*initializer)
                         .ok_or_else(|| {
                             LlvmAdapterError::InvalidSsa(
                                 "容器 initializer target 未声明".to_owned(),

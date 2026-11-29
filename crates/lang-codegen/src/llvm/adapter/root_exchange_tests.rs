@@ -415,12 +415,11 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             .declare_functions()
             .expect("function declarations");
         let function = &module.functions[0];
-        let llvm_function = module_lowerer.functions[&function.id];
+        let llvm_function = module_lowerer.functions[&function.id].value;
         let dependencies = FunctionDependencies {
             type_map: &module_lowerer.type_map,
             runtime: &module_lowerer.runtime,
             functions: &module_lowerer.functions,
-            function_abi: &module_lowerer.function_abi,
             debug: None,
         };
         let mut lowerer = FunctionLowerer::new(

@@ -85,8 +85,13 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             if let Some(debug) = &mut self.debug {
                 debug.attach_function(function, llvm_function)?;
             }
-            self.functions.insert(function.id, llvm_function);
-            self.function_abi.insert(function.id, plan);
+            self.functions.insert(
+                function.id,
+                DeclaredFunction {
+                    value: llvm_function,
+                    abi: plan,
+                },
+            );
         }
         Ok(())
     }
@@ -101,16 +106,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         arguments: &[EntityId],
         results: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
-        let llvm_callee =
-            *self.dependencies.functions.get(&callee).ok_or_else(|| {
+        let declaration =
+            self.dependencies.functions.get(&callee).ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("direct call target 不存在".to_owned())
             })?;
-        let result_mode = self
-            .dependencies
-            .function_abi
-            .get(&callee)
-            .ok_or_else(|| LlvmAdapterError::Build("缺少 direct call ABI plan".to_owned()))?
-            .result;
+        let llvm_callee = declaration.value;
+        let result_mode = declaration.abi.result;
         let call_name = match (result_mode, results) {
             (DirectResult::Void, []) => "",
             (DirectResult::Value, [_]) => "call",
@@ -160,10 +161,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let [EntityId::Loan(result)] = instruction.results.as_slice() else {
             return Err(unsupported("borrow call requires one loan result"));
         };
-        let target = *self
+        let target = self
             .dependencies
-            .functions
-            .get(&callee)
+            .declared_value(callee)
             .ok_or_else(|| unsupported("borrow call target missing"))?;
         let arguments = self.lower_call_arguments(arguments)?;
         let call = self.builder.build_call(target, &arguments, "borrow.call")?;

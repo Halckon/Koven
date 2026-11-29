@@ -90,14 +90,18 @@ pub(super) use module_lowering::render_verified_program_with_debug;
 #[cfg(feature = "d10-catalog-experiment")]
 pub(super) use module_lowering::verified_library_object_bytes;
 
+struct DeclaredFunction<'ctx, 'ssa> {
+    value: FunctionValue<'ctx>,
+    abi: call::FnAbiPlan<'ctx, 'ssa>,
+}
+
 struct ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     context: &'ctx Context,
     llvm: &'llvm LlvmModule<'ctx>,
     ssa: &'ssa Module,
     type_map: TypeMap<'ctx>,
     runtime: RuntimeAbi<'ctx>,
-    functions: BTreeMap<FunctionId, FunctionValue<'ctx>>,
-    function_abi: BTreeMap<FunctionId, call::FnAbiPlan<'ctx, 'ssa>>,
+    functions: BTreeMap<FunctionId, DeclaredFunction<'ctx, 'ssa>>,
     debug: Option<DebugEmitter<'ctx, 'sources>>,
 }
 
@@ -119,7 +123,6 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             type_map,
             runtime,
             functions: BTreeMap::new(),
-            function_abi: BTreeMap::new(),
             debug,
         })
     }
@@ -130,12 +133,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     ) -> Result<(), LlvmAdapterError> {
         self.declare_functions()?;
         self.runtime
-            .define_drop_functions(self.ssa, &self.type_map, &self.functions)?;
+            .define_drop_functions(self.ssa, &self.type_map, |id| {
+                self.functions.get(&id).map(|declaration| declaration.value)
+            })?;
         for function in &self.ssa.functions {
-            let llvm_function = *self
+            let llvm_function = self
                 .functions
                 .get(&function.id)
-                .ok_or_else(|| LlvmAdapterError::Build("缺少已声明 LLVM function".to_owned()))?;
+                .ok_or_else(|| LlvmAdapterError::Build("缺少已声明 LLVM function".to_owned()))?
+                .value;
             FunctionLowerer::new(
                 self.context,
                 self.llvm,
@@ -146,21 +152,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     type_map: &self.type_map,
                     runtime: &self.runtime,
                     functions: &self.functions,
-                    function_abi: &self.function_abi,
                     debug: self.debug.as_ref(),
                 },
             )
             .lower()?;
         }
         if let Some(native_entry) = native_entry {
-            let target = *self
+            let target = self
                 .functions
                 .get(&native_entry.function())
                 .ok_or_else(|| {
                     LlvmAdapterError::InvalidEntry(
                         "validated entry declaration is missing".to_owned(),
                     )
-                })?;
+                })?
+                .value;
             entry::define_wrapper(
                 self.context,
                 self.llvm,
@@ -181,9 +187,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 struct FunctionDependencies<'ctx, 'ssa, 'functions, 'sources> {
     type_map: &'functions TypeMap<'ctx>,
     runtime: &'functions RuntimeAbi<'ctx>,
-    functions: &'functions BTreeMap<FunctionId, FunctionValue<'ctx>>,
-    function_abi: &'functions BTreeMap<FunctionId, call::FnAbiPlan<'ctx, 'ssa>>,
+    functions: &'functions BTreeMap<FunctionId, DeclaredFunction<'ctx, 'ssa>>,
     debug: Option<&'functions DebugEmitter<'ctx, 'sources>>,
+}
+
+impl<'ctx> FunctionDependencies<'ctx, '_, '_, '_> {
+    fn declared_value(&self, id: FunctionId) -> Option<FunctionValue<'ctx>> {
+        self.functions.get(&id).map(|declaration| declaration.value)
+    }
 }
 
 struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
@@ -274,11 +285,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             self.blocks.insert(block.id, llvm_block);
         }
 
-        let plan = self
+        let plan = &self
             .dependencies
-            .function_abi
+            .functions
             .get(&self.function.id)
-            .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM entry ABI plan".to_owned()))?;
+            .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM entry ABI plan".to_owned()))?
+            .abi;
         if plan.parameters.len() != self.llvm_function.count_params() as usize {
             return Err(LlvmAdapterError::InvalidSsa(
                 "SSA entry 参数与 LLVM 签名数量不一致".to_owned(),
