@@ -349,6 +349,8 @@ pub(super) fn analyze(
                 .values()
                 .filter_map(|scope| scope.take_sealed()),
         );
+        #[cfg(feature = "d10-catalog-experiment")]
+        let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -364,8 +366,6 @@ pub(super) fn analyze(
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
-        #[cfg(feature = "d10-catalog-experiment")]
-        let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
         #[cfg(feature = "d10-catalog-experiment")]
         catalogs.extend(drop_analysis.catalog);
         #[cfg(feature = "d10-catalog-experiment")]
