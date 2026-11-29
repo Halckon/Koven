@@ -200,8 +200,13 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     phis: BTreeMap<ValueId, PhiValue<'ctx>>,
     loan_phis: BTreeMap<LoanId, PhiValue<'ctx>>,
     place_phis: BTreeMap<PlaceId, PhiValue<'ctx>>,
-    instruction_ends:
-        BTreeMap<crate::ssa::model::InstructionId, inkwell::values::InstructionValue<'ctx>>,
+    instruction_ends: BTreeMap<
+        crate::ssa::model::InstructionId,
+        (
+            BasicBlock<'ctx>,
+            Option<inkwell::values::InstructionValue<'ctx>>,
+        ),
+    >,
 }
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
@@ -251,9 +256,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_instruction(instruction)?;
                 if self.dependencies.debug.is_some()
                     && !self.function.debug_locals.is_empty()
-                    && let Some(end_inst) = llvm_block.get_last_instruction()
+                    && let Some(insert_block) = self.builder.get_insert_block()
                 {
-                    self.instruction_ends.insert(*instruction_id, end_inst);
+                    self.instruction_ends.insert(
+                        *instruction_id,
+                        (insert_block, insert_block.get_last_instruction()),
+                    );
                 }
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
