@@ -249,6 +249,7 @@ pub(super) fn finish_analyzed_planner(
             }
         });
     Ok(Analysis {
+        lexical_alias_replacements: planner.lexical_replacement.complete,
         nested_range,
         nested_return_seals: planner
             .nested_return_seals

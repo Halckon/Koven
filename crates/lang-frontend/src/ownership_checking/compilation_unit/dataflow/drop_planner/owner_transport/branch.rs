@@ -45,6 +45,9 @@ impl DropPlanner<'_, '_> {
         self.conditional_break_split_enter(id, condition, outcomes, state);
         self.conditional_return_split_enter(id, condition, outcomes, state);
         self.owner_branch_depth += 1;
+        super::super::action_source::lexical_owned_sibling::start_if(
+            self, id, condition, (then_branch, else_branch), outcomes, state,
+        );
         let result = self.owner_if_edges(
             id,
             (then_branch, else_branch),
@@ -109,6 +112,7 @@ impl DropPlanner<'_, '_> {
             self.alias_cleanup
                 .previous_pick
                 .arm(pick, 0, self.facts.len(), &then_state);
+            self.lexical_replacement.start_arm(0, &self.iteration_actions);
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
@@ -138,6 +142,7 @@ impl DropPlanner<'_, '_> {
             self.finish_owner_loop_arm(id, 0, then_tail, &then_result, &then_state);
             self.conditional_break_arm_finish(id, then_tail, &then_result, &then_state);
             self.conditional_return_arm_finish(id, then_tail, &then_result, &then_state);
+            self.lexical_replacement.end_arm(then_result.continues, &then_state, &self.iteration_actions);
             if then_result.continues {
                 branch_states.push(then_state);
             }
@@ -172,6 +177,7 @@ impl DropPlanner<'_, '_> {
                 self.alias_cleanup
                     .previous_pick
                     .arm(pick, 1, self.facts.len(), &else_state);
+                self.lexical_replacement.start_arm(1, &self.iteration_actions);
                 let evaluated =
                     self.evaluate_control_body(else_branch, branch_usage, &mut else_state);
                 self.leave_root_branch_arm(id, 1);
@@ -200,6 +206,7 @@ impl DropPlanner<'_, '_> {
                 );
                 self.scalar_entry_boundary(id, 7, else_result.continues, &else_state);
                 self.finish_owner_loop_arm(id, 1, else_tail, &else_result, &else_state);
+                self.lexical_replacement.end_arm(else_result.continues, &else_state, &self.iteration_actions);
                 if else_result.continues {
                     branch_states.push(else_state);
                 }

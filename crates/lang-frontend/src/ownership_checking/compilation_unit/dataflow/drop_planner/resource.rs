@@ -161,6 +161,7 @@ impl DropPlanner<'_, '_> {
         }
         self.observe_alias_take(expression, value.as_ref());
         if let Some(value) = &value {
+            self.lexical_replacement.taken(qualified, value, &self.iteration_actions);
             self.observe_selected_nested_local_take(qualified, value);
             super::nested_range_binding::moved(self, qualified, value, state);
         }

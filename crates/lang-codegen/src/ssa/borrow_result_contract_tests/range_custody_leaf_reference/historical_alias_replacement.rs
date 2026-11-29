@@ -1,6 +1,6 @@
 use super::direct_iteration::transported_from;
 use crate::ssa::{
-    model::{BlockId, EntityId, FunctionId, Operation, Program, TerminatorKind},
+    model::{BlockId, EntityId, FunctionId, Instruction, Operation, Program, TerminatorKind},
     range_lowering_tests::unit_with_provider_order,
     verify::{compute_dominators, verify_program},
 };
@@ -26,21 +26,169 @@ const SOURCE: &str = r#"package app
 #[test]
 fn recovered_historical_alias_rhs_overwrites_both_live_owner_arms() {
     let (program, entry) = unit_with_provider_order(SOURCE, "", true);
-    assert_actual_owners(SOURCE, &program, entry);
+    assert_actual_owners(SOURCE, &program, entry, false);
 }
 
 #[test]
 fn recovered_historical_alias_replacement_in_memory_document() {
+    let consumer = SOURCE
+        .strip_prefix("package app\n        import koven.algorithms.take\n")
+        .unwrap();
+    assert_memory_document(consumer, false);
+}
+
+const LIVE_OLD_SOURCE: &str = r#"fun observe(v: View<String>): Unit { for (item in v) { println(item) } }
+fun inspect(xs: List<String>): Unit { for (item in xs) { println(item) } }
+fun consume(own xs: List<String>): Unit {}
+fun refreshed(v: View<String>, old: List<String>, word: String): List<String> {
+    observe(v)
+    inspect(old)
+    return listOf(word.clone())
+}
+fun run(flag: Boolean): Unit {
+    val backing = listOf("backing".clone())
+    var spare = listOf("old".clone())
+    block {
+        borrow val part = take(backing, 1); borrow val alias = part
+        if (flag) { spare = refreshed(alias, spare, "then") } else { spare = refreshed(alias, spare, "else") }
+        observe(alias)
+        inspect(spare)
+    }
+    consume(backing)
+    consume(spare)
+}
+fun main(): Unit { run(true); run(false) }"#;
+
+#[test]
+fn actual_old_spare_borrow_in_each_range_rhs_lowers_in_memory_document() {
+    assert_memory_document(LIVE_OLD_SOURCE, true);
+}
+
+#[test]
+fn actual_old_spare_borrow_in_rooted_unit_requires_the_exact_normal_sibling() {
+    use crate::ssa::unit_lower_test_support::{analyze, declaration, parsed};
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, SourceUnitKey, UnitSymbolId},
+        ownership_checking::UnitPreflightFacts,
+        source::SourceMap,
+        type_checking::{UnitExpressionId, standard_environments},
+    };
+
+    let tail = "        inspect(spare)\n    }\n    consume(backing)\n    consume(spare)";
+    assert_eq!(LIVE_OLD_SOURCE.matches(tail).count(), 1);
+    for (case, replacement) in [
+        ("normal", tail),
+        (
+            "interposed shared read",
+            "        inspect(spare)\n    }\n    inspect(backing)\n    consume(backing)\n    consume(spare)",
+        ),
+        (
+            "foreign original owner first",
+            "        inspect(spare)\n    }\n    consume(spare)\n    consume(backing)",
+        ),
+        (
+            "terminal explicit block",
+            "        inspect(spare)\n        return\n    }",
+        ),
+    ] {
+        let mut sources = SourceMap::new();
+        let consumer_text = format!(
+            "package app\nimport koven.algorithms.take\n{}",
+            LIVE_OLD_SOURCE.replacen(tail, replacement, 1)
+        );
+        let (provider_id, provider) = parsed(
+            &mut sources,
+            "ranges.ko",
+            include_str!("../../../../../lang-std/koven/algorithms/ranges.ko"),
+        );
+        let (consumer_id, consumer) = parsed(&mut sources, "main.ko", &consumer_text);
+        // Consumer-first inputs match the ordinary Rooted test's reversed layout.
+        let inputs = [
+            SourceUnitInput::new("app", "app/main.ko", consumer_id, &consumer),
+            SourceUnitInput::new("std", "koven/algorithms/ranges.ko", provider_id, &provider),
+        ];
+        let (environment, mut types) = standard_environments();
+        types.authorize_range_source(&sources, provider_id).unwrap();
+        types
+            .authorize_range_extension_source(&sources, provider_id)
+            .unwrap();
+        // Every negative must parse, type-check and pass ownership; it is an
+        // ordinary provider authority negative, not an invalid source test.
+        let (names, typed, owned) = analyze(&sources, &inputs, &environment, &types);
+        let units = names.names().index().source_units();
+        assert_eq!(units.len(), 2, "{case}");
+        assert!(
+            units
+                .iter()
+                .all(|unit| matches!(unit.key(), SourceUnitKey::Rooted { .. })),
+            "{case}"
+        );
+        let unit = units
+            .iter()
+            .find(|unit| unit.source_id() == consumer_id)
+            .unwrap()
+            .id();
+        let resolve = names.names().source_units()[unit.index()].resolution();
+        let symbol = |spelling| {
+            let [row] = resolve
+                .symbols()
+                .iter()
+                .filter(|row| row.name() == spelling)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("{case}: one real qualified symbol for {spelling}");
+            };
+            UnitSymbolId::new(unit, row.id())
+        };
+        let if_text = r#"if (flag) { spare = refreshed(alias, spare, "then") } else { spare = refreshed(alias, spare, "else") }"#;
+        let [control] = consumer
+            .ast()
+            .expressions()
+            .iter()
+            .filter_map(|(id, node)| (sources.slice(node.span()).unwrap() == if_text).then_some(id))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("{case}: one actual replacement If");
+        };
+        let control = UnitExpressionId::new(unit, control);
+        let (child, parent) = (symbol("alias"), symbol("part"));
+        let authorities = owned.ownership().alias_range_replacement_controls();
+        if case != "normal" {
+            assert!(
+                authorities.is_empty(),
+                "{case}: no authority for {child:?}, {parent:?} or any other binding, got {authorities:?}"
+            );
+            continue;
+        }
+        assert_eq!(authorities.len(), 2);
+        assert_eq!(authorities.get(&child), Some(&control));
+        assert_eq!(authorities.get(&parent), Some(&control));
+        let (program, entry) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+            &sources,
+            &inputs,
+            &names,
+            &types,
+            &typed,
+            &owned,
+            declaration(&names, "app", "main"),
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "{error:?}: {:?}",
+                error.span.and_then(|span| sources.slice(span).ok())
+            )
+        });
+        verify_program(&program).unwrap();
+        assert_actual_owners(&consumer_text, &program, entry, true);
+    }
+}
+
+fn assert_memory_document(consumer: &str, reads_old: bool) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use lang_frontend::name_resolution::{SourceUnitKey, SymbolKind};
 
     let provider = include_str!("../../../../../lang-std/koven/algorithms/ranges.ko")
         .strip_prefix("package koven.algorithms\n")
-        .unwrap();
-    // Preserve the complete consumer body. Only the two rooted module directives
-    // disappear, and the same trusted provider is now in the single document.
-    let consumer = SOURCE
-        .strip_prefix("package app\n        import koven.algorithms.take\n")
         .unwrap();
     let source = format!("{provider}\n{consumer}");
     let analysis = UnitSource::analyze_with_type_environment(
@@ -70,10 +218,10 @@ fn recovered_historical_alias_replacement_in_memory_document() {
             )
         });
     verify_program(&program).unwrap();
-    assert_actual_owners(&source, &program, entry);
+    assert_actual_owners(&source, &program, entry, reads_old);
 }
 
-fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId) {
+fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId, reads_old: bool) {
     let module = program.module(entry.module()).unwrap();
     let body = module
         .functions
@@ -100,7 +248,7 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId)
             .collect::<Vec<_>>()
     };
     let rhs = named_calls("refreshed");
-    let [(first, _), (second, _)] = rhs.as_slice() else {
+    let [(first, first_args), (second, second_args)] = rhs.as_slice() else {
         panic!("exact two RHS calls");
     };
     assert_ne!(first.block, second.block);
@@ -118,17 +266,14 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId)
     else {
         panic!("one actual old spare formation");
     };
-    let [drop] = body
+    let old_drops = body
         .instructions
         .iter()
         .filter(|inst| {
             matches!(inst.operation, Operation::Drop { owner }
             if transported_from(body, EntityId::Value(owner), old.results[0]))
         })
-        .collect::<Vec<_>>()[..]
-    else {
-        panic!("one declaration-time Drop of the actual old spare, no arm cleanup");
-    };
+        .collect::<Vec<_>>();
     let reachable = |start: BlockId, target: BlockId| {
         let mut pending = vec![start];
         let mut seen = std::collections::BTreeSet::new();
@@ -175,15 +320,57 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId)
         panic!("one actual split into the two replacement calls");
     };
     let dom = compute_dominators(body);
-    assert!(dom[split.id.index()].contains(&drop.block.index()));
-    for formed in [*first, *second] {
-        assert_ne!(drop.block, formed.block);
-        assert!(dom[formed.block.index()].contains(&drop.block.index()));
-    }
-    if old.block == drop.block {
-        assert!(old.id < drop.id);
+    let ordered = |before: &Instruction, after: &Instruction| {
+        if before.block == after.block {
+            before.id < after.id
+        } else {
+            dom[after.block.index()].contains(&before.block.index())
+        }
+    };
+    if reads_old {
+        assert_eq!(old_drops.len(), 2);
+        for (formed, args) in [(*first, first_args), (*second, second_args)] {
+            let [_, EntityId::Loan(old_loan), _] = args.as_slice() else {
+                panic!("each replacement reads the actual old owner through a synchronous loan");
+            };
+            let [borrow] = body.instructions.iter().filter(|inst| {
+                matches!(inst.operation, Operation::BorrowBegin { .. })
+                    && inst.results.as_slice() == [EntityId::Loan(*old_loan)]
+            }).collect::<Vec<_>>()[..] else {
+                panic!("one actual old instance loan");
+            };
+            let Operation::BorrowBegin { place, .. } = borrow.operation else {
+                unreachable!()
+            };
+            let [root] = body.instructions.iter().filter_map(|inst| match &inst.operation {
+                Operation::RootPlace { owner }
+                    if inst.results.as_slice() == [EntityId::Place(place)] => Some(*owner),
+                _ => None,
+            }).collect::<Vec<_>>()[..] else {
+                panic!("read the old generation's actual root");
+            };
+            assert!(transported_from(body, EntityId::Value(root), old.results[0]));
+            let [loan_end] = body.instructions.iter().filter(|inst| {
+                inst.operation == Operation::BorrowEnd { loan: *old_loan }
+            }).collect::<Vec<_>>()[..] else {
+                panic!("one actual old loan end");
+            };
+            let [drop] = old_drops.iter().copied().filter(|inst| inst.block == formed.block)
+                .collect::<Vec<_>>()[..] else {
+                panic!("one old Drop in each RHS arm, not before the split");
+            };
+            assert!(ordered(borrow, formed) && ordered(formed, loan_end) && ordered(loan_end, drop));
+        }
     } else {
-        assert!(dom[drop.block.index()].contains(&old.block.index()));
+        let [drop] = old_drops.as_slice() else {
+            panic!("one declaration-time Drop of the actual old spare, no arm cleanup");
+        };
+        assert!(dom[split.id.index()].contains(&drop.block.index()));
+        for formed in [*first, *second] {
+            assert_ne!(drop.block, formed.block);
+            assert!(dom[formed.block.index()].contains(&drop.block.index()));
+        }
+        assert!(ordered(old, drop));
     }
     let observers = named_calls("observe");
     let [(observer, observer_args)] = observers.as_slice() else {
@@ -203,9 +390,7 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId)
     let [(backing, backing_args), (spare, spare_args)] = moves.as_slice() else {
         panic!("the two original owning calls");
     };
-    assert_eq!(end.block, backing.block);
-    assert_eq!(backing.block, spare.block);
-    assert!(end.id < backing.id && backing.id < spare.id);
+    assert!(ordered(end, backing) && ordered(backing, spare));
     let Operation::RangeEnd { view, source } = end.operation else {
         unreachable!()
     };

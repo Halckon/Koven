@@ -454,6 +454,7 @@ pub(super) fn analyze(
         }
         borrow_results.alias_range_replacements
             .extend(checker.borrow_results.alias_range_replacements);
+        borrow_results.lexical_alias_replacements.extend(drop_analysis.lexical_alias_replacements);
         borrow_results
             .closed_range_joins
             .extend(checker.borrow_results.closed_range_joins);

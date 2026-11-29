@@ -509,7 +509,7 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     }
 
     fn alias_range_replacement_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
-        alias_range_replacement::certify(self)
+        alias_range_replacement::controls(self)
     }
 
     fn closed_range_join_authorities(&self) -> HashMap<UnitSymbolId, ClosedRangeJoinControl> {

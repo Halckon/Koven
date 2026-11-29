@@ -98,6 +98,7 @@ use model::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Analysis {
+    pub(super) lexical_alias_replacements: Vec<crate::ownership_checking::borrow_result::LexicalAliasReplacement<UnitExpressionId, UnitSymbolId>>,
     pub(super) pending_owned_aborts: Vec<pending_owned_abort::UnitPendingOwnedCallable>,
     pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
     pub(super) nested_range: Option<(UnitSymbolId, crate::ownership_checking::NestedRangeBinding)>,
@@ -238,6 +239,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    lexical_replacement: action_source::lexical_owned_sibling::Tracker,
     pending_owned_abort: pending_owned_abort::Tracker,
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
     nested_range_seal: Option<(
@@ -382,6 +384,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             };
         }
         Self {
+            lexical_replacement: Default::default(),
             nested_return_seals: BTreeMap::new(),
             nested_range_seal: None,
             nested_local_planner: BTreeMap::new(),
@@ -566,12 +569,31 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     && state.this.is_none()
                     && self.loop_boundaries.is_empty()
                     && self.comma_when.begin(self.checker, id, &elements);
+                let qualified_block = UnitStatementId::new(self.checker.source_unit, id);
+                if matches!(self.checker.parsed.ast().statements().get(id)?.payload(), Statement::Block { .. }) {
+                    self.lexical_replacement.open(
+                        qualified_block,
+                        self.scope_depth == 1
+                            && self.owner_branch_depth == 0
+                            && self.loop_boundaries.is_empty()
+                            && state.lambda.is_none(),
+                    );
+                }
                 self.scope_depth += 1;
                 let frame = self.scope_depth;
                 self.start_conditional_break_scope(id);
                 let mut remaining = elements.into_iter();
                 while let Some(element) = remaining.next() {
-                    if !self.statement(element, state)? {
+                    action_source::lexical_owned_sibling::begin_sibling(
+                        self, qualified_block, element,
+                    );
+                    let qualified = UnitStatementId::new(self.checker.source_unit, element);
+                    let result = self.statement(element, state);
+                    if !matches!(&result, Ok(true)) {
+                        self.lexical_replacement.finish_sibling(qualified, false);
+                        self.lexical_replacement.leave(qualified_block);
+                    }
+                    if !result? {
                         self.scope_depth -= 1;
                         self.comma_when.end(comma_when, false);
                         if mixed {
@@ -583,6 +605,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     if let Some(completion) =
                         self.complete_conditional_break_scope(id, element, remaining.as_slice())
                     {
+                        self.lexical_replacement.finish_sibling(qualified, false);
+                        self.lexical_replacement.leave(qualified_block);
                         self.scope_depth -= 1;
                         self.comma_when.end(comma_when, completion);
                         if mixed {
@@ -591,9 +615,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         }
                         return Ok(completion);
                     }
+                    self.lexical_replacement.finish_sibling(qualified, true);
                 }
+                let close = self.lexical_replacement.close_start(qualified_block, &self.iteration_actions);
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
                 self.scope_depth -= 1;
+                self.lexical_replacement.closed(qualified_block, self.scope_depth, close, state, &self.iteration_actions);
                 self.comma_when.end(comma_when, true);
                 if mixed
                     && let Some(active) = self.mixed_break_active.take()

@@ -352,6 +352,16 @@ pub(crate) struct AliasRangeReplacement<E, S, P> {
     pub(crate) moves: [(E, E); 2],
 }
 
+/// Planner-sealed normal lexical sibling delivery; no interpreter state is exported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LexicalAliasReplacement<E, S> {
+    pub(crate) control: E,
+    pub(crate) bindings: [S; 2],
+    pub(crate) backing: S,
+    pub(crate) call: E,
+    pub(crate) operand: E,
+}
+
 /// An exact distinct local owner moved only on the terminal arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
@@ -410,6 +420,7 @@ pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
     pub(crate) alias_range_replacements: Vec<AliasRangeReplacement<E, S, P>>,
+    pub(crate) lexical_alias_replacements: Vec<LexicalAliasReplacement<E, S>>,
     pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
     pub(crate) closed_range_pairs: Vec<ClosedRangePair<E, S, P>>,
     pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
@@ -424,6 +435,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             bindings: Vec::new(),
             ends: Vec::new(),
             alias_range_replacements: Vec::new(),
+            lexical_alias_replacements: Vec::new(),
             closed_range_joins: Vec::new(),
             closed_range_pairs: Vec::new(),
             named_range_loop_reuses: Vec::new(),

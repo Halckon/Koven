@@ -1,6 +1,8 @@
 //! The cleanup projections and acquisition observation share one append-only source.
 mod auxiliary_binding_regions;
 mod auxiliary_retirements;
+pub(super) mod lexical_owned_sibling;
+mod normal_direct_sibling;
 pub(super) mod binding_child_links;
 mod binding_dependency_drops;
 mod binding_links;
