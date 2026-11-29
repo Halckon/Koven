@@ -1,6 +1,8 @@
 //! Backend-independent physical boundary policy for existing KovenNative SSA calls.
 
-use crate::ssa::model::{EntityId, EntityType, Function, LoanId, SsaTypeId, ValueId};
+use crate::ssa::model::{
+    EntityId, EntityType, Function, LoanId, SsaTypeId, TerminatorKind, ValueId,
+};
 
 /// The semantic entity and its single physical slot. A loan-address slot does not
 /// confer, replace, or infer any ownership/borrow authority.
@@ -14,7 +16,13 @@ pub(crate) enum ParamAbi {
 pub(crate) enum ResultAbi {
     Void,
     Value(SsaTypeId),
-    BorrowAddress { source_parameter: usize },
+    BorrowAddress {
+        source_parameter: usize,
+    },
+    RangeCarrier {
+        ty: SsaTypeId,
+        source_parameter: usize,
+    },
 }
 
 pub(crate) struct FnAbiPlan {
@@ -48,6 +56,14 @@ impl FnAbiPlan {
             .collect::<Result<_, _>>()?;
         let result = if let Some(source_parameter) = function.borrow_return {
             ResultAbi::BorrowAddress { source_parameter }
+        } else if let Some(source_parameter) = function.carrier_return {
+            let [ty] = function.return_types.as_slice() else {
+                return Err(FnAbiError::MultipleResults);
+            };
+            ResultAbi::RangeCarrier {
+                ty: *ty,
+                source_parameter,
+            }
         } else {
             match function.return_types.as_slice() {
                 [] => ResultAbi::Void,
@@ -57,6 +73,34 @@ impl FnAbiPlan {
         };
         Ok(Self { parameters, result })
     }
+
+    /// The verifier establishes the lineage of a returning loan, including
+    /// derived loans. This binding selects the physical return without requiring
+    /// the returned LoanId to be the formal LoanId.
+    pub(crate) fn bind_return(&self, terminator: &TerminatorKind) -> Option<ReturnOperand> {
+        match (self.result, terminator) {
+            (ResultAbi::Void, TerminatorKind::Return { values }) if values.is_empty() => {
+                Some(ReturnOperand::Void)
+            }
+            (ResultAbi::Value(_), TerminatorKind::Return { values }) => match values.as_slice() {
+                [value] => Some(ReturnOperand::Value(*value)),
+                _ => None,
+            },
+            (ResultAbi::RangeCarrier { .. }, TerminatorKind::RangeReturn { view, .. }) => {
+                Some(ReturnOperand::Value(*view))
+            }
+            (ResultAbi::BorrowAddress { .. }, TerminatorKind::BorrowReturn { loan }) => {
+                Some(ReturnOperand::BorrowAddress(*loan))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) enum ReturnOperand {
+    Void,
+    Value(ValueId),
+    BorrowAddress(LoanId),
 }
 
 /// A binding to the caller's real operands. SSA verification remains authoritative
@@ -111,6 +155,43 @@ impl<'a> CallSitePlan<'a> {
         let ResultAbi::BorrowAddress { source_parameter } = callee.result else {
             return Err(CallAbiError::ResultRole);
         };
+        Self::from_source(
+            callee,
+            arguments,
+            source_parameter,
+            source,
+            CallResult::BorrowAddress(result),
+        )
+    }
+
+    pub(crate) fn range(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        source: LoanId,
+        view: ValueId,
+    ) -> Result<Self, CallAbiError> {
+        let ResultAbi::RangeCarrier {
+            source_parameter, ..
+        } = callee.result
+        else {
+            return Err(CallAbiError::ResultRole);
+        };
+        Self::from_source(
+            callee,
+            arguments,
+            source_parameter,
+            source,
+            CallResult::Value(view),
+        )
+    }
+
+    fn from_source(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        source_parameter: usize,
+        source: LoanId,
+        result: CallResult,
+    ) -> Result<Self, CallAbiError> {
         if !matches!(
             callee.parameters.get(source_parameter),
             Some(ParamAbi::LoanAddress { .. })
@@ -118,7 +199,7 @@ impl<'a> CallSitePlan<'a> {
         {
             return Err(CallAbiError::BorrowSource);
         }
-        Self::bind(callee, arguments, CallResult::BorrowAddress(result))
+        Self::bind(callee, arguments, result)
     }
 
     fn bind(

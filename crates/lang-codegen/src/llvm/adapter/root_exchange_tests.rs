@@ -415,21 +415,15 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             .declare_functions()
             .expect("function declarations");
         let function = &module.functions[0];
-        let llvm_function = module_lowerer.functions[&function.id].value;
+        let declaration = &module_lowerer.functions[&function.id];
         let dependencies = FunctionDependencies {
             type_map: &module_lowerer.type_map,
             runtime: &module_lowerer.runtime,
             functions: &module_lowerer.functions,
             debug: None,
         };
-        let mut lowerer = FunctionLowerer::new(
-            &context,
-            &llvm,
-            module,
-            function,
-            llvm_function,
-            dependencies,
-        );
+        let mut lowerer =
+            FunctionLowerer::new(&context, &llvm, module, function, declaration, dependencies);
         lowerer.create_blocks_and_parameters().expect("blocks");
         lowerer
             .builder
@@ -992,5 +986,135 @@ fn callsite_plan_does_not_conflate_identical_pointer_signatures_with_distinct_so
             body.contains(&format!("ret ptr {source}")),
             "{name}: {body}"
         );
+    }
+}
+
+#[test]
+fn range_carrier_boundary_keeps_inline_return_and_exact_protecting_source() {
+    use crate::abi::{CallAbiError, CallSitePlan, FnAbiPlan};
+    use crate::ssa::model::ScalarConstant;
+
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("range_abi");
+    let module = program.module_mut(module_id).expect("module");
+    let int = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let list = module
+        .add_sequential_container_type(SequentialContainerKind::List, int)
+        .expect("list");
+    let range = module.intern_type(SsaTypeKind::RangeView { source: list });
+    let shared = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: list,
+    };
+    let carrier = module
+        .add_function("carrier", vec![range], origin.clone())
+        .expect("carrier");
+    let forward = module
+        .add_function("forward", vec![range], origin.clone())
+        .expect("forward");
+    for role in [carrier, forward] {
+        let function = module.function_mut(role).expect("function");
+        function.carrier_return = Some(1);
+        let entry = function
+            .add_block(vec![shared; 2], origin.clone())
+            .expect("entry");
+        let arguments = function.blocks[0].parameters.clone();
+        let EntityId::Loan(source) = arguments[1] else {
+            panic!("source loan")
+        };
+        let operation = if role == carrier {
+            let bound = value(
+                append(
+                    function,
+                    entry,
+                    Operation::Constant(ScalarConstant::Integer(0)),
+                    vec![EntityType::Value(int)],
+                    &origin,
+                )[0],
+            );
+            Operation::RangeConstruct {
+                view: range,
+                source,
+                begin: bound,
+                end: bound,
+            }
+        } else {
+            Operation::RangeCall {
+                callee: carrier,
+                arguments,
+                source,
+            }
+        };
+        let results = append(
+            function,
+            entry,
+            operation,
+            vec![EntityType::Value(range), shared],
+            &origin,
+        );
+        let [EntityId::Value(view), EntityId::Loan(source)] = results.as_slice() else {
+            panic!("range and protecting result loan");
+        };
+        function
+            .set_terminator(
+                entry,
+                TerminatorKind::RangeReturn {
+                    view: *view,
+                    source: *source,
+                },
+                origin.clone(),
+            )
+            .expect("return");
+    }
+    let plan = FnAbiPlan::koven_native(module.function(carrier).expect("carrier"))
+        .ok()
+        .expect("ABI");
+    let call = &module.function(forward).expect("forward").instructions[0];
+    let Operation::RangeCall { arguments, .. } = &call.operation else {
+        panic!("range call")
+    };
+    let EntityId::Loan(wrong_source) = arguments[0] else {
+        panic!("alternative loan")
+    };
+    let view = value(call.results[0]);
+    assert_diagnostic!(
+        matches!(
+            CallSitePlan::range(&plan, arguments, wrong_source, view),
+            Err(CallAbiError::BorrowSource)
+        ),
+        "identical pointer slot cannot replace the range source"
+    );
+    assert_diagnostic!(
+        plan.bind_return(&TerminatorKind::Return { values: vec![view] })
+            .is_none(),
+        "raw Value return cannot replace the carrier return"
+    );
+
+    let ir = render_verified_program(&program, None).expect("verified carrier/forward LLVM");
+    let (signature, forward_body) = ir
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("define internal ")?
+                .split_once(" @f1.forward(")
+        })
+        .expect("forward declaration");
+    assert_diagnostic!(
+        signature.starts_with('%') || signature.starts_with('{'),
+        "expected inline struct, not ptr: {signature}"
+    );
+    assert_diagnostic!(
+        forward_body.starts_with("ptr %l0, ptr %l1)"),
+        "{forward_body}"
+    );
+    for needle in [
+        format!("define internal {signature} @f0.carrier(ptr %l0, ptr %l1)"),
+        format!("call {signature} @f0.carrier(ptr %l0, ptr %l1)"),
+        format!("ret {signature} %v{}", view.index()),
+    ] {
+        assert_diagnostic!(ir.contains(&needle), "missing {needle}: {ir}");
     }
 }

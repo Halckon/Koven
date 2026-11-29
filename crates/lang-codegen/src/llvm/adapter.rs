@@ -47,7 +47,7 @@ use inkwell::{
     },
 };
 
-use crate::abi::{FnAbiPlan, ParamAbi};
+use crate::abi::{FnAbiPlan, ParamAbi, ReturnOperand};
 use crate::ssa::model::{
     BinaryOperator, BlockId, CheckedArithmeticOperator, ComparisonOperator, Edge, EntityId,
     EntityType, Function, FunctionId, Instruction, LoanId, Module, Operation, Ownership,
@@ -138,17 +138,16 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.functions.get(&id).map(|declaration| declaration.value)
             })?;
         for function in &self.ssa.functions {
-            let llvm_function = self
+            let declaration = self
                 .functions
                 .get(&function.id)
-                .ok_or_else(|| LlvmAdapterError::Build("缺少已声明 LLVM function".to_owned()))?
-                .value;
+                .ok_or_else(|| LlvmAdapterError::Build("缺少已声明 LLVM function".to_owned()))?;
             FunctionLowerer::new(
                 self.context,
                 self.llvm,
                 self.ssa,
                 function,
-                llvm_function,
+                declaration,
                 FunctionDependencies {
                     type_map: &self.type_map,
                     runtime: &self.runtime,
@@ -204,6 +203,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     module: &'ssa Module,
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
+    abi: &'functions FnAbiPlan,
     dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
@@ -225,7 +225,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         llvm: &'llvm LlvmModule<'ctx>,
         module: &'ssa Module,
         function: &'ssa Function,
-        llvm_function: FunctionValue<'ctx>,
+        declaration: &'functions DeclaredFunction<'ctx>,
         dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     ) -> Self {
         Self {
@@ -233,7 +233,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             llvm,
             module,
             function,
-            llvm_function,
+            llvm_function: declaration.value,
+            abi: &declaration.abi,
             dependencies,
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
@@ -286,12 +287,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             self.blocks.insert(block.id, llvm_block);
         }
 
-        let plan = &self
-            .dependencies
-            .functions
-            .get(&self.function.id)
-            .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM entry ABI plan".to_owned()))?
-            .abi;
+        let plan = self.abi;
         if plan.parameters.len() != self.llvm_function.count_params() as usize {
             return Err(LlvmAdapterError::InvalidSsa(
                 "SSA entry 参数与 LLVM 签名数量不一致".to_owned(),
@@ -803,28 +799,27 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     self.block(when_non_null.target)?,
                 )?;
             }
-            TerminatorKind::Return { values } => match values.as_slice() {
-                [] => {
-                    self.builder.build_return(None)?;
-                }
-                [value] => {
-                    let value = self.value(*value)?;
-                    self.builder.build_return(Some(&value))?;
-                }
-                _ => return Err(unsupported("SPEC-0034 不支持多返回值 return")),
-            },
+            TerminatorKind::Return { .. }
+            | TerminatorKind::RangeReturn { .. }
+            | TerminatorKind::BorrowReturn { .. } => {
+                let operand = self.abi.bind_return(terminator).ok_or_else(|| {
+                    LlvmAdapterError::InvalidSsa("return 与 LLVM 声明 ABI 不一致".to_owned())
+                })?;
+                match operand {
+                    ReturnOperand::Void => self.builder.build_return(None)?,
+                    ReturnOperand::Value(value) => {
+                        self.builder.build_return(Some(&self.value(value)?))?
+                    }
+                    ReturnOperand::BorrowAddress(loan) => self
+                        .builder
+                        .build_return(Some(&self.access(PlaceAccess::Loan(loan))?))?,
+                };
+            }
             TerminatorKind::Abort => {
                 self.lower_abort(None)?;
             }
             TerminatorKind::Unreachable => {
                 self.builder.build_unreachable()?;
-            }
-            TerminatorKind::RangeReturn { view, .. } => {
-                self.builder.build_return(Some(&self.value(*view)?))?;
-            }
-            TerminatorKind::BorrowReturn { loan } => {
-                let pointer = self.access(PlaceAccess::Loan(*loan))?;
-                self.builder.build_return(Some(&pointer))?;
             }
         }
         Ok(())

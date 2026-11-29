@@ -228,7 +228,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     return Err(unsupported("range call requires value and protecting loan"));
                 };
                 let (root, _, _) = self.range_source(*source)?;
-                self.lower_call(*callee, arguments, &[*view])?;
+                self.lower_range_carrier_call(*callee, arguments, *source, *view)?;
                 self.loans.insert(*loan, root);
             }
             Operation::RangeLength { view } => {

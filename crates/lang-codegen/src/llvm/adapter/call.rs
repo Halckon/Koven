@@ -35,7 +35,9 @@ fn llvm_function_type<'ctx>(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(match plan.result {
         ResultAbi::Void => context.void_type().fn_type(&parameters, false),
-        ResultAbi::Value(ty) => types.basic_type(ty)?.fn_type(&parameters, false),
+        ResultAbi::Value(ty) | ResultAbi::RangeCarrier { ty, .. } => {
+            types.basic_type(ty)?.fn_type(&parameters, false)
+        }
         ResultAbi::BorrowAddress { .. } => pointer.fn_type(&parameters, false),
     })
 }
@@ -83,6 +85,30 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let llvm_callee = declaration.value;
         let plan =
             CallSitePlan::direct(&declaration.abi, arguments, results).map_err(call_abi_error)?;
+        self.emit_value_call(llvm_callee, plan)
+    }
+
+    pub(super) fn lower_range_carrier_call(
+        &mut self,
+        callee: FunctionId,
+        arguments: &[EntityId],
+        source: LoanId,
+        view: ValueId,
+    ) -> Result<(), LlvmAdapterError> {
+        let declaration =
+            self.dependencies.functions.get(&callee).ok_or_else(|| {
+                LlvmAdapterError::InvalidSsa("direct call target 不存在".to_owned())
+            })?;
+        let plan = CallSitePlan::range(&declaration.abi, arguments, source, view)
+            .map_err(call_abi_error)?;
+        self.emit_value_call(declaration.value, plan)
+    }
+
+    fn emit_value_call(
+        &mut self,
+        llvm_callee: FunctionValue<'ctx>,
+        plan: CallSitePlan<'_>,
+    ) -> Result<(), LlvmAdapterError> {
         let call_name = if matches!(plan.result, CallResult::Void) {
             ""
         } else {
@@ -178,7 +204,7 @@ fn call_abi_error(error: CallAbiError) -> LlvmAdapterError {
             unsupported("当前 LLVM adapter 不支持多返回值 direct call")
         }
         CallAbiError::BorrowSource => {
-            LlvmAdapterError::InvalidSsa("borrow call 来源与 SSA 声明参数不一致".to_owned())
+            LlvmAdapterError::InvalidSsa("call 来源与 SSA 声明参数不一致".to_owned())
         }
     }
 }
