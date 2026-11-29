@@ -1,17 +1,19 @@
-//! Admission for one standalone, bounded scalar temporary Array provider.
+//! Admission for a standalone temporary Array provider.
 use super::Checker;
 use crate::ssa::refine::RefineBody;
 use lang_frontend::{
     ast::StatementId,
     ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action,
         UnitIterationExitKind::{Exhaustion, Fallthrough},
         UnitIterationOwnershipPlan, UnitIterationSourceAccess, UnitLoanTarget,
     },
-    parser::{Expression, LiteralKind, Statement},
+    parser::{Expression, LiteralKind, Statement, StringPart},
     type_checking::{
         BuiltinType, CallableResultSource, ContainerConstructionKind, ExpressionCategory,
-        IterationProvider, SequentialContainerKind, UnitCallTarget, UnitExpressionId,
-        UnitSequentialIterationBinding, UnitTypeId, UnitTypeKind,
+        IterationProvider, ParameterMode, SequentialContainerKind, UnitCallTarget,
+        UnitExpressionId, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -29,9 +31,6 @@ impl Checker<'_, '_> {
         if !matches!(
             ast.statements().get(block).ok().map(|node| node.payload()),
             Some(Statement::Block { elements }) if elements.as_slice() == [statement]
-        ) || !matches!(
-            self.kind(element),
-            Some(UnitTypeKind::Builtin(BuiltinType::Int))
         ) || !matches!(
             plan.descriptor().binding(),
             UnitSequentialIterationBinding::Name(_)
@@ -56,6 +55,37 @@ impl Checker<'_, '_> {
         let [first, second] = plan.exits() else {
             return false;
         };
+        if self.kind(element) == Some(&UnitTypeKind::Builtin(BuiltinType::String)) {
+            // The ordinary subset has already checked the source expression and
+            // entire body. Only lift the route anchor for sealed normal lifetime
+            // edges; the body shape, calls, and number of elements are immaterial.
+            return self
+                .inputs
+                .typed
+                .container_construction(source)
+                .is_some_and(|constructor| {
+                    constructor.kind() == ContainerConstructionKind::ListForm
+                        && constructor.container() == SequentialContainerKind::Array
+                        && constructor
+                            .parameter_modes()
+                            .iter()
+                            .all(|mode| *mode == ParameterMode::Value)
+                        && constructor.parameter_modes().len() == arguments.len()
+                })
+                && arguments.iter().all(|argument| {
+                    ast.expressions()
+                        .get(argument.value)
+                        .ok()
+                        .is_some_and(|node| {
+                            matches!(node.payload(), Expression::String { parts, .. }
+                        if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+                        })
+                })
+                && self.standalone_string_array_cleanup(statement, plan);
+        }
+        if self.kind(element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
+            return false;
+        }
         let literal_source = self
             .inputs
             .typed
@@ -82,6 +112,55 @@ impl Checker<'_, '_> {
                 (first.kind(), second.kind()),
                 (Fallthrough, Exhaustion) | (Exhaustion, Fallthrough)
             )
+    }
+
+    fn standalone_string_array_cleanup(
+        &self,
+        statement: StatementId,
+        plan: &UnitIterationOwnershipPlan,
+    ) -> bool {
+        use lang_frontend::ownership_checking::UnitIterationExitPlan;
+
+        let id = UnitStatementId::new(self.inputs.source_unit, statement);
+        let source = plan.descriptor().source();
+        let UnitSequentialIterationBinding::Name(binding) = plan.descriptor().binding() else {
+            return false;
+        };
+        let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
+            return false;
+        };
+        let Statement::For { body, .. } = node.payload() else {
+            return false;
+        };
+        let [first, second] = plan.exits() else {
+            return false;
+        };
+        let fallthrough = |exit: &UnitIterationExitPlan| {
+            exit.kind() == Fallthrough
+                && exit.point()
+                    == UnitDropPoint::AfterStatement(UnitStatementId::new(
+                        self.inputs.source_unit,
+                        *body,
+                    ))
+                && match exit.actions() {
+                    [Action::EndElement(provider)] => *provider == id,
+                    [
+                        Action::EndBinding { statement, symbol },
+                        Action::EndElement(provider),
+                    ] => *statement == id && *symbol == *binding && *provider == id,
+                    _ => false,
+                }
+        };
+        let exhaustion = |exit: &UnitIterationExitPlan| {
+            let point = UnitDropPoint::LoopExit(id);
+            exit.kind() == Exhaustion
+                && exit.point() == point
+                && matches!(exit.actions(), [Action::FinishProvider(provider), Action::EndSource(owner), Action::Drop(drop)]
+                    if *provider == id && *owner == id
+                        && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
+                        && !drop.is_conditional_temporary())
+        };
+        fallthrough(first) && exhaustion(second) || fallthrough(second) && exhaustion(first)
     }
 
     fn standalone_array_owned_call(
