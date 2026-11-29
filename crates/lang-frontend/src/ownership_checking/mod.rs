@@ -1,10 +1,14 @@
 //! Phase 3 变量所有权状态与 use-after-move 检查。
+#![allow(unexpected_cfgs)]
 
 mod borrow_last_use;
 mod borrow_result;
 mod callable_provenance;
 mod capture;
 mod capture_rules;
+mod capture_rules_kernel;
+#[cfg(kani)]
+mod capture_rules_kernel_kani;
 mod checked_file;
 mod checker;
 mod cleanup_condition;
