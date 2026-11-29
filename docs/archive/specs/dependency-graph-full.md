@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，482 份）"]
+subgraph Garchive["已完成（archive，496 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -491,6 +491,20 @@ subgraph Garchive["已完成（archive，482 份）"]
   S0512["S0512<br/>F6 第十二片 WhenEntryBody / SelectorScanState 换行新选择器与 if/else 平衡双轨证明"]
   S0513["S0513<br/>F6 第十三片 supertypes 委托边界、deinit 后缀决策与 Lambda 尾扫描双轨证明"]
   S0514["S0514<br/>F6 第十四片 block 块语句分隔符、换行边界、显式 block { 与缺失块根扫描双轨证明"]
+  S0515["S0515<br/>F6 第十五片 postfix 后缀起始、带类型调用延续、实参边界与 callee 尾逆向扫描双轨证明"]
+  S0516["S0516<br/>F6 第十六片 file 声明修饰符顺序状态机与文件头/顶层分隔符双轨证明"]
+  S0517["S0517<br/>F6 第十七片 destructuring 局部解构起始、绑定循环防重报状态机与初始化器守卫双轨证明"]
+  S0518["S0518<br/>F6 第十八片 type_ref 函数类型起始、扩展接收者点号停止、proven_type_closer 守卫与字符串毒化扫描双轨证明"]
+  S0519["S0519<br/>F6 第十九片 lambda 块体循环分派、分号跳过、缺失闭合与 const val 守卫双轨证明"]
+  S0520["S0520<br/>F6 第二十片 borrow_result 与 declaration_head 借用返回、局部借用守卫与扩展接收者前瞻双轨证明"]
+  S0521["S0521<br/>F6 第二十一片 declaration 常量恢复、函数返回分派、参数模式前瞻与值参数守卫双轨证明"]
+  S0522["S0522<br/>F6 第二十二片 operator 非法相邻运算符、表达式/类型起始、毒化层级与中缀规则表双轨证明"]
+  S0523["S0523<br/>F6 第二十三片 expression 前缀运算符、when 条件分派、return 守卫、括号分组尾与字符串闭合双轨证明"]
+  S0524["S0524<br/>F6 第二十四片 class 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明"]
+  S0525["S0525<br/>F6 第二十五片 core 递归守卫、逆向有效词法扫描与上下文传播双轨证明"]
+  S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
+  S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
+  S0528["S0528<br/>DWARF String 调试类型与参数/局部变量信息"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -503,10 +517,27 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0515["S0515<br/>F6 第十五片 postfix 后缀起始、带类型调用延续、实参边界与 callee 尾逆向扫描双轨证明"]
-  S0516["S0516<br/>F6 第十六片 file 声明修饰符顺序状态机与文件头/顶层分隔符双轨证明"]
-  S0517["S0517<br/>F6 第十七片 destructuring 局部解构起始、绑定循环防重报状态机与初始化器守卫双轨证明"]
-  S0518["S0518<br/>F6 第十八片 type_ref 函数类型起始、扩展接收者点号停止、proven_type_closer 守卫与字符串毒化扫描双轨证明"]
+  S0529["S0529<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
+  S0530["S0530<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
+  S0531["S0531<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
+  S0532["S0532<br/>F6 第三十片 lexer/numeric_and_words 数字下划线状态机、数值后缀、标识符字节与最长匹配符号/词表双轨证明"]
+  S0533["S0533<br/>F6 第三十一片 source 行索引、换行查询、列检查点与 UTF-16 偏移双轨证明"]
+  S0534["S0534<br/>F6 第三十二片 formatting 保守格式化分隔符栈、缩进与水平空白规则双轨证明"]
+  S0535["S0535<br/>F6 第三十三片 diagnostic 错误码解析、单行文本校验、目录去重与排序秩双轨证明"]
+  S0536["S0536<br/>F6 第三十四片 name_resolution 作用域链、插入重载与引用优先级双轨证明"]
+  S0537["S0537<br/>F6 第三十五片 type_checking/argument_mapping 实参映射与参数模式兼容性双轨证明"]
+  S0538["S0538<br/>F6 第三十六片 type_checking/literal_value 整数字面量幅值解码双轨证明"]
+  S0539["S0539<br/>F6 第三十七片 ownership_checking/capture_rules 闭包捕获作用域、源码包含与传递能力半格双轨证明"]
+  S0540["S0540<br/>F6 第三十八片 type_checking/integer_range 整数内建与范围运算派发双轨证明"]
+  S0541["S0541<br/>F6 第三十九片 type_checking/constant_value 常量整数运算与字符串长度不变量双轨证明"]
+  S0542["S0542<br/>F6 第四十片 ownership_checking/place_overlap 逻辑 Place 重叠与元素索引别名双轨证明"]
+  S0543["S0543<br/>F6 第四十一片 type_checking/borrow_result 借用返回来源与文本存储原语签名双轨证明"]
+  S0544["S0544<br/>F6 第四十二片 ownership_checking/loan_conflict 借用冲突矩阵与访问降级双轨证明"]
+  S0545["S0545<br/>F6 第四十三片 type_checking/expression_use 表达式语境与 inout 存储解包双轨证明"]
+  S0546["S0546<br/>F6 第四十四片 type_checking/source_authority、rc 与 string 来源授权与内建所有权模式双轨证明"]
+  S0547["S0547<br/>F6 第四十五片 type_checking/flow_effects 布尔抽象代数、反向需求与流版本恢复双轨证明"]
+  S0548["S0548<br/>F6 第四十六片 type_checking/nullable_when 与 control_body 域互斥与尾表达式解包双轨证明"]
+  S0549["S0549<br/>F6 第四十七片 type_checking/flow_effects（when_prefix 与 syntactic_jumps）前缀扫描与语法必停双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1594,6 +1625,36 @@ S0514 --> S0515
 S0515 --> S0516
 S0516 --> S0517
 S0517 --> S0518
+S0518 --> S0519
+S0519 --> S0520
+S0520 --> S0521
+S0521 --> S0522
+S0522 --> S0523
+S0523 --> S0524
+S0524 --> S0525
+S0525 --> S0526
+S0526 --> S0529
+S0527 --> S0528
+S0529 --> S0530
+S0530 --> S0531
+S0531 --> S0532
+S0532 --> S0533
+S0533 --> S0534
+S0534 --> S0535
+S0535 --> S0536
+S0536 --> S0537
+S0537 --> S0538
+S0538 --> S0539
+S0539 --> S0540
+S0540 --> S0541
+S0541 --> S0542
+S0542 --> S0543
+S0543 --> S0544
+S0544 --> S0545
+S0545 --> S0546
+S0546 --> S0547
+S0547 --> S0548
+S0548 --> S0549
 ```
 
 ## 节点链接
@@ -2082,6 +2143,20 @@ S0517 --> S0518
 | SPEC-0512 | archive | [0512-f6-when-boundary-machine-proof.md](0512-f6-when-boundary-machine-proof.md) |
 | SPEC-0513 | archive | [0513-f6-supertypes-boundary-machine-proof.md](0513-f6-supertypes-boundary-machine-proof.md) |
 | SPEC-0514 | archive | [0514-f6-block-boundary-machine-proof.md](0514-f6-block-boundary-machine-proof.md) |
+| SPEC-0515 | archive | [0515-f6-postfix-boundary-machine-proof.md](0515-f6-postfix-boundary-machine-proof.md) |
+| SPEC-0516 | archive | [0516-f6-file-modifiers-machine-proof.md](0516-f6-file-modifiers-machine-proof.md) |
+| SPEC-0517 | archive | [0517-f6-destructuring-machine-proof.md](0517-f6-destructuring-machine-proof.md) |
+| SPEC-0518 | archive | [0518-f6-type-ref-machine-proof.md](0518-f6-type-ref-machine-proof.md) |
+| SPEC-0519 | archive | [0519-f6-lambda-body-machine-proof.md](0519-f6-lambda-body-machine-proof.md) |
+| SPEC-0520 | archive | [0520-f6-borrow-result-and-head-machine-proof.md](0520-f6-borrow-result-and-head-machine-proof.md) |
+| SPEC-0521 | archive | [0521-f6-declaration-machine-proof.md](0521-f6-declaration-machine-proof.md) |
+| SPEC-0522 | archive | [0522-f6-operator-machine-proof.md](0522-f6-operator-machine-proof.md) |
+| SPEC-0523 | archive | [0523-f6-expression-machine-proof.md](0523-f6-expression-machine-proof.md) |
+| SPEC-0524 | archive | [0524-f6-class-machine-proof.md](0524-f6-class-machine-proof.md) |
+| SPEC-0525 | archive | [0525-f6-core-machine-proof.md](0525-f6-core-machine-proof.md) |
+| SPEC-0526 | archive | [0526-f6-boundary-machine-proof.md](0526-f6-boundary-machine-proof.md) |
+| SPEC-0527 | archive | [0527-dwarf-local-variables-and-parameters.md](0527-dwarf-local-variables-and-parameters.md) |
+| SPEC-0528 | archive | [0528-dwarf-string-variables.md](0528-dwarf-string-variables.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2092,10 +2167,27 @@ S0517 --> S0518
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0515 | active | [0515-f6-postfix-boundary-machine-proof.md](../../specs/active/0515-f6-postfix-boundary-machine-proof.md) |
-| SPEC-0516 | active | [0516-f6-file-modifiers-machine-proof.md](../../specs/active/0516-f6-file-modifiers-machine-proof.md) |
-| SPEC-0517 | active | [0517-f6-destructuring-machine-proof.md](../../specs/active/0517-f6-destructuring-machine-proof.md) |
-| SPEC-0518 | active | [0518-f6-type-ref-machine-proof.md](../../specs/active/0518-f6-type-ref-machine-proof.md) |
+| SPEC-0529 | active | [0529-f6-when-compound-machine-proof.md](../../specs/active/0529-f6-when-compound-machine-proof.md) |
+| SPEC-0530 | active | [0530-f6-declaration-recovery-machine-proof.md](../../specs/active/0530-f6-declaration-recovery-machine-proof.md) |
+| SPEC-0531 | active | [0531-f6-lexer-modes-machine-proof.md](../../specs/active/0531-f6-lexer-modes-machine-proof.md) |
+| SPEC-0532 | active | [0532-f6-lexer-numeric-words-machine-proof.md](../../specs/active/0532-f6-lexer-numeric-words-machine-proof.md) |
+| SPEC-0533 | active | [0533-f6-source-index-machine-proof.md](../../specs/active/0533-f6-source-index-machine-proof.md) |
+| SPEC-0534 | active | [0534-f6-formatting-machine-proof.md](../../specs/active/0534-f6-formatting-machine-proof.md) |
+| SPEC-0535 | active | [0535-f6-diagnostic-machine-proof.md](../../specs/active/0535-f6-diagnostic-machine-proof.md) |
+| SPEC-0536 | active | [0536-f6-name-resolution-machine-proof.md](../../specs/active/0536-f6-name-resolution-machine-proof.md) |
+| SPEC-0537 | active | [0537-f6-argument-mapping-machine-proof.md](../../specs/active/0537-f6-argument-mapping-machine-proof.md) |
+| SPEC-0538 | active | [0538-f6-literal-value-machine-proof.md](../../specs/active/0538-f6-literal-value-machine-proof.md) |
+| SPEC-0539 | active | [0539-f6-capture-rules-machine-proof.md](../../specs/active/0539-f6-capture-rules-machine-proof.md) |
+| SPEC-0540 | active | [0540-f6-integer-range-machine-proof.md](../../specs/active/0540-f6-integer-range-machine-proof.md) |
+| SPEC-0541 | active | [0541-f6-constant-value-machine-proof.md](../../specs/active/0541-f6-constant-value-machine-proof.md) |
+| SPEC-0542 | active | [0542-f6-place-overlap-machine-proof.md](../../specs/active/0542-f6-place-overlap-machine-proof.md) |
+| SPEC-0543 | active | [0543-f6-borrow-return-machine-proof.md](../../specs/active/0543-f6-borrow-return-machine-proof.md) |
+| SPEC-0544 | active | [0544-f6-loan-conflict-machine-proof.md](../../specs/active/0544-f6-loan-conflict-machine-proof.md) |
+| SPEC-0545 | active | [0545-f6-expression-use-machine-proof.md](../../specs/active/0545-f6-expression-use-machine-proof.md) |
+| SPEC-0546 | active | [0546-f6-source-authority-machine-proof.md](../../specs/active/0546-f6-source-authority-machine-proof.md) |
+| SPEC-0547 | active | [0547-f6-flow-effects-machine-proof.md](../../specs/active/0547-f6-flow-effects-machine-proof.md) |
+| SPEC-0548 | active | [0548-f6-nullable-when-machine-proof.md](../../specs/active/0548-f6-nullable-when-machine-proof.md) |
+| SPEC-0549 | active | [0549-f6-when-prefix-jumps-machine-proof.md](../../specs/active/0549-f6-when-prefix-jumps-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

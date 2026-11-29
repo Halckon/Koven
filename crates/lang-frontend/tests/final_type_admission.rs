@@ -343,6 +343,9 @@ mod iteration_recovery;
 #[path = "final_type_admission/primitive_arity.rs"]
 mod primitive_arity;
 
+#[path = "final_type_admission/member_qualifier_scaling.rs"]
+mod member_qualifier_scaling;
+
 #[test]
 fn unit_final_admission_requires_the_original_name_and_environment_snapshot() {
     use lang_frontend::type_checking::{

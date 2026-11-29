@@ -678,7 +678,13 @@ impl<'a> BodyChecker<'a> {
         if let NameMarker::Present(span) = name
             && let Some(symbol) = self.symbol_at(source, span, Namespace::Value)
         {
-            let ty = expected.unwrap_or(initializer.ty);
+            let ty = expected.unwrap_or_else(|| {
+                if kind == VariableKind::Var {
+                    self.widen_inferred_storage_type(initializer.ty)
+                } else {
+                    initializer.ty
+                }
+            });
             self.record_symbol_type(symbol, ty);
             // An annotation can mask an unresolved initializer. A concrete
             // result may also depend on a pending operand.
@@ -820,7 +826,7 @@ impl<'a> BodyChecker<'a> {
                     .declaration(*declaration)
                     .map(|signature| signature.ty())
                     .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol),
-                _ => Err(CompilationUnitTypeError::UnsupportedBody(span)),
+                _ => self.fallback_name_type(source, span),
             },
         }
     }

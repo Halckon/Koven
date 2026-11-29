@@ -63,9 +63,6 @@ impl RcOperationDescriptor {
     /// 返回操作结果的所有权 effect；`.share()` 产生 Value，`.value` 只产生 Borrow。
     #[must_use]
     pub const fn result_mode(self) -> ParameterMode {
-        match self.kind {
-            RcOperationKind::Share => ParameterMode::Value,
-            RcOperationKind::Value => ParameterMode::Borrow,
-        }
+        super::source_authority_kernel::rc_result_mode(self.kind)
     }
 }

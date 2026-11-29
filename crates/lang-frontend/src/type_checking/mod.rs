@@ -1,7 +1,18 @@
 //! Phase 2 单文件类型检查与可供所有权阶段消费的 typed facts。
+#![allow(unexpected_cfgs)]
 
 mod argument_mapping;
+mod argument_mapping_kernel;
+#[cfg(kani)]
+mod argument_mapping_kernel_kani;
+#[cfg(test)]
+mod argument_mapping_kernel_tests;
 mod borrow_result;
+mod borrow_result_kernel;
+#[cfg(kani)]
+mod borrow_result_kernel_kani;
+#[cfg(test)]
+mod borrow_result_kernel_tests;
 mod call;
 mod canonical;
 #[cfg(test)]
@@ -13,6 +24,9 @@ mod constant_evaluation;
 mod constant_evaluation_tests;
 mod constant_graph;
 mod constant_value;
+mod constant_value_kernel;
+#[cfg(kani)]
+mod constant_value_kernel_kani;
 mod construction;
 mod container;
 mod control_body;
@@ -20,8 +34,18 @@ mod declaration_frontier;
 mod destructuring;
 mod error;
 mod expression_use;
+mod expression_use_kernel;
+#[cfg(kani)]
+mod expression_use_kernel_kani;
+#[cfg(test)]
+mod expression_use_kernel_tests;
 mod final_admission;
 mod flow_effects;
+mod flow_effects_kernel;
+#[cfg(kani)]
+mod flow_effects_kernel_kani;
+#[cfg(test)]
+mod flow_effects_kernel_tests;
 #[cfg(test)]
 pub(crate) use final_admission::complete_file_types;
 #[cfg(test)]
@@ -32,8 +56,15 @@ pub use final_admission::{
 };
 mod integer;
 mod integer_range;
+#[cfg(kani)]
+mod integer_range_kani;
+#[cfg(test)]
+mod integer_range_tests;
 mod iteration;
 mod literal_value;
+mod literal_value_kernel;
+#[cfg(kani)]
+mod literal_value_kernel_kani;
 mod map_descriptor;
 mod map_iteration;
 pub(crate) mod map_iteration_validation;
@@ -41,6 +72,11 @@ mod map_with_descriptor;
 mod model;
 mod non_null_assertion;
 mod nullable_when;
+mod nullable_when_kernel;
+#[cfg(kani)]
+mod nullable_when_kernel_kani;
+#[cfg(test)]
+mod nullable_when_kernel_tests;
 mod ownership_primitive;
 mod parameter;
 mod projection;
@@ -66,6 +102,11 @@ pub(crate) use expression_use::{ExpressionUse, collect_expression_uses};
 pub use borrow_result::{BorrowReturnContract, BorrowReturnOrigin};
 mod result_source;
 mod source_authority;
+mod source_authority_kernel;
+#[cfg(kani)]
+mod source_authority_kernel_kani;
+#[cfg(test)]
+mod source_authority_kernel_tests;
 pub use call::*;
 pub use compilation_unit::*;
 pub use constant::*;

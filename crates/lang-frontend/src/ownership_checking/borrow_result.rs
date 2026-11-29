@@ -447,6 +447,22 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
     }
 }
 impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
+    /// Merge checker-side facts for one source. The planner publishes the
+    /// authoritative end rows separately after validating actual exits.
+    pub(crate) fn append_checked_source(&mut self, source: Self) {
+        self.range_returns.extend(source.range_returns);
+        self.range_uses.extend(source.range_uses);
+        self.call_uses.extend(source.call_uses);
+        self.bindings.extend(source.bindings);
+        self.forwarded.extend(source.forwarded);
+        self.alias_range_replacements
+            .extend(source.alias_range_replacements);
+        self.closed_range_joins.extend(source.closed_range_joins);
+        self.closed_range_pairs.extend(source.closed_range_pairs);
+        self.named_range_loop_reuses
+            .extend(source.named_range_loop_reuses);
+    }
+
     /// 源码求值顺序的普通借用结果同步消费及明确终止证明。
     pub fn call_uses(&self) -> &[BorrowCallUseFact<E, S, T, P>] {
         &self.call_uses

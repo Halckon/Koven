@@ -1,10 +1,10 @@
 //! Positive, normal-source probes for SPEC-0298's bounded local control flow.
 use super::*;
 
-#[path = "local_control_derived_branch.rs"]
-mod derived_branch;
 #[path = "local_control_abort_evidence.rs"]
 mod abort_evidence;
+#[path = "local_control_derived_branch.rs"]
+mod derived_branch;
 #[path = "local_control_metadata.rs"]
 mod metadata;
 pub(in crate::ssa) use self::short_circuit::boundary::local_control_support as support;

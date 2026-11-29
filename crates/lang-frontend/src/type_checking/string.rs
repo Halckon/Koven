@@ -57,11 +57,11 @@ impl StringOperationDescriptor {
     /// receiver 在同步调用期间只读借用。
     #[must_use]
     pub const fn receiver_mode(self) -> ParameterMode {
-        ParameterMode::Borrow
+        super::source_authority_kernel::string_operation_receiver_mode(self.kind())
     }
     /// 返回值承担独立析构义务。
     #[must_use]
     pub const fn result_mode(self) -> ParameterMode {
-        ParameterMode::Value
+        super::source_authority_kernel::string_operation_result_mode(self.kind())
     }
 }

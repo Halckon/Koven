@@ -1,6 +1,12 @@
 //! 源码身份、字节范围与展示位置的统一基础设施。
 #![allow(unexpected_cfgs)]
 
+mod kernel;
+#[cfg(kani)]
+mod kernel_kani;
+#[cfg(test)]
+mod kernel_tests;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -390,13 +396,11 @@ impl SourceMap {
     /// True if the span contains an LF, including the LF in a CRLF pair.
     pub(crate) fn span_has_line_break(&self, span: Span) -> Result<bool, SourceError> {
         let source = self.source_for_span(span)?;
-        let next = source
-            .line_starts
-            .partition_point(|&start| start <= span.start);
-        Ok(source
-            .line_starts
-            .get(next)
-            .is_some_and(|&start| start <= span.end))
+        Ok(kernel::span_has_line_break_in(
+            &source.line_starts,
+            span.start,
+            span.end,
+        ))
     }
 
     /// 把字节偏移转换为统一的 1-based 行列位置。
@@ -453,7 +457,7 @@ impl SourceMap {
         let end = source.line_end(line);
         let crlf = source.text.as_bytes().get(end) == Some(&b'\n')
             && source.text[start..end].ends_with('\r');
-        let content_end = end - usize::from(crlf);
+        let content_end = kernel::line_content_end(end, crlf);
         if column > content_end - start {
             return Ok(Utf16Offset::OutOfRange);
         }
@@ -461,19 +465,19 @@ impl SourceMap {
         let checkpoint = source.checkpoint_before_column(line, start, content_end, column);
         let mut utf16 = checkpoint.utf16;
         for (relative, character) in source.text[checkpoint.offset..content_end].char_indices() {
-            if utf16 == column {
-                return Ok(Utf16Offset::Byte(checkpoint.offset + relative));
-            }
-            utf16 += character.len_utf16();
-            if utf16 > column {
-                return Ok(Utf16Offset::InsideSurrogatePair);
+            match kernel::step_utf16_column(utf16, column, character.len_utf16()) {
+                kernel::Utf16StepOutcome::Matched => {
+                    return Ok(Utf16Offset::Byte(checkpoint.offset + relative));
+                }
+                kernel::Utf16StepOutcome::InsideSurrogatePair => {
+                    return Ok(Utf16Offset::InsideSurrogatePair);
+                }
+                kernel::Utf16StepOutcome::Continue(next) => {
+                    utf16 = next;
+                }
             }
         }
-        Ok(if utf16 == column {
-            Utf16Offset::Byte(content_end)
-        } else {
-            Utf16Offset::OutOfRange
-        })
+        Ok(kernel::finish_utf16_column(utf16, column, content_end))
     }
 
     fn checked_position(
@@ -493,10 +497,7 @@ impl SourceMap {
             return Err(SourceError::NotCharBoundary { source_id, offset });
         }
 
-        let line_index = source
-            .line_starts
-            .partition_point(|&line_start| line_start <= offset)
-            .saturating_sub(1);
+        let line_index = kernel::line_index_for_offset(&source.line_starts, offset);
         Ok((source, line_index))
     }
 
@@ -584,22 +585,17 @@ impl ColumnCheckpoint {
 
 impl Source {
     fn line_end(&self, line: usize) -> usize {
-        self.line_starts
-            .get(line + 1)
-            .map_or(self.text.len(), |&next| next - 1)
+        kernel::line_end_for(&self.line_starts, self.text.len(), line)
     }
 
     fn checkpoint_before_offset(&self, line: usize, offset: usize) -> ColumnCheckpoint {
         let start = self.line_starts[line];
-        if offset - start < COLUMN_CHECKPOINT_INTERVAL {
-            return ColumnCheckpoint::line_start(start);
-        }
-        let checkpoints = self.column_checkpoints(line);
-        let end = checkpoints.partition_point(|point| point.offset <= offset);
-        checkpoints[..end]
-            .last()
-            .copied()
-            .unwrap_or_else(|| ColumnCheckpoint::line_start(start))
+        let checkpoints = if offset - start < COLUMN_CHECKPOINT_INTERVAL {
+            &[]
+        } else {
+            self.column_checkpoints(line)
+        };
+        kernel::select_checkpoint_before_offset(checkpoints, start, offset)
     }
 
     fn checkpoint_before_column(
@@ -609,16 +605,14 @@ impl Source {
         end: usize,
         column: usize,
     ) -> ColumnCheckpoint {
-        if end - start < COLUMN_CHECKPOINT_INTERVAL || column < COLUMN_CHECKPOINT_INTERVAL / 4 {
-            return ColumnCheckpoint::line_start(start);
-        }
-        let checkpoints = self.column_checkpoints(line);
-        let index =
-            checkpoints.partition_point(|point| point.offset <= end && point.utf16 <= column);
-        checkpoints[..index]
-            .last()
-            .copied()
-            .unwrap_or_else(|| ColumnCheckpoint::line_start(start))
+        let checkpoints = if end - start < COLUMN_CHECKPOINT_INTERVAL
+            || column < COLUMN_CHECKPOINT_INTERVAL / 4
+        {
+            &[]
+        } else {
+            self.column_checkpoints(line)
+        };
+        kernel::select_checkpoint_before_column(checkpoints, start, end, column)
     }
 
     fn column_checkpoints(&self, line: usize) -> &[ColumnCheckpoint] {

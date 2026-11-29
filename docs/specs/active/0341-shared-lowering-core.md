@@ -22528,3 +22528,9 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 | 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 两条旧 Single 正例已退役。原样源码在 MemoryDocument 与 Rooted 均于 `consume(f)` 内精确报 L0135，并标记先求值的 callee 和 `own` 参数；未发布可验证产品，不再把该非法 handoff 留给 SSA 拒绝。 | 合法 Borrow 对照保留共享借用、返回后独立 Move 与提前退出不调用的覆盖；不代表已支持通用 pending callable ABI。 |
 
 普通 Unit 生产路径目前未直接调用剩余 Single `check_types` / `check_ownership`，但测试仍保有上述未替代的生命周期合同。公开入口暂不移除。本清单不改变实验 CLI、Unit Compatibility 或 ABI。
+
+### 具名 Range 普通路径：自然耗尽和零轮
+
+- 本批仅覆盖在普通 Unit 中通过标准具名 Range 构造借用一个新建 List，循环自然耗尽后仍读取同一 Range，最后才移交 List 的有界形状。零轮走同一耗尽合同。未扩大 `break`、`continue`、`return` 的准入，也不改 Guide、Compatibility、SSA/LLVM 清理发射或 ABI。
+- 前端只在精确闭合的循环、普通只读观察及最后真实 Move 同时成立时缩短借用。普通 lowering 独立核对实际 provider 的 Fallthrough/Exhaustion、来源 loan、Range 的最后结束点和同一 List 的移交；缺记录、错来源或有竞争清理时不放行。
+- 基线 `df40921e` 的独立候选在 macOS arm64 通过 4 项定向：前端原凭据和负对照、SSA 验证及 LLVM、非零轮原生、零轮原生。每项覆盖 MemoryDocument / Rooted。原生确认原 List 活到实际消费者入口，最终只释放一次。Linux 和合成合并树的双平台 CI 尚待 PR 验证。

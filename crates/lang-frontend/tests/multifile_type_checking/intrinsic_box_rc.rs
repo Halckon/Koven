@@ -498,3 +498,78 @@ fn poisoned_intrinsic_rc_payloads_defer_without_operation_facts() {
         assert!(typed.validate().is_ok());
     }
 }
+
+#[test]
+fn smart_casted_enum_case_widens_for_inferred_box_rc_and_container_elements() {
+    let mut sources = SourceMap::new();
+    let (lib_source, lib) = parsed(
+        &mut sources,
+        "lib.ko",
+        "package lib\n\
+         enum class Color { Red, Blue }\n\
+         enum class Maybe<T> { Some(value: T), None }",
+    );
+    let (app_source, app) = parsed(
+        &mut sources,
+        "app.ko",
+        "package app\n\
+         fun takeBox(b: Box<lib.Color>): Int = 1\n\
+         fun takeRc(r: Rc<lib.Color>): lib.Color = r.value\n\
+         fun takeList(xs: List<lib.Color>): Int = xs.size\n\
+         fun takeMaybeBox(b: Box<lib.Maybe<Int>>): Int = 1\n\
+         fun takeMaybeRc(r: Rc<lib.Maybe<Int>>): lib.Maybe<Int> = r.value\n\
+         fun runColor(c: lib.Color): Int = when (c) {\n\
+             is lib.Color.Red -> {\n\
+                 val boxed = Box(c)\n\
+                 val counted = Rc(c)\n\
+                 val a = takeBox(boxed)\n\
+                 val b = takeRc(counted)\n\
+                 val list = listOf(c, lib.Color.Blue)\n\
+                 val arr = arrayOf(c, lib.Color.Blue)\n\
+                 var mut = mutableListOf(c)\n\
+                 mut.add(lib.Color.Blue)\n\
+                 a + takeList(list) + arr.size + mut.size\n\
+             }\n\
+             is lib.Color.Blue -> 0\n\
+         }\n\
+         fun runMaybe(m: lib.Maybe<Int>): Int = when (m) {\n\
+             is lib.Maybe.Some -> {\n\
+                 val boxed = Box(m)\n\
+                 val counted = Rc(m)\n\
+                 val a = takeMaybeBox(boxed)\n\
+                 val b = takeMaybeRc(counted)\n\
+                 val list = listOf(m, lib.Maybe.None)\n\
+                 a + list.size\n\
+             }\n\
+             is lib.Maybe.None -> 0\n\
+         }",
+    );
+    let forward_inputs = [
+        SourceUnitInput::new("root", "app/app.ko", app_source, &app),
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib),
+    ];
+    let reverse_inputs = [forward_inputs[1], forward_inputs[0]];
+    let (name_environment, type_environment) = standard_environments();
+    let forward_names = validated_names(&sources, &forward_inputs, &name_environment);
+    let reverse_names = validated_names(&sources, &reverse_inputs, &name_environment);
+    let forward =
+        check_compilation_unit_types(&sources, &forward_inputs, &forward_names, &type_environment)
+            .expect("smart-casted enum storage inference type checks cleanly");
+    let reverse =
+        check_compilation_unit_types(&sources, &reverse_inputs, &reverse_names, &type_environment)
+            .expect("reversed smart-casted enum storage inference type checks cleanly");
+
+    assert!(
+        forward.diagnostics().is_empty(),
+        "{:?}",
+        forward.diagnostics()
+    );
+    assert_eq!(forward.diagnostics(), reverse.diagnostics());
+    assert_eq!(forward.expression_types(), reverse.expression_types());
+    assert_eq!(forward.constructions(), reverse.constructions());
+    assert_eq!(
+        forward.container_constructions(),
+        reverse.container_constructions()
+    );
+    assert!(forward.validate().is_ok());
+}

@@ -49,14 +49,40 @@ pub enum WhenDomain {
     Finite(Vec<WhenDomainAtom>),
 }
 impl WhenDomain {
+    fn kernel_tag(&self) -> super::nullable_when_kernel::WhenDomainTag {
+        use super::nullable_when_kernel::WhenDomainTag;
+        match self {
+            Self::Empty => WhenDomainTag::Empty,
+            Self::Null => WhenDomainTag::Null,
+            Self::NonNull => WhenDomainTag::NonNull,
+            Self::Nullable => WhenDomainTag::Nullable,
+            Self::Finite(_) => WhenDomainTag::Finite,
+        }
+    }
+
     /// 该 edge 是否可达。
     pub fn is_empty(&self) -> bool {
-        matches!(self, Self::Empty) || matches!(self, Self::Finite(atoms) if atoms.is_empty())
+        let finite_len = match self {
+            Self::Finite(atoms) => atoms.len(),
+            _ => 0,
+        };
+        super::nullable_when_kernel::when_domain_is_empty(self.kernel_tag(), finite_len)
     }
+
     /// 每个可达值都非空时才发布 proof；空域不发布证明。
     pub fn is_non_null(&self) -> bool {
-        matches!(self, Self::NonNull)
-            || matches!(self, Self::Finite(atoms) if !atoms.is_empty() && !atoms.contains(&WhenDomainAtom::Null))
+        let (finite_len, contains_null) = match self {
+            Self::Finite(atoms) => (
+                atoms.len(),
+                super::nullable_when_kernel::atoms_contain_null(atoms),
+            ),
+            _ => (0, false),
+        };
+        super::nullable_when_kernel::when_domain_is_non_null(
+            self.kernel_tag(),
+            finite_len,
+            contains_null,
+        )
     }
 }
 

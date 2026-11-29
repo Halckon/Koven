@@ -126,8 +126,10 @@ impl Checker<'_> {
                 scoped_rows.as_mut(),
                 &mut checked,
             );
-            if proved && let Some(site) = &alias
-                && let Some(candidate) = site.candidate(self, &self.borrow_results.ends[first_end..])
+            if proved
+                && let Some(site) = &alias
+                && let Some(candidate) =
+                    site.candidate(self, &self.borrow_results.ends[first_end..])
             {
                 self.borrow_results.alias_range_replacements.push(candidate);
             }

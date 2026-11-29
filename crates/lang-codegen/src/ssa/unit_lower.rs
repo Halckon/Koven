@@ -695,6 +695,17 @@ impl UnitExpressionLowerer<'_> {
             LoweredValue::Unit => self.unit_binding_value(initializer, declared, span)?,
             LoweredValue::Diverged => unreachable!("divergence returned above"),
         };
+        if let LoweredValue::Value(value) = lowered
+            && let Ok(local_name) = self.sources.slice(name_span)
+        {
+            self.function.record_declared_debug_local(
+                symbol,
+                local_name.to_owned(),
+                value,
+                self.block,
+                name_span,
+            );
+        }
         self.bindings.insert(symbol, lowered);
         Ok(LoweredValue::Unit)
     }

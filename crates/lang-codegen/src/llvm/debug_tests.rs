@@ -524,7 +524,7 @@ fn physical_debug_files_keep_logical_order_and_abort_location() {
     }
     let context = inkwell::context::Context::create();
     let llvm = context.create_module("location");
-    let emitter = super::debug::DebugEmitter::new(&context, &llvm, plan);
+    let emitter = super::debug::DebugEmitter::new(&context, &llvm, plan, 8);
     let function = program.modules[0].function(entry).expect("entry");
     assert_eq!(
         emitter.abort_location(&function.origin).expect("location"),
@@ -738,3 +738,6 @@ pub(crate) mod string_tests {
         assert!(!ir.contains("llvm.memcpy"));
     }
 }
+
+#[path = "debug_local_tests.rs"]
+mod local_variables;

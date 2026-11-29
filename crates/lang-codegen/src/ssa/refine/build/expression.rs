@@ -238,6 +238,19 @@ impl Builder<'_, '_> {
                 }
                 self.owner_name(expression, span).map(Lowered::Value)
             }
+            Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
+                let ty = self.expression_type(expression)?;
+                let aggregate = self.ssa_type(ty, span)?;
+                self.value(
+                    ROp::AggregateConstruct {
+                        aggregate,
+                        fields: Vec::new(),
+                    },
+                    EntityType::Value(aggregate),
+                    span,
+                )
+                .map(Lowered::Value)
+            }
             // ADR-0034 §4: a returned lambda keeps its concrete callable identity.
             Expression::Lambda { .. } => self.form_callable(expression, span).map(Lowered::Value),
             Expression::This => self.this_value(expression, span).map(Lowered::Value),

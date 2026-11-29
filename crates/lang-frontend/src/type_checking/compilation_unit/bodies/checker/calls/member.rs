@@ -107,6 +107,7 @@ impl BodyChecker<'_> {
     pub(super) fn symbol_candidate(
         &mut self,
         symbol: UnitSymbolId,
+        allow_implicit_receiver: bool,
     ) -> Result<Option<CallCandidate>, CompilationUnitTypeError> {
         let declarations = self.signatures.declarations().to_vec();
         for declaration in declarations {
@@ -123,6 +124,9 @@ impl BodyChecker<'_> {
                     UnitCallTarget::Symbol(symbol),
                     callable,
                 )));
+            }
+            if !allow_implicit_receiver {
+                continue;
             }
             let Some(callable) = nominal
                 .members()
@@ -170,13 +174,16 @@ impl BodyChecker<'_> {
         name_span: Span,
         return_type: UnitTypeId,
     ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
-        let receiver_span = self
+        let receiver_node = self
             .file(source)
             .ast()
             .expressions()
             .get(receiver)
-            .map_err(TypeCheckingError::from)?
-            .span();
+            .map_err(TypeCheckingError::from)?;
+        let receiver_span = match receiver_node.payload() {
+            crate::parser::Expression::Member { name_span, .. } => *name_span,
+            _ => receiver_node.span(),
+        };
         let static_owner = match self.reference(source, receiver_span, Namespace::Type) {
             Some(UnitReferenceTarget::Declaration(declaration)) => Some(*declaration),
             _ => None,
@@ -266,10 +273,14 @@ impl BodyChecker<'_> {
                 .filter(|callable| self.member_visible(callable, nominal.declaration()))
                 .cloned()
                 .collect::<Vec<_>>();
+            let call_receiver_type = match self.signatures.types().get(receiver_type) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                _ => receiver_type,
+            };
             for callable in &callables {
                 let mut candidate = self.source_member_candidate(callable, instance.clone())?;
                 if let Some((mode, _)) = candidate.receiver {
-                    candidate.receiver = Some((mode, receiver_type));
+                    candidate.receiver = Some((mode, call_receiver_type));
                 }
                 if self.keep_member_candidate(&candidate, &mut seen_shapes)? {
                     candidates.push(candidate);
@@ -472,7 +483,7 @@ impl BodyChecker<'_> {
 
     fn nominal_type_parts(&self, ty: UnitTypeId) -> Option<(DeclarationId, Vec<UnitTypeId>)> {
         let ty = match self.signatures.types().get(ty)? {
-            UnitTypeKind::StaticSelf(inner) => *inner,
+            UnitTypeKind::StaticSelf(inner) | UnitTypeKind::EnumCase { root: inner, .. } => *inner,
             _ => ty,
         };
         let UnitTypeKind::Nominal {

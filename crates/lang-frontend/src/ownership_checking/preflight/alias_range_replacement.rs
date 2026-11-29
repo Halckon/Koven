@@ -152,7 +152,9 @@ pub(super) fn certify(owned: &CompilationUnitOwnership) -> HashMap<UnitSymbolId,
 
 // A proves an unused declaration-time retirement; B is sealed by the Planner
 // on real normal edges. Neither can substitute for the other's obligations.
-pub(super) fn controls(owned: &CompilationUnitOwnership) -> HashMap<UnitSymbolId, UnitExpressionId> {
+pub(super) fn controls(
+    owned: &CompilationUnitOwnership,
+) -> HashMap<UnitSymbolId, UnitExpressionId> {
     let mut result = certify(owned);
     let lexical = &owned.borrow_results().lexical_alias_replacements;
     if lexical.is_empty() || !owned.diagnostics().is_empty() || !owned.deferred().is_empty() {
@@ -174,15 +176,25 @@ pub(super) fn controls(owned: &CompilationUnitOwnership) -> HashMap<UnitSymbolId
     }
     for proof in lexical {
         let source = proof.control.source_unit();
-        let Some(Some(moved)) = moves.get(&proof.operand) else { continue };
-        if proof.call.source_unit() != source || proof.operand.source_unit() != source
+        let Some(Some(moved)) = moves.get(&proof.operand) else {
+            continue;
+        };
+        if proof.call.source_unit() != source
+            || proof.operand.source_unit() != source
             || proof.backing.source_unit() != source
-            || proof.bindings.iter().any(|binding| binding.source_unit() != source
-                || claims.get(binding).copied().flatten() != Some(proof.control)
-                || result.contains_key(binding))
-            || moved.call() != proof.call || moved.kind() != UnitValueDeliveryKind::Move
-            || !moved.place().is_some_and(|place| place.is_root() && place.root() == proof.backing)
-        { continue; }
+            || proof.bindings.iter().any(|binding| {
+                binding.source_unit() != source
+                    || claims.get(binding).copied().flatten() != Some(proof.control)
+                    || result.contains_key(binding)
+            })
+            || moved.call() != proof.call
+            || moved.kind() != UnitValueDeliveryKind::Move
+            || !moved
+                .place()
+                .is_some_and(|place| place.is_root() && place.root() == proof.backing)
+        {
+            continue;
+        }
         result.extend(proof.bindings.map(|binding| (binding, proof.control)));
     }
     result

@@ -65,9 +65,9 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | 单/双临时 String caller 的精确路由与非空 Complete1 核验 | [Temporary loan production receipts](temporary-loan-production-receipts.md) |
 | unit planning、typed SSA、LLVM、runtime | [SSA、Codegen 与 Runtime](ssa-codegen-runtime.md)、[中立 lowering 支撑](lowering-support.md) |
 | 所有权细化层、子集分流与 inline nullable 表示 | [所有权细化层](ownership-refinement.md)、[E3 当前对账](ownership-refinement-status.md)、[终态差距快照](ownership-refinement-gaps.md)、[生命周期事实审计](ownership-lifetime-audit.md) |
-| D10/E2/E3 退役阻塞和暂留证据 | [Unit 管线退役阻塞账本](unit-retirement-blockers.md) |
+| D10/E2/E3 退役阻塞和暂留证据 | [Unit 管线退役阻塞账本](unit-retirement-blockers.md)、[D10 闭包与旧入口证据](unit-retirement-d10-evidence.md)、[E2 借用交接证据](unit-retirement-e2-evidence.md) |
 | N1a 连续范围的类型、来源与阶段能力门 | [范围 carrier](range-carrier.md) |
-| 普通借用结果的短期同步实参消费与source终止 | [同步Borrow实参](synchronous-borrow-result-arguments.md) |
+| 普通借用结果的短期同步实参消费与source终止 | [同步Borrow实参](synchronous-borrow-result-arguments.md)、[Range 内联借用来源](inline-range-borrow-result-sources.md) |
 | 普通多参数唯一来源 Borrow 返回与调用分流 | [多参数借用返回](multi-parameter-borrow-results.md) |
 | 通用 Map 的所有权、哈希表、析构与 native 边界 | [Map 原生执行](map-native-execution.md) |
 | Map 双分量插入序借用遍历的来源、退出与 staging 边界 | [Map 借用遍历](map-borrowed-iteration.md) |

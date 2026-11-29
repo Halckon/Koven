@@ -796,7 +796,7 @@ impl BodyChecker<'_> {
             Some(UnitTypeKind::Builtin(ty)) if display => {
                 Ok(crate::type_checking::display::builtin_witness(ty))
             }
-            Some(UnitTypeKind::EnumCase { root, .. }) if display => {
+            Some(UnitTypeKind::EnumCase { root, .. }) => {
                 self.matches_interface(root, expected, matches)
             }
             Some(UnitTypeKind::StaticSelf(inner)) => {

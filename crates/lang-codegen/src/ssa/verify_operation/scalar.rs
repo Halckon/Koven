@@ -174,3 +174,47 @@ mod tests {
         ));
     }
 }
+
+pub(super) fn binary_contract(
+    module: &Module,
+    function: &Function,
+    operator: BinaryOperator,
+    left: ValueId,
+    right: ValueId,
+    results: &[EntityType],
+) -> bool {
+    let left = value_type(function, left);
+    let right = value_type(function, right);
+    let Some(result) = single_value_result(results) else {
+        return false;
+    };
+    if left != right {
+        return false;
+    }
+    match operator {
+        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
+            left == Some(result)
+                && matches!(module.type_kind(result), Some(SsaTypeKind::Integer { .. }))
+        }
+        BinaryOperator::Equal => is_equality_type(module, left) && is_boolean(module, result),
+        BinaryOperator::LessThan => is_integer(module, left) && is_boolean(module, result),
+    }
+}
+
+pub(super) fn checked_arithmetic_contract(
+    module: &Module,
+    function: &Function,
+    left: ValueId,
+    right: ValueId,
+    results: &[EntityType],
+) -> bool {
+    let left = value_type(function, left);
+    let right = value_type(function, right);
+    let [EntityType::Value(result), EntityType::Value(failed)] = results else {
+        return false;
+    };
+    left == right
+        && left == Some(*result)
+        && is_integer(module, left)
+        && is_boolean(module, *failed)
+}

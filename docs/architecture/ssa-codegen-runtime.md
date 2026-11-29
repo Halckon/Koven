@@ -180,7 +180,7 @@ concrete 表示返回带 source origin 的 typed error，而不是生成猜测�
 - drop glue 由 concrete type 递归生成；Rc retain/release、String allocation/free、container buffer、
   abort 和 stdout 通过集中 runtime helper 发出。借用 Map 的 `MapRequireValue` 自身登记缺 key 的 abort 依赖，不依靠同模块构造或打印间接带入。
 - nullable handle 使用 null niche 和条件 drop；[inline nullable](ownership-refinement.md#inline-nullable-布局)不强制成 pointer。
-- 一个 compilation unit 生成一个 LLVM module，并保留多 source DWARF 行映射。
+- 一个 compilation unit 生成一个 LLVM module，并保留多 source DWARF 行映射；含源码参数或局部 `val`/`var` 绑定时切换为 `FullDebug` 并为标量、`String`（`{ bytes, length, capacity }` 结构体）与指针/借用变量（`DW_OP_deref`）发射 `DILocalVariable` 与 `LLVMDIBuilderInsertDeclareRecordBefore`。
 
 [Unit 容器存储](unit-container-storage.md)记录单文件有界接入与 void ABI 隔离；长度桥及受检 buffer 分配位于私有 `llvm/runtime/buffer.rs`，RuntimeAbi 初始化/drop 分派仍留根，abort 只负责终止报告。
 条件析构由 `llvm/runtime/inline_nullable.rs`、`llvm/runtime/map_result.rs` 直接承载；String 分配/stdout 由 `llvm/runtime/string.rs` 承载，原 `RuntimeAbi` 调用与 ABI 不变。

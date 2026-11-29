@@ -42,6 +42,8 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) subset_drop_rows: usize,
     pub(in crate::ssa::refine) subset_conditional_drop_index_rows: usize,
     pub(in crate::ssa::refine) subset_conditional_drop_rows: usize,
+    pub(in crate::ssa::refine) subset_reference_probes: usize,
+    pub(in crate::ssa::refine) subset_reference_rows: usize,
     pub(in crate::ssa::refine) declaration_rows: usize,
     pub(in crate::ssa::refine) region_rows: usize,
     pub(in crate::ssa::refine) drop_rows: usize,
@@ -61,6 +63,8 @@ impl Counts {
             subset_drop_rows: 0,
             subset_conditional_drop_index_rows: 0,
             subset_conditional_drop_rows: 0,
+            subset_reference_probes: 0,
+            subset_reference_rows: 0,
             ..self
         }
     }
@@ -272,6 +276,8 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 subset_drop_rows: 0,
                 subset_conditional_drop_index_rows: 0,
                 subset_conditional_drop_rows: 0,
+                subset_reference_probes: 0,
+                subset_reference_rows: 0,
             }
         );
     }

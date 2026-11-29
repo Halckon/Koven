@@ -42,6 +42,8 @@ pub(crate) use refine::{observe_routing, with_per_family_lowering};
 mod lowering_support;
 pub(crate) use lowering_support::{LoweringError, LoweringErrorKind};
 #[deny(dead_code)]
+pub(crate) mod debug_locals;
+#[deny(dead_code)]
 pub(crate) mod model;
 pub(crate) mod provider;
 #[cfg(test)]
@@ -442,14 +444,7 @@ mod e2_main429_combination_tests;
 #[cfg(feature = "two-source-unit")]
 pub(crate) mod two_source_unit;
 
-#[cfg(all(
-    test,
-    any(
-        feature = "two-source-unit",
-        feature = "e2-two-source-test-support",
-        feature = "d10-catalog-experiment"
-    )
-))]
+#[cfg(test)]
 mod native_bounded;
 
 #[cfg(all(test, feature = "d10-catalog-experiment"))]

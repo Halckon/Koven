@@ -1,7 +1,13 @@
 //! v0.21 单文件双命名空间、作用域与名称诊断。
+#![allow(unexpected_cfgs)]
 
 mod compilation_unit;
 mod error;
+mod kernel;
+#[cfg(kani)]
+mod kernel_kani;
+#[cfg(test)]
+mod kernel_tests;
 mod model;
 mod resolver;
 #[cfg(test)]

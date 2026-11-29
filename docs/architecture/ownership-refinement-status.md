@@ -14,7 +14,7 @@
 | A2 · 同一 owner 两次 Shared 调用 | 同方法、两次零实参调用；借用身份各自独立，最后只释放一次 owner，无后端 Protocol 2 收据。末次 Complete2 不追认首条借用。 |
 | A3 · owned nullable `when` | [SPEC-0455](../archive/specs/0455-refine-owned-nullable-when.md) 已交付；原 Node 12、Box 6、Rc 6 个函数实际走 Refine。后续 nullable place 需单独的 Borrow/Inout/字段/元素合同。 |
 | A4 · 原 inline `Int?` + `replace` | 原固定源码的普通入口走 Refine，LLVM 通过，native 输出 `ok`。`UnsupportedNode` 是强制旧路径的测试结果，不能据此推出所有可空值与 `replace` 组合均已支持。 |
-| 构造器条件实参 | 非 Resource 普通双 Int class 的精确 return/break 和 break/break 已本地走普通 Refine；本地 `996900c3` 也覆盖具名 Boolean 加括号、两臂均 `break` 后继续的构造；分组提前返回及旧双 `while(true) { return }` 不在这次迁移范围。 |
+| 构造器条件实参 | 非 Resource 普通双 Int class 的精确 return/break 和 break/break 已本地走普通 Refine；本地 `996900c3` 也覆盖具名 Boolean 加括号、两臂均 `break` 后继续的构造；分组提前返回及旧双 `while(true) { return }` 不在这次迁移范围。早期有独立触发条件的对照与本地无锚迁移须分别计证。 |
 
 [#454 PR-event CI](https://github.com/Halckon/Koven/actions/runs/44981089506)
 为 `8207b212` / `03699c3a` 的组合提供证据；在
@@ -162,7 +162,7 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 ### #449：默认路由迁移不等于兼容实现退役
 
 固定原语 `rangeView(id(xs), 0, 1)` 已在宿主授权的本地 List 来源下验证；普通应用用 `take(id(xs), 1)`，不获原语权限。真实 Carrier 来源凭据、原生验收及保留拒绝见 [Range 内联借用来源](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。
-Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役。
+Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役：普通 Unit 混合函数不满足整个 Refine 子集时，仍可能经 Compatibility 发出这些操作，不能以存在 Refine 正例替代旧消费者消失的证明。
 本地 `46bb895d` 将原 `c200c909` [混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)迁到普通 Refine：非空臂恰为 `observe(x); x = null`，同一真实投影先观察、结束借用，再释放原对象并清空。双布局 SSA/LLVM 保留四项 Map/List/Rc 操作；Mac 原生核对两次观察、空输入跳过及三次正确尺寸。本地 `7da6aa51` 另迁入精确四句非空臂：`observe(x); x = null; if (x != null) { observe(x) }; println("clear")`。原 Shared 借用在第一次观察返回时结束，再释放同一原 owner 并写入新 nullable SSA 值；后续真实判空使用新值，非空边产生不同的 Shared 投影及实际调用返回结束凭据，不依赖常量折叠或运行时跳过。无 feature 定向 3/3（含原短形态及覆盖对照）；双布局 SSA/LLVM 与 Mac 原生核对旧值只观察一次、刷新后跳过并唯一释放原分配。分组判空与再加无关语句仍走 Compatibility；证据不外推其他路由或远端 CI。
 
 当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 已验证旧用例。在本地 `f88d69e2` 临时组合恢复两个互不干扰的历史路由限制（借用 Map 别名、带非空视图的 while），当前两例均可完成 lowering，但在各自的 `expected refine routing` 断言处按预期失败。补丁已撤回；未重跑无变异基线，不改变默认路由。

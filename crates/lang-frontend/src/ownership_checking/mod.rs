@@ -1,4 +1,5 @@
 //! Phase 3 变量所有权状态与 use-after-move 检查。
+#![allow(unexpected_cfgs)]
 
 mod borrow_last_use;
 mod borrow_result;
@@ -6,6 +7,9 @@ mod callable_provenance;
 #[cfg(test)]
 mod capture;
 mod capture_rules;
+mod capture_rules_kernel;
+#[cfg(kani)]
+mod capture_rules_kernel_kani;
 mod checked_file;
 #[cfg(test)]
 mod checker;
@@ -20,9 +24,19 @@ mod error;
 mod handoff;
 mod iteration;
 mod iteration_source;
+mod loan_conflict_kernel;
+#[cfg(kani)]
+mod loan_conflict_kernel_kani;
+#[cfg(test)]
+mod loan_conflict_kernel_tests;
 mod loop_no_carry;
 mod map_iteration;
 mod map_iteration_validation;
+mod place_overlap_kernel;
+#[cfg(kani)]
+mod place_overlap_kernel_kani;
+#[cfg(test)]
+mod place_overlap_kernel_tests;
 pub use iteration_source::IterationSource;
 pub use map_iteration::{
     MapIterationComponent, MapIterationLoan, MapIterationOwnershipPlan, MapIterationSourceAccess,
@@ -259,7 +273,7 @@ mod preflight;
 #[cfg(feature = "d10-catalog-experiment")]
 pub use compilation_unit::d10_catalog_experiment;
 pub use preflight::ContinuingRangePair;
-pub use preflight::{ClosedRangeJoinControl, UnitPreflightFacts};
+pub use preflight::{ClosedRangeJoinControl, NamedRangeLoopReuseControl, UnitPreflightFacts};
 pub use preflight::{DerivedNamedRangeReturn, NamedRangeLoopContinuation};
 
 #[cfg(test)]

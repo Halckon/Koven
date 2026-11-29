@@ -10,6 +10,7 @@ impl<F: Facts> Checker<'_, F> {
     ) -> Result<bool> {
         let catalog = codes::catalog().map_err(TypeCheckingError::from)?;
         for code in [
+            codes::CALL_ARGUMENT_ARITY,
             codes::CONSTRUCTION_INFERENCE,
             codes::TYPE_ARGUMENT_BOUND,
             codes::COPYABLE_TYPE_ARGUMENT_BOUND,

@@ -298,104 +298,8 @@ fn conditional_print_return_source() -> String {
 
 // Add an observation only on the emitted edge whose ordinary SSA terminator
 // is anchored to the exact source transfer keyword, not the shared post-loop block.
-fn add_native_transfer_observation(
-    llvm: &mut String,
-    function: &crate::ssa::model::Function,
-    source: &str,
-    watch: NativeLoopWatch,
-) {
-    use crate::ssa::model::{Operation, TerminatorKind};
-    let returning = watch.token == "return";
-    let caller = if returning { "fun scan" } else { "fun main" };
-    let expected_offset = source.find(watch.token).unwrap() - source.find(caller).unwrap();
-    let matching = function
-        .blocks
-        .iter()
-        .filter(|block| {
-            let Some(term) = &block.terminator else {
-                return false;
-            };
-            let span = term.origin.span();
-            (if returning {
-                matches!(term.kind, TerminatorKind::Return { .. })
-            } else {
-                matches!(term.kind, TerminatorKind::Branch(_))
-            }) && span.end() - span.start() == watch.token.len()
-                && span.start().checked_sub(function.origin.span().start()) == Some(expected_offset)
-        })
-        .collect::<Vec<_>>();
-    let [transfer] = matching.as_slice() else {
-        panic!("one exact source-anchored transfer branch");
-    };
-    add_native_loop_callback(
-        llvm,
-        function,
-        transfer.id.index(),
-        "observe_native_transfer",
-        if returning { "\n  ret " } else { "\n  br " },
-    );
-    if watch.elements.is_some() {
-        let element_blocks = function
-            .blocks
-            .iter()
-            .filter(|block| {
-                block.instructions.iter().any(|id| {
-                    matches!(
-                        function.instructions[id.index()].operation,
-                        Operation::RangeElementPlace { .. }
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let [elements] = element_blocks.as_slice() else {
-            panic!("one exact actual Range element block");
-        };
-        assert_ne!(transfer.id, elements.id);
-        add_native_loop_callback(
-            llvm,
-            function,
-            elements.id.index(),
-            "observe_native_element",
-            "\n  br ",
-        );
-    }
-}
-
-fn add_native_loop_callback(
-    llvm: &mut String,
-    function: &crate::ssa::model::Function,
-    block: usize,
-    callback: &str,
-    terminator: &str,
-) {
-    let symbol = format!("f{}.{}", function.id.index(), function.name);
-    let definition = llvm
-        .lines()
-        .find(|line| {
-            line.starts_with("define ")
-                && (line.contains(&format!("@{symbol}("))
-                    || line.contains(&format!("@\"{symbol}\"(")))
-        })
-        .expect("real lowered entry function definition");
-    let start = llvm.find(definition).unwrap();
-    let end = start + llvm[start..].find("\n}").unwrap();
-    let label = format!("\nbb{block}:");
-    let selected = start
-        + llvm[start..end]
-            .find(&label)
-            .expect("real native iteration block");
-    let next_block = llvm[selected + 1..end]
-        .find("\nbb")
-        .map_or(end, |i| selected + 1 + i);
-    let block_text = &llvm[selected..next_block];
-    let statement = block_text.find(terminator).expect("real native terminator");
-    // Observe after transported LLVM phi values and the real edge cleanup.
-    llvm.insert_str(
-        selected + statement + 1,
-        &format!("  call void @{callback}()\n"),
-    );
-    llvm.push_str(&format!("\ndeclare void @{callback}()\n"));
-}
+mod native_observers;
+use native_observers::add_native_transfer_observation;
 
 #[test]
 fn named_range_loop_reuse_conditional_break_preserves_post_loop_owner() {
@@ -936,3 +840,146 @@ mod loop_observers;
 
 #[path = "named_derived_range_break.rs"]
 mod derived_break;
+
+#[test]
+fn adjacent_named_range_loop_blocks_both_lower_and_verify() {
+    use super::{memory_unit_with_entry, unit_with_entry, verify_program};
+    let source = r#"
+fun observe(part: View<Int>): Unit {
+    if (part.size == 1) { println("still live") }
+}
+fun consume(own xs: List<Int>): Unit {
+    if (xs.size == 2) { println("owner") }
+}
+fun main(): Unit {
+    block {
+        val xs1 = listOf(7, 9)
+        borrow val part1 = take(xs1, 1)
+        for (item in part1) {
+            if (item == 7) { println("first") }
+        }
+        observe(part1)
+        consume(xs1)
+    }
+    block {
+        val xs2 = listOf(7, 9)
+        borrow val part2 = take(xs2, 1)
+        for (item in part2) {
+            if (item == 7) { println("second") }
+        }
+        observe(part2)
+        consume(xs2)
+    }
+}
+"#;
+    for rooted in [false, true] {
+        let (program, entry) = if rooted {
+            unit_with_entry(&format!(
+                "package app\nimport koven.algorithms.take\n{source}"
+            ))
+        } else {
+            memory_unit_with_entry(source)
+        };
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    }
+}
+
+#[test]
+fn named_range_loop_reuse_ast_verification_rejects_mismatched_if_and_observer() {
+    use crate::ssa::{
+        borrow_result_support::verified_named_range_loop_reuse_control,
+        lower_frontend_tests::map_result_tests::loop_owner_tests::unit_identity::UnitSource,
+    };
+    use lang_frontend::{
+        ownership_checking::UnitPreflightFacts, parser::Expression, type_checking::UnitExpressionId,
+    };
+
+    let text = format!(
+        "{}\n{SOURCE}",
+        include_str!("../../../../lang-std/koven/algorithms/ranges.ko")
+            .strip_prefix("package koven.algorithms\n")
+            .unwrap()
+    );
+    let analysis =
+        UnitSource::analyze_with_type_environment("trusted.ko", &text, |sources, source, types| {
+            types.authorize_range_source(sources, source).unwrap();
+            types
+                .authorize_range_extension_source(sources, source)
+                .unwrap();
+        })
+        .unwrap();
+    analysis.assert_frontend_clean();
+    let file = analysis.parsed();
+    let [source] = analysis.names().names().index().source_units() else {
+        panic!("one original MemoryDocument");
+    };
+    let unit = source.id();
+    let controls: Vec<_> = analysis
+        .ownership()
+        .named_range_loop_reuse_receipts()
+        .into_values()
+        .collect();
+    let [receipt] = controls.as_slice() else {
+        panic!("expected one pre-checked named Range loop reuse receipt");
+    };
+    let receipt = *receipt;
+
+    assert_eq!(
+        verified_named_range_loop_reuse_control(
+            file,
+            unit,
+            receipt.loop_statement(),
+            receipt.body_control(),
+            receipt.end_statement(),
+            receipt.observer(),
+        ),
+        Some(receipt.body_control().expression().index())
+    );
+
+    // Swapping body_control to another `if` in the same source file must be rejected.
+    let other_if = file
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(id, node)| {
+            (matches!(node.payload(), Expression::If { .. })
+                && id != receipt.body_control().expression())
+            .then_some(UnitExpressionId::new(unit, id))
+        })
+        .expect("another if expression in the same source file");
+    assert_eq!(
+        verified_named_range_loop_reuse_control(
+            file,
+            unit,
+            receipt.loop_statement(),
+            other_if,
+            receipt.end_statement(),
+            receipt.observer(),
+        ),
+        None
+    );
+
+    // Swapping observer to another call expression in the same source file must be rejected.
+    let other_call = file
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(id, node)| {
+            (matches!(node.payload(), Expression::Call { .. })
+                && id != receipt.observer().expression())
+            .then_some(UnitExpressionId::new(unit, id))
+        })
+        .expect("another call expression in the same source file");
+    assert_eq!(
+        verified_named_range_loop_reuse_control(
+            file,
+            unit,
+            receipt.loop_statement(),
+            receipt.body_control(),
+            receipt.end_statement(),
+            other_call,
+        ),
+        None
+    );
+}

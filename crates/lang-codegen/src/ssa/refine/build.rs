@@ -66,6 +66,7 @@ use rc::receiver;
 mod scalar_text;
 mod statements;
 mod tagged;
+mod temporary_delivery;
 mod value;
 mod when;
 
@@ -533,12 +534,13 @@ impl Builder<'_, '_> {
         if self.inputs.modes.len() != self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         }
-        for ((symbol, entity), mode) in self
+        for (param_index, ((symbol, entity), mode)) in self
             .inputs
             .parameters
             .iter()
             .zip(entities)
             .zip(&self.inputs.modes)
+            .enumerate()
         {
             let ty = if let Some((_, ty)) = pending_owned_formals
                 .iter()
@@ -548,11 +550,19 @@ impl Builder<'_, '_> {
             } else {
                 self.symbol_ssa_type(*symbol, self.inputs.span)?
             };
+            let arg_no = u32::try_from(param_index + 1).ok();
             match (entity, loan_kind(*mode)) {
                 (crate::ssa::model::EntityId::Value(_), None) => {
                     let slot = self.body.slot(EntityType::Value(ty));
                     self.body.parameters.push(slot);
                     self.bindings.insert(*symbol, slot);
+                    if let Some((name, param_span)) =
+                        crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
+                    {
+                        self.body
+                            .debug_locals
+                            .push((name, slot, arg_no, param_span));
+                    }
                     self.open_loop_parameter_bound(*symbol, *mode, slot)?;
                     self.header_parameter_bound(*symbol, *mode, slot)?;
                 }
@@ -560,6 +570,13 @@ impl Builder<'_, '_> {
                     let slot = self.body.slot(EntityType::Loan { kind, target: ty });
                     self.body.parameters.push(slot);
                     self.borrowed.insert(*symbol, slot);
+                    if let Some((name, param_span)) =
+                        crate::ssa::debug_locals::symbol_debug_info(self.inputs.names, *symbol)
+                    {
+                        self.body
+                            .debug_locals
+                            .push((name, slot, arg_no, param_span));
+                    }
                 }
                 _ => return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span)),
             }
@@ -917,98 +934,5 @@ impl Builder<'_, '_> {
             }
             UnitDropPoint::FunctionEntry(item) => item.source_unit() == unit,
         }
-    }
-
-    /// The named owner a pending argument value was moved out of.
-    fn pending_symbol(&self, expression: UnitExpressionId) -> Option<UnitSymbolId> {
-        if self.taken_arguments.contains(&expression)
-            || expression.source_unit() != self.inputs.source_unit
-            || self
-                .inputs
-                .constant_owned
-                .is_some_and(|owned| owned.materialization_at(expression).is_some())
-        {
-            return None;
-        }
-        let (payload, span) = self.node(expression.expression()).ok()?;
-        matches!(payload, Expression::Name)
-            .then(|| self.reference(span).ok())
-            .flatten()
-    }
-
-    /// Records a MoveOnly temporary so its published drop or delivery can find it; a
-    /// value a jump may abandon before its call (a pending argument) is recorded too.
-    fn register_temporary(
-        &mut self,
-        expression: ExpressionId,
-        slot: Slot,
-    ) -> Result<(), LoweringError> {
-        self.owner_result(self.unit(expression), slot)?;
-        let ty = self.expression_type(expression)?;
-        let unit = self.unit(expression);
-        let pending = self.inputs.owned.drops().iter().any(|fact| {
-            matches!(fact.point(), UnitDropPoint::ControlTransfer(_))
-                && fact.target() == UnitDropTarget::Temporary(unit)
-        });
-        let is_const_temp = self
-            .inputs
-            .constant_owned
-            .is_some_and(|owned| owned.materialization_at(unit).is_some());
-        if self.move_only(ty)
-            && (pending
-                || is_const_temp
-                || self.inputs.typed.expression_category(unit)
-                    == Some(lang_frontend::type_checking::ExpressionCategory::Temporary))
-        {
-            self.temporaries.insert(self.unit(expression), slot);
-        }
-        Ok(())
-    }
-
-    /// A recorded temporary now lives in `slot` (its adapted value).
-    fn repoint_temporary(&mut self, mut expression: ExpressionId, slot: Slot) {
-        if let Some(recorded) = self.temporaries.get_mut(&self.unit(expression)) {
-            *recorded = slot;
-        }
-        while let Ok((Expression::Group { expression: inner }, _)) = self.node(expression) {
-            expression = inner;
-            if let Some(recorded) = self.temporaries.get_mut(&self.unit(expression)) {
-                *recorded = slot;
-            }
-        }
-    }
-
-    /// The temporary is delivered by value; its owner obligation moves with it. A
-    /// delivered MoveOnly named owner is gone on this path: a later exit drop skips it.
-    fn deliver(&mut self, expression: ExpressionId) {
-        self.temporaries.remove(&self.unit(expression));
-        let mut root = expression;
-        while let Ok((Expression::Group { expression: inner }, _)) = self.node(root) {
-            root = inner;
-            self.temporaries.remove(&self.unit(root));
-        }
-        if matches!(self.node(root), Ok((Expression::This, _)))
-            && self
-                .inputs
-                .receiver
-                .is_some_and(|r| r.mode == ParameterMode::Value && self.move_only(r.ty))
-        {
-            self.deliver_this();
-        }
-        if !self.taken_arguments.contains(&self.unit(expression))
-            && let Some(symbol) = self.pending_symbol(self.unit(root))
-            && self.bindings.contains_key(&symbol)
-            && self
-                .expression_type(root)
-                .is_ok_and(|ty| self.move_only(ty))
-        {
-            self.sync_dead();
-            self.dead.insert(symbol);
-        }
-    }
-
-    pub(super) fn deliver_this(&mut self) {
-        self.sync_dead();
-        self.this_dead = true;
     }
 }

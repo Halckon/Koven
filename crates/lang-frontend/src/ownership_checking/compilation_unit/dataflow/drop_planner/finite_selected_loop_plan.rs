@@ -193,7 +193,7 @@ impl Plan {
     /// Canonical role ordering; exact complete workers, not a selected slice of
     /// a flat stream. The common cleanup cover must be all actions at the real
     /// body finish point in the parent stream.
-    pub(super) fn seal(
+    fn seal(
         typed: &CompilationUnitTypes,
         site: Site,
         backedge: Backedge,

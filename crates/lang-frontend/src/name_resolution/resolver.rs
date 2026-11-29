@@ -185,27 +185,39 @@ impl<'a> Resolver<'a> {
             Namespace::Type => &mut self.scopes[scope.0].types,
             Namespace::Value => &mut self.scopes[scope.0].values,
         };
-        match table.get_mut(&name) {
-            None => {
-                let binding = if is_function {
-                    Binding::Functions(vec![id])
-                } else {
-                    Binding::Single(id)
-                };
-                table.insert(name, binding);
+        let existing_info = table.get(&name).map(|binding| match binding {
+            Binding::Single(first) => (super::kernel::ExistingBindingKind::Single, *first),
+            Binding::Functions(ids) => (super::kernel::ExistingBindingKind::Functions, ids[0]),
+        });
+        let first_is_synthetic =
+            existing_info.is_some_and(|(_, first)| self.symbols[first.0].is_synthetic());
+        match super::kernel::decide_scope_insert(
+            existing_info.map(|(k, _)| k),
+            is_function,
+            first_is_synthetic,
+            name == "it",
+        ) {
+            super::kernel::ScopeInsertAction::InsertSingle => {
+                table.insert(name, Binding::Single(id));
             }
-            Some(Binding::Functions(ids)) if is_function => ids.push(id),
-            Some(existing) => {
-                let first = match existing {
-                    Binding::Single(first) => *first,
-                    Binding::Functions(ids) => ids[0],
-                };
-                if self.symbols[first.0].is_synthetic() && name == "it" && !is_function {
-                    *existing = Binding::Single(id);
-                    return Ok(id);
+            super::kernel::ScopeInsertAction::InsertFunctions => {
+                table.insert(name, Binding::Functions(vec![id]));
+            }
+            super::kernel::ScopeInsertAction::AppendOverload => {
+                if let Some(Binding::Functions(ids)) = table.get_mut(&name) {
+                    ids.push(id);
                 }
-                let first_span = self.symbols[first.0].span();
-                self.push_duplicate(span, first_span)?;
+            }
+            super::kernel::ScopeInsertAction::ReplaceSyntheticIt => {
+                if let Some(existing) = table.get_mut(&name) {
+                    *existing = Binding::Single(id);
+                }
+            }
+            super::kernel::ScopeInsertAction::Duplicate => {
+                if let Some((_, first)) = existing_info {
+                    let first_span = self.symbols[first.0].span();
+                    self.push_duplicate(span, first_span)?;
+                }
             }
         }
         Ok(id)
@@ -720,9 +732,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Enum member syntax can denote a companion constant; defer its selection/visibility
+    /// Enum member syntax can denote a companion constant or method; defer its selection/visibility
     /// to Phase 2 instead of publishing an erroneous unresolved-case diagnostic.
-    fn has_companion_constant(
+    fn has_companion_member(
         &self,
         root: SymbolId,
         name: &str,
@@ -742,11 +754,15 @@ impl<'a> Resolver<'a> {
                 let Item::Companion(companion) = self.unwrapped_associated_item(member)? else {
                     continue;
                 };
-                for &constant in &companion.body.members {
+                for &associated in &companion.body.members {
                     if let Item::Constant {
                         name: NameMarker::Present(span),
                         ..
-                    } = self.unwrapped_associated_item(constant)?
+                    }
+                    | Item::Function {
+                        name: NameMarker::Present(span),
+                        ..
+                    } = self.unwrapped_associated_item(associated)?
                         && self.sources.slice(*span)? == name
                     {
                         return Ok(true);
@@ -807,19 +823,47 @@ impl<'a> Resolver<'a> {
         namespace: Namespace,
     ) -> Result<(), NameResolutionError> {
         let name = self.sources.slice(span)?.to_owned();
-        let target = if let Some(binding) = self.lookup(scope, namespace, &name) {
-            Self::target(binding)
-        } else if let Some(binding) = self.environment.lookup(namespace, &name) {
-            match binding {
-                ExternalBinding::Single(id) => ReferenceTarget::External(*id),
-                ExternalBinding::Functions(ids) => {
-                    ReferenceTarget::ExternalOverloadSet(ids.clone())
-                }
+        let lexical = self.lookup(scope, namespace, &name).map(Self::target);
+        let external = if lexical.is_none() {
+            self.environment
+                .lookup(namespace, &name)
+                .map(|binding| match binding {
+                    ExternalBinding::Single(id) => ReferenceTarget::External(*id),
+                    ExternalBinding::Functions(ids) => {
+                        ReferenceTarget::ExternalOverloadSet(ids.clone())
+                    }
+                })
+        } else {
+            None
+        };
+        let payload = if lexical.is_none() && external.is_none() && namespace == Namespace::Value {
+            self.lookup_payload_candidates(scope, &name)
+        } else {
+            None
+        };
+        let later = if lexical.is_none()
+            && external.is_none()
+            && namespace == Namespace::Value
+            && payload.is_none()
+        {
+            self.lookup_later_local(scope, &name, span.start())
+        } else {
+            None
+        };
+        let target = match super::kernel::select_reference_resolution(
+            lexical.is_some(),
+            external.is_some(),
+            namespace,
+            payload.is_some(),
+            later.is_some(),
+        ) {
+            super::kernel::ReferenceResolutionStage::Lexical => lexical.unwrap(),
+            super::kernel::ReferenceResolutionStage::External => external.unwrap(),
+            super::kernel::ReferenceResolutionStage::PayloadCandidates => {
+                ReferenceTarget::EnumCasePayloadCandidates(payload.unwrap())
             }
-        } else if namespace == Namespace::Value {
-            if let Some(candidates) = self.lookup_payload_candidates(scope, &name) {
-                ReferenceTarget::EnumCasePayloadCandidates(candidates)
-            } else if let Some(later) = self.lookup_later_local(scope, &name, span.start()) {
+            super::kernel::ReferenceResolutionStage::LaterLocal => {
+                let later = later.unwrap();
                 let mut diagnostic = Diagnostic::new(
                     self.sources,
                     Severity::Error,
@@ -830,30 +874,30 @@ impl<'a> Resolver<'a> {
                 diagnostic.add_label(self.sources, later, "local declaration appears here")?;
                 self.diagnostics.push(diagnostic);
                 ReferenceTarget::LaterLocal(later)
-            } else {
+            }
+            super::kernel::ReferenceResolutionStage::Unresolved => {
                 self.report_unresolved_reference(span, namespace, &name)?;
                 ReferenceTarget::Unresolved
             }
-        } else {
-            self.report_unresolved_reference(span, namespace, &name)?;
-            ReferenceTarget::Unresolved
         };
         self.references
             .push(NameReference::new(span, scope, namespace, target));
         Ok(())
     }
 
-    fn lookup(&self, mut scope: ScopeId, namespace: Namespace, name: &str) -> Option<&Binding> {
-        loop {
-            let state = &self.scopes[scope.0];
-            let found = match namespace {
-                Namespace::Type => state.types.get(name),
-                Namespace::Value => state.values.get(name),
-            };
-            if found.is_some() {
-                return found;
-            }
-            scope = state.public.parent()?;
+    fn lookup(&self, scope: ScopeId, namespace: Namespace, name: &str) -> Option<&Binding> {
+        let hit = super::kernel::lookup_scope_chain_first_hit(
+            self.scopes.len(),
+            scope.0,
+            |s| self.scopes[s].public.parent().map(ScopeId::index),
+            |s| match namespace {
+                Namespace::Type => self.scopes[s].types.contains_key(name),
+                Namespace::Value => self.scopes[s].values.contains_key(name),
+            },
+        )?;
+        match namespace {
+            Namespace::Type => self.scopes[hit].types.get(name),
+            Namespace::Value => self.scopes[hit].values.get(name),
         }
     }
 

@@ -2,6 +2,7 @@
 //! Borrow function parameters are callable views, local callable bindings hold concrete
 //! function pointers or closures, and lambda bodies lower as thunks.
 mod argument_storage;
+mod capture;
 mod conditional_target;
 mod direct_unwind;
 mod joins;
@@ -11,7 +12,6 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind},
     parser::Expression,
-    source::Span,
     type_checking::{
         Copyability, ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
         UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
@@ -19,10 +19,7 @@ use lang_frontend::{
 };
 
 use super::{Checker, receiver::Owner};
-use crate::ssa::{
-    refine::{RefineBody, RefineCapture, RefineThunk},
-    unit_lower::strictly_contains,
-};
+use crate::ssa::refine::{RefineBody, RefineThunk};
 
 impl Checker<'_, '_> {
     /// A lambda thunk body and its captured environment bindings.
@@ -159,32 +156,25 @@ impl Checker<'_, '_> {
             && self
                 .expression_type(root)
                 .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::Function { .. })))
-            && self
-                .inputs
-                .names
-                .names()
-                .references()
-                .iter()
-                .any(|reference| {
-                    reference.source_unit() == self.inputs.source_unit
-                        && reference.span() == node.span()
-                        && reference.namespace() == Some(Namespace::Value)
-                        && match (target, reference.target()) {
-                            (
-                                UnitCallableTarget::Declaration(expected),
-                                UnitReferenceTarget::Declaration(actual),
-                            ) => expected == *actual,
-                            (
-                                UnitCallableTarget::Declaration(expected),
-                                UnitReferenceTarget::OverloadSet(actual),
-                            ) => actual.contains(&expected),
-                            (
-                                UnitCallableTarget::Symbol(expected),
-                                UnitReferenceTarget::Symbol(actual),
-                            ) => expected == *actual,
-                            _ => false,
-                        }
-                })
+            && self.references_at(node.span()).iter().any(|reference| {
+                reference.source_unit() == self.inputs.source_unit
+                    && reference.namespace() == Some(Namespace::Value)
+                    && match (target, reference.target()) {
+                        (
+                            UnitCallableTarget::Declaration(expected),
+                            UnitReferenceTarget::Declaration(actual),
+                        ) => expected == *actual,
+                        (
+                            UnitCallableTarget::Declaration(expected),
+                            UnitReferenceTarget::OverloadSet(actual),
+                        ) => actual.contains(&expected),
+                        (
+                            UnitCallableTarget::Symbol(expected),
+                            UnitReferenceTarget::Symbol(actual),
+                        ) => expected == *actual,
+                        _ => false,
+                    }
+            })
     }
 
     pub(super) fn lambda_formation(&self, lambda: ExpressionId) -> bool {
@@ -597,63 +587,6 @@ impl Checker<'_, '_> {
         };
         self.class_field(parent_ty, projection.field())
             .then_some(field_ty)
-    }
-
-    /// Shared captures borrow a known binding; owned captures copy a Copyable one or move
-    /// an owned one.
-    fn capture_supported(&self, capture: &RefineCapture) -> bool {
-        let symbol = capture.symbol;
-        let Some(ty) = self.symbol_type(symbol) else {
-            return false;
-        };
-        if !self.known.contains(&symbol) {
-            return false;
-        }
-        if capture.checked_callable_layout {
-            return matches!(
-                (capture.mode, capture.effect),
-                (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move)
-                    | (ClosureCaptureMode::Shared, ClosureCaptureEffect::Borrow)
-            ) && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
-        }
-        if !self.storage_type(ty) {
-            return false;
-        }
-        let mode = self.parameter_mode(symbol);
-        match (capture.mode, capture.effect) {
-            (ClosureCaptureMode::Shared, _) => mode != Some(ParameterMode::Inout),
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
-                self.copyability_of(ty) == Copyability::Copyable
-                    && mode != Some(ParameterMode::Inout)
-            }
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
-                matches!(mode, None | Some(ParameterMode::Value))
-            }
-            _ => false,
-        }
-    }
-
-    /// Facts inside a nested lambda body belong to its thunk, not to this body.
-    pub(super) fn inside_lambda(&self, origin: Span) -> bool {
-        let current = match &self.inputs.body {
-            RefineBody::Lambda(thunk) => Some(thunk.expression),
-            _ => None,
-        };
-        let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
-                && self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(lambda.expression())
-                    .is_ok_and(|node| {
-                        let span = node.span();
-                        scope.is_none_or(|outer| strictly_contains(outer, span))
-                            && strictly_contains(span, origin)
-                    })
-        })
     }
 
     /// Returns true if the call expression tree contains a field replacement (`replace(&h.field, ...)`).

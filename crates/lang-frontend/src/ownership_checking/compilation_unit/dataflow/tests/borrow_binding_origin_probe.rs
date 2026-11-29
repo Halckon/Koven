@@ -968,3 +968,5 @@ fn range_join_checks_both_real_edges_before_ending_original_source() {
         );
     }
 }
+
+mod named_range_exhaustion;

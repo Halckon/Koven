@@ -194,7 +194,10 @@ fn actual_old_spare_borrow_in_each_range_rhs_releases_exact_native_owners() {
     // replacement. A List drops its element before releasing the buffer.
     let release_order = [2, 3, 0, 1, 4, 5, 8, 9, 6, 7, 10, 11];
     let run = run_counted_allocations_in_order(&llvm, &release_order);
-    assert_success(&run, b"backing\nold\nbacking\nthen\nbacking\nold\nbacking\nelse\n");
+    assert_success(
+        &run,
+        b"backing\nold\nbacking\nthen\nbacking\nold\nbacking\nelse\n",
+    );
 }
 
 fn assert_memory_document(consumer: &str, reads_old: bool) {
@@ -205,22 +208,22 @@ fn assert_memory_document(consumer: &str, reads_old: bool) {
         .strip_prefix("package koven.algorithms\n")
         .unwrap();
     let source = format!("{provider}\n{consumer}");
-    let analysis = UnitSource::analyze_with_type_environment(
-        "trusted.ko",
-        &source,
-        |sources, id, types| {
+    let analysis =
+        UnitSource::analyze_with_type_environment("trusted.ko", &source, |sources, id, types| {
             types.authorize_range_source(sources, id).unwrap();
             types.authorize_range_extension_source(sources, id).unwrap();
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     analysis.assert_frontend_clean();
     let [document] = analysis.names().names().index().source_units() else {
         panic!("one MemoryDocument for the provider and consumer");
     };
     assert_eq!(document.key(), &SourceUnitKey::MemoryDocument);
     assert_eq!(
-        analysis.sources().source_text(document.source_id()).unwrap(),
+        analysis
+            .sources()
+            .source_text(document.source_id())
+            .unwrap(),
         source
     );
     let (program, entry) = analysis
@@ -228,7 +231,9 @@ fn assert_memory_document(consumer: &str, reads_old: bool) {
         .unwrap_or_else(|error| {
             panic!(
                 "{error:?}: {:?}",
-                error.span.and_then(|span| analysis.sources().slice(span).ok())
+                error
+                    .span
+                    .and_then(|span| analysis.sources().slice(span).ok())
             )
         });
     verify_program(&program).unwrap();
@@ -321,9 +326,8 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId,
             else {
                 return false;
             };
-            let exclusively_reaches = |from, selected, other| {
-                reachable(from, selected) && !reachable(from, other)
-            };
+            let exclusively_reaches =
+                |from, selected, other| reachable(from, selected) && !reachable(from, other);
             (exclusively_reaches(when_true.target, first.block, second.block)
                 && exclusively_reaches(when_false.target, second.block, first.block))
                 || (exclusively_reaches(when_true.target, second.block, first.block)
@@ -347,33 +351,59 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId,
             let [_, EntityId::Loan(old_loan), _] = args.as_slice() else {
                 panic!("each replacement reads the actual old owner through a synchronous loan");
             };
-            let [borrow] = body.instructions.iter().filter(|inst| {
-                matches!(inst.operation, Operation::BorrowBegin { .. })
-                    && inst.results.as_slice() == [EntityId::Loan(*old_loan)]
-            }).collect::<Vec<_>>()[..] else {
+            let [borrow] = body
+                .instructions
+                .iter()
+                .filter(|inst| {
+                    matches!(inst.operation, Operation::BorrowBegin { .. })
+                        && inst.results.as_slice() == [EntityId::Loan(*old_loan)]
+                })
+                .collect::<Vec<_>>()[..]
+            else {
                 panic!("one actual old instance loan");
             };
             let Operation::BorrowBegin { place, .. } = borrow.operation else {
                 unreachable!()
             };
-            let [root] = body.instructions.iter().filter_map(|inst| match &inst.operation {
-                Operation::RootPlace { owner }
-                    if inst.results.as_slice() == [EntityId::Place(place)] => Some(*owner),
-                _ => None,
-            }).collect::<Vec<_>>()[..] else {
+            let [root] = body
+                .instructions
+                .iter()
+                .filter_map(|inst| match &inst.operation {
+                    Operation::RootPlace { owner }
+                        if inst.results.as_slice() == [EntityId::Place(place)] =>
+                    {
+                        Some(*owner)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
                 panic!("read the old generation's actual root");
             };
-            assert!(transported_from(body, EntityId::Value(root), old.results[0]));
-            let [loan_end] = body.instructions.iter().filter(|inst| {
-                inst.operation == Operation::BorrowEnd { loan: *old_loan }
-            }).collect::<Vec<_>>()[..] else {
+            assert!(transported_from(
+                body,
+                EntityId::Value(root),
+                old.results[0]
+            ));
+            let [loan_end] = body
+                .instructions
+                .iter()
+                .filter(|inst| inst.operation == Operation::BorrowEnd { loan: *old_loan })
+                .collect::<Vec<_>>()[..]
+            else {
                 panic!("one actual old loan end");
             };
-            let [drop] = old_drops.iter().copied().filter(|inst| inst.block == formed.block)
-                .collect::<Vec<_>>()[..] else {
+            let [drop] = old_drops
+                .iter()
+                .copied()
+                .filter(|inst| inst.block == formed.block)
+                .collect::<Vec<_>>()[..]
+            else {
                 panic!("one old Drop in each RHS arm, not before the split");
             };
-            assert!(ordered(borrow, formed) && ordered(formed, loan_end) && ordered(loan_end, drop));
+            assert!(
+                ordered(borrow, formed) && ordered(formed, loan_end) && ordered(loan_end, drop)
+            );
         }
     } else {
         let [drop] = old_drops.as_slice() else {
@@ -458,7 +488,11 @@ fn assert_actual_owners(source_text: &str, program: &Program, entry: FunctionId,
     else {
         panic!("the observed alias has one actual descriptor RootPlace");
     };
-    assert!(transported_from(body, EntityId::Value(alias_root), *range_view));
+    assert!(transported_from(
+        body,
+        EntityId::Value(alias_root),
+        *range_view
+    ));
     let [alias_end] = body
         .instructions
         .iter()
@@ -608,12 +642,19 @@ fn lexical_range_owner_authority_isolated_on_colliding_rooted_source_ids() {
     );
     let inputs = [
         SourceUnitInput::new("same-root", "right/main.ko", rejected_id, &rejected),
-        SourceUnitInput::new("same-root", "koven/algorithms/ranges.ko", provider_id, &provider),
+        SourceUnitInput::new(
+            "same-root",
+            "koven/algorithms/ranges.ko",
+            provider_id,
+            &provider,
+        ),
         SourceUnitInput::new("same-root", "left/main.ko", accepted_id, &accepted),
     ];
     let (environment, mut types) = standard_environments();
     types.authorize_range_source(&sources, provider_id).unwrap();
-    types.authorize_range_extension_source(&sources, provider_id).unwrap();
+    types
+        .authorize_range_extension_source(&sources, provider_id)
+        .unwrap();
     let (names, _, owned) = analyze(&sources, &inputs, &environment, &types);
     let identity = |id, ast: &lang_frontend::parser::ParsedFile| {
         let unit = names
@@ -651,15 +692,26 @@ fn lexical_range_owner_authority_isolated_on_colliding_rooted_source_ids() {
         else {
             panic!("one original replacement If");
         };
-        ([local("alias"), local("part")], UnitExpressionId::new(unit, control))
+        (
+            [local("alias"), local("part")],
+            UnitExpressionId::new(unit, control),
+        )
     };
     let (left, left_control) = identity(accepted_id, &accepted);
     let (right, right_control) = identity(rejected_id, &rejected);
     for (accepted, rejected) in left.into_iter().zip(right) {
-        assert_eq!(accepted.symbol(), rejected.symbol(), "real local symbol collision");
+        assert_eq!(
+            accepted.symbol(),
+            rejected.symbol(),
+            "real local symbol collision"
+        );
         assert_ne!(accepted.source_unit(), rejected.source_unit());
     }
-    assert_eq!(left_control.expression(), right_control.expression(), "real local expression collision");
+    assert_eq!(
+        left_control.expression(),
+        right_control.expression(),
+        "real local expression collision"
+    );
     assert_ne!(left_control.source_unit(), right_control.source_unit());
 
     let authorities = owned.ownership().alias_range_replacement_controls();
@@ -668,6 +720,9 @@ fn lexical_range_owner_authority_isolated_on_colliding_rooted_source_ids() {
         assert_eq!(authorities.get(&binding), Some(&left_control));
     }
     for binding in right {
-        assert!(!authorities.contains_key(&binding), "foreign qualified binding");
+        assert!(
+            !authorities.contains_key(&binding),
+            "foreign qualified binding"
+        );
     }
 }

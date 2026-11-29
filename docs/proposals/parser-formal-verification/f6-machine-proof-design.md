@@ -1,6 +1,6 @@
 # F6：局部机器证明前置设计与首片选型方案
 
-> **性质**：非规范前置设计与收口索引 · **状态**：14 片 F6 双轨证明全部完成并归档（`SPEC-0490`/`0492`/`0498`–`0500`/`0505`–`0510`/`0512`–`0514`） · **读取时机**：查阅 F6 证明范围、工具路线、证据边界与已归档切片账本时 · **唯一真源**：各归档 Spec 验收账本；本页维护总体选型与证据边界
+> **性质**：非规范前置设计与收口索引 · **状态**：26 片 F6 双轨证明全部完成并归档（`SPEC-0490`/`0492`/`0498`–`0500`/`0505`–`0510`/`0512`–`0526`） · **读取时机**：查阅 F6 证明范围、工具路线、证据边界与已归档切片账本时 · **唯一真源**：各归档 Spec 验收账本；本页维护总体选型与证据边界
 
 基点：`main@f3b9cc5ad28ffe8db95ff16a0ebda8b70f182ce7`，Guide v0.47。
 本设计严格遵守[主计划](../parser-formal-verification-plan.md#5-分阶段执行与退出条件)与[验证合同 §4](contracts/validation.md#4-文法证据与版本合同)：
@@ -78,9 +78,9 @@
 2. **工具路线**：已确认 **Lean 4（零 Mathlib 无限长定理）+ Kani（有界生产 Rust 符号检验）双轨并行**。
 3. **CI 策略**：不采用源码文本哈希门禁；采用 **路径触发的独立轻量 CI workflow** 直接运行双轨验证（先 advisory，对无关 PR 零开销）。
 
-## 5. 实施收口账本（14 片全量归档）
+## 5. 实施收口账本（26 片全量归档）
 
-截至 `main@a899841c`（PR #477 [F6 Lean 4 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703151) 与 [F6 Kani 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703749)，以及 PR #483、PR #486、PR #490 与 PR #491 连续扩展至 `main@f2ea2feb`），全部 **14 个高价值纯解析内核切片（共 95 条 Lean 4 机器检查模型定理 + 35 条 Kani 直接 Rust harness）** 已完成实现、接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml) 并验收归档。其中 13 片共 87 条定理为 `proved (model, unbounded)`，Slice 6（`SPEC-0508` Stops 边界格）的 8 条定理为 `proved (model, complete finite lattice)`；Kani 轨道保持 `validated (bounded Rust)`，二者均不升级为全输入生产 G4：
+截至 `main@e428bc5d`（PR #477 [F6 Lean 4 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703151) 与 [F6 Kani 作业](https://github.com/Halckon/Koven/actions/runs/45797758634/job/139832703749)，以及 PR #483、PR #486、PR #490、PR #491、PR #496 与 PR #499 连续扩展至 `main@e428bc5d`），全部 **26 个高价值纯解析内核切片（共 162 条 Lean 4 机器检查模型定理 + 71 条 Kani 直接 Rust harness）** 已完成实现、接入 [.github/workflows/parser-formal-f6.yml](../../../.github/workflows/parser-formal-f6.yml) 并验收归档。其中 92 条定理为 `proved (model, unbounded)`、8 条为 `proved (model, complete finite lattice)`（Slice 6 `SPEC-0508`）、62 条为 `proved (model, complete finite domain)`（Slice 12–26 有限枚举/布尔定理）；Kani 轨道保持 `validated (bounded Rust)`，二者均不升级为全输入生产 G4：
 
 | 切片 | 归档 Spec | 证明对象 | Lean 4 定理数（证据等级） | Kani Harness 数 |
 |---|---|---|---|---|
@@ -95,6 +95,18 @@
 | Slice 9 | [SPEC-0506](../../archive/specs/0506-f6-diagnostic-anchor-machine-proof.md) | `diagnostic_anchor_prefix` 前缀和单调与区间查询 | 5 (`unbounded`) | 2 |
 | Slice 10 | [SPEC-0507](../../archive/specs/0507-f6-strict-call-trial-machine-proof.md) | `StrictCallTrialIndex` 索引、反向 DP 与递归预算 | 6 (`unbounded`) | 2 |
 | Slice 11 | [SPEC-0510](../../archive/specs/0510-f6-lexical-owner-events-machine-proof.md) | `LexicalRecoveryIndex` 词法 owner 栈与 `verified_events` 构造 | 11 (`unbounded`) | 2 |
-| Slice 12 | [SPEC-0512](../../archive/specs/0512-f6-when-boundary-machine-proof.md) | `WhenEntryBody` / `SelectorScanState` 换行新选择器与 `if`/`else` 平衡 | 7 (`unbounded`) | 3 |
-| Slice 13 | [SPEC-0513](../../archive/specs/0513-f6-supertypes-boundary-machine-proof.md) | `supertypes` 委托边界、`deinit` 后缀决策与 Lambda 尾扫描 | 6 (`unbounded`) | 3 |
-| Slice 14 | [SPEC-0514](../../archive/specs/0514-f6-block-boundary-machine-proof.md) | `block` 块语句分隔符、换行边界、显式 `block {` 与缺失块根扫描 | 7 (`unbounded`) | 3 |
+| Slice 12 | [SPEC-0512](../../archive/specs/0512-f6-when-boundary-machine-proof.md) | `WhenEntryBody` / `SelectorScanState` 换行新选择器与 `if`/`else` 平衡 | 6 `unbounded` + 1 `finite domain` | 3 |
+| Slice 13 | [SPEC-0513](../../archive/specs/0513-f6-supertypes-boundary-machine-proof.md) | `supertypes` 委托边界、`deinit` 后缀决策与 Lambda 尾扫描 | 2 `unbounded` + 4 `finite domain` | 3 |
+| Slice 14 | [SPEC-0514](../../archive/specs/0514-f6-block-boundary-machine-proof.md) | `block` 块语句分隔符、换行边界、显式 `block {` 与缺失块根扫描 | 2 `unbounded` + 5 `finite domain` | 3 |
+| Slice 15 | [SPEC-0515](../../archive/specs/0515-f6-postfix-boundary-machine-proof.md) | `postfix` 后缀起始、带类型调用延续、实参边界与 callee 尾逆向扫描 | 2 `unbounded` + 5 `finite domain` | 3 |
+| Slice 16 | [SPEC-0516](../../archive/specs/0516-f6-file-modifiers-machine-proof.md) | `file` 声明修饰符顺序状态机与文件头/顶层分隔符 | 2 `unbounded` + 5 `finite domain` | 3 |
+| Slice 17 | [SPEC-0517](../../archive/specs/0517-f6-destructuring-machine-proof.md) | `destructuring` 局部解构起始、绑定循环防重报状态机与边界初始化器守卫 | 1 `unbounded` + 5 `finite domain` | 3 |
+| Slice 18 | [SPEC-0518](../../archive/specs/0518-f6-type-ref-machine-proof.md) | `type_ref` 函数类型起始、扩展接收者点号停止、`proven_type_closer` 与字符串毒化扫描 | 4 `unbounded` + 2 `finite domain` | 3 |
+| Slice 19 | [SPEC-0519](../../archive/specs/0519-f6-lambda-body-machine-proof.md) | `lambda` 块体循环分派、共享分号跳过、缺失闭合与 `const val` 守卫 | 2 `unbounded` + 4 `finite domain` | 3 |
+| Slice 20 | [SPEC-0520](../../archive/specs/0520-f6-borrow-result-and-head-machine-proof.md) | `borrow_result` 显式返回来源/局部借用与 `declaration_head` 扩展接收者前瞻 | 5 `finite domain` | 3 |
+| Slice 21 | [SPEC-0521](../../archive/specs/0521-f6-declaration-machine-proof.md) | `declaration` 常量恢复、函数返回分派、参数模式前瞻与值参数守卫 | 5 `finite domain` | 3 |
+| Slice 22 | [SPEC-0522](../../archive/specs/0522-f6-operator-machine-proof.md) | `operator` 非法相邻运算符、表达式/类型起始、毒化层级与 35 个中缀规则 | 5 `finite domain` | 3 |
+| Slice 23 | [SPEC-0523](../../archive/specs/0523-f6-expression-machine-proof.md) | `expression` 前缀运算符、`when` 条件分派、`return` 守卫、分组尾与字符串闭合 | 5 `finite domain` | 3 |
+| Slice 24 | [SPEC-0524](../../archive/specs/0524-f6-class-machine-proof.md) | `class` 分类器策略、成员上下文规则、名称/枚举边界与非法前缀 | 5 `finite domain` | 3 |
+| Slice 25 | [SPEC-0525](../../archive/specs/0525-f6-core-machine-proof.md) | `core` 递归深度守卫、逆向有效词法扫描与上下文传播 | 3 `unbounded` + 2 `finite domain` | 3 |
+| Slice 26 | [SPEC-0526](../../archive/specs/0526-f6-boundary-machine-proof.md) | `boundary` 起始集层级、`NameContext` 停止一致性、修饰符最小偏移与恢复映射 | 1 `unbounded` + 4 `finite domain` | 3 |

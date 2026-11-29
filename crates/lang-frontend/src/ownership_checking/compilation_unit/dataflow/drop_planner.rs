@@ -570,7 +570,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     && self.loop_boundaries.is_empty()
                     && self.comma_when.begin(self.checker, id, &elements);
                 let qualified_block = UnitStatementId::new(self.checker.source_unit, id);
-                if matches!(self.checker.parsed.ast().statements().get(id)?.payload(), Statement::Block { .. }) {
+                if matches!(
+                    self.checker.parsed.ast().statements().get(id)?.payload(),
+                    Statement::Block { .. }
+                ) {
                     self.lexical_replacement.open(
                         qualified_block,
                         self.scope_depth == 1
@@ -585,7 +588,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 let mut remaining = elements.into_iter();
                 while let Some(element) = remaining.next() {
                     action_source::lexical_owned_sibling::begin_sibling(
-                        self, qualified_block, element,
+                        self,
+                        qualified_block,
+                        element,
                     );
                     let qualified = UnitStatementId::new(self.checker.source_unit, element);
                     let result = self.statement(element, state);
@@ -617,10 +622,18 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     }
                     self.lexical_replacement.finish_sibling(qualified, true);
                 }
-                let close = self.lexical_replacement.close_start(qualified_block, &self.iteration_actions);
+                let close = self
+                    .lexical_replacement
+                    .close_start(qualified_block, &self.iteration_actions);
                 self.drop_scope(frame, PlannerDropPoint::AfterStatement(id), state);
                 self.scope_depth -= 1;
-                self.lexical_replacement.closed(qualified_block, self.scope_depth, close, state, &self.iteration_actions);
+                self.lexical_replacement.closed(
+                    qualified_block,
+                    self.scope_depth,
+                    close,
+                    state,
+                    &self.iteration_actions,
+                );
                 self.comma_when.end(comma_when, true);
                 if mixed
                     && let Some(active) = self.mixed_break_active.take()

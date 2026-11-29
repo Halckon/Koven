@@ -465,7 +465,6 @@ impl CompilationUnitTypes {
     }
 }
 
-
 #[cfg(test)]
 mod assignment_index_tests {
     use super::*;
@@ -500,13 +499,19 @@ mod assignment_index_tests {
             .unwrap()
             .validate()
             .unwrap();
-        let base = check_compilation_unit_types(&sources, &inputs, &names, &types_environment)
-            .unwrap();
+        let base =
+            check_compilation_unit_types(&sources, &inputs, &names, &types_environment).unwrap();
         let [first, second] = base.assignments() else {
             panic!("one real assignment per source");
         };
-        assert_eq!(first.expression().expression(), second.expression().expression());
-        assert_ne!(first.expression().source_unit(), second.expression().source_unit());
+        assert_eq!(
+            first.expression().expression(),
+            second.expression().expression()
+        );
+        assert_ne!(
+            first.expression().source_unit(),
+            second.expression().source_unit()
+        );
 
         // Model duplicate publication with a different payload; preserve iteration
         // order and first-wins lookup, without relying on how trial facts arise.
@@ -534,7 +539,10 @@ mod assignment_index_tests {
 
         // Deliberately break only the private index in this test: the Vec rows
         // remain. A linear lookup or a fallback scan would still return first.
-        assert_eq!(indexed.assignment_positions.remove(&first.expression()), Some(0));
+        assert_eq!(
+            indexed.assignment_positions.remove(&first.expression()),
+            Some(0)
+        );
         assert_eq!(indexed.assignment(first.expression()), None);
         assert_eq!(indexed.assignment(second.expression()), Some(*second));
         assert_eq!(indexed.assignments(), rows);

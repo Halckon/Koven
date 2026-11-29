@@ -21,8 +21,17 @@ pub(super) struct ActiveLoan {
 
 impl ActiveLoan {
     pub(super) fn conflicts_with(&self, access: AccessKind) -> bool {
-        !((self.kind == LoanKind::Shared || self.reserved)
-            && matches!(access, AccessKind::Read | AccessKind::SharedLoan))
+        use crate::ownership_checking::loan_conflict_kernel::{
+            LoanAccessKind, access_conflicts_with_loan,
+        };
+        let access = match access {
+            AccessKind::Read => LoanAccessKind::Read,
+            AccessKind::Move => LoanAccessKind::Move,
+            AccessKind::Mutation => LoanAccessKind::Mutation,
+            AccessKind::SharedLoan => LoanAccessKind::SharedLoan,
+            AccessKind::ExclusiveLoan => LoanAccessKind::ExclusiveLoan,
+        };
+        access_conflicts_with_loan(access, self.kind, self.reserved)
     }
 }
 

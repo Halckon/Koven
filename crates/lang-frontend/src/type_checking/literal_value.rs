@@ -9,42 +9,7 @@ use crate::parser::{FloatLiteralKind, IntegerLiteralKind};
 /// 接受 Lexer 已分类的十进制、十六进制、二进制和数字间下划线，保留 suffix 身份；
 /// 非法拼写、后缀不匹配或超过 u128 的幅值返回 None，后续阶段自行提供源码诊断。
 pub fn integer_literal_magnitude(text: &str, kind: IntegerLiteralKind) -> Option<u128> {
-    let digits = match kind {
-        IntegerLiteralKind::Unsuffixed => text,
-        IntegerLiteralKind::Long => text.strip_suffix('L')?,
-        IntegerLiteralKind::Unsigned => text.strip_suffix(['u', 'U'])?,
-        IntegerLiteralKind::UnsignedLong => text.strip_suffix('L')?.strip_suffix(['u', 'U'])?,
-    };
-    let (digits, radix) = if let Some(digits) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        (digits, 16)
-    } else if let Some(digits) = digits
-        .strip_prefix("0b")
-        .or_else(|| digits.strip_prefix("0B"))
-    {
-        (digits, 2)
-    } else {
-        (digits, 10)
-    };
-    let mut value = 0u128;
-    let mut previous_digit = false;
-    for byte in digits.bytes() {
-        if byte == b'_' {
-            if !previous_digit {
-                return None;
-            }
-            previous_digit = false;
-            continue;
-        }
-        let digit = char::from(byte).to_digit(radix)?;
-        value = value
-            .checked_mul(u128::from(radix))?
-            .checked_add(u128::from(digit))?;
-        previous_digit = true;
-    }
-    previous_digit.then_some(value)
+    super::literal_value_kernel::integer_literal_magnitude_bytes(text.as_bytes(), kind)
 }
 
 /// Return the decimal core of a lexer-approved float literal.

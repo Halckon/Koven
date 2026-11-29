@@ -662,9 +662,13 @@ fn validate_binding<'facts>(
     if let Some((jump, early, tail)) = fresh.and_then(|plan| {
         plan.fresh_local_borrow_terminal(fact.binding(), fact.initializer(), fact.origin())
     }) && early != tail
-        && [jump, early, tail].into_iter().all(|id| id.source_unit() == fact.binding().source_unit())
+        && [jump, early, tail]
+            .into_iter()
+            .all(|id| id.source_unit() == fact.binding().source_unit())
     {
-        allowed_controls.get_or_insert_with(Default::default).insert(jump.expression().index());
+        allowed_controls
+            .get_or_insert_with(Default::default)
+            .insert(jump.expression().index());
     }
     crate::ssa::borrow_result_support::binding(
         file,
@@ -711,116 +715,8 @@ fn validate_binding<'facts>(
     Ok(())
 }
 
-impl UnitExpressionLowerer<'_> {
-    pub(in crate::ssa) fn lower_result_binding(
-        &mut self,
-        symbol: UnitSymbolId,
-        initializer: ExpressionId,
-        span: Span,
-    ) -> Result<LoweredValue, LoweringError> {
-        let id = UnitExpressionId::new(self.source_unit, initializer);
-        let fact = self
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        // Only direct root Borrow parameter aliases remain here (SPEC-0393).
-        let origin = match fact.origin() {
-            UnitLoanTarget::Place(origin)
-                if fact.storage() == BorrowBindingStorage::BorrowedStorage
-                    && fact.source_loan().is_none()
-                    && fact.parent().is_none()
-                    && origin.is_root() =>
-            {
-                origin
-            }
-            _ => {
-                // Preserve the legacy diagnostic for shapes that cannot lower on this route.
-                validate_binding(
-                    self.parsed,
-                    self.names,
-                    self.typed,
-                    self.owned,
-                    fact,
-                    None,
-                    &Default::default(),
-                    None,
-                )?;
-                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-            }
-        };
-        if self.direct_name_symbol(initializer, span)? != Some(origin.root()) {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        let Some(source) = self.borrow_bindings.get(&origin.root()).copied() else {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let ty = EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: self.expression_ssa_type(initializer, span)?,
-        };
-        if self
-            .function
-            .entity(EntityId::Loan(source))
-            .map(|data| data.ty)
-            != Some(ty)
-        {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        let (_, results) = self
-            .function
-            .append_instruction(
-                self.block,
-                Operation::SharedReborrow { source },
-                vec![ty],
-                Origin::Source(span),
-            )
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-        let EntityId::Loan(loan) = results[0] else {
-            return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
-        };
-        self.borrow_bindings.insert(symbol, loan);
-        Ok(LoweredValue::Unit)
-    }
+mod legacy_binding;
 
-    pub(in crate::ssa) fn end_result_bindings(
-        &mut self,
-        point: UnitDropPoint,
-    ) -> Result<(), LoweringError> {
-        let ends = self
-            .owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|fact| fact.point() == point)
-            .copied()
-            .collect::<Vec<_>>();
-        for fact in ends {
-            let Some(loan) = self.borrow_bindings.remove(&fact.binding()) else {
-                continue;
-            };
-            let span = self
-                .function
-                .entity(EntityId::Loan(loan))
-                .ok_or_else(|| {
-                    lowering_error(LoweringErrorKind::MissingFact, self.function.origin.span())
-                })?
-                .origin
-                .span();
-            self.function
-                .append_instruction(
-                    self.block,
-                    Operation::BorrowEnd { loan },
-                    Vec::new(),
-                    Origin::Source(span),
-                )
-                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-        }
-        Ok(())
-    }
-}
 fn binding_parsed_sources<'a>(
     parsed: &[&'a ParsedFile],
 ) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {
@@ -886,7 +782,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
         .collect();
     let closed_range_joins = owned.closed_range_join_authorities();
     let alias_overwrites = owned.alias_range_replacement_controls();
-    let range_loop_reuses = owned.named_range_loop_reuse_controls();
+    let range_loop_reuses = owned.named_range_loop_reuse_receipts();
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
     let mut scope_indexes =
         branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
@@ -968,15 +864,21 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                             allowed.insert(jump.expression().index());
                         }
                     }
-                    if let Some((control, transfer)) =
-                        range_loop_reuses.get(&fact.binding()).copied()
-                        && control.source_unit() == fact.binding().source_unit()
-                        && transfer.is_none_or(|transfer| {
-                            exact_range_loop_transfer_arm(file, typed, control, transfer)
+                    if let Some(receipt) = range_loop_reuses.get(&fact.binding()).copied()
+                        && let Some(control) = crate::ssa::borrow_result_support::verified_named_range_loop_reuse_control(
+                            file,
+                            fact.binding().source_unit(),
+                            receipt.loop_statement(),
+                            receipt.body_control(),
+                            receipt.end_statement(),
+                            receipt.observer(),
+                        )
+                        && receipt.transfer().is_none_or(|transfer| {
+                            exact_range_loop_transfer_arm(file, typed, receipt.body_control(), transfer)
                         })
                     {
-                        allowed.insert(control.expression().index());
-                        if let Some(NamedRangeLoopTransfer::Return(jump)) = transfer {
+                        allowed.insert(control);
+                        if let Some(NamedRangeLoopTransfer::Return(jump)) = receipt.transfer() {
                             allowed.insert(jump.expression().index());
                         }
                     }

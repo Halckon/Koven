@@ -152,9 +152,11 @@ impl DropPlanner<'_, '_> {
                     return kind == LoanKind::Shared
                         && (operand == argument.expression()
                             || !control_transfer
-                                && self.checker.typed.expression_type(
-                                    self.checker.unit_expression(operand),
-                                ) == Some(ty))
+                                && self
+                                    .checker
+                                    .typed
+                                    .expression_type(self.checker.unit_expression(operand))
+                                    == Some(ty))
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == argument)
                         && self.checker.typed.expression_category(argument)
                             == Some(ExpressionCategory::Temporary)
@@ -236,6 +238,17 @@ impl DropPlanner<'_, '_> {
                     return self
                         .checker
                         .reference_symbol(node.span())
+                        .and_then(|symbol| self.checker.symbol_kind(symbol))
+                        == Some(SymbolKind::ObjectValue);
+                }
+                Expression::Member {
+                    name_span,
+                    safe: false,
+                    ..
+                } => {
+                    return self
+                        .checker
+                        .reference_symbol(*name_span)
                         .and_then(|symbol| self.checker.symbol_kind(symbol))
                         == Some(SymbolKind::ObjectValue);
                 }

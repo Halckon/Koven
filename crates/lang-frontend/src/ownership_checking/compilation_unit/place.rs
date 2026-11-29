@@ -25,7 +25,7 @@ impl UnitOwnershipPlace {
     }
 
     pub(in crate::ownership_checking) fn push_field(&mut self, field: UnitSymbolId) -> bool {
-        if !self.elements.is_empty() {
+        if !super::super::place_overlap_kernel::can_push_field(self.elements.len()) {
             return false;
         }
         self.fields.push(field);
@@ -70,22 +70,14 @@ impl UnitOwnershipPlace {
     }
 
     pub(in crate::ownership_checking) fn overlaps(&self, other: &Self) -> bool {
-        if self.root != other.root
-            || !self
-                .fields
-                .iter()
-                .zip(&other.fields)
-                .all(|(left, right)| left == right)
-        {
-            return false;
-        }
-        if self.fields.len() != other.fields.len() {
-            return true;
-        }
-        self.elements
-            .iter()
-            .zip(&other.elements)
-            .all(|(&left, &right)| left.may_alias(right))
+        super::super::place_overlap_kernel::places_overlap(
+            &self.root,
+            &self.fields,
+            &self.elements,
+            &other.root,
+            &other.fields,
+            &other.elements,
+        )
     }
 }
 

@@ -567,6 +567,7 @@ pub(crate) struct Function {
     pub(crate) values: Vec<EntityData>,
     pub(crate) places: Vec<EntityData>,
     pub(crate) loans: Vec<EntityData>,
+    pub(crate) debug_locals: Vec<super::debug_locals::DebugLocal>,
     pub(crate) origin: Origin,
 }
 
@@ -921,6 +922,7 @@ impl Module {
             values: Vec::new(),
             places: Vec::new(),
             loans: Vec::new(),
+            debug_locals: Vec::new(),
             origin,
         });
         Ok(id)
@@ -949,55 +951,5 @@ impl Module {
     }
 }
 
-pub(crate) struct Program {
-    owner: ProgramOwner,
-    pub(crate) modules: Vec<Module>,
-}
-
-impl Default for Program {
-    fn default() -> Self {
-        Self {
-            owner: ProgramOwner(NEXT_PROGRAM_OWNER.fetch_add(1, Ordering::Relaxed)),
-            modules: Vec::new(),
-        }
-    }
-}
-
-impl Program {
-    pub(crate) fn add_module(&mut self, name: impl Into<String>) -> ModuleId {
-        let id = ModuleId {
-            owner: self.owner,
-            index: self.modules.len(),
-        };
-        self.modules.push(Module {
-            id,
-            name: name.into(),
-            types: Vec::new(),
-            type_ids: BTreeMap::new(),
-            named_type_ids: BTreeMap::new(),
-            type_origins: BTreeMap::new(),
-            functions: Vec::new(),
-            deinits: BTreeMap::new(),
-            map_results: BTreeMap::new(),
-            nullable_maps: BTreeMap::new(),
-            integer_ranges: BTreeMap::new(),
-        });
-        id
-    }
-
-    pub(crate) fn module(&self, id: ModuleId) -> Option<&Module> {
-        (id.owner == self.owner)
-            .then(|| self.modules.get(id.index()))
-            .flatten()
-    }
-
-    pub(crate) fn module_mut(&mut self, id: ModuleId) -> Option<&mut Module> {
-        (id.owner == self.owner)
-            .then(|| self.modules.get_mut(id.index()))
-            .flatten()
-    }
-
-    pub(crate) fn type_origin(&self, ty: SsaTypeId) -> Option<TypeOrigin> {
-        self.module(ty.module())?.type_origin(ty)
-    }
-}
+mod program;
+pub(crate) use program::Program;

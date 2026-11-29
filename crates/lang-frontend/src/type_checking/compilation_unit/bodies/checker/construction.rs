@@ -180,7 +180,14 @@ impl BodyChecker<'_> {
         };
         let shape = self.source_construction_shape(Target::EnumCase(case))?;
         if !shape.parameters.is_empty() {
-            return Ok(None);
+            self.emit_maybe_label(
+                codes::CALL_ARGUMENT_ARITY,
+                "enum case constructor requires payload arguments",
+                reference_span,
+                Some(self.unit_symbol_span(case)?),
+                "enum case declared here",
+            )?;
+            return Ok(Some(self.failed_construction()));
         }
         let expected = expectation
             .map(|expected| expected.resolve(self))
@@ -242,6 +249,7 @@ impl BodyChecker<'_> {
             .map_err(TypeCheckingError::from)?;
         let lookup_span = match node.payload() {
             Expression::Member {
+                receiver,
                 name_span,
                 safe: false,
                 ..
@@ -249,7 +257,20 @@ impl BodyChecker<'_> {
                 if let Some(case) = self.enum_case_by_value_symbol(source, *name_span) {
                     return Ok(Some(Target::EnumCase(case)));
                 }
-                return Ok(None);
+                let qualifier_node = self
+                    .file(source)
+                    .ast()
+                    .expressions()
+                    .get(*receiver)
+                    .map_err(TypeCheckingError::from)?;
+                let qualifier_span = match qualifier_node.payload() {
+                    Expression::Member { name_span, .. } => *name_span,
+                    _ => qualifier_node.span(),
+                };
+                if !self.is_package_reference(source, qualifier_span) {
+                    return Ok(None);
+                }
+                *name_span
             }
             Expression::Name => node.span(),
             _ => return Ok(None),
@@ -434,6 +455,7 @@ impl BodyChecker<'_> {
                     }
                     continue;
                 }
+                let actual = self.widen_inferred_storage_type(actual);
                 if let Err(parameter) = self.infer_unit_type_arguments(
                     template,
                     actual,
@@ -619,50 +641,6 @@ impl BodyChecker<'_> {
             origins.entry(parameter).or_insert(origin);
         }
         Ok(None)
-    }
-
-    fn complete_construction_expected(&self, ty: UnitTypeId) -> bool {
-        fn complete(
-            checker: &BodyChecker<'_>,
-            ty: UnitTypeId,
-            active: &mut BTreeSet<UnitTypeId>,
-        ) -> bool {
-            if !active.insert(ty) {
-                return true;
-            }
-            let result = match checker.signatures.types().get(ty) {
-                Some(
-                    UnitTypeKind::Error
-                    | UnitTypeKind::Deferred(_)
-                    | UnitTypeKind::TypeParameter(_)
-                    | UnitTypeKind::StaticSelf(_)
-                    | UnitTypeKind::Capability(_),
-                )
-                | None => false,
-                Some(UnitTypeKind::Nullable(inner)) => complete(checker, *inner, active),
-                Some(UnitTypeKind::Function {
-                    parameters,
-                    return_type,
-                    ..
-                }) => {
-                    parameters
-                        .iter()
-                        .all(|parameter| complete(checker, parameter.ty(), active))
-                        && complete(checker, *return_type, active)
-                }
-                Some(
-                    UnitTypeKind::Nominal { arguments, .. }
-                    | UnitTypeKind::Intrinsic { arguments, .. },
-                ) => arguments
-                    .iter()
-                    .all(|argument| complete(checker, *argument, active)),
-                Some(UnitTypeKind::EnumCase { root, .. }) => complete(checker, *root, active),
-                Some(UnitTypeKind::Builtin(_) | UnitTypeKind::IntegerLiteral(_)) => true,
-            };
-            active.remove(&ty);
-            result
-        }
-        complete(self, ty, &mut BTreeSet::new())
     }
 
     fn construction_storage_satisfied(

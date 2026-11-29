@@ -3,7 +3,7 @@
 use super::*;
 use crate::name_resolution::UnitSymbolId;
 use crate::ownership_checking::borrow_result::UnitBorrowResults;
-use crate::type_checking::UnitExpressionId;
+use crate::type_checking::{UnitExpressionId, UnitStatementId};
 use std::collections::{HashMap, HashSet};
 
 mod alias_range_replacement;
@@ -13,6 +13,40 @@ mod derived_named_range_return;
 pub use derived_named_range_return::DerivedNamedRangeReturn;
 mod named_range_loop_continuation;
 pub use named_range_loop_continuation::NamedRangeLoopContinuation;
+/// Pre-checked receipt for one bounded named-Range loop reuse.
+/// Callers with AST access must still verify that `body_control` is the sole
+/// `if` in `loop_statement`'s body and `observer` is the expression of `end_statement`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedRangeLoopReuseControl {
+    loop_statement: UnitStatementId,
+    body_control: UnitExpressionId,
+    end_statement: UnitStatementId,
+    observer: UnitExpressionId,
+    transfer: Option<NamedRangeLoopTransfer<UnitExpressionId>>,
+}
+
+impl NamedRangeLoopReuseControl {
+    /// The optional authenticated explicit loop transfer.
+    pub const fn transfer(&self) -> Option<NamedRangeLoopTransfer<UnitExpressionId>> {
+        self.transfer
+    }
+    /// The `for` statement iterating the named Range binding.
+    pub const fn loop_statement(&self) -> UnitStatementId {
+        self.loop_statement
+    }
+    /// The sole `if` expression inside `loop_statement`'s body.
+    pub const fn body_control(&self) -> UnitExpressionId {
+        self.body_control
+    }
+    /// The statement whose `AfterStatement` edge retires the Range binding.
+    pub const fn end_statement(&self) -> UnitStatementId {
+        self.end_statement
+    }
+    /// The final read call expression observing the Range binding.
+    pub const fn observer(&self) -> UnitExpressionId {
+        self.observer
+    }
+}
 
 pub(crate) mod sealed {
     pub trait Sealed {}
@@ -94,6 +128,14 @@ pub trait UnitPreflightFacts: sealed::Sealed {
             Option<NamedRangeLoopTransfer<UnitExpressionId>>,
         ),
     > {
+        self.named_range_loop_reuse_receipts()
+            .into_iter()
+            .map(|(symbol, receipt)| (symbol, (receipt.body_control(), receipt.transfer())))
+            .collect()
+    }
+
+    /// Verify the complete named Range control and observer receipt.
+    fn named_range_loop_reuse_receipts(&self) -> HashMap<UnitSymbolId, NamedRangeLoopReuseControl> {
         HashMap::new()
     }
 
@@ -155,9 +197,7 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     /// Original nullable when query.
     fn nullable_when(&self, control: UnitExpressionId) -> Option<&UnitNullableWhenOwnershipPlan>;
     /// Indexed ordinary proofs of a fresh lexical result in an isolated List body.
-    fn fresh_list_body_borrows(
-        &self,
-    ) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
+    fn fresh_list_body_borrows(&self) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
         HashMap::new()
     }
     /// Original map iterations query; no fact reconstruction.
@@ -516,16 +556,8 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         self.index_closed_range_join_authorities(|_| {})
     }
 
-    fn named_range_loop_reuse_controls(
-        &self,
-    ) -> HashMap<
-        UnitSymbolId,
-        (
-            UnitExpressionId,
-            Option<NamedRangeLoopTransfer<UnitExpressionId>>,
-        ),
-    > {
-        CompilationUnitOwnership::named_range_loop_reuse_controls(self)
+    fn named_range_loop_reuse_receipts(&self) -> HashMap<UnitSymbolId, NamedRangeLoopReuseControl> {
+        CompilationUnitOwnership::named_range_loop_reuse_receipts(self)
     }
 
     fn named_range_observer_continuations(
@@ -591,9 +623,7 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
     fn nullable_when(&self, control: UnitExpressionId) -> Option<&UnitNullableWhenOwnershipPlan> {
         CompilationUnitOwnership::nullable_when(self, control)
     }
-    fn fresh_list_body_borrows(
-        &self,
-    ) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
+    fn fresh_list_body_borrows(&self) -> HashMap<UnitSymbolId, &UnitIterationOwnershipPlan> {
         let mut rows = HashMap::new();
         let mut collisions = HashSet::new();
         for plan in self.iterations() {
@@ -660,6 +690,7 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
 
 impl CompilationUnitOwnership {
     /// Passive validation for the bounded named-Range loop use.
+    #[cfg(test)]
     pub(super) fn named_range_loop_reuse_controls(
         &self,
     ) -> HashMap<
@@ -669,6 +700,12 @@ impl CompilationUnitOwnership {
             Option<NamedRangeLoopTransfer<UnitExpressionId>>,
         ),
     > {
+        UnitPreflightFacts::named_range_loop_reuse_controls(self)
+    }
+
+    pub(super) fn named_range_loop_reuse_receipts(
+        &self,
+    ) -> HashMap<UnitSymbolId, NamedRangeLoopReuseControl> {
         use UnitIterationCleanupAction as Action;
         use UnitIterationExitKind as Exit;
         let results = self.borrow_results();
@@ -710,8 +747,14 @@ impl CompilationUnitOwnership {
             }
         }
         let roots: HashSet<_> = witnesses.values().flatten().map(|row| row.root).collect();
+        let observers: HashSet<_> = witnesses
+            .values()
+            .flatten()
+            .map(|row| row.observer)
+            .collect();
         let mut plans = HashMap::new();
         let mut loans = HashMap::new();
+        let mut observer_loans = HashMap::new();
         let mut moves = HashMap::new();
         let mut drops = HashMap::new();
         for plan in self.iterations() {
@@ -721,6 +764,9 @@ impl CompilationUnitOwnership {
             let key = (loan.call(), loan.argument());
             if sources.contains(&key) {
                 insert_unique(&mut loans, key, loan);
+            }
+            if observers.contains(&loan.call()) {
+                insert_unique(&mut observer_loans, loan.call(), loan);
             }
         }
         for delivery in self.value_deliveries() {
@@ -748,6 +794,7 @@ impl CompilationUnitOwnership {
                 || [row.source, row.body_control, row.observer, row.consume, row.consumed_operand]
                     .iter().any(|id| id.source_unit() != source_unit)
                 || row.body_control == row.source || row.observer == row.consume
+                || row.observer == row.source || row.observer == row.body_control
                 || row.transfer.is_some_and(|transfer| {
                     let (NamedRangeLoopTransfer::Break(jump) | NamedRangeLoopTransfer::Continue(jump) | NamedRangeLoopTransfer::Return(jump)) = transfer;
                     jump.source_unit() != source_unit
@@ -771,9 +818,12 @@ impl CompilationUnitOwnership {
             let binding = (*bindings.get(&symbol)?)?;
             let original = binding.source_loan()?;
             let loan = (*loans.get(&(original.call(), original.argument()))?)?;
+            let observer_loan = (*observer_loans.get(&row.observer)?)?;
             if binding.storage() != BorrowBindingStorage::NewRangeDescriptor
                 || !matches!(binding.origin(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == row.root)
                 || loan.target() != binding.origin() || loan.kind() != LoanKind::Shared
+                || observer_loan.kind() != LoanKind::Shared
+                || observer_loan.target() != binding.origin()
             { return None; }
             let plan = (*plans.get(&statement)?)?;
             if plan.descriptor().source() != row.source
@@ -856,7 +906,16 @@ impl CompilationUnitOwnership {
                 && moved.call() == row.consume
                 && moved.argument() == row.consumed_operand
                 && moved.place().is_some_and(|place| place.is_root()))
-            .then_some((symbol, (row.body_control, row.transfer)))
+            .then_some((
+                symbol,
+                NamedRangeLoopReuseControl {
+                    loop_statement: statement,
+                    body_control: row.body_control,
+                    end_statement: end,
+                    observer: row.observer,
+                    transfer: row.transfer,
+                },
+            ))
         }).collect()
     }
 }

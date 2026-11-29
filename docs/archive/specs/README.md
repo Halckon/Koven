@@ -1,5 +1,19 @@
 # 完成 Specs
 
+- [SPEC-0528](0528-dwarf-string-variables.md)：DWARF `String` 调试类型与参数/局部变量信息（共享 `DICompositeType`、`bytes` 不透明指针、借用形参 `DW_OP_deref` 与 `var String` 重赋值 `store` + 本机 `lldb` 实测），按 PR #505 实现提交 `0e7e2085` 双宿主 CI（run `46240049113`）验收归档。
+- [SPEC-0527](0527-dwarf-local-variables-and-parameters.md)：DWARF 函数参数与局部变量调试信息（SSA `debug_locals` 旁路 + LLVM `FullDebug` / `DILocalVariable` 发射 + 本机 `lldb` `frame variable` 实测），按 PR #504 实现提交 `a3919844` 双宿主 CI（run `46209208747`）验收归档。
+- [SPEC-0526](0526-f6-boundary-machine-proof.md)：F6 第二十六片 `boundary` 起始集层级、`NameContext` 停止一致性与修饰符/恢复映射双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（26 片 / 162 条 Lean 定理 / 71 个 Kani harness）。
+- [SPEC-0525](0525-f6-core-machine-proof.md)：F6 第二十五片 `core` 递归守卫、逆向有效词法扫描与上下文传播双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（25 片 / 157 条 Lean 定理 / 68 个 Kani harness）。
+- [SPEC-0524](0524-f6-class-machine-proof.md)：F6 第二十四片 `class` 分类器策略、成员上下文规则、名称/枚举边界与非法前缀双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（24 片 / 152 条 Lean 定理 / 65 个 Kani harness）。
+- [SPEC-0523](0523-f6-expression-machine-proof.md)：F6 第二十三片 `expression` 前缀运算符、`when` 条件分派、`return` 守卫、括号分组尾与字符串闭合双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（23 片 / 147 条 Lean 定理 / 62 个 Kani harness）。
+- [SPEC-0522](0522-f6-operator-machine-proof.md)：F6 第二十二片 `operator` 非法相邻运算符、表达式/类型起始、毒化层级与中缀规则表双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（22 片 / 142 条 Lean 定理 / 59 个 Kani harness）。
+- [SPEC-0521](0521-f6-declaration-machine-proof.md)：F6 第二十一片 `declaration` 常量恢复、函数返回分派、参数模式前瞻与值参数守卫双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（21 片 / 137 条 Lean 定理 / 56 个 Kani harness）。
+- [SPEC-0520](0520-f6-borrow-result-and-head-machine-proof.md)：F6 第二十片 `borrow_result` 与 `declaration_head` 借用返回、局部借用守卫与扩展接收者前瞻双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（20 片 / 132 条 Lean 定理 / 53 个 Kani harness）。
+- [SPEC-0519](0519-f6-lambda-body-machine-proof.md)：F6 第十九片 `lambda` 块体循环分派、分号跳过、缺失闭合与 `const val` 守卫双轨证明，经 PR #499 验收合入 `main@e428bc5d` 并归档（19 片 / 127 条 Lean 定理 / 50 个 Kani harness）。
+- [SPEC-0518](0518-f6-type-ref-machine-proof.md)：F6 第十八片 `type_ref` 函数类型起始、扩展接收者点号停止、`proven_type_closer` 守卫与字符串毒化扫描双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（18 片 / 121 条 Lean 定理 / 47 个 Kani harness）。
+- [SPEC-0517](0517-f6-destructuring-machine-proof.md)：F6 第十七片 `destructuring` 局部解构起始、绑定循环防重报状态机与边界初始化器守卫双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（17 片 / 115 条 Lean 定理 / 44 个 Kani harness）。
+- [SPEC-0516](0516-f6-file-modifiers-machine-proof.md)：F6 第十六片 `file` 声明修饰符顺序状态机与文件头/顶层分隔符双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（16 片 / 109 条 Lean 定理 / 41 个 Kani harness）。
+- [SPEC-0515](0515-f6-postfix-boundary-machine-proof.md)：F6 第十五片 `postfix` 后缀起始、带类型调用延续、实参边界与 callee 尾逆向扫描双轨证明，经 PR #496 验收合入 `main@f7ad5fd7` 并归档（15 片 / 102 条 Lean 定理 / 38 个 Kani harness）。
 - [SPEC-0514](0514-f6-block-boundary-machine-proof.md)：F6 第十四片 `block` 块语句分隔符、换行边界、显式 `block {` 与缺失块根扫描双轨证明，经 PR #491 验收合入 `main@f2ea2feb` 并归档（14 片 / 95 条 Lean 定理 / 35 个 Kani harness）。
 - [SPEC-0513](0513-f6-supertypes-boundary-machine-proof.md)：F6 第十三片 `supertypes` 委托边界、`deinit` 后缀决策与 Lambda 尾扫描双轨证明，经 PR #490 验收合入 `main@36012f86` 并归档（13 片 / 88 条 Lean 定理 / 32 个 Kani harness）。
 - [SPEC-0512](0512-f6-when-boundary-machine-proof.md)：F6 第十二片 `WhenEntryBody` / `SelectorScanState` 换行新选择器与 `if`/`else` 平衡双轨证明，随 PR #486 归档（合并树 12 片 / 82 条 Lean 定理 / 29 个 Kani harness）。
@@ -53,7 +67,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 482 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 496 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
