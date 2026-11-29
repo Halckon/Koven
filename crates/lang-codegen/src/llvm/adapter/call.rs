@@ -1,7 +1,7 @@
 //! LLVM direct-call 与普通 shared 返回的内部 ABI。
 use super::*;
 
-use crate::abi::{FnAbiError, ResultAbi};
+use crate::abi::{ArgumentAbi, CallAbiError, CallResult, CallSitePlan, FnAbiError, ResultAbi};
 
 fn abi_error(error: FnAbiError) -> LlvmAdapterError {
     match error {
@@ -36,7 +36,7 @@ fn llvm_function_type<'ctx>(
     Ok(match plan.result {
         ResultAbi::Void => context.void_type().fn_type(&parameters, false),
         ResultAbi::Value(ty) => types.basic_type(ty)?.fn_type(&parameters, false),
-        ResultAbi::BorrowAddress => pointer.fn_type(&parameters, false),
+        ResultAbi::BorrowAddress { .. } => pointer.fn_type(&parameters, false),
     })
 }
 
@@ -81,32 +81,26 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 LlvmAdapterError::InvalidSsa("direct call target 不存在".to_owned())
             })?;
         let llvm_callee = declaration.value;
-        let result_mode = declaration.abi.result;
-        let call_name = match (result_mode, results) {
-            (ResultAbi::Void, []) => "",
-            (ResultAbi::Value(_), [_]) => "call",
-            (_, [_, _, ..]) => {
-                return Err(unsupported("当前 LLVM adapter 不支持多返回值 direct call"));
-            }
-            _ => {
-                return Err(LlvmAdapterError::InvalidSsa(
-                    "direct call result 与 LLVM 声明 ABI 不一致".to_owned(),
-                ));
-            }
+        let plan =
+            CallSitePlan::direct(&declaration.abi, arguments, results).map_err(call_abi_error)?;
+        let call_name = if matches!(plan.result, CallResult::Void) {
+            ""
+        } else {
+            "call"
         };
-        let arguments = self.lower_call_arguments(arguments)?;
+        let arguments = self.lower_call_arguments(&plan)?;
         let call = self
             .builder
             .build_call(llvm_callee, &arguments, call_name)?;
-        match results {
-            [] => {
+        match plan.result {
+            CallResult::Void => {
                 if matches!(call.try_as_basic_value(), ValueKind::Basic(_)) {
                     return Err(LlvmAdapterError::InvalidSsa(
                         "void SSA call 得到了 LLVM value".to_owned(),
                     ));
                 }
             }
-            [result] => {
+            CallResult::Value(result) => {
                 let value = match call.try_as_basic_value() {
                     ValueKind::Basic(value) => value,
                     ValueKind::Instruction(_) => {
@@ -115,10 +109,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                         ));
                     }
                 };
-                value.set_name(&value_name(*result));
-                self.values.insert(*result, value);
+                value.set_name(&value_name(result));
+                self.values.insert(result, value);
             }
-            _ => return Err(unsupported("当前 LLVM adapter 不支持多返回值 direct call")),
+            CallResult::BorrowAddress(_) => unreachable!("direct plan cannot return a loan"),
         }
         Ok(())
     }
@@ -127,40 +121,65 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         instruction: &Instruction,
         callee: FunctionId,
         arguments: &[EntityId],
+        source: LoanId,
     ) -> Result<(), LlvmAdapterError> {
         let [EntityId::Loan(result)] = instruction.results.as_slice() else {
             return Err(unsupported("borrow call requires one loan result"));
         };
-        let target = self
+        let declaration = self
             .dependencies
-            .declared_value(callee)
+            .functions
+            .get(&callee)
             .ok_or_else(|| unsupported("borrow call target missing"))?;
-        let arguments = self.lower_call_arguments(arguments)?;
-        let call = self.builder.build_call(target, &arguments, "borrow.call")?;
+        let plan = CallSitePlan::borrow(&declaration.abi, arguments, source, *result)
+            .map_err(call_abi_error)?;
+        let arguments = self.lower_call_arguments(&plan)?;
+        let call = self
+            .builder
+            .build_call(declaration.value, &arguments, "borrow.call")?;
         let ValueKind::Basic(value) = call.try_as_basic_value() else {
             return Err(unsupported("borrow call returned void"));
         };
-        self.loans.insert(*result, value.into_pointer_value());
+        let CallResult::BorrowAddress(result) = plan.result else {
+            unreachable!("borrow plan must return a loan");
+        };
+        self.loans.insert(result, value.into_pointer_value());
 
         Ok(())
     }
 
     fn lower_call_arguments(
         &self,
-        arguments: &[EntityId],
+        plan: &CallSitePlan<'_>,
     ) -> Result<Vec<BasicMetadataValueEnum<'ctx>>, LlvmAdapterError> {
-        arguments
-            .iter()
-            .map(|argument| match argument {
-                EntityId::Value(value) => self.value(*value).map(BasicMetadataValueEnum::from),
-                EntityId::Loan(loan) => self
-                    .access(PlaceAccess::Loan(*loan))
+        plan.operands()
+            .map(|argument| match argument.map_err(call_abi_error)? {
+                ArgumentAbi::Value(value) => self.value(value).map(BasicMetadataValueEnum::from),
+                ArgumentAbi::LoanAddress(loan) => self
+                    .access(PlaceAccess::Loan(loan))
                     .map(BasicMetadataValueEnum::from),
-                EntityId::Place(_) => Err(LlvmAdapterError::InvalidSsa(
-                    "direct call 不接受裸 place argument".to_owned(),
-                )),
             })
             .collect()
+    }
+}
+
+fn call_abi_error(error: CallAbiError) -> LlvmAdapterError {
+    match error {
+        CallAbiError::Arity => {
+            LlvmAdapterError::InvalidSsa("call 参数数量与 LLVM 声明 ABI 不一致".to_owned())
+        }
+        CallAbiError::ArgumentRole => {
+            LlvmAdapterError::InvalidSsa("call 参数角色与 LLVM 声明 ABI 不一致".to_owned())
+        }
+        CallAbiError::ResultRole => {
+            LlvmAdapterError::InvalidSsa("direct call result 与 LLVM 声明 ABI 不一致".to_owned())
+        }
+        CallAbiError::MultipleResults => {
+            unsupported("当前 LLVM adapter 不支持多返回值 direct call")
+        }
+        CallAbiError::BorrowSource => {
+            LlvmAdapterError::InvalidSsa("borrow call 来源与 SSA 声明参数不一致".to_owned())
+        }
     }
 }
 

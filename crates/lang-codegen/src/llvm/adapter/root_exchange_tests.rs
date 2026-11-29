@@ -888,3 +888,109 @@ fn koven_native_boundary_materializes_a_mixed_parameter_and_borrow_result() {
         assert_diagnostic!(ir.contains(needle), "missing {needle}: {ir}");
     }
 }
+
+#[test]
+fn callsite_plan_does_not_conflate_identical_pointer_signatures_with_distinct_sources() {
+    use crate::abi::{CallAbiError, CallSitePlan, FnAbiPlan};
+
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("borrow_source_abi");
+    let module = program.module_mut(module_id).expect("module");
+    let string = module.intern_type(SsaTypeKind::StringOwner);
+    let shared = EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: string,
+    };
+    let mut views = Vec::new();
+    for (index, name) in ["first", "second"].into_iter().enumerate() {
+        let view = module
+            .add_function(name, vec![string], origin.clone())
+            .expect("view");
+        let function = module.function_mut(view).expect("view");
+        function.borrow_return = Some(index);
+        let entry = function
+            .add_block(vec![shared; 2], origin.clone())
+            .expect("entry");
+        let EntityId::Loan(loan) = function.blocks[0].parameters[index] else {
+            panic!("borrow formal");
+        };
+        function
+            .set_terminator(entry, TerminatorKind::BorrowReturn { loan }, origin.clone())
+            .expect("return");
+        views.push(view);
+    }
+    let caller = module
+        .add_function("caller", vec![], origin.clone())
+        .expect("caller");
+    let function = module.function_mut(caller).expect("caller");
+    let entry = function
+        .add_block(vec![shared; 2], origin.clone())
+        .expect("entry");
+    let arguments = function.blocks[0].parameters.clone();
+    let [EntityId::Loan(first), EntityId::Loan(second)] = arguments.as_slice() else {
+        panic!("source loans");
+    };
+    for (&callee, &source) in views.iter().zip([first, second]) {
+        let EntityId::Loan(result) = append(
+            function,
+            entry,
+            Operation::BorrowCall {
+                callee,
+                arguments: arguments.clone(),
+                source,
+            },
+            vec![shared],
+            &origin,
+        )[0] else {
+            panic!("loan result");
+        };
+        append(
+            function,
+            entry,
+            Operation::BorrowEnd { loan: result },
+            vec![],
+            &origin,
+        );
+    }
+    function
+        .set_terminator(entry, TerminatorKind::Return { values: vec![] }, origin)
+        .expect("return");
+
+    let second_plan = FnAbiPlan::koven_native(module.function(views[1]).expect("second"))
+        .ok()
+        .expect("boundary");
+    let EntityId::Loan(second_result) =
+        module.function(caller).expect("caller").instructions[2].results[0]
+    else {
+        panic!("second actual result");
+    };
+    assert_diagnostic!(
+        matches!(
+            CallSitePlan::borrow(&second_plan, &arguments, *first, second_result),
+            Err(CallAbiError::BorrowSource)
+        ),
+        "same physical pointer type is not a proof of source"
+    );
+
+    let ir = render_verified_program(&program, None).expect("verified borrow-source LLVM");
+    for needle in [
+        "define internal ptr @f0.first(ptr %l0, ptr %l1)",
+        "define internal ptr @f1.second(ptr %l0, ptr %l1)",
+        "call ptr @f0.first(ptr %l0, ptr %l1)",
+        "call ptr @f1.second(ptr %l0, ptr %l1)",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing {needle}: {ir}");
+    }
+    for (name, source) in [("f0.first", "%l0"), ("f1.second", "%l1")] {
+        let body = ir
+            .split_once(&format!("@{name}("))
+            .and_then(|(_, tail)| tail.split_once("\n}"))
+            .expect("view body")
+            .0;
+        assert_diagnostic!(
+            body.contains(&format!("ret ptr {source}")),
+            "{name}: {body}"
+        );
+    }
+}
