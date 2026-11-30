@@ -1,31 +1,19 @@
 //! 单文件 Phase 2 测试宿主。按所选函数的语句顺序提交普通字段值用途。
+use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     field_values::{Field, Input, ValueParameter, ValueUse},
     input::{Mode, Span, TypeClass},
 };
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names},
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{Expression, FunctionBody, FunctionForm, Item, Statement, SyntaxAst, VariableKind},
-    source::{SourceMap, Span as SourceSpan},
     type_checking::{
         BuiltinType, CompilationUnitTypes, Copyability, ParameterMode,
         UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableInstanceKey, UnitExpressionId,
-        UnitTypeId, UnitTypeRefId, check_compilation_unit_types, standard_environments,
+        UnitTypeId, UnitTypeRefId,
     },
 };
-
-fn message(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}
-
-fn bytes(span: SourceSpan) -> Span {
-    Span {
-        start: span.start(),
-        end: span.end(),
-    }
-}
 
 fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
     rows.iter()
@@ -72,15 +60,7 @@ struct Replay<'a> {
 
 impl Replay<'_> {
     fn type_index(&mut self, ty: UnitTypeId) -> Result<usize, String> {
-        let class = match self.typed.copyability(ty) {
-            Copyability::Copyable => TypeClass::Copyable,
-            Copyability::MoveOnly => match self.typed.is_resource_type(ty) {
-                Some(true) => TypeClass::LexicalResource,
-                Some(false) => TypeClass::PureMoveOnly,
-                None => return Err("unresolved MoveOnly resource classification".into()),
-            },
-            _ => return Err("unresolved value type".into()),
-        };
+        let class = type_class(self.typed, ty)?;
         Ok(intern(&mut self.types, ty, class))
     }
 
@@ -263,102 +243,57 @@ impl Replay<'_> {
     }
 }
 
-pub(super) fn from_source(source: &str, function: &str) -> Result<Input, String> {
-    let mut sources = SourceMap::new();
-    let id = sources
-        .add_source("field-replay.ko", source)
-        .map_err(message)?;
-    let (name_env, type_env) = standard_environments();
-    let snap = analyze_unit_names(
-        sources,
-        vec![UnitSourceDescriptor::memory_document(id)],
-        name_env,
-    )
-    .map_err(message)?;
-    let [parsed] = snap.parsed_files() else {
-        return Err("requires a single source file".into());
-    };
-    if !parsed.diagnostics().is_empty() {
-        return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
-    }
-    let names = snap.names();
-    if !names.diagnostics().is_empty() {
-        return Err(format!("source diagnostics: {:?}", names.diagnostics()));
-    }
-    let typed = check_compilation_unit_types(
-        snap.sources(),
-        &snap.inputs(),
-        snap.validated_names().ok_or("names did not validate")?,
-        &type_env,
-    )
-    .map_err(message)?;
-    if !typed.diagnostics().is_empty() {
-        return Err(format!("type diagnostics: {:?}", typed.diagnostics()));
-    }
-    let validated = typed
-        .validate()
-        .map_err(|_| "incomplete basic Phase 2 facts")?;
-    let typed = validated.types();
-
-    let mut candidates = names
-        .index()
-        .declarations()
-        .iter()
-        .filter(|d| d.kind() == SymbolKind::Function && d.name() == function);
-    let decl = candidates
-        .next()
-        .ok_or_else(|| format!("missing function {function}"))?;
-    if candidates.next().is_some() {
-        return Err(format!("ambiguous function {function}"));
-    }
-    let signature = typed
-        .signatures()
-        .declaration(decl.id())
-        .and_then(|d| d.callable())
-        .ok_or("missing function signature")?;
-    let unit_type = typed
-        .types()
-        .builtin(BuiltinType::Unit)
-        .ok_or("missing Unit type")?;
-    let [param] = signature.parameters() else {
-        return Err("requires a single Own root parameter".into());
-    };
-    if param.mode() != ParameterMode::Value
-        || typed.copyability(param.ty()) != Copyability::MoveOnly
-    {
-        return Err("requires a MoveOnly Own root parameter".into());
-    }
-    if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
-        return Err("requires a concrete Unit-returning function".into());
-    }
-    let root = param.symbol().ok_or("missing root parameter symbol")?;
-    let ast = parsed.ast();
-    let mut replay = Replay {
-        ast,
-        names,
-        typed,
-        root,
-        unit_type,
-        types: vec![],
-        fields: vec![],
-        parameters: vec![],
-    };
-    let owner = replay.type_index(param.ty())?;
-    let mut uses = Vec::new();
-    for &statement in body(ast, decl.root())? {
-        let expr = replay.statement_call(statement)?;
-        uses.push(replay.value_use(expr, owner)?);
-    }
-    Ok(Input {
-        source_len: source.len(),
-        owner,
-        uses,
-        types: replay.types.into_iter().map(|(_, value)| value).collect(),
-        fields: replay.fields.into_iter().map(|(_, value)| value).collect(),
-        parameters: replay
-            .parameters
-            .into_iter()
-            .map(|(_, value)| value)
-            .collect(),
+pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
+    with_source(source, |ast, names, typed| {
+        let decl = function(names, selected_name)?;
+        let signature = typed
+            .signatures()
+            .declaration(decl.id())
+            .and_then(|d| d.callable())
+            .ok_or("missing function signature")?;
+        let unit_type = typed
+            .types()
+            .builtin(BuiltinType::Unit)
+            .ok_or("missing Unit type")?;
+        let [param] = signature.parameters() else {
+            return Err("requires a single Own root parameter".into());
+        };
+        if param.mode() != ParameterMode::Value
+            || typed.copyability(param.ty()) != Copyability::MoveOnly
+        {
+            return Err("requires a MoveOnly Own root parameter".into());
+        }
+        if signature.return_type() != unit_type || !signature.type_parameters().is_empty() {
+            return Err("requires a concrete Unit-returning function".into());
+        }
+        let root = param.symbol().ok_or("missing root parameter symbol")?;
+        let mut replay = Replay {
+            ast,
+            names,
+            typed,
+            root,
+            unit_type,
+            types: vec![],
+            fields: vec![],
+            parameters: vec![],
+        };
+        let owner = replay.type_index(param.ty())?;
+        let mut uses = Vec::new();
+        for &statement in body(ast, decl.root())? {
+            let expr = replay.statement_call(statement)?;
+            uses.push(replay.value_use(expr, owner)?);
+        }
+        Ok(Input {
+            source_len: source.len(),
+            owner,
+            uses,
+            types: replay.types.into_iter().map(|(_, value)| value).collect(),
+            fields: replay.fields.into_iter().map(|(_, value)| value).collect(),
+            parameters: replay
+                .parameters
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect(),
+        })
     })
 }
