@@ -5,7 +5,7 @@ use crate::Failure;
 use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResourceId {
     pub block: BlockId,
     pub init_index: usize,
@@ -20,8 +20,10 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+mod origins;
 pub mod trace;
 mod uniform;
+pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
