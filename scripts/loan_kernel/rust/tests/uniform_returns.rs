@@ -37,6 +37,7 @@ fn checked_with_locals(blocks: Vec<Block>, locals: usize) -> Checked {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true
             };
             locals

@@ -101,6 +101,11 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         for statement in &block.statements {
             validate_span(statement.span, input.source_len)?;
             match statement.op {
+                Op::StorageLive(id) | Op::StorageDead(id) => {
+                    if !input.locals.get(id).is_some_and(|local| local.scoped) {
+                        return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
+                    }
+                }
                 Op::Init(id) | Op::Move(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
@@ -143,6 +148,14 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
 pub fn validate(input: Input) -> Result<Validated, Failure> {
     validate_input(&input)?;
     let order = reachable_order(&input)?;
+    if order.iter().any(|&id| {
+        input.blocks[id]
+            .statements
+            .iter()
+            .any(|stmt| matches!(stmt.op, Op::StorageLive(_) | Op::StorageDead(_)))
+    }) {
+        return Err(Failure::Unsupported("DAG 返回清理不表示显式存储边界"));
+    }
     Ok(Validated { input, order })
 }
 
@@ -194,6 +207,7 @@ mod tests {
             locals: vec![
                 Local {
                     ty: 0,
+                    scoped: false,
                     mutable: true
                 };
                 2

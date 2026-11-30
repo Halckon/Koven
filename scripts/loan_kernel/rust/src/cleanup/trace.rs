@@ -1,7 +1,7 @@
 //! 对一条有限正常返回轨迹，记录整值资源每次构造后的交付及返回处的本地清理义务。
 use std::collections::BTreeMap;
 
-use super::{ResourceId, check_effects, replay_with_handoffs, validate_path};
+use super::{ResourceId, check_effects, replay_events, validate_path};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
 use crate::ownership::check_flow_input;
@@ -16,7 +16,11 @@ pub struct Instance {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
     Move,
-    Own { argument: usize },
+    Own {
+        argument: usize,
+    },
+    /// 显式作用域结束，回收当前仍由该槽持有的实例。
+    StorageDead,
     Return,
 }
 
@@ -43,14 +47,12 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
         check_effects(input, block)?;
         visits[id] += 1;
         let occurrence = visits[id];
-        replay_with_handoffs(
+        replay_events(
             input,
             id,
             &mut owners,
             |site| Instance { site, occurrence },
-            |statement, argument, owner, instance| {
-                let disposition =
-                    argument.map_or(Disposition::Move, |argument| Disposition::Own { argument });
+            |statement, disposition, owner, instance| {
                 events.push(Event {
                     step,
                     statement,
