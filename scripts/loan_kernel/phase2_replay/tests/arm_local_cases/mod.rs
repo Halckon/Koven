@@ -1,4 +1,6 @@
 //! 一臂建立结果借用，另一臂只发生普通整值移动。两条路径分别经过共同后缀。
+mod matrix;
+
 use super::{
     at,
     origin_input::{ArmLocalPaths, arm_local_paths},
