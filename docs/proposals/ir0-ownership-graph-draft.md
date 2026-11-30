@@ -190,6 +190,28 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 - **备选路径及取舍。** 沿用全程现有事实管线能减少本轮接入工作，跨构造合流仍依赖现有交接表。读取旧计划可复用回归语料，产出的对照证据继承旧计划的筛选与决定。独立图需先验证身份、诊断和释放顺序，才能作为后续裁决输入。
 - **批准与回退边界。** 首切片评审固定语料分母、规则档位、工具链、二进制与原型哈希，登记每项允许差异的裁决、性能测量条件和双宿主结果。生产切片和旧路径退役须等现行准入、独立分析与析构证据和正式 ADR 裁决。出现未解释的安全差异、错图或证据缺报时，暂停该切片切换，由当前生产路径承担权威。
 
+### 2.9 #518 首批离线切片验收基线
+
+固定原型为 [#518](https://github.com/Halckon/Koven/pull/518) 的 head `c4737f091585904ab87b5412a664b6c1321f6039`，与主干合入点 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 的文件树一致。规则档位为 Guide v0.47 的 `V1_COMPAT`。重放使用 §2.6 固定的 macOS arm64 对照编译器，来源提交为 `5d9796386b09a5a513270e3e1a468f542920c33d`，Rust 1.96.0、LLVM 21.1.8，二进制 SHA-256 为 `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`。语料分母取固定提交中的 `CASES` 与各探针的 `FIXTURES`。报告记录用例输入身份，版本化原型由提交固定。
+
+| 重放入口（`scripts.loan_kernel` 模块） | 固定范围 | 重放结果 |
+|---|---|---|
+| `kernel_differential`，账本 v4 | 五对 `.lk`/`.ko` 正反例。整值转移、分支合流、循环回边、直接同步共享调用及单层 `Int` 字段借用 | 三方判定 10/10。五个负例的诊断对照 5/5。参考演算只对照规则和行号。 |
+| `ir1_exclusive_calls` | `Var` / `Val` 整值独占、不同根与同根共享 | 固定编译器与图 3/3，含两个拒绝。 |
+| `ir1_receiver_calls` | 整值接收者保留、已结束的实参读、仍存活的共享实参、实参期移动 | 固定编译器与图 3/3，含两个拒绝。 |
+| `ir1_borrow_returns` | 直接 `Borrow` 单来源及一层投影、调用后活性、每臂直接返回 | 固定编译器与图 5/5，含三个拒绝。 |
+| `scripts.tests.test_ir1_reborrow`、`scripts.tests.test_ir1_cleanup` | 直接单层整值重借、显式整值转移、无环路径资源身份、普通返回与提前返回 | 图级检查。固定编译器 `run` 另外复验了两条返回路径上的留存与移出资源。 |
+
+在固定提交的仓库根目录运行 `python3 -m scripts.loan_kernel.<模块> --compiler <固定 kovenc>`，重放表中前四行。用 `python3 -m unittest scripts.tests.test_ir1_reborrow scripts.tests.test_ir1_cleanup scripts.tests.test_kernel_differential` 重放图级和差分故障。运行 `kovenc run scripts/loan_kernel/differential_cases/cleanup-early-and-normal-return.ko` 时，两条路径均先由被调方析构留存资源，再由调用方观察并析构返回资源。固定 PR 的 [Python 3.9/3.12 原型矩阵](https://github.com/Halckon/Koven/actions/runs/46396518889) 双版本通过，本地同矩阵各通过 335 项。[主 CI](https://github.com/Halckon/Koven/actions/runs/46396518865) 15 项通过，5 项按路径条件跳过。[F5](https://github.com/Halckon/Koven/actions/runs/46396518897) 通过。
+
+两方探针的参考演算为 `not_applicable`，正式 v2 为 `not_implemented`。当前验收保留错图、用户拒绝、范围外及工具失败的区别。真实类型化 Unit、包装转发、`Inout` 返回来源、合流后标志控制的清理、循环析构身份、部分移出及失败边均在该固定基线范围外。此基线是 J30 准入前的离线证据。
+
+### 2.10 同一出口的条件析构验证
+
+与 §2.9 的两个独立返回出口相比，本例有唯一的 `join → Return`。`original` 和 `unrelated` 都带 `deinit`，第一臂把 `original` 移交给拥有参数，另一臂保留。独立图仅在保留路径为 `original` 产生清理义务，对 `unrelated` 在两条路径都产生义务。手写候选在 `join` 按声明逆序放置析构动作，`original` 由自己的 `DropFlag` 控制。图级检查接受候选，对错用另一 owner 的标志、移出后未清空标志、漏析构、双析构均给出拒绝。旧 IR2 校验器只核对手写候选，独立路径义务生成在禁用它与旧 checker 时运行。单独的参考演算对照也给出先无条件析构 `unrelated`、再按 `if_owned` 析构 `original` 的计划。重放命令为 `python3 -m unittest scripts.tests.test_ir1_cleanup`。 [图级回归](../../scripts/tests/test_ir1_cleanup.py) · [参考演算语料](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.lk)
+
+从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
+
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 
 按[演进总纲之十三](evolution-13-implementation-roadmap.md) §6（2026-11-11 用户决定：v1 之后每个阶段各用一份路线图文件，在该阶段入口条件满足时建立），现行 `scripts/gen_roadmap.py` 只读取单一 `docs/roadmap/v1.json`。未来立 Spec 扩展该脚本时固定以下约束：
