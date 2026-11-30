@@ -67,6 +67,7 @@ class Span:
 @dataclass(frozen=True)
 class Place:
     root: str
+    # 离线图使用已解析的普通字段身份。构图时筛除索引等其他投影。
     projections: Tuple[str, ...] = ()
 
 

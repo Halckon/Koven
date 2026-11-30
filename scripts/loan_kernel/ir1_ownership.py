@@ -128,10 +128,8 @@ def _validate_slice(
             return OwnershipResult("invalid-graph", detail=f"{name}: {term.kind} 边形状无效")
         if graph.borrow_return is not None and (term.kind not in edge_shapes or block.stmts):
             unsupported = unsupported or f"{name}: 借用结果来源仅支持返回直接参数 Place 的函数"
-        if term.return_place is not None:
-            fields = term.return_place.projections
-            if fields and (len(fields) != 1 or not fields[0].isidentifier()):
-                unsupported = unsupported or f"{name}: 借用返回 Place 超出一层字段"
+        if term.return_place is not None and len(term.return_place.projections) > 1:
+            unsupported = unsupported or f"{name}: 借用返回 Place 超出一层字段"
 
         for stmt in block.stmts:
             if stmt.kind == "LoanBegin":
@@ -141,7 +139,7 @@ def _validate_slice(
                 if stmt.loan in loans:
                     return OwnershipResult("invalid-graph", detail=f"{name}: LoanBegin ID {stmt.loan} 重复声明")
                 fields = stmt.place.projections
-                if fields and (stmt.loan_kind != "Shared" or len(fields) != 1 or not fields[0].isidentifier()):
+                if len(fields) > 1 or (fields and stmt.loan_kind != "Shared"):
                     unsupported = unsupported or f"{name}: LoanBegin 超出同步借用切片"
                 local = graph.locals[stmt.place.root]
                 if stmt.loan_kind in ("Exclusive", "Reserved") and local.mutability not in ("Val", "Var"):

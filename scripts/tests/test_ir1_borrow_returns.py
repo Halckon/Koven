@@ -23,6 +23,15 @@ class BorrowReturnTests(unittest.TestCase):
         self.assertEqual("reject", result.verdict, result)
         self.assertEqual("RETURN_ORIGIN_MISMATCH", result.diagnostics[0].code)
 
+    def test_return_uses_the_resolved_field_identity(self):
+        source = probes.CORPUS / "borrow-return-ends-after-use.ko"
+        callee = probes.build_callee(source, probes.FIXTURES[source.stem])
+        entry = callee.blocks["entry"]
+        term = entry.terminator
+        term = replace(term, return_place=replace(term.return_place, projections=("id²",)))
+        changed = replace(callee, blocks={"entry": replace(entry, terminator=term)})
+        self.assertEqual("accept", ownership.analyze(changed).verdict)
+
     def test_result_on_normal_edge_cannot_be_rebound_to_another_argument(self):
         source = probes.CORPUS / "borrow-return-ends-after-use.ko"
         fixture = probes.FIXTURES[source.stem]

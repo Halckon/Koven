@@ -137,6 +137,35 @@ class KernelDifferential(unittest.TestCase):
         span = diagnostic["conflict_span"]
         self.assertEqual(b"&original.id", raw[span["byte_start"]:span["byte_end"]])
 
+    def test_field_loan_uses_the_resolved_name_even_when_it_is_not_a_python_identifier(self):
+        for case, verdict in (("move-after-field-borrow-call", "ACCEPT"),
+                              ("move-during-field-borrow-call", "REJECT")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                fixture = differential.CORPUS / f"{case}.lk"
+                source = Path(directory) / fixture.name
+                source.write_text(fixture.read_text(encoding="utf-8")
+                                  .replace("Resource(id:", "Resource(id²:")
+                                  .replace("original.id", "original.id²"), encoding="utf-8")
+                self.assertEqual(verdict, differential.prototype_check(source)["verdict"])
+                with patch.object(checker, "check", side_effect=AssertionError("old verdict")):
+                    result = differential.graph_check(source)
+                self.assertEqual(verdict, result["verdict"], result)
+                if verdict == "REJECT":
+                    diagnostic, = result["diagnostics"]
+                    self.assertEqual("LOAN_CONFLICT", diagnostic["code"])
+                    span = diagnostic["conflict_span"]
+                    self.assertEqual("&original.id²".encode(), source.read_bytes()[span["byte_start"]:span["byte_end"]])
+
+    def test_field_borrow_builder_rejects_tokens_that_are_not_field_names(self):
+        fixture = differential.CORPUS / "move-after-field-borrow-call.lk"
+        original = fixture.read_text(encoding="utf-8")
+        for field in ("0", "*"):
+            with self.subTest(field=field):
+                source = original.replace("Resource(id:", f"Resource({field}:").replace("original.id", f"original.{field}")
+                result = ir1_straight_line.build_graphs(source)
+                self.assertFalse(result.graphs)
+                self.assertIn("字段名", result.unsupported["transfer"])
+
     def test_missing_loan_end_excludes_the_damaged_graph_from_the_comparison(self):
         case = "move-after-field-borrow-call"
         built = mutate_statements(case, lambda stmts: tuple(stmt for stmt in stmts if stmt.kind != "LoanEnd"))

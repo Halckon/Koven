@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from string import ascii_letters
 
 from scripts.loan_kernel import checker, ir0_graph
 
@@ -159,9 +160,13 @@ class _FunctionBuilder:
                 raise _OutsideSlice(f"第 {arg.line} 行：borrow 仅支持一层普通字段投影")
             operand_type = self.resource.name
             if fields:
-                field = self.resource.field(fields[0])
+                field_name = fields[0]
+                # Parser 会读取任意 token；字段名须来自共享 lexer 的标识符分支。
+                if field_name[:1] not in ascii_letters + "_" or checker.TOKEN.fullmatch(field_name) is None:
+                    raise _OutsideSlice(f"第 {arg.line} 行：无效 borrow 字段名 {field_name!r}")
+                field = self.resource.field(field_name)
                 if field is None:
-                    raise _OutsideSlice(f"第 {arg.line} 行：borrow 字段 {fields[0]} 未声明")
+                    raise _OutsideSlice(f"第 {arg.line} 行：borrow 字段 {field_name} 未声明")
                 operand_type = field[2]
             if operand_type != parameter_type:
                 raise _OutsideSlice(f"第 {arg.line} 行：borrow 实参与参数类型不匹配")
