@@ -87,6 +87,20 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 - 清理器在每条返回路径记录当前 owner 和最初的 `Init` 身份。候选漏掉空路径、错绑资源、遗漏、重复或逆序错误均可复现。遇到可达的 `Inout` 调用，所有权检查仍可通过；精确身份清理返回范围外，因为被调方可替换槽内资源。
 - [同图对照](../../scripts/loan_kernel/rust/tests/replay.rs)把同一输入交给两套分析，再逐项检查手写预期。覆盖整值和分支、同步调用及冲突锚点、单一合流出口的清理身份，以及重复初始化在 Python 两个入口下的区别。复审发现的空源转移和同锚点诊断择序均已加入回归。
 
+### 方法接收者在实参求值期间的借用
+
+[Rust 接收者检查](../../scripts/loan_kernel/rust/src/receiver.rs)验证一次已解析的同步 `inout` 方法调用。宿主提供已初始化的整值 Own 根、接收者和实参的根身份，以及实参求值与调用激活的源码位置。入口假定涉及的根没有既有活跃借用，实参只产生一个效果。嵌套调用正常返回时结束的共享借用允许激活；交给外层方法的共享借用持续至该方法返回。同一根在预留期间被移动时立即产生冲突。此查询的成功结果只覆盖本次调用的借用关系。
+
+两份 P0 固定编译器分别运行三个现有 `.ko` 样例。结果与 [Rust 源码锚点测试](../../scripts/loan_kernel/rust/tests/receiver.rs)和 [Python 中立图](../../scripts/loan_kernel/ir1_receiver_calls.py)一致。
+
+| 方法调用 | 实测结果 |
+|---|---|
+| `worker.update(worker.read())` | 内层读取先返回，随后激活接收者，静态检查接受。 |
+| `worker.link(worker)` | 激活时仍持有同根共享借用。L0135 主区间为 `296..302`，接收者区间为 `284..290`。 |
+| `worker.update(consume(worker))` | 实参求值时移动已预留的根。L0135 主区间为 `306..312`，接收者区间为 `284..290`。 |
+
+重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。原生证据限于 `check`。跨块预留、投影接收者和真实 Phase 2 输入需要另外取证。
+
 ## P2 控制流测量
 
 [测量入口](../../scripts/loan_kernel/rust/examples/measure_cfg.rs)使用两槽、一个词法资源和串联菱形。每个左臂执行两次整值转移，右臂直接合流。在上述 manifest 上运行 `cargo run --release --locked --offline --example measure_cfg`。下表为 macOS arm64、Rust 1.96.0、七次独立进程的中位数。计时从手写输入构造完毕时开始，仅供这一组图重放比较。
