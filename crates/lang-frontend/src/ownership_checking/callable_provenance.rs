@@ -1,6 +1,11 @@
 //! Read-only callable source facts share the existing sealed ownership analysis identity.
 
 pub(super) mod graph;
+mod graph_kernel;
+#[cfg(kani)]
+mod graph_kernel_kani;
+#[cfg(test)]
+mod graph_kernel_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -551,6 +551,7 @@ subgraph Gactive["现行 active"]
   S0560["S0560<br/>F6 第五十八片 analysis/unit_recovery 与 unit_basic_ownership 恢复分流及短路门禁双轨证明"]
   S0561["S0561<br/>F6 第五十九片 type_checking/canonical 规范化类型表槽位规划、后缀截断计数与索引边界双轨证明"]
   S0562["S0562<br/>F6 第六十片 ownership_checking/cleanup_condition 多路决策 DAG 代数化简、均匀折叠与分支边界双轨证明"]
+  S0563["S0563<br/>F6 第六十一片 ownership_checking/callable_provenance/graph 平坦来源半格、高度界与均匀合并折叠双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1681,6 +1682,7 @@ S0558 --> S0559
 S0559 --> S0560
 S0560 --> S0561
 S0561 --> S0562
+S0562 --> S0563
 ```
 
 ## 节点链接
@@ -2227,6 +2229,7 @@ S0561 --> S0562
 | SPEC-0560 | active | [0560-f6-unit-recovery-machine-proof.md](../../specs/active/0560-f6-unit-recovery-machine-proof.md) |
 | SPEC-0561 | active | [0561-f6-canonical-table-machine-proof.md](../../specs/active/0561-f6-canonical-table-machine-proof.md) |
 | SPEC-0562 | active | [0562-f6-cleanup-condition-machine-proof.md](../../specs/active/0562-f6-cleanup-condition-machine-proof.md) |
+| SPEC-0563 | active | [0563-f6-callable-provenance-machine-proof.md](../../specs/active/0563-f6-callable-provenance-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

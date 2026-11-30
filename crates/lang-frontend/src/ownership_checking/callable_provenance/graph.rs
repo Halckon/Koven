@@ -10,6 +10,13 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeId(usize);
 
+#[cfg(any(test, kani))]
+impl NodeId {
+    pub(crate) const fn from_raw_for_verification(raw: usize) -> Self {
+        Self(raw)
+    }
+}
+
 #[derive(Debug)]
 enum Node<O> {
     Unknown,
@@ -35,11 +42,8 @@ impl<O: Copy + Eq> Graph<O> {
         id
     }
     pub(crate) fn merge(&mut self, inputs: &[NodeId]) -> NodeId {
-        if inputs.is_empty() {
-            return NodeId::default();
-        }
-        if inputs.iter().all(|input| *input == inputs[0]) {
-            return inputs[0];
+        if let Some(collapsed) = super::graph_kernel::collapse_merge_inputs(inputs) {
+            return collapsed;
         }
         self.header(inputs[0], &inputs[1..])
     }
@@ -57,18 +61,15 @@ impl<O: Copy + Eq> Graph<O> {
     }
     /// Each value rises at most twice. Reverse edges join incrementally, never rescan inputs.
     pub(crate) fn solve(&self, valid: impl Fn(O) -> bool) -> Solution<O> {
-        let mut values = vec![Value::Bottom; self.nodes.len()];
+        use super::graph_kernel::OriginValue;
+        let mut values = vec![OriginValue::Bottom; self.nodes.len()];
         let mut parents = vec![Vec::new(); self.nodes.len()];
         let mut pending = VecDeque::new();
         for (index, node) in self.nodes.iter().enumerate() {
             match node {
-                Node::Unknown => values[index] = Value::Unknown,
+                Node::Unknown => values[index] = OriginValue::Unknown,
                 Node::Leaf(origin) => {
-                    values[index] = if valid(*origin) {
-                        Value::Known(*origin)
-                    } else {
-                        Value::Unknown
-                    }
+                    values[index] = OriginValue::from_leaf(*origin, valid(*origin));
                 }
                 Node::Merge(inputs) => {
                     for input in inputs {
@@ -76,7 +77,7 @@ impl<O: Copy + Eq> Graph<O> {
                     }
                 }
             }
-            if values[index] != Value::Bottom {
+            if values[index] != OriginValue::Bottom {
                 pending.push_back(index);
             }
         }
@@ -93,28 +94,10 @@ impl<O: Copy + Eq> Graph<O> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Value<O> {
-    Bottom,
-    Known(O),
-    Unknown,
-}
-impl<O: Copy + Eq> Value<O> {
-    fn join(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Bottom, value) | (value, Self::Bottom) => value,
-            (Self::Known(left), Self::Known(right)) if left == right => self,
-            _ => Self::Unknown,
-        }
-    }
-}
-pub(crate) struct Solution<O>(Vec<Value<O>>);
-impl<O: Copy> Solution<O> {
+pub(crate) struct Solution<O>(Vec<super::graph_kernel::OriginValue<O>>);
+impl<O: Copy + Eq> Solution<O> {
     pub(crate) fn get(&self, id: NodeId) -> Option<O> {
-        match self.0[id.0] {
-            Value::Known(origin) => Some(origin),
-            _ => None,
-        }
+        self.0[id.0].into_known()
     }
 }
 
