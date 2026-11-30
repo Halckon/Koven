@@ -1,6 +1,7 @@
 """离线图上单层整值重借的权限和生命周期。"""
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -153,7 +154,52 @@ class Ir1ReborrowTests(unittest.TestCase):
                 self.assertIn(detail, result.detail)
                 self.assertFalse(result.diagnostics)
 
-    def test_multi_level_reserved_and_projected_reborrows_remain_outside_slice(self):
+    def test_reborrowed_fields_require_disjoint_storage_and_writable_authority(self):
+        for parent, right, access, same, expect in (
+            ("Exclusive", "Var", "Exclusive", False, "accept"),
+            ("Exclusive", "Var", "Exclusive", True, "LOAN_CONFLICT"),
+            ("Shared", "Var", "Exclusive", False, "LOAN_IMMUTABLE"),
+            ("Exclusive", "Val", "Exclusive", False, "LOAN_IMMUTABLE"),
+            ("Shared", "Val", "Shared", True, "accept"),
+        ):
+            with self.subTest(parent=parent, right=right, access=access, same=same):
+                first = G.Place("value", ("left",))
+                second = first if same else G.Place("value", ("right",))
+                graph = _graph(
+                    _block("entry", _access("Init", 1), _begin("parent", parent, 3),
+                           _begin("first", "Shared", 5, parent="parent", place=first),
+                           _begin("second", access, 7, parent="parent", place=second), kind="Call", normal_bb="ret"),
+                    _block("ret", _end("second", 9), _end("first", 11), _end("parent", 13), _access("Move", 15)))
+                graph = replace(graph, ordinary_fields={"Resource": {"left": "Var", "right": right}})
+                result = own.analyze(graph)
+                self.assertEqual("accept" if expect == "accept" else "reject", result.verdict)
+                self.assertEqual(() if expect == "accept" else (own.OwnershipDiagnostic(
+                    expect, "value", _span(7), _span(5) if expect == "LOAN_CONFLICT" else None),), result.diagnostics)
+
+    def test_malformed_projection_cannot_hide_an_overlapping_field(self):
+        for path in (["left"], (["left"],), ("",)):
+            with self.subTest(path=path):
+                graph = _graph(_block("entry", _access("Init", 1), _begin("parent", "Exclusive", 3),
+                    _begin("first", "Shared", 5, parent="parent", place=G.Place("value", ("left",))),
+                    _begin("second", "Exclusive", 7, parent="parent", place=G.Place("value", path))))
+                result = own.analyze(replace(graph, ordinary_fields={"Resource": {"left": "Var"}}))
+                self.assertEqual("invalid-graph", result.verdict)
+
+    def test_foreign_missing_or_nested_fields_cannot_supply_a_reborrow(self):
+        for fields, path, expected in (
+            ({"Other": {"id²": "Var"}}, ("id²",), "unsupported"),
+            ({"Resource": {"other": "Var"}}, ("id²",), "unsupported"),
+            ({"Resource": {"id²": "Var"}}, ("id²", "nested"), "unsupported"),
+            ({"Resource": {"id²": "Var"}}, ("id²",), "accept"),
+            ({"Resource": {"id²": "Unknown"}}, ("id²",), "invalid-graph"),
+        ):
+            with self.subTest(fields=fields, path=path):
+                graph = _graph(_block("entry", _access("Init", 1), _begin("parent", "Exclusive", 3),
+                    _begin("child", "Shared", 5, parent="parent", place=G.Place("value", path)),
+                    _end("child", 7), _end("parent", 9)))
+                self.assertEqual(expected, own.analyze(replace(graph, ordinary_fields=fields)).verdict)
+
+    def test_multi_level_reserved_and_undeclared_field_reborrows_remain_outside_slice(self):
         init = _access("Init", 1)
         parent = _begin("parent", "Exclusive", 3)
         shared = _begin("parent", "Shared", 3)
