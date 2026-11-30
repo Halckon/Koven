@@ -89,6 +89,11 @@ mod literal_value_kernel;
 mod literal_value_kernel_kani;
 mod map_descriptor;
 mod map_iteration;
+pub(crate) mod map_iteration_kernel;
+#[cfg(kani)]
+mod map_iteration_kernel_kani;
+#[cfg(test)]
+mod map_iteration_kernel_tests;
 pub(crate) mod map_iteration_validation;
 mod map_with_descriptor;
 mod model;

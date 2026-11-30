@@ -56,6 +56,7 @@ subgraph Gactive["现行 active"]
   S0562["S0562<br/>F6 第六十片 ownership_checking/cleanup_condition 多路决策 DAG 代数化简、均匀折叠与分支边界双轨证明"]
   S0563["S0563<br/>F6 第六十一片 ownership_checking/callable_provenance/graph 平坦来源半格、高度界与均匀合并折叠双轨证明"]
   S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
+  S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -104,6 +105,7 @@ S0560 --> S0561
 S0561 --> S0562
 S0562 --> S0563
 S0563 --> S0564
+S0564 --> S0565
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -167,6 +169,7 @@ ARCH --> S0529
 | SPEC-0562 | active | [0562-f6-cleanup-condition-machine-proof.md](active/0562-f6-cleanup-condition-machine-proof.md) |
 | SPEC-0563 | active | [0563-f6-callable-provenance-machine-proof.md](active/0563-f6-callable-provenance-machine-proof.md) |
 | SPEC-0564 | active | [0564-f6-constant-evaluation-machine-proof.md](active/0564-f6-constant-evaluation-machine-proof.md) |
+| SPEC-0565 | active | [0565-f6-map-iteration-machine-proof.md](active/0565-f6-map-iteration-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
