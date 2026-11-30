@@ -10,15 +10,13 @@ mod projection_proof;
 mod retained_boundaries;
 
 use lang_frontend::{
-    name_resolution::resolve_names,
     ownership_checking::{
-        CompilationUnitOwnership, DropPoint, DropTarget, LoanKind, NullableWhenExtractionKind,
-        OwnershipBindingKind, OwnershipCheckedFile, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
-        check_ownership,
+        CompilationUnitOwnership, LoanKind, OwnershipBindingKind, UnitDropPoint, UnitDropTarget,
+        UnitLoanTarget,
     },
     parser::{Expression, ParsedFile},
     source::SourceMap,
-    type_checking::{UnitExpressionId, UnitNullableWhenDomain, check_types, standard_environments},
+    type_checking::{UnitExpressionId, UnitNullableWhenDomain, standard_environments},
 };
 
 #[path = "support/parser_test_assertions.rs"]
@@ -32,33 +30,6 @@ mod replacement_proof;
 
 #[path = "ownership_nullable_when/copy_while_shared.rs"]
 mod copy_while_shared;
-
-fn checked(text: &str) -> OwnershipCheckedFile {
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("nullable-ownership.ko", text)
-        .expect("source");
-    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "nullable ownership");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{text}: {:?}",
-        parsed.diagnostics()
-    );
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    assert!(
-        names.diagnostics().is_empty(),
-        "{text}: {:?}",
-        names.diagnostics()
-    );
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    assert!(
-        typed.diagnostics().is_empty(),
-        "{text}: {:?}",
-        typed.diagnostics()
-    );
-    check_ownership(&sources, &parsed, &names, &typed).expect("ownership")
-}
 
 fn checked_nullable_unit(text: &str) -> [CompilationUnitOwnership; 2] {
     [false, true].map(|rooted| {
@@ -116,71 +87,71 @@ fn assert_no_when_branch_drops(owned: &CompilationUnitOwnership, control: UnitEx
 
 #[test]
 fn transferred_result_owner_gets_its_own_normal_drop() {
-    use lang_frontend::ownership_checking::{CleanupCondition, CleanupOwnerValue};
-    let owned = checked(
-        "class Node {}\nfun test(own x: Node?): Unit { val result = when (x) { null -> Node(); else -> x } }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let parameter = owned.bindings()[0].symbol();
-    let result_drops: Vec<_> = owned
-        .drops()
-        .iter()
-        .filter(|fact| matches!(fact.target(), DropTarget::Named(symbol) if symbol != parameter))
-        .collect();
-    assert_eq!(
-        result_drops.len(),
-        2,
-        "the constructed and extracted results have distinct owner definitions"
-    );
-    assert_ne!(result_drops[0].owner(), result_drops[1].owner());
-    assert!(
-        result_drops
+    use lang_frontend::{parser::Statement, type_checking::UnitStatementId};
+
+    let text = "class Node {}\nfun test(own x: Node?): Unit { val result = when (x) { null -> Node(); else -> x } }";
+    for rooted in [false, true] {
+        let (sources, parsed, owned, _, typed) = nullable_unit::checked_with_evidence(
+            text,
+            "nullable-ownership.ko",
+            rooted,
+            standard_environments(),
+        );
+        let [plan] = owned.nullable_whens() else {
+            panic!("one checked nullable branch plan")
+        };
+        let descriptor = plan.descriptor();
+        let control = descriptor.expression();
+        let root = plan.source_place().unwrap().root();
+        let [proof] = typed.types().nullable_when_uses() else {
+            panic!("one extracted value")
+        };
+        assert_eq!(
+            (
+                proof.control(),
+                proof.subject(),
+                proof.symbol(),
+                proof.entry_index()
+            ),
+            (control, descriptor.subject(), root, 1)
+        );
+        assert_ne!(proof.expression(), proof.subject());
+        assert!(plan.entries().iter().all(|branch| branch.falls_through()));
+        let (statement, _) = parsed
+            .ast()
+            .statements()
             .iter()
-            .all(|fact| matches!(fact.point(), DropPoint::AfterStatement(_)))
-    );
-    assert_eq!(result_drops[0].point(), result_drops[1].point());
-    assert!(result_drops.iter().any(
-        |fact| matches!(owned.cleanup_conditions().owner_value(fact.owner().unwrap()),
-        Some(CleanupOwnerValue::Parameter { symbol, .. }) if *symbol == parameter)
-    ));
-    // 本例只有一个 nullable alternative；两个动态出口各有且只有一次析构。
-    let choices = result_drops
-        .iter()
-        .map(|fact| {
-            let CleanupCondition::Choice { selector, branches } = owned
-                .cleanup_conditions()
-                .get(fact.condition().unwrap())
-                .unwrap()
-            else {
-                panic!("each result version must be selected by the nullable test");
-            };
-            (*selector, branches)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(choices[0].0, choices[1].0);
-    for arm in 0..2 {
+            .find(|(_, node)| {
+                matches!(node.payload(), Statement::LocalVariable { .. })
+                    && sources
+                        .slice(node.span())
+                        .is_ok_and(|text| text.starts_with("val result = when"))
+            })
+            .expect("local result initializer");
+        let [empty_root, result] = owned.drops() else {
+            panic!("two distinct cleanup points: {:?}", owned.drops())
+        };
+        assert_eq!(empty_root.target(), UnitDropTarget::Named(root));
         assert_eq!(
-            choices
-                .iter()
-                .filter(|(_, branches)| matches!(
-                    owned.cleanup_conditions().get(branches[arm]),
-                    Some(CleanupCondition::Never)
-                ))
-                .count(),
-            1,
-            "the unselected version must never be destroyed"
+            empty_root.point(),
+            UnitDropPoint::BranchExit { control, branch: 0 }
         );
+        let UnitDropTarget::Named(result_symbol) = result.target() else {
+            panic!("the joined result owns one cleanup")
+        };
+        assert_ne!(result_symbol, root);
+        assert_eq!(result_symbol.source_unit(), control.source_unit());
+        assert_eq!(sources.slice(result.value_origin()), Ok("result"));
         assert_eq!(
-            choices
-                .iter()
-                .filter(|(_, branches)| matches!(
-                    owned.cleanup_conditions().get(branches[arm]),
-                    Some(CleanupCondition::Always)
-                ))
-                .count(),
-            1,
-            "the transferred result owns exactly one cleanup obligation on each path"
+            result.point(),
+            UnitDropPoint::AfterStatement(UnitStatementId::new(control.source_unit(), statement))
         );
+        assert!(!result.is_conditional_temporary());
+        // Unit joins the actual selected value before cleanup, rather than keeping two
+        // conditional drops for the local. Neither branch drops the delivered value.
+        assert!(owned.loans().is_empty());
+        assert!(owned.deferred().is_empty());
+        assert!(owned.validate().is_ok());
     }
 }
 
@@ -460,16 +431,65 @@ fn nested_control_preserves_valid_outer_subject_proof() {
             2,
         ),
     ] {
-        let owned = checked(text);
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert_eq!(owned.nullable_whens().len(), count);
-        assert!(
-            owned
-                .nullable_whens()
+        for rooted in [false, true] {
+            use lang_frontend::type_checking::Copyability;
+            let (sources, parsed, owned, _, typed) = nullable_unit::checked_with_evidence(
+                text,
+                "nullable-ownership.ko",
+                rooted,
+                standard_environments(),
+            );
+            let typed = typed.types();
+            let proofs = typed.nullable_when_uses();
+            assert_eq!(owned.nullable_whens().len(), count);
+            assert_eq!(proofs.len(), 2);
+            let outer_use = proofs
                 .iter()
-                .all(|plan| plan.extractions().len() == 1
-                    && plan.extractions()[0].kind() == NullableWhenExtractionKind::Copy)
-        );
+                .find(|proof| {
+                    parsed
+                        .ast()
+                        .expressions()
+                        .get(proof.reference().expression())
+                        .is_ok_and(|node| {
+                            node.span().start() == text.rfind("return x").unwrap() + "return ".len()
+                        })
+                })
+                .expect("proof on the exact outer return operand");
+            let inner_use = proofs.iter().find(|proof| *proof != outer_use).unwrap();
+            for (proof, spelling) in [
+                (outer_use, "x"),
+                (inner_use, if count == 1 { "x" } else { "y" }),
+            ] {
+                let plan = owned
+                    .nullable_when(proof.control())
+                    .expect("actual nullable control plan");
+                let descriptor = plan.descriptor();
+                assert_eq!(
+                    (proof.subject(), Some(proof.symbol())),
+                    (descriptor.subject(), descriptor.stable_symbol())
+                );
+                assert_eq!(
+                    (proof.entry_index(), proof.body()),
+                    (1, descriptor.entries()[1].body())
+                );
+                let node = parsed
+                    .ast()
+                    .expressions()
+                    .get(proof.reference().expression())
+                    .unwrap();
+                assert_eq!(sources.slice(node.span()), Ok(spelling));
+                assert_eq!(
+                    typed.expression_type(proof.expression()),
+                    Some(proof.inner_type())
+                );
+                assert_eq!(typed.copyability(proof.inner_type()), Copyability::Copyable);
+            }
+            assert_eq!(inner_use.control() == outer_use.control(), count == 1);
+            assert!(owned.loans().is_empty());
+            assert!(owned.drops().is_empty());
+            assert!(owned.deferred().is_empty());
+            assert!(owned.validate().is_ok());
+        }
     }
 }
 
@@ -506,19 +526,59 @@ fn unconsumed_temporary_subject_is_cleaned_on_the_normal_non_null_edge() {
 
 #[test]
 fn non_null_condition_value_delivery_is_recorded_before_selecting_body() {
-    let owned = checked(
-        "fun identity(own x: Boolean): Boolean = x\nfun test(x: Boolean?): Int = when (x) { null -> 0; identity(x) -> 1; else -> 2 }",
-    );
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let extractions = owned.nullable_whens()[0].extractions();
-    assert_eq!(
-        extractions.len(),
-        1,
-        "the later condition uses the original subject's non-null value"
-    );
-    assert_eq!(extractions[0].kind(), NullableWhenExtractionKind::Copy);
-    assert_eq!(extractions[0].entry(), 1);
-    assert_eq!(extractions[0].alternative(), Some(0));
+    use lang_frontend::{
+        ownership_checking::{UnitCallArgumentOwnershipKind, UnitValueDeliveryKind},
+        parser::WhenCondition,
+    };
+    let text = "fun identity(own x: Boolean): Boolean = x\nfun test(x: Boolean?): Int = when (x) { null -> 0; identity(x) -> 1; else -> 2 }";
+    for rooted in [false, true] {
+        let (sources, parsed, owned, _, typed) = nullable_unit::checked_with_evidence(
+            text,
+            "nullable-ownership.ko",
+            rooted,
+            standard_environments(),
+        );
+        let typed = typed.types();
+        let [copy] = owned.value_deliveries() else {
+            panic!("one Value delivery: {:?}", owned.value_deliveries())
+        };
+        let [contract] = owned.call_argument_contracts() else {
+            panic!("one original argument contract")
+        };
+        let [proof] = typed.non_null_uses() else {
+            panic!("one exact refined use")
+        };
+        assert_eq!(copy.kind(), UnitValueDeliveryKind::Copy);
+        assert_eq!(contract.kind(), UnitCallArgumentOwnershipKind::Value);
+        assert_eq!(contract.parameter_index(), 0);
+        assert_eq!(contract.parameter_type(), proof.narrowed_type());
+        assert_eq!(
+            (contract.call(), contract.argument()),
+            (copy.call(), copy.argument())
+        );
+        assert_eq!(copy.argument(), proof.expression());
+        let place = copy.place().unwrap();
+        assert_eq!(place.root(), proof.symbol());
+        assert!(place.fields().is_empty() && place.elements().is_empty());
+        assert_eq!(sources.slice(copy.span()), Ok("x"));
+        assert_eq!(sources.slice(contract.call_span()), Ok("identity(x)"));
+        let (_, node) = parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| matches!(node.payload(), Expression::When { .. }))
+            .unwrap();
+        let Expression::When { entries, .. } = node.payload() else {
+            unreachable!()
+        };
+        let [WhenCondition::Expression(condition)] = entries[1].conditions.as_slice() else {
+            panic!("the second entry has one condition");
+        };
+        assert_eq!(copy.call().expression(), *condition);
+        assert!(owned.loans().is_empty());
+        assert!(owned.deferred().is_empty());
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
@@ -575,17 +635,7 @@ fn inner_value_delivery_copies_original_nullable_body_payload() {
 fn inner_value_delivery_records_consume() {
     let text =
         "class Node {}\nfun test(own x: Node?): Node = when (x) { null -> Node(); else -> x }";
-    let owned = checked(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let [plan] = owned.nullable_whens() else {
-        panic!("one original nullable when")
-    };
-    let [extraction] = plan.extractions() else {
-        panic!("one original consume")
-    };
-    assert_eq!(extraction.kind(), NullableWhenExtractionKind::Consume);
-    assert_eq!((extraction.entry(), extraction.alternative()), (1, None));
-    assert_ne!(extraction.expression(), plan.subject());
+    retained_boundaries::assert_owned_nullable_payload_moves_root(text);
 }
 
 #[test]
@@ -596,39 +646,13 @@ fn named_nullable_read_borrows_without_extracting() {
 #[test]
 fn nullable_field_keeps_place_but_does_not_narrow_a_repeated_read() {
     let text = include_str!("ownership_nullable_when/fixtures/unstable-field.ko");
-    assert_legacy_projection(text);
     projection_proof::assert_unit_projection(text, true);
 }
 
 #[test]
 fn nullable_index_keeps_place_but_does_not_narrow_a_repeated_read() {
     let text = include_str!("ownership_nullable_when/fixtures/unstable-index.ko");
-    assert_legacy_projection(text);
     projection_proof::assert_unit_projection(text, false);
-}
-
-fn assert_legacy_projection(text: &str) {
-    let owned = checked(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert_eq!(owned.nullable_whens().len(), 1);
-    let plan = &owned.nullable_whens()[0];
-    assert!(owned.nullable_when(plan.expression()).is_some());
-    let view = plan.branches()[1]
-        .view()
-        .expect("non-null internal subject view");
-    assert_eq!(view.subject(), plan.subject());
-    assert!(
-        view.stable_symbol().is_none(),
-        "repeated field/index reads are not stable smart-cast keys"
-    );
-    assert!(
-        view.place().is_some(),
-        "proof must retain the existing place identity"
-    );
-    assert!(
-        plan.extractions().is_empty(),
-        "borrowing the repeated read is not inner extraction"
-    );
 }
 
 #[test]
@@ -765,20 +789,7 @@ fn owned_move_only_inner_can_transfer_the_whole_root() {
         "value class Token(val item: Int)\nfun extract(own x: Box<Token>?, own fallback: Box<Token>): Box<Token> = when (x) { null -> fallback; else -> x }",
         "fun extract(own x: Rc<Int>?, own fallback: Rc<Int>): Rc<Int> = when (x) { null -> fallback; else -> x }",
     ] {
-        let owned = checked(text);
-        assert!(
-            owned.diagnostics().is_empty(),
-            "{text}: {:?}",
-            owned.diagnostics()
-        );
-        assert!(
-            owned.rc_effects().is_empty(),
-            "whole-root extraction must not introduce retain/share effects"
-        );
-        assert_eq!(
-            owned.nullable_whens()[0].extractions()[0].kind(),
-            NullableWhenExtractionKind::Consume
-        );
+        retained_boundaries::assert_owned_nullable_payload_moves_root(text);
     }
 }
 

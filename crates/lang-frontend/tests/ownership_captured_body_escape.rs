@@ -6,7 +6,7 @@ mod parser_test_assertions;
 use lang_frontend::type_checking::standard_environments;
 
 #[test]
-fn captured_callable_value_delivery_keeps_borrowed_rejection() {
+fn captured_callable_value_delivery_does_not_consume_the_read_only_environment() {
     let mut missing = Vec::new();
     for (setup, input) in [
         ("", "f"),
@@ -23,7 +23,7 @@ fn captured_callable_value_delivery_keeps_borrowed_rejection() {
             "fun read(xs: List<Int>) {{}}\nfun sink(own callback: () -> Unit) {{}}\nfun run(own xs: List<Int>,flag:Boolean) {{ val f: () -> Unit = {{ read(xs) }}; {setup} val wrapper: () -> Unit = move {{ sink({input}) }}; wrapper() }}"
         );
         for rooted in [false, true] {
-            let (_, owned) = borrow_rejection_unit::checked(
+            let (sources, owned) = borrow_rejection_unit::checked(
                 &text,
                 "captured-body.ko",
                 rooted,
@@ -34,12 +34,22 @@ fn captured_callable_value_delivery_keeps_borrowed_rejection() {
                 .iter()
                 .map(|d| d.code().to_string())
                 .collect();
-            if codes != ["L0137"] {
+            // The direct case also has a visible escape witness. Aliases are
+            // already rejected at the move and must not publish a delivery.
+            let expected: &[_] = if input == "f" {
+                &["L0133", "L0137"]
+            } else {
+                &["L0133"]
+            };
+            if codes != expected {
                 missing.push(format!(
                     "{input}/{rooted}: {codes:?}, validate={}",
                     owned.clone().validate().is_ok()
                 ));
             } else {
+                let error = &owned.diagnostics()[0];
+                assert_eq!(sources.slice(error.primary_span()), Ok(input));
+                assert!(owned.value_deliveries().is_empty());
                 assert!(owned.loans().is_empty());
                 assert!(owned.drops().is_empty());
                 assert!(owned.validate().is_err());
@@ -50,14 +60,14 @@ fn captured_callable_value_delivery_keeps_borrowed_rejection() {
 }
 
 #[test]
-fn captured_legal_value_and_shared_call_remain_accepted() {
+fn legal_borrow_of_owned_and_shared_captures_remains_accepted() {
     for (value, call) in [
-        ("{}", "sink(extracted)"),
-        ("move { read(xs) }", "sink(extracted)"),
+        ("{}", "borrowSink(extracted)"),
+        ("move { read(xs) }", "borrowSink(extracted)"),
         ("{ read(xs) }", "extracted()"),
     ] {
         let text = format!(
-            "fun read(xs: List<Int>) {{}}\nfun sink(own callback: () -> Unit) {{}}\nfun run(own xs: List<Int>,flag:Boolean) {{ val f: () -> Unit = {value}; val optional=if(flag) f else null; val extracted=optional!!; val wrapper: () -> Unit = move {{ {call} }}; wrapper() }}"
+            "fun read(xs: List<Int>) {{}}\nfun borrowSink(callback: () -> Unit) {{}}\nfun run(own xs: List<Int>,flag:Boolean) {{ val f: () -> Unit = {value}; val optional=if(flag) f else null; val extracted=optional!!; val wrapper: () -> Unit = move {{ {call} }}; wrapper() }}"
         );
         for rooted in [false, true] {
             let (_, owned) = borrow_rejection_unit::checked(
@@ -78,7 +88,8 @@ fn captured_body_preserves_move_write_and_local_call_contracts() {
         ("val moved=extracted;", "sink(extracted)", &["L0131"][..]),
         ("", "extracted={}", &["L0134"][..]),
         ("", "borrowSink(extracted)", &[][..]),
-        ("", "val local=extracted; local()", &[][..]),
+        ("", "val local=extracted; local()", &["L0133"][..]),
+        ("", "val local: () -> Unit = {}; local()", &[][..]),
     ] {
         let text = format!(
             "fun read(xs:List<Int>) {{}}\nfun sink(own callback: () -> Unit) {{}}\nfun borrowSink(callback: () -> Unit) {{}}\nfun run(own xs:List<Int>,flag:Boolean) {{ val f: () -> Unit = {{ read(xs) }}; val optional=if(flag) f else null; val extracted=optional!!; {before} val wrapper: () -> Unit = move {{ {body} }}; wrapper() }}"

@@ -2,16 +2,13 @@
 #![cfg(feature = "loan-observation-test-support")]
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        capture_borrow_frames, check_compilation_unit_ownership, check_ownership,
-        with_loan_observation,
+        capture_borrow_frames, check_compilation_unit_ownership, with_loan_observation,
     },
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 
 #[test]
@@ -46,23 +43,6 @@ fn ordinary_frame_end_does_not_prove_external_obligation_restoration() {
         let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
         assert!(parsed.diagnostics().is_empty());
         let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &environment).unwrap();
-        assert!(names.diagnostics().is_empty());
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        let (single, frames) =
-            capture_borrow_frames(|| check_ownership(&sources, &parsed, &names, &typed).unwrap());
-        assert!(
-            single.diagnostics().is_empty(),
-            "{case}: {:?}",
-            single.diagnostics()
-        );
-        let baseline = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-        assert_eq!(single.diagnostics(), baseline.diagnostics());
-        assert_eq!(single.borrow_results(), baseline.borrow_results());
-        assert_eq!(single.loans(), baseline.loans());
-        assert_eq!(single.loan_ends(), baseline.loan_ends());
-        assert_frames(case, &frames, restored);
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "frame.ko", source, &parsed)
@@ -193,26 +173,6 @@ fn ordinary_research_frame_cannot_certify_gated_iteration_bindings() {
                 }
             };
         let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &environment).unwrap();
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        let (single, frames) =
-            capture_borrow_frames(|| check_ownership(&sources, &parsed, &names, &typed).unwrap());
-        assert_eq!(
-            single
-                .diagnostics()
-                .iter()
-                .any(|d| d.code().to_string() == "L0164"),
-            rejected
-        );
-        if !rejected {
-            assert!(
-                single.diagnostics().is_empty(),
-                "{:?}",
-                single.diagnostics()
-            );
-        }
-        check_frames(&frames);
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "gated-frame.ko", source, &parsed)

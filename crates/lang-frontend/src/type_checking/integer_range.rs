@@ -31,6 +31,7 @@ pub struct IntegerRangeOperationDescriptor {
     kind: IntegerRangeOperationKind,
 }
 impl IntegerRangeOperationDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         left: ExpressionId,

@@ -1,4 +1,6 @@
 //! Subset rules for class construction, field reads and `!!`; they mirror the builder.
+mod box_storage;
+mod mixed_constructor_exit;
 mod temporary_field;
 mod terminated_construction;
 
@@ -6,12 +8,13 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::{ConstructionRootKind, NonNullAssertionTransferKind},
+    ownership_checking::{
+        ConstructionRootKind, NonNullAssertionTransferKind, OwnershipBindingKind,
+    },
     parser::Expression,
     type_checking::{
-        Copyability, IntrinsicTypeConstructor, NullableWhenSubjectCategory, ParameterMode,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitConstructionTarget,
-        UnitTypeId, UnitTypeKind,
+        Copyability, NullableWhenSubjectCategory, ParameterMode, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -156,99 +159,6 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Nullable(inner)) if self.storage_type(*inner))
     }
 
-    /// A concrete `Box<T>` whose payload is a supported `value class` or `enum class`.
-    pub(super) fn box_payload(&self, ty: UnitTypeId) -> Option<UnitTypeId> {
-        self.box_payload_seen(ty, &mut BTreeSet::new())
-    }
-
-    pub(super) fn box_payload_seen(
-        &self,
-        ty: UnitTypeId,
-        active: &mut BTreeSet<UnitTypeId>,
-    ) -> Option<UnitTypeId> {
-        let Some(UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::Box,
-            arguments,
-        }) = self.kind(ty)
-        else {
-            return None;
-        };
-        let [payload] = arguments.as_slice() else {
-            return None;
-        };
-        if !active.insert(ty) {
-            return Some(*payload);
-        }
-        let valid_payload = self.value_class_seen(*payload, active)
-            || self.move_value_class_seen(*payload, active)
-            || self.enum_type(*payload)
-            || self.box_enum_type_seen(*payload, active)
-            || active.contains(payload);
-        let ok = valid_payload && self.storage_type_seen(*payload, active);
-        active.remove(&ty);
-        ok.then_some(*payload)
-    }
-
-    /// `Box(payload)` constructing a single-owner heap box.
-    pub(super) fn box_construction(&mut self, expression: ExpressionId) -> bool {
-        let id = self.id(expression);
-        let Some(descriptor) = self
-            .inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| descriptor.expression() == id)
-            .cloned()
-        else {
-            return false;
-        };
-        let result = self.c(descriptor.result_type());
-        let Some(payload) = self.box_payload(result) else {
-            return false;
-        };
-        let [type_argument] = descriptor.instance().type_arguments() else {
-            return false;
-        };
-        let [argument] = descriptor.arguments() else {
-            return false;
-        };
-        let mut plans = self
-            .inputs
-            .owned
-            .construction_plans()
-            .iter()
-            .filter(|plan| plan.construction() == id);
-        let (Some(plan), None) = (plans.next(), plans.next()) else {
-            return false;
-        };
-        let [delivery] = plan.deliveries() else {
-            return false;
-        };
-        let value = argument.argument();
-        let ok = descriptor.target() == UnitConstructionTarget::IntrinsicBox
-            && self.expression_type(expression) == Some(result)
-            && self.c(*type_argument) == payload
-            && self.c(argument.parameter_type()) == payload
-            && argument.parameter_symbol().is_none()
-            && argument.parameter_index() == 0
-            && argument.evaluation_index() == 0
-            && value.source_unit() == self.inputs.source_unit
-            && plan.target() == UnitConstructionTarget::IntrinsicBox
-            && plan.terminating_operand().is_none()
-            && plan.root_obligation().is_some_and(|root| {
-                root.construction() == id
-                    && self.c(root.result_type()) == result
-                    && root.kind() == ConstructionRootKind::HeapOwner
-            })
-            && delivery.construction() == id
-            && delivery.argument() == value
-            && delivery.parameter_index() == 0
-            && delivery.evaluation_index() == 0
-            && self.adaptable(value.expression(), payload)
-            && self.expression(value.expression());
-        self.migrated |= ok;
-        ok
-    }
-
     /// A plain-class construction with a complete root or a proven terminating prefix.
     pub(super) fn construction(&mut self, expression: ExpressionId) -> bool {
         if self.terminated_construction(expression) {
@@ -289,13 +199,7 @@ impl Checker<'_, '_> {
         {
             self.migrated = true;
         }
-        let mut plans = self
-            .inputs
-            .owned
-            .construction_plans()
-            .iter()
-            .filter(|plan| plan.construction() == id);
-        let (Some(plan), None) = (plans.next(), plans.next()) else {
+        let Some(plan) = self.inputs.unique_construction_plan(id) else {
             return false;
         };
         let identity = matches!(
@@ -318,7 +222,18 @@ impl Checker<'_, '_> {
         }
         let mut arguments = descriptor.arguments().iter().collect::<Vec<_>>();
         arguments.sort_by_key(|argument| argument.evaluation_index());
-        arguments
+        let checked_arms = type_arguments.is_empty()
+            && typed.is_resource_type(result) == Some(false)
+            && fields.len() == 2
+            && fields.iter().all(|ty| {
+                self.kind(*ty)
+                    == Some(&UnitTypeKind::Builtin(
+                        lang_frontend::type_checking::BuiltinType::Int,
+                    ))
+            })
+            && matches!(arguments.as_slice(), [prefix, last]
+                if self.checked_constructor_arms_route(id, prefix.argument(), last.argument()));
+        let supported = arguments
             .into_iter()
             .zip(plan.deliveries().to_vec())
             .enumerate()
@@ -336,7 +251,9 @@ impl Checker<'_, '_> {
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
                     && self.expression(value.expression())
-            })
+            });
+        self.migrated |= supported && checked_arms;
+        supported
     }
 
     /// The value's type is the parameter type or its frontend-approved nullable wrap.
@@ -450,6 +367,12 @@ impl Checker<'_, '_> {
             .is_some_and(|(_, arguments)| !arguments.is_empty())
             || self.class_has_non_scalar_field(owner)
             || !self.scalar(self.c(projection.ty()))
+            || self.direct_borrowed_scalar_field(
+                expression,
+                projection.receiver(),
+                owner,
+                self.c(projection.ty()),
+            )
         {
             self.migrated = true;
         }
@@ -457,6 +380,43 @@ impl Checker<'_, '_> {
     }
 
     /// `field` is a field of the plain class `owner`.
+    /// An ordinary scalar getter can read directly through its sole imported loan.
+    /// The usual projection check still validates the field and receiver layout.
+    fn direct_borrowed_scalar_field(
+        &self,
+        expression: ExpressionId,
+        receiver: UnitAggregateProjectionReceiver,
+        owner: UnitTypeId,
+        field: UnitTypeId,
+    ) -> bool {
+        let inputs = self.inputs;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
+            return false;
+        };
+        let [parameter] = inputs.parameters.as_slice() else {
+            return false;
+        };
+        inputs.function_item.is_some()
+            && inputs.receiver.is_none()
+            && inputs.static_self.is_none()
+            && inputs.borrow_return.is_none()
+            && inputs.carrier_return.is_none()
+            && inputs.substitutions.is_empty()
+            && matches!(inputs.body, super::RefineBody::Expression(body) if body == expression)
+            && inputs.modes.as_slice() == [ParameterMode::Borrow]
+            && inputs.owned.binding_kind(*parameter) == Some(OwnershipBindingKind::Shared)
+            && receiver.source_unit() == inputs.source_unit
+            && self.reference(self.ungrouped(receiver.expression())) == Some(*parameter)
+            && self.symbol_type(*parameter) == Some(owner)
+            && inputs.typed.is_resource_type(owner) == Some(false)
+            && matches!(
+                self.kind(owner),
+                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+            )
+            && self.scalar(field)
+            && inputs.return_type == field
+    }
+
     pub(super) fn class_field(
         &self,
         owner: lang_frontend::type_checking::UnitTypeId,

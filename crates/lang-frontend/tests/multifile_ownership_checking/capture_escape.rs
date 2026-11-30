@@ -332,7 +332,7 @@ fn closure_capture_inputs_use_unit_identity_types_and_stable_transferability() {
              }\n\
              val owned: move () -> Unit = move {\n\
                  val first = number\n\
-                 val second = resource\n\
+                 val second = inspect(resource)\n\
              }\n\
              val empty: () -> Unit = {}\n\
          }\n\
@@ -477,15 +477,15 @@ fn ownership_diagnostics_clear_capture_and_executable_facts_atomically() {
     let (provider_source, provider) = parsed(
         &mut sources,
         "p/provider.ko",
-        "package p\nclass Resource {}",
+        "package p\nclass Resource {}\nfun inspect(item: Resource): Unit {}",
     );
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
         "package q\n\
-         import p.Resource\n\
+         import p.Resource\nimport p.inspect\n\
          fun invalid(own resource: Resource): Unit {\n\
-             val closure: move () -> Unit = move { val captured = resource }\n\
+             val closure: move () -> Unit = move { inspect(resource) }\n\
              val first = resource\n\
              val second = resource\n\
          }",
@@ -711,15 +711,15 @@ fn compiler_bound_cross_thread_delivery_uses_unit_closure_transferability() {
     let (provider_source, provider) = parsed(
         &mut sources,
         "p/provider.ko",
-        "package p\nclass Local(val callback: () -> Unit)",
+        "package p\nclass Local(val callback: () -> Unit)\nfun observe(item: Local): Unit {}",
     );
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
         "package q\n\
-         import p.Local\n\
+         import p.Local\nimport p.observe\n\
          fun invalid(own local: Local): Unit {\n\
-             val sent = dispatch(move { val captured = local })\n\
+             val sent = dispatch(move { observe(local) })\n\
          }\n\
          fun empty(): Unit {\n\
              val sent = dispatch(move {})\n\
@@ -735,14 +735,22 @@ fn compiler_bound_cross_thread_delivery_uses_unit_closure_transferability() {
     let (name_environment, type_environment) = cross_thread_environments();
     let names = validated_names(&sources, &inputs, &name_environment);
     let typed = validated_types(&sources, &inputs, &names, &type_environment);
-    assert!(
-        typed
-            .types()
-            .calls()
-            .iter()
-            .filter(|call| !call.arguments().is_empty())
-            .all(|call| call.arguments()[0].crosses_thread())
-    );
+    use lang_frontend::type_checking::UnitCallTarget;
+    let mut dispatches = 0;
+    let mut observations = 0;
+    for call in typed.types().calls() {
+        let [argument] = call.arguments() else {
+            panic!("one argument at each call in the fixture");
+        };
+        if matches!(call.target(), UnitCallTarget::External(_)) {
+            dispatches += 1;
+            assert!(argument.crosses_thread());
+        } else {
+            observations += 1;
+            assert!(!argument.crosses_thread());
+        }
+    }
+    assert_eq!((dispatches, observations), (3, 1));
     let ownership =
         check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
             .expect("recovery ownership product");

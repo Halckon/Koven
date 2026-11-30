@@ -111,6 +111,9 @@ impl DropPlanner<'_, '_> {
             borrow_bindings,
             pending_borrow_results,
             borrow_initializer_sources,
+            paired_range_associations: _,
+            nested_range_held,
+            nested_range_ended,
             pending_loans,
             borrow_call_transports,
             borrow_binding_transports,
@@ -123,7 +126,9 @@ impl DropPlanner<'_, '_> {
             pending_capture_borrows,
             closures,
             closure_asap,
+            retired_shared_holders: _,
             this,
+            inherited_shared: _,
         } = state;
         let transport_ok = if live {
             matches!(borrow_forward_transports.as_slice(), [transport]
@@ -151,6 +156,8 @@ impl DropPlanner<'_, '_> {
             && pending_borrow_results.is_empty()
             && borrow_initializer_sources.is_empty()
             && pending_loans.is_empty()
+            && nested_range_held.is_none()
+            && nested_range_ended.is_none()
             && borrow_call_transports.is_empty()
             && borrow_binding_transports.is_empty()
             && transport_ok

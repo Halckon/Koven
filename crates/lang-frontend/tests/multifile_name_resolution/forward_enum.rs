@@ -1,25 +1,22 @@
 //! Local enum type paths retain lexical roots across declaration order.
 use super::*;
-use lang_frontend::{
-    name_resolution::{SymbolKind, resolve_names},
-    type_checking::check_compilation_unit_types,
-};
+use lang_frontend::{name_resolution::SymbolKind, type_checking::check_compilation_unit_types};
 
-fn names_for(text: &str, rooted: bool) -> (SourceMap, CompilationUnitNames) {
+fn names_for_both_layouts(text: &str) -> (SourceMap, [CompilationUnitNames; 2]) {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "forward.ko", text);
-    let input = if rooted {
-        SourceUnitInput::new("root", "forward.ko", source, &file)
-    } else {
-        SourceUnitInput::memory_document(source, &file)
-    };
     let (environment, _) = standard_environments();
-    let local = resolve_names(&sources, &file, &environment).expect("local names");
-    let names = resolve(&sources, &[input], &environment);
-    let retained = names.source_units()[0].resolution();
-    assert_eq!(retained.symbols(), local.symbols());
-    assert_eq!(retained.scopes(), local.scopes());
-    assert_eq!(retained.enum_cases(), local.enum_cases());
+    let names = [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", "forward.ko", source, &file),
+    ]
+    .map(|input| resolve(&sources, &[input], &environment));
+    let [memory, rooted] = &names;
+    let memory = memory.source_units()[0].resolution();
+    let rooted = rooted.source_units()[0].resolution();
+    assert_eq!(memory.symbols(), rooted.symbols());
+    assert_eq!(memory.scopes(), rooted.scopes());
+    assert_eq!(memory.enum_cases(), rooted.enum_cases());
     (sources, names)
 }
 
@@ -92,8 +89,8 @@ fn local_enum_type_paths_preserve_root_and_case_identity_in_both_orders() {
         format!("{declaration}\n{uses}"),
         format!("{uses}\n{declaration}"),
     ] {
-        for rooted in [false, true] {
-            let (_, names) = names_for(&text, rooted);
+        let (_, names_by_layout) = names_for_both_layouts(&text);
+        for names in names_by_layout {
             assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
             assert_case_path(&names, &text, "Shape");
             assert!(names.validate().is_ok());
@@ -104,8 +101,8 @@ fn local_enum_type_paths_preserve_root_and_case_identity_in_both_orders() {
 #[test]
 fn equally_named_cases_are_selected_by_the_bound_root() {
     let text = "fun inspect(left: Shape.Circle, right: Other.Circle): Unit\n        enum class Shape { Circle }\nenum class Other { Circle }";
-    for rooted in [false, true] {
-        let (_, names) = names_for(text, rooted);
+    let (_, names_by_layout) = names_for_both_layouts(text);
+    for names in names_by_layout {
         assert!(names.diagnostics().is_empty());
         assert_case_path(&names, text, "Shape");
         assert_case_path(&names, text, "Other");
@@ -120,8 +117,8 @@ fn type_parameter_shadowing_is_not_rebound_to_the_outer_enum() {
         format!("{declaration}\n{uses}"),
         format!("{uses}\n{declaration}"),
     ] {
-        for rooted in [false, true] {
-            let (_, names) = names_for(&text, rooted);
+        let (_, names_by_layout) = names_for_both_layouts(&text);
+        for names in names_by_layout {
             assert!(names.diagnostics().is_empty());
             let start = text.find("Shape.Circle").expect("qualified type");
             let root = names
@@ -152,8 +149,8 @@ fn type_parameter_shadowing_is_not_rebound_to_the_outer_enum() {
 #[test]
 fn same_spelling_value_parameter_does_not_shadow_the_enum_type() {
     let text = "fun inspect(Shape: Int, value: Shape): Boolean = value is Shape.Circle\n        enum class Shape { Circle }";
-    for rooted in [false, true] {
-        let (_, names) = names_for(text, rooted);
+    let (_, names_by_layout) = names_for_both_layouts(text);
+    for names in names_by_layout {
         assert!(names.diagnostics().is_empty());
         assert_case_path(&names, text, "Shape");
     }
@@ -171,8 +168,8 @@ fn missing_local_case_cannot_fall_back_to_a_same_named_top_level_type() {
             format!("{declaration}\n{uses}"),
             format!("{uses}\n{declaration}"),
         ] {
-            for rooted in [false, true] {
-                let (sources, names) = names_for(&text, rooted);
+            let (sources, names_by_layout) = names_for_both_layouts(&text);
+            for names in names_by_layout {
                 assert_eq!(codes(names.diagnostics()), ["L0080"], "{text}");
                 let start = text.find("Shape.Missing").expect("qualified type") + "Shape.".len();
                 let diagnostic = &names.diagnostics()[0];

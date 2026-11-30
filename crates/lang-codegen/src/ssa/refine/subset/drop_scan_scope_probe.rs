@@ -128,6 +128,12 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             .intern_source(UnitFunctionInstanceKey::for_entry(function.id()))
             .unwrap();
         let checked = RefineInputs {
+            guarded_captures: None,
+            previous_choices: None,
+            mixed_owned_break: None,
+            mixed_owned_wrapper: None,
+            alternative_owned: None,
+            rotating: None,
             sources: &sources,
             parsed: file,
             while_scopes: &Default::default(),
@@ -138,7 +144,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             owned_receiver_sequence_facts: None,
             single_receiver_receipts: None,
             single_receiver_facts: None,
-            subset_drop_index: Some(&index),
+            drop_index: Some(&index),
             constant_owned: None,
             function_ids: &Default::default(),
             source_plan: &Default::default(), // not queried by these verified drop shapes

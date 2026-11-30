@@ -20,6 +20,17 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         &mut self,
         instruction: &Instruction,
     ) -> Result<(), LlvmAdapterError> {
+        if self.scoped_slots[0].is_some()
+            && !matches!(
+                instruction.operation,
+                Operation::PackScopedOwningCallable { .. }
+                    | Operation::DirectCall { receiver: None, .. }
+            )
+        {
+            return Err(unsupported(
+                "scoped packs must immediately feed a direct call",
+            ));
+        }
         let results = if matches!(
             instruction.operation,
             Operation::TaggedPayloadPlace { .. }
@@ -50,6 +61,31 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             value_results(instruction)?
         };
         match &instruction.operation {
+            Operation::PackScopedOwningCallable { payload } => {
+                let [result] = results.as_slice() else {
+                    return Err(unsupported("missing scoped pack result"));
+                };
+                self.lower_scoped_pack(*payload, *result)?;
+            }
+            Operation::WrapScopedOwningCallable { body } => {
+                let [result] = results.as_slice() else {
+                    return Err(unsupported("missing verified scoped wrap result"));
+                };
+                self.lower_scoped_wrap(*body, *result)?;
+            }
+            Operation::DirectCall {
+                receiver: None,
+                callee,
+                arguments,
+            } if self.scoped_slots[0].is_some() => {
+                self.lower_scoped_direct_call(*callee, arguments, &results)?;
+            }
+            Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {
+                self.lower_scoped_worker_use(*callable, false)?;
+            }
+            Operation::Drop { owner } if self.is_scoped_owner(*owner) => {
+                self.lower_scoped_worker_use(*owner, true)?;
+            }
             Operation::PrintLiteral { .. }
             | Operation::PrintString { .. }
             | Operation::StringLiteral { .. }

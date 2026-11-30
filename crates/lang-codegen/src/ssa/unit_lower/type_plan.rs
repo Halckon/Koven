@@ -734,6 +734,47 @@ fn checked_operand_type(
     Ok(checked)
 }
 
+/// One physical parameter of a source-authorized private worker. Never registers the source
+/// function type in UnitTypeLowering, where aggregate/return/borrow uses look it up.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scoped_owned_parameter(
+    module: &mut Module,
+    typed: &CompilationUnitTypes,
+    receipt: &crate::ssa::unit_plan::scoped_owned::Worker,
+    symbol: lang_frontend::name_resolution::UnitSymbolId,
+    concrete: UnitTypeId,
+    mode: lang_frontend::type_checking::ParameterMode,
+    previous: &[crate::ssa::model::EntityType],
+    span: Span,
+) -> Result<crate::ssa::model::SsaTypeId, LoweringError> {
+    use crate::ssa::model::{EntityType, SsaTypeKind};
+    let prefix_matches = if receipt.rhs.is_some() {
+        matches!(previous, [EntityType::Value(list)] if matches!(
+            module.type_kind(*list), Some(SsaTypeKind::SequentialContainer {
+                kind: crate::ssa::model::SequentialContainerKind::List, element
+            }) if module.type_kind(*element) == Some(&SsaTypeKind::Integer { bits: 32, signed: true })
+        ))
+    } else {
+        previous.iter().all(|slot| {
+            matches!(slot, EntityType::Value(ty)
+                if module.type_kind(*ty) == Some(&SsaTypeKind::ScopedOwningCallable))
+        })
+    };
+    if !prefix_matches
+        || receipt
+            .at_argument(previous.len())
+            .is_none_or(|formal| formal.formal != symbol)
+        || mode != lang_frontend::type_checking::ParameterMode::Value
+        || typed.symbol_type(symbol) != Some(concrete)
+        || !matches!(typed.types().get(concrete), Some(UnitTypeKind::Function {
+            move_only: true, parameters, return_type
+        }) if parameters.is_empty() && builtin_type(typed, *return_type) == Some(BuiltinType::Unit))
+    {
+        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+    }
+    Ok(module.intern_type(SsaTypeKind::ScopedOwningCallable))
+}
+
 #[cfg(test)]
 mod tests {
     use lang_frontend::{

@@ -5,13 +5,7 @@ mod implicit_null;
 mod loop_exits;
 
 use super::*;
-use lang_frontend::{
-    ownership_checking::{
-        LoanKind as FrontendLoanKind, UnitCallArgumentOwnershipKind, UnitLoanTarget,
-    },
-    parser::{BinaryOperator, LiteralKind},
-    type_checking::ParameterMode,
-};
+use lang_frontend::parser::{BinaryOperator, LiteralKind};
 
 const ORIGINAL: &str = r#"class Node {}
 fun observe(value: Node): Unit {}
@@ -385,197 +379,22 @@ fn actual_if(source: &UnitSource, outer: &Control, shape: Shape) -> IfSource {
     }
 }
 
-fn assert_products(source: &UnitSource, outer: &Control, inner: &IfSource, shape: Shape) {
-    let OwnedProducts::Basic(typed, owned) = &source.products else {
-        panic!("real Basic Unit")
-    };
-    let typed = typed.types();
-    let owned = owned.ownership();
-    let symbol = root(source, outer.subject);
-    let descriptor = typed
-        .nullable_when(outer.id)
-        .expect("original real When descriptor");
-    assert_eq!(descriptor.expression(), outer.id);
-    assert_eq!(descriptor.subject(), outer.subject);
-    assert_eq!(descriptor.subject_reference(), Some(outer.subject));
-    assert_eq!(descriptor.stable_symbol(), Some(symbol));
-    assert!(descriptor.source_generation().is_some());
-    let plan = owned
-        .nullable_when(outer.id)
-        .expect("same-analysis When plan");
-    assert_eq!(plan.descriptor(), descriptor);
-    assert!(
-        plan.uses().is_empty(),
-        "replacement invalidates every old use witness"
-    );
-    let place = plan.source_place().unwrap();
-    assert!(place.is_root());
-    assert_eq!(place.root(), symbol);
-    let comparison = typed
-        .null_comparison(inner.comparison)
-        .expect("fresh actual If comparison");
-    assert_eq!(comparison.expression(), inner.comparison);
-    assert_eq!(comparison.symbol(), symbol);
-    assert_eq!(comparison.nullable_type(), descriptor.nullable_type());
-    assert_eq!(comparison.non_null_when_true(), shape.non_null_when_true);
-    assert_eq!(Some(comparison.nullable_type()), typed.symbol_type(symbol));
-    assert_eq!(
-        typed.expression_type(inner.subject),
-        Some(comparison.nullable_type())
-    );
-    assert!(typed.non_null_use(inner.subject).is_none());
-    assert!(contains(outer.entries[1].1, inner.span));
-    assert!(contains(inner.present, span(source, inner.call)));
-    assert!(contains(inner.span, span(source, inner.condition)));
-    let actual = typed.call(inner.call).expect("actual source call contract");
-    let observe = source.declaration("observe", SymbolKind::Function);
-    assert_eq!(actual.target(), UnitCallTarget::Declaration(observe));
-    assert!(actual.receiver().is_none());
-    let [mapping] = actual.arguments() else {
-        panic!("one source argument")
-    };
-    assert_eq!(mapping.mode(), ParameterMode::Borrow);
-    assert_eq!(mapping.argument_index(), 0);
-    let mut current = inner.argument;
-    loop {
-        let proof = typed
-            .non_null_use(current)
-            .expect("fresh real If non-null use");
-        assert_eq!(proof.expression(), current);
-        assert_eq!(proof.symbol(), symbol);
-        assert_eq!(proof.declared_type(), comparison.nullable_type());
-        assert_eq!(proof.narrowed_type(), descriptor.inner_type());
-        assert_eq!(
-            typed.types().get(proof.declared_type()),
-            Some(&UnitTypeKind::Nullable(proof.narrowed_type()))
-        );
-        assert!(
-            typed.nullable_when_use(current).is_none(),
-            "never revive the old generation"
-        );
-        assert!(owned.nullable_when_use(current).is_none());
-        let node = source
-            .parsed
-            .ast()
-            .expressions()
-            .get(current.expression())
-            .unwrap();
-        match node.payload() {
-            Expression::Group { expression } => {
-                current = UnitExpressionId::new(current.source_unit(), *expression);
-            }
-            Expression::Name => break,
-            _ => panic!("only real Name/Group roots"),
-        }
-    }
-    let contracts = owned
-        .call_argument_contracts_for(inner.call)
-        .collect::<Vec<_>>();
-    let [contract] = contracts.as_slice() else {
-        panic!("one exact original ownership contract")
-    };
-    assert_eq!(contract.argument(), inner.argument);
-    assert_eq!(contract.kind(), UnitCallArgumentOwnershipKind::SharedLoan);
-    assert_eq!(contract.parameter_type(), mapping.parameter_type());
-    assert_eq!(contract.parameter_index(), mapping.parameter_index());
-    assert_eq!(contract.argument_span(), span(source, inner.argument));
-    assert_eq!(contract.call_span(), span(source, inner.call));
-    assert!(!contract.crosses_thread());
-    let loans = owned
-        .loans()
-        .iter()
-        .filter(|fact| fact.call() == inner.call)
-        .collect::<Vec<_>>();
-    let [loan] = loans.as_slice() else {
-        panic!("one real owned Shared loan")
-    };
-    assert_eq!(loan.argument(), inner.argument);
-    assert_eq!(loan.kind(), FrontendLoanKind::Shared);
-    assert_eq!(loan.begin_span(), span(source, inner.argument));
-    assert_eq!(loan.end_span(), span(source, inner.call));
-    let UnitLoanTarget::Place(place) = loan.target() else {
-        panic!("whole current root")
-    };
-    assert!(place.is_root());
-    assert_eq!(place.root(), symbol);
-    assert!(
-        !owned
-            .value_deliveries()
-            .iter()
-            .any(|fact| fact.call() == inner.call)
-    );
-    let (assignment, assignment_span) = expression(source, outer.span, "x = replacement");
-    let assignment = typed
-        .assignment(assignment)
-        .expect("actual replacement storage fact");
-    assert_eq!(root(source, assignment.target()), symbol);
-    assert_eq!(Some(assignment.target_type()), typed.symbol_type(symbol));
-    assert!(assignment.falls_through());
-    let replacement = root(source, assignment.value());
-    assert_ne!(replacement, symbol);
-    let old_origin = symbol_span(source, symbol);
-    let unused_origin = symbol_span(source, replacement);
-    assert_eq!(source.sources.slice(old_origin), Ok("x"));
-    assert_eq!(source.sources.slice(unused_origin), Ok("replacement"));
-    let targets = [
-        UnitDropTarget::Named(symbol),
-        UnitDropTarget::Named(replacement),
-    ];
-    let actual = owned
-        .drops()
-        .iter()
-        .filter(|fact| targets.contains(&fact.target()))
-        .map(|fact| (fact.target(), fact.point(), fact.value_origin()))
-        .collect::<Vec<_>>();
-    let expected = [
-        (
-            targets[0],
-            UnitDropPoint::AfterExpression(outer.subject),
-            old_origin,
-        ),
-        (
-            targets[1],
-            UnitDropPoint::BranchExit {
-                control: outer.id,
-                branch: 0,
-            },
-            unused_origin,
-        ),
-        (
-            targets[0],
-            UnitDropPoint::BranchExit {
-                control: inner.id,
-                branch: inner.null_index,
-            },
-            assignment_span,
-        ),
-        (
-            targets[0],
-            UnitDropPoint::CallReturn(inner.call),
-            assignment_span,
-        ),
-    ];
-    assert_eq!(
-        actual.len(),
-        expected.len(),
-        "no extra generation cleanup obligations"
-    );
-    for expected in expected {
-        assert_eq!(
-            actual.iter().filter(|fact| **fact == expected).count(),
-            1,
-            "one exact source-qualified drop fact: {expected:?}"
-        );
-    }
-}
+#[path = "replacement_if/products.rs"]
+mod products;
+use products::assert_products;
 
-fn if_birth<'a>(function: &'a Function, control: &IfSource) -> Birth<'a> {
+fn if_birth<'a>(function: &'a Function, source: &UnitSource, control: &IfSource) -> Birth<'a> {
+    let origin = [
+        control.span,
+        span(source, control.condition),
+        span(source, control.comparison),
+    ];
     let headers = function
         .blocks
         .iter()
         .filter(|block| {
             block.terminator.as_ref().is_some_and(|term| {
-                term.origin == Origin::Source(control.span)
+                matches!(term.origin, Origin::Source(span) if origin.contains(&span))
                     && matches!(term.kind, TerminatorKind::NullableBranch { .. })
             })
         })
@@ -594,8 +413,27 @@ fn if_birth<'a>(function: &'a Function, control: &IfSource) -> Birth<'a> {
     };
     let null = function.block(when_null.target).unwrap();
     let present = function.block(when_non_null.target).unwrap();
-    assert_eq!(null.origin, Origin::Source(control.null));
-    assert_eq!(present.origin, Origin::Source(control.present));
+    let assert_arm = |block: &crate::ssa::model::Block, expected: Span| {
+        if block.origin == Origin::Source(expected) {
+            return;
+        }
+        // Refine observes the comparison once, then enters the real arm through
+        // a branch that transports the already established proof.
+        let term = block.terminator.as_ref().unwrap();
+        assert!(
+            matches!(term.origin, Origin::Source(span) if origin.contains(&span)),
+            "{term:?}"
+        );
+        let TerminatorKind::Branch(edge) = &term.kind else {
+            panic!("the condition's synthetic block must directly enter the same arm: {term:?}");
+        };
+        assert_eq!(
+            function.block(edge.target).unwrap().origin,
+            Origin::Source(expected)
+        );
+    };
+    assert_arm(null, control.null);
+    assert_arm(present, control.present);
     assert_ne!(null.id, present.id);
     assert_eq!(when_null.arguments, when_non_null.arguments);
     assert_eq!(
@@ -637,6 +475,94 @@ fn if_birth<'a>(function: &'a Function, control: &IfSource) -> Birth<'a> {
     }
 }
 
+// The outer write-only test may use presence-only Refine. The fresh inner
+// test must still create the real view used by observe on the replacement.
+struct Generation<'a> {
+    header: BlockId,
+    owner: ValueId,
+    null: &'a Edge,
+    present: &'a Edge,
+    view: Option<LoanId>,
+    owners: BTreeSet<EntityId>,
+    views: BTreeSet<EntityId>,
+}
+
+impl<'a> From<Birth<'a>> for Generation<'a> {
+    fn from(birth: Birth<'a>) -> Self {
+        Self {
+            header: birth.header,
+            owner: birth.owner,
+            null: birth.null,
+            present: birth.present,
+            view: Some(birth.view),
+            owners: birth.owners,
+            views: birth.views,
+        }
+    }
+}
+
+fn outer_generation<'a>(function: &'a Function, control: &Control) -> Generation<'a> {
+    let [(header, term)] = function
+        .blocks
+        .iter()
+        .filter_map(|block| {
+            let term = block.terminator.as_ref()?;
+            (term.origin == Origin::Source(control.span)
+                && matches!(
+                    term.kind,
+                    TerminatorKind::Conditional { .. } | TerminatorKind::NullableBranch { .. }
+                ))
+            .then_some((block, term))
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one real outer When branch at its source span");
+    };
+    let TerminatorKind::Conditional {
+        condition,
+        when_true,
+        when_false,
+    } = &term.kind
+    else {
+        return birth(function, control).into();
+    };
+    let [owner] = header
+        .instructions
+        .iter()
+        .filter_map(|&id| {
+            let inst = function.instruction(id).unwrap();
+            match inst.operation {
+                Operation::NullableIsNull { owner }
+                    if inst.results.as_slice() == [EntityId::Value(*condition)] =>
+                {
+                    Some(owner)
+                }
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the real predicate tests presence of exactly one owner");
+    };
+    assert_ne!(when_true.target, when_false.target);
+    for edge in [when_true, when_false] {
+        assert!(
+            edge.arguments
+                .iter()
+                .all(|value| matches!(value, EntityId::Value(_)))
+        );
+    }
+    Generation {
+        header: header.id,
+        owner,
+        null: when_true,
+        present: when_false,
+        view: None,
+        owners: aliases(function, EntityId::Value(owner)),
+        views: BTreeSet::new(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Branch(usize, bool),
@@ -647,8 +573,9 @@ enum Event {
 
 struct Paths<'a> {
     function: &'a Function,
-    births: [Birth<'a>; 2],
+    births: [Generation<'a>; 2],
     controls: [Span; 2],
+    inner_condition: [Span; 2],
     call: Span,
     observe: FunctionId,
     old_origin: Span,
@@ -679,8 +606,12 @@ impl Paths<'_> {
                     assert_eq!(*callee, self.observe);
                     assert!(receiver.is_none());
                     assert_eq!(instruction.origin, Origin::Source(self.call));
-                    assert_eq!(arguments, &[EntityId::Loan(self.births[1].view)]);
-                    assert_eq!(instruction.block, self.births[1].present.target);
+                    let [argument @ EntityId::Loan(_)] = arguments.as_slice() else {
+                        panic!("observe takes exactly one reference to the fresh view");
+                    };
+                    assert!(self.births[1].views.contains(argument));
+                    assert!(events.contains(&Event::Branch(1, true)));
+                    assert!(!events.contains(&Event::End(1)) && !events.contains(&Event::Drop(1)));
                     events.push(Event::Observe);
                 }
                 Operation::BorrowEnd { loan } => {
@@ -749,14 +680,22 @@ impl Paths<'_> {
                     .position(|birth| birth.header == id)
                     .expect("only the two actual source-qualified proof headers");
                 let birth = &self.births[index];
-                assert_eq!(term.origin, Origin::Source(self.controls[index]));
-                assert_eq!((*owner, *view), (birth.owner, birth.view));
+                assert!(
+                    term.origin == Origin::Source(self.controls[index])
+                        || (index == 1
+                            && matches!(term.origin, Origin::Source(span)
+                            if self.inner_condition.contains(&span))),
+                    "{term:?}"
+                );
+                assert_eq!((*owner, Some(*view)), (birth.owner, birth.view));
                 assert_eq!((when_null, when_non_null), (birth.null, birth.present));
                 if index == 1 {
-                    assert_eq!(
-                        events,
-                        [Event::Branch(0, true), Event::End(0), Event::Drop(0)]
-                    );
+                    let mut expected = vec![Event::Branch(0, true)];
+                    if self.births[0].view.is_some() {
+                        expected.push(Event::End(0));
+                    }
+                    expected.push(Event::Drop(0));
+                    assert_eq!(events, expected);
                 }
                 let mut paths = Vec::new();
                 for (present, edge) in [(false, when_null), (true, when_non_null)] {
@@ -766,10 +705,31 @@ impl Paths<'_> {
                 }
                 paths
             }
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                let birth = &self.births[0];
+                assert!(birth.view.is_none() && events.is_empty());
+                assert_eq!(birth.header, id, "no unrelated Boolean branch");
+                assert_eq!(term.origin, Origin::Source(self.controls[0]));
+                assert_eq!((when_true, when_false), (birth.null, birth.present));
+                let mut paths = Vec::new();
+                for (present, edge) in [(false, when_true), (true, when_false)] {
+                    paths.extend(self.visit(
+                        edge.target,
+                        seen.clone(),
+                        vec![Event::Branch(0, present)],
+                    ));
+                }
+                paths
+            }
             TerminatorKind::Branch(edge) => {
                 assert!(
                     self.controls
                         .iter()
+                        .chain(&self.inner_condition)
                         .any(|origin| term.origin == Origin::Source(*origin)),
                     "actual arm/join edges, not invented branch origins"
                 );
@@ -800,7 +760,10 @@ fn assert_structure(source: &UnitSource, program: &Program, name: &str, shape: S
     let inner = actual_if(source, outer, shape);
     assert_products(source, outer, &inner, shape);
     let function = function(source, program, name);
-    let births = [birth(function, outer), if_birth(function, &inner)];
+    let births = [
+        outer_generation(function, outer),
+        if_birth(function, source, &inner).into(),
+    ];
     assert_ne!(births[0].header, births[1].header);
     assert_ne!(births[0].owner, births[1].owner);
     assert_ne!(births[0].view, births[1].view);
@@ -827,18 +790,20 @@ fn assert_structure(source: &UnitSource, program: &Program, name: &str, shape: S
             module.type_kind(*inner),
             Some(SsaTypeKind::HeapOwner { .. })
         ));
-        assert_eq!(
-            function.entity(EntityId::Loan(birth.view)).unwrap().ty,
-            EntityType::Loan {
-                kind: LoanKind::Shared,
-                target: *inner
-            }
-        );
-        let transported = branch_owner(function, birth.present, birth.owner);
-        assert_eq!(
-            function.entity(EntityId::Value(transported)).unwrap().ty,
-            EntityType::Value(storage)
-        );
+        if let Some(view) = birth.view {
+            assert_eq!(
+                function.entity(EntityId::Loan(view)).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: *inner
+                }
+            );
+            let transported = branch_owner(function, birth.present, birth.owner);
+            assert_eq!(
+                function.entity(EntityId::Value(transported)).unwrap().ty,
+                EntityType::Value(storage)
+            );
+        }
     }
     let OwnedProducts::Basic(typed, _) = &source.products else {
         unreachable!()
@@ -852,6 +817,10 @@ fn assert_structure(source: &UnitSource, program: &Program, name: &str, shape: S
         function,
         births,
         controls: [outer.span, inner.span],
+        inner_condition: [
+            span(source, inner.condition),
+            span(source, inner.comparison),
+        ],
         call: span(source, inner.call),
         observe: self::function(source, program, "observe").id,
         old_origin: symbol_span(source, root(source, outer.subject)),
@@ -860,21 +829,22 @@ fn assert_structure(source: &UnitSource, program: &Program, name: &str, shape: S
     };
     use self::Event::*;
     let actual = paths.visit(function.entry_block().unwrap(), BTreeSet::new(), Vec::new());
-    assert_eq!(
-        actual,
+    let mut replaced = vec![Branch(0, true)];
+    if paths.births[0].view.is_some() {
+        replaced.push(End(0));
+    }
+    replaced.push(Drop(0));
+    let expected = [
+        vec![Branch(0, false), Drop(0), Drop(1)],
+        [replaced.as_slice(), &[Branch(1, false), Drop(1)]].concat(),
         [
-            vec![Branch(0, false), Drop(0), Drop(1)],
-            vec![Branch(0, true), End(0), Drop(0), Branch(1, false), Drop(1)],
-            vec![
-                Branch(0, true),
-                End(0),
-                Drop(0),
-                Branch(1, true),
-                Observe,
-                End(1),
-                Drop(1),
-            ],
-        ],
+            replaced.as_slice(),
+            &[Branch(1, true), Observe, End(1), Drop(1)],
+        ]
+        .concat(),
+    ];
+    assert_eq!(
+        actual, expected,
         "all three real CFG paths, one exact retirement/drop per live generation"
     );
 }

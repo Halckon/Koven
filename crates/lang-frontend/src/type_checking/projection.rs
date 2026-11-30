@@ -29,6 +29,7 @@ pub struct AggregateProjectionDescriptor {
 }
 
 impl AggregateProjectionDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: AggregateProjectionReceiver,

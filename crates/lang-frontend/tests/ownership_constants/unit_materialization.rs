@@ -124,6 +124,8 @@ pub(super) fn rejects_moving_constant_backed_field(text: &str) {
             )
             .unwrap();
         assert_eq!(owned.ownership().diagnostics(), [diagnostic]);
+        assert!(owned.ownership().deferred().is_empty());
+        assert!(owned.ownership().construction_plans().is_empty());
         assert!(owned.ownership().drops().is_empty());
         assert!(owned.ownership().loans().is_empty());
         assert!(owned.materializations().is_none());

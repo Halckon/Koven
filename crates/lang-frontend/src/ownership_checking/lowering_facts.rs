@@ -19,6 +19,217 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Source-qualified handoff present only on a fully validated ordinary Unit.
+    fn nested_range_binding(
+        &self,
+        _binding: crate::name_resolution::UnitSymbolId,
+    ) -> Option<&NestedRangeBinding> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn alternative_owned_terminal(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&[super::AlternativeOwnedTerminalPlan; 2]> {
+        None
+    }
+
+    /// Exclusive checked shared rotation. A matching caller must use its own
+    /// named Refine declaration and may not fall back to generic lowering.
+    fn shared_rotation(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _declaration: crate::name_resolution::DeclarationId,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<super::UnitRotationDeclaration> {
+        None
+    }
+
+    /// True only at an exclusive named rotation whose flat loop/drop rows
+    /// were partitioned. Generic Refine and Compatibility must refuse it.
+    fn requires_shared_rotation(&self, _item: crate::type_checking::UnitItemId) -> bool {
+        false
+    }
+
+    /// Mandatory named route for a checked direct single-holder replacement.
+    fn direct_shared(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _owner: crate::name_resolution::DeclarationId,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::UnitDirectSharedDeclaration> {
+        None
+    }
+
+    /// Exact scoped body awaiting mandatory named lowering.
+    #[doc(hidden)]
+    fn scoped_nested_callable(
+        &self,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::ScopedNestedCallableReceipt> {
+        None
+    }
+
+    /// Exact conditional Break payload for a named body, not flat facts.
+    #[doc(hidden)]
+    fn conditional_break(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<super::ConditionalBreakInputs<'_>> {
+        None
+    }
+
+    /// Mandatory checked local nullable loop body carried by this Unit.
+    #[doc(hidden)]
+    fn nullable_owned_loop(
+        &self,
+        _typed: &crate::type_checking::CompilationUnitTypes,
+        _item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::SealedNullableLoop> {
+        None
+    }
+
+    /// Flat facts do not authorize a named body with a partitioned scope.
+    fn requires_named_owned_body(&self, item: crate::type_checking::UnitItemId) -> bool {
+        self.requires_shared_rotation(item)
+    }
+
+    /// Exact finite-loop authorization for the qualified owning function.
+    ///
+    /// A selected loop has a role-specific cleanup plan. Flat iteration and
+    /// cleanup queries intentionally omit its partitioned rows. Their absence
+    /// is not an empty cleanup plan or permission to use a generic lowering
+    /// route. A consumer must match and consume the qualified selected plan
+    /// through the dedicated route, or reject the function.
+    fn selected_owned_function(
+        &self,
+        _function: crate::type_checking::UnitItemId,
+    ) -> Option<&UnitSelectedOwnedLoop> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn selected_owned_loop(&self, _provider: UnitStatementId) -> Option<&UnitSelectedOwnedLoop> {
+        None
+    }
+
+    /// Exact mixed wrapper across a first-trip Break in this qualified scope.
+    fn mixed_owned_break(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedBreak> {
+        None
+    }
+
+    /// Exact mixed callable wrapper and its qualified owner boundaries.
+    fn mixed_owned_wrapper(&self, _scope: UnitStatementId) -> Option<&UnitMixedOwnedWrapper> {
+        None
+    }
+
+    /// Exact comma-when terminal ownership for this complete source-qualified scope.
+    fn comma_when_cleanup(&self, _scope: UnitStatementId) -> Option<&super::UnitCommaWhenCleanup> {
+        None
+    }
+
+    /// Guarded borrow-or-move of a single concrete prior callable.
+    fn previous_pick_cleanup(&self, _scope: UnitStatementId) -> Option<&UnitPreviousPickCleanup> {
+        None
+    }
+
+    /// Branch-specialized borrow-or-move of one of two concrete prior callables.
+    fn previous_choice_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        None
+    }
+
+    /// Indexed declaration lookup for the verified borrowing wrapper.
+    fn previous_choice_wrapper(
+        &self,
+        _wrapper: UnitExpressionId,
+    ) -> Option<&UnitPreviousChoiceCleanup> {
+        None
+    }
+
+    /// Exact owned-capture alias without a merged physical environment.
+    fn owned_conditional_alias_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitOwnedConditionalAliasCleanup> {
+        None
+    }
+
+    /// Exact common backing release, without authority to merge concrete closures.
+    fn common_backing_cleanup(&self, _scope: UnitStatementId) -> Option<&UnitCommonBackingCleanup> {
+        None
+    }
+
+    /// Exact branched replacement acquisition and cleanup.
+    fn replacement_choice_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitReplacementChoiceCleanup> {
+        None
+    }
+
+    /// Exact nested callable selection and its branch-local continuation.
+    fn nested_callable_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitNestedCallableCleanup> {
+        None
+    }
+
+    /// Sealed scope of an immutable conditional formation followed by an alias and call.
+    fn conditional_alias_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        None
+    }
+
+    /// Lookup the same sealed proof by its exact borrowed call, for instance planning.
+    fn conditional_alias_view(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitConditionalAliasCleanup> {
+        None
+    }
+
+    /// Exact checked concrete pending-owned handoff on this qualified call.
+    fn pending_owned_callable_at(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitPendingOwnedCallable> {
+        None
+    }
+
+    /// Scoped borrowed conditional callback retirement in a direct declaration call.
+    fn callback_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
+        None
+    }
+
+    /// Scoped named-callee cleanup on both actual argument exits of ordinary Unit.
+    fn named_callable_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitNamedCallableCleanup> {
+        None
+    }
+
+    /// Scoped physical call cleanup from the successful ordinary Unit only.
+    fn computed_callee_cleanup(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitComputedCalleeCleanup> {
+        None
+    }
+
+    /// Inputs to layout preflight from a complete guarded teardown; not routing authority.
+    fn guarded_capture_layout(
+        &self,
+        _wrapper: UnitExpressionId,
+    ) -> Option<&UnitGuardedCaptureLayout> {
+        None
+    }
+
     /// Read-only bounded original-run linkage, not ownership or admission authority.
     /// Experimental/other providers remain unsupported unless explicitly implemented.
     #[cfg(feature = "d10-catalog-experiment")]
@@ -204,6 +415,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn map_iteration(&self, statement: UnitStatementId) -> Option<&UnitMapIterationOwnershipPlan>;
     /// Original iteration_cleanup_at query.
     fn iteration_cleanup_at(&self, point: UnitDropPoint) -> Option<&[UnitIterationCleanupAction]>;
+    /// Ordinary sequential/numeric provider rows in original publication order.
+    /// Narrow handoffs continue to supply only their existing point queries.
+    fn ordinary_iterations(&self) -> Option<&[UnitIterationOwnershipPlan]> {
+        None
+    }
     /// Original iteration query.
     fn iteration(&self, statement: UnitStatementId) -> Option<&UnitIterationOwnershipPlan>;
     /// Original bindings query.
@@ -212,6 +428,13 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn borrow_binding_transports(&self) -> &[UnitBorrowBindingTransportFact];
     /// Original borrow call handoffs query.
     fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact];
+    /// Bounded pre-dispatch retirement; not a normal CallReturn or general CFG permission.
+    fn return_borrow_retirements_at(
+        &self,
+        _producer: UnitExpressionId,
+    ) -> &[ReturnBorrowRetirement] {
+        &[]
+    }
     /// Original call argument completed query.
     fn call_argument_completed(&self, expression: UnitExpressionId) -> bool;
     /// Original call may dispatch query.
@@ -288,6 +511,16 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     ) -> Option<&UnitPointerCallableReturnSummary>;
     /// Original rc effects query.
     fn rc_effects(&self) -> &[UnitRcOwnershipEffect];
+    /// Exact planner-observed call prefix receiver ends, before call dispatch.
+    #[doc(hidden)]
+    fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
+        &[]
+    }
+    /// Same-call borrow transports from actual normal pending retirement.
+    #[doc(hidden)]
+    fn normal_member_borrow_transports(&self) -> &[UnitBorrowCallTransportFact] {
+        &[]
+    }
     /// Original receiver call return ends query.
     fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact];
     /// Original receiver fact query.
@@ -300,347 +533,6 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn value_deliveries(&self) -> &[UnitValueDeliveryFact];
 }
 
-impl UnitLoweringFacts for CompilationUnitOwnership {
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_loop_prefix_link(
-        &self,
-        branch: UnitExpressionId,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_loop_prefix_link(self, branch, call, argument)
-    }
+mod ordinary;
 
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_counter_link(
-        &self,
-        branch: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_counter_link(self, branch)
-    }
-    /// Original independently sealed conditional counter-exit arm acquisitions.
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_counter_break_link(
-        &self,
-        branch: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_counter_break_link(self, branch)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_counter_break_suffix_link(
-        &self,
-        branch: UnitExpressionId,
-        suffix: Option<(UnitExpressionId, UnitExpressionId)>,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_counter_break_suffix_link(self, branch, suffix)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_break_surrounding_link(
-        &self,
-        branch: UnitExpressionId,
-        calls: &[(UnitExpressionId, UnitExpressionId)],
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_break_surrounding_link(self, branch, calls)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_break_suffix_link(
-        &self,
-        branch: UnitExpressionId,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_break_suffix_link(self, branch, call, argument)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_break_link(
-        &self,
-        branch: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_break_link(self, branch)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_arm_loop_link(
-        &self,
-        branch: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_arm_loop_link(self, branch)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_fresh_loop_link(
-        &self,
-        statement: crate::type_checking::UnitStatementId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_fresh_loop_link(self, statement)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_aux_binding_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_aux_binding_link(self, call)
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_distinct_aux_binding_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_distinct_aux_binding_link(self, call)
-    }
-    /// Later-use auxiliary full-fact provenance, not admission authority.
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_later_aux_binding_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_later_aux_binding_link(self, call)
-    }
-    /// Bounded interleaved auxiliary provenance, not admission authority.
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_interleaved_aux_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_interleaved_aux_link(self, call)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_loop_link(
-        &self,
-        statement: crate::type_checking::UnitStatementId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_loop_link(self, statement)
-    }
-
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_binding_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_binding_link(self, call)
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_forward_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_forward_link(self, call)
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_literal_call_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_literal_call_link(self, call)
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_branch_link(
-        &self,
-        split: UnitExpressionId,
-    ) -> Result<crate::type_checking::UnitItemId, d10_catalog_experiment::CallableLoanLinkError>
-    {
-        CompilationUnitOwnership::d10_branch_link(self, split)
-    }
-    #[cfg(feature = "d10-catalog-experiment")]
-    fn d10_entry_borrow_link(
-        &self,
-        call: UnitExpressionId,
-    ) -> Option<crate::type_checking::UnitItemId> {
-        CompilationUnitOwnership::d10_entry_borrow_link(self, call)
-    }
-    fn is_compatible_with(&self, typed: &ValidatedCompilationUnitTypes) -> bool {
-        CompilationUnitOwnership::is_compatible_with(self, typed)
-    }
-
-    fn loan_action_observations(&self) -> &[UnitLoanActionObservation] {
-        CompilationUnitOwnership::loan_action_observations(self)
-    }
-
-    fn map_iteration(&self, statement: UnitStatementId) -> Option<&UnitMapIterationOwnershipPlan> {
-        CompilationUnitOwnership::map_iteration(self, statement)
-    }
-
-    fn iteration_cleanup_at(&self, point: UnitDropPoint) -> Option<&[UnitIterationCleanupAction]> {
-        CompilationUnitOwnership::iteration_cleanup_at(self, point)
-    }
-
-    fn iteration(&self, statement: UnitStatementId) -> Option<&UnitIterationOwnershipPlan> {
-        CompilationUnitOwnership::iteration(self, statement)
-    }
-
-    fn bindings(&self) -> &[UnitOwnershipBindingDescriptor] {
-        CompilationUnitOwnership::bindings(self)
-    }
-    fn borrow_binding_transports(&self) -> &[UnitBorrowBindingTransportFact] {
-        CompilationUnitOwnership::borrow_binding_transports(self)
-    }
-    fn borrow_call_handoffs(&self) -> &[UnitBorrowCallHandoffFact] {
-        CompilationUnitOwnership::borrow_call_handoffs(self)
-    }
-    fn call_argument_completed(&self, expression: UnitExpressionId) -> bool {
-        CompilationUnitOwnership::call_argument_completed(self, expression)
-    }
-    fn call_may_dispatch(&self, call: UnitExpressionId) -> Option<bool> {
-        CompilationUnitOwnership::call_may_dispatch(self, call)
-    }
-    fn call_site_was_entered(&self, expression: UnitExpressionId) -> bool {
-        CompilationUnitOwnership::call_site_was_entered(self, expression)
-    }
-    fn interpolation_evaluations(&self) -> &[UnitInterpolationEvaluation] {
-        CompilationUnitOwnership::interpolation_evaluations(self)
-    }
-    fn callable_origin(&self, expression: UnitExpressionId) -> Option<UnitCallableOriginFact> {
-        CompilationUnitOwnership::callable_origin(self, expression)
-    }
-    fn captures(&self) -> &[UnitClosureCaptureDescriptor] {
-        CompilationUnitOwnership::captures(self)
-    }
-    fn closure(&self, expression: UnitExpressionId) -> Option<UnitClosureDescriptor> {
-        CompilationUnitOwnership::closure(self, expression)
-    }
-    fn closure_callable_return(
-        &self,
-        target: UnitCallableTarget,
-    ) -> Option<&UnitClosureCallableReturnSummary> {
-        CompilationUnitOwnership::closure_callable_return(self, target)
-    }
-    fn conditional_receiver_deliveries(&self) -> &[UnitConditionalReceiverDeliveryFact] {
-        CompilationUnitOwnership::conditional_receiver_deliveries(self)
-    }
-    fn conditional_receiver_delivery(
-        &self,
-        call: UnitExpressionId,
-    ) -> Option<UnitConditionalReceiverDeliveryFact> {
-        CompilationUnitOwnership::conditional_receiver_delivery(self, call)
-    }
-    fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact] {
-        CompilationUnitOwnership::conditional_receiver_drops(self)
-    }
-    fn construction_plans(&self) -> &[UnitConstructionOwnershipPlan] {
-        CompilationUnitOwnership::construction_plans(self)
-    }
-    fn deferred(&self) -> &[UnitOwnershipDeferredFact] {
-        CompilationUnitOwnership::deferred(self)
-    }
-    fn delegations(&self) -> &[UnitDelegationOwnershipPlan] {
-        CompilationUnitOwnership::delegations(self)
-    }
-    fn direct_call_loan_ends(&self) -> &[UnitDirectCallLoanEndFact] {
-        CompilationUnitOwnership::direct_call_loan_ends(self)
-    }
-    fn class_result_argument_unwinds(&self) -> &[UnitDirectCallLoanEndFact] {
-        CompilationUnitOwnership::class_result_argument_unwinds(self)
-    }
-    fn singleton_temporary_argument_unwinds(&self) -> &[UnitDirectCallLoanEndFact] {
-        CompilationUnitOwnership::singleton_temporary_argument_unwinds(self)
-    }
-    fn drops(&self) -> &[UnitDropFact] {
-        CompilationUnitOwnership::drops(self)
-    }
-    fn field_replacement(
-        &self,
-        expression: UnitExpressionId,
-    ) -> Option<&super::UnitFieldReplaceOwnershipPlan> {
-        CompilationUnitOwnership::field_replacement(self, expression)
-    }
-    fn lambda_was_entered(&self, expression: UnitExpressionId) -> bool {
-        CompilationUnitOwnership::lambda_was_entered(self, expression)
-    }
-    fn non_null_assertion(
-        &self,
-        expression: UnitExpressionId,
-    ) -> Option<&UnitNonNullAssertionOwnershipPlan> {
-        CompilationUnitOwnership::non_null_assertion(self, expression)
-    }
-    fn nullable_when_use(&self, argument: UnitExpressionId) -> Option<&UnitNullableWhenUseFact> {
-        CompilationUnitOwnership::nullable_when_use(self, argument)
-    }
-    fn owner_observations(&self) -> &[UnitOwnerObservation] {
-        CompilationUnitOwnership::owner_observations(self)
-    }
-    fn ownership_primitive(
-        &self,
-        expression: UnitExpressionId,
-    ) -> Option<&super::UnitOwnershipPrimitiveOwnershipPlan> {
-        CompilationUnitOwnership::ownership_primitive(self, expression)
-    }
-    fn pointer_callable_return(
-        &self,
-        target: UnitCallableTarget,
-    ) -> Option<&UnitPointerCallableReturnSummary> {
-        CompilationUnitOwnership::pointer_callable_return(self, target)
-    }
-    fn rc_effects(&self) -> &[UnitRcOwnershipEffect] {
-        CompilationUnitOwnership::rc_effects(self)
-    }
-    fn receiver_call_return_ends(&self) -> &[UnitReceiverCallReturnEndFact] {
-        CompilationUnitOwnership::receiver_call_return_ends(self)
-    }
-    fn receiver_fact(&self, call: UnitExpressionId) -> Option<&UnitReceiverOwnershipFact> {
-        CompilationUnitOwnership::receiver_fact(self, call)
-    }
-    fn receiver_facts(&self) -> &[UnitReceiverOwnershipFact] {
-        CompilationUnitOwnership::receiver_facts(self)
-    }
-    fn string_effect(&self, expression: UnitExpressionId) -> Option<UnitStringOwnershipEffect> {
-        CompilationUnitOwnership::string_effect(self, expression)
-    }
-    fn value_deliveries(&self) -> &[UnitValueDeliveryFact] {
-        CompilationUnitOwnership::value_deliveries(self)
-    }
-}
-
-// Inherent dyn helpers retain the original stable filter order without boxing iterators.
-impl dyn UnitLoweringFacts + '_ {
-    /// A missing evaluation is distinct from an evaluated operand known to exit.
-    #[must_use]
-    pub fn interpolation_operand_completes(&self, operand: UnitExpressionId) -> Option<bool> {
-        let evaluations = self.interpolation_evaluations();
-        evaluations
-            .binary_search_by_key(&operand, |entry| entry.operand())
-            .ok()
-            .map(|index| evaluations[index].completes())
-    }
-
-    /// Contracts for one original call, in source argument order.
-    pub fn call_argument_contracts_for(
-        &self,
-        call: UnitExpressionId,
-    ) -> impl Iterator<Item = &UnitCallArgumentOwnershipContract> {
-        self.call_argument_contracts()
-            .iter()
-            .filter(move |contract| contract.call() == call)
-    }
-    /// Captures for one original lambda, in source order.
-    pub fn captures_of(
-        &self,
-        lambda: UnitExpressionId,
-    ) -> impl Iterator<Item = &UnitClosureCaptureDescriptor> {
-        self.captures()
-            .iter()
-            .filter(move |capture| capture.lambda() == lambda)
-    }
-}
+mod queries;

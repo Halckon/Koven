@@ -30,6 +30,9 @@ mod relative_output;
 #[path = "project_cli/runtime_constructor.rs"]
 mod runtime_constructor;
 
+#[path = "project_cli/finite_owned_loop.rs"]
+mod finite_owned_loop;
+
 use std::{
     ffi::OsStr,
     fs,

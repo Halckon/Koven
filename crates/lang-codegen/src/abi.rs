@@ -1,0 +1,253 @@
+//! Backend-independent physical boundary policy for existing KovenNative SSA calls.
+
+use crate::ssa::model::{
+    EntityId, EntityType, Function, LoanId, SsaTypeId, TerminatorKind, ValueId,
+};
+
+/// The semantic entity and its single physical slot. A loan-address slot does not
+/// confer, replace, or infer any ownership/borrow authority.
+#[derive(Clone, Copy)]
+pub(crate) enum ParamAbi {
+    Value { entity: ValueId, ty: SsaTypeId },
+    LoanAddress { entity: LoanId },
+    ScopedOwner { entity: ValueId, ty: SsaTypeId },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ResultAbi {
+    Void,
+    Value(SsaTypeId),
+    BorrowAddress {
+        source_parameter: usize,
+    },
+    RangeCarrier {
+        ty: SsaTypeId,
+        source_parameter: usize,
+    },
+}
+
+pub(crate) struct FnAbiPlan {
+    pub(crate) parameters: Vec<ParamAbi>,
+    pub(crate) result: ResultAbi,
+}
+
+pub(crate) enum FnAbiError {
+    MissingEntry,
+    MissingValueType,
+    PlaceParameter,
+    MultipleResults,
+}
+
+impl FnAbiPlan {
+    /// Preserve the current KovenNative convention for already verified SSA.
+    /// Retain the verifier-owned source ordinal separately from its physical pointer.
+    pub(crate) fn koven_native(
+        module: &crate::ssa::model::Module,
+        function: &Function,
+    ) -> Result<Self, FnAbiError> {
+        let entry = function.blocks.first().ok_or(FnAbiError::MissingEntry)?;
+        let parameters = entry
+            .parameters
+            .iter()
+            .map(|&id| match id {
+                EntityId::Value(entity) => match function.entity(id).map(|data| data.ty) {
+                    Some(EntityType::Value(ty))
+                        if matches!(
+                            module.type_kind(ty),
+                            Some(crate::ssa::model::SsaTypeKind::ScopedOwningCallable)
+                        ) =>
+                    {
+                        Ok(ParamAbi::ScopedOwner { entity, ty })
+                    }
+                    Some(EntityType::Value(ty)) => Ok(ParamAbi::Value { entity, ty }),
+                    _ => Err(FnAbiError::MissingValueType),
+                },
+                EntityId::Loan(entity) => Ok(ParamAbi::LoanAddress { entity }),
+                EntityId::Place(_) => Err(FnAbiError::PlaceParameter),
+            })
+            .collect::<Result<_, _>>()?;
+        let result = if let Some(source_parameter) = function.borrow_return {
+            ResultAbi::BorrowAddress { source_parameter }
+        } else if let Some(source_parameter) = function.carrier_return {
+            let [ty] = function.return_types.as_slice() else {
+                return Err(FnAbiError::MultipleResults);
+            };
+            ResultAbi::RangeCarrier {
+                ty: *ty,
+                source_parameter,
+            }
+        } else {
+            match function.return_types.as_slice() {
+                [] => ResultAbi::Void,
+                [ty] => ResultAbi::Value(*ty),
+                _ => return Err(FnAbiError::MultipleResults),
+            }
+        };
+        Ok(Self { parameters, result })
+    }
+
+    /// The verifier establishes the lineage of a returning loan, including
+    /// derived loans. This binding selects the physical return without requiring
+    /// the returned LoanId to be the formal LoanId.
+    pub(crate) fn bind_return(&self, terminator: &TerminatorKind) -> Option<ReturnOperand> {
+        match (self.result, terminator) {
+            (ResultAbi::Void, TerminatorKind::Return { values }) if values.is_empty() => {
+                Some(ReturnOperand::Void)
+            }
+            (ResultAbi::Value(_), TerminatorKind::Return { values }) => match values.as_slice() {
+                [value] => Some(ReturnOperand::Value(*value)),
+                _ => None,
+            },
+            (ResultAbi::RangeCarrier { .. }, TerminatorKind::RangeReturn { view, .. }) => {
+                Some(ReturnOperand::Value(*view))
+            }
+            (ResultAbi::BorrowAddress { .. }, TerminatorKind::BorrowReturn { loan }) => {
+                Some(ReturnOperand::BorrowAddress(*loan))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) enum ReturnOperand {
+    Void,
+    Value(ValueId),
+    BorrowAddress(LoanId),
+}
+
+/// A binding to the caller's real operands. SSA verification remains authoritative
+/// for their types, liveness and provenance; this plan checks only boundary shape
+/// and preserves the verified source slot rather than rediscovering it from layout.
+pub(crate) struct CallSitePlan<'a> {
+    parameters: &'a [ParamAbi],
+    arguments: &'a [EntityId],
+    pub(crate) result: CallResult,
+}
+
+pub(crate) enum CallResult {
+    Void,
+    Value(ValueId),
+    BorrowAddress(LoanId),
+}
+
+pub(crate) enum CallAbiError {
+    Arity,
+    ArgumentRole,
+    ResultRole,
+    MultipleResults,
+    BorrowSource,
+}
+
+pub(crate) enum ArgumentAbi {
+    Value(ValueId),
+    LoanAddress(LoanId),
+    ScopedOwner { entity: ValueId, ty: SsaTypeId },
+}
+
+impl<'a> CallSitePlan<'a> {
+    pub(crate) fn direct(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        results: &[ValueId],
+    ) -> Result<Self, CallAbiError> {
+        let result = match (callee.result, results) {
+            (ResultAbi::Void, []) => CallResult::Void,
+            (ResultAbi::Value(_), [value]) => CallResult::Value(*value),
+            (_, [_, _, ..]) => return Err(CallAbiError::MultipleResults),
+            _ => return Err(CallAbiError::ResultRole),
+        };
+        Self::bind(callee, arguments, result)
+    }
+
+    pub(crate) fn borrow(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        source: LoanId,
+        result: LoanId,
+    ) -> Result<Self, CallAbiError> {
+        let ResultAbi::BorrowAddress { source_parameter } = callee.result else {
+            return Err(CallAbiError::ResultRole);
+        };
+        Self::from_source(
+            callee,
+            arguments,
+            source_parameter,
+            source,
+            CallResult::BorrowAddress(result),
+        )
+    }
+
+    pub(crate) fn range(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        source: LoanId,
+        view: ValueId,
+    ) -> Result<Self, CallAbiError> {
+        let ResultAbi::RangeCarrier {
+            source_parameter, ..
+        } = callee.result
+        else {
+            return Err(CallAbiError::ResultRole);
+        };
+        Self::from_source(
+            callee,
+            arguments,
+            source_parameter,
+            source,
+            CallResult::Value(view),
+        )
+    }
+
+    fn from_source(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        source_parameter: usize,
+        source: LoanId,
+        result: CallResult,
+    ) -> Result<Self, CallAbiError> {
+        if !matches!(
+            callee.parameters.get(source_parameter),
+            Some(ParamAbi::LoanAddress { .. })
+        ) || arguments.get(source_parameter) != Some(&EntityId::Loan(source))
+        {
+            return Err(CallAbiError::BorrowSource);
+        }
+        Self::bind(callee, arguments, result)
+    }
+
+    fn bind(
+        callee: &'a FnAbiPlan,
+        arguments: &'a [EntityId],
+        result: CallResult,
+    ) -> Result<Self, CallAbiError> {
+        if callee.parameters.len() != arguments.len() {
+            return Err(CallAbiError::Arity);
+        }
+        Ok(Self {
+            parameters: &callee.parameters,
+            arguments,
+            result,
+        })
+    }
+
+    // Lowering checks the representation role in the same pass that reads each
+    // operand. There is no descriptor clone or preliminary argument scan.
+    pub(crate) fn operands(&self) -> impl Iterator<Item = Result<ArgumentAbi, CallAbiError>> + '_ {
+        self.parameters
+            .iter()
+            .zip(self.arguments)
+            .map(|(parameter, argument)| match (parameter, argument) {
+                (ParamAbi::Value { .. }, EntityId::Value(value)) => Ok(ArgumentAbi::Value(*value)),
+                (ParamAbi::LoanAddress { .. }, EntityId::Loan(loan)) => {
+                    Ok(ArgumentAbi::LoanAddress(*loan))
+                }
+                (ParamAbi::ScopedOwner { ty, .. }, EntityId::Value(entity)) => {
+                    Ok(ArgumentAbi::ScopedOwner {
+                        entity: *entity,
+                        ty: *ty,
+                    })
+                }
+                _ => Err(CallAbiError::ArgumentRole),
+            })
+    }
+}

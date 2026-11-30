@@ -121,7 +121,7 @@ fn assert_capture(
     assert!(observation.value_observation_v1().is_none());
     let lambda = UnitExpressionId::new(
         fixture.source(0),
-        fixture.expression(0, &format!("move {{ source_{suffix} }}")),
+        fixture.expression(0, &format!("move {{ source_{suffix}.clone() }}")),
     );
     let source = fixture.symbol(0, &format!("source_{suffix}"));
     assert_eq!(observation.definitions().len(), 2);
@@ -191,6 +191,7 @@ fn alternating_choice_and_capture_callables_keep_transactions_and_capabilities_l
     ];
     for order in [[0, 1, 2, 3], [1, 0, 3, 2]] {
         let text = order.map(|index| functions[index].2.as_str()).join("\n");
+        let text = super::read_only_fixture::legalize(&text);
         let fixture = Fixture::new(&[("root.ko", &text)]);
         assert_eq!(fixture.parsed[0].roots().len(), 4);
         let owned = fixture.shared();
@@ -261,7 +262,7 @@ fn alternating_choice_and_capture_callables_keep_transactions_and_capabilities_l
         for suffix in ["a", "b"] {
             let expected = UnitExpressionId::new(
                 fixture.source(0),
-                fixture.expression(0, &format!("move {{ source_{suffix} }}")),
+                fixture.expression(0, &format!("move {{ source_{suffix}.clone() }}")),
             );
             assert_eq!(
                 lambdas

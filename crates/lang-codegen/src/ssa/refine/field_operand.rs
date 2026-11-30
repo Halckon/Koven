@@ -31,6 +31,8 @@ impl RefineInputs<'_> {
         )
     }
 
+    // Retain the first exact shared operand fact. A later Place row must not
+    // obscure a different first target when projection/materialization consume it.
     pub(super) fn shared_field_operand_target(
         &self,
         consumer: ExpressionId,

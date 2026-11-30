@@ -93,7 +93,217 @@ impl CompilationUnitOwnership {
         } else {
             Vec::new()
         };
+        let mut conditional_alias_views = std::collections::BTreeMap::new();
+        let conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .conditional_aliases
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitConditionalAliasCleanup::new(receipt);
+                    if let Some(view) = cleanup.view_end() {
+                        conditional_alias_views.insert(view.call(), cleanup.scope());
+                    }
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
+        let nested_callable_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .nested_callable_choices
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitNestedCallableCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
+        let comma_when = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .comma_when
+                .into_iter()
+                .map(|plan| (plan.scope(), plan))
+                .collect()
+        } else {
+            Default::default()
+        };
+        let previous_pick_cleanups: std::collections::BTreeMap<_, _> =
+            if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .previous_picks
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = super::UnitPreviousPickCleanup::new(receipt);
+                        (cleanup.scope(), cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            };
+        let previous_choice_wrappers = previous_pick_cleanups
+            .values()
+            .filter_map(|cleanup| {
+                let choice = cleanup.choice()?;
+                Some((choice.wrapper(), choice.scope()))
+            })
+            .collect();
+        let owned_conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .owned_conditional_aliases
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitOwnedConditionalAliasCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
+        let common_backing_cleanups = if successful && dataflow.deferred.is_empty() {
+            let mut cleanups = std::collections::BTreeMap::new();
+            for receipt in dataflow.common_backing_choices {
+                let Some(cleanup) = UnitCommonBackingCleanup::project(receipt, &dataflow.drops)
+                else {
+                    cleanups.clear();
+                    break;
+                };
+                if cleanups.insert(cleanup.scope(), cleanup).is_some() {
+                    cleanups.clear();
+                    break;
+                }
+            }
+            cleanups
+        } else {
+            Default::default()
+        };
+        let replacement_choice_cleanups = if successful && dataflow.deferred.is_empty() {
+            dataflow
+                .replacement_choices
+                .into_iter()
+                .map(|receipt| {
+                    let cleanup = UnitReplacementChoiceCleanup::new(receipt);
+                    (cleanup.scope(), cleanup)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         Self {
+            held_rotation: dataflow.rotation,
+            named_direct: dataflow.named_direct,
+
+            nullable_owned_loop: None,
+            scoped_nested: None,
+            conditional_break: None,
+            common_backing_cleanups,
+            replacement_choice_cleanups,
+            previous_pick_cleanups,
+            selected_owned_loops: dataflow
+                .finite_loop
+                .into_iter()
+                .map(|plan| (plan.provider(), plan))
+                .collect(),
+            mixed_owned_breaks: if successful && dataflow.deferred.is_empty() {
+                dataflow.mixed_owned_breaks
+            } else {
+                Default::default()
+            },
+            mixed_owned_wrappers: if successful && dataflow.deferred.is_empty() {
+                dataflow.mixed_owned_wrappers
+            } else {
+                Default::default()
+            },
+            comma_when,
+            pending_owned_aborts: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .pending_owned_aborts
+                    .into_iter()
+                    .filter(|proof| {
+                        let (call, _, first, scalar, _) = proof.points();
+                        dataflow.callable_provenance.entered_calls.contains(&call)
+                            && dataflow.callable_provenance.call_dispatch.get(&call) == Some(&true)
+                            && dataflow
+                                .callable_provenance
+                                .completed_arguments
+                                .contains(&first)
+                            && dataflow
+                                .callable_provenance
+                                .completed_arguments
+                                .contains(&scalar)
+                    })
+                    .map(|proof| (proof.points().0, proof))
+                    .collect()
+            } else {
+                Default::default()
+            },
+            alternative_terminals: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .alternative_terminals
+                    .into_iter()
+                    .map(|pair| {
+                        let plans = pair.into_boxed();
+                        (plans[0].scope(), plans)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
+            previous_choice_wrappers,
+            owned_conditional_alias_cleanups,
+            nested_callable_cleanups,
+            conditional_alias_views,
+            conditional_alias_cleanups,
+            callback_cleanups: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .callback_prefixes
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = UnitCallbackCleanup::new(receipt);
+                        (cleanup.points().0, cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
+            named_callable_cleanups: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .named_callable_prefixes
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = UnitNamedCallableCleanup::new(receipt);
+                        (cleanup.points().0, cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
+            computed_callee_cleanups: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .computed_callee_retirements
+                    .into_iter()
+                    .map(|receipt| {
+                        let cleanup = UnitComputedCalleeCleanup::new(receipt);
+                        (cleanup.points().0, cleanup)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
+            guarded_capture_layouts: if successful && dataflow.deferred.is_empty() {
+                dataflow
+                    .guarded_capture_inputs
+                    .into_iter()
+                    .map(|receipt| {
+                        let layout = receipt.layout();
+                        (layout.wrapper(), layout)
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            },
             #[cfg(feature = "d10-catalog-experiment")]
             source_collection_ledger: (successful && dataflow.deferred.is_empty()).then(|| {
                 dataflow
@@ -126,6 +336,11 @@ impl CompilationUnitOwnership {
             .then_some(dataflow.constant_materializations),
             no_carry: if successful && dataflow.deferred.is_empty() {
                 dataflow.no_carry
+            } else {
+                Default::default()
+            },
+            nested_ranges: if successful && dataflow.deferred.is_empty() {
+                dataflow.nested_ranges
             } else {
                 Default::default()
             },
@@ -248,6 +463,36 @@ impl CompilationUnitOwnership {
             } else {
                 Vec::new()
             },
+            conditional_range_custody: if successful && dataflow.deferred.is_empty() {
+                let mut seals = dataflow.conditional_range_seals;
+                seals.sort_by_key(ConditionalRangeCustody::outer);
+                seals
+            } else {
+                Vec::new()
+            },
+            same_backing_ranges: if successful && dataflow.deferred.is_empty() {
+                let mut rows = dataflow.same_backing_ranges;
+                rows.sort_unstable_by_key(SameBackingRangeRetirement::item);
+                rows
+            } else {
+                Vec::new()
+            },
+            paired_range_retirements: if successful && dataflow.deferred.is_empty() {
+                let mut facts = dataflow.paired_range_retirements;
+                // Each planner contributes at most one row per qualified call.
+                // Keep duplicate keys unqueryable rather than choosing one.
+                facts.sort_by_key(PairedRangeRetirement::outer);
+                facts
+            } else {
+                Vec::new()
+            },
+            return_borrow_retirements: if successful && dataflow.deferred.is_empty() {
+                let mut retirements = dataflow.return_borrow_retirements;
+                retirements.sort_by_key(|fact| fact.source.call());
+                retirements
+            } else {
+                Vec::new()
+            },
             borrow_call_handoffs: if successful && dataflow.deferred.is_empty() {
                 dataflow.borrow_call_handoffs
             } else {
@@ -284,6 +529,76 @@ impl CompilationUnitOwnership {
             transferabilities: capture.transferabilities,
             deferred: dataflow.deferred,
         }
+    }
+
+    // Exact named declaration dispatch only. No generic API can read or use
+    // a held candidate while the diagnosed scope lacks a complete emitter.
+    #[cfg(test)]
+    pub(super) fn held_rotation_declaration(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+        declaration: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&dataflow::rotation_candidate::Ready> {
+        if !self.is_compatible_with(typed) {
+            return None;
+        }
+        self.held_rotation.as_ref()?.named(declaration, item)
+    }
+
+    pub(in crate::ownership_checking) fn has_named_direct(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> bool {
+        self.named_direct
+            .as_ref()
+            .is_some_and(|proof| proof.owner_item() == item)
+    }
+
+    pub(in crate::ownership_checking) fn named_direct(
+        &self,
+        typed: &CompilationUnitTypes,
+        owner: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<&super::UnitDirectSharedDeclaration> {
+        if !self.matches_raw_types(typed)
+            || !self.diagnostics.is_empty()
+            || !self.deferred.is_empty()
+        {
+            return None;
+        }
+        let proof = self.named_direct.as_deref()?;
+        proof.authenticated_identity(typed, item, owner)?;
+        Some(proof)
+    }
+
+    pub(in crate::ownership_checking) fn has_published_shared_rotation(
+        &self,
+        item: crate::type_checking::UnitItemId,
+    ) -> bool {
+        self.held_rotation
+            .as_ref()
+            .is_some_and(|ready| ready.published && ready.site.function == item)
+    }
+
+    pub(in crate::ownership_checking) fn published_shared_rotation(
+        &self,
+        typed: &CompilationUnitTypes,
+        declaration: crate::name_resolution::DeclarationId,
+        item: crate::type_checking::UnitItemId,
+    ) -> Option<super::UnitRotationDeclaration> {
+        if !self.matches_raw_types(typed)
+            || !self.diagnostics.is_empty()
+            || !self.deferred.is_empty()
+        {
+            return None;
+        }
+        super::UnitRotationDeclaration::from_published(
+            self.held_rotation.as_ref()?,
+            typed,
+            declaration,
+            item,
+        )
     }
 
     /// 判断本产物是否来自指定 validated typed unit；克隆 typed/product 保留身份。
@@ -472,6 +787,62 @@ impl CompilationUnitOwnership {
         &self.borrow_call_handoffs
     }
 
+    pub(in crate::ownership_checking) fn conditional_range_custody(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&ConditionalRangeCustody> {
+        let seals = &self.conditional_range_custody;
+        let index = seals.partition_point(|seal| seal.outer() < outer);
+        let found = seals.get(index)?;
+        (found.outer() == outer
+            && seals
+                .get(index + 1)
+                .is_none_or(|next| next.outer() != outer))
+        .then_some(found)
+    }
+
+    pub(in crate::ownership_checking) fn same_backing_range_at(
+        &self,
+        item: UnitItemId,
+    ) -> Option<&SameBackingRangeRetirement> {
+        let index = self
+            .same_backing_ranges
+            .partition_point(|row| row.item() < item);
+        let found = self.same_backing_ranges.get(index)?;
+        (found.item() == item
+            && self
+                .same_backing_ranges
+                .get(index + 1)
+                .is_none_or(|next| next.item() != item))
+        .then_some(found)
+    }
+
+    /// A unique completed paired Range retirement for this exact consumer.
+    pub(in crate::ownership_checking) fn paired_range_retirement(
+        &self,
+        outer: UnitExpressionId,
+    ) -> Option<&PairedRangeRetirement> {
+        let rows = &self.paired_range_retirements;
+        let first = rows.partition_point(|row| row.outer() < outer);
+        let row = rows.get(first)?;
+        (row.outer() == outer && rows.get(first + 1).is_none_or(|next| next.outer() != outer))
+            .then_some(row)
+    }
+
+    /// Sealed cleanup of this producer's returned borrow before consumer dispatch.
+    /// Keep all equal keys so the consumer can reject ambiguity.
+    #[must_use]
+    pub fn return_borrow_retirements_at(
+        &self,
+        producer: UnitExpressionId,
+    ) -> &[ReturnBorrowRetirement] {
+        let facts = &self.return_borrow_retirements;
+        let first = facts.partition_point(|fact| fact.source.call() < producer);
+        let remaining = &facts[first..];
+        let count = remaining.partition_point(|fact| fact.source.call() <= producer);
+        &remaining[..count]
+    }
+
     /// 活跃 initializer 被 return 放弃时，已求值来源 token 的结束观察片。
     #[must_use]
     pub fn borrow_call_prefix_ends(&self) -> &[UnitBorrowCallPrefixEndFact] {
@@ -604,21 +975,24 @@ impl CompilationUnitOwnership {
 
     /// 无 ownership error、drop plan 完整且不含常量来源时才发布基础 codegen view。
     pub fn validate(self) -> Result<ValidatedCompilationUnitOwnership, Box<Self>> {
-        let has_error = self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.severity() == Severity::Error);
-        if !self.provenance.typed_basic_is_valid
-            || has_error
-            || !self.deferred.is_empty()
-            || self.provenance.requires_constant_capability
-            || !self.ownership_primitives_are_valid()
-            || !self.field_replacements_are_valid()
-            || !self.iterations_are_valid()
-        {
+        if !self.has_valid_ownership_model() {
             Err(Box::new(self))
         } else {
             Ok(ValidatedCompilationUnitOwnership(self))
         }
+    }
+
+    pub(super) fn has_valid_ownership_model(&self) -> bool {
+        let has_error = self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity() == Severity::Error);
+        self.provenance.typed_basic_is_valid
+            && !has_error
+            && self.deferred.is_empty()
+            && !self.provenance.requires_constant_capability
+            && self.ownership_primitives_are_valid()
+            && self.field_replacements_are_valid()
+            && self.iterations_are_valid()
     }
 }

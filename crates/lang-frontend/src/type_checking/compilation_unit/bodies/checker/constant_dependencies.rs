@@ -354,6 +354,7 @@ impl BodyChecker<'_> {
             symbol,
             input.type_ref,
             input.expression.expression(),
+            true,
         );
         self.current_owner = previous_owner;
         result

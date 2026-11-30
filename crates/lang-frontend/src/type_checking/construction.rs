@@ -26,6 +26,7 @@ pub struct ConstructionInstanceKey {
 }
 
 impl ConstructionInstanceKey {
+    #[cfg(test)]
     pub(crate) fn new(target: ConstructionTarget, type_arguments: Vec<TypeId>) -> Self {
         Self {
             target,
@@ -60,6 +61,7 @@ pub struct ConstructionArgumentDescriptor {
 }
 
 impl ConstructionArgumentDescriptor {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         parameter_index: usize,
@@ -134,6 +136,7 @@ pub struct ConstructionDescriptor {
 }
 
 impl ConstructionDescriptor {
+    #[cfg(test)]
     pub(crate) fn new(
         expression: ExpressionId,
         target: ConstructionTarget,

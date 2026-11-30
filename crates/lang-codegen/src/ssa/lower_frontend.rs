@@ -4,7 +4,6 @@
 pub(in crate::ssa) mod container;
 pub(in crate::ssa) mod control;
 pub(in crate::ssa) use super::integer_range_contract_tests::nullable_borrowed_cleanup;
-pub(in crate::ssa) use super::loan_region_ssa_tests::multi_temporary::instances;
 pub(in crate::ssa) use super::loan_region_ssa_tests::receiver_receipt_siblings::map_iteration;
 pub(in crate::ssa) mod nullable_if_cleanup;
 pub(in crate::ssa) use nullable_if_cleanup::constant_presence;

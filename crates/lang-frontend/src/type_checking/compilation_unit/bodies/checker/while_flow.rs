@@ -105,11 +105,8 @@ impl BodyChecker<'_> {
     ) -> Result<bool, crate::ast::AstError> {
         let ast = self.file(source).ast();
         while let Expression::Group { expression: inner }
-        | Expression::Prefix {
-            operand: inner,
-            operator: PrefixOperator::Not,
-            ..
-        } = ast.expressions().get(expression)?.payload()
+        | Expression::Prefix { operand: inner, .. } =
+            ast.expressions().get(expression)?.payload()
         {
             expression = *inner;
         }

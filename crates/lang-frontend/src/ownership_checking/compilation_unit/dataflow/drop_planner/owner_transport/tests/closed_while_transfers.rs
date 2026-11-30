@@ -166,6 +166,7 @@ fn terminal_jump_collection_rejects_nonterminal_or_unclosed_bodies() {
 fun make(): String = "made"
 fun sibling() {{ val safe = "safe" }}"#
         );
+        let text = super::read_only_fixture::legalize(&text);
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(

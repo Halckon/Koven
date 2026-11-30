@@ -228,7 +228,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     return Err(unsupported("range call requires value and protecting loan"));
                 };
                 let (root, _, _) = self.range_source(*source)?;
-                self.lower_call(*callee, arguments, &[*view])?;
+                self.lower_range_carrier_call(*callee, arguments, *source, *view)?;
                 self.loans.insert(*loan, root);
             }
             Operation::RangeLength { view } => {
@@ -350,7 +350,7 @@ pub(crate) mod callable {
             let [result] = results else {
                 return Err(invalid_result_count("function address", 1, results.len()));
             };
-            let target = *self.dependencies.functions.get(&target).ok_or_else(|| {
+            let target = self.dependencies.declared_value(target).ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("function address target was not declared".to_owned())
             })?;
             self.values
@@ -368,7 +368,7 @@ pub(crate) mod callable {
             let [result] = results else {
                 return Err(invalid_result_count("closure construct", 1, results.len()));
             };
-            let thunk = *self.dependencies.functions.get(&thunk).ok_or_else(|| {
+            let thunk = self.dependencies.declared_value(thunk).ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("closure thunk was not declared".to_owned())
             })?;
             let captures = captures

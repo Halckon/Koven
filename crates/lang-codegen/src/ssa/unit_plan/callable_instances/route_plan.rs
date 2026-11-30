@@ -12,6 +12,35 @@ impl UnitCallablePlan {
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))
     }
 
+    /// Lookup only: a concrete nested thunk calls the reader using the
+    /// lexical declaration's frozen route, never by creating a new entry.
+    pub(in crate::ssa) fn checked_nested_reader(
+        &self,
+        owner: DeclarationId,
+        caller: SourceToken,
+        call: UnitExpressionId,
+        reader: DeclarationId,
+        functions: &BTreeMap<UnitFunctionInstanceKey, crate::ssa::model::FunctionId>,
+        span: Span,
+    ) -> Result<crate::ssa::model::FunctionId, LoweringError> {
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
+        if self.source(caller) != Some(&UnitFunctionInstanceKey::for_entry(owner))
+            || owner == reader
+        {
+            return Err(missing());
+        }
+        let route = self.call_site(caller, call).ok_or_else(missing)?;
+        let key = route.dispatch_key().ok_or_else(missing)?;
+        if key != &UnitFunctionInstanceKey::for_entry(reader) || !route.delegation().is_empty() {
+            return Err(missing());
+        }
+        let token = self.arena.existing_source(key).ok_or_else(missing)?;
+        if self.source(token) != Some(key) {
+            return Err(missing());
+        }
+        functions.get(key).copied().ok_or_else(missing)
+    }
+
     // Actual arena reservation and route publication after the caller's
     // checked argument and dispatch decision. No ownership provider needed.
     pub(super) fn record_checked_route(
@@ -128,6 +157,20 @@ impl UnitCallablePlan {
 
     pub(in crate::ssa) fn prefix_views(&self) -> impl Iterator<Item = (UnitTypeId, Span)> + '_ {
         self.prefix_views.iter().map(|(&ty, &span)| (ty, span))
+    }
+
+    pub(in crate::ssa) fn direct_callable_return_at(
+        &self,
+        caller: SourceToken,
+        call: UnitExpressionId,
+    ) -> Option<(
+        SourceToken,
+        &UnitFunctionInstanceKey,
+        UnitPlannedCallableReturn,
+    )> {
+        let key = self.call_site(caller, call)?.dispatch_key()?;
+        let factory = self.arena.existing_source(key)?;
+        Some((factory, key, self.callable_return(factory)?))
     }
 
     pub(in crate::ssa) fn callable_return(

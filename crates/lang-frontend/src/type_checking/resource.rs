@@ -26,6 +26,7 @@ pub struct DeinitDescriptor {
 }
 
 impl DeinitDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         owner: NominalId,
         item: ItemId,

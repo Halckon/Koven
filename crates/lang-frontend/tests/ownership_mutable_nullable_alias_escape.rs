@@ -215,3 +215,6 @@ fn mutable_control_result_wrappers_preserve_replacement_and_rollback() {
 
 #[path = "support/loop_null_clear_escape.rs"]
 mod loop_null_clear_escape;
+
+#[path = "support/for_conditional_alias_escape.rs"]
+mod for_conditional_alias_escape;

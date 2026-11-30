@@ -22489,6 +22489,46 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - **保持不变**：1025 次使用同一个 callback 来源仍去重，只占一个实际 helper 键。前三条用例已在首轮 [#454 PR CI](https://github.com/Halckon/Koven/actions/runs/44965660554) 的 Linux 和 macOS 物理日志逐条确认，通过不代表标准上限的拒绝分支已验证。
 - **独立的标准上限验证**：Unit 的 `plan_unit_instances` 以 `MAX_UNIT_GENERIC_INSTANCES` 为上限，只对真实专门化键记账（类型实参、静态 self 或 owned callable 实参），普通根不记账。新增 `standard_budget_rejects_one_extra_specialized_key` 用相同的已验证源码分别选根，双布局对照 1024 个真实类型参数组合成功、加一后在原 helper span 报 `InstanceLimitExceeded` 且不改动类型表。只在真实 CI 执行；此记录不预填通过。旧压力断言保留，SPEC-0341 仍 in-progress。
 
+### D10：#454 合入后迁移递归捕获与重复回调的旧对照
+
+- `36f088c7` 已随 [#454](https://github.com/Halckon/Koven/pull/454) 合入。上文的 `InvalidModel` 是修复前记录：当前先借实际 concrete closure，再形成 `CallableViewOf`，不创建 view 类型的 Place，不放宽 verifier。
+- [合入后主干 CI](https://github.com/Halckon/Koven/actions/runs/44988577691) 的两端 Targeted 日志均执行了精确的 `recursive_callable_auxiliary_preserves_exact_shared_lifetimes_and_native_release`。原 240 字节源码在两种 Unit 布局验证 SSA、LLVM、借用终止顺序与原 owner 释放。前端测试保留原源码和 Unit drop 端点，移除已被替代的 Single 对照。
+- 重复同一个回调仍只占一个实际 helper 键。在两端通过的 1025 次 CI 用例之外，普通测试用三次传递保留原来源、键和操作数断言；只退役同结果的旧重复回调压力用例。保留旧两条有意不同的压力对照，直到其历史合同完成独立收口。
+- 下一步继续迁移仍调用单文件前端入口的仓内用例，再直接移除公开入口；保留 Unit 共用的每源名称解析、错误类型和共享实现。此处不改实验 CLI 或 Unit Compatibility，不标记 SPEC-0341 完成。
+
+### D10：按 Unit 新合同退役旧 callable planner 夹具
+
+- 旧递归 owner 特化增长与旧「每个闭包都产生一个 helper 实例」按 ADR-0034 不再是生产合同；对照已在双平台主干以原源码验证，分别改为递归借用 view 有限闭合、不同借用操作数共享一个 helper 键。实际 1024 / 1025 个不同专门化键上限另有 Unit 双平台验证，不以这两个用例替代。
+- 删除只服务于两项历史断言的私有 Single planner 测试引擎及内部数值 guard；保留 Unit 模式、借用来源、精确标准配额和普通重复来源用例。不改 Unit 生产实例规划，也不删除共享 callable arena。
+
+### D10：绑定借用结果的原样端点对照迁入 Unit
+
+- 前端和 Codegen 共用原 `view(source)`、`borrow val item`、`println(item)` 源码；两 Unit 布局仍在结果端点而非 handoff 清理具名 owner。
+- 同一原源码的已验证 SSA 使用实际 `BorrowCall` 返回的 loan 执行 `PrintString`，再唯一结束结果 loan 和真实源 loan，之后才清理同一根 owner。以完整已验证指令序列替代旧 Single 的「调用时没有结束 source」对照，不把 Unit 有界观察表当成完整结束事件流。
+
+### D10：最终类型及相邻旧测试对照收口
+
+- 原循环写入矩阵 50 项在同一源码的 Rooted 和 MemoryDocument 布局保留正确的 provider 序号与原始根因诊断。修复操作数提前退出、布尔条件/分支、延迟 lambda 参数位置与重复 L0165；只有已诊断的真实来源才解释下游别名，间接写入及无已知根的循环不会据此获得执行资格。最终类型测试目标不再调用旧前端入口。
+- Range 的旧 API 拒绝断言改用两布局，保留固定诊断和零事实。运行时 `Any` 保留两布局实际 L0084 原始诊断，不冻结旧路径多出的 L0165。原可空借用与 `inout` 冲突测试保留原源码、完整 L0135 两个有序标签及无可执行事实；独立 last-use 和递归捕获清理用例不动。
+- 全局字段替换的原 `val` / `var` 源码仍在两布局测试。Unit 在类型阶段报告 L0122，不产生 primitive 事实，最终类型和基础验证均拒绝；不以旧路径进入 ownership 但未生成事实作为要求。
+- 以上为局部 Mac 定向验证，不代表旧公开入口已退役。其他仓内消费者继续按实际源码、诊断和生命周期合同迁移；不改实验 CLI 或 Unit Compatibility。
+
+### D10：旧所有权用例退役的独立阻塞清单（2026-11-26）
+
+下面列的是尚未取得等价 Unit 证据的用例，不是所有旧入口的消费者总数。
+下游拒绝、测试专用观测和第一轮成功都不能替代原合同。原测试在对应验收通过前保留。
+
+| 待退役合同 | 已证明 | 退役验收 |
+| --- | --- | --- |
+| 循环回边上带实际借用的闭包替换（`loop_phi_entry_writes_actual_owner_and_initializes_absent_origins`） | 隔离验证有第一轮两种捕获来源，以及验证器层的同布局闭包与 loan 配对；原程序普通 Unit 仍被 L0164 拒绝。 | 用原源码证明第二轮及其退出携带当前实例的实际 loan，旧实例被结束且不会与同一形成点的新实例混用。 |
+| 混合具名捕获与工厂返回值（`non_loop_enclosing_capture_keeps_known_and_opaque_drops`） | 只退休该一项 Single 正例。按 [ADR-0009](../../adr/accepted/0009-concrete-closure-internal-abi.md)，普通调用不消费 callable，环境只读；原字节在两种严格 Unit 布局中均在内层二次移动的 `base` 报 L0138 并标记原声明，无可供 lowering 的所有权产物。这是纠正非法旧行为，不宣称旧 slot、snapshot 或 CallEntry 事件等价。 | 合法近例保留原 selector 与两臂操作数，把构造、两次只读调用与清理留在各臂，只有 Unit 退出；两布局已验证 SSA/LLVM，独立衍生 macOS native 验证真臂两次读取时 List 存活、假臂只执行工厂并调用指针两次，以及两臂各唯一物理释放。保留其余旧循环见证；一般 consume/return 尚未改动。 |
+| 只读嵌套 List 捕获（`owned_nested_capture_facts_keep_the_moved_slot_identity`） | 只退役该一项 Single 旧正例。原字节在两种严格 Unit 布局中均在内层第二次移动的 `xs` 报 L0138 并标记原 owning 声明，不发布可用所有权产物。 | 合法近例由父环境拥有 List，子闭包借用实际父字段；两布局 macOS native 实测同一函数两次独立调用各读取自己的 List，实际分配身份按顺序各释放一次。不是旧父槽搬运事件的等价证明；跨轮 prior/current 旧见证保留。 |
+| 实参在交付前提前退出（`pending_owned_closure_drops_slots_only_before_value_delivery`） | 测试观测确认同一待交付值带两臂真实捕获到达早退和正常交付，仅有整体临时值清理，未认证逐槽清理；未启用拥有型 callable 实参 ABI。 | 真实早退和正常边使用同一交付身份。早退只清理当前已选并形成的槽一次，正常边只移交且不由调用方提前清理。 |
+| 带闭包替换的逗号 `when` 短路（`when_first_alternative_does_not_read_a_skipped_later_alternative`） | 该一项旧 Single 用例已迁移：原 265 字节在两种普通 Unit 布局通过 SSA 验证；只在首项未命中的边读实际后一 selector。 | 三条静态路径追踪实际共享 capture loan 与原入口所有者 `xs`／`ys`／`xs`；唯一 `g()` 后释放同一个闭包与对应来源，未选来源只在前缀释放。四动态原生输入已独立通过。不扩展一般 `when` 或 ABI。 |
+| 实参消费 callee 时的 CallEntry（`call_entry_does_not_reuse_callee_owner_consumed_by_argument` 及条件版本） | 两条旧 Single 正例已退役。原样源码在 MemoryDocument 与 Rooted 均于 `consume(f)` 内精确报 L0135，并标记先求值的 callee 和 `own` 参数；未发布可验证产品，不再把该非法 handoff 留给 SSA 拒绝。 | 合法 Borrow 对照保留共享借用、返回后独立 Move 与提前退出不调用的覆盖；不代表已支持通用 pending callable ABI。 |
+
+普通 Unit 生产路径目前未直接调用剩余 Single `check_types` / `check_ownership`，但测试仍保有上述未替代的生命周期合同。公开入口暂不移除。本清单不改变实验 CLI、Unit Compatibility 或 ABI。
+
 ### 具名 Range 普通路径：自然耗尽和零轮
 
 - 本批仅覆盖在普通 Unit 中通过标准具名 Range 构造借用一个新建 List，循环自然耗尽后仍读取同一 Range，最后才移交 List 的有界形状。零轮走同一耗尽合同。未扩大 `break`、`continue`、`return` 的准入，也不改 Guide、Compatibility、SSA/LLVM 清理发射或 ABI。

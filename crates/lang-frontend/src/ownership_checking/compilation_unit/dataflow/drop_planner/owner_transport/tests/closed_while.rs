@@ -202,6 +202,7 @@ fn closed_while_rejects_open_boundaries_and_unsupported_suffixes() {
         let text = format!(
             "{run}\nfun test(): Boolean = false\nfun make(): String = \"opaque\"\nfun consume(own value: String) {{}}\nfun sibling() {{ val safe = \"safe\" }}"
         );
+        let text = super::read_only_fixture::legalize(&text);
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(

@@ -269,6 +269,33 @@ impl Builder<'_, '_> {
         self.body.child_plans.drop_fact(index, target, slot, span)
     }
 
+    pub(super) fn borrow_binding_initializer(
+        &self,
+        initializer: ExpressionId,
+        binding: Option<UnitSymbolId>,
+    ) -> Option<&crate::ssa::refine::drop_index::BindingFact> {
+        let facts = self.inputs.owned.borrow_results().bindings();
+        if facts.is_empty() {
+            return None;
+        }
+        let initializer = self.unit(initializer);
+        #[cfg(test)]
+        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+            c.binding_initializer_queries += 1
+        });
+        if let Some(index) = self.inputs.drop_index {
+            return index.binding_initializer(facts, initializer, binding);
+        }
+        facts.iter().find(|fact| {
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                c.binding_initializer_scan_rows += 1
+            });
+            fact.initializer() == initializer
+                && binding.is_none_or(|symbol| fact.binding() == symbol)
+        })
+    }
+
     pub(super) fn local_borrow_binding(
         &mut self,
         symbol: UnitSymbolId,
@@ -277,16 +304,24 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(initializer);
         let fact = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
+            .borrow_binding_initializer(initializer, Some(symbol))
             .cloned()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let nested = self.inputs.owned.nested_range_binding(symbol).is_some();
+        if nested && fact.storage() != BorrowBindingStorage::NewRangeDescriptor {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
         if fact.storage() == BorrowBindingStorage::NewRangeDescriptor {
-            let Some((view, loan, created)) = self.lower_range_call(initializer, span)? else {
+            let result = if nested {
+                let sources = self
+                    .inputs
+                    .nested_range_sources(&fact)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                self.lower_nested_range_binding(initializer, sources, span)?
+            } else {
+                self.lower_range_call(initializer, span)?
+            };
+            let Some((view, loan, created)) = result else {
                 return Ok(Lowered::Diverged);
             };
             self.range_views.insert(symbol, view);
@@ -365,7 +400,7 @@ impl Builder<'_, '_> {
             &fact,
         );
         let Some((loan, created)) =
-            self.lower_result_call(initializer, source, span, local_policy, None)?
+            self.lower_result_call(initializer, source, span, local_policy, None, None)?
         else {
             return Ok(Lowered::Diverged);
         };
@@ -425,6 +460,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         // End pending calls and lexical child loans before their nullable views.
         self.end_pending_call_loans(span)?;
+        if self.named_range_return_cleanup(point, span)? {
+            return Ok(());
+        }
         self.end_result_bindings(point)?;
         self.end_all_views(span)?;
         self.drops_after_result_bindings(point)
@@ -434,19 +472,46 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
     ) -> Result<(), LoweringError> {
-        let ends: Vec<_> = self
-            .inputs
-            .owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|fact| fact.point() == point)
-            .copied()
-            .collect();
+        let facts = self.inputs.owned.borrow_results().ends();
+        if facts.is_empty() {
+            return Ok(());
+        }
+        let matching = |fact: &&lang_frontend::ownership_checking::BorrowBindingEndFact<
+            lang_frontend::name_resolution::UnitSymbolId,
+            UnitDropPoint,
+        >| {
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| c.binding_end_rows += 1);
+            fact.point() == point
+        };
+        #[cfg(test)]
+        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+            c.binding_end_queries += 1;
+            c.binding_end_full_scan_rows += facts.len();
+        });
+        let ends: Vec<_> = if let Some(index) = self.inputs.drop_index {
+            index
+                .binding_end_rows(point, facts)
+                .iter()
+                .filter_map(|&row| facts.get(row))
+                .filter(matching)
+                .copied()
+                .collect()
+        } else {
+            facts.iter().filter(matching).copied().collect()
+        };
         // A control transfer ends the bindings on its own path only; the fall-through path
         // still holds them (SPEC-0393).
         let transfer = matches!(point, UnitDropPoint::ControlTransfer(_));
         for fact in ends {
+            if self
+                .inputs
+                .owned
+                .nested_range_binding(fact.binding())
+                .is_some_and(|receipt| receipt.end() != point || transfer)
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
+            }
             let loan = if transfer {
                 self.borrowed.get(&fact.binding()).copied()
             } else {
@@ -529,14 +594,30 @@ impl Builder<'_, '_> {
             let Some(loan) = loan else {
                 continue;
             };
-            let span = self
+            let markers = self
                 .inputs
                 .owned
                 .borrow_results()
                 .bindings()
                 .iter()
-                .find(|b| b.binding() == fact.binding())
-                .map_or(self.inputs.span, |b| b.marker_span());
+                .map(|b| (b.binding(), b.marker_span()));
+            #[cfg(test)]
+            crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                c.binding_marker_queries += 1
+            });
+            let marker = if let Some(index) = self.inputs.drop_index {
+                index.binding_marker(fact.binding(), markers)
+            } else {
+                markers
+                    .inspect(|_| {
+                        #[cfg(test)]
+                        crate::ssa::refine::receiver_receipt::work_count::visit(|c| {
+                            c.binding_marker_scan_rows += 1
+                        });
+                    })
+                    .find_map(|(symbol, span)| (symbol == fact.binding()).then_some(span))
+            };
+            let span = marker.unwrap_or(self.inputs.span);
             // The nullable proof borrows this lexical loan's slot. Keep the
             // producer alive until its active proof has been retired on this path.
             self.end_views_of(fact.binding(), span)?;
@@ -644,281 +725,6 @@ impl Builder<'_, '_> {
         )?;
         Ok(loan)
     }
-
-    pub(super) fn statement(&mut self, statement: StatementId) -> Result<Lowered, LoweringError> {
-        let id = UnitStatementId::new(self.inputs.source_unit, statement);
-        self.child_entry(id)?;
-        if self.body.binding_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .binding_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        if self.body.aux_binding_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .aux_binding_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        if self.body.distinct_aux_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .distinct_aux_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        if self.body.later_aux_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .later_aux_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        if self.body.auxiliary_sequence_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.auxiliary_sequence_plans.enter(
-                id,
-                &self.bindings,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.interleaved_aux_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .interleaved_aux_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        if self.body.multi_binding_plans.has_entry(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if !self.dead.is_empty()
-                || self.this_dead
-                || self.bindings.values().any(|slot| {
-                    let Some(EntityType::Value(ty)) = self.body.slots.get(slot.0) else {
-                        return true;
-                    };
-                    self.types.ssa_types.get(ty.index())
-                        != Some(&crate::ssa::model::SsaTypeKind::StringOwner)
-                })
-            {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body
-                .multi_binding_plans
-                .enter(id, &self.bindings, block, self.inputs.span)?;
-        }
-        let result = self.statement_inner(statement)?;
-        let point = UnitDropPoint::AfterStatement(id);
-        if result != Lowered::Diverged {
-            self.drops(point)?;
-        } else {
-            self.unreachable_drop_points.push(point);
-        }
-        if self.body.binding_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.binding_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.aux_binding_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.aux_binding_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.distinct_aux_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.distinct_aux_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.later_aux_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.later_aux_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.auxiliary_sequence_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.auxiliary_sequence_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.interleaved_aux_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.interleaved_aux_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        if self.body.multi_binding_plans.has_completion(id) {
-            self.binding_quiescent(self.inputs.span)?;
-            if result == Lowered::Diverged {
-                return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
-            }
-            let block = self.current(self.inputs.span)?;
-            self.body.multi_binding_plans.complete(
-                id,
-                &self.bindings,
-                &self.dead,
-                &self.consumed_drops,
-                block,
-                self.inputs.span,
-            )?;
-        }
-        self.child_completion(id, result)?;
-        self.fresh_source_completion(id, result)?;
-        Ok(result)
-    }
-    pub(super) fn binding_quiescent(&self, span: Span) -> Result<(), LoweringError> {
-        if !self.borrowed.is_empty()
-            || !self.result_source_loans.is_empty()
-            || !self.pending_call_loans.is_empty()
-            || !self.range_views.is_empty()
-            || !self.short_ranges.is_empty()
-            || !self.capture_loans.is_empty()
-            || !self.pending_views.is_empty()
-            || !self.active_views.is_empty()
-            || !self.loops.is_empty()
-            || !self.temporaries.is_empty()
-            || self
-                .block
-                .and_then(|block| self.narrowed.get(&block))
-                .is_some_and(|entries| !entries.is_empty())
-            || self.receiver.is_some()
-        {
-            return Err(error(LoweringErrorKind::InvalidModel, span));
-        }
-        Ok(())
-    }
 }
+
+mod statement_receipts;

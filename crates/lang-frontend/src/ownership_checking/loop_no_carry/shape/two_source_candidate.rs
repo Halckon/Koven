@@ -71,37 +71,6 @@ const SOURCE: &str = "fun view(source:String):borrow String from source=source\n
 #[test]
 fn distinct_source_counter_syntax_stays_outside_production_selection() {
     assert_eq!(probe(SOURCE), (false, true));
-    // Genuine frontend rejection remains the public result, despite syntax exploration.
-    use crate::{
-        name_resolution::resolve_names,
-        ownership_checking::check_ownership,
-        type_checking::{check_types, standard_environments},
-    };
-    for (source, accepted) in [
-        (SOURCE.to_owned(), false),
-        (SOURCE.replace("view(right)", "view(left)"), true),
-    ] {
-        let mut sources = SourceMap::new();
-        let id = sources
-            .add_source("production-boundary.ko", source)
-            .unwrap();
-        let parsed = parse_file(&sources, &lex(&sources, id).unwrap()).unwrap();
-        let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &environment).unwrap();
-        assert!(names.diagnostics().is_empty());
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-        assert_eq!(owned.diagnostics().is_empty(), accepted);
-        if !accepted {
-            assert!(
-                owned
-                    .diagnostics()
-                    .iter()
-                    .any(|d| d.code().to_string() == "L0164")
-            );
-        }
-    }
     assert_eq!(
         probe(&SOURCE.replace("view(right)", "view(left)")),
         (true, false)
@@ -128,16 +97,13 @@ fn distinct_source_counter_syntax_stays_outside_production_selection() {
     );
 }
 
-#[cfg(feature = "loan-observation-test-support")]
 #[test]
 fn actual_unit_rejection_cannot_publish_candidate_authority() {
     use crate::{
         name_resolution::{
             SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
         },
-        ownership_checking::{
-            check_compilation_unit_ownership, legacy_ownership_eq, with_loan_observation,
-        },
+        ownership_checking::check_compilation_unit_ownership,
         type_checking::{check_compilation_unit_types, standard_environments},
     };
     for (source, accepted) in [
@@ -164,16 +130,20 @@ fn actual_unit_rejection_cannot_publish_candidate_authority() {
                 .unwrap()
                 .validate()
                 .unwrap();
-            let analyze = |enabled| {
-                with_loan_observation(enabled, || {
-                    check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
-                        .unwrap()
-                })
+            let analyze = || {
+                check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap()
             };
-            let observed = analyze(true);
-            let unobserved = analyze(false);
-            assert!(legacy_ownership_eq(&observed, &unobserved));
-            for owned in [observed, unobserved] {
+            #[cfg(feature = "loan-observation-test-support")]
+            let products = {
+                use crate::ownership_checking::{legacy_ownership_eq, with_loan_observation};
+                let observed = with_loan_observation(true, analyze);
+                let unobserved = with_loan_observation(false, analyze);
+                assert!(legacy_ownership_eq(&observed, &unobserved));
+                [observed, unobserved]
+            };
+            #[cfg(not(feature = "loan-observation-test-support"))]
+            let products = [analyze()];
+            for owned in products {
                 assert_eq!(owned.diagnostics().is_empty(), accepted);
                 assert!(owned.no_carry_loops().is_empty());
                 assert!(owned.no_carry_branches().is_empty());

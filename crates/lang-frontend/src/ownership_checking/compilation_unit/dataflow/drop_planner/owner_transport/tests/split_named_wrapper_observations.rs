@@ -344,6 +344,6 @@ fn inspect_source(
     checker.constant_control = false;
     let drop_analysis = checker.run().unwrap();
     assert!(drop_analysis.deferred.is_empty());
-    assert!(checker.primitive_deferred.is_empty());
+    assert!(checker.checker_deferred.is_empty());
     inspect(&checker);
 }

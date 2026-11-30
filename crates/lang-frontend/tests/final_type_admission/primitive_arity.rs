@@ -5,7 +5,7 @@ use lang_frontend::{
     name_resolution::NameEnvironment,
     type_checking::{
         FinalTypeAdmissionError, IntrinsicCallable, TypeEnvironment,
-        complete_compilation_unit_types, complete_file_types,
+        complete_compilation_unit_types,
     },
 };
 
@@ -278,15 +278,6 @@ fn same_spelling_non_intrinsic_external_retains_deferred_call_rejection() {
         .unwrap();
         assert_eq!(complete, [expected]);
     };
-    let names = resolve_names(&sources, &file, &environment).unwrap();
-    let typed = check_types(&sources, &file, &names, &types).unwrap();
-    assert!(typed.ownership_primitives().is_empty());
-    check(
-        typed.diagnostics(),
-        rejected(complete_file_types(&sources, &file, &names, &types, &typed).map(|_| ())),
-        "replace",
-        "type checking could not complete: overload selection is unresolved",
-    );
     for input in [
         SourceUnitInput::new("root", "external.ko", source, &file),
         SourceUnitInput::memory_document(source, &file),

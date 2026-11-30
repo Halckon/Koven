@@ -965,6 +965,7 @@ fn writes_on_boolean_edge(
     Ok(retained)
 }
 
+#[cfg(test)]
 /// Preserve invalidation on any incoming normal control edge.
 pub(super) fn merge_flow_versions<K: Copy + Ord>(
     left: &BTreeMap<K, u64>,

@@ -1,4 +1,4 @@
-//! Diagnostic-only local alias provenance. Never a closure holder or loan proof.
+//! Diagnostic-only alias provenance. Never a closure holder or loan proof.
 use super::{Checker, State};
 
 mod coverage;
@@ -18,6 +18,9 @@ pub(super) struct EscapeWitnesses {
     pub(super) known_bindings: BTreeSet<UnitSymbolId>,
     pub(super) coverage: BTreeMap<UnitExpressionId, Coverage>,
     pub(super) mutable_locals: BTreeSet<UnitSymbolId>,
+    // Ordinary positive evidence may survive an opaque For. It never gives
+    // that frame Known coverage or a mutable shadow publication permit.
+    pub(super) opaque_for_positive: BTreeSet<UnitSymbolId>,
     pub(super) results: BTreeMap<UnitExpressionId, BTreeSet<UnitExpressionId>>,
 }
 
@@ -26,6 +29,7 @@ static EMPTY_ESCAPE_WITNESSES: EscapeWitnesses = EscapeWitnesses {
     known_bindings: BTreeSet::new(),
     coverage: BTreeMap::new(),
     mutable_locals: BTreeSet::new(),
+    opaque_for_positive: BTreeSet::new(),
     results: BTreeMap::new(),
 };
 
@@ -55,6 +59,22 @@ impl std::ops::DerefMut for EscapeWitnessSlot {
 }
 
 impl EscapeWitnessSlot {
+    pub(super) fn forget_expression(&mut self, expression: UnitExpressionId) {
+        if let Some(facts) = self.0.as_mut() {
+            facts.coverage.remove(&expression);
+            facts.results.remove(&expression);
+        }
+    }
+
+    pub(super) fn retain_bindings(&mut self, mut keep: impl FnMut(&UnitSymbolId) -> bool) {
+        if let Some(facts) = self.0.as_mut() {
+            facts.bindings.retain(|symbol, _| keep(symbol));
+            facts.mutable_locals.retain(&mut keep);
+            facts.opaque_for_positive.retain(&mut keep);
+            facts.known_bindings.retain(&mut keep);
+        }
+    }
+
     pub(super) fn merge(&mut self, other: Self) {
         match (&mut self.0, other.0) {
             (Some(left), Some(right)) => left.merge(*right),
@@ -100,8 +120,11 @@ impl EscapeWitnesses {
         for (symbol, witnesses) in other.bindings {
             self.bindings.entry(symbol).or_default().extend(witnesses);
         }
+        self.opaque_for_positive.extend(other.opaque_for_positive);
         for symbol in mutable_symbols.difference(&self.mutable_locals) {
-            self.bindings.remove(symbol);
+            if !self.opaque_for_positive.contains(symbol) {
+                self.bindings.remove(symbol);
+            }
         }
     }
 }
@@ -126,6 +149,25 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// Check a successfully evaluated transfer, after the ordinary
+    /// availability / ownership checks. A frozen witness need not still have
+    /// a holder and never serves as a runtime ownership fact.
+    pub(super) fn reject_result_escape_witness(
+        &mut self,
+        expression: crate::ast::ExpressionId,
+        state: &State,
+    ) -> Result<(), super::OwnershipCheckingError> {
+        if let Some(witnesses) = state
+            .escape_witnesses
+            .results
+            .get(&self.unit_expression(expression))
+            && !witnesses.is_empty()
+        {
+            self.reject_borrowed_closure_roots(expression, state, witnesses.clone())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn escape_result_witnesses(
         &self,
         expression: crate::ast::ExpressionId,
@@ -251,6 +293,59 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+mod conditional_for;
+mod conditional_while;
+pub(super) use conditional_for::ConditionalForExit;
+mod for_exit;
+pub(super) use for_exit::IterationWitness;
+
+impl Checker<'_> {
+    /// Classify only a direct, typed canonical List form and an ordinary
+    /// positional 0/1 argument shape. No lookup or proof by callee spelling.
+    pub(super) fn nullable_witness_list_count(
+        &self,
+        source: crate::ast::ExpressionId,
+    ) -> Option<usize> {
+        use crate::{
+            parser::Expression,
+            type_checking::{BuiltinType, UnitTypeKind},
+        };
+        let Expression::Call { arguments, .. } =
+            self.parsed.ast().expressions().get(source).ok()?.payload()
+        else {
+            return None;
+        };
+        if arguments.len() > 1
+            || arguments
+                .iter()
+                .any(|arg| arg.mode_marker.is_some() || arg.named_prefix.is_some())
+        {
+            return None;
+        }
+        let (_, element) = self
+            .indexed_list_forms()?
+            .get(&self.unit_expression(source))?
+            .as_ref()?;
+        if self.typed.types().get(*element) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
+            return None;
+        }
+        if let [arg] = arguments.as_slice()
+            && !matches!(
+                self.parsed
+                    .ast()
+                    .expressions()
+                    .get(arg.value)
+                    .ok()?
+                    .payload(),
+                Expression::Literal(_)
+            )
+        {
+            return None;
+        }
+        Some(arguments.len())
     }
 }
 

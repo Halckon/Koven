@@ -12,7 +12,7 @@ use storage::{
     tagged_construct_contract, tagged_payload_place_contract,
 };
 
-use scalar::{comparison_contract, float_contract};
+use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
 use text::{string_binary_contract, string_from_scalar_contract, string_literal_contract};
 
 use super::borrow_result_support::verify_range as range;
@@ -149,6 +149,19 @@ pub(super) fn verify_operation(
             value_type(function, *operand).is_some_and(|ty| is_boolean(module, ty))
                 && single_value_result(&results).is_some_and(|ty| is_boolean(module, ty))
         }
+        Operation::DirectCall {
+            callee,
+            receiver: None,
+            arguments,
+        } if arguments.iter().take(2).any(|arg| {
+            super::verify::scoped_owning_callable::is_carrier(module, function, *arg)
+        }) =>
+        {
+            results.is_empty()
+                && super::verify::scoped_owning_callable::direct_worker_arguments(
+                    module, function, *callee, arguments,
+                )
+        }
         Operation::DirectCall { .. } => {
             direct_call_contract(module, function, instruction, &results)
         }
@@ -174,10 +187,27 @@ pub(super) fn verify_operation(
             thunk,
             captures,
         } => closure_construct_contract(module, function, *closure, *thunk, captures, &results),
+        Operation::PackScopedOwningCallable { payload } => {
+            super::verify::scoped_owning_callable::verify_pack(module, function, *payload, &results)
+        }
+        Operation::WrapScopedOwningCallable { body } => {
+            super::verify::scoped_owning_callable::verify_wrap(module, function, *body, &results)
+        }
         Operation::CallableInvoke {
             callable,
             arguments,
-        } => callable_invoke_contract(module, function, *callable, arguments, &results),
+        } => {
+            let scoped = super::verify::scoped_owning_callable::is_carrier(
+                module,
+                function,
+                EntityId::Value(*callable),
+            );
+            if scoped {
+                arguments.is_empty() && results.is_empty()
+            } else {
+                callable_invoke_contract(module, function, *callable, arguments, &results)
+            }
+        }
         Operation::CallableViewOf { source } => {
             callable::view_of_contract(module, function, *source, &results)
         }
@@ -808,50 +838,6 @@ fn container_replace_contract(
         && kind.elements_are_mutable()
         && value_type(function, index).is_some_and(|ty| is_koven_int(module, ty))
         && value_type(function, value) == Some(element)
-}
-
-fn binary_contract(
-    module: &Module,
-    function: &Function,
-    operator: BinaryOperator,
-    left: ValueId,
-    right: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let left = value_type(function, left);
-    let right = value_type(function, right);
-    let Some(result) = single_value_result(results) else {
-        return false;
-    };
-    if left != right {
-        return false;
-    }
-    match operator {
-        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
-            left == Some(result)
-                && matches!(module.type_kind(result), Some(SsaTypeKind::Integer { .. }))
-        }
-        BinaryOperator::Equal => is_equality_type(module, left) && is_boolean(module, result),
-        BinaryOperator::LessThan => is_integer(module, left) && is_boolean(module, result),
-    }
-}
-
-fn checked_arithmetic_contract(
-    module: &Module,
-    function: &Function,
-    left: ValueId,
-    right: ValueId,
-    results: &[EntityType],
-) -> bool {
-    let left = value_type(function, left);
-    let right = value_type(function, right);
-    let [EntityType::Value(result), EntityType::Value(failed)] = results else {
-        return false;
-    };
-    left == right
-        && left == Some(*result)
-        && is_integer(module, left)
-        && is_boolean(module, *failed)
 }
 
 pub(in crate::ssa) fn integer_fits(value: i128, bits: u16, signed: bool) -> bool {

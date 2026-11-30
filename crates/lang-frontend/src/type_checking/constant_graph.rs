@@ -1,3 +1,4 @@
+#[cfg(test)]
 pub(super) fn cyclic_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     collect_components(edges, false)
 }

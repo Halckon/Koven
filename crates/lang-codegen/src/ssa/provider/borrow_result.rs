@@ -1,33 +1,55 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
+mod branch_child;
+mod branch_child_named;
+mod closed_range_join;
+mod derived_break;
+pub(in crate::ssa) use derived_break::DerivedReturns;
 mod entry_string;
+mod fatal_range_arm;
+mod lexical_end;
+#[cfg(test)]
+mod lexical_end_work;
+mod lexical_marker;
+mod local_range_binding;
+mod loop_observers;
+#[cfg(test)]
+mod marker_scope_work;
+mod named_range_tail;
+pub(in crate::ssa) mod nullable_entry_return;
 mod nullable_presence;
-
-pub(in crate::ssa) use entry_string::forwards_string_entry;
-use entry_string::string_entry_block_return;
-
+#[cfg(test)]
+mod parsed_source_work;
+#[cfg(test)]
+mod prefix_scan_work;
+mod range_prefix;
+mod string_result_observers;
+use super::{
+    bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
+    single_continuation_declaration,
+};
 use crate::ssa::borrow_result_support::{CallAccess, local_if, ordinary_local};
 use crate::ssa::unit_lower::*;
+pub(in crate::ssa) use entry_string::forwards_string_entry;
+use entry_string::string_entry_block_return;
 use lang_frontend::ownership_checking::UnitPreflightFacts;
 use lang_frontend::{
     ownership_checking::{
-        BorrowBindingFact, BorrowBindingStorage, BorrowSourceLoan, OwnershipBindingKind,
-        UnitLoanTarget,
+        BorrowBindingFact, BorrowBindingStorage, BorrowSourceLoan, NamedRangeLoopTransfer,
+        OwnershipBindingKind, UnitLoanTarget,
     },
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, IntrinsicTypeConstructor,
         UnitAggregateProjectionReceiver, UnitCallDescriptor, UnitCallTarget, UnitCallableSignature,
     },
 };
-
-use super::{
-    bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
-    single_continuation_declaration,
-};
+use local_range_binding::{exact_range_loop_transfer_arm, is_local_range_binding};
+use string_result_observers::{admit_string_result_observers, extend_observer_returns};
 pub(in crate::ssa) fn validate_declarations(
     parsed: &[&lang_frontend::parser::ParsedFile],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
     owned: &dyn UnitPreflightFacts,
+    nullable_entry_returns: Option<&nullable_entry_return::Plans>,
 ) -> Result<(), LoweringError> {
     for callable in typed
         .signatures()
@@ -48,7 +70,10 @@ pub(in crate::ssa) fn validate_declarations(
                 .ok_or_else(|| {
                     lowering_error(LoweringErrorKind::MissingFact, contract.marker_span())
                 })?;
-            if string_entry_block_return(file, names, typed, owned, callable).is_none()
+            let indexed_entry = matches!(callable.target(), UnitCallableTarget::Declaration(id)
+                if nullable_entry_returns.is_some_and(|plans| plans.admits(id)));
+            if !indexed_entry
+                && string_entry_block_return(file, names, typed, owned, callable).is_none()
                 && !branch_declaration::allows(file, names, typed, owned, callable)
                 && !nested_declaration::allows(file, names, typed, owned, callable)
                 && !bounded_declaration::allows(file, names, typed, owned, callable)
@@ -60,7 +85,7 @@ pub(in crate::ssa) fn validate_declarations(
             if !matches!(contract.origin(), BorrowReturnOrigin::Parameter(index) if callable.parameters().get(index).is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow))
                     || callable.receiver().is_some()
                     || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
-                    || !owned.borrow_return_origins().iter().any(|fact| {
+                    || !indexed_entry && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
                             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.element().is_none())
                     })
@@ -74,7 +99,6 @@ pub(in crate::ssa) fn validate_declarations(
     }
     Ok(())
 }
-
 // These binding shapes have dedicated lowering checks. Other bindings still require
 // the older whole-function CFG frontier, including RangeView and carrier aliases.
 fn has_dedicated_binding_path(
@@ -224,204 +248,6 @@ fn has_dedicated_binding_path(
             && typed.map_iteration(statement).is_some()
     }))
 }
-
-// The lexical exception applies only to descriptor owners and direct metadata
-// children that the refine range builder can recognize.
-fn is_local_range_binding(
-    file: &lang_frontend::parser::ParsedFile,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
-    fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
-) -> bool {
-    let source_unit = fact.binding().source_unit();
-    if fact.initializer().source_unit() != source_unit
-        || !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root())
-    {
-        return false;
-    }
-    let Ok(expression) = crate::ssa::borrow_result_support::ungroup(
-        file,
-        fact.initializer().expression(),
-        fact.marker_span(),
-    ) else {
-        return false;
-    };
-    let id = UnitExpressionId::new(source_unit, expression);
-    let ty = typed.expression_type(id);
-    if ty != typed.symbol_type(fact.binding())
-        || !matches!(
-            ty.and_then(|ty| typed.types().get(ty)),
-            Some(UnitTypeKind::Intrinsic {
-                constructor: IntrinsicTypeConstructor::View,
-                ..
-            })
-        )
-    {
-        return false;
-    }
-    match fact.storage() {
-        BorrowBindingStorage::NewRangeDescriptor => {
-            fact.source_loan().is_some_and(|loan| loan.call() == id)
-                && typed.call(id).is_some_and(|call| {
-                    matches!(call.result_source(), CallableResultSource::Carrier(_))
-                })
-        }
-        BorrowBindingStorage::BorrowedCarrierMetadata if fact.source_loan().is_none() => {
-            let Some(parent) = fact
-                .parent()
-                .filter(|parent| parent.source_unit() == source_unit)
-            else {
-                return false;
-            };
-            let bindings = owned.borrow_results().bindings();
-            let Ok(index) = bindings.binary_search_by_key(&parent, |binding| binding.binding())
-            else {
-                return false;
-            };
-            let parent_fact = &bindings[index];
-            parent_fact.storage() == BorrowBindingStorage::NewRangeDescriptor
-                && parent_fact.origin() == fact.origin()
-                && typed.symbol_type(parent) == ty
-                && file.ast().expressions().get(expression).is_ok_and(|node| {
-                    matches!(node.payload(), Expression::Name)
-                        && names.names().references().iter().any(|reference| {
-                            reference.source_unit() == source_unit
-                                && reference.span() == node.span()
-                                && reference.target() == &UnitReferenceTarget::Symbol(parent)
-                        })
-                })
-        }
-        _ => false,
-    }
-}
-
-/// The canonical string operations observe the existing result loan. A return
-/// may cross the binding only at a frontend-published loan end.
-fn admit_string_result_observers(
-    file: &lang_frontend::parser::ParsedFile,
-    names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
-) -> Option<std::collections::BTreeSet<usize>> {
-    use lang_frontend::parser::{BinaryOperator, WhenCondition};
-
-    let mut allowed = std::collections::BTreeSet::new();
-    let builtin = |expression| {
-        let id = UnitExpressionId::new(fact.binding().source_unit(), expression);
-        match typed
-            .expression_type(id)
-            .and_then(|ty| typed.types().get(ty))
-        {
-            Some(UnitTypeKind::Builtin(builtin)) => Some(*builtin),
-            _ => None,
-        }
-    };
-    if fact.storage() != BorrowBindingStorage::BorrowedStorage || fact.source_loan().is_none() {
-        return None;
-    }
-    let string = builtin(fact.initializer().expression()) == Some(BuiltinType::String)
-        && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root());
-    if !string {
-        return None;
-    }
-    let expressions = file.ast().expressions();
-    let root = |expression| {
-        crate::ssa::borrow_result_support::ungroup(file, expression, fact.marker_span()).ok()
-    };
-    let references = names
-        .names()
-        .references()
-        .iter()
-        .filter(|reference| {
-            reference.source_unit() == fact.binding().source_unit()
-                && reference.target() == &UnitReferenceTarget::Symbol(fact.binding())
-        })
-        .map(|reference| (reference.span().start(), reference.span().end()))
-        .collect::<std::collections::BTreeSet<_>>();
-    let observes_binding = |expression| {
-        root(expression)
-            .and_then(|leaf| expressions.get(leaf).ok())
-            .is_some_and(|node| {
-                matches!(node.payload(), Expression::Name)
-                    && references.contains(&(node.span().start(), node.span().end()))
-            })
-    };
-    let comparison = |expression| {
-        builtin(expression) == Some(BuiltinType::Boolean)
-            && root(expression)
-                .and_then(|leaf| expressions.get(leaf).ok())
-                .is_some_and(|node| {
-                    matches!(
-                        node.payload(),
-                        Expression::Binary {
-                            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
-                            left,
-                            right,
-                            ..
-                        } if builtin(*left) == Some(BuiltinType::String)
-                            && builtin(*right) == Some(BuiltinType::String)
-                            && (observes_binding(*left) || observes_binding(*right))
-                    )
-                })
-    };
-    for (expression, node) in expressions.iter() {
-        let admitted = match node.payload() {
-            Expression::Binary { .. } => comparison(expression),
-            Expression::If { condition, .. } => comparison(*condition),
-            Expression::When { subject: Some(subject), entries, .. } => {
-                builtin(*subject) == Some(BuiltinType::String)
-                    && observes_binding(*subject)
-                    && entries.iter().all(|entry| {
-                        entry.conditions.iter().all(|condition| {
-                            matches!(condition, WhenCondition::Expression(selector)
-                                if root(*selector)
-                                    .and_then(|leaf| expressions.get(leaf).ok())
-                                    .is_some_and(|node| matches!(node.payload(), Expression::String { .. })))
-                        })
-                    })
-            }
-            _ => false,
-        };
-        if admitted {
-            allowed.insert(expression.index());
-        }
-    }
-    Some(allowed)
-}
-
-fn extend_observer_returns(
-    file: &lang_frontend::parser::ParsedFile,
-    owned: &dyn UnitPreflightFacts,
-    fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
-    allowed: &mut std::collections::BTreeSet<usize>,
-) {
-    if !allowed.is_empty() {
-        allowed.extend(
-            owned
-                .borrow_results()
-                .ends()
-                .iter()
-                .filter(|end| end.binding() == fact.binding())
-                .filter_map(|end| match end.point() {
-                    UnitDropPoint::ControlTransfer(expression)
-                        if expression.source_unit() == fact.binding().source_unit()
-                            && file
-                                .ast()
-                                .expressions()
-                                .get(expression.expression())
-                                .is_ok_and(|node| {
-                                    matches!(node.payload(), Expression::Return { .. })
-                                }) =>
-                    {
-                        Some(expression.expression().index())
-                    }
-                    _ => None,
-                }),
-        );
-    }
-}
-
 fn scope_has_binding(
     file: &lang_frontend::parser::ParsedFile,
     scope: StatementId,
@@ -433,56 +259,111 @@ fn scope_has_binding(
         }))
     })
 }
+#[derive(Default)]
+struct ScopeIndexes<'facts> {
+    branch_children: std::cell::OnceCell<branch_child::Index<'facts>>,
+    named_branches: branch_child_named::Authorities,
+    derived_breaks: std::collections::HashMap<UnitSymbolId, Option<derived_break::Control>>,
+    prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
+    ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
+    markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
+    fatal_bodies: fatal_range_arm::Bodies,
+    fresh_list_borrows: std::cell::OnceCell<
+        std::collections::HashMap<
+            UnitSymbolId,
+            &'facts lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+        >,
+    >,
+}
+struct BindingControls<'check, 'facts> {
+    allowed: Option<std::collections::BTreeSet<usize>>,
+    observer_loops: &'check std::collections::BTreeSet<usize>,
+    scope_indexes: Option<&'check ScopeIndexes<'facts>>,
+}
 
-fn validate_binding(
+fn validate_binding<'facts>(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
+    owned: &'facts dyn UnitPreflightFacts,
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
-    mut allowed_controls: Option<std::collections::BTreeSet<usize>>,
-    observer_loops: &std::collections::BTreeSet<usize>,
+    controls: BindingControls<'_, 'facts>,
 ) -> Result<(), LoweringError> {
+    let BindingControls {
+        allowed: mut allowed_controls,
+        observer_loops,
+        scope_indexes,
+    } = controls;
     if file.source_id() != fact.marker_span().source_id() {
         return Err(lowering_error(
             LoweringErrorKind::MissingFact,
             fact.marker_span(),
         ));
     }
-    let prefixes = owned
-        .borrow_results()
-        .range_uses()
+    #[cfg(test)]
+    prefix_scan_work::visit(0);
+    let rows = owned.borrow_results().range_uses();
+    let standalone;
+    let calls = if let Some(indexes) = scope_indexes {
+        indexes
+            .prefixes
+            .get_or_init(|| range_prefix::CallPrefixes::build(rows))
+            .matching(fact.binding().source_unit(), fact.origin())
+    } else {
+        standalone = range_prefix::walk_matching(rows, fact.binding().source_unit(), fact.origin());
+        &standalone
+    };
+    let prefixes = calls
         .iter()
-        .filter_map(|use_fact| {
-            let lang_frontend::ownership_checking::RangeUseSite::Call(call) = use_fact.site()
-            else {
-                return None;
-            };
-            (use_fact.origin() == fact.origin()
-                && call.source_unit() == fact.binding().source_unit())
-            .then(|| {
-                file.ast()
-                    .expressions()
-                    .get(call.expression())
-                    .ok()
-                    .map(|node| node.span())
-            })
-            .flatten()
+        .filter_map(|call| {
+            file.ast()
+                .expressions()
+                .get(call.expression())
+                .ok()
+                .map(|node| node.span())
         })
         .collect::<Vec<_>>();
     let bindings = owned.borrow_results().bindings();
     let ends_at = |binding: UnitSymbolId, scope| {
+        #[cfg(test)]
+        lexical_end_work::visit(0);
         let expected_end =
             UnitDropPoint::AfterStatement(UnitStatementId::new(binding.source_unit(), scope));
-        let mut ends = owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|end| end.binding() == binding);
-        ends.next().is_some_and(|end| end.point() == expected_end) && ends.next().is_none()
+        let ends = owned.borrow_results().ends();
+        let matches = if let Some(indexes) = scope_indexes {
+            indexes
+                .ends
+                .get_or_init(|| lexical_end::LexicalEnds::build(ends))
+                .ends_at(binding, expected_end)
+        } else {
+            lexical_end::walk_ends_at(ends, binding, expected_end)
+        };
+        #[cfg(test)]
+        if matches {
+            lexical_end_work::visit(2);
+        }
+        matches
+    };
+    let binding_at_marker = |marker| {
+        #[cfg(test)]
+        marker_scope_work::visit(0);
+        let found = if let Some(indexes) = scope_indexes {
+            indexes
+                .markers
+                .get_or_init(|| lexical_marker::LexicalMarkers::build(bindings))
+                .ordinal(marker)
+                .and_then(|ordinal| bindings.get(ordinal))
+        } else {
+            lexical_marker::walk_matching(bindings, marker)
+        };
+        #[cfg(test)]
+        if found.is_some() {
+            marker_scope_work::visit(2);
+        }
+        found
     };
     let scope_member = |marker, scope, metadata| {
-        let Some(other) = bindings.iter().find(|other| other.marker_span() == marker) else {
+        let Some(other) = binding_at_marker(marker) else {
             return false;
         };
         if other.origin() != fact.origin() || !ends_at(other.binding(), scope) {
@@ -516,6 +397,42 @@ fn validate_binding(
         fact.marker_span(),
         |marker, scope| scope_member(marker, scope, false),
     );
+    if let (Some(scope), Some(indexes), Some(allowed)) =
+        (scope, scope_indexes, &mut allowed_controls)
+        && let Some(control) = branch_child::candidate(file, scope)
+        && let Some(control) = branch_child::admitted(
+            file,
+            names,
+            typed,
+            indexes
+                .branch_children
+                .get_or_init(|| branch_child::Index::build(names, owned)),
+            fact,
+            (scope, control),
+            None,
+        )
+    {
+        allowed.insert(control.index());
+    }
+    branch_child_named::allow(scope_indexes, fact.binding(), &mut allowed_controls);
+    derived_break::allow(scope_indexes, fact.binding(), &mut allowed_controls);
+    loop_observers::allow((
+        file,
+        names,
+        typed,
+        owned,
+        fact,
+        scope,
+        scope_indexes,
+        &mut allowed_controls,
+    ));
+    if let (Some(scope), Some(indexes), Some(allowed)) =
+        (scope, scope_indexes, &mut allowed_controls)
+        && let Some(control) =
+            fatal_range_arm::admit(file, names, typed, fact, scope, &indexes.fatal_bodies)
+    {
+        allowed.insert(control.index());
+    }
     let builtin = |expression| match typed
         .expression_type(UnitExpressionId::new(
             fact.binding().source_unit(),
@@ -582,9 +499,7 @@ fn validate_binding(
                     &builtin,
                     &|id| call_allowed(id, CallAccess::ReadOnly),
                     |block, marker| {
-                        let Some(other) =
-                            bindings.iter().find(|other| other.marker_span() == marker)
-                        else {
+                        let Some(other) = binding_at_marker(marker) else {
                             return false;
                         };
                         match other.storage() {
@@ -734,6 +649,36 @@ fn validate_binding(
         crate::ssa::borrow_result_support::no_carry::siblings(file, owned, fact);
     let closed_whiles =
         crate::ssa::borrow_result_support::closed_while::following(file, typed, owned, fact);
+    let fresh = scope_indexes
+        .and_then(|indexes| {
+            indexes
+                .fresh_list_borrows
+                .get_or_init(|| owned.fresh_list_body_borrows())
+                .get(&fact.binding())
+        })
+        .filter(|plan| {
+            plan.permits_fresh_local_borrow(fact.binding(), fact.initializer(), fact.origin())
+        });
+    if let Some(guard) = fresh.and_then(|plan| {
+        plan.fresh_local_borrow_guard(fact.binding(), fact.initializer(), fact.origin())
+    }) && guard.source_unit() == fact.binding().source_unit()
+    {
+        allowed_controls
+            .get_or_insert_with(Default::default)
+            .insert(guard.expression().index());
+    }
+    // A terminal is eligible only with the same sealed binding and two distinct Move sites.
+    if let Some((jump, early, tail)) = fresh.and_then(|plan| {
+        plan.fresh_local_borrow_terminal(fact.binding(), fact.initializer(), fact.origin())
+    }) && early != tail
+        && [jump, early, tail]
+            .into_iter()
+            .all(|id| id.source_unit() == fact.binding().source_unit())
+    {
+        allowed_controls
+            .get_or_insert_with(Default::default)
+            .insert(jump.expression().index());
+    }
     crate::ssa::borrow_result_support::binding(
         file,
         fact.marker_span(),
@@ -762,6 +707,9 @@ fn validate_binding(
                 return true;
             }
             let statement = UnitStatementId::new(fact.binding().source_unit(), statement);
+            if fresh.is_some_and(|plan| plan.descriptor().statement() == statement) {
+                return true;
+            }
             owned.map_iterations().iter().any(|plan| {
                 plan.descriptor().statement() == statement && plan.source() == Some(fact.origin())
             })
@@ -776,116 +724,22 @@ fn validate_binding(
     Ok(())
 }
 
-impl UnitExpressionLowerer<'_> {
-    pub(in crate::ssa) fn lower_result_binding(
-        &mut self,
-        symbol: UnitSymbolId,
-        initializer: ExpressionId,
-        span: Span,
-    ) -> Result<LoweredValue, LoweringError> {
-        let id = UnitExpressionId::new(self.source_unit, initializer);
-        let fact = self
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        // Only direct root Borrow parameter aliases remain here (SPEC-0393).
-        let origin = match fact.origin() {
-            UnitLoanTarget::Place(origin)
-                if fact.storage() == BorrowBindingStorage::BorrowedStorage
-                    && fact.source_loan().is_none()
-                    && fact.parent().is_none()
-                    && origin.is_root() =>
-            {
-                origin
-            }
-            _ => {
-                // Preserve the legacy diagnostic for shapes that cannot lower on this route.
-                validate_binding(
-                    self.parsed,
-                    self.names,
-                    self.typed,
-                    self.owned,
-                    fact,
-                    None,
-                    &Default::default(),
-                )?;
-                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-            }
-        };
-        if self.direct_name_symbol(initializer, span)? != Some(origin.root()) {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        let Some(source) = self.borrow_bindings.get(&origin.root()).copied() else {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let ty = EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: self.expression_ssa_type(initializer, span)?,
-        };
-        if self
-            .function
-            .entity(EntityId::Loan(source))
-            .map(|data| data.ty)
-            != Some(ty)
-        {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        let (_, results) = self
-            .function
-            .append_instruction(
-                self.block,
-                Operation::SharedReborrow { source },
-                vec![ty],
-                Origin::Source(span),
-            )
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-        let EntityId::Loan(loan) = results[0] else {
-            return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
-        };
-        self.borrow_bindings.insert(symbol, loan);
-        Ok(LoweredValue::Unit)
-    }
+mod legacy_binding;
 
-    pub(in crate::ssa) fn end_result_bindings(
-        &mut self,
-        point: UnitDropPoint,
-    ) -> Result<(), LoweringError> {
-        let ends = self
-            .owned
-            .borrow_results()
-            .ends()
-            .iter()
-            .filter(|fact| fact.point() == point)
-            .copied()
-            .collect::<Vec<_>>();
-        for fact in ends {
-            let Some(loan) = self.borrow_bindings.remove(&fact.binding()) else {
-                continue;
-            };
-            let span = self
-                .function
-                .entity(EntityId::Loan(loan))
-                .ok_or_else(|| {
-                    lowering_error(LoweringErrorKind::MissingFact, self.function.origin.span())
-                })?
-                .origin
-                .span();
-            self.function
-                .append_instruction(
-                    self.block,
-                    Operation::BorrowEnd { loan },
-                    Vec::new(),
-                    Origin::Source(span),
-                )
-                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-        }
-        Ok(())
+fn binding_parsed_sources<'a>(
+    parsed: &[&'a ParsedFile],
+) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {
+    let mut by_source = std::collections::HashMap::with_capacity(parsed.len());
+    for &file in parsed {
+        #[cfg(test)]
+        parsed_source_work::visit(1);
+        // Preserve the previous first-match walk, including duplicate IDs.
+        by_source.entry(file.source_id()).or_insert(file);
     }
+    by_source
 }
 
+#[cfg(test)]
 pub(crate) fn validate_bindings(
     parsed: &[&lang_frontend::parser::ParsedFile],
     names: &ValidatedCompilationUnitNames,
@@ -893,21 +747,38 @@ pub(crate) fn validate_bindings(
     owned: &dyn UnitPreflightFacts,
     legacy_gate: bool,
 ) -> Result<(), LoweringError> {
+    validate_bindings_for_ordinary(parsed, names, typed, owned, legacy_gate, false).map(drop)
+}
+
+pub(in crate::ssa) fn validate_bindings_for_ordinary(
+    parsed: &[&ParsedFile],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitPreflightFacts,
+    legacy_gate: bool,
+    allow_derived_returns: bool,
+) -> Result<DerivedReturns, LoweringError> {
+    let mut files_by_source = None;
     let bindings: Vec<_> = owned
         .borrow_results()
         .bindings()
         .iter()
         .map(|fact| {
-            let file = parsed
-                .iter()
-                .copied()
-                .find(|file| file.source_id() == fact.marker_span().source_id());
+            #[cfg(test)]
+            parsed_source_work::visit(0);
+            let file = files_by_source
+                .get_or_insert_with(|| binding_parsed_sources(parsed))
+                .get(&fact.marker_span().source_id())
+                .copied();
+            #[cfg(test)]
+            if file.is_some() {
+                parsed_source_work::visit(2);
+            }
             let policy = file.and_then(|file| ordinary_local::policy(file, typed, owned, fact));
             (fact, file, policy)
         })
         .collect();
-    // Each initializer keeps its own proof. A sibling may use it only through
-    // the ordinary lexical disjointness walk.
+    // Siblings may reuse initializer proof only through the lexical disjointness walk.
     let argument_controls = bindings
         .iter()
         .filter_map(|&(fact, file, policy)| {
@@ -918,8 +789,20 @@ pub(crate) fn validate_bindings(
             Some((fact.initializer(), controls))
         })
         .collect();
-    let range_loop_reuses = owned.named_range_loop_reuse_controls();
+    let closed_range_joins = owned.closed_range_join_authorities();
+    let alias_overwrites = owned.alias_range_replacement_controls();
+    let range_loop_reuses = owned.named_range_loop_reuse_receipts();
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
+    let mut scope_indexes =
+        branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
+    let derived_returns = derived_break::prepare(
+        &mut scope_indexes,
+        parsed,
+        names,
+        typed,
+        owned,
+        allow_derived_returns,
+    );
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
@@ -929,7 +812,7 @@ pub(crate) fn validate_bindings(
                     .take(file, names, typed, owned, fact)
                     .unwrap_or_default();
                 extend_observer_returns(file, owned, fact, &mut observers);
-                let allowed = ordinary_local::allowed_controls(
+                let mut allowed = ordinary_local::allowed_controls(
                     file,
                     typed,
                     owned,
@@ -937,7 +820,21 @@ pub(crate) fn validate_bindings(
                     &argument_controls,
                     &observers,
                 );
-                validate_binding(file, names, typed, owned, fact, Some(allowed), &loops)?;
+                if let Some(tail) = named_range_tail::admitted(file, names, typed, owned, fact) {
+                    allowed.insert(tail.index());
+                }
+                validate_binding(
+                    file,
+                    names,
+                    typed,
+                    owned,
+                    fact,
+                    BindingControls {
+                        allowed: Some(allowed),
+                        observer_loops: &loops,
+                        scope_indexes: Some(&scope_indexes),
+                    },
+                )?;
             }
             Some(ordinary_local::Policy::NarrowedWhen) => {
                 ordinary_local::validate_narrowed_when_initializer(file, typed, owned, fact)?;
@@ -961,6 +858,23 @@ pub(crate) fn validate_bindings(
                         &argument_controls,
                         &Default::default(),
                     );
+                    allowed.extend(alias_overwrites.get(&fact.binding()).map(|control| control.expression().index()));
+                    if let Some(authority) = closed_range_joins.get(&fact.binding()).copied()
+                        && authority.control().source_unit() == fact.binding().source_unit()
+                        && authority.terminal().is_none_or(|jump| {
+                            closed_range_join::exact_terminal_arm(
+                                file,
+                                authority.control(),
+                                jump,
+                                authority.terminal_move(),
+                            )
+                        })
+                    {
+                        allowed.insert(authority.control().expression().index());
+                        if let Some(jump) = authority.terminal() {
+                            allowed.insert(jump.expression().index());
+                        }
+                    }
                     if let Some(receipt) = range_loop_reuses.get(&fact.binding()).copied()
                         && let Some(control) = crate::ssa::borrow_result_support::verified_named_range_loop_reuse_control(
                             file,
@@ -970,8 +884,14 @@ pub(crate) fn validate_bindings(
                             receipt.end_statement(),
                             receipt.observer(),
                         )
+                        && receipt.transfer().is_none_or(|transfer| {
+                            exact_range_loop_transfer_arm(file, typed, receipt.body_control(), transfer)
+                        })
                     {
                         allowed.insert(control);
+                        if let Some(NamedRangeLoopTransfer::Return(jump)) = receipt.transfer() {
+                            allowed.insert(jump.expression().index());
+                        }
                     }
                     allowed
                 });
@@ -981,12 +901,15 @@ pub(crate) fn validate_bindings(
                     typed,
                     owned,
                     fact,
-                    allowed,
-                    &Default::default(),
+                    BindingControls {
+                        allowed,
+                        observer_loops: &Default::default(),
+                        scope_indexes: Some(&scope_indexes),
+                    },
                 )?;
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok(derived_returns)
 }

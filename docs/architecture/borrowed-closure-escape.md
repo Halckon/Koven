@@ -38,3 +38,44 @@ view 且没有普通调用或地址入口时信任环境投影。
 
 闭包 root replace/swap 延续[既有准入边界](root-ownership-primitives.md)。入口 Borrow loan 的
 直接捕获重绑和 raw `SharedReference<CallableView>` 值的逃逸另行复审。
+
+## 单轮迭代中替换闭包
+
+Refine 的单源顺序容器循环可处理一种独立的 callable 重绑定：薄指针初值已在循环前析构，
+循环体创建本轮元素的借用闭包及其唯一的外层 owner，覆盖后直接调用且在该调用返回时析构，
+然后无条件 `break`。准入核对局部符号唯一写入与调用、真实捕获布局、两条 owner 清理事实与
+break/exhaustion 边。初值和替换值使用不同类型的 SSA slot；零轮路径不构造或调用替换闭包，
+两种 owner 不经循环边或退出合流传播。未启用跨回边、循环后使用或条件选择异构 layout；
+不改变闭包 ABI、borrow/drop 事实或兼容路径。
+
+[原例回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/mutable_iteration.rs)
+核对本轮 element reborrow、内外两层 closure owner、调用返回后的唯一 Drop 及 element/provider
+终止顺序。严格 SSA/LLVM 与 native 覆盖零轮和非空列表；条件版旧 oracle 不变。
+
+直线同样仅支持有证的异构替换：薄指针绑定先结束，接着赋值、调用各唯一且无其他控制边。
+新闭包必须共享借用一个真实的自有 List 参数；原 Unit 计划证明在同一个 CallReturn
+先析构新闭包、再释放这个原参数。两种 callable 用不同 SSA slot，不复制借用对象，
+也不放宽替换前的观察、后续重绑定或多路径的准入。
+
+## 条件两臂选择同一个当前绑定
+
+原 `f = if (flag) f else f` 的两个表达式均读取同一可变局部绑定；与异构替换不同，
+无须构造新闭包或引入新准入。普通 Refine 已把唯一形成的 Shared 捕获环境及其原自有 List
+沿 true/false 两条边转发到共同调用点：在该调用返回后，先析构环境，再释放 backing List，
+每条路径各一次。[原源码回归](../../crates/lang-codegen/src/ssa/guarded_capture_unit_retirement_tests/conditional_reselect.rs)
+核对实际 SSA 参数/边与调用、析构使用的实体，验证 LLVM，并以两路 macOS native 验证实际捕获
+读取和独立分配释放。此证据不覆盖不同闭包身份、臂内副作用或后续重绑定，不替代下节的旧见证。
+
+## 同一来源不等于同一个闭包实例
+
+[旧原例 `phi_capture_slots_distinguish_same_source_in_alternative_lambdas`](../../crates/lang-frontend/tests/ownership_iteration/phi_layout.rs)
+的两个 `move` 分支各捕获同一个 `xs: List<Int>`，但调用前须保留各自的闭包来源与捕获槽；
+循环自然耗尽后，只执行选中环境的调用和清理。严格 MemoryDocument Unit 前端通过，
+普通 SSA 入口在整个 `if (flag) (move { read(xs) }) else (move { read(xs) })` initializer
+报 `UnsupportedNode`；未构造此函数的可验证 SSA、LLVM 或 native。旧 oracle 保留。
+
+[ADR-0009](../adr/accepted/0009-concrete-closure-internal-abi.md#typed-ssa-保留具体-callable-identity)
+保留逐 lambda/实例的具体类型，[Refine 的闭包合流](ownership-refinement.md)不擦除这种身份。
+物理字段一样不是共享同一 owner 槽的证明。不同类型若要复用现有 ABI，可让各分支持有本分支的
+真环境直至调用；合并点只能放在环境和捕获都清理之后，并验证 provider 仅执行一次、调用仍在
+循环之后，及每条边实际消费的析构事实。现有单轮无 owner 过边支持不覆盖此形态。

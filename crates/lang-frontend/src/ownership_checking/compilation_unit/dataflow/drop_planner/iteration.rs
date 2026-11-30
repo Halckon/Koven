@@ -9,12 +9,18 @@ use crate::{
     ownership_checking::{
         OwnershipCheckingError, UnitIterationCleanupAction as Action,
         UnitIterationExitKind as Exit, UnitIterationExitPlan, UnitIterationOwnershipPlan,
-        UnitLoanTarget,
+        UnitLoanFact, UnitLoanTarget, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
     },
     parser::Expression,
     source::Span,
-    type_checking::UnitStatementId,
+    type_checking::{UnitExpressionId, UnitStatementId},
 };
+use std::collections::BTreeMap;
+
+pub(super) type ArgumentRegistrations<'a> =
+    BTreeMap<(UnitExpressionId, UnitExpressionId), Vec<&'a UnitLoanFact>>;
+pub(super) type ReceiverRegistrations<'a> =
+    BTreeMap<UnitExpressionId, Vec<&'a UnitReceiverOwnershipFact>>;
 
 #[derive(Clone, Debug)]
 pub(super) struct IterationFrame {
@@ -26,6 +32,41 @@ pub(super) struct IterationFrame {
     borrowed: bool,
     scope_depth: usize,
     loop_depth: usize,
+}
+
+impl IterationFrame {
+    pub(super) fn matches_completed_continue_frame(
+        &self,
+        statement: UnitStatementId,
+        source: UnitSymbolId,
+        element_active: bool,
+    ) -> bool {
+        self.statement == statement
+            && self.source_root == Some(source)
+            && self.element_active == element_active
+            && self.has_element
+            && self.borrowed
+            && self.temporary.is_none()
+    }
+}
+
+impl IterationFrame {
+    pub(super) fn nullable_seed_active(&self, provider: UnitStatementId) -> bool {
+        self.statement == provider && self.borrowed && self.element_active
+    }
+
+    pub(super) fn nullable_seed_idle(
+        &self,
+        provider: UnitStatementId,
+        root: crate::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.statement == provider
+            && self.source_root == Some(root)
+            && self.borrowed
+            && self.has_element
+            && self.temporary.is_none()
+            && !self.element_active
+    }
 }
 
 impl DropPlanner<'_, '_> {
@@ -100,7 +141,7 @@ impl DropPlanner<'_, '_> {
             self.checker.parsed,
             source,
             |actual| {
-                self.checker.range_use(actual).is_some_and(|fact| {
+                self.range_use(actual).is_some_and(|fact| {
                     fact.site() == crate::ownership_checking::RangeUseSite::Iteration
                 })
             },
@@ -109,26 +150,91 @@ impl DropPlanner<'_, '_> {
                 .pending_borrows
                 .retain(|(call, root)| *call != actual || Some(*root) != source_root);
         }
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.provider(statement_id, false, state);
+        }
         let mut body_state = state.clone();
         if let Some(frame) = body_state.iterations.last_mut() {
             frame.element_active = true;
         }
         self.loop_boundaries.push(self.scope_depth);
+        if self.is_selected_break_prefix(statement_id) {
+            // The exact provider body is a block; enter its ordinary depth
+            // even though the private driver consumes the two direct statements.
+            self.scope_depth += 1;
+            let result = self.capture_selected_break_prefix(std::mem::take(state), body_state);
+            self.scope_depth -= 1;
+            self.loop_boundaries.pop();
+            result?;
+            // The provider-local transaction independently executed the true
+            // lexical remainder. The exact enclosing block consumes the tag.
+            return Ok(self.conditional_break_provider_completed(statement_id));
+        }
         if self.statement(body, &mut body_state)? {
+            let nullable_cut = self.nullable_recurrence_checkpoint(statement_id);
+            let marker_cut = self.marker_predecessor_start(statement_id);
+            let finite = self
+                .selected_loop
+                .as_ref()
+                .is_some_and(|txn| txn.provider(statement_id))
+                .then(|| self.iteration_actions.finite_cleanup_checkpoint());
+
+            let direct = self
+                .direct_exhaustion
+                .as_ref()
+                .filter(|watch| watch.provider == statement_id)
+                .map(|_| self.iteration_actions.finite_cleanup_checkpoint());
             self.end_iteration_element(
                 PlannerDropPoint::AfterStatement(body),
                 Exit::Fallthrough,
                 &mut body_state,
             );
+
+            if let Some(start) = nullable_cut {
+                self.observe_nullable_provider(statement_id, start, state, &body_state);
+            }
+            if let Some(start) = marker_cut {
+                self.observe_marker_predecessors(statement_id, body, start, state, &body_state);
+            }
+            if let Some(start) = direct {
+                self.observe_direct_exhaustion(statement_id, body, start, state, &body_state);
+            }
+            if let Some(start) = finite {
+                let end = self.iteration_actions.finite_cleanup_checkpoint();
+                self.complete_selected_provider(statement_id, state, &body_state, [start, end]);
+            }
+
+            if self.marker_predecessor_start(statement_id).is_some() {
+                // Ordinary iteration discards this actual completed predecessor.
+                // The private observer transfers it once, without replaying the body.
+                self.observe_marker_selected_suffix(statement_id, body_state);
+            } else {
+                if self.nullable_recurrence_checkpoint(statement_id).is_some() {
+                    self.observe_nullable_carried_exit(statement_id, body_state);
+                }
+            }
         }
+        self.seal_selected_continue(statement_id, state);
+        self.observe_direct_continue(statement_id, state);
+        self.observe_break_zero(statement_id, state);
+        self.seal_direct_break(statement_id, state);
         self.loop_boundaries.pop();
         // Exhaustion is a separate path, not a cleanup continuation of break.
+
+        let marker_zero = self.marker_predecessor_start(statement_id);
         self.finish_iteration(
             PlannerDropPoint::LoopExit(statement),
             Exit::Exhaustion,
             state,
         );
         self.drop_loop_exit(statement, state);
+
+        if let Some(start) = marker_zero {
+            self.observe_marker_zero_exhaustion(statement_id, start, state);
+        }
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.provider(statement_id, true, state);
+        }
         Ok(true)
     }
 
@@ -172,13 +278,102 @@ impl DropPlanner<'_, '_> {
             }
         }
         if frame.has_element {
+            let record_index = self.iteration_actions.break_checkpoint();
             self.iteration_actions
                 .push((point, Action::EndElement(statement)));
+            self.checker.fresh_list_body.element_end(
+                statement,
+                kind,
+                point.into_unit(self.checker.source_unit),
+                record_index,
+            );
         }
         frame.element_active = false;
     }
 
-    fn finish_iteration(&mut self, point: PlannerDropPoint, kind: Exit, state: &mut ValueState) {
+    pub(super) fn authenticates_selected_provider(
+        &self,
+        site: super::finite_selected_loop_plan::Site,
+        state: &ValueState,
+    ) -> bool {
+        state.iterations.last().is_some_and(|frame| {
+            frame.statement == site.provider
+                && frame.source_root == Some(site.provider_source)
+                && !frame.element_active
+                && frame.has_element
+                && frame.borrowed
+                && frame.temporary.is_none()
+        })
+    }
+
+    pub(super) fn direct_exhaustion_frame(provider: UnitStatementId, state: &ValueState) -> bool {
+        state.iterations.last().is_some_and(|frame| {
+            frame.statement == provider && frame.borrowed && !frame.element_active
+        })
+    }
+
+    /// Independent normal planner suffix starting from an authentic exhausted
+    /// predecessor. No body re-evaluation and no effect on the parent stream.
+    pub(super) fn plan_exhaustion_suffix(
+        &mut self,
+        provider: UnitStatementId,
+        tail: StatementId,
+        state: ValueState,
+        retired: [UnitSymbolId; 3],
+    ) -> Option<super::action_source::ActionSource> {
+        self.plan_terminal_suffix(Some(provider), tail, state, retired)
+    }
+
+    /// The caller must prove the actual predecessor. A skipped provider has
+    /// no frame and may not synthesize an exhaustion event.
+    pub(super) fn plan_terminal_suffix(
+        &mut self,
+        provider: Option<UnitStatementId>,
+        tail: StatementId,
+        mut state: ValueState,
+        retired: [UnitSymbolId; 3],
+    ) -> Option<super::action_source::ActionSource> {
+        let mut lane = Self::with_indices(self.checker, self.liveness.share(), Some(self));
+        lane.scope_depth = self.scope_depth;
+        lane.owner_observation_enabled = false;
+        lane.binding_depths.extend(
+            state
+                .values
+                .iter()
+                .map(|value| (value.symbol, value.scope_depth)),
+        );
+        if let Some(provider) = provider {
+            lane.finish_iteration(
+                PlannerDropPoint::LoopExit(provider.statement()),
+                Exit::Exhaustion,
+                &mut state,
+            );
+            lane.drop_loop_exit(provider.statement(), &mut state);
+        } else if !state.iterations.is_empty() {
+            return None;
+        }
+        if !lane.statement(tail, &mut state).ok()?
+            || !lane.resource_deferred.is_empty()
+            || !state.iterations.is_empty()
+            || retired
+                .iter()
+                .any(|symbol| state.position(*symbol).is_some())
+        {
+            return None;
+        }
+        Some(lane.iteration_actions)
+    }
+
+    pub(super) fn finish_iteration(
+        &mut self,
+        point: PlannerDropPoint,
+        kind: Exit,
+        state: &mut ValueState,
+    ) {
+        let action_start = self
+            .mixed_break_active
+            .as_ref()
+            .map(|_| self.iteration_actions.break_checkpoint());
         self.end_iteration_element(point, kind, state);
         let Some(frame) = state.iterations.pop() else {
             return;
@@ -188,6 +383,15 @@ impl DropPlanner<'_, '_> {
         if frame.borrowed {
             self.iteration_actions
                 .push((point, Action::EndSource(frame.statement)));
+        }
+        if let (Some(active), Some(action_start)) = (&mut self.mixed_break_active, action_start) {
+            active.exited(
+                frame.statement,
+                kind,
+                point,
+                state,
+                self.iteration_actions.break_cleanup_since(action_start),
+            );
         }
         if let Some((temporary, origin)) = frame.temporary {
             self.push_fact(PlannerDropFact::new(
@@ -213,6 +417,9 @@ impl DropPlanner<'_, '_> {
         }
         let point = PlannerDropPoint::ControlTransfer(expression);
         let expression_id = self.checker.unit_expression(expression);
+        let observed = self.begin_completed_continue(expression_id, state);
+        let selected = self.begin_selected_continue(expression_id, state);
+        let broken = self.begin_completed_break(expression_id, state);
         match self
             .checker
             .parsed
@@ -233,10 +440,23 @@ impl DropPlanner<'_, '_> {
                     .map(|value| value.symbol)
                     .collect::<Vec<_>>();
                 for symbol in candidates.into_iter().rev() {
-                    self.drop_named_asap(point, symbol, state);
+                    // Unlike return, break continues in the enclosing scope. A
+                    // surviving closure is a use even with no direct source read.
+                    if !self.has_live_shared_capture(state, symbol) {
+                        self.drop_named_asap(point, symbol, state);
+                    }
                 }
             }
             _ => {}
+        }
+        if let Some(start) = selected {
+            self.end_selected_continue(state, start);
+        }
+        if let Some(start) = observed {
+            self.end_completed_continue(state, start);
+        }
+        if let Some(start) = broken {
+            self.end_completed_break(state, start);
         }
         Ok(())
     }
@@ -248,6 +468,8 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) {
         let point = PlannerDropPoint::ControlTransfer(expression);
+        self.capture_mixed_range_terminal(point.into_unit(self.checker.source_unit), state);
+        self.consume_paired_range_terminal(point.into_unit(self.checker.source_unit), state);
         self.end_iteration_pending_loans(point, state, 0);
         while let Some(frame) = state.iterations.last().cloned() {
             // Each pending owner belongs to the loop depth where evaluation formed it.
@@ -271,10 +493,45 @@ impl DropPlanner<'_, '_> {
         argument: ExpressionId,
         state: &mut ValueState,
     ) {
-        for loan in self.checker.loans.iter().filter(|loan| {
-            loan.call() == self.checker.unit_expression(call)
-                && loan.argument() == self.checker.unit_expression(argument)
-        }) {
+        let checker = self.checker;
+        // Rollbacks use a checkpoint captured by this Checker after it
+        // acquired the aggregate Vec, so they can trim only this suffix.
+        let source_loans = checker
+            .loans
+            .get(checker.source_loan_base..)
+            .expect("loan rollback must preserve the preceding source prefix");
+        if source_loans.is_empty() {
+            return;
+        }
+        let by_operand = self.pending_loan_registrations.get_or_init(|| {
+            let mut index = ArgumentRegistrations::new();
+            // These checker rows are now stable after rollback. Appending
+            // in original order preserves every matching occurrence, including duplicates.
+            for loan in source_loans {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
+                if loan.call().source_unit() == checker.source_unit
+                    && loan.argument().source_unit() == checker.source_unit
+                {
+                    index
+                        .entry((loan.call(), loan.argument()))
+                        .or_default()
+                        .push(loan);
+                }
+            }
+            index
+        });
+        let key = (
+            checker.unit_expression(call),
+            checker.unit_expression(argument),
+        );
+        let Some(loans) = by_operand.get(&key) else {
+            return;
+        };
+        for &loan in loans {
+            #[cfg(test)]
+            super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
+            self.associate_range_outer_loan(loan, state);
             let acquisition = self.iteration_actions.begin(loan.clone());
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Some(probe) = &mut self.origin_probe {
@@ -296,14 +553,38 @@ impl DropPlanner<'_, '_> {
         call: ExpressionId,
         state: &mut ValueState,
     ) {
-        for fact in self.checker.receiver_facts.iter().filter(|fact| {
-            fact.call() == self.checker.unit_expression(call)
-                && matches!(
-                    fact.kind(),
-                    crate::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
-                        | crate::ownership_checking::UnitReceiverOwnershipKind::ExclusiveLoan
-                )
-        }) {
+        let checker = self.checker;
+        let source_receivers = checker
+            .receiver_facts
+            .get(checker.source_receiver_base..)
+            .expect("receiver rollback must preserve the preceding source prefix");
+        if source_receivers.is_empty() {
+            return;
+        }
+        let by_call = self.pending_receiver_registrations.get_or_init(|| {
+            let mut index = ReceiverRegistrations::new();
+            // Preserve order and multiplicity of every matching physical row.
+            for fact in source_receivers {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
+                if fact.call().source_unit() == checker.source_unit
+                    && matches!(
+                        fact.kind(),
+                        UnitReceiverOwnershipKind::SharedLoan
+                            | UnitReceiverOwnershipKind::ExclusiveLoan
+                    )
+                {
+                    index.entry(fact.call()).or_default().push(fact);
+                }
+            }
+            index
+        });
+        let Some(facts) = by_call.get(&checker.unit_expression(call)) else {
+            return;
+        };
+        for &fact in facts {
+            #[cfg(test)]
+            super::super::borrow_call_use::return_argument_probe::record_registration_work(1);
             self.iteration_actions.begin_receiver(fact.clone());
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Some(probe) = &mut self.origin_probe {
@@ -329,6 +610,12 @@ impl DropPlanner<'_, '_> {
         for index in (0..state.pending_loans.len()).rev() {
             if state.pending_loans[index].1 >= minimum_depth {
                 let super::model::PendingLoan(action, _, _) = state.pending_loans.remove(index);
+                if let Action::EndCallLoan(loan) = &action {
+                    self.observe_callback_end(point, loan);
+                    if let Some(scope) = self.active_same_backing_scope {
+                        scope.end(point.into_unit(self.checker.source_unit), loan);
+                    }
+                }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Action::EndCallLoan(loan) = &action
                     && let Some(probe) = &mut self.origin_probe
@@ -344,7 +631,17 @@ impl DropPlanner<'_, '_> {
                     self.borrow_source_unwind_actions
                         .insert(self.iteration_actions.len());
                 }
+                let return_source = match &action {
+                    Action::EndCallLoan(consumer) => {
+                        self.take_early_return_transport(point, consumer, state)
+                    }
+                    _ => None,
+                };
                 self.iteration_actions.push((point, action));
+                if let Some(source) = return_source {
+                    self.iteration_actions
+                        .push((point, Action::EndCallLoan(source)));
+                }
             }
         }
     }

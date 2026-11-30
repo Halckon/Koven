@@ -2,13 +2,13 @@
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameEnvironment, SymbolKind, resolve_names},
+    name_resolution::{NameEnvironment, SymbolKind},
     parser::{Expression, ParsedFile, TypeRef},
     source::SourceMap,
     type_checking::{
         BuiltinType, Capability, DeferredReason, EnvironmentFunction, EnvironmentParameter,
-        ExpressionCategory, ParameterMode, TypeEnvironment, TypeKind, UnitCallTarget,
-        UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_types, standard_environments,
+        ExpressionCategory, ParameterMode, TypeEnvironment, UnitCallTarget, UnitExpressionId,
+        UnitTypeKind, UnitTypeRefId, standard_environments,
     },
 };
 
@@ -719,44 +719,6 @@ fn ambiguous_and_failed_overload_lambda_trials_leak_no_candidate_facts() {
     let (sources, parsed) = parsed(text);
     let (names, types) = environments();
     overload_lambda_unit::failed_trials(&sources, &parsed, &names, &types);
-    let resolution = resolve_names(&sources, &parsed, &names).expect("names");
-    let typed = check_types(&sources, &parsed, &resolution, &types).expect("types");
-    let repeated = check_types(&sources, &parsed, &resolution, &types).expect("repeated types");
-    assert_eq!(codes(typed.diagnostics()), ["L0124", "L0123"]);
-    assert_eq!(typed.diagnostics(), repeated.diagnostics());
-    assert_eq!(typed.calls(), repeated.calls());
-    assert!(typed.calls().is_empty());
-    for parameter in resolution
-        .symbols()
-        .iter()
-        .filter(|symbol| symbol.kind() == SymbolKind::LambdaParameter)
-    {
-        assert_eq!(typed.parameter_mode(parameter.id()), None);
-        // TypedFile seals missing symbol types as Error; a trial must not retain its candidate type.
-        assert_eq!(
-            typed
-                .symbol_type(parameter.id())
-                .and_then(|ty| typed.types().get(ty)),
-            Some(&TypeKind::Error)
-        );
-    }
-    for (id, node) in parsed.ast().expressions().iter().filter(|(_, node)| {
-        matches!(
-            node.payload(),
-            Expression::Lambda { .. } | Expression::Call { .. }
-        )
-    }) {
-        assert!(
-            matches!(
-                typed
-                    .expression_type(id)
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Error)
-            ),
-            "trial fact leaked for {:?}",
-            node.span()
-        );
-    }
 }
 
 #[test]
@@ -866,3 +828,46 @@ fn generic_source_calls_instantiate_while_reference_and_safe_calls_remain_deferr
 
 #[path = "type_callable/expected_move_literals.rs"]
 mod expected_move_literals;
+
+#[test]
+fn unit_call_query_keeps_the_original_descriptor_for_each_source() {
+    use lang_frontend::name_resolution::{
+        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+    };
+    use lang_frontend::type_checking::check_compilation_unit_types;
+
+    let body = std::iter::repeat_n("println(item)", 16)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut sources = SourceMap::new();
+    let first = sources
+        .add_source("a.ko", format!("fun runA(item: String) {{ {body} }}"))
+        .unwrap();
+    let second = sources
+        .add_source("b.ko", format!("fun runB(item: String) {{ {body} }}"))
+        .unwrap();
+    let a = parse_file_twice(&sources, first, "first call source");
+    let b = parse_file_twice(&sources, second, "second call source");
+    let inputs = [
+        SourceUnitInput::new("root", "a.ko", first, &a),
+        SourceUnitInput::new("root", "b.ko", second, &b),
+    ];
+    let (environment, types) = standard_environments();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    let calls = typed.calls();
+    assert_eq!(calls.len(), 32);
+    for (left, right) in calls[..16].iter().zip(&calls[16..]) {
+        let a = left.expression();
+        let b = right.expression();
+        assert_eq!(a.expression(), b.expression());
+        assert_ne!(a.source_unit(), b.source_unit());
+        assert!(std::ptr::eq(typed.call(a).unwrap(), left));
+        assert!(std::ptr::eq(typed.call(b).unwrap(), right));
+    }
+}

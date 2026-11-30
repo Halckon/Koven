@@ -3,15 +3,14 @@
 use std::{fs, path::Path};
 
 use lang_frontend::{
+    analysis::{UnitSourceDescriptor, analyze_unit_names, analyze_unit_recovery},
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::resolve_names,
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        OwnershipCheckedFile, OwnershipCheckingError, OwnershipDeferredReason, UnitDropPoint,
-        UnitDropTarget, check_ownership,
+        OwnershipCheckingError, UnitDropPoint, UnitDropTarget, check_compilation_unit_ownership,
     },
-    parser::ParsedFile,
     source::SourceMap,
-    type_checking::check_types,
+    type_checking::check_compilation_unit_types,
 };
 
 #[path = "support/parser_test_assertions.rs"]
@@ -31,31 +30,6 @@ use parser_test_assertions::parse_file_twice;
 mod ownership_environment;
 use ownership_environment::environments;
 
-fn checked(text: &str) -> (SourceMap, ParsedFile, OwnershipCheckedFile) {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("ownership.ko", text).expect("source");
-    let parsed = parse_file_twice(&sources, source, "ownership source");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| (
-                diagnostic.code().to_string(),
-                sources.slice(diagnostic.primary_span()).ok()
-            ))
-            .collect::<Vec<_>>()
-    );
-    let (environment, types) = environments();
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).expect("ownership");
-    (sources, parsed, owned)
-}
-
 fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostics
         .iter()
@@ -67,59 +41,134 @@ fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
 fn ownership_stage_preserves_source_identity_and_rejects_mismatched_inputs() {
     let mut sources = SourceMap::new();
     let first_source = sources
-        .add_source("first.ko", "val first = 1")
+        .add_source(
+            "first.ko",
+            "class Item {}\nfun first(own item: Item): Unit {}",
+        )
         .expect("first");
     let second_source = sources
-        .add_source("second.ko", "val second = 2")
+        .add_source("second.ko", "fun second(n: Int): Int = n")
         .expect("second");
     let first = parse_file_twice(&sources, first_source, "first ownership source");
     let second = parse_file_twice(&sources, second_source, "second ownership source");
     let (environment, types) = environments();
-    let first_names = resolve_names(&sources, &first, &environment).expect("first names");
-    let second_names = resolve_names(&sources, &second, &environment).expect("second names");
-    let first_typed = check_types(&sources, &first, &first_names, &types).expect("first types");
-    let second_typed = check_types(&sources, &second, &second_names, &types).expect("second types");
     let (foreign_environment, foreign_types) = environments();
-    let foreign_names =
-        resolve_names(&sources, &first, &foreign_environment).expect("foreign names");
-    let foreign_typed =
-        check_types(&sources, &first, &foreign_names, &foreign_types).expect("foreign types");
-    let repeated_names = resolve_names(&sources, &first, &environment).expect("repeated names");
-    let repeated_names_typed =
-        check_types(&sources, &first, &repeated_names, &types).expect("repeated names types");
-    let repeated_typed =
-        check_types(&sources, &first, &first_names, &types).expect("repeated typed analysis");
 
-    let checked = check_ownership(&sources, &first, &first_names, &first_typed).expect("ownership");
-    assert_eq!(checked.source_id(), first_source);
-    assert!(checked.diagnostics().is_empty());
-    assert!(first_typed.is_compatible_with_names(&first_names));
-    assert!(checked.is_compatible_with(&first_names, &first_typed));
-    assert!(!foreign_typed.is_compatible_with_names(&first_names));
-    assert!(!repeated_names_typed.is_compatible_with_names(&first_names));
-    assert!(!checked.is_compatible_with(&first_names, &foreign_typed));
-    assert!(repeated_typed.is_compatible_with_names(&first_names));
-    assert!(!checked.is_compatible_with(&first_names, &repeated_typed));
-    assert!(matches!(
-        check_ownership(&sources, &first, &second_names, &first_typed),
-        Err(OwnershipCheckingError::MismatchedNameSource)
-    ));
-    assert!(matches!(
-        check_ownership(&sources, &first, &first_names, &second_typed),
-        Err(OwnershipCheckingError::MismatchedTypedSource)
-    ));
-    assert!(matches!(
-        check_ownership(&sources, &first, &first_names, &foreign_typed),
-        Err(OwnershipCheckingError::MismatchedAnalysisIdentity)
-    ));
-    assert!(matches!(
-        check_ownership(&sources, &first, &first_names, &repeated_names_typed),
-        Err(OwnershipCheckingError::MismatchedAnalysisIdentity)
-    ));
-    assert!(matches!(
-        check_ownership(&SourceMap::new(), &first, &first_names, &first_typed),
-        Err(OwnershipCheckingError::Source(_))
-    ));
+    for (first_input, second_input) in [
+        (
+            SourceUnitInput::memory_document(first_source, &first),
+            SourceUnitInput::memory_document(second_source, &second),
+        ),
+        (
+            SourceUnitInput::new("root", "first.ko", first_source, &first),
+            SourceUnitInput::new("root", "second.ko", second_source, &second),
+        ),
+    ] {
+        let first_inputs = [first_input];
+        let second_inputs = [second_input];
+        let first_index = index_compilation_unit(&sources, &first_inputs).unwrap();
+        let second_index = index_compilation_unit(&sources, &second_inputs).unwrap();
+        let names = |inputs: &[SourceUnitInput<'_>], index, env| {
+            resolve_compilation_unit_names(&sources, inputs, index, env)
+                .unwrap()
+                .validate()
+                .unwrap()
+        };
+        let first_names = names(&first_inputs, &first_index, &environment);
+        let repeat_names = names(&first_inputs, &first_index, &environment);
+        let foreign_names = names(&first_inputs, &first_index, &foreign_environment);
+        let second_names = names(&second_inputs, &second_index, &environment);
+        let first_typed =
+            check_compilation_unit_types(&sources, &first_inputs, &first_names, &types)
+                .unwrap()
+                .validate()
+                .unwrap();
+        let repeated_typed =
+            check_compilation_unit_types(&sources, &first_inputs, &first_names, &types)
+                .unwrap()
+                .validate()
+                .unwrap();
+        let repeated_names_typed =
+            check_compilation_unit_types(&sources, &first_inputs, &repeat_names, &types)
+                .unwrap()
+                .validate()
+                .unwrap();
+        let foreign_typed =
+            check_compilation_unit_types(&sources, &first_inputs, &foreign_names, &foreign_types)
+                .unwrap()
+                .validate()
+                .unwrap();
+        let second_typed =
+            check_compilation_unit_types(&sources, &second_inputs, &second_names, &types)
+                .unwrap()
+                .validate()
+                .unwrap();
+
+        let checked = check_compilation_unit_ownership(
+            &sources,
+            &first_inputs,
+            &first_names,
+            &types,
+            &first_typed,
+        )
+        .expect("ownership");
+        assert!(checked.diagnostics().is_empty());
+        assert!(checked.is_compatible_with(&first_typed));
+        assert!(!checked.is_compatible_with(&repeated_typed));
+        assert!(!checked.is_compatible_with(&foreign_typed));
+        assert!(!checked.is_compatible_with(&repeated_names_typed));
+        let [binding] = checked.bindings() else {
+            panic!("one owned item parameter");
+        };
+        assert_eq!(
+            binding.symbol().source_unit(),
+            first_index.source_units()[0].id()
+        );
+        let span = binding.declaration_span();
+        assert_eq!(span.source_id(), first_source);
+        assert_eq!(sources.slice(span), Ok("own item: Item"));
+        assert!(checked.validate().is_ok());
+
+        let unrelated_map = SourceMap::new();
+        for (map, inputs, names, env, typed) in [
+            (&sources, &first_inputs, &second_names, &types, &first_typed),
+            (&sources, &first_inputs, &first_names, &types, &second_typed),
+            (&sources, &second_inputs, &first_names, &types, &first_typed),
+            (
+                &sources,
+                &first_inputs,
+                &first_names,
+                &types,
+                &foreign_typed,
+            ),
+            (
+                &sources,
+                &first_inputs,
+                &first_names,
+                &types,
+                &repeated_names_typed,
+            ),
+            (
+                &sources,
+                &first_inputs,
+                &first_names,
+                &foreign_types,
+                &first_typed,
+            ),
+            (
+                &unrelated_map,
+                &first_inputs,
+                &first_names,
+                &types,
+                &first_typed,
+            ),
+        ] {
+            assert!(matches!(
+                check_compilation_unit_ownership(map, inputs, names, env, typed),
+                Err(OwnershipCheckingError::MismatchedCompilationUnitTypes)
+            ));
+        }
+    }
 }
 
 #[test]
@@ -196,17 +245,25 @@ fn error_nodes_do_not_create_ownership_cascades() {
                 fun broken(input: Resource): Unit {\n\
                     val missing =\n\
                 }";
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("ownership-error.ko", text)
-        .expect("source");
-    let parsed = parse_file_twice(&sources, source, "ownership error source");
-    assert!(!parsed.diagnostics().is_empty());
-    let (environment, types) = environments();
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    let checked = check_ownership(&sources, &parsed, &names, &typed).expect("ownership");
-    assert!(checked.diagnostics().is_empty());
+    for rooted in [false, true] {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("ownership-error.ko", text).unwrap();
+        let descriptor = if rooted {
+            UnitSourceDescriptor::new("root", "ownership-error.ko", source)
+        } else {
+            UnitSourceDescriptor::memory_document(source)
+        };
+        let (environment, types) = environments();
+        let names = analyze_unit_names(sources, vec![descriptor], environment).unwrap();
+        let [parsed] = names.parsed_files() else {
+            panic!("one malformed source");
+        };
+        assert_eq!(parsed.source_id(), source);
+        assert!(!parsed.diagnostics().is_empty());
+        assert_eq!(names.names().index().diagnostics(), parsed.diagnostics());
+        let (_, owned) = analyze_unit_recovery(&names, &types).expect("Unit recovery");
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    }
 }
 
 #[test]
@@ -554,35 +611,50 @@ const SOURCE_WITH_UNKNOWN_INDEX: &str = "class Resource {}\n\
                 }";
 
 #[test]
-fn intrinsic_index_and_member_receiver_have_distinct_ownership_boundaries() {
-    let text = SOURCE_WITH_UNKNOWN_INDEX;
-    let (_, _, checked) = checked(text);
-    assert!(
-        checked.diagnostics().is_empty(),
-        "{:?}",
-        checked.diagnostics()
-    );
-    let reasons = checked
-        .deferred()
-        .iter()
-        .map(|fact| fact.reason())
-        .collect::<Vec<_>>();
-    assert!(reasons.contains(&OwnershipDeferredReason::IndexPlace));
-    assert!(!reasons.contains(&OwnershipDeferredReason::MemberReceiver));
-    assert_eq!(checked.captures().len(), 2);
-    assert!(!checked.drops().is_empty());
+fn valid_intrinsic_index_preserves_member_receiver_and_closure_facts() {
+    let text = SOURCE_WITH_UNKNOWN_INDEX.replace("val unknown = worker[0]", "");
+    for rooted in [false, true] {
+        let (sources, parsed, checked) =
+            nullable_unit::checked(&text, "ownership.ko", rooted, environments());
+        assert!(
+            checked.diagnostics().is_empty(),
+            "{:?}",
+            checked.diagnostics()
+        );
+        assert!(checked.deferred().is_empty(), "{:?}", checked.deferred());
+        let span_text = |expression: lang_frontend::type_checking::UnitExpressionId| {
+            let span = parsed
+                .ast()
+                .expressions()
+                .get(expression.expression())
+                .unwrap()
+                .span();
+            sources.slice(span).unwrap()
+        };
+        assert_eq!(
+            checked
+                .loans()
+                .iter()
+                .filter(|loan| span_text(loan.argument()) == "list[0]")
+                .count(),
+            1
+        );
+        let receivers = checked.receiver_facts();
+        assert_eq!(receivers.len(), 2);
+        assert!(
+            receivers
+                .iter()
+                .all(|fact| span_text(fact.call()) == "worker.inspect(captured)")
+        );
+        assert_eq!(checked.captures().len(), 2);
+        assert!(!checked.drops().is_empty());
+        assert!(checked.validate().is_ok());
+    }
 }
 
 #[test]
 fn original_unknown_index_is_rejected_before_unit_ownership() {
-    use lang_frontend::{
-        name_resolution::{
-            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        },
-        type_checking::{
-            FinalTypeAdmissionError, check_compilation_unit_types, complete_compilation_unit_types,
-        },
-    };
+    use lang_frontend::type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types};
 
     // Single inspected incomplete types here. An actual Unit consumer must not
     // proceed to ownership on the same deferred index.

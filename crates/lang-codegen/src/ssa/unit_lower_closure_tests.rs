@@ -6,10 +6,7 @@ use lang_frontend::{
 
 use super::{
     LoweringErrorKind,
-    model::{
-        ClosureCaptureMode, EntityId, EntityType, Function, LoanKind, Operation, SsaTypeKind,
-        TerminatorKind, ValueId,
-    },
+    model::{ClosureCaptureMode, EntityId, EntityType, LoanKind, Operation, SsaTypeKind},
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
     unit_lower_test_support::{analyze, declaration, parsed},
@@ -20,6 +17,9 @@ pub(in crate::ssa) use direct_prefix::borrow_storage;
 pub(in crate::ssa) mod direct_prefix;
 #[allow(unused_imports)]
 pub(in crate::ssa) use direct_prefix::shared_capture;
+
+#[path = "unit_lower_closure_tests/expected_move_call.rs"]
+mod expected_move_call;
 
 #[test]
 fn lowers_no_capture_lambdas_as_deterministic_function_pointers() {
@@ -830,6 +830,28 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
              }",
         ),
     ] {
+        if path == "test/nested.ko" {
+            use crate::native_tests::boxed_enum_tests::unit_source::{
+                SourceRejectionKind, UnitSource,
+            };
+            let rejection = UnitSource::analyze_rooted(path, source).err().expect(
+                "moving from the enclosing read-only environment is rejected before lowering",
+            );
+            assert!(matches!(rejection.kind, SourceRejectionKind::Diagnostics));
+            let [(stage, diagnostic)] = rejection.report.diagnostics.as_slice() else {
+                panic!(
+                    "one original ownership diagnostic: {:?}",
+                    rejection.report.diagnostics
+                );
+            };
+            assert_eq!(*stage, "ownership");
+            assert_eq!(diagnostic.code().to_string(), "L0138");
+            assert_eq!(
+                rejection.sources.slice(diagnostic.primary_span()),
+                Ok("message")
+            );
+            continue;
+        }
         let mut sources = SourceMap::new();
         let source_id = sources.add_source(path, source).expect("unique source");
         let lexed = lex(&sources, source_id).expect("lexing succeeds internally");
@@ -925,68 +947,6 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
     );
 }
 
-fn function<'a>(module: &'a super::model::Module, name: &str) -> &'a Function {
-    module
-        .functions
-        .iter()
-        .find(|function| function.name.contains(name))
-        .unwrap_or_else(|| panic!("reachable function {name} exists"))
-}
-
-fn operation_count(function: &Function, predicate: fn(&Operation) -> bool) -> usize {
-    function
-        .instructions
-        .iter()
-        .filter(|instruction| predicate(&instruction.operation))
-        .count()
-}
-
-fn returned(function: &Function) -> &[ValueId] {
-    function
-        .blocks
-        .iter()
-        .find_map(
-            |block| match block.terminator.as_ref().map(|term| &term.kind) {
-                Some(TerminatorKind::Return { values }) => Some(values.as_slice()),
-                _ => None,
-            },
-        )
-        .expect("function returns")
-}
-
-fn dropped(function: &Function) -> Vec<ValueId> {
-    function
-        .instructions
-        .iter()
-        .filter_map(|instruction| match instruction.operation {
-            Operation::Drop { owner } => Some(owner),
-            _ => None,
-        })
-        .collect()
-}
-
-fn is_closure_construct(operation: &Operation) -> bool {
-    matches!(operation, Operation::ClosureConstruct { .. })
-}
-fn is_function_address(operation: &Operation) -> bool {
-    matches!(operation, Operation::FunctionAddress { .. })
-}
-fn is_callable_invoke(operation: &Operation) -> bool {
-    matches!(operation, Operation::CallableInvoke { .. })
-}
-fn is_shared_field_loan(operation: &Operation) -> bool {
-    matches!(operation, Operation::SharedFieldLoan { .. })
-}
-
-fn is_direct_call(operation: &Operation) -> bool {
-    matches!(operation, Operation::DirectCall { .. })
-}
-fn is_drop(operation: &Operation) -> bool {
-    matches!(operation, Operation::Drop { .. })
-}
-fn is_string_literal(operation: &Operation) -> bool {
-    matches!(operation, Operation::StringLiteral { .. })
-}
-fn is_string_concat(operation: &Operation) -> bool {
-    matches!(operation, Operation::StringConcat { .. })
-}
+#[path = "unit_lower_closure_tests/assertions.rs"]
+mod assertions;
+use assertions::*;

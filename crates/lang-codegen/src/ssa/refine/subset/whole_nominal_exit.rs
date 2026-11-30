@@ -186,7 +186,10 @@ impl Checker<'_, '_> {
                 .inputs
                 .constant_owned
                 .is_some_and(|facts| facts.materialization_at(self.id(*flag)).is_some())
-            || typed.nullable_when(self.id(later)).is_some()
+            || self
+                .inputs
+                .nullable_when_descriptor(self.id(later))
+                .is_some()
             || !is_builtin(*flag, BuiltinType::Boolean)
             || !matches!(
                 payload(*selector),

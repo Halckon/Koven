@@ -4,9 +4,7 @@ use super::*;
 use lang_frontend::{
     diagnostic::Diagnostic,
     source::Span,
-    type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types},
 };
 
 struct Observation {
@@ -14,44 +12,6 @@ struct Observation {
     original: Vec<Diagnostic>,
     deferred: Vec<(Span, String)>,
     result: Result<(), FinalTypeAdmissionError>,
-}
-
-// Preserve the independent Single recovery witness only for companion differences.
-fn collect_single(
-    sources: &SourceMap,
-    file: &ParsedFile,
-    environment: &lang_frontend::name_resolution::NameEnvironment,
-    types: &lang_frontend::type_checking::TypeEnvironment,
-) -> Observation {
-    let names = resolve_names(sources, file, environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(sources, file, &names, types).expect("single raw types");
-    let original = typed.diagnostics().to_vec();
-    let deferred = file
-        .ast()
-        .expressions()
-        .iter()
-        .filter_map(|(id, node)| {
-            if matches!(
-                typed
-                    .expression_type(id)
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Deferred(_))
-            ) {
-                Some((node.span(), sources.slice(node.span()).unwrap().to_owned()))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let single = complete_file_types(sources, file, &names, types, &typed).map(|_| ());
-    assert_eq!(typed.diagnostics(), original);
-    Observation {
-        mode: "single",
-        original,
-        deferred,
-        result: single,
-    }
 }
 
 fn collect_unit(
@@ -100,13 +60,11 @@ fn collect_unit(
     }
 }
 
-fn collect(text: &str, retain_single: bool) -> (SourceMap, Vec<Observation>) {
+fn collect(text: &str) -> (SourceMap, [Observation; 2]) {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "main.ko", text);
     let (environment, types) = standard_environments();
-    let first = if retain_single {
-        collect_single(&sources, &file, &environment, &types)
-    } else {
+    let observations = [
         collect_unit(
             &sources,
             &file,
@@ -114,10 +72,7 @@ fn collect(text: &str, retain_single: bool) -> (SourceMap, Vec<Observation>) {
             &types,
             SourceUnitInput::memory_document(source, &file),
             "unit-memory",
-        )
-    };
-    let observations = vec![
-        first,
+        ),
         collect_unit(
             &sources,
             &file,
@@ -180,35 +135,33 @@ fn assert_deferred_source_diagnostic(
 }
 
 fn check_companion(text: &str) {
-    let (sources, entries) = collect(text, true);
-    let start = text.find("P.origin").expect("companion call");
-    assert_deferred_source_diagnostic(&sources, &entries[0], (start, start + 8, "P.origin"));
-    assert!(
-        entries[1].deferred.is_empty(),
-        "unit positive control must be fully typed"
-    );
-    assert!(entries[1].original.is_empty());
-    entries[1]
-        .result
-        .as_ref()
-        .expect("existing unit companion completion");
+    let (_, entries) = collect(text);
+    for entry in entries {
+        assert!(
+            entry.deferred.is_empty(),
+            "{} must be fully typed",
+            entry.mode
+        );
+        assert!(entry.original.is_empty(), "{}", entry.mode);
+        entry.result.expect("existing Unit companion completion");
+    }
 }
 
 fn check_result(text: &str, start: usize) {
-    let (sources, entries) = collect(text, false);
+    let (sources, entries) = collect(text);
     for entry in &entries {
         assert_deferred_source_diagnostic(&sources, entry, (start, start + 9, "parse(n)?"));
     }
 }
 
 #[test]
-fn original_companion_preserves_source_rejection_and_unit_control() {
+fn original_companion_completes_in_both_unit_layouts() {
     check_companion(include_str!(
         "../fixtures/final-admission-static-recovery-0323/p28_companion.ko"
     ));
 }
 #[test]
-fn minimal_companion_preserves_source_rejection_and_unit_control() {
+fn minimal_companion_completes_in_both_unit_layouts() {
     check_companion(include_str!(
         "../fixtures/final-admission-static-recovery-0323/companion_minimal.ko"
     ));
@@ -229,7 +182,7 @@ fn minimal_result_propagation_preserves_source_rejections() {
 }
 
 fn assert_original_errors(text: &str) {
-    let (sources, entries) = collect(text, false);
+    let (sources, entries) = collect(text);
     for entry in entries {
         assert!(
             !entry.original.is_empty(),
@@ -264,55 +217,32 @@ fn unresolved_static_member_without_call_keeps_its_own_root() {
     let text = "class P(val n: Int)\nfun main(): Unit { val x = P.unknown }";
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "main.ko", text);
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &file, &names, &types).expect("single raw types");
-    let original = typed.diagnostics().to_vec();
+    let (environment, _) = standard_environments();
     let root = expression(&sources, &file, "P.unknown");
-    let span = file.ast().expressions().get(root).unwrap().span();
-    let raw_kind = typed
-        .expression_type(root)
-        .and_then(|ty| typed.types().get(ty));
-    let result = complete_file_types(&sources, &file, &names, &types, &typed).map(|_| ());
-    eprintln!(
-        "single noncall root={span:?} type={raw_kind:?} original={original:?} final={result:?}"
-    );
-    let inputs = [SourceUnitInput::new("root", "main.ko", source, &file)];
-    let index = index_compilation_unit(&sources, &inputs).expect("unit index");
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .expect("unit names infrastructure");
-    eprintln!("unit name-stage diagnostics={:?}", names.diagnostics());
-    assert_eq!(typed.diagnostics(), original);
-    assert!(matches!(raw_kind, Some(TypeKind::Error)));
-    assert_eq!(original.len(), 1);
-    assert_eq!(original[0].code().to_string(), "L0080");
-    assert_eq!(original[0].message(), "unresolved associated constant");
     assert_eq!(
-        (
-            original[0].primary_span().start(),
-            original[0].primary_span().end()
-        ),
-        (49, 56)
+        sources.slice(file.ast().expressions().get(root).unwrap().span()),
+        Ok("P.unknown")
     );
-    assert_eq!(sources.slice(original[0].primary_span()), Ok("unknown"));
-    assert_eq!(names.diagnostics().len(), 1);
-    let diagnostic = &names.diagnostics()[0];
-    assert_eq!(diagnostic.code().to_string(), "L0080");
-    assert_eq!(diagnostic.message(), "unresolved qualified name");
-    assert_eq!(
-        (
-            diagnostic.primary_span().start(),
-            diagnostic.primary_span().end()
-        ),
-        (49, 56)
-    );
-    assert_eq!(sources.slice(diagnostic.primary_span()), Ok("unknown"));
-    assert!(names.validate().is_err());
-    let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = result else {
-        panic!("single must preserve its source diagnostic, not Internal or Ok: {result:?}");
-    };
-    assert_eq!(diagnostics, original);
+    for input in [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", "main.ko", source, &file),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("unit index");
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("unit names infrastructure");
+        let [diagnostic] = names.diagnostics() else {
+            panic!("one qualified-name error: {:?}", names.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0080");
+        assert_eq!(diagnostic.message(), "unresolved qualified name");
+        assert_eq!(
+            diagnostic.primary_span(),
+            sources.span(source, 49, 56).unwrap()
+        );
+        assert_eq!(sources.slice(diagnostic.primary_span()), Ok("unknown"));
+        assert!(names.validate().is_err());
+    }
 }
 
 #[test]

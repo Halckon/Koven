@@ -19,6 +19,7 @@ pub struct RcOwnershipEffect {
 }
 
 impl RcOwnershipEffect {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,

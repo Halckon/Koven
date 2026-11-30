@@ -9,6 +9,7 @@ mod interpolation;
 use concrete_types::deinit;
 mod recipe_validation;
 mod runtime_layout;
+pub(crate) mod scoped_owned;
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -386,6 +387,27 @@ pub(super) fn plan_unit_root_set_from_facts(
     max_generic_instances: usize,
     top_level_only: bool,
 ) -> Result<UnitInstancePlan, LoweringError> {
+    plan_unit_root_set_inner(
+        parsed_by_source,
+        names,
+        typed,
+        owned,
+        entries,
+        max_generic_instances,
+        top_level_only,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_unit_root_set_inner(
+    parsed_by_source: &[&ParsedFile],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    entries: &[DeclarationId],
+    max_generic_instances: usize,
+    top_level_only: bool,
+) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
     let template_by_target = templates
         .iter()
@@ -433,13 +455,15 @@ pub(super) fn plan_unit_root_set_from_facts(
     let calls_by_template = index_calls(typed, owned, parsed_by_source, &templates)?;
     let display_reads = interpolation::index_display_reads(owned, parsed_by_source, &templates)?;
     let mut pending = roots
-        .into_iter()
+        .iter()
+        .copied()
         .map(UnitFunctionInstanceKey::for_entry)
         .collect::<BTreeSet<_>>();
     let mut planned = BTreeMap::new();
     let mut runtime_type_demands = BTreeMap::new();
     let mut generic_instance_count = 0;
     let mut callables = CallablePlanner::new(
+        names,
         parsed_by_source,
         typed,
         owned,
@@ -505,7 +529,10 @@ pub(super) fn plan_unit_root_set_from_facts(
             .zip(key.type_arguments().iter().copied())
             .collect::<BTreeMap<_, _>>();
         let source_token = callables.reserve_source(&key, template.span)?;
-        callables.validate_arguments(&key, &substitutions, template.span)?;
+        let scoped_worker = callables.has_scoped_worker(&key);
+        if !scoped_worker {
+            callables.validate_arguments(&key, &substitutions, template.span)?;
+        }
         callables.freeze_pointer_return(source_token, &mut pending, template.span)?;
         let instance_recipe_facts =
             recipe_root_facts_for_instance(typed, &template.type_parameters, key.type_arguments())?;
@@ -628,14 +655,27 @@ pub(super) fn plan_unit_root_set_from_facts(
             {
                 return Err(lowering_error(LoweringErrorKind::MissingFact, *span));
             }
-            let dispatches = callables.specialize_call(
+            let scoped_dispatch = callables.scoped_owning_call(
                 source_token,
                 &substitutions,
                 call,
-                &mut target_key,
+                &target_key,
                 &mut pending,
+                &roots,
                 *span,
             )?;
+            let dispatches = if let Some(dispatches) = scoped_dispatch {
+                dispatches
+            } else {
+                callables.specialize_call(
+                    source_token,
+                    &substitutions,
+                    call,
+                    &mut target_key,
+                    &mut pending,
+                    *span,
+                )?
+            };
             for dependent in target_key.dependent_owner_types {
                 runtime_type_demands
                     .entry(dependent)

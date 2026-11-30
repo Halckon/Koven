@@ -46,6 +46,12 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) -> Result<Option<bool>, super::OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self
+            .checker
+            .known_null_closure_rhs(expression, node.payload())?
+        {
+            return self.closure_value_asap(rhs, state);
+        }
         match node.payload() {
             crate::parser::Expression::Group { expression } => {
                 self.closure_value_asap(*expression, state)
@@ -131,7 +137,36 @@ impl DropPlanner<'_, '_> {
         {
             self.defer_resource(expression);
         }
-        state.take(symbol)
+        let qualified = self.checker.unit_expression(expression);
+        let watches = self.replacement_choice.watches_take(qualified);
+        let selected = watches
+            .then(|| state.closures.get(&symbol).copied())
+            .flatten();
+        let closure = self
+            .alias_cleanup
+            .previous_pick
+            .watches(qualified)
+            .then(|| state.closures.get(&symbol).copied())
+            .flatten();
+        let value = state.take(symbol);
+        if let Some(active) = &mut self.mixed_break_active {
+            active.taken(expression, value.as_ref());
+        }
+        self.alias_cleanup
+            .previous_pick
+            .take(qualified, closure, value.as_ref());
+        if watches {
+            self.replacement_choice
+                .take(qualified, selected, value.as_ref());
+        }
+        self.observe_alias_take(expression, value.as_ref());
+        if let Some(value) = &value {
+            self.lexical_replacement
+                .taken(qualified, value, &self.iteration_actions);
+            self.observe_selected_nested_local_take(qualified, value);
+            super::nested_range_binding::moved(self, qualified, value, state);
+        }
+        value
     }
 
     pub(super) fn merge_resource_states(

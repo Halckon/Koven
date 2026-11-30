@@ -2,6 +2,7 @@
 //!
 //! 生产代码与 Kani harness 直接共享本模块的纯函数；零堆分配，严格保持短路求值。
 
+#[cfg(any(test, kani))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OwnershipEntryIdentity {
     Valid,
@@ -11,6 +12,7 @@ pub(crate) enum OwnershipEntryIdentity {
 }
 
 /// 单文件最终类型准入的 4 项严格短路身份门。
+#[cfg(any(test, kani))]
 pub(crate) fn complete_file_identity_valid_by(
     source_exists: impl FnOnce() -> bool,
     same_source: impl FnOnce() -> bool,
@@ -34,6 +36,7 @@ pub(crate) fn has_blocking_error_by<T>(items: &[T], mut is_error: impl FnMut(&T)
 
 /// `check_ownership` 入口的严格优先级短路身份门：
 /// 名称源码失配 > 类型源码失配 > 分析身份不兼容 > 合法。
+#[cfg(any(test, kani))]
 pub(crate) fn classify_ownership_entry_identity_by(
     name_source_matches: bool,
     typed_source_matches: bool,

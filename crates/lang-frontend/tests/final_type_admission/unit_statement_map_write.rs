@@ -3,9 +3,7 @@ use super::*;
 use lang_frontend::{
     analysis::analyze_basic_unit_ownership,
     parser::{AssignmentOperator, Expression},
-    type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types},
 };
 
 // Native failure sources are preserved except normalized EOF whitespace.
@@ -45,6 +43,7 @@ fn with_clean_unit(
         .expect("original real source must pass strict Unit admission");
     assert!(std::ptr::eq(complete.types(), &raw));
     assert!(complete.is_same_analysis(&raw));
+    assert!(complete.is_same_analysis(&before));
     assert_eq!(raw, before, "qualification is read-only");
     let (typed, owned) = analyze_basic_unit_ownership(&sources, &inputs, &names, &types, raw)
         .unwrap()
@@ -227,26 +226,6 @@ fn original_map_writes_complete_without_inventing_query_facts() {
                 assert_map_write_roles(file, typed, unit);
             });
         }
-        let mut sources = SourceMap::new();
-        let (_, file) = parsed(&mut sources, "main.ko", text);
-        let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &file, &environment).unwrap();
-        assert!(names.diagnostics().is_empty());
-        let raw = check_types(&sources, &file, &names, &types).unwrap();
-        assert!(raw.diagnostics().is_empty(), "{:?}", raw.diagnostics());
-        let before = raw.clone();
-        let complete = complete_file_types(&sources, &file, &names, &types, &raw)
-            .expect("the same selected write role closes the raw Single adapter");
-        assert!(std::ptr::eq(complete.types(), &raw));
-        assert!(complete.is_same_analysis(&before));
-        assert!(raw.is_compatible_with_names(&names));
-        assert_eq!(raw.source_id(), before.source_id());
-        for typed in [&raw, &before] {
-            if let Some(constants) = typed.constants() {
-                assert!(constants.matches(typed));
-            }
-        }
-        assert_eq!(format!("{raw:?}"), format!("{before:?}"));
     }
 }
 

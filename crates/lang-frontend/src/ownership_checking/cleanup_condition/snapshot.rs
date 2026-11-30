@@ -1,4 +1,5 @@
 //! Owner 值保存独立选择；复制读取源快照，不能读取未执行的内层控制。
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 use crate::{
@@ -8,9 +9,11 @@ use crate::{
     source::Span,
 };
 
+#[cfg(test)]
+use super::CleanupCondition;
 use super::{
-    super::IterationPhiBoundary, CleanupCaptureInput, CleanupCondition, CleanupConditionId,
-    CleanupConditions, CleanupSelectorId,
+    super::IterationPhiBoundary, CleanupCaptureInput, CleanupConditionId, CleanupConditions,
+    CleanupSelectorId,
 };
 
 /// 静态 owner 值定义身份；不同定义不因来源相同而合并。
@@ -208,6 +211,7 @@ impl CleanupConditions {
     }
 
     /// 形成时的选择属于紧邻环境捕获值，读取必须先定位该当次实例。
+    #[cfg(test)]
     pub(crate) fn set_snapshot_copy_source_value(
         &mut self,
         owner: CleanupOwnerValueId,
@@ -229,6 +233,7 @@ impl CleanupConditions {
     }
 
     /// 记录完整 RHS 的来源版本；保存动作必须在复制 selector 前读取这些旧条件。
+    #[cfg(test)]
     pub(crate) fn set_snapshot_value_inputs(
         &mut self,
         owner: CleanupOwnerValueId,
@@ -255,6 +260,7 @@ impl CleanupConditions {
         self.owners.get(owner.index())
     }
 
+    #[cfg(test)]
     pub(crate) fn create_closure_owner(
         &mut self,
         expression: ExpressionId,
@@ -273,6 +279,7 @@ impl CleanupConditions {
         owner
     }
 
+    #[cfg(test)]
     pub(crate) fn create_owner(&mut self, value: CleanupOwnerValue) -> CleanupOwnerValueId {
         let owner = CleanupOwnerValueId(self.owners.len());
         self.owners.push(value);
@@ -282,6 +289,7 @@ impl CleanupConditions {
     /// 复制整组条件共享的 selector，保留互补关系；无效输入不改变条件表。
     /// 每个根条件必须在执行边界可安全求值；调用方不能传入缺少外围可达保护的内层选择。
     /// 调用方须一次传入所有将重绑定的事实，保持 selector 与其可达保护的相对顺序。
+    #[cfg(test)]
     pub(crate) fn snapshot_conditions(
         &mut self,
         value: ExpressionId,
@@ -365,6 +373,7 @@ impl CleanupConditions {
         Some(owner)
     }
 
+    #[cfg(test)]
     fn rebind_snapshot(
         &mut self,
         id: CleanupConditionId,

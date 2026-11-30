@@ -680,10 +680,16 @@ mod result_tests {
                 &mut abi_module,
                 &parsed_files,
                 &instances,
+                Some(&source_plan),
                 &self.names,
                 typed,
                 owned,
                 &mut abi_types,
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
             )
             .unwrap();
             let callable_abi = callable_abi::CallableAbi::declare(

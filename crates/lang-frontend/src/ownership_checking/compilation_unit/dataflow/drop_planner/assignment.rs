@@ -2,7 +2,8 @@
 
 use crate::{
     ast::ExpressionId,
-    parser::AssignmentOperator,
+    name_resolution::UnitSymbolId,
+    parser::{AssignmentOperator, Expression, Statement},
     type_checking::{Copyability, UnitAggregateProjectionKind, UnitExpressionId},
 };
 
@@ -12,6 +13,64 @@ use super::{
 };
 
 impl DropPlanner<'_, '_> {
+    // On both edges a simple Boolean selection names the same current closure.
+    // Do not confuse two different bindings of the same lambda with that identity.
+    fn reselected_closure(
+        &self,
+        expression: ExpressionId,
+        state: &ValueState,
+    ) -> Result<Option<(ExpressionId, UnitSymbolId)>, OwnershipCheckingError> {
+        let ast = self.checker.parsed.ast();
+        let mut expression = expression;
+        let (condition, then_branch, else_branch) = loop {
+            match ast.expressions().get(expression)?.payload() {
+                Expression::Group { expression: inner } => expression = *inner,
+                Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(other),
+                    ..
+                } => break (*condition, *then_branch, *other),
+                _ => return Ok(None),
+            }
+        };
+        if !matches!(
+            ast.expressions().get(condition)?.payload(),
+            Expression::Name
+        ) || !self
+            .checker
+            .typed
+            .expression_type(self.checker.unit_expression(condition))
+            .is_some_and(|ty| {
+                matches!(
+                    self.checker.typed.types().get(ty),
+                    Some(crate::type_checking::UnitTypeKind::Builtin(
+                        crate::type_checking::BuiltinType::Boolean
+                    ))
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let root = |branch| -> Result<_, OwnershipCheckingError> {
+            let Statement::Expression { expression } = ast.statements().get(branch)?.payload()
+            else {
+                return Ok(None);
+            };
+            let node = ast.expressions().get(*expression)?;
+            Ok(matches!(node.payload(), Expression::Name)
+                .then(|| self.checker.reference_symbol(node.span()))
+                .flatten())
+        };
+        let Some(symbol) = root(then_branch)? else {
+            return Ok(None);
+        };
+        Ok((root(else_branch)? == Some(symbol)
+            && state.closures.contains_key(&symbol)
+            && state.position(symbol).is_some())
+        .then_some((expression, symbol)))
+    }
+
     pub(super) fn assignment(
         &mut self,
         id: ExpressionId,
@@ -74,6 +133,13 @@ impl DropPlanner<'_, '_> {
             .place(target)?
             .filter(|place| place.is_root())
             .map(|place| place.root());
+        let reselected = if operator == AssignmentOperator::Assign && root.is_some() {
+            self.reselected_closure(value, state)?
+                .filter(|&(_, symbol)| Some(symbol) == root)
+                .map(|(selection, _)| selection)
+        } else {
+            None
+        };
         let closure = if operator == AssignmentOperator::Assign {
             self.closure_origin(value, state)?
         } else {
@@ -83,13 +149,38 @@ impl DropPlanner<'_, '_> {
         if let Some(root) = root {
             state.replacements.push(root);
         }
-        let continues = self.expression(value, DropExpressionUse::Consume, state)?;
+        let enclosing = std::mem::replace(&mut self.reselected_assignment, reselected);
+        let continues = self.expression(value, DropExpressionUse::Consume, state);
+        self.reselected_assignment = enclosing;
         if root.is_some() {
             state.replacements.pop();
         }
-        if !continues {
+        if !continues? {
             return Ok(false);
         }
+        if reselected.is_some()
+            && let Some(root) = root
+        {
+            // Both evaluated arms leave the same environment in place. Neither
+            // replacement cleanup nor capture release runs before the last use.
+            if !self.liveness.expression_after[id.index()].contains(&root) {
+                self.drop_named_asap(PlannerDropPoint::AfterExpression(id), root, state);
+            }
+            return Ok(true);
+        }
+        self.commit_normal_assignment(id, target, operator, value, (closure, closure_asap), state)
+    }
+
+    /// The RHS already completed normally; commit without evaluating it again.
+    pub(super) fn commit_normal_assignment(
+        &mut self,
+        id: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+        (closure, closure_asap): (Option<ExpressionId>, Option<bool>),
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
         let assignment = UnitExpressionId::new(self.checker.source_unit, id);
         let assignment_target = UnitExpressionId::new(self.checker.source_unit, target);
         let assignment_value = UnitExpressionId::new(self.checker.source_unit, value);
@@ -188,8 +279,53 @@ impl DropPlanner<'_, '_> {
                         .insert(symbol, closure_asap == Some(true));
                 }
             }
+            self.lexical_replacement
+                .commit(assignment, old.as_ref(), state, symbol);
+            if let Some(active) = &mut self.mixed_break_active {
+                active.committed(id, symbol, old.as_ref(), state);
+            }
+            self.common_backing.begin(
+                assignment,
+                assignment_value,
+                symbol,
+                old.as_ref(),
+                old_closure,
+                state,
+            );
             // The replacement can borrow the same source as the old environment.
             // Bind it before old-capture cleanup considers that source's last use.
+            let before = self.facts.len();
+            let selected = (replacement
+                && self
+                    .selected_loop
+                    .as_ref()
+                    .is_some_and(|txn| txn.assignment(id)))
+            .then(|| {
+                (
+                    old.clone(),
+                    self.iteration_actions.finite_cleanup_checkpoint(),
+                )
+            });
+
+            let direct = self
+                .direct_exhaustion
+                .as_ref()
+                .filter(|watch| watch.assignment == assignment)
+                .map(|watch| {
+                    (
+                        watch.roots.map(|root| state.position(root).is_some()),
+                        old.as_ref().map(|value| value.origin),
+                        self.iteration_actions.finite_cleanup_checkpoint(),
+                    )
+                });
+            self.observe_nullable_commit(
+                assignment,
+                assignment_value,
+                symbol,
+                old.is_some(),
+                state,
+            );
+            let nullable_overwrite = self.nullable_overwrite_checkpoint(assignment);
             if let Some(old) = old {
                 self.drop_owned_value(
                     PlannerDropPoint::AfterExpression(value),
@@ -198,6 +334,37 @@ impl DropPlanner<'_, '_> {
                     state,
                 );
             }
+
+            if let Some(start) = nullable_overwrite {
+                self.observe_nullable_overwrite(assignment, assignment_value, start);
+            }
+
+            if let Some((before, old_origin, start)) = direct
+                && let Some(watch) = &mut self.direct_exhaustion
+            {
+                let after = watch.roots.map(|root| state.position(root).is_some());
+                let stop = self.iteration_actions.finite_cleanup_checkpoint();
+                let rows = self
+                    .iteration_actions
+                    .exact_cleanup_cut::<3>([&start, &stop], self.checker.source_unit);
+                watch.commits.push(super::direct_replacement::CommitCut {
+                    old_closure,
+                    old_origin,
+                    available_before: before,
+                    available_after: after,
+                    point: PlannerDropPoint::AfterExpression(value)
+                        .into_unit(self.checker.source_unit),
+                    rows,
+                    stop,
+                });
+            }
+
+            self.observe_marker_commit(assignment, symbol, old_closure, before, state);
+            if let Some((prior, start)) = selected {
+                self.commit_selected_holder(id, prior.as_ref(), old_closure, start, state);
+            }
+            self.replacement_choice
+                .commit(assignment, state, &self.facts[before..]);
             if self.checker.is_move_only_variable(symbol)
                 && !self.liveness.expression_after[id.index()].contains(&symbol)
             {

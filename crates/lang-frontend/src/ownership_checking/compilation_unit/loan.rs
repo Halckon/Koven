@@ -240,14 +240,29 @@ impl UnitBorrowCallPrefixEndFact {
 
 /// Actual source-token transport through a synchronous Borrow consumer.
 /// This bounded normal-return transaction is not a complete loan-end stream.
-/// It does not cover binding/forwarded sources, receivers, providers or unwind.
+/// A bounded direct member can additionally retire its actual receiver here.
+/// It does not cover binding/forwarded sources, providers or unwind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitBorrowCallTransportFact {
     pub(super) source: UnitLoanFact,
     pub(super) consumer: UnitLoanFact,
+    pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
+    pub(super) member_scalar: Option<UnitLoanFact>,
 }
 
 impl UnitBorrowCallTransportFact {
+    /// Receiver actually removed from the same normal CallReturn pending drain.
+    #[doc(hidden)]
+    pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
+        self.member_receiver.as_ref()
+    }
+
+    /// The actual normal-only scalar token retired before the member List pair.
+    #[doc(hidden)]
+    pub const fn member_scalar(&self) -> Option<&UnitLoanFact> {
+        self.member_scalar.as_ref()
+    }
+
     /// The inner call completed here, moving its actual source token into transport.
     /// This is a handoff, not a source end.
     #[must_use]
@@ -266,6 +281,62 @@ impl UnitBorrowCallTransportFact {
     #[must_use]
     pub const fn ended_loans(&self) -> [&UnitLoanFact; 2] {
         [&self.consumer, &self.source]
+    }
+}
+
+/// An actual early Return retires the consumer then its transported parent,
+/// before releasing the same local owner. Not a normal CallReturn transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnBorrowRetirement {
+    pub(super) control: UnitExpressionId,
+    pub(super) exit: UnitExpressionId,
+    pub(super) normal_tail: Option<UnitExpressionId>,
+    pub(super) consumer: UnitLoanFact,
+    pub(super) source: UnitLoanFact,
+    pub(super) member_receiver: Option<super::UnitReceiverOwnershipFact>,
+    pub(super) owner_drop: super::UnitDropFact,
+    // Only the joint planner collector may link the peer producer.
+    pub(super) peer: Option<UnitExpressionId>,
+}
+
+impl ReturnBorrowRetirement {
+    /// The later argument's exact control expression, not a general CFG permission.
+    pub const fn control(&self) -> UnitExpressionId {
+        self.control
+    }
+
+    /// The actual early return within the control expression.
+    pub const fn exit(&self) -> UnitExpressionId {
+        self.exit
+    }
+
+    /// Compiler-only syntax provenance for the validated Copyable Int tail
+    /// following the separately observed normal consumer transaction.
+    #[doc(hidden)]
+    pub const fn normal_tail(&self) -> Option<UnitExpressionId> {
+        self.normal_tail
+    }
+
+    /// The ended consumer loan followed by its transported source.
+    pub const fn ended_loans(&self) -> [&UnitLoanFact; 2] {
+        [&self.consumer, &self.source]
+    }
+
+    /// The actual same-call early receiver end, when the normal transaction is also a member.
+    #[doc(hidden)]
+    pub const fn member_receiver(&self) -> Option<&super::UnitReceiverOwnershipFact> {
+        self.member_receiver.as_ref()
+    }
+
+    /// Qualified peer of the same sealed early-return transaction, if paired.
+    #[doc(hidden)]
+    pub const fn peer(&self) -> Option<UnitExpressionId> {
+        self.peer
+    }
+
+    /// The same backing owner released after the transported loans and any member receiver end.
+    pub const fn owner_drop(&self) -> &super::UnitDropFact {
+        &self.owner_drop
     }
 }
 

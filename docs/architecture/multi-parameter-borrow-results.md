@@ -34,6 +34,10 @@ foreign/temporary 来源拒绝、借用存活期间禁止 source move，以及�
 实际来源数量、未证明路径与错误交付的原子拒绝、精确 primary/来源 label 断言。
 `ownership_borrow_last_use` 全八项原测试覆盖双入口，保留父子逆序/独立结果的精确
 source-qualified endpoint、未来使用/Map失效冲突、call-return 边界与保守 scope endpoint。
+普通 Unit 的直线、无继承借用 scope 只索引本次新发布的 binding 行，并逐一核对当前活跃
+symbol 的实际位置；缺失、缩短或不匹配时仍用原查询。结束顺序仍从原发布次序反向读取，
+不会用 symbol 排序代替 child → parent。8/16 个真实普通函数的该阶段行访问从 536/2096
+降为 80/160；这是 last-use 查询工作量，不是编译耗时。借用期间的失败赋值仍不发布计划。
 `ownership_borrow_continuation` 的 capture/conditional/nested-call/temporary/loop 五项拒绝
 消费者也覆盖双入口，错误时 bindings/ends 不发布；独立 Single loan-end witnesses 保留。
 
@@ -88,3 +92,13 @@ local 和 Owned/Shared 参数走到达的别名 lowering，按实际结束点处
 verifier 检查跨块存活。直接子别名须匹配同源同类型的真实父绑定和同一根。
 符合 subset 的普通 Borrow 参数父子链由 Refine 消费，Map/MutableMap 保留对应兼容路由。
 借用返回调用、投影、carrier 与 Inout 根分别由各自入口处理。
+
+已授权的 Range 生产者所在源允许一个精确的标量尾返回：具名普通借用绑定源自该函数
+形成的 List 根，受权原语构造的 Range 交付给同步 Borrow 消费者并返回它的 Int 结果。
+普通 Unit 以同轮调用、来源 loan 和实际 Return 结束事实核对该尾部；SSA 先结束
+metadata 和 Range，再结束原返回借用与来源，最后释放 List 并返回原标量。此路径不启用
+封闭 Range 试验，不开放应用直接调用原语，也不覆盖其它根、额外活跃绑定或后续实参跳转。
+普通应用调用真实标准库 `take(alias, 2)` 也走这条固定尾返回：只接受具有同一声明
+`from` 与唯一实际返回见证的已验证生产者，见证根须是该生产者的第一个形参；调用方的
+实际来源与退出结束事实另核对。两种 Rooted 源顺序均原生返回 37 并只释放原 List 一次，
+计算 count 仍拒绝。

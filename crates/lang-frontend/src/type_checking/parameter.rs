@@ -30,6 +30,7 @@ pub struct ParameterBindingDescriptor {
 }
 
 impl ParameterBindingDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(symbol: SymbolId, mode: ParameterMode) -> Self {
         Self { symbol, mode }
     }

@@ -95,14 +95,16 @@ impl Checker<'_> {
         value: ExpressionId,
         state: &mut State,
     ) {
-        if !state.escape_witnesses.mutable_locals.contains(&symbol) {
+        let eligible = state.escape_witnesses.mutable_locals.contains(&symbol);
+        if !eligible && !state.escape_witnesses.opaque_for_positive.contains(&symbol) {
             return;
         }
-        if state
-            .escape_witnesses
-            .coverage
-            .get(&self.unit_expression(value))
-            != Some(&Coverage::Known)
+        if !eligible
+            || state
+                .escape_witnesses
+                .coverage
+                .get(&self.unit_expression(value))
+                != Some(&Coverage::Known)
         {
             // Unknown completeness does not erase positive evidence from this RHS.
             // Eligibility is a stable syntactic boundary, not a value property.

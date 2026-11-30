@@ -116,3 +116,25 @@ parameter open-loop族。
 后端共享H校验，独立记录实际Name、Binding和物理Drop的消费收据；与旧两出口
 消费授权互斥，检查完整entry/回边/exit incoming及H至绑定槽的实际运输。正常
 有限native不等同资源计数或所有激活证明；其范围与实测记录见SPEC-0341。
+
+## 待验证的闭包扩展：入边 owner 与捕获借用成对保留
+
+这是设计接缝，不是当前 String 协议的准入能力。旧 `phi_edges` 中 230 B 原例的
+初始 `xs` 和循环 `ys` 环境有不同布局；只针对已经进入第二轮之后，同一
+`ys` 布局的「本轮入口旧值」和「本轮 RHS 新值」考虑运输，不合并两种布局。
+
+可借用现有 header equation 的**边上参数身份**，不能借用 String producer 的准入。
+`UnitOwnerId` 只标识一次分析的定义，不能当运行时代数；现有
+[形成与清理观测](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/capture.rs)
+要求活跃观测及 String backing，`SharedCapture` 仅记 environment 和 backing owner，
+没有实际捕获借用的独立 handle；原 List 也未获 `parameter_owner` 定义。正文前端还会
+按静态 `Closure(formation)` 合同保留同 formation 的旧借用，不能通过重新分析 body 得到代际证据。
+
+最小被动事务的输入必须同时来自两个真实点：正常回边构建时绑定的
+`header(owner, loan)`，以及成功 RHS 形成并通过检查时取得的
+`fresh(owner, loan)`。通过同一实际 owned List backing 约束两方的来源，但不令
+两方 owner 或 loan 相等。在赋值提交点先检查 fresh 已成立且两对同时存活，再只接受
+former 的真实退休，保持 fresh 直到成为下一条正常回边唯一接续对。失败 RHS、
+错误 provider、遗失／错配 loan 或没有实际退休都不封印；不改普通 State 合并。
+原例现阶段只能观测第一次真实形成／提交和 provider 正常边。缺少独立捕获 handle 与
+实际 header 入参绑定之前，不能发布 steady receipt，也不能借此解除 L0164。

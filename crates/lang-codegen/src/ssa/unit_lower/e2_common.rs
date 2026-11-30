@@ -119,7 +119,10 @@ pub(in crate::ssa) fn publish<'a>(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
         callable_plans,
+        rotating,
+        ..
     } = super::planned_declarations::declare(
         module,
         &parsed,
@@ -130,13 +133,17 @@ pub(in crate::ssa) fn publish<'a>(
     )
     .ok()?;
     // This experiment has no hidden thunk route; every original instance has one explicit body owner.
-    if !callable_plans.is_empty()
+    if !rotating.is_empty()
+        || !callable_plans.is_empty()
         || function_ids.len() != expected.len()
         || module.functions.len() != expected.len()
     {
         return None;
     }
     let known_functions = callable_abi.known_functions(&function_ids, &source_plan);
+    if !guarded_plans.is_empty() {
+        return None;
+    }
     let scopes: Vec<crate::ssa::refine::WhileScopes> =
         (0..parsed.len()).map(|_| Default::default()).collect();
     let non_null_use_spans = super::planned_body::non_null_use_spans(typed, &parsed).ok()?;
@@ -151,7 +158,7 @@ pub(in crate::ssa) fn publish<'a>(
         owned_receiver_sequence_facts: Default::default(),
         single_receiver_receipts: Default::default(),
         single_receiver_facts: Default::default(),
-        subset_drop_index: None,
+        drop_index: None,
         constant_owned: None,
         function_ids: &function_ids,
         callable_returns: &callable_returns,
@@ -159,6 +166,12 @@ pub(in crate::ssa) fn publish<'a>(
         source_plan: &source_plan,
         callable_abi: &callable_abi,
         callable_plans: &callable_plans,
+        guarded_captures: &Default::default(),
+        previous_choices: &Default::default(),
+        mixed_owned_breaks: &Default::default(),
+        mixed_owned_wrappers: &Default::default(),
+        alternative_owned: &Default::default(),
+        rotating: &Default::default(),
     };
     let mut functions = Vec::new();
     for body in plans {

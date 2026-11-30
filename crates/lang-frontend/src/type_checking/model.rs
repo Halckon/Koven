@@ -31,6 +31,7 @@ use super::{
 pub struct NominalId(SymbolId);
 
 impl NominalId {
+    #[cfg(test)]
     pub(crate) const fn new(symbol: SymbolId) -> Self {
         Self(symbol)
     }
@@ -408,6 +409,7 @@ impl DelegationPlan {
         self.by_span
     }
 
+    #[cfg(test)]
     pub(crate) fn sort_forwarders(&mut self) {
         self.forwarders.sort_by_key(|forwarder| {
             (
@@ -583,6 +585,7 @@ pub struct DestructuringComponent {
 }
 
 impl DestructuringComponent {
+    #[cfg(test)]
     pub(crate) const fn new(symbol: SymbolId, ty: TypeId) -> Self {
         Self { symbol, ty }
     }
@@ -610,6 +613,7 @@ pub struct DestructuringDescriptor {
 }
 
 impl DestructuringDescriptor {
+    #[cfg(test)]
     pub(crate) fn new(
         statement: StatementId,
         source_type: TypeId,
@@ -869,6 +873,7 @@ impl TypeEnvironment {
         &self.snapshot_owner
     }
 
+    #[cfg(test)]
     pub(crate) fn owner(&self) -> &Arc<()> {
         self.external_declarations.owner()
     }
@@ -899,6 +904,7 @@ pub struct TypedFile {
     constants: Option<super::ValidatedConstants>,
     source_id: SourceId,
     environment_owner: Arc<()>,
+    #[cfg(test)]
     environment_snapshot_owner: Arc<()>,
     name_analysis_owner: Arc<()>,
     analysis_owner: Arc<()>,
@@ -942,6 +948,7 @@ pub struct TypedFile {
     diagnostics: Vec<Diagnostic>,
 }
 
+#[cfg(test)]
 pub(crate) struct TypedFileParts {
     pub(crate) constants: Option<super::ValidatedConstants>,
     pub(crate) expression_types: Vec<TypeId>,

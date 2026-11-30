@@ -116,13 +116,37 @@ impl DropPlanner<'_, '_> {
                     }
                 }
             }
+            let loan_base = self.checker.source_loan_base;
+            let receiver_base = self.checker.source_receiver_base;
+            let source_loans = self
+                .checker
+                .loans
+                .get(loan_base..)
+                .expect("loan rollback must preserve the preceding source prefix");
+            let source_receivers = self
+                .checker
+                .receiver_facts
+                .get(receiver_base..)
+                .expect("receiver rollback must preserve the preceding source prefix");
             let mut loans = BTreeMap::<_, Vec<_>>::new();
-            for (index, loan) in self.checker.loans.iter().enumerate() {
-                loans.entry(loan.call()).or_default().push(index);
+            // The admission users still dereference global aggregate
+            // ordinals, not an index into these current-source slices.
+            for (offset, loan) in source_loans.iter().enumerate() {
+                #[cfg(test)]
+                source_index_work::visit(0);
+                loans
+                    .entry(loan.call())
+                    .or_default()
+                    .push(loan_base + offset);
             }
             let mut receivers = BTreeMap::<_, Vec<_>>::new();
-            for (index, receiver) in self.checker.receiver_facts.iter().enumerate() {
-                receivers.entry(receiver.call()).or_default().push(index);
+            for (offset, receiver) in source_receivers.iter().enumerate() {
+                #[cfg(test)]
+                source_index_work::visit(1);
+                receivers
+                    .entry(receiver.call())
+                    .or_default()
+                    .push(receiver_base + offset);
             }
             AdmissionIndex {
                 receivers,
@@ -257,5 +281,174 @@ impl DropPlanner<'_, '_> {
             });
         }
         Some(expected)
+    }
+}
+
+#[cfg(test)]
+mod source_index_work {
+    use super::*;
+    use crate::ownership_checking::{
+        UnitDropPoint, UnitLoanAction, UnitLoanActionCoverage, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget, compilation_unit::formed_tests::Fixture,
+    };
+    use std::{cell::Cell, collections::BTreeSet};
+
+    thread_local! {
+        static VISITS: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn visit(index: usize) {
+        VISITS.with(|slot| {
+            if let Some(mut counts) = slot.get() {
+                counts[index] += 1;
+                slot.set(Some(counts));
+            }
+        });
+    }
+
+    fn measure(run: impl FnOnce()) -> [usize; 2] {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                VISITS.with(|slot| slot.set(None));
+            }
+        }
+        VISITS.with(|slot| assert!(slot.replace(Some([0; 2])).is_none()));
+        let _reset = Reset;
+        run();
+        VISITS.with(|slot| slot.take().unwrap())
+    }
+
+    #[test]
+    fn ordinary_loan_region_index_visits_only_current_source_facts() {
+        const API: &str =
+            "package api\nfun inspect(text: String): Int = 1\nclass Reader { fun read(): Int = 1 }";
+        for count in [8, 16] {
+            let texts = (0..count)
+                .map(|i| {
+                    let package = format!("p{i:02}");
+                    (
+                        format!("{package}/source.ko"),
+                        format!(
+                            r#"package {package}
+import api.inspect
+import api.Reader
+fun run(): Unit {{ inspect("kept") }}
+fun runReceiver(own node: Reader): Unit {{ node.read() }}"#
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>();
+            for reversed in [false, true] {
+                let mut inputs = vec![("api/source.ko", API)];
+                inputs.extend(
+                    texts
+                        .iter()
+                        .map(|(file, source)| (file.as_str(), source.as_str())),
+                );
+                if reversed {
+                    inputs.reverse();
+                }
+                let fixture = Fixture::new(&inputs);
+                let api_index = inputs
+                    .iter()
+                    .position(|(file, _)| *file == "api/source.ko")
+                    .unwrap();
+                let api_source = fixture.parsed[api_index].source_id();
+                let visits = measure(|| {
+                    let checked = fixture
+                        .shared()
+                        .validate()
+                        .expect("genuine ordinary validated Unit");
+                    let facts = checked.ownership();
+                    assert_eq!(facts.loans().len(), count);
+                    assert_eq!(facts.receiver_call_return_ends().len(), count);
+                    let mut resolved_locs = BTreeSet::new();
+                    let mut original_targets = BTreeSet::new();
+                    for i in (0..inputs.len()).filter(|&i| i != api_index) {
+                        let source = fixture.source(i);
+                        let call = UnitExpressionId::new(
+                            source,
+                            fixture.expression(i, r#"inspect("kept")"#),
+                        );
+                        let arg = UnitExpressionId::new(source, fixture.expression(i, r#""kept""#));
+                        let observation = facts
+                            .loan_action_observations()
+                            .iter()
+                            .find(|row| row.source() == source)
+                            .expect("unique real planner catalog");
+                        let region = observation
+                            .regions()
+                            .iter()
+                            .find(|row| row.call() == call)
+                            .expect("actual cross-source call region");
+                        assert_eq!(region.coverage(), UnitLoanActionCoverage::Complete);
+                        assert_eq!(region.protocol_version(), 1);
+                        assert_eq!(region.callable().unwrap().source_unit(), source);
+                        let mut begins = region.action_ids().filter_map(|action| match observation
+                            .action(&action)
+                        {
+                            Some(UnitLoanAction::Begin(loan)) => Some(loan),
+                            _ => None,
+                        });
+                        let loan = begins.next().expect("actual ordinary loan Begin");
+                        assert!(begins.next().is_none());
+                        assert_eq!(loan.call(), call);
+                        assert_eq!(loan.argument(), arg);
+                        assert_eq!(loan.parameter_span().unwrap().source_id(), api_source);
+                        assert_eq!(loan.target(), &UnitLoanTarget::Temporary(arg));
+                        assert!(facts.loans().contains(loan));
+                        let receiver_call =
+                            UnitExpressionId::new(source, fixture.expression(i, "node.read()"));
+                        let root = fixture.symbol(i, "node");
+                        let end = facts
+                            .receiver_call_return_ends()
+                            .iter()
+                            .find(|row| row.receiver().call() == receiver_call)
+                            .expect("genuine original receiver End");
+                        assert_eq!(end.point(), UnitDropPoint::CallReturn(receiver_call));
+                        assert_eq!(end.receiver().kind(), UnitReceiverOwnershipKind::SharedLoan);
+                        assert!(
+                            matches!(end.receiver().target(), UnitReceiverOwnershipTarget::Place(place)
+                            if place.is_root() && place.root() == root)
+                        );
+                        let recv_region = observation
+                            .regions()
+                            .iter()
+                            .find(|row| row.call() == receiver_call)
+                            .expect("actual receiver region");
+                        assert_eq!(recv_region.protocol_version(), 2);
+                        assert_eq!(recv_region.coverage(), UnitLoanActionCoverage::Complete);
+                        assert_eq!(recv_region.callable().unwrap().source_unit(), source);
+                        let mut beginnings = recv_region.action_ids().filter_map(|action| {
+                            match observation.action(&action) {
+                                Some(UnitLoanAction::ReceiverBegin(fact)) => Some(fact),
+                                _ => None,
+                            }
+                        });
+                        assert_eq!(beginnings.next(), Some(end.receiver()));
+                        assert!(beginnings.next().is_none());
+                        assert_eq!(
+                            end.receiver().declaration_span().unwrap().source_id(),
+                            api_source
+                        );
+                        assert!(original_targets.insert(root));
+                        resolved_locs.insert((
+                            call.expression().index(),
+                            receiver_call.expression().index(),
+                        ));
+                    }
+                    assert_eq!(
+                        resolved_locs.len(),
+                        1,
+                        "bare AST collisions across real sources"
+                    );
+                });
+                eprintln!(
+                    "ordinary loan-region index row visits at {count} sources, reversed={reversed}: {visits:?}"
+                );
+                assert_eq!(visits, [count; 2]);
+            }
+        }
     }
 }

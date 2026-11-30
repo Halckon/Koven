@@ -1,18 +1,16 @@
 //! Direct class-field exchange has its own capability, never an owned-root commit.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
         CompilationUnitOwnership, OwnershipPrimitiveValueTransfer, UnitDropPoint, UnitDropTarget,
-        check_compilation_unit_ownership, check_ownership,
+        check_compilation_unit_ownership,
     },
     parser::parse_file,
     source::SourceMap,
     type_checking::{
-        FinalTypeAdmissionError, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, standard_environments,
+        FinalTypeAdmissionError, check_compilation_unit_types, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -22,9 +20,7 @@ fn checked(text: &str) -> CompilationUnitOwnership {
     let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
     assert!(file.diagnostics().is_empty(), "{:?}", file.diagnostics());
     let (environment, types) = standard_environments();
-    // Both Unit entry forms observe the same source and AST. The ordinary field
-    // contracts intentionally retire Single observations; the non-equivalent global
-    // receiver contract below retains its independent Single pipeline.
+    // Both Unit entry forms observe the same source and AST.
     let mut observations = Vec::new();
     for input in [
         SourceUnitInput::new("root", "field.ko", source, &file),
@@ -520,21 +516,6 @@ fn direct_field_replace_global_receiver_never_gains_local_owner_capability() {
         let source = sources.add_source("global.ko", &text).unwrap();
         let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
         let (environment, types) = standard_environments();
-        let names = resolve_names(&sources, &file, &environment).unwrap();
-        let typed = check_types(&sources, &file, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-        let single = check_ownership(&sources, &file, &names, &typed).unwrap();
-        assert!(
-            single.diagnostics().is_empty(),
-            "{:?}",
-            single.diagnostics()
-        );
-        assert!(
-            single.field_replacements().is_empty(),
-            "global receiver is not an owned local"
-        );
-        assert!(single.ownership_primitives().is_empty());
-
         let mut diagnostics = Vec::new();
         for input in [
             SourceUnitInput::new("root", "global.ko", source, &file),
@@ -557,6 +538,11 @@ fn direct_field_replace_global_receiver_never_gains_local_owner_capability() {
                 typed.diagnostics()
             );
 
+            assert!(typed.ownership_primitives().is_empty());
+            assert!(matches!(
+                complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed),
+                Err(FinalTypeAdmissionError::Diagnostics(_))
+            ));
             diagnostics.push(typed.diagnostics().to_vec());
             assert!(typed.validate().is_err());
         }

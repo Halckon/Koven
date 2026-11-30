@@ -248,6 +248,11 @@ impl RuntimeRequirements {
                     Operation::MapGet { .. } | Operation::MapResultUnwrap { .. } => {
                         requirements.needs_abort = true;
                     }
+                    Operation::PackScopedOwningCallable { payload } => {
+                        let ty = function.entity(EntityId::Value(payload))
+                            .ok_or_else(|| LlvmAdapterError::InvalidSsa("missing exact pack payload".to_owned()))?.ty.semantic_type();
+                        requirements.collect_drop_type(module, ty)?;
+                    }
                     Operation::Drop { owner } => {
                         let ty = match function.entity(EntityId::Value(owner)).map(|data| data.ty) {
                             Some(EntityType::Value(ty)) => ty,
@@ -257,6 +262,10 @@ impl RuntimeRequirements {
                                 ));
                             }
                         };
+                        if matches!(module.type_kind(ty), Some(SsaTypeKind::ScopedOwningCallable)) {
+                            // Dispatch actual dispose by the sealed descriptor, not generic drop glue.
+                            continue;
+                        }
                         requirements.collect_drop_type(module, ty)?;
                     }
                     _ => {}
@@ -332,6 +341,11 @@ impl RuntimeRequirements {
                 self.collect_drop_type(module, *value)?;
             }
             Some(SsaTypeKind::StringOwner) => self.needs_free = true,
+            Some(SsaTypeKind::ScopedOwningCallable) => {
+                return Err(LlvmAdapterError::Unsupported(
+                    "scoped owning callable has no LLVM drop glue".to_owned(),
+                ));
+            }
             Some(SsaTypeKind::Opaque { .. }) => {
                 return Err(LlvmAdapterError::Unsupported(
                     "opaque MoveOnly 类型没有可生成的 drop glue".to_owned(),

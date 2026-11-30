@@ -27,6 +27,7 @@ pub struct ConstructionDeliveryEffect {
 }
 
 impl ConstructionDeliveryEffect {
+    #[cfg(test)]
     pub(crate) const fn new(
         construction: ExpressionId,
         argument: ExpressionId,
@@ -102,6 +103,7 @@ pub struct ConstructionRootDropObligation {
 }
 
 impl ConstructionRootDropObligation {
+    #[cfg(test)]
     pub(crate) const fn new(
         construction: ExpressionId,
         result_type: TypeId,
@@ -144,6 +146,7 @@ pub struct ConstructionOwnershipPlan {
 }
 
 impl ConstructionOwnershipPlan {
+    #[cfg(test)]
     pub(crate) fn new(
         construction: ExpressionId,
         target: ConstructionTarget,

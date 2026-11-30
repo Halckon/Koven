@@ -116,7 +116,7 @@ pub(super) fn inspected_plans(
     })
 }
 
-// Keep the adjacent deinit capability-difference witness on its original Single path.
+// Test invalid receiver consumption without constructing an executable cleanup plan.
 pub(super) fn consume_rejection_codes(text: &str) -> [Vec<String>; 2] {
     inspect_unit_ownership(text, "resource-readonly.ko", |_, _, _, owned| {
         assert!(owned.drops().is_empty(), "invalid body published drops");
@@ -227,7 +227,7 @@ fn readonly_deinit_rejection_keeps_exact_diagnostics_in_both_unit_entries() {
         name_resolution::SourceUnitKey,
     };
 
-    // Pin both original sources; only the assignment still needs a Single difference witness.
+    // Both forms must reject the same read-only receiver at their exact source sites.
     for body in ["this.value = 3", "update(&this.value)"] {
         let text = format!(
             "fun update(inout value: Int): Unit {{}}\nclass Guard(var value: Int) {{ deinit() {{ {body} }} }}"

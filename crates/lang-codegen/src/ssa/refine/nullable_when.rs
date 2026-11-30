@@ -1,17 +1,26 @@
 //! Shared read-only provenance checks for nullable When admission and construction.
 //! This borrows the analysis owner's plan; it does not create frontend facts or owners.
+#[path = "nullable_when/factory_overwrite.rs"]
+mod factory_overwrite;
+pub(super) use factory_overwrite::owned_class_factory_overwrite_target;
+
+#[path = "nullable_when/read_then_clear.rs"]
+mod read_then_clear;
+pub(super) use read_then_clear::owned_class_observe_then_clear_target;
+
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
     ownership_checking::{
-        BorrowBindingStorage, OwnershipBindingKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
-        UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind, UnitDropPoint,
+        UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
-    parser::{Expression, LiteralKind, WhenCondition},
+    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition},
     type_checking::{
         BuiltinType, CompilationUnitTypes, ExpressionCategory, IntrinsicTypeConstructor,
-        NullableWhenSubjectCategory, ParameterMode, UnitExpressionId, UnitNullableWhenDomain,
-        UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId, UnitTypeKind,
+        NominalKind, NullableWhenSubjectCategory, ParameterMode, UnitConstructionTarget,
+        UnitExpressionId, UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -38,15 +47,172 @@ pub(in crate::ssa) fn owned_string_presence_only(
     typed: &CompilationUnitTypes,
     plan: &UnitNullableWhenOwnershipPlan,
 ) -> bool {
+    owned_string_presence_candidate(typed, plan)
+        && !typed
+            .nullable_when_uses()
+            .iter()
+            .any(|use_| use_.control() == plan.descriptor().expression())
+}
+
+/// Ordinary Refine shares its immutable typed-use index across subset and emission.
+pub(super) fn refined_owned_string_presence_only(
+    inputs: &RefineInputs<'_>,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> bool {
+    owned_string_presence_candidate(inputs.typed, plan)
+        && inputs
+            .nullable_when_uses(plan.descriptor().expression())
+            .next()
+            .is_none()
+}
+
+fn owned_string_presence_candidate(
+    typed: &CompilationUnitTypes,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> bool {
     let descriptor = plan.descriptor();
     descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot
         && typed.types().get(descriptor.inner_type())
             == Some(&UnitTypeKind::Builtin(BuiltinType::String))
         && plan.uses().is_empty()
-        && !typed
-            .nullable_when_uses()
-            .iter()
-            .any(|use_| use_.control() == descriptor.expression())
+}
+
+/// The initial narrowed target is a write, not an actual payload read. In
+/// this slice the selected non-null arm directly starts by replacing it.
+pub(super) fn owned_class_replacement_target(
+    inputs: &RefineInputs<'_>,
+    plan: &UnitNullableWhenOwnershipPlan,
+) -> Option<UnitExpressionId> {
+    let descriptor = plan.descriptor();
+    let root = descriptor.stable_symbol()?;
+    if descriptor.source_category() != NullableWhenSubjectCategory::OwnedRoot
+        || !plan.uses().is_empty()
+        || !matches!(
+            inputs.typed.types().get(inputs.concrete(descriptor.inner_type())?),
+            Some(UnitTypeKind::Nominal { declaration, .. })
+                if inputs.typed.signatures().declaration(*declaration)
+                    .and_then(|entry| entry.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+        )
+    {
+        return None;
+    }
+    let [_, arm] = descriptor.entries() else {
+        return None;
+    };
+    let ast = inputs.parsed.ast();
+    let Statement::ControlBody { elements } =
+        ast.statements().get(arm.body().statement()).ok()?.payload()
+    else {
+        return None;
+    };
+    let Statement::Expression { expression } =
+        ast.statements().get(*elements.first()?).ok()?.payload()
+    else {
+        return None;
+    };
+    let Expression::Assignment {
+        operator: AssignmentOperator::Assign,
+        target,
+        value,
+        ..
+    } = ast.expressions().get(*expression).ok()?.payload()
+    else {
+        return None;
+    };
+    if !matches!(
+        ast.expressions().get(*target).ok()?.payload(),
+        Expression::Name
+    ) {
+        return None;
+    }
+    let value_id = UnitExpressionId::new(inputs.source_unit, *value);
+    match ast.expressions().get(*value).ok()?.payload() {
+        Expression::Name => {}
+        Expression::Literal(LiteralKind::Null) => {
+            let inner = inputs.concrete(descriptor.inner_type())?;
+            if inputs.typed.is_resource_type(inner) != Some(false)
+                || !matches!(
+                    inputs.typed.types().get(inner),
+                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
+                )
+                || inputs.typed.expression_type(value_id) != Some(descriptor.nullable_type())
+            {
+                return None;
+            }
+        }
+        Expression::Call { arguments, .. } if arguments.is_empty() => {
+            checked_empty_replacement_construction(inputs, descriptor.inner_type(), value_id)?;
+        }
+        _ => return None,
+    }
+    let assignment = inputs
+        .typed
+        .assignment(UnitExpressionId::new(inputs.source_unit, *expression))?;
+    if assignment.target() != UnitExpressionId::new(inputs.source_unit, *target)
+        || assignment.value() != value_id
+    {
+        return None;
+    }
+    let target = assignment.target();
+    let mut uses = inputs.nullable_when_uses(descriptor.expression());
+    let use_ = uses.next()?;
+    if uses.next().is_some()
+        || use_.reference() != target
+        || use_.expression() != target
+        || use_.symbol() != root
+        || use_.entry_index() != 1
+        || use_.body() != arm.body()
+        || use_.subject() != descriptor.subject()
+        || Some(use_.source_generation()) != descriptor.source_generation()
+        || assignment.operator() != AssignmentOperator::Assign
+        || assignment.target_type() != descriptor.nullable_type()
+        || !assignment.falls_through()
+        || !inputs.has_named_drop_at(UnitDropPoint::AfterExpression(descriptor.subject()), root)
+    {
+        return None;
+    }
+    Some(target)
+}
+
+// Only an empty primary constructor is in this slice. A general call or
+// constructor operand can access the old storage, diverge, or introduce
+// additional obligations; none can rely on the write-only evidence here.
+fn checked_empty_replacement_construction(
+    inputs: &RefineInputs<'_>,
+    inner: UnitTypeId,
+    value: UnitExpressionId,
+) -> Option<()> {
+    let typed = inputs.typed;
+    let inner = inputs.concrete(inner)?;
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(inner)
+    else {
+        return None;
+    };
+    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+    let construction = typed.construction(value)?;
+    let plan = inputs.unique_construction_plan(value)?;
+    let root = plan.root_obligation()?;
+    (nominal.kind() == NominalKind::Class
+        && arguments.is_empty()
+        && nominal.fields().is_empty()
+        && typed.is_resource_type(inner) == Some(false)
+        && construction.expression() == value
+        && construction.target() == UnitConstructionTarget::Nominal(*declaration)
+        && construction.instance().type_arguments().is_empty()
+        && construction.arguments().is_empty()
+        && inputs.concrete(construction.result_type()) == Some(inner)
+        && typed.expression_falls_through(value) == Some(true)
+        && plan.target() == construction.target()
+        && plan.deliveries().is_empty()
+        && plan.terminating_operand().is_none()
+        && root.kind() == ConstructionRootKind::HeapOwner
+        && root.construction() == value
+        && inputs.concrete(root.result_type()) == Some(inner))
+    .then_some(())
 }
 
 pub(super) struct Source<'a> {
@@ -73,7 +239,9 @@ pub(super) fn source<'i, 'a>(
     {
         return Err(unsupported());
     }
-    let descriptor = inputs.typed.nullable_when(control).ok_or_else(missing)?;
+    let descriptor = inputs
+        .nullable_when_descriptor(control)
+        .ok_or_else(missing)?;
     let plan = inputs.owned.nullable_when(control).ok_or_else(missing)?;
     if control.source_unit() != inputs.source_unit || plan.descriptor() != descriptor {
         return Err(missing());
@@ -213,14 +381,24 @@ pub(super) fn source<'i, 'a>(
                 return Err(unsupported());
             }
             let root = descriptor.stable_symbol().ok_or_else(unsupported)?;
-            let leaf = inputs.parsed.ast().expressions().get(current.expression())
+            let leaf = inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(current.expression())
                 .map_err(|_| missing())?;
             let span = leaf.span();
-            let symbol = inputs.names.names().source_units().get(root.source_unit().index())
+            let symbol = inputs
+                .names
+                .names()
+                .source_units()
+                .get(root.source_unit().index())
                 .and_then(|unit| unit.resolution().symbols().get(root.symbol().index()))
                 .ok_or_else(missing)?;
-            if !matches!(symbol.kind(), SymbolKind::Variable | SymbolKind::ValueParameter)
-                || symbol.is_synthetic()
+            if !matches!(
+                symbol.kind(),
+                SymbolKind::Variable | SymbolKind::ValueParameter
+            ) || symbol.is_synthetic()
             {
                 return Err(unsupported());
             }
@@ -228,16 +406,22 @@ pub(super) fn source<'i, 'a>(
                 (OwnedRoot, Some(OwnershipBindingKind::Owned))
                 | (BorrowRoot, Some(OwnershipBindingKind::Shared))
                 | (InoutRoot, Some(OwnershipBindingKind::Exclusive)) => true,
-                (OwnedRoot, None) => symbol.kind() == SymbolKind::Variable
-                    && inputs.owned.formed_owned_locals().contains(&root),
+                (OwnedRoot, None) => {
+                    symbol.kind() == SymbolKind::Variable
+                        && inputs.owned.formed_owned_locals().contains(&root)
+                }
                 (BorrowRoot, None) if symbol.kind() == SymbolKind::Variable => {
                     let bindings = inputs.owned.borrow_results().bindings();
-                    lexical_origin = bindings.binary_search_by_key(&root, |binding| binding.binding())
-                        .ok().map(|index| &bindings[index])
-                        .filter(|binding| binding.storage() == BorrowBindingStorage::BorrowedStorage)
+                    lexical_origin = bindings
+                        .binary_search_by_key(&root, |binding| binding.binding())
+                        .ok()
+                        .map(|index| &bindings[index])
+                        .filter(|binding| {
+                            binding.storage() == BorrowBindingStorage::BorrowedStorage
+                        })
                         .map(|binding| binding.origin());
                     lexical_origin.is_some()
-                },
+                }
                 _ => false,
             };
             if !binding_matches {
@@ -245,8 +429,12 @@ pub(super) fn source<'i, 'a>(
             }
             if !matches!(leaf.payload(), Expression::Name)
                 || descriptor.subject_reference() != Some(current)
-                || descriptor.source_generation().is_none_or(|generation| generation == u64::MAX)
-                || plan.source_place().is_none_or(|place| !place.is_root() || place.root() != root)
+                || descriptor
+                    .source_generation()
+                    .is_none_or(|generation| generation == u64::MAX)
+                || plan
+                    .source_place()
+                    .is_none_or(|place| !place.is_root() || place.root() != root)
                 || inputs.references.get(&(span.start(), span.end())).copied() != Some(root)
                 || inputs.typed.symbol_type(root) != Some(descriptor.nullable_type())
                 || operands.iter().any(|&operand| {
@@ -257,21 +445,23 @@ pub(super) fn source<'i, 'a>(
             }
         }
         Temporary => {
-            if descriptor.stable_symbol().is_some() || descriptor.subject_reference().is_some()
-                || descriptor.source_generation().is_some() || plan.source_place().is_some()
+            if descriptor.stable_symbol().is_some()
+                || descriptor.subject_reference().is_some()
+                || descriptor.source_generation().is_some()
+                || plan.source_place().is_some()
                 || !plan.uses().is_empty()
-                || inputs.typed.nullable_when_uses().iter().any(|use_| use_.control() == control)
+                || inputs.nullable_when_uses(control).next().is_some()
                 || operands.iter().any(|&operand| {
                     inputs.typed.expression_category(operand) != Some(ExpressionCategory::Temporary)
                 })
-                || inputs.owned.drops().iter().any(|fact| {
-                    matches!(fact.point(), UnitDropPoint::AfterExpression(point) if operands.contains(&point))
-                        && matches!(fact.target(), UnitDropTarget::Temporary(target) if operands.contains(&target))
-                })
-                || inputs.owned.drops().iter().filter(|fact| {
-                    fact.point() == UnitDropPoint::AfterExpression(control)
-                        && fact.target() == UnitDropTarget::Temporary(descriptor.subject())
-                }).count() != usize::from(!copyable_scalar && descriptor.falls_through())
+                || !super::drop_index::temporary_when_drop_contract(
+                    inputs.drop_index,
+                    inputs.owned.drops(),
+                    &operands,
+                    control,
+                    descriptor.subject(),
+                    usize::from(!copyable_scalar && descriptor.falls_through()),
+                )
             {
                 return Err(missing());
             }

@@ -264,6 +264,7 @@ impl<'a> BodyChecker<'a> {
                 && let Some(key) = self.pending_flow_key(source, argument.value)
             {
                 self.flow_versions.replace_pending(key, true);
+                self.note_pending_mutable_origin(key, None);
             }
         }
     }

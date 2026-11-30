@@ -13,6 +13,7 @@ use lang_frontend::{
 };
 
 pub(super) mod closed_while;
+pub(in crate::ssa) mod frontier;
 pub(super) mod invariant_while;
 pub(super) mod local_if;
 pub(super) use local_if::ordinary_local;

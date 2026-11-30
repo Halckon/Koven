@@ -15,6 +15,11 @@ use crate::{
 
 #[cfg(test)]
 pub(super) mod copy_test_observation;
+mod member_return;
+pub(super) mod normal_member;
+#[cfg(test)]
+pub(super) mod return_argument_probe;
+pub(super) mod return_argument_shape;
 
 impl Checker<'_> {
     pub(super) fn borrow_call_argument(
@@ -22,6 +27,7 @@ impl Checker<'_> {
         call: ExpressionId,
         argument: ExpressionId,
         parameter: UnitTypeId,
+        scoped_member: bool,
     ) -> Option<(ExpressionId, bool)> {
         let expression = self.borrow_result_call(argument)?;
         let actual = self.typed.expression_type(self.unit_expression(argument))?;
@@ -39,20 +45,21 @@ impl Checker<'_> {
         // A nullable conversion cannot be handed off as a stable source loan.
         let source = self.borrowed_call_source(expression)?;
         let outer = self.typed.call(self.unit_expression(call))?;
-        if outer.result_source() != CallableResultSource::Owned
-            || outer.receiver().is_some()
+        let nested_return = self.is_nested_return_argument(call, expression, source);
+        if (outer.result_source() != CallableResultSource::Owned && !nested_return)
+            || (outer.receiver().is_some()
+                && !scoped_member
+                && self
+                    .singleton_borrow_prefix(
+                        self.unit_expression(call),
+                        self.unit_expression(argument),
+                    )
+                    .is_none())
             || !matches!(
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
             )
-            || !self
-                .borrow_call_admission
-                .get_or_init(|| {
-                    super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
-                        self.is_nothing_expression(self.unit_expression(expression))
-                    })
-                })
-                .allows(self.parsed, call)
+            || (!nested_return && !self.borrow_call_shape_allows(call, argument))
         {
             return None;
         }
@@ -76,6 +83,22 @@ impl Checker<'_> {
             .then_some((expression, copies))
     }
 
+    pub(super) fn borrow_call_shape_allows(
+        &self,
+        call: ExpressionId,
+        argument: ExpressionId,
+    ) -> bool {
+        self.borrow_call_admission
+            .get_or_init(|| {
+                super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
+                    self.is_nothing_expression(self.unit_expression(expression))
+                })
+            })
+            .allows(self.parsed, call)
+            || self.early_borrow_return_candidate(call, argument).is_some()
+            || self.accepts_conditional_left(call, argument)
+    }
+
     fn borrow_call_source_supported(
         &self,
         place: &crate::ownership_checking::UnitOwnershipPlace,
@@ -93,6 +116,7 @@ impl Checker<'_> {
         argument: ExpressionId,
         expression: ExpressionId,
         copies: bool,
+        loan_start: usize,
         flows: &mut Flows,
     ) -> Result<(), OwnershipCheckingError> {
         let Some(state) = flows.next.as_mut() else {
@@ -103,12 +127,42 @@ impl Checker<'_> {
             .map(|source| self.place(source))
             .transpose()?
             .flatten();
+        let early = (!copies)
+            .then(|| self.early_borrow_return_candidate(call, argument))
+            .flatten();
+        let exact_wrapper = self.qualified_range_first_list_delivery(call, argument, expression);
+        let nested_return =
+            source.is_some_and(|source| self.is_nested_return_argument(call, expression, source));
         let source_loan = source.and_then(|argument| {
-            self.loans.iter().find(|loan| {
-                loan.call() == self.unit_expression(expression)
-                    && loan.argument() == self.unit_expression(argument)
+            let call_id = self.unit_expression(expression);
+            let argument_id = self.unit_expression(argument);
+            let matches = |loan: &&crate::ownership_checking::UnitLoanFact| {
+                #[cfg(test)]
+                return_argument_probe::record_registration_work(2);
+                loan.call() == call_id
+                    && loan.argument() == argument_id
                     && loan.kind() == LoanKind::Shared
-            })
+            };
+            // Only the existing bounded route authenticates a direct source
+            // with one stable argument contract. Its begin span does not vary
+            // if the same source node has already been visited. Other providers
+            // and absent or ambiguous appends retain the existing lookup.
+            if exact_wrapper || nested_return {
+                let mut rows = self.loans.get(loan_start..)?.iter().filter(matches);
+                let one = rows.next()?;
+                return rows.next().is_none().then_some(one);
+            }
+            if early.is_some()
+                && let Some(window) = self.loans.get(loan_start..)
+            {
+                let mut rows = window.iter().filter(matches);
+                if let Some(loan) = rows.next()
+                    && rows.next().is_none()
+                {
+                    return Some(loan);
+                }
+            }
+            self.loans.iter().find(matches)
         });
         let Some((place, source_loan)) = place.zip(source_loan) else {
             return self.emit_borrow_binding_diagnostic(
@@ -134,6 +188,29 @@ impl Checker<'_> {
             call: self.unit_expression(expression),
             argument: source_loan.argument(),
         };
+        let scoped = !copies
+            && super::inline_range_custody::nested_range_binding::is_transport_edge(
+                self,
+                self.unit_expression(call),
+                self.unit_expression(argument),
+                source_loan,
+            );
+        if scoped
+            && state
+                .loans
+                .iter()
+                .filter(|loan| {
+                    loan.owner == ActiveLoanOwner::Call(source_loan.call()) && loan.origin == begin
+                })
+                .count()
+                != 1
+        {
+            return self.emit_borrow_binding_diagnostic(
+                codes::UNSUPPORTED_BORROW_FLOW,
+                "selected borrow transport requires exactly one original active loan",
+                self.parsed.ast().expressions().get(expression)?.span(),
+            );
+        }
         let mut transferred = false;
         state.loans.retain_mut(|loan| {
             if loan.owner != ActiveLoanOwner::Call(self.unit_expression(expression))
@@ -160,6 +237,23 @@ impl Checker<'_> {
                 codes::UNSUPPORTED_BORROW_FLOW,
                 "borrow argument source handoff is not proven",
                 self.parsed.ast().expressions().get(expression)?.span(),
+            );
+        }
+        if scoped {
+            super::inline_range_custody::nested_range_binding::record_transport(
+                self,
+                state,
+                self.unit_expression(call),
+                source_loan,
+                LoanTarget::Place(origin),
+                begin,
+            );
+            return Ok(());
+        }
+        if let Some(control) = early {
+            self.return_borrow_candidates.insert(
+                (self.unit_expression(call), self.unit_expression(argument)),
+                control,
             );
         }
         self.borrow_results.call_uses.push(BorrowCallUseFact {

@@ -1,9 +1,6 @@
 //! SPEC-0197 compilation-unit source callable mapping、选择与 typed descriptor。
 mod candidate;
-use candidate::CallCandidate;
-
-use std::collections::{BTreeMap, BTreeSet};
-
+mod descriptor;
 use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::{Diagnostic, Severity, codes},
@@ -18,12 +15,13 @@ use crate::{
         argument_mapping::{MappedParameter, MappingError, map_arguments, parameter_mode_span},
     },
 };
+use candidate::CallCandidate;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::lambda::PartialLambdaContext;
 use super::pending_constraints::PendingConstraints;
 use super::while_flow::PendingControlSite;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
-
 mod generic;
 mod member;
 mod overload;
@@ -477,7 +475,7 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         mut candidate: CallCandidate,
         mapping: &[usize],
-        prechecked_argument_types: Option<&[Option<UnitTypeId>]>,
+        prechecked: Option<&generic::PrecheckedArguments>,
         candidate_types: Option<super::type_graph::CandidateTypes>,
         argument_start: ArgumentCheckStart,
         pending_instance: bool,
@@ -559,8 +557,8 @@ impl BodyChecker<'_> {
                     PartialLambdaContext::WrongHeader(_) | PartialLambdaContext::Unresolved => {}
                 }
             }
-            let actual = match prechecked_argument_types
-                .and_then(|types| types.get(argument_index))
+            let actual = match prechecked
+                .and_then(|arguments| arguments.types.get(argument_index))
                 .copied()
                 .flatten()
             {
@@ -577,7 +575,15 @@ impl BodyChecker<'_> {
                     } else {
                         expected
                     };
-                    self.check_loop_paths(ordinary, arguments_exit, |checker| {
+                    let postponed =
+                        prechecked.and_then(|checked| checked.postponed.get(&argument_index));
+                    let saved = postponed.map(|input| {
+                        (
+                            std::mem::replace(&mut self.flow_facts, input.facts.clone()),
+                            std::mem::replace(&mut self.flow_versions, input.versions.clone()),
+                        )
+                    });
+                    let result = self.check_loop_paths(ordinary, arguments_exit, |checker| {
                         checker.check_expression_with_expectation(
                             source,
                             argument.value,
@@ -585,8 +591,12 @@ impl BodyChecker<'_> {
                             expected_span,
                             return_type,
                         )
-                    })?
-                    .ty
+                    });
+                    if let Some((facts, versions)) = saved {
+                        self.flow_facts = facts;
+                        self.flow_versions = versions;
+                    }
+                    result?.ty
                 }
             };
             ordinary &= self.operand_falls_through(source, argument.value);
@@ -818,91 +828,6 @@ impl BodyChecker<'_> {
             parameter: parameter.span,
         })?;
         Ok(false)
-    }
-
-    fn record_call(
-        &mut self,
-        source: SourceUnitId,
-        expression: ExpressionId,
-        callee: ExpressionId,
-        arguments: &[CallArgument],
-        candidate: &CallCandidate,
-        mapping: &[usize],
-    ) {
-        let receiver = candidate.receiver.and_then(|(mode, ty)| {
-            let payload = self
-                .file(source)
-                .ast()
-                .expressions()
-                .get(callee)
-                .expect("validated callee expression identity")
-                .payload();
-            let (origin, category) = match payload {
-                Expression::Member { receiver, .. } => (
-                    UnitCallReceiverOrigin::Expression(UnitExpressionId::new(source, *receiver)),
-                    self.expression_category(source, *receiver),
-                ),
-                _ => (
-                    UnitCallReceiverOrigin::ImplicitThis(self.current_owner?),
-                    crate::type_checking::ExpressionCategory::Place,
-                ),
-            };
-            Some(UnitCallReceiverDescriptor {
-                origin,
-                mode,
-                category,
-                ty,
-                qualified_super: matches!(payload, Expression::SuperMember { .. }),
-            })
-        });
-        let descriptors = mapping
-            .iter()
-            .enumerate()
-            .map(|(argument_index, &parameter_index)| {
-                let parameter = &candidate.parameters[parameter_index];
-                UnitCallArgumentDescriptor {
-                    argument_index,
-                    parameter_index,
-                    category: self.expression_category(source, arguments[argument_index].value),
-                    mode: parameter.mode,
-                    parameter_type: parameter.ty,
-                    cross_thread: candidate.cross_thread_parameters.contains(&parameter_index),
-                }
-            })
-            .collect();
-        let function_type = self.signatures.types_mut().intern(UnitTypeKind::Function {
-            move_only: candidate.move_only,
-            parameters: candidate
-                .parameters
-                .iter()
-                .map(|parameter| UnitFunctionParameterType::new(parameter.mode, parameter.ty))
-                .collect(),
-            return_type: candidate.return_type,
-        });
-        let callee = UnitExpressionId::new(source, callee);
-        self.parts.expression_types.insert(callee, function_type);
-        self.parts
-            .expression_categories
-            .insert(callee, crate::type_checking::ExpressionCategory::Temporary);
-        self.parts.calls.push(UnitCallDescriptor {
-            text_primitive: None,
-            display_requirement: self.display_requirement().is_some_and(|requirement| {
-                matches!(requirement.target(), UnitCallableTarget::Symbol(symbol)
-                    if candidate.target == UnitCallTarget::Symbol(symbol))
-            }),
-            expression: UnitExpressionId::new(source, expression),
-            instance: UnitCallableInstanceKey {
-                target: candidate.target,
-                type_arguments: candidate.instance_arguments.clone(),
-            },
-            return_type: candidate.return_type,
-            receiver,
-            result_source: candidate.result_source,
-            range_construction: None,
-            arguments: descriptors,
-            aborts: candidate.aborts,
-            prints_line: candidate.prints_line,
-        });
     }
 
     fn overload_failure(

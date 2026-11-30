@@ -124,6 +124,8 @@ fn ci_only_invalid_consumer_handles_never_grant_a_dependency_id() {
             UnitLoanTarget::Temporary(source.argument())
         };
         let malformed = UnitBorrowCallTransportFact {
+            member_receiver: None,
+            member_scalar: None,
             source: UnitLoanFact::new(
                 source.call(),
                 source.argument(),

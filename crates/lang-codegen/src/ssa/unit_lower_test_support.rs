@@ -44,7 +44,37 @@ pub(super) fn analyze(
     let owned = check_compilation_unit_ownership(sources, inputs, &names, type_environment, &typed)
         .expect("ownership checking succeeds internally")
         .validate()
-        .expect("valid ownership");
+        .unwrap_or_else(|recovery| {
+            let boundaries = recovery
+                .deferred()
+                .iter()
+                .map(|fact| {
+                    let expression = fact.expression();
+                    let site = index
+                        .source_units()
+                        .get(expression.source_unit().index())
+                        .and_then(|unit| {
+                            inputs
+                                .iter()
+                                .find(|input| input.source_id() == unit.source_id())
+                        })
+                        .and_then(|input| {
+                            input
+                                .parsed()
+                                .ast()
+                                .expressions()
+                                .get(expression.expression())
+                                .ok()
+                        })
+                        .map(|node| (node.span(), sources.slice(node.span()).ok()));
+                    (expression, fact.reason(), site)
+                })
+                .collect::<Vec<_>>();
+            panic!(
+                "valid ownership: diagnostics={:?}, deferred={boundaries:?}",
+                recovery.diagnostics()
+            );
+        });
     (names, typed, owned)
 }
 

@@ -4,17 +4,17 @@ use std::{fs, path::Path};
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::{NameEnvironment, NameResolution, SymbolId, resolve_names},
+    name_resolution::{NameEnvironment, NameResolution, SymbolId, UnitReferenceTarget},
     ownership_checking::{
-        ClosureCaptureEffect, ClosureCaptureMode, ClosureCaptureSource, DropPoint, DropTarget,
-        LoanKind, LoanTarget, OwnershipCheckedFile, Transferability, check_ownership,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, Transferability,
+        UnitClosureCaptureSource, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
     },
     parser::{Expression, ParsedFile},
     source::SourceMap,
     type_checking::{
         BuiltinType, Capability, EnvironmentFunction, EnvironmentFunctionEffect,
         EnvironmentParameter, EnvironmentType, IntrinsicTypeConstructor, ParameterMode,
-        TypeEnvironment, TypedFile, check_types,
+        TypeEnvironment, UnitExpressionId, UnitTypeKind,
     },
 };
 
@@ -46,6 +46,9 @@ mod capture_replacement;
 
 #[path = "support/borrow_rejection_unit.rs"]
 mod borrow_rejection_unit;
+
+#[path = "support/nullable_ownership_unit.rs"]
+mod unit;
 
 fn analyzed_unit(
     text: &str,
@@ -175,70 +178,6 @@ fn cross_thread_environments() -> (NameEnvironment, TypeEnvironment) {
     (names, types)
 }
 
-fn checked(
-    text: &str,
-) -> (
-    SourceMap,
-    ParsedFile,
-    NameResolution,
-    TypedFile,
-    OwnershipCheckedFile,
-) {
-    let result = analyzed(text);
-    assert!(
-        result.4.diagnostics().is_empty(),
-        "{:?}",
-        result.4.diagnostics()
-    );
-    result
-}
-
-fn analyzed(
-    text: &str,
-) -> (
-    SourceMap,
-    ParsedFile,
-    NameResolution,
-    TypedFile,
-    OwnershipCheckedFile,
-) {
-    analyzed_with(text, environments())
-}
-
-fn analyzed_with(
-    text: &str,
-    (environment, types): (NameEnvironment, TypeEnvironment),
-) -> (
-    SourceMap,
-    ParsedFile,
-    NameResolution,
-    TypedFile,
-    OwnershipCheckedFile,
-) {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("closures.ko", text).expect("source");
-    let parsed = parse_file_twice(&sources, source, "closure source");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let names = resolve_names(&sources, &parsed, &environment).expect("names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).expect("ownership");
-    (sources, parsed, names, typed, owned)
-}
-
-fn codes(owned: &OwnershipCheckedFile) -> Vec<String> {
-    owned
-        .diagnostics()
-        .iter()
-        .map(|diagnostic| diagnostic.code().to_string())
-        .collect()
-}
-
 fn symbol(names: &NameResolution, name: &str) -> SymbolId {
     names
         .symbols()
@@ -329,7 +268,30 @@ fn shared_this_capture_loans_receiver_fields_until_last_closure_use() {
                         val invoked = run(closure)\n\
                     }\n\
                 }";
-    assert_eq!(codes(&analyzed(text).4), ["L0135"]);
+    // The original default-Borrow receiver cannot mutate at all. Inout
+    // permits mutation, so a failure there isolates the live capture loan.
+    let inout = text.replace("fun conflict()", "inout fun conflict()");
+    let after = inout.replace(
+        "count = 2\nval invoked = run(closure)",
+        "val invoked = run(closure)\ncount = 2",
+    );
+    assert_ne!(
+        inout, after,
+        "positive control must move the write after use"
+    );
+    for rooted in [false, true] {
+        for (text, code) in [(text, "L0134"), (inout.as_str(), "L0135")] {
+            let (sources, _, owned) = unit::checked(text, "closures.ko", rooted, environments());
+            assert_eq!(unit_codes(&owned), [code], "{:?}", owned.diagnostics());
+            let conflict = owned.diagnostics()[0].primary_span();
+            let assignment = text.find("count = 2").unwrap();
+            assert_eq!(conflict.start(), assignment);
+            assert_eq!(sources.slice(conflict), Ok("count"));
+        }
+        let (_, _, owned) = unit::checked(&after, "closures.ko", rooted, environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.validate().is_ok());
+    }
 }
 
 #[test]
@@ -507,18 +469,18 @@ fn borrowed_closure_may_stay_local_but_cannot_escape() {
 
 #[test]
 fn only_compiler_bound_cross_thread_effect_requires_transferability() {
-    let external = "class Local(val callback: () -> Unit)\n\
+    let external = "class Local(val callback: () -> Unit)\nfun observe(item: Local): Unit {}\n\
                     fun invalid(own local: Local): Unit {\n\
-                        val sent = dispatch(move { val read = local })\n\
+                        val sent = dispatch(move { observe(local) })\n\
                     }\n\
                     fun empty(): Unit { val sent = dispatch(move {}) }\n\
                     fun opaque(own callback: move () -> Unit): Unit {\n\
                         val sent = dispatch(callback)\n\
                     }";
-    let source_same_name = "class Local(val callback: () -> Unit)\n\
+    let source_same_name = "class Local(val callback: () -> Unit)\nfun observe(item: Local): Unit {}\n\
                             fun dispatch(own callback: move () -> Unit): Unit {}\n\
                             fun ordinary(own local: Local): Unit {\n\
-                                val sent = dispatch(move { val read = local })\n\
+                                val sent = dispatch(move { observe(local) })\n\
                             }";
     capability_unit::cross_thread(external, source_same_name);
 }
@@ -574,96 +536,137 @@ fn ordinary_expected_move_literals_preserve_owned_capture_and_asap_drop() {
                     apply(contextual)\n\
                     apply(move { argumentIndex -> argumentLabel == \"argument\" && argumentIndex == 0 })\n\
                 }";
-    let (sources, parsed, names, typed, owned) = checked(text);
-    let lambdas = lambdas(&parsed);
-    assert_eq!(lambdas.len(), 3);
-    assert_eq!(
-        owned.loans().len(),
-        2,
-        "only synchronous callback arguments form loans; owned capture does not borrow its source"
-    );
-    for (lambda, name) in
-        lambdas
-            .iter()
-            .copied()
-            .zip(["returnedLabel", "localLabel", "argumentLabel"])
-    {
-        let source = symbol(&names, name);
-        let captures = owned.captures_of(lambda).collect::<Vec<_>>();
-        assert_eq!(captures.len(), 1);
-        assert_eq!(captures[0].source(), ClosureCaptureSource::Symbol(source));
-        assert_eq!(captures[0].mode(), ClosureCaptureMode::Owned);
-        assert_eq!(captures[0].effect(), ClosureCaptureEffect::Move);
-        assert_eq!(
-            typed.types().get(captures[0].ty()),
-            Some(&lang_frontend::type_checking::TypeKind::Builtin(
-                BuiltinType::String
-            ))
-        );
-        assert_eq!(
-            typed.copyability(captures[0].ty()),
-            Some(lang_frontend::type_checking::Copyability::MoveOnly)
-        );
-        assert!(
-            !owned
-                .drops()
+    for rooted in [false, true] {
+        let (sources, parsed, owned, names, typed) =
+            unit::checked_with_evidence(text, "closures.ko", rooted, environments());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert!(owned.clone().validate().is_ok());
+        let [entry] = names.names().source_units() else {
+            panic!("one Unit source");
+        };
+        let unit = names.names().index().source_units()[0].id();
+        let qualified_symbol = |name: &str| {
+            let local = symbol(entry.resolution(), name);
+            names
+                .names()
+                .references()
                 .iter()
-                .any(|drop| drop.target() == DropTarget::Named(source)),
-            "moving a String capture removes its source binding's drop obligation"
+                .find_map(|reference| match reference.target() {
+                    UnitReferenceTarget::Symbol(id)
+                        if id.source_unit() == unit && id.symbol() == local =>
+                    {
+                        Some(*id)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing source-qualified reference to {name}"))
+        };
+        let lambdas = lambdas(&parsed)
+            .into_iter()
+            .map(|id| UnitExpressionId::new(unit, id))
+            .collect::<Vec<_>>();
+        assert_eq!(lambdas.len(), 3);
+        assert_eq!(
+            owned.loans().len(),
+            2,
+            "only synchronous callback arguments form loans; owned capture does not borrow its source"
         );
-        let capture_drops = owned
+        for (lambda, name) in
+            lambdas
+                .iter()
+                .copied()
+                .zip(["returnedLabel", "localLabel", "argumentLabel"])
+        {
+            let source = qualified_symbol(name);
+            let captures = owned.captures_of(lambda).collect::<Vec<_>>();
+            assert_eq!(captures.len(), 1);
+            assert_eq!(
+                captures[0].source(),
+                UnitClosureCaptureSource::Symbol(source)
+            );
+            assert_eq!(captures[0].mode(), ClosureCaptureMode::Owned);
+            assert_eq!(captures[0].effect(), ClosureCaptureEffect::Move);
+            assert_eq!(
+                typed.types().types().get(captures[0].ty()),
+                Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            );
+            assert_eq!(
+                typed.types().copyability(captures[0].ty()),
+                lang_frontend::type_checking::Copyability::MoveOnly
+            );
+            assert!(
+                !owned
+                    .drops()
+                    .iter()
+                    .any(|drop| drop.target() == UnitDropTarget::Named(source)),
+                "moving a String capture removes its source binding's drop obligation"
+            );
+            let capture_drops = owned
             .drops()
             .iter()
             .filter(|drop| {
                 matches!(drop.target(),
-            DropTarget::Captured { closure, source: ClosureCaptureSource::Symbol(captured), .. }
+            UnitDropTarget::Captured { closure, source: UnitClosureCaptureSource::Symbol(captured), .. }
                 if closure == lambda && captured == source)
             })
             .collect::<Vec<_>>();
-        if name == "returnedLabel" {
-            assert!(
-                capture_drops.is_empty(),
-                "returned closure transfers its environment to the caller"
-            );
-        } else {
-            assert_eq!(
-                capture_drops.len(),
-                1,
-                "each captured String drops once with its closure"
-            );
-            let DropPoint::CallReturn(call) = capture_drops[0].point() else {
-                panic!("initializer closure must drop at its final synchronous call return");
-            };
-            let call_text = sources
-                .slice(parsed.ast().expressions().get(call).expect("call").span())
-                .expect("call text");
-            let expected_call = if name == "localLabel" {
-                "apply(contextual)"
-            } else {
-                "apply(move { argumentIndex -> argumentLabel == \"argument\" && argumentIndex == 0 })"
-            };
-            assert_eq!(
-                call_text, expected_call,
-                "capture cleanup belongs to its own final use"
-            );
-            let loan = owned
-                .loans()
-                .iter()
-                .find(|loan| loan.call() == call)
-                .expect("callback borrow");
-            assert_eq!(loan.kind(), LoanKind::Shared);
-            if name == "localLabel" {
+            if name == "returnedLabel" {
                 assert!(
-                    matches!(loan.target(), LoanTarget::Place(place) if place.root() == symbol(&names, "contextual"))
+                    capture_drops.is_empty(),
+                    "returned closure transfers its environment to the caller"
                 );
             } else {
-                assert_eq!(loan.target(), &LoanTarget::Temporary(lambda));
+                assert_eq!(
+                    capture_drops.len(),
+                    1,
+                    "each captured String drops once with its closure"
+                );
+                let UnitDropPoint::CallReturn(call) = capture_drops[0].point() else {
+                    panic!("initializer closure must drop at its final synchronous call return");
+                };
+                let call_text = sources
+                    .slice(
+                        parsed
+                            .ast()
+                            .expressions()
+                            .get(call.expression())
+                            .expect("call")
+                            .span(),
+                    )
+                    .expect("call text");
+                let expected_call = if name == "localLabel" {
+                    "apply(contextual)"
+                } else {
+                    "apply(move { argumentIndex -> argumentLabel == \"argument\" && argumentIndex == 0 })"
+                };
+                assert_eq!(
+                    call_text, expected_call,
+                    "capture cleanup belongs to its own final use"
+                );
+                let loan = owned
+                    .loans()
+                    .iter()
+                    .find(|loan| loan.call() == call)
+                    .expect("callback borrow");
+                assert_eq!(loan.kind(), LoanKind::Shared);
+                if name == "localLabel" {
+                    assert!(
+                        matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == qualified_symbol("contextual"))
+                    );
+                } else {
+                    assert_eq!(loan.target(), &UnitLoanTarget::Temporary(lambda));
+                }
+                assert_eq!(
+                    owned
+                        .loans()
+                        .iter()
+                        .filter(|loan| loan.call() == call)
+                        .count(),
+                    1,
+                    "one frontend loan descriptor belongs to this callback call"
+                );
             }
-            assert_eq!(
-                owned.loans_ending_at(call).count(),
-                1,
-                "callback loan ends before ASAP environment cleanup"
-            );
         }
     }
 }

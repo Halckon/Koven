@@ -329,6 +329,25 @@ fn cleanup(
             _ => {}
         }
     }
+    if plan.source_access() == UnitIterationSourceAccess::Owned {
+        let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+            return Err("owned Map source must retain its actual named root");
+        };
+        let target = UnitDropTarget::Named(place.root());
+        let original = owned
+            .drops()
+            .iter()
+            .filter(|fact| fact.target() == target)
+            .collect::<Vec<_>>();
+        let [owner_drop] = original.as_slice() else {
+            return Err("owned Map parameter must be dropped exactly once");
+        };
+        require(
+            owner_drop.point() == UnitDropPoint::LoopExit(statement)
+                && drops.contains(owner_drop) == exhausted,
+            "owned Map parameter must drop at exhaustion, not on the body backedge",
+        )?;
+    }
     if plan.source_access() == UnitIterationSourceAccess::Temporary {
         let source_drops = drops
             .iter()
