@@ -94,8 +94,10 @@ pub(super) fn evaluate<C: ConstantEvaluationContext>(
                         let operand = context.child(expression, operand);
                         let (operand_node, operand_span) = context.node(operand)?;
                         // Negative literal magnitude can be one greater than the positive type bound.
-                        if operator == PrefixOperator::Minus
-                            && let Expression::Literal(LiteralKind::Integer(kind)) = &operand_node
+                        if super::constant_evaluation_kernel::should_fold_negative_integer_literal(
+                            operator,
+                            matches!(operand_node, Expression::Literal(LiteralKind::Integer(_))),
+                        ) && let Expression::Literal(LiteralKind::Integer(kind)) = &operand_node
                         {
                             value = context.integer_value(expression, operand_span, *kind, true)?;
                         } else {
@@ -120,22 +122,31 @@ pub(super) fn evaluate<C: ConstantEvaluationContext>(
                 }
             }
             Step::Prefix(operator, span) => {
-                let Some(operand) = value.take() else {
-                    return Ok(None);
-                };
-                value = operand.prefix(operator);
-                if value.is_none() {
-                    return context.evaluation_failure(span);
+                match super::constant_evaluation_kernel::classify_step_eval_by(
+                    value.take(),
+                    |operand| operand.prefix(operator),
+                ) {
+                    super::constant_evaluation_kernel::StepEvalOutcome::MissingOperand => {
+                        return Ok(None);
+                    }
+                    super::constant_evaluation_kernel::StepEvalOutcome::Failed => {
+                        return context.evaluation_failure(span);
+                    }
+                    super::constant_evaluation_kernel::StepEvalOutcome::Value(next) => {
+                        value = Some(next);
+                    }
                 }
             }
             Step::Left(operator, right, span) => {
                 let Some(left) = value.take() else {
                     return Ok(None);
                 };
-                if matches!(
-                    (&left, operator),
-                    (Value::Boolean(false), BinaryOperator::LogicalAnd)
-                        | (Value::Boolean(true), BinaryOperator::LogicalOr)
+                let left_bool = match left {
+                    Value::Boolean(boolean) => Some(boolean),
+                    _ => None,
+                };
+                if super::constant_evaluation_kernel::logical_binary_short_circuits(
+                    left_bool, operator,
                 ) {
                     value = Some(left);
                 } else {
@@ -144,12 +155,19 @@ pub(super) fn evaluate<C: ConstantEvaluationContext>(
                 }
             }
             Step::Binary(operator, left, span) => {
-                let Some(right) = value.take() else {
-                    return Ok(None);
-                };
-                value = left.binary(operator, right);
-                if value.is_none() {
-                    return context.evaluation_failure(span);
+                match super::constant_evaluation_kernel::classify_step_eval_by(
+                    value.take(),
+                    |right| left.binary(operator, right),
+                ) {
+                    super::constant_evaluation_kernel::StepEvalOutcome::MissingOperand => {
+                        return Ok(None);
+                    }
+                    super::constant_evaluation_kernel::StepEvalOutcome::Failed => {
+                        return context.evaluation_failure(span);
+                    }
+                    super::constant_evaluation_kernel::StepEvalOutcome::Value(next) => {
+                        value = Some(next);
+                    }
                 }
             }
         }

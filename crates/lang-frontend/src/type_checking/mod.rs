@@ -24,6 +24,11 @@ mod checker;
 mod compilation_unit;
 mod constant;
 mod constant_evaluation;
+mod constant_evaluation_kernel;
+#[cfg(kani)]
+mod constant_evaluation_kernel_kani;
+#[cfg(test)]
+mod constant_evaluation_kernel_tests;
 #[cfg(test)]
 mod constant_evaluation_tests;
 mod constant_graph;
