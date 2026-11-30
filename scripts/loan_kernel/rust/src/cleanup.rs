@@ -68,20 +68,32 @@ fn replay_block<T: From<ResourceId>>(
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
 ) -> Result<(), Failure> {
-    replay_with_handoffs(input, id, owners, T::from, |_, _, _, _| {})
+    replay_events(input, id, owners, T::from, |_, _, _, _| {})
 }
 
-// 外部交付回调接收语句、可选的 Own 实参序号、当前持有槽和移出的资源。
-fn replay_with_handoffs<T>(
+// 回调保留交付或离开作用域的语句、动作、持有槽及该次资源身份。
+fn replay_events<T>(
     input: &Input,
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
     mut init: impl FnMut(ResourceId) -> T,
-    mut handoff: impl FnMut(usize, Option<usize>, LocalId, T),
+    mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
 ) -> Result<(), Failure> {
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         match &stmt.op {
+            // 存储开闭已经过整图验证。关闭空槽（包括移交后的槽）没有析构义务。
+            Op::StorageLive(_) => {}
+            Op::StorageDead(local) => {
+                if let Some(resource) = owners.remove(local) {
+                    emit(
+                        init_index,
+                        trace::Disposition::StorageDead,
+                        *local,
+                        resource,
+                    );
+                }
+            }
             Op::Init(local) => {
                 owners.insert(
                     *local,
@@ -95,7 +107,7 @@ fn replay_with_handoffs<T>(
                 let resource = owners
                     .remove(local)
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
-                handoff(init_index, None, *local, resource);
+                emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::Transfer { from, to } => {
                 let resource = owners
@@ -111,7 +123,12 @@ fn replay_with_handoffs<T>(
                         let resource = owners
                             .remove(&arg.local)
                             .ok_or(Failure::Invalid("checked own argument has no resource"))?;
-                        handoff(init_index, Some(index), arg.local, resource);
+                        emit(
+                            init_index,
+                            trace::Disposition::Own { argument: index },
+                            arg.local,
+                            resource,
+                        );
                     }
                 }
             }
@@ -257,6 +274,7 @@ mod tests {
             locals: vec![
                 Local {
                     ty: 0,
+                    scoped: false,
                     mutable: true
                 };
                 3

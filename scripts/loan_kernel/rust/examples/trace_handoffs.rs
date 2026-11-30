@@ -25,6 +25,7 @@ fn observe_cfg() -> Input {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: false
             };
             3
