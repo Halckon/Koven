@@ -745,8 +745,18 @@ impl BodyChecker<'_> {
             }
         };
         let right_expected = inner.filter(|inner| !self.is_builtin(*inner, BuiltinType::Nothing));
-        let bypass =
-            left_can_bypass_right.then(|| (self.flow_facts.clone(), self.flow_versions.clone()));
+        let bypass = left_can_bypass_right.then(|| {
+            let mut facts = self.flow_facts.clone();
+            if let Some(inner) = right_expected
+                && !self.is_error(inner)
+                && !self.is_deferred(inner)
+                && let Some(key) = self.stable_flow_key(source, left)
+            {
+                let additions = std::collections::BTreeMap::from([(key, inner)]);
+                facts = facts.with_conditions(self.signatures.types(), &additions);
+            }
+            (facts, self.flow_versions.clone())
+        });
         let right_result = self.check_expression(
             source,
             right,

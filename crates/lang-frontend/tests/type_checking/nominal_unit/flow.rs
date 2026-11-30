@@ -255,3 +255,68 @@ fn cross_package_nullable_enum_monotonic_narrowing_passes_in_unit() {
     assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     assert!(typed.validate().is_ok());
 }
+
+#[test]
+fn elvis_diverging_fallback_narrows_stable_left_operand_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun fail(): Nothing = fail()
+                fun earlyReturn(x: Int?): Int {
+                    val y = x ?: return 0
+                    return x + y
+                }
+                fun groupedReturn(x: Int?): Int {
+                    val y = (x) ?: return 0
+                    return x + y
+                }
+                fun nothingCallFallback(x: Int?): Int {
+                    val y = x ?: fail()
+                    return x + y
+                }
+                fun bothNarrow(x: Int?): Int {
+                    val y = x ?: if (x == null) { return 0 } else { 1 }
+                    return x + y
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun completingFallback(x: Int?): Int {
+                    val y = x ?: 0
+                    return x
+                }
+                fun reassignedAfterElvis(input: Int?): Int {
+                    var x = input
+                    val y = x ?: return 0
+                    x = null
+                    return x
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0084", "L0084"]);
+}

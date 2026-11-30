@@ -17067,4 +17067,19 @@ Single（`crates/lang-frontend/src/type_checking/checker/construction.rs`）在 
 
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 115 + 68 + 169 = 672 passed、0 failed；
-- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 805 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（310 / 825 / 314 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 601. Elvis (`?:`) 右侧终止时在正常续行路径保留稳定左侧操作数的非空收窄（`SPEC-0392` E5）
+
+在 `d0023767` 上实测 `kovenc check --project` 时发现：在 `val y = x ?: return 0; return x` 或 `val y = x ?: fail(); return x`（`fail(): Nothing`）等常见早退护卫写法中，Elvis 右侧必然终止（`!right.falls_through`），续行路径只能从左侧非空旁路到达，但 Unit 与 Single 均未将稳定左侧操作数 `x` 收窄为非空，导致后续读取 `x` 误报 `L0084`。
+
+根因：Unit（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/operators.rs::check_elvis`）与
+Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`）在 Elvis 左侧判非空后，仅合并了 `bypass_flow` 与 `right_flow` 的既有流状态，未向 `bypass_flow`（左侧非空旁路）注入稳定左侧操作数的非空收窄事实。
+
+修复与回归：
+- 在 Unit 与 Single 的 `check_elvis` 中，当左侧类型为 `Nullable(inner)` 且左侧操作数（穿透透明括号）是稳定符号时，在 `bypass_flow` 副本中记录该符号的非空收窄；若右侧不完成（`!right.falls_through`），仅保留 `bypass_flow` 使后续读取可消费该非空证明；若右侧可正常完成，仍由 `bypass_flow` 与 `right_flow` 合流（合流后仅当两边均证明非空时保留，避免普通 `x ?: 0` 误收窄），且后续对可变绑定重新赋值仍正常失效；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/flow.rs` 新增 2 项 Unit + Single 回归，覆盖 `x ?: return 0`、`(x) ?: return 0`、`x ?: fail()`、`x ?: if (x == null) { return 0 } else { 1 }` 正例以及 `x ?: 0` 与后续重赋值 `x = null` 的 `L0084` 负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 117 + 68 + 169 = 674 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（897 / 611 / 322 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

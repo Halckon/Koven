@@ -153,8 +153,18 @@ impl Checker<'_> {
         };
         let right_expected = inner
             .filter(|inner| !matches!(self.kind(*inner), TypeKind::Builtin(BuiltinType::Nothing)));
-        let bypass =
-            left_can_bypass_right.then(|| (self.flow_facts.clone(), self.flow_versions.clone()));
+        let bypass = left_can_bypass_right.then(|| {
+            let mut facts = self.flow_facts.clone();
+            if let Some(inner) = right_expected
+                && !self.is_error(inner)
+                && !self.is_deferred(inner)
+                && let Some(key) = self.stable_flow_key(left)
+            {
+                let additions = BTreeMap::from([(key, inner)]);
+                facts = extend_facts(&self.types, &facts, &additions);
+            }
+            (facts, self.flow_versions.clone())
+        });
         let can_bypass = left_can_bypass_right && left_completes;
         let mut pending_exits = if can_bypass {
             PendingBooleanEdges::unknown(&self.iteration_recovery.bindings)
