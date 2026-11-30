@@ -76,6 +76,57 @@ class KernelDifferential(unittest.TestCase):
         self.assertFalse(mismatch["d2_match"])
         self.assertFalse(mismatch["matched"])
 
+    def test_shared_call_compares_the_conflicting_move_and_loan_start(self):
+        case = "move-during-shared-call"
+        source = differential.CORPUS / f"{case}.lk"
+        raw = source.read_bytes()
+        graph = differential.graph_check(source)
+        start = raw.index(b"move original")
+        loan = raw.index(b"&original")
+        self.assertEqual(graph, {"verdict": "REJECT", "diagnostics": [{
+            "code": "LOAN_CONFLICT", "local": "original", "byte_start": start,
+            "byte_end": start + len(b"move original"),
+            "conflict_span": {"byte_start": loan, "byte_end": loan + len(b"&original")},
+        }]})
+        v1 = {"verdict": "REJECT", "diagnostics": [{
+            "severity": "error", "code": "L0135", "primary": {
+                "source": f"{case}.ko", "start": {"line": 8, "column": 23},
+                "end": {"line": 8, "column": 31}, "byte_start": 209, "byte_end": 217,
+            },
+            "details": [{"kind": "label", "location": {
+                "source": f"{case}.ko", "start": {"line": 8, "column": 13},
+                "end": {"line": 8, "column": 21}, "byte_start": 199, "byte_end": 207,
+            }}],
+        }]}
+        with patch.object(differential, "v1_check", return_value=v1):
+            self.assertTrue(differential.compare_case(case, Path("kovenc"))["matched"])
+            primary = v1["diagnostics"][0]["primary"]
+            label = v1["diagnostics"][0]["details"][0]
+            with patch.dict(label, location=primary):
+                self.assertFalse(differential.compare_case(case, Path("kovenc"))["d2_match"])
+            graph["diagnostics"][0]["conflict_span"] = {
+                "byte_start": start, "byte_end": start + len(b"move original"),
+            }
+            with patch.object(differential, "graph_check", return_value=graph):
+                mismatch = differential.compare_case(case, Path("kovenc"))
+            self.assertTrue(mismatch["d1_match"])
+            self.assertFalse(mismatch["d2_match"])
+
+    def test_field_loan_blocks_the_owning_root_but_leaves_other_roots_available(self):
+        positive = differential.CORPUS / "move-after-field-borrow-call.lk"
+        negative = differential.CORPUS / "move-during-field-borrow-call.lk"
+        with patch.object(checker, "check", side_effect=AssertionError("old verdict")):
+            self.assertEqual({"verdict": "ACCEPT", "diagnostics": []}, differential.graph_check(positive))
+            result = differential.graph_check(negative)
+
+        self.assertEqual("REJECT", result["verdict"])
+        diagnostic, = result["diagnostics"]
+        self.assertEqual(("LOAN_CONFLICT", "original"), (diagnostic["code"], diagnostic["local"]))
+        raw = negative.read_bytes()
+        self.assertEqual(b"move original", raw[diagnostic["byte_start"]:diagnostic["byte_end"]])
+        span = diagnostic["conflict_span"]
+        self.assertEqual(b"&original.id", raw[span["byte_start"]:span["byte_end"]])
+
     def test_nonownership_rejection_and_process_failures_are_not_phase_three_rejections(self):
         source = differential.CORPUS / "use-after-move.ko"
         out_of_scope = json.dumps({
