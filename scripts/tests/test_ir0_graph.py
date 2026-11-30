@@ -237,6 +237,37 @@ class Ir0GraphTests(unittest.TestCase):
         self.assertTrue(closed.passes_differential_gate)
         self.assertEqual((("relaxed", "decision-123"),), closed.approved)
 
+    def test_a_declared_gate_needs_evidence_for_each_rejection_before_comparing_it(self):
+        accept = IR0.DiagnosticOutcome("case", True)
+        for codes, span in (((), IR0.Span(3, 4)), ((" ",), IR0.Span(3, 4)),
+                            (("E",), None), (("E",), IR0.Span(3, 1)),
+                            (("E",), IR0.Span(False, 1)), (("E",), IR0.Span(0, 1.0))):
+            reject = IR0.DiagnosticOutcome("case", False, codes, span)
+            for prod, graph in ((reject, reject), (accept, reject), (reject, accept)):
+                with self.subTest(prod=prod, graph=graph):
+                    report = IR0.evaluate_shadow_diff(
+                        {"case": prod}, {"case": graph}, {"case": "ApprovedRelaxation"},
+                        expected_cases=("case",), approval_refs={"case": "case-specific-decision"},
+                    )
+                    self.assertEqual(("case",), report.not_compared)
+                    self.assertEqual((0, ()), (report.matched, report.approved))
+                    self.assertFalse(report.passes_differential_gate)
+
+    def test_shadow_diff_requires_both_outcomes_to_identify_the_indexed_case(self):
+        left = IR0.DiagnosticOutcome("left", True)
+        right = IR0.DiagnosticOutcome("right", True)
+        for prod_result, graph_result in ((right, right), (left, right), (right, left)):
+            with self.subTest(prod=prod_result.case_id, graph=graph_result.case_id):
+                report = IR0.evaluate_shadow_diff(
+                    {"left": prod_result, "right": right}, {"left": graph_result, "right": right},
+                    {"left": "ApprovedRelaxation"}, expected_cases=("left", "right"),
+                    approval_refs={"left": "decision-for-left"},
+                )
+                self.assertFalse(report.passes_differential_gate)
+                self.assertEqual(1, report.matched)
+                self.assertEqual(("left",), report.not_compared)
+                self.assertEqual((), report.approved)
+
     def test_shadow_diff_requires_results_from_both_engines_for_the_declared_scope(self):
         case = {"case": IR0.DiagnosticOutcome("case", True)}
         self.assertFalse(IR0.evaluate_shadow_diff({}, {}, expected_cases=()).passes_differential_gate)
