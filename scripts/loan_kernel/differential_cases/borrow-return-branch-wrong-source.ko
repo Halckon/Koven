@@ -1,0 +1,6 @@
+class Holder(val name: String)
+
+fun nameOf(borrow source: Holder, borrow second: Holder, flag: Boolean): borrow String from source {
+    if (flag) { return source.name }
+    return second.name
+}
