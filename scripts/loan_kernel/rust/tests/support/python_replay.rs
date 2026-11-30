@@ -16,7 +16,7 @@ pub(super) fn verify_flags(input: &Input, plan: &ReturnFlagPlan) -> String {
             .and_then(|b| b.statements.get(index));
         assert!(
             statement
-                .is_some_and(|s| matches!(s.op, Op::ReplaceFresh(owner) if owner == old.owner)),
+                .is_some_and(|s| matches!(s.op, Op::ReplaceFresh(owner) | Op::ReplaceFrom { to: owner, .. } if owner == old.owner)),
             "覆盖动作未指向相同槽的赋值"
         );
         assert!(old.always_owned || plan.flags.contains(&old.owner));
@@ -72,6 +72,14 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
             .flatten()
             .peekable();
         for (index, stmt) in block.statements.iter().enumerate() {
+            // 右值移交先于覆盖计划。Python 按顺序核对占用情况，资源身份由 Rust 轨迹核对。
+            if let Op::ReplaceFrom { source, .. } = stmt.op {
+                assert!(plan.is_some(), "具名槽赋值仅接入 IR2 计划对照");
+                statements.push(format!(
+                    "[{},{},\"MoveRhs\",{}]",
+                    source.span.start, source.span.end, source.local
+                ));
+            }
             if let Some(old) = plan.and_then(|p| p.overwrites.get(&(id, index))) {
                 statements.push(format!(
                     "[{0},{0},\"Drop\",{1},{2}]",
@@ -88,7 +96,7 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                 }
                 Op::StorageLive(_) | Op::StorageDead(_) => panic!("根槽不支持显式存储边界"),
                 Op::Init(id) => format!("\"Init\",{id}"),
-                Op::ReplaceFresh(id) => format!("\"Assign\",{id}"),
+                Op::ReplaceFresh(id) | Op::ReplaceFrom { to: id, .. } => format!("\"Assign\",{id}"),
                 Op::Move(id) => format!("\"Move\",{id}"),
                 Op::Transfer { from, to } => format!("\"Transfer\",{from},{to}"),
             };

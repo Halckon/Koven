@@ -118,6 +118,16 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
+            Op::ReplaceFrom { source, to } => {
+                let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
+                    "checked assignment has no source resource",
+                ))?;
+                // 先取出 RHS，确保同槽赋值不会析构待写回的实例。
+                if let Some(old) = owners.remove(to) {
+                    emit(init_index, trace::Disposition::Overwrite, *to, old);
+                }
+                owners.insert(*to, rhs);
+            }
             Op::Transfer { from, to } => {
                 let resource = owners
                     .remove(from)

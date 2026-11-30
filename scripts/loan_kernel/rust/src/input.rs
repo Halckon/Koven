@@ -40,7 +40,7 @@ pub struct Parameter {
     pub mode: Mode,
 }
 
-/// 直接局部实参及其在调用表达式中的源码区间。
+/// 直接局部操作数及其在所属表达式中的源码区间。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     pub local: LocalId,
@@ -54,6 +54,11 @@ pub enum Op {
     Init(LocalId),
     /// RHS 已正常交付该点构造的新实例。回收可变槽仍持有的旧值，再安装新实例。
     ReplaceFresh(LocalId),
+    /// 移交 RHS 实例，回收目标剩余的旧值，再写入同一实例；允许同槽赋值。
+    ReplaceFrom {
+        source: Argument,
+        to: LocalId,
+    },
     Move(LocalId),
     Transfer {
         from: LocalId,
