@@ -140,7 +140,7 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 [出口一致性测试](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)按返回块对小图的全量枚举计划分组，核对完整动作序列及分歧判定。
 
-若某个槽只在部分路径持有资源，`cleanup::conditional_returns(&checked)` 可按返回块交付条件动作。每条持有路径须指向同一初始化点。调用方按当前 owner 的占用情况执行 `IfOwned`，始终持有的槽执行 `Always`，两类动作一起按逆声明序排列。若同一槽在出口可能持有两个不同的初始化身份，查询报告范围外。30 个槽各自经过一次独立条件消费时，91 块图有 2³⁰ 条返回路径，回归核对了一个出口的 30 个条件动作，以及选定路径实际保留的 15 个资源。运行时标志的生成和更新仍待验证。 [原生对照](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
+若某个槽只在部分路径持有资源，`cleanup::conditional_returns(&checked)` 可按返回块交付条件动作。每条持有路径须指向同一初始化点。调用方按当前 owner 的占用情况执行 `IfOwned`，始终持有的槽执行 `Always`，两类动作一起按逆声明序排列。若同一槽在出口可能持有两个不同的初始化身份，查询报告范围外。30 个槽各自经过一次独立条件消费时，91 块图有 2³⁰ 条返回路径，回归核对了一个出口的 30 个条件动作，以及选定路径实际保留的 15 个资源。离线占用标志的生成和验证见下文。 [原生对照](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
 
 ### 同一返回槽的多个初始化来源
 
@@ -149,6 +149,14 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 同一槽经过 30 次可选重初始化，有 2³⁰ 条路径和 31 个可能的初始化点。定向回归核对了这 31 个身份及全路径持有，完整路径计划则命中 4096 个路径前缀预算。重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_resources::`。 [来源查询回归](../../scripts/loan_kernel/rust/tests/return_resources/mod.rs)
 
 在已有重初始化原生对照中，一臂消费原资源后构造替代资源，另一臂保留原资源。两份固定编译器的 `check` 和 `run` 均成功，10 行输出与冻结结果逐字节一致。共同出口先释放无关资源，随后分别释放替代资源或原资源。原始单臂消费主例的原生缺口继续记在 §2.10。 [重初始化样例与预期](https://github.com/Halckon/Koven/tree/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases) · [条件析构主例](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
+
+### 返回析构的占用标志
+
+`cleanup::return_flags(&checked)` 为至少在一个出口条件持有的槽分配标志，初值为 false。初始化置位，移出和同步调用的 Own 实参清位，整值转移先清来源再置目标。到达出口时按该出口摘要的逆声明序析构，无条件槽直接执行，条件槽读取自己的标志。一个槽有多个可能的初始化点时，实际持有的值只析构一次。输入限正常返回的无环根作用域图。[离线实现](../../scripts/loan_kernel/rust/src/cleanup/flags.rs)
+
+在提交 `1e1c71be2794af4ff4fcd5f46f3e1174b258b9c8` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_flags::` 可重放 7 项定向测试。小图按实际路径执行标志写入并核对完整析构顺序；30 次分支合流的图只需为一个槽写一次标志。另在临时测试中用 512 个三前驱组合核对两个出口的来源集合与 2,048 条路径的持有者顺序。[定向测试](../../scripts/loan_kernel/rust/tests/return_flags/mod.rs) · [三前驱输入与独立期望](https://github.com/Halckon/Koven/blob/1c60710fc0cafeaa324fafd8b4bd1b401e7e1997/scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
+两份 P0 编译器重新执行了上节的重初始化正例，10 行输出与冻结记录一致。原始单臂消费例和仅在部分消费路径重初始化的变体在两份工件上执行 `check` 与 `run` 均退出 2，原因为 `ownership analysis contains deferred codegen facts`。这两例的原生析构次数与顺序仍待验证。
 
 ## 一层 Shared 包装的被调方来源
 
