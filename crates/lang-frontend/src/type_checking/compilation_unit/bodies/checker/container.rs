@@ -298,7 +298,11 @@ impl BodyChecker<'_> {
             .map(|type_ref| self.resolve_body_type_ref(call.source, *type_ref))
             .transpose()?;
         let contextual = call.expected.and_then(|ty| {
-            self.container_parts(ty)
+            let inner = match self.signatures.types().get(ty) {
+                Some(UnitTypeKind::Nullable(inner)) => *inner,
+                _ => ty,
+            };
+            self.container_parts(inner)
                 .filter(|(expected_kind, _)| *expected_kind == kind)
                 .map(|(_, element)| element)
         });

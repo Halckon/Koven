@@ -193,3 +193,59 @@ public fun helper(): Int = 1
         );
     }
 }
+
+#[test]
+fn package_qualified_non_callable_call_reports_l0119_without_package_as_value() {
+    let (environment, types) = standard_environments();
+    let mut sources = SourceMap::new();
+    let (lib_source, lib_file) = parsed(
+        &mut sources,
+        "lib/lib.ko",
+        "package lib\n\
+         public object Singleton { public fun hi(): Int = 1 }\n\
+         public const val TOP_CONST: Int = 7\n",
+    );
+    let (sub_source, sub_file) = parsed(
+        &mut sources,
+        "lib/sub/sub.ko",
+        "package lib.sub\n\
+         public object Nested { public fun hi(): Int = 2 }\n",
+    );
+    let (main_source, main_file) = parsed(
+        &mut sources,
+        "app/main.ko",
+        "package app\n\
+         fun ok(): Int = lib.Singleton.hi() + lib.sub.Nested.hi()\n\
+         fun badObj(): Unit { lib.Singleton() }\n\
+         fun badConst(): Unit { lib.TOP_CONST() }\n\
+         fun badNested(): Unit { lib.sub.Nested() }\n",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "lib/lib.ko", lib_source, &lib_file),
+        SourceUnitInput::new("root", "lib/sub/sub.ko", sub_source, &sub_file),
+        SourceUnitInput::new("root", "app/main.ko", main_source, &main_file),
+    ];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .expect("names")
+        .validate()
+        .expect("valid names");
+    let typed =
+        check_compilation_unit_types(&sources, &inputs, &names, &types).expect("raw unit types");
+    assert_eq!(
+        typed
+            .body_diagnostics()
+            .iter()
+            .map(|diagnostic| (
+                diagnostic.code().to_string(),
+                sources.slice(diagnostic.primary_span()).unwrap(),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("L0119".to_owned(), "lib.Singleton"),
+            ("L0119".to_owned(), "lib.TOP_CONST"),
+            ("L0119".to_owned(), "lib.sub.Nested"),
+        ]
+    );
+    assert!(typed.validate().is_err());
+}

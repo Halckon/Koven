@@ -177,7 +177,7 @@ impl Checker<'_> {
                 exhaustion = edges.no;
                 self.iteration_recovery.bindings = edges.yes.unwrap_or_default();
                 let (true_facts, _) = self.condition_facts(condition)?;
-                self.flow_facts = flow::extend_facts(&self.flow_facts, &true_facts);
+                self.flow_facts = flow::extend_facts(&self.types, &self.flow_facts, &true_facts);
             }
             self.iteration_recovery
                 .loop_exits

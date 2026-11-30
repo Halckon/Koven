@@ -686,3 +686,96 @@ fn same_file_missing_enum_case_emits_single_l0080_without_duplicate() {
     );
     assert!(names.validate().is_err());
 }
+
+#[test]
+fn nullable_expected_map_constructions_infer_key_and_value_types_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "nullable_map.ko",
+        "package app\n\
+         fun emptyMap(): Map<String, Int>? = mapOf()\n\
+         fun emptyMutableMap(): MutableMap<String, Int>? = mutableMapOf()\n\
+         fun branchMap(flag: Boolean): Map<String, Int>? = if (flag) null else mapOf()",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/nullable_map.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("nullable expected map constructions type check cleanly");
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    assert_eq!(typed.map_constructions().len(), 3);
+    assert!(typed.validate().is_ok());
+
+    let resolution = resolve_names(&sources, &file, &name_environment).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single =
+        check_types(&sources, &file, &resolution, &type_environment).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+    assert_eq!(single.map_constructions().len(), 3);
+}
+
+#[test]
+fn expected_type_seeds_generic_constructor_map_and_result_arguments_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "seeded_generic_ctor.ko",
+        "package app\n\
+         enum class Maybe<T> { Some(item: T), None }\n\
+         enum class Outcome<T, E> { Ok(value: T), Err(error: E) }\n\
+         fun someMap(): Maybe<Map<String, Int>> = Maybe.Some(mapOf())\n\
+         fun okList(): Outcome<List<Int>, String> = Outcome.Ok(listOf())\n\
+         fun okNull(): Outcome<Int?, String> = Outcome.Ok(null)\n\
+         fun okByte(): Outcome<Byte, String> = Outcome.Ok(1)",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/seeded_generic_ctor.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+        .expect("seeded generic constructors type check cleanly");
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    assert_eq!(typed.constructions().len(), 4);
+    assert_eq!(typed.map_constructions().len(), 1);
+    assert_eq!(typed.container_constructions().len(), 1);
+    assert!(typed.validate().is_ok());
+
+    let resolution = resolve_names(&sources, &file, &name_environment).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single =
+        check_types(&sources, &file, &resolution, &type_environment).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+    assert_eq!(single.constructions().len(), 4);
+    assert_eq!(single.map_constructions().len(), 1);
+    assert_eq!(single.container_constructions().len(), 1);
+}

@@ -224,7 +224,12 @@ impl Checker<'_> {
         let TypeKind::Nullable(inner) = self.kind(declared) else {
             return None;
         };
-        (*inner == read_type && self.flow_facts.get(&FlowKey::Symbol(symbol)) == Some(&read_type))
+        let matches_inner = *inner == read_type
+            || matches!(
+                self.kind(read_type),
+                TypeKind::EnumCase { root, .. } if *root == *inner
+            );
+        (matches_inner && self.flow_facts.get(&FlowKey::Symbol(symbol)) == Some(&read_type))
             .then_some(declared)
     }
 
@@ -295,8 +300,8 @@ impl Checker<'_> {
         let baseline_versions = self.flow_versions.clone();
         self.iteration_recovery.bindings = edges.yes.unwrap_or_default();
         let (true_facts, false_facts) = self.condition_facts(condition)?;
-        self.flow_facts = extend_facts(&baseline, &true_facts);
-        let mut false_path = extend_facts(&baseline, &false_facts);
+        self.flow_facts = extend_facts(&self.types, &baseline, &true_facts);
+        let mut false_path = extend_facts(&self.types, &baseline, &false_facts);
         let mut false_versions = baseline_versions.clone();
         if let Some((facts, versions)) = before
             && self.is_builtin(checked.ty, BuiltinType::Boolean)
@@ -443,8 +448,8 @@ impl Checker<'_> {
                 let (right_true, right_false) = self.condition_facts(right)?;
                 let writes = self.expression_flow_writes(right)?;
                 left_true.retain(|key, _| !writes.contains(key));
-                let when_true = extend_facts(&left_true, &right_true);
-                let right_false_path = extend_facts(&left_true, &right_false);
+                let when_true = extend_facts(&self.types, &left_true, &right_true);
+                let right_false_path = extend_facts(&self.types, &left_true, &right_false);
                 let when_false = intersect_facts(&left_false, &right_false_path);
                 Ok((when_true, when_false))
             }
@@ -458,9 +463,9 @@ impl Checker<'_> {
                 let (right_true, right_false) = self.condition_facts(right)?;
                 let writes = self.expression_flow_writes(right)?;
                 left_false.retain(|key, _| !writes.contains(key));
-                let right_true_path = extend_facts(&left_false, &right_true);
+                let right_true_path = extend_facts(&self.types, &left_false, &right_true);
                 let when_true = intersect_facts(&left_true, &right_true_path);
-                let when_false = extend_facts(&left_false, &right_false);
+                let when_false = extend_facts(&self.types, &left_false, &right_false);
                 Ok((when_true, when_false))
             }
             Expression::Binary {
@@ -543,19 +548,44 @@ impl Checker<'_> {
     }
 }
 
+fn merge_narrowing(types: &TypeTable, existing: TypeId, addition: TypeId) -> Option<TypeId> {
+    if existing == addition {
+        return Some(addition);
+    }
+    if matches!(
+        types.get(addition),
+        Some(TypeKind::EnumCase { root, .. }) if *root == existing
+    ) {
+        return Some(addition);
+    }
+    if matches!(
+        types.get(existing),
+        Some(TypeKind::EnumCase { root, .. }) if *root == addition
+    ) {
+        return Some(existing);
+    }
+    None
+}
+
 pub(super) fn extend_facts(
+    types: &TypeTable,
     baseline: &BTreeMap<FlowKey, TypeId>,
     additions: &BTreeMap<FlowKey, TypeId>,
 ) -> BTreeMap<FlowKey, TypeId> {
     let mut result = baseline.clone();
     for (&key, &ty) in additions {
         match result.get(&key).copied() {
-            Some(existing) if existing != ty => {
-                result.remove(&key);
-            }
-            _ => {
+            None => {
                 result.insert(key, ty);
             }
+            Some(existing) => match merge_narrowing(types, existing, ty) {
+                Some(merged) => {
+                    result.insert(key, merged);
+                }
+                None => {
+                    result.remove(&key);
+                }
+            },
         }
     }
     result
