@@ -156,6 +156,8 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 在提交 `1e1c71be2794af4ff4fcd5f46f3e1174b258b9c8` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_flags::` 可重放 7 项定向测试。小图按实际路径执行标志写入并核对完整析构顺序；30 次分支合流的图只需为一个槽写一次标志。另在临时测试中用 512 个三前驱组合核对两个出口的来源集合与 2,048 条路径的持有者顺序。[定向测试](../../scripts/loan_kernel/rust/tests/return_flags/mod.rs) · [三前驱输入与独立期望](https://github.com/Halckon/Koven/blob/1c60710fc0cafeaa324fafd8b4bd1b401e7e1997/scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
+用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay flag_plan::` 可把 Rust 计划的实际写入和出口动作交给 Python IR2 验证器。去掉 Own 实参的清位会重复析构，误清 Shared 实参或去掉替代资源的置位会泄漏，将条件析构改为无条件会析构未初始化槽。插入标志写入后，诊断仍按原图语句编号指向调用的正常返回块。IR2 对直接 Transfer 报告范围外；具体资源身份与析构顺序由上面的逐路径测试核对。[跨语言重放](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
+
 两份 P0 编译器重新执行了上节的重初始化正例，10 行输出与冻结记录一致。原始单臂消费例和仅在部分消费路径重初始化的变体在两份工件上执行 `check` 与 `run` 均退出 2，原因为 `ownership analysis contains deferred codegen facts`。这两例的原生析构次数与顺序仍待验证。
 
 ## 一层 Shared 包装的被调方来源
