@@ -114,3 +114,9 @@ jobs:
           set -euo pipefail
           cargo run --quiet --locked --offline --example trace_handoffs |
             diff -u ../differential_cases/loop-resource-handoffs.stdout -
+      - name: Replay scoped loop drops against the native observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked --offline --example trace_scoped_loop |
+            diff -u ../differential_cases/loop-resource-transfer.stdout -
