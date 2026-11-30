@@ -28,6 +28,7 @@ struct WhenConditionCheck {
     facts: BTreeMap<FlowKey, TypeId>,
     valid: bool,
     non_null: bool,
+    falls_through: bool,
 }
 
 impl Checker<'_> {
@@ -42,21 +43,23 @@ impl Checker<'_> {
         expected_span: Option<Span>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let mut boolean_subject = None;
-        let (subject_type, mut reaches_remaining) = if let Some(subject) = subject {
-            let result = self.check_expression(subject, None, None)?;
-            if self.is_builtin(result.ty, BuiltinType::Boolean) {
-                let edges = self.pending_boolean_edges(subject, result.falls_through)?;
-                if edges.yes != edges.no {
-                    boolean_subject = Some(edges);
+        let (subject_type, subject_completes, mut reaches_remaining) =
+            if let Some(subject) = subject {
+                let result = self.check_expression(subject, None, None)?;
+                if self.is_builtin(result.ty, BuiltinType::Boolean) {
+                    let edges = self.pending_boolean_edges(subject, result.falls_through)?;
+                    if edges.yes != edges.no {
+                        boolean_subject = Some(edges);
+                    }
                 }
-            }
-            (
-                Some(result.ty),
-                self.pending_expression_exit(subject, result.falls_through),
-            )
-        } else {
-            (None, true)
-        };
+                (
+                    Some(result.ty),
+                    result.falls_through,
+                    self.pending_expression_exit(subject, result.falls_through),
+                )
+            } else {
+                (None, true, true)
+            };
         let subject_key = subject.and_then(|subject| self.stable_flow_key(subject));
         let domain = subject_type.and_then(|ty| self.closed_domain(ty));
         let nullable_inner = subject_type.and_then(|ty| match self.kind(ty) {
@@ -82,6 +85,7 @@ impl Checker<'_> {
         let mut has_else = false;
         let mut branches = Vec::new();
         let mut exits = Vec::new();
+        let mut selector_stops_miss = false;
 
         for (entry_index, entry) in entries.iter().enumerate() {
             self.flow_facts = remaining_facts.clone();
@@ -94,12 +98,14 @@ impl Checker<'_> {
             let mut entry_versions = None;
             let mut entry_pending = BTreeSet::new();
             let mut reaches_body = false;
+            let mut body_has_entry = false;
             let mut entry_source_valid = subject_key.is_some_and(|key| {
                 Some(self.flow_versions.get(&key).copied().unwrap_or_default()) == subject_version
             });
             if let Some(else_span) = entry.else_span {
                 has_else = true;
                 body_domain = input_domain.clone();
+                body_has_entry = !body_domain.is_empty();
                 remaining_domain = WhenDomain::Empty;
                 entry_facts = Some(self.flow_facts.clone());
                 if subject.is_none() {
@@ -146,14 +152,16 @@ impl Checker<'_> {
                     } else {
                         None
                     };
-                    let checked = self.check_pending_path(reaches_remaining, |checker| {
-                        checker.check_when_condition(
-                            subject_type,
-                            subject_key,
-                            domain.as_deref(),
-                            condition,
-                        )
-                    })?;
+                    let ordinary_condition = subject_completes && !remaining_domain.is_empty();
+                    let checked =
+                        self.check_loop_paths(ordinary_condition, reaches_remaining, |checker| {
+                            checker.check_when_condition(
+                                subject_type,
+                                subject_key,
+                                domain.as_deref(),
+                                condition,
+                            )
+                        })?;
                     let literal_case = match (condition, checked.coverage.as_slice()) {
                         (WhenCondition::Expression(_), [CoverageAtom::Boolean(value)]) => {
                             Some(*value)
@@ -168,16 +176,21 @@ impl Checker<'_> {
                         Some(self.flow_versions.get(&key).copied().unwrap_or_default())
                             == subject_version
                     });
-                    let (mut matched, mut missed) = split_domain(
-                        if subject.is_none() {
-                            &remaining_domain
-                        } else {
-                            &input_domain
-                        },
-                        &checked.coverage,
-                        checked.non_null,
-                        checked.valid,
-                    );
+                    let (mut matched, mut missed) = if checked.falls_through {
+                        split_domain(
+                            if subject.is_none() {
+                                &remaining_domain
+                            } else {
+                                &input_domain
+                            },
+                            &checked.coverage,
+                            checked.non_null,
+                            checked.valid,
+                        )
+                    } else {
+                        selector_stops_miss |= !remaining_domain.is_empty();
+                        (WhenDomain::Empty, WhenDomain::Empty)
+                    };
                     if subject.is_none()
                         && checked.valid
                         && let WhenCondition::Expression(operand) = condition
@@ -246,18 +259,24 @@ impl Checker<'_> {
                         }
                         body_domain = union_domain(body_domain, matched.clone());
                     }
+                    body_has_entry |= !matched.is_empty()
+                        || (!checked.valid && checked.falls_through && !input_domain.is_empty());
                     let subjectless_miss = subject.is_none().then(|| missed.clone());
                     alternative_plans.push(NullableWhenAlternativeDescriptor {
                         span: condition_span,
                         match_domain: matched,
                         fallthrough_domain: missed,
                     });
-                    let (pending_match, pending_miss) = split_domain(
-                        &remaining_domain,
-                        &checked.coverage,
-                        checked.non_null,
-                        checked.valid,
-                    );
+                    let (pending_match, pending_miss) = if checked.falls_through {
+                        split_domain(
+                            &remaining_domain,
+                            &checked.coverage,
+                            checked.non_null,
+                            checked.valid,
+                        )
+                    } else {
+                        (WhenDomain::Empty, WhenDomain::Empty)
+                    };
                     let pending_miss = subjectless_miss.unwrap_or(pending_miss);
                     if reaches_remaining {
                         let operand = match condition {
@@ -267,9 +286,7 @@ impl Checker<'_> {
                         };
                         let completes = match operand {
                             Some(expression) => {
-                                let falls_through = self.expression_types[expression.index()]
-                                    .is_none_or(|ty| !self.is_builtin(ty, BuiltinType::Nothing));
-                                self.pending_expression_exit(expression, falls_through)
+                                self.pending_expression_exit(expression, checked.falls_through)
                             }
                             None => true,
                         };
@@ -380,7 +397,6 @@ impl Checker<'_> {
                 Some(FlowKey::Symbol(symbol)) if entry_source_valid => Some(symbol),
                 _ => None,
             };
-            let body_has_entry = subject.is_some() || !body_domain.is_empty();
             plans.push(NullableWhenEntryDescriptor {
                 span: entry.span,
                 input_domain,
@@ -395,7 +411,8 @@ impl Checker<'_> {
             } else {
                 expected
             };
-            let result = self.check_pending_path(reaches_body, |checker| {
+            let ordinary = subject_completes && body_has_entry;
+            let result = self.check_loop_paths(ordinary, reaches_body, |checker| {
                 checker.check_value_body(entry.body, branch_expected, expected_span)
             })?;
             if reaches_body && self.pending_statement_exit(entry.body, result.falls_through)? {
@@ -406,10 +423,11 @@ impl Checker<'_> {
                     .abrupt_statements
                     .insert(entry.body.index());
             }
-            if body_has_entry && result.falls_through {
+            if ordinary && result.falls_through {
                 exits.push(self.flow_facts.clone());
             }
-            if subject.is_some() || (body_has_entry && result.falls_through) {
+            if subject_completes && (subject.is_some() || (body_has_entry && result.falls_through))
+            {
                 for (&key, &version) in &self.flow_versions {
                     let previous = exit_versions.entry(key).or_default();
                     *previous = (*previous).max(version);
@@ -426,7 +444,7 @@ impl Checker<'_> {
         if value_use && !exhaustive {
             self.emit_non_exhaustive_when(keyword_span, domain.as_deref(), &covered)?;
         }
-        if !exhaustive && (subject.is_some() || !remaining_domain.is_empty()) {
+        if !exhaustive && subject_completes && !remaining_domain.is_empty() {
             exits.push(remaining_facts);
             if subject.is_none() {
                 exit_versions = crate::type_checking::flow_effects::merge_flow_versions(
@@ -436,7 +454,7 @@ impl Checker<'_> {
             }
         }
         self.flow_versions = exit_versions;
-        let has_normal_exit = !exits.is_empty();
+        let falls_through = !exits.is_empty();
         if reaches_remaining {
             pending_exits.merge(PendingBooleanEdges::unknown(&remaining_pending));
         }
@@ -446,11 +464,6 @@ impl Checker<'_> {
             .reduce(|left, right| intersect_facts(&left, &right))
             .unwrap_or(baseline);
 
-        let falls_through = if subject.is_none() {
-            has_normal_exit
-        } else {
-            !exhaustive || branches.iter().any(|branch| branch.falls_through)
-        };
         let ty = if !value_use {
             self.builtin(BuiltinType::Unit)
         } else if branches
@@ -463,7 +476,20 @@ impl Checker<'_> {
         } else {
             self.join_when_branches(&entries, &branches)?
         };
-        if nullable_inner.is_some()
+        let ty = if value_use
+            && exhaustive
+            && subject_completes
+            && selector_stops_miss
+            && !falls_through
+            && !self.is_error(ty)
+            && !self.is_deferred(ty)
+        {
+            self.builtin(BuiltinType::Nothing)
+        } else {
+            ty
+        };
+        if subject_completes
+            && nullable_inner.is_some()
             && self.diagnostics.len() == diagnostic_start
             && let (Some(subject), Some(subject_type)) = (subject, subject_type)
         {
@@ -550,6 +576,7 @@ impl Checker<'_> {
                     coverage,
                     facts,
                     valid,
+                    falls_through: result.falls_through,
                 })
             }
             WhenCondition::TypeTest {
@@ -571,6 +598,7 @@ impl Checker<'_> {
                         facts: BTreeMap::new(),
                         valid: false,
                         non_null: false,
+                        falls_through: true,
                     });
                 };
                 let valid = self.is_error(target) || self.valid_type_test_relation(subject, target);
@@ -605,6 +633,7 @@ impl Checker<'_> {
                     non_null: valid
                         && !negated
                         && !matches!(self.kind(target), TypeKind::Nullable(_)),
+                    falls_through: true,
                 })
             }
             WhenCondition::Contains {
@@ -612,7 +641,7 @@ impl Checker<'_> {
                 expression,
                 ..
             } => {
-                self.check_expression(*expression, None, None)?;
+                let result = self.check_expression(*expression, None, None)?;
                 let valid = subject.is_some();
                 if !valid {
                     self.emit(
@@ -626,6 +655,7 @@ impl Checker<'_> {
                     facts: BTreeMap::new(),
                     valid,
                     non_null: false,
+                    falls_through: result.falls_through,
                 })
             }
         }

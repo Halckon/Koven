@@ -17128,3 +17128,11 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 123 + 68 + 169 = 680 passed、0 failed；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（341 / 975 / 979 / 257 / 452 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 605. E5 单文件 when subject、selector 与不可达分支完成语义对齐
+
+沿 §120、§127、§135 对照单文件检查器 `when.rs`：`check_when` 先前未保存 `subject_completes`，也未用 `check_loop_paths` 隔离不可达条件与不可达分支体，且在 `subject.is_some()` 分支直接以 `!exhaustive || branches.iter().any(|b| b.falls_through)` 计算完成性。由此导致 `when (return 1) { else -> 2 }`、`loop { when (return 1) { else -> break } }`、有限域穷尽后的不可达 `else`（如 `when (flag) { true -> return 1; false -> return 2; else -> 3 }`），以及发散 selector 截断未匹配路径（如 `when (flag) { true, pred(return 7) -> return 2 }`）在单文件入口仍返回 `falls_through = true` 或泄漏外层 `ordinary_break`。
+
+修复在 `WhenConditionCheck` 增加 `falls_through` 并在 `check_when` 跟踪 `subject_completes`、`selector_stops_miss` 与 `body_has_entry`：条件与分支体统一通过 `check_loop_paths` 隔离普通控制流与待定写回；发散 selector 截断后续 `missed` 域并保留前序已匹配臂；`falls_through` 统一为 `!exits.is_empty()`；`nullable_whens` 仅在 `subject_completes` 时发布；并在 `value_use && exhaustive && subject_completes && selector_stops_miss && !falls_through` 时返回 `Nothing`。
+
+在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖发散 subject、循环内死 `break`、穷尽 Boolean 后的不可达 `else`、发散 selector 截断 miss 路径及普通可完成分支 `L0088` 负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（125）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 682 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`when.rs` 969 行、`flow.rs` 521 行（均 ≤ 1000 行）。

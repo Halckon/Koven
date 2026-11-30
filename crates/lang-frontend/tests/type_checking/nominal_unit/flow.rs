@@ -450,3 +450,72 @@ fn completing_call_still_reports_missing_return_in_unit_and_single() {
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
 }
+
+#[test]
+fn when_diverging_subject_selector_and_unreachable_else_match_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun pred(x: Int): Boolean = x > 0
+                fun divergingSubject(): Int {
+                    when (return 1) {
+                        else -> 2
+                    }
+                }
+                fun deadBreakUnderDivergingSubject(): Int {
+                    loop {
+                        when (return 1) {
+                            else -> break
+                        }
+                    }
+                }
+                fun unreachableElseAfterBoolean(flag: Boolean): Int {
+                    when (flag) {
+                        true -> return 1
+                        false -> return 2
+                        else -> 3
+                    }
+                }
+                fun divergingSelectorStopsMiss(flag: Boolean): Int {
+                    when (flag) {
+                        true, pred(return 7) -> return 2
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn when_with_reachable_completing_branch_still_reports_missing_return_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun completingArm(flag: Boolean): Int {
+                    when (flag) {
+                        true -> return 1
+                        false -> 2
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
+}
