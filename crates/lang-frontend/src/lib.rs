@@ -1,4 +1,5 @@
 //! Koven 源码前端的公共 crate 边界。
+#![allow(unexpected_cfgs)]
 
 /// 显式内存源码的纯阶段编排与封闭只读 snapshot。
 pub mod analysis;
@@ -32,3 +33,8 @@ pub mod type_checking;
 
 /// Syntax-only top-level declaration views for documentation consumers.
 pub mod declaration_index;
+mod declaration_index_kernel;
+#[cfg(kani)]
+mod declaration_index_kernel_kani;
+#[cfg(test)]
+mod declaration_index_kernel_tests;

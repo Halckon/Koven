@@ -7,7 +7,7 @@
   <rect width="54480" height="9844" fill="#ffffff"/>
   <rect x="40" y="30" width="49912" height="9742" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="24996" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，496 份）</text>
-  <rect x="50016" y="30" width="2128" height="7786" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="50016" y="30" width="2128" height="7942" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="51080" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="52208" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="52348" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -1133,6 +1133,7 @@
   <path d="M 50156 7332 C 50156 7364, 50156 7364, 50156 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 7488 C 50156 7520, 50156 7520, 50156 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50156 7644 C 50156 7676, 50156 7676, 50156 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50156 7800 C 50156 7832, 50156 7832, 50156 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -3546,4 +3547,9 @@
   <text x="50156" y="7749" text-anchor="middle" font-size="13">F6 第六十三片 type_</text>
   <text x="50156" y="7767" text-anchor="middle" font-size="13">checking/map_i</text>
   <text x="50156" y="7785" text-anchor="middle" font-size="13">teration 与 ma…</text>
+  <rect x="50036" y="7864" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="50156" y="7887" text-anchor="middle" font-size="13" font-weight="600">SPEC-0566</text>
+  <text x="50156" y="7905" text-anchor="middle" font-size="13">F6 第六十四片 decla</text>
+  <text x="50156" y="7923" text-anchor="middle" font-size="13">ration_index 顶</text>
+  <text x="50156" y="7941" text-anchor="middle" font-size="13">层普通函数准入、函数形态投…</text>
 </svg>

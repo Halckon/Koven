@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="4848" height="6016" viewBox="0 0 4848 6016" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="4848" height="6172" viewBox="0 0 4848 6172" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="4848" height="6016" fill="#ffffff"/>
+  <rect width="4848" height="6172" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，496 份）</text>
-  <rect x="384" y="30" width="2128" height="5914" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="384" y="30" width="2128" height="6070" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1448" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="2576" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="2716" y="206" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -49,6 +49,7 @@
   <path d="M 524 5460 C 524 5492, 524 5492, 524 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 5616 C 524 5648, 524 5648, 524 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 5772 C 524 5804, 524 5804, 524 5836" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 5928 C 524 5960, 524 5960, 524 5992" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1448 92, 1448 257, 2596 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1620 92, 1620 266, 2940 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -323,6 +324,11 @@
   <text x="524" y="5877" text-anchor="middle" font-size="13">F6 第六十三片 type_</text>
   <text x="524" y="5895" text-anchor="middle" font-size="13">checking/map_i</text>
   <text x="524" y="5913" text-anchor="middle" font-size="13">teration 与 ma…</text>
+  <rect x="404" y="5992" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="524" y="6015" text-anchor="middle" font-size="13" font-weight="600">SPEC-0566</text>
+  <text x="524" y="6033" text-anchor="middle" font-size="13">F6 第六十四片 decla</text>
+  <text x="524" y="6051" text-anchor="middle" font-size="13">ration_index 顶</text>
+  <text x="524" y="6069" text-anchor="middle" font-size="13">层普通函数准入、函数形态投…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，496 份</text>
