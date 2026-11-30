@@ -214,6 +214,8 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
 
+将[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko)和[预期输出](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)复制到临时目录，运行 `<kovenc> check cleanup-reinitialized-after-join.ko`、`<kovenc> run cleanup-reinitialized-after-join.ko > actual.stdout`，再用 `cmp actual.stdout cleanup-reinitialized-after-join.stdout` 比对。两份固定编译器都通过这三步。消费臂在 `join` 前析构调用形参中的旧资源；共同出口两次都先析构 `unrelated`，随后分别析构分支中新建的 `replacement` 和入口创建的 `original`。Rust 的 `plan_path` 用各自的初始化点区分这两次清理；只把两条路径上的资源身份对调，`verify` 即拒绝。 [资源身份回归](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
 原生复验保留相同的 `main`，按 `moved` 和 `retained` 两次调用分别观察资源。下表每行都从原始 `.ko` 单独修改，两份固定编译器的 `check` / `run` 退出码一致。成功行仅列 `deinit` 打印的资源名，次序为实际执行次序。
 
 | 对原始源码的修改 | 退出码 | `atJoin(true)` 的析构 | `atJoin(false)` 的析构 |
