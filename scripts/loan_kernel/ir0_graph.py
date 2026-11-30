@@ -216,7 +216,7 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
 
 
 def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
-    """第二层：Phase 3 / IR2 析构展开与两阶段借用不变量校验（IR0 §2.5 #2）。"""
+    """校验 IR2 不变量；结构损坏时仅返回以 STRUCT_ 开头的错误。"""
     struct_errs = verify_structure(graph)
     if struct_errs:
         return struct_errs

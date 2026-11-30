@@ -121,7 +121,17 @@ projection = ".field(", FieldId, ")"       (* class / value class 字段投影 *
 **离线原型验证（2026-11-28）**：
 - **归因统计与止损门槛（P0-2）**：`scripts/loan_kernel/ir0_attribution_sampler.py` 与 `scripts/tests/test_ir0_attribution_sampler.py`（4 组单测），结合路径特征（`lowering_facts.rs`、`refine/subset/`、`provider/borrow_result.rs` 等）与标题关键词互斥归入 C1–C4，过滤仅测试侧修改误判，并在真实主干 56 条样本（`92383a60..e428bc5d`）上复核通过。
 - **IR0 两层校验、故障注入与影子差分门槛**：`scripts/loan_kernel/ir0_graph.py` 与 `scripts/tests/test_ir0_graph.py`（6 组单测），覆盖 `Poisoned` / 悬空引用 / 非法 `Span` / `FatalAbort`、用户二次移动分层、`LexicalRequired` + `Conditional(DropFlagId)` 正交组合、`Call.failure_bb` vs `FatalAbort`、`LoanActivate` 两阶段激活冲突与 `evaluate_shadow_diff`。
-- **IR1 构图 + IR2 展开 + 真实全语料影子差分（P0-1）**：`scripts/loan_kernel/ir1_ir2_lowering.py` 与 `scripts/tests/test_ir1_ir2_lowering.py`（3 组单测），将 `checker.py` 全部 `cases/*.lk` 整值切片函数（150+ 函数，`early_drop=False/True`）构图为标准 `OwnershipGraph`，与 `DP.Verifier` 跑真实 `evaluate_shadow_diff` 达零未归因差异（`ir3_switch_allowed=True`），并对真实构图产物执行清空 `failure_bb` 与去析构标志的故障注入回归。
+- **整值析构计划对照（P0-1）**：`scripts/loan_kernel/ir1_ir2_lowering.py` 从 `checker.py` 已接受且受支持的函数取得旧析构计划，并构造 `OwnershipGraph`。图的 IR2 校验首先检查结构，再与 `DP.Verifier` 的析构校验结论对照。测试包含移除 `failure_bb` 与析构条件的故障注入。证据范围限于旧计划的整值投影。部分移出、用户拒绝、源区间保真及独立 Loan/Origin 分析仍需单独验收。
+
+2026-11-30 在 `5d979638` 基线的离线切片中重放 `cases/*.lk`。`early_drop` 开、关两模式各扫描 111 个文件，每种模式各得到 1013 条 checker 函数产物记录。上游筛除 516 条，整值投影不支持 92 条，进入对照的 405 条均通过两套校验。这里以 checker 已登记的函数产物为分母，类型或签名阶段尚未生成记录的输入不计作函数对照。
+
+### 2.6 独立影子验证的输入与准入
+
+- 构图输入候选为完成 Phase 2 的同轮类型化 Unit，允许共享已选调用目标、类型、源码身份与语法糖映射。原型后续需从构图输入排除旧 checker 的诊断、Loan 事件、Origin 与析构计划。所有权有误但类型前置条件成立的程序也应进入结构校验及图上分析。
+- 首轮用真实 `.ko` 的公开 `kovenc check` 与 `.lk` 的演算检查器对照，按 [Guide](../guide/README.md)先登记预期。可从仓库根目录运行 `python3 -m scripts.loan_kernel.kernel_differential --compiler <kovenc>`，固定构建要求见 [运行器说明](../../scripts/loan_kernel/kernel_differential.py)。工具和范围外诊断在报告中有独立结果。该对照覆盖局部整值转移正例、移动后使用拒绝及主诊断锚点。后续独立图实现以同一语料接入。
+- IR3 的迁移证据包含选定切片的独立所有权分析、独立析构展开、诊断与下游等价对照、故障注入及双宿主结果。按 [J30](evolution-08-compiler-ir-escape-simd-selfhost.md#24-决断)和[实施路线](evolution-13-implementation-roadmap.md)先核准入，按新 ADR 对应切片审批权威切换。
+
+2026-11-30 本地在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 从 `5d979638` 重建 `kovenc`。两例接受／拒绝均与 Guide 预期相符，移动后使用的主诊断一例也匹配。`kovenc` 以 `L0131` 指向 `.ko` 第 6 行的 `original`，原型在对应 `.lk` 行报告 `K8`。二进制 SHA-256 为 `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`。
 
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 

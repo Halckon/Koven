@@ -1,10 +1,13 @@
-"""P0-1：.lk → IR0 OwnershipGraph 构图、IR2 展开与真实全语料影子差分单元测试。"""
+"""验证整值构图和离线析构计划对照。"""
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.util
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / "loan_kernel"
 SPEC = importlib.util.spec_from_file_location("ir1_ir2_lowering", ROOT / "ir1_ir2_lowering.py")
@@ -14,16 +17,69 @@ SPEC.loader.exec_module(LOWER)
 
 
 class Ir1Ir2LoweringTests(unittest.TestCase):
-    def test_real_lk_corpus_shadow_diff_passes_ir3_switch_gate(self):
-        """在全部真实 cases/*.lk 整值切片函数上跑 IR1 构图 + IR2 校验 + 影子差分，未归因差异必须为零。"""
+    def test_real_lk_drop_comparison_reports_its_function_denominator(self):
         cases = sorted((ROOT / "cases").glob("*.lk"))
         for early in (False, True):
             with self.subTest(early_drop=early):
-                report, total_graphs, _ = LOWER.run_corpus_shadow_diff(cases, early_drop=early)
-                self.assertGreater(total_graphs, 150, "受支持整值切片应覆盖 150+ 真实 .lk 函数")
+                report = LOWER.run_corpus_shadow_diff(cases, early_drop=early)
+                self.assertEqual(len(cases), report.case_files)
+                self.assertGreater(report.filtered_functions, 0, "语料中的负例必须计入分母")
+                self.assertGreater(report.unsupported_functions, 0, "不支持的产物必须计入分母")
+                self.assertGreater(report.compared_functions, 150)
+                self.assertEqual(
+                    report.lowered_functions,
+                    report.filtered_functions + report.unsupported_functions + report.compared_functions,
+                )
                 self.assertEqual((), report.unexplained, f"存在未归因差分: {report.unexplained[:5]}")
-                self.assertTrue(report.ir3_switch_allowed)
-                self.assertEqual(total_graphs, report.matched)
+                self.assertEqual({}, report.structure_errors)
+                self.assertEqual({}, report.reference_drop_errors)
+                self.assertEqual({}, report.graph_drop_errors)
+                self.assertEqual(report.compared_functions, report.accepted_by_both)
+
+    def test_corpus_comparison_reports_invalid_graph_as_structure_error(self):
+        original_build = LOWER._GraphBuilder.build
+
+        def build_with_missing_entry(builder, stmts):
+            return replace(original_build(builder, stmts), entry="missing")
+
+        with patch.object(LOWER._GraphBuilder, "build", build_with_missing_entry):
+            report = LOWER.run_corpus_shadow_diff([ROOT / "cases" / "Z48.lk"])
+
+        self.assertGreater(report.compared_functions, 0)
+        self.assertEqual(0, report.accepted_by_both)
+        self.assertEqual(tuple(report.structure_errors), report.unexplained)
+        self.assertTrue(all(errors[0].startswith("STRUCT_ENTRY:") for errors in report.structure_errors.values()))
+        self.assertEqual({}, report.graph_drop_errors)
+
+    def test_corpus_comparison_uses_unique_relative_file_identities(self):
+        source = (ROOT / "cases" / "Z48.lk").read_text(encoding="utf-8")
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            left = root / "left" / "case.lk"
+            right = root / "right" / "case.lk"
+            for path in (left, right):
+                path.parent.mkdir()
+                path.write_text(source, encoding="utf-8")
+            with patch.object(LOWER.IR0, "verify_ir2_invariants", return_value=["DROP_ERROR"]):
+                report = LOWER.run_corpus_shadow_diff([left, right, left])
+
+        self.assertEqual(2, report.case_files)
+        self.assertEqual({"left/case.lk", "right/case.lk"}, {cid.split("::")[0] for cid in report.unexplained})
+        self.assertEqual(
+            report.lowered_functions,
+            report.filtered_functions + report.unsupported_functions + report.compared_functions,
+        )
+
+    def test_corpus_comparison_does_not_count_matching_rejections_as_accepts(self):
+        with patch.object(LOWER.CHECKER.DP.Verifier, "run_all", return_value={"DROP_ERROR": []}):
+            with patch.object(LOWER.IR0, "verify_ir2_invariants", return_value=["DROP_ERROR"]):
+                report = LOWER.run_corpus_shadow_diff([ROOT / "cases" / "Z48.lk"])
+
+        self.assertGreater(report.compared_functions, 0)
+        self.assertEqual(0, report.accepted_by_both)
+        self.assertEqual((), report.unexplained)
+        self.assertEqual(report.compared_functions, len(report.matching_rejections))
+        self.assertEqual(report.reference_drop_errors, report.graph_drop_errors)
 
     def test_lowered_z48_al2_drop_barrier_graph_passes_structure_and_ir2(self):
         """验证 Z48.lk（含 AL2 drop_barrier）构图为 OwnershipGraph 后通过两层校验。"""
