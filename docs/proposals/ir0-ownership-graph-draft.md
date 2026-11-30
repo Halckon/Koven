@@ -206,6 +206,12 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 两方探针的参考演算为 `not_applicable`，正式 v2 为 `not_implemented`。当前验收保留错图、用户拒绝、范围外及工具失败的区别。真实类型化 Unit、包装转发、`Inout` 返回来源、合流后标志控制的清理、循环析构身份、部分移出及失败边均在该固定基线范围外。此基线是 J30 准入前的离线证据。
 
+### 2.10 同一出口的条件析构验证
+
+与 §2.9 的两个独立返回出口相比，本例有唯一的 `join → Return`。`original` 和 `unrelated` 都带 `deinit`，第一臂把 `original` 移交给拥有参数，另一臂保留。独立图仅在保留路径为 `original` 产生清理义务，对 `unrelated` 在两条路径都产生义务。手写候选在 `join` 按声明逆序放置析构动作，`original` 由自己的 `DropFlag` 控制。图级检查接受候选，对错用另一 owner 的标志、移出后未清空标志、漏析构、双析构均给出拒绝。旧 IR2 校验器只核对手写候选，独立路径义务生成在禁用它与旧 checker 时运行。单独的参考演算对照也给出先无条件析构 `unrelated`、再按 `if_owned` 析构 `original` 的计划。重放命令为 `python3 -m unittest scripts.tests.test_ir1_cleanup`。 [图级回归](../../scripts/tests/test_ir1_cleanup.py) · [参考演算语料](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.lk)
+
+从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
+
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 
 按[演进总纲之十三](evolution-13-implementation-roadmap.md) §6（2026-11-11 用户决定：v1 之后每个阶段各用一份路线图文件，在该阶段入口条件满足时建立），现行 `scripts/gen_roadmap.py` 只读取单一 `docs/roadmap/v1.json`。未来立 Spec 扩展该脚本时固定以下约束：

@@ -106,6 +106,75 @@ class Ir1CleanupTests(unittest.TestCase):
         ), planned.actions)
         self.assertEqual("accept", cleanup.verify_cleanup(graph, planned.actions).verdict)
 
+    def test_common_return_cleans_original_only_on_the_retained_arm(self):
+        graph = _graph(
+            _block("entry", _stmt("Init", "original"), _stmt("Init", "unrelated"),
+                   kind="Branch", targets=("consume", "retain")),
+            _block("consume", _stmt("Move", "original"), kind="Goto", target="join"),
+            _block("retain", kind="Goto", target="join"),
+            _block("join"),
+        )
+        graph = replace(graph, locals={name: replace(local, drop_policy="LexicalRequired")
+                                       for name, local in graph.locals.items()})
+        original = cleanup.ResourceId("entry", 0)
+        unrelated = cleanup.ResourceId("entry", 1)
+        old_checker = ir1_straight_line.checker
+        with (
+            patch.object(old_checker, "check", side_effect=AssertionError("旧计划仅供对照")),
+            patch.object(G, "verify_ir2_invariants", side_effect=AssertionError("IR2 不能推导 IR1 的义务")),
+        ):
+            planned = cleanup.plan_cleanup(graph)
+        self.assertEqual("accept", planned.verdict, planned.detail)
+        self.assertEqual({
+            cleanup.CleanupAction(("entry", "consume", "join"), 0, "unrelated", unrelated),
+            cleanup.CleanupAction(("entry", "retain", "join"), 0, "unrelated", unrelated),
+            cleanup.CleanupAction(("entry", "retain", "join"), 0, "original", original),
+        }, set(planned.actions))
+        self.assertEqual("accept", cleanup.verify_cleanup(graph, planned.actions).verdict)
+
+        owned_flag = "original_owned"
+        other_flag = "unrelated_owned"
+        entry, consumed, join = (graph.blocks[name] for name in ("entry", "consume", "join"))
+        entry = replace(entry, stmts=(
+            *entry.stmts,
+            _stmt("SetFlag", drop_flag=owned_flag, flag_value=True),
+            _stmt("SetFlag", drop_flag=other_flag, flag_value=True),
+        ))
+        consumed = replace(consumed, stmts=(
+            *consumed.stmts, _stmt("SetFlag", drop_flag=owned_flag, flag_value=False),
+        ))
+        # 同一词法作用域内按声明逆序，original 的动作只由自己的 flag 控制。
+        drop_other = _stmt("Drop", "unrelated", drop_policy="LexicalRequired")
+        drop_original = _stmt("Drop", "original", drop_policy="LexicalRequired", drop_flag=owned_flag)
+        join = replace(join, stmts=(drop_other, drop_original))
+        candidate = replace(graph, blocks={**graph.blocks, "entry": entry, "consume": consumed, "join": join})
+        self.assertEqual([], G.verify_ir2_invariants(candidate))
+
+        for name, block, mutated, expected in (
+            ("错用无关 owner 的 flag", "join", (drop_other, replace(drop_original, drop_flag=other_flag)), "DOUBLE_DROP"),
+            ("移出后 flag 未清除", "consume", consumed.stmts[:-1], "DOUBLE_DROP"),
+            ("保留路径漏析构", "join", (drop_other,), "LEAK_ON_RETURN"),
+            ("保留路径双析构", "join", (drop_other, drop_original, drop_original), "DOUBLE_DROP"),
+        ):
+            with self.subTest(fault=name):
+                faulty = replace(candidate, blocks={
+                    **candidate.blocks, block: replace(candidate.blocks[block], stmts=mutated),
+                })
+                errors = G.verify_ir2_invariants(faulty)
+                self.assertEqual(1, len(errors), errors)
+                self.assertTrue(errors[0].startswith(f"{expected}: join "), errors)
+                self.assertIn("original", errors[0])
+
+    def test_common_return_reference_plan_uses_the_same_lexical_drop_condition(self):
+        source = (CORPUS / "cleanup-conditional-after-join.lk").read_text(encoding="utf-8")
+        lowered = {}
+        self.assertEqual([], ir1_straight_line.checker.check(source, lowered=lowered))
+        _, statements, _ = lowered["atJoin"]
+        self.assertEqual(
+            [("unrelated", False), ("original", True)],
+            [(stmt.var, stmt.if_owned) for stmt in statements if stmt.kind == "drop"],
+        )
+
     def test_early_and_normal_returns_keep_separate_cleanup_obligations(self):
         # 中立图对应真假分支返回不同资源。提前返回的值经本地 moved 交给调用者。
         graph = _graph(
