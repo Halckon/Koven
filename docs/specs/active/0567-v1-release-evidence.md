@@ -100,5 +100,19 @@ Rust 导出给全部 LLVM 定义添加 ASan 属性。现有 Linux 门保留检�
 | Z9 迁移 | 分离目标期望与暂时登记 | 待实施 |
 | V1 程序脚本回归 | `python3 -m unittest discover -s scripts/tests -p 'test_check_native_sanitizers.py'` | macOS 24 项通过，Linux 专用 `/proc` 实测一项跳过 |
 | V1 程序普通运行对照 | 基点 macOS 预览包的 `kovenc build` 与执行，single/project | 四组均退出 0，stdout 与 `expected.txt` 逐字节相同，stderr 为空 |
-| V1 程序 sanitizer | `python3 scripts/check_native_sanitizers.py --linux --artifacts <new-directory>` | 已接入两程序两种 rooted Unit 输入。本机精确 Rust 导出编译中，Linux x86_64 动态验收待 CI |
-| 本分支正式验收 | 分支精确 head CI 与独立审查 | 待核 |
+| V1 程序 sanitizer | `python3 scripts/check_native_sanitizers.py --linux --artifacts <new-directory>` | [PR #512 Linux x86_64 实跑](https://github.com/Halckon/Koven/actions/runs/46348861809/job/141618236689)，两程序各 single/project，ASan 与独立 LSan 共八次执行全部退出 0、stdout 符合原始期望、stderr 为空 |
+| 本分支正式验收 | [PR #512 run 46348861809](https://github.com/Halckon/Koven/actions/runs/46348861809) 与独立审查 | macOS arm64 与 Linux x86_64 的 Check/Clippy 和 Targeted Tests 实跑通过，汇总 CI Passed 通过。同次 conformance 两份全语料证据离线复验一致，探针能力通过 148/164，程序通过 2/10 |
+
+### 两个程序的 Linux 动态证据
+
+[CI 产物 15346176537](https://github.com/Halckon/Koven/actions/runs/46348861809/artifacts/15346176537)
+绑定 PR head `cb7950b8dd75fa6ee996cf1b875cd4304dbd4eb8`。
+实际测试 merge `cc51d607efd7662c88df37d264cd3cb2c4cd8970` 的 tree 与 head 相同，均为
+`f735632bec012e6d7cd81b4526ade0f411e6bbe7`。离线复核 Linux x86_64、LLVM 21.1.8、
+四组源码与变换指纹、八次进程状态与输出，以及真实函数的插桩 IR。
+`Session.apply` 在两个布局中各有 41 个 ASan 访问检查调用，`Reader.next` 各有 17 个。
+本机 macOS 四组已验证 IR 导出、普通运行与带 ASan 的链接。
+
+同次公开 CLI conformance 的 macOS artifact `15346946189` 与 Linux artifact `15345234272`
+经 `--require-complete --compare-evidence` 核对完整，两种模式和两个宿主的判定一致。
+独立复审确认 ASan 检查绑定到实际构建的 IR，以及 rooted Unit 与公开 CLI 两层验收的边界。

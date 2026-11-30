@@ -1775,7 +1775,7 @@
       "specs": [
         "0266"
       ],
-      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。待加入已可运行的两个 V1 程序，再扩到全矩阵。"
+      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。raii_state_machine 和 varint_codec 的两种 rooted Unit 输入已通过 Linux ASan/LSan，见 SPEC-0567。全矩阵及其余八个程序仍待覆盖。"
     },
     {
       "id": "V4",

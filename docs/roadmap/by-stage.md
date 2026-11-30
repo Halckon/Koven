@@ -186,7 +186,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 |---|---|---|---|---|---|---|---|---|
 | ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | v1 必做 | 验收、发布与文档 | — | 6 | [0567](../specs/active/0567-v1-release-evidence.md) | 主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。全部程序的运行与 sanitizer 尚待验收。 |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | v1 必做 | 验收、发布与文档 | — | 2,3,4 | [0567](../specs/active/0567-v1-release-evidence.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。剩余 16 个探针需逐项解封，按 D16 Z9 分离目标期望与未实现登记。 |
-| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | v1 必做 | 安全验证 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) | 已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。待加入已可运行的两个 V1 程序，再扩到全矩阵。 |
+| ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | v1 必做 | 安全验证 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) | 已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。raii_state_machine 和 varint_codec 的两种 rooted Unit 输入已通过 Linux ASan/LSan，见 SPEC-0567。全矩阵及其余八个程序仍待覆盖。 |
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | v1 建议 | 安全验证 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [native-safety-validation](../proposals/native-safety-validation.md) | — |
 | ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | v1 必做 | 验收、发布与文档 | — | — | — | README 与 tour 已于 10-15 按实测改写。 |
 | ◐ 部分 | V6 | v1.0 发行：双宿主安装包、使用材料与已知限制 | v1 必做 | 验收、发布与文档 | — | 6 | [0272](../archive/specs/0272-preview-candidate-package.md) [measurement-distribution](../proposals/measurement-distribution.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | — |
