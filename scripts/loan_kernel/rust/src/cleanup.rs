@@ -20,6 +20,9 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+mod uniform;
+pub use uniform::uniform_returns;
+
 type Owners = BTreeMap<LocalId, ResourceId>;
 
 // 对每个可达块，按到达它的不同路径数计费，包含入口和 Return 块。
@@ -58,7 +61,12 @@ fn check_effects(input: &Input, block: &Block) -> Result<(), Failure> {
     Ok(())
 }
 
-fn replay_block(input: &Input, id: BlockId, owners: &mut Owners) -> Result<(), Failure> {
+// 同一组资源操作既能传递具体身份，也能传递合流处尚未消除的分歧。
+fn replay_block<T: From<ResourceId>>(
+    input: &Input,
+    id: BlockId,
+    owners: &mut BTreeMap<LocalId, T>,
+) -> Result<(), Failure> {
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         match &stmt.op {
@@ -68,7 +76,8 @@ fn replay_block(input: &Input, id: BlockId, owners: &mut Owners) -> Result<(), F
                     ResourceId {
                         block: id,
                         init_index,
-                    },
+                    }
+                    .into(),
                 );
             }
             Op::Move(local) => {
