@@ -1,4 +1,5 @@
-//! 类型事实来自真实源码；这里只重放 leaf 和 wrapper 的返回来源。
+//! 从真实源码的类型事实重放返回来源及调用方的使用。
+mod caller_cases;
 mod host;
 mod origin_input;
 
