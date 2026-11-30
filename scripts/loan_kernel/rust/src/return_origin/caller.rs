@@ -21,7 +21,7 @@ pub enum Event {
         parameter: usize,
         statement: Span,
     },
-    /// 对应完整语句之后的字节边界，先结束结果再恢复所选实参的父权限。
+    /// 完整的最后使用语句或宿主给定词法作用域的结束字节。
     End { at: usize },
 }
 
@@ -79,7 +79,12 @@ impl Input {
     }
 
     /// 校验完整事件流后才发布语义拒绝，防止错误的提前结束掩盖后续使用。
-    fn validate(&self, proof: &Proof<'_>, order: ArgumentOrder) -> Result<usize, Failure> {
+    fn validate(
+        &self,
+        proof: &Proof<'_>,
+        order: ArgumentOrder,
+        scope: Option<Span>,
+    ) -> Result<usize, Failure> {
         let source = Span {
             start: 0,
             end: proof.input.source_len,
@@ -110,9 +115,14 @@ impl Input {
             self.validate_argument(*actual, formal.ty, self.call)?;
         }
 
+        if let Some(scope) = scope
+            && (!contains(source, scope) || !contains(scope, self.initializer))
+        {
+            return Err(Failure::Invalid("invalid borrow binding scope"));
+        }
         let mut previous_end = self.initializer.end;
         let mut previous_read = None;
-        let mut required_end = (0, previous_end);
+        let mut required_end = (0, scope.map_or(previous_end, |s| s.end));
         let mut witness = None;
         let mut has_non_own_call = false;
         for (index, &event) in self.events.iter().enumerate() {
@@ -132,7 +142,6 @@ impl Input {
                     let same = previous_read
                         .is_some_and(|(prior, end)| prior == statement && end <= operand.start);
                     previous_read = Some((statement, operand.end));
-                    required_end = (index + 1, statement.end);
                     (statement, same)
                 }
                 Event::Consume {
@@ -157,12 +166,26 @@ impl Input {
                     "invalid caller statement location or order",
                 ));
             }
+            if let Some(scope) = scope {
+                // 内部最后一条语句之后、外部第一条语句之前，只有一个合法的 End 事件位置。
+                if contains(scope, statement) {
+                    required_end = (index + 1, scope.end);
+                } else if statement.start < scope.end || matches!(event, Event::Use { .. }) {
+                    return Err(Failure::Invalid(
+                        "invalid statement across borrow scope exit",
+                    ));
+                }
+            } else if matches!(event, Event::Use { .. }) {
+                required_end = (index + 1, statement.end);
+            }
             previous_end = statement.end;
         }
         if witness != Some(required_end) {
-            return Err(Failure::Invalid(
-                "expected borrow end after the complete last use or unused initializer",
-            ));
+            return Err(Failure::Invalid(if scope.is_some() {
+                "expected borrow end at the binding scope exit"
+            } else {
+                "expected borrow end after the complete last use or unused initializer"
+            }));
         }
         if has_non_own_call
             || self.owners.iter().any(|&ty| {
@@ -191,7 +214,26 @@ pub fn check_with_order(
     input: &Input,
     order: ArgumentOrder,
 ) -> Result<Outcome, Failure> {
-    let end = input.validate(proof, order)?;
+    check_path(proof, input, order, None)
+}
+
+/// 核对宿主给定词法作用域及其中一条完整正常路径的显式结束事件。
+pub fn check_at_scope_exit(
+    proof: &Proof<'_>,
+    input: &Input,
+    order: ArgumentOrder,
+    scope: Span,
+) -> Result<Outcome, Failure> {
+    check_path(proof, input, order, Some(scope))
+}
+
+fn check_path(
+    proof: &Proof<'_>,
+    input: &Input,
+    order: ArgumentOrder,
+    scope: Option<Span>,
+) -> Result<Outcome, Failure> {
+    let end = input.validate(proof, order, scope)?;
     let source = input.arguments[proof.source_parameter()];
     let mut live = true;
     let mut moved = vec![None; input.owners.len()];
@@ -390,6 +432,93 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_source_can_move_after_the_inner_scope_and_remains_borrowed_through_its_exit() {
+        let callee = callee();
+        let proof = return_origin::check(&callee).unwrap();
+        let scope = span(90, 160);
+        let end = Event::End { at: scope.end };
+        let mut cfg = input(vec![use_view(125), consume(0, 150), end, consume(1, 160)]);
+        assert_eq!(
+            check_at_scope_exit(&proof, &cfg, ArgumentOrder::Declaration, scope),
+            Ok(Outcome::Accepted {
+                source: 1,
+                field: 0,
+                end: 160
+            })
+        );
+        assert_eq!(
+            check(&proof, &cfg),
+            Err(Failure::Invalid(
+                "expected borrow end after the complete last use or unused initializer"
+            ))
+        );
+
+        cfg.arguments[0].span = span(110, 111);
+        cfg.arguments[1].span = span(104, 105);
+        cfg.events[1] = consume(1, 150);
+        assert_eq!(
+            check_at_scope_exit(&proof, &cfg, ArgumentOrder::Reversed, scope),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 1,
+                primary: span(155, 156),
+                origin: span(104, 105),
+                parameter: span(60, 70)
+            })
+        );
+
+        let cfg = input(vec![end, consume(1, 160)]);
+        assert!(matches!(
+            check_at_scope_exit(&proof, &cfg, ArgumentOrder::Declaration, scope),
+            Ok(Outcome::Accepted { end: 160, .. })
+        ));
+    }
+
+    #[test]
+    fn a_scope_path_requires_one_end_in_order_even_when_an_earlier_move_conflicts() {
+        let callee = callee();
+        let proof = return_origin::check(&callee).unwrap();
+        let scope = span(90, 160);
+        let end = |at| Event::End { at };
+        for events in [
+            vec![],
+            vec![end(116)],
+            vec![end(159)],
+            vec![end(161)],
+            vec![end(160), end(160)],
+            vec![end(160), consume(1, 140)],
+            vec![consume(1, 160), end(160)],
+            vec![consume(1, 155), end(160)],
+            vec![end(160), consume(1, 155)],
+            vec![use_view(155), end(160)],
+            vec![consume(1, 120), end(160), use_view(160)],
+        ] {
+            assert!(
+                matches!(
+                    check_at_scope_exit(
+                        &proof,
+                        &input(events.clone()),
+                        ArgumentOrder::Declaration,
+                        scope
+                    ),
+                    Err(Failure::Invalid(_))
+                ),
+                "{events:?}"
+            );
+        }
+        for bad_scope in [span(90, 501), span(98, 98), span(99, 160), span(90, 115)] {
+            let cfg = input(vec![end(bad_scope.end)]);
+            assert!(
+                matches!(
+                    check_at_scope_exit(&proof, &cfg, ArgumentOrder::Declaration, bad_scope),
+                    Err(Failure::Invalid(_))
+                ),
+                "{bad_scope:?}"
+            );
         }
     }
 
