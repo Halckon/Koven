@@ -29,6 +29,7 @@ struct CheckedConstruction {
     element: TypeId,
     modes: Vec<ParameterMode>,
     valid: bool,
+    falls_through: bool,
 }
 
 impl Checker<'_> {

@@ -501,17 +501,21 @@ impl Checker<'_> {
         let mut valid = true;
         let mut descriptors = Vec::with_capacity(arguments.len());
         let mut reachable = true;
+        let mut falls_through = true;
         for (evaluation_index, argument) in arguments.iter().enumerate() {
             let parameter_index = mapping[evaluation_index];
             let parameter = &parameters[parameter_index];
             let parameter_type = self.substitute_type(parameter.ty, substitutions)?;
             let already_checked = self.expression_types[argument.value.index()].is_some();
-            let checked = self.check_pending_operand(
-                argument.value,
-                Some(parameter_type),
-                parameter.span,
-                &mut reachable,
-            )?;
+            let checked = self.check_loop_paths(falls_through, true, |checker| {
+                checker.check_pending_operand(
+                    argument.value,
+                    Some(parameter_type),
+                    parameter.span,
+                    &mut reachable,
+                )
+            })?;
+            falls_through &= checked.falls_through;
             if already_checked
                 && !self.is_error(checked.ty)
                 && !self.is_deferred(checked.ty)
@@ -552,7 +556,7 @@ impl Checker<'_> {
         ));
         Ok(ExprCheck {
             ty: result_type,
-            falls_through: true,
+            falls_through,
         })
     }
 

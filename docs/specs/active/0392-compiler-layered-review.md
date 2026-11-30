@@ -17098,3 +17098,18 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 119 + 68 + 169 = 676 passed、0 failed；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（261 / 713 / 616 / 340 / 383 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 603. 顺序容器与 Single 内建/名义构造传播发散实参的完成性（`SPEC-0392` E5）
+
+在 `7db2c343` 上验证循环与构造组合时发现：`val xs: List<Int> = listOf(1, return 0)`、`for (item in listOf<Int>(return 1)) { ... }`、`Array<Int>(return 0, { i -> i })` 在 Unit 与 Single 中均误报 `L0088`，Single 中的 `Point(return 2)`、`Maybe.Some(return 3)`、`Box(return 4)`、`Rc(return 5)` 也误报 `L0088`，且 `loop { val xs: List<Int> = listOf(return 6, break) }` 中的死 `break` 未被隔离。
+
+根因：Unit 与 Single 的顺序容器构造（`compilation_unit/bodies/checker/container.rs`、`checker/container.rs`、`checker/container/construction.rs`）以及 Single 的名义/枚举/`Box`/`Rc` 统一构造收尾（`checker/construction.rs::finish_construction`）均硬编码返回 `falls_through: true`，未累加实参的 `falls_through` 并通过 `check_loop_paths` 隔离后续死实参。
+
+修复与回归：
+- 在 Unit 与 Single 的 `CheckedConstruction` 中新增 `falls_through: bool`，在 `check_list_form_construction` 与 `check_named_container_construction` 中按实参求值顺序累加 `falls_through` 并通过 `check_loop_paths` 隔离后续实参，在 `finish_container_construction` 透传；
+- 在 Single 的 `finish_construction`（覆盖名义类、enum 变体、`Box`、`Rc`）中同样按求值顺序累加 `falls_through` 并通过 `check_loop_paths` 隔离死实参；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 新增 2 项 Unit + Single 回归，覆盖 `listOf`、`Array<Int>`、`for (... in listOf<Int>(return 1))`、名义/enum/`Box`/`Rc` 发散实参以及 `listOf(return 6, break)` 死 `break` 隔离，并保留正常完成构造仍报 `L0088` 的负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 121 + 68 + 169 = 678 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（651 / 452 / 264 / 829 / 388 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

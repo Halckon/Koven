@@ -312,3 +312,77 @@ fn expected_type_seeded_intrinsic_rc_rejects_bad_arguments_in_unit_and_single() 
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(codes(single.diagnostics()), ["L0084", "L0090"]);
 }
+
+#[test]
+fn diverging_arguments_propagate_completion_through_container_and_intrinsic_constructions_in_unit_and_single()
+ {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "value class Point(val x: Int)
+                enum class Maybe<T> { Some(item: T), None }
+                fun listDiv(): Int {
+                    val xs: List<Int> = listOf(1, return 0)
+                }
+                fun arrayDiv(): Int {
+                    val xs: Array<Int> = Array<Int>(return 0, { i -> i })
+                }
+                fun forListDiv(): Int {
+                    for (item in listOf<Int>(return 1)) { val ignored = item }
+                }
+                fun nominalDiv(): Int {
+                    val p = Point(return 2)
+                }
+                fun enumDiv(): Int {
+                    val m: Maybe<Int> = Maybe.Some(return 3)
+                }
+                fun boxDiv(): Int {
+                    val b: Box<Point> = Box(return 4)
+                }
+                fun rcDiv(): Int {
+                    val r: Rc<Int> = Rc(return 5)
+                }
+                fun deadBreakInList(): Int {
+                    loop {
+                        val xs: List<Int> = listOf(return 6, break)
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn completing_container_and_intrinsic_constructions_still_report_missing_return_in_unit_and_single()
+{
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun listMissing(): Int {
+                    val xs: List<Int> = listOf(1)
+                }
+                fun rcMissing(): Int {
+                    val r: Rc<Int> = Rc(1)
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(codes(single.diagnostics()), ["L0088", "L0088"]);
+}

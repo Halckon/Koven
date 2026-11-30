@@ -44,6 +44,7 @@ struct CheckedConstruction {
     element: UnitTypeId,
     modes: Vec<ParameterMode>,
     valid: bool,
+    falls_through: bool,
 }
 
 impl BodyChecker<'_> {
@@ -320,6 +321,7 @@ impl BodyChecker<'_> {
                 vec![element],
             ));
         }
+        let mut falls_through = true;
         let element = if let Some(element) = explicit.or(contextual) {
             element
         } else if let Some(first) = call.arguments.first() {
@@ -339,6 +341,7 @@ impl BodyChecker<'_> {
             } else {
                 self.check_expression(call.source, first.value, None, None, call.return_type)?
             };
+            falls_through &= first_result.falls_through;
             if self.is_builtin(first_result.ty, BuiltinType::Nothing)
                 || self.is_nullable_nothing(first_result.ty)
             {
@@ -372,13 +375,16 @@ impl BodyChecker<'_> {
                 valid &= !self.construction_type_contains_poison(element);
                 continue;
             }
-            let result = self.check_expression(
-                call.source,
-                argument.value,
-                Some(element),
-                None,
-                call.return_type,
-            )?;
+            let result = self.check_loop_paths(falls_through, falls_through, |checker| {
+                checker.check_expression(
+                    call.source,
+                    argument.value,
+                    Some(element),
+                    None,
+                    call.return_type,
+                )
+            })?;
+            falls_through &= result.falls_through;
             valid &= !self.construction_type_contains_poison(result.ty);
         }
         valid &= invalid_shape.is_none();
@@ -390,6 +396,7 @@ impl BodyChecker<'_> {
                 element,
                 modes: vec![ParameterMode::Value; call.arguments.len()],
                 valid,
+                falls_through,
             },
         )
     }
@@ -424,6 +431,7 @@ impl BodyChecker<'_> {
                 (ContainerConstructionKind::EmptyMutableList, Vec::new())
             }
         };
+        let mut falls_through = true;
         if call.arguments.len() != modes.len() {
             self.emit(
                 codes::INVALID_CONTAINER_CONSTRUCTION,
@@ -454,13 +462,16 @@ impl BodyChecker<'_> {
                     valid = false;
                 }
                 let expected = if index == 0 { int } else { initializer };
-                let result = self.check_expression(
-                    call.source,
-                    argument.value,
-                    Some(expected),
-                    None,
-                    call.return_type,
-                )?;
+                let result = self.check_loop_paths(falls_through, falls_through, |checker| {
+                    checker.check_expression(
+                        call.source,
+                        argument.value,
+                        Some(expected),
+                        None,
+                        call.return_type,
+                    )
+                })?;
+                falls_through &= result.falls_through;
                 valid &= !self.construction_type_contains_poison(result.ty);
             }
         }
@@ -472,6 +483,7 @@ impl BodyChecker<'_> {
                 element,
                 modes,
                 valid,
+                falls_through,
             },
         )
     }
@@ -517,7 +529,7 @@ impl BodyChecker<'_> {
             );
             return Ok(ExpressionCheck {
                 ty: container_type,
-                falls_through: true,
+                falls_through: construction.falls_through,
             });
         }
         self.parts
@@ -533,7 +545,7 @@ impl BodyChecker<'_> {
         self.record_container_callee(call.source, call.callee);
         Ok(ExpressionCheck {
             ty: container_type,
-            falls_through: true,
+            falls_through: construction.falls_through,
         })
     }
 
