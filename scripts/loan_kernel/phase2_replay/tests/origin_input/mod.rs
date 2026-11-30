@@ -1,7 +1,7 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
 mod caller;
 mod initializer;
-pub(super) use caller::{branch_outcomes, caller_outcome};
+pub(super) use caller::{ArmLocalPaths, arm_local_paths, branch_outcomes, caller_outcome};
 pub(super) use initializer::initializer_origin;
 
 use crate::host::{bytes, function, message, type_class, with_source};

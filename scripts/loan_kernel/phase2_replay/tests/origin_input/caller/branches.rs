@@ -1,7 +1,10 @@
 //! 在已经建立结果绑定的单层 if/else 上，沿两条正常路径重放到共同作用域出口。
+mod arm_local;
 use super::{Event, Outcome, Source, caller, with_caller};
+pub(crate) use arm_local::{ArmLocalPaths, arm_local_paths};
 use lang_frontend::{
     ast::StatementId,
+    name_resolution::UnitSymbolId,
     parser::{Expression, Statement},
 };
 
@@ -11,6 +14,30 @@ impl Source<'_> {
             return Err("requires a direct branch body".into());
         };
         Ok(elements)
+    }
+
+    fn guarded_arms(
+        &self,
+        id: StatementId,
+        guard: UnitSymbolId,
+    ) -> Result<Option<[&[StatementId]; 2]>, String> {
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } = self.statement_expression(id)?
+        else {
+            return Ok(None);
+        };
+        if self.symbol(*condition)? != guard {
+            return Err("if must use the caller guard".into());
+        }
+        let other = else_branch.ok_or("requires an explicit else arm")?;
+        Ok(Some([
+            self.arm_statements(*then_branch)?,
+            self.arm_statements(other)?,
+        ]))
     }
 }
 
@@ -31,24 +58,10 @@ pub(crate) fn branch_outcomes(
             let guard = body.guard.ok_or("requires a resolved Boolean guard")?;
             let mut branch = None;
             for (index, &statement) in body.remaining.iter().enumerate() {
-                if let Expression::If {
-                    condition,
-                    then_branch,
-                    else_branch,
-                    ..
-                } = facts.statement_expression(statement)?
+                if let Some(arms) = facts.guarded_arms(statement, guard)?
+                    && branch.replace((index, arms)).is_some()
                 {
-                    if facts.symbol(*condition)? != guard || branch.is_some() {
-                        return Err("requires exactly one if on the caller guard".into());
-                    }
-                    let other = else_branch.ok_or("requires an explicit else arm")?;
-                    branch = Some((
-                        index,
-                        [
-                            facts.arm_statements(*then_branch)?,
-                            facts.arm_statements(other)?,
-                        ],
-                    ));
+                    return Err("requires exactly one if on the caller guard".into());
                 }
             }
             let (index, arms) = branch.ok_or("missing caller branch")?;

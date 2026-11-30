@@ -1,8 +1,8 @@
 //! 从同一份被调方证明和 caller 初始化开始，重放直线和单层分支的完整路径。
 mod branches;
-use super::{Source, type_index, with_origin};
+use super::{Callee, Source, initializer::Binding, type_index, with_origin};
 use crate::host::{bytes, function, message, type_class};
-pub(crate) use branches::branch_outcomes;
+pub(crate) use branches::{ArmLocalPaths, arm_local_paths, branch_outcomes};
 use koven_offline_kernel::{
     input::{Argument, Mode, Span, TypeClass},
     return_origin::{
@@ -12,7 +12,7 @@ use koven_offline_kernel::{
 };
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{Expression, Item, NameMarker, Statement, StringPart, VariableKind},
     source::Span as SourceSpan,
     type_checking::{
@@ -207,10 +207,90 @@ impl Source<'_> {
         Ok(bytes(parameter.span()))
     }
 
+    fn caller_guard(&self, declaration: &UnitDeclaration) -> Result<Option<UnitSymbolId>, String> {
+        let signature = self
+            .typed
+            .signatures()
+            .declaration(declaration.id())
+            .and_then(|d| d.callable())
+            .ok_or("missing caller signature")?;
+        if signature.borrow_return().is_some()
+            || !signature.type_parameters().is_empty()
+            || self.typed.types().builtin(BuiltinType::Unit) != Some(signature.return_type())
+        {
+            return Err("requires a concrete caller returning owned Unit".into());
+        }
+        Ok(match signature.parameters() {
+            [] => None,
+            [p] if p.mode() == ParameterMode::Borrow
+                && Some(p.ty()) == self.typed.types().builtin(BuiltinType::Boolean) =>
+            {
+                Some(p.symbol().ok_or("missing Boolean guard symbol")?)
+            }
+            _ => return Err("caller requires zero parameters or one Boolean guard".into()),
+        })
+    }
+
+    fn caller_owners(
+        &self,
+        statements: &[StatementId],
+        origin: &mut return_origin::Input,
+        types: &mut Vec<UnitTypeId>,
+    ) -> Result<Vec<Owner>, String> {
+        let mut owners = Vec::new();
+        for &statement in statements {
+            let (name, ty) = self.owner_constructor(statement)?;
+            let slot = type_index(types, ty);
+            if slot == origin.types.len() {
+                origin.types.push(type_class(self.typed, ty)?)
+            }
+            owners.push(Owner { name, ty: slot });
+        }
+        Ok(owners)
+    }
+
+    fn caller_input(
+        &self,
+        wrapper: &Callee<'_>,
+        binding: &Binding,
+        statement: StatementId,
+        owners: &[Owner],
+    ) -> Result<(caller::Input, ArgumentOrder), String> {
+        let actuals = self.resolved_binding_arguments(wrapper, binding)?;
+        let [first, second] = actuals.by_parameter;
+        let argument = |(symbol, span)| -> Result<Argument, String> {
+            let name = self.symbol_span(symbol)?;
+            let local = owners
+                .iter()
+                .position(|o| o.name == name)
+                .ok_or("argument must be an initialized owner")?;
+            Ok(Argument {
+                local,
+                span: bytes(span),
+            })
+        };
+        let initializer = bytes(
+            self.ast
+                .statements()
+                .get(statement)
+                .map_err(message)?
+                .span(),
+        );
+        let input = caller::Input {
+            owners: owners.iter().map(|o| o.ty).collect(),
+            parameters: vec![],
+            initializer,
+            call: bytes(self.expression(binding.initializer)?.span()),
+            arguments: [argument(first)?, argument(second)?],
+            events: vec![],
+        };
+        Ok((input, actuals.order))
+    }
+
     fn caller_event(
         &self,
         statement: StatementId,
-        view: UnitSymbolId,
+        view: Option<UnitSymbolId>,
         owners: &[Owner],
         parameters: &mut Vec<ValueParameter>,
     ) -> Result<Event, String> {
@@ -228,7 +308,7 @@ impl Source<'_> {
                 .span(),
         );
         if unary.prints() {
-            if symbol != view {
+            if Some(symbol) != view {
                 return Err("read must use the selected borrow val".into());
             }
             return Ok(Event::Use { operand, statement });
@@ -275,7 +355,7 @@ impl CallerBody<'_> {
     fn push(&mut self, facts: &Source<'_>, statement: StatementId) -> Result<Event, String> {
         let event = facts.caller_event(
             statement,
-            self.view,
+            Some(self.view),
             &self.owners,
             &mut self.input.parameters,
         )?;
@@ -298,69 +378,14 @@ fn with_caller<T>(
         wrapper,
         |facts, wrapper, mut origin, mut types| {
             let declaration = function(facts.names, caller)?;
-            let signature = facts
-                .typed
-                .signatures()
-                .declaration(declaration.id())
-                .and_then(|d| d.callable())
-                .ok_or("missing caller signature")?;
-            if signature.borrow_return().is_some()
-                || !signature.type_parameters().is_empty()
-                || facts.typed.types().builtin(BuiltinType::Unit) != Some(signature.return_type())
-            {
-                return Err("requires a concrete caller returning owned Unit".into());
-            }
-            let guard = match signature.parameters() {
-                [] => None,
-                [p] if p.mode() == ParameterMode::Borrow
-                    && Some(p.ty()) == facts.typed.types().builtin(BuiltinType::Boolean) =>
-                {
-                    Some(p.symbol().ok_or("missing Boolean guard symbol")?)
-                }
-                _ => return Err("caller requires zero parameters or one Boolean guard".into()),
-            };
+            let guard = facts.caller_guard(declaration)?;
             let (body, scope) = facts.function_block(declaration)?;
             let binding = facts.borrow_initializer(body, binding)?;
-            let mut owners = Vec::new();
-            for &statement in &body[..binding.index] {
-                let (name, ty) = facts.owner_constructor(statement)?;
-                let slot = type_index(&mut types, ty);
-                if slot == origin.types.len() {
-                    origin.types.push(type_class(facts.typed, ty)?)
-                }
-                owners.push(Owner { name, ty: slot });
-            }
+            let owners = facts.caller_owners(&body[..binding.index], &mut origin, &mut types)?;
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
-            let actuals = facts.binding_arguments(wrapper, &binding)?;
-            let [first, second] = actuals.by_parameter;
-            let argument = |(symbol, span)| -> Result<Argument, String> {
-                let name = facts.symbol_span(symbol)?;
-                let local = owners
-                    .iter()
-                    .position(|o| o.name == name)
-                    .ok_or("argument must be an initialized owner")?;
-                Ok(Argument {
-                    local,
-                    span: bytes(span),
-                })
-            };
-            let initializer = bytes(
-                facts
-                    .ast
-                    .statements()
-                    .get(body[binding.index])
-                    .map_err(message)?
-                    .span(),
-            );
-            let input = caller::Input {
-                owners: owners.iter().map(|o| o.ty).collect(),
-                parameters: vec![],
-                initializer,
-                call: bytes(facts.expression(binding.initializer)?.span()),
-                arguments: [argument(first)?, argument(second)?],
-                events: vec![],
-            };
+            let (input, order) =
+                facts.caller_input(wrapper, &binding, body[binding.index], &owners)?;
             project(
                 facts,
                 &proof,
@@ -370,7 +395,7 @@ fn with_caller<T>(
                     remaining: &body[binding.index + 1..],
                     scope,
                     guard,
-                    order: actuals.order,
+                    order,
                     input,
                 },
             )
@@ -395,15 +420,29 @@ pub(crate) fn caller_outcome(
             if body.guard.is_some() {
                 return Err("requires a parameterless straight-line caller".into());
             }
-            let mut end = (0, body.input.initializer.end);
             for &statement in body.remaining {
-                if let Event::Use { statement, .. } = body.push(facts, statement)? {
-                    end = (body.input.events.len(), statement.end);
-                }
+                body.push(facts, statement)?;
             }
-            body.input.events.insert(end.0, Event::End { at: end.1 });
-            caller::check_with_order(proof, &body.input, body.order)
-                .map_err(|e| format!("caller: {e:?}"))
+            check_last_use(proof, body.input, body.order)
         },
     )
+}
+
+fn check_last_use(
+    proof: &return_origin::Proof<'_>,
+    mut input: caller::Input,
+    order: ArgumentOrder,
+) -> Result<Outcome, String> {
+    let end = input
+        .events
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, event)| match event {
+            Event::Use { statement, .. } => Some((i + 1, statement.end)),
+            _ => None,
+        })
+        .unwrap_or((0, input.initializer.end));
+    input.events.insert(end.0, Event::End { at: end.1 });
+    caller::check_with_order(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
 }
