@@ -1,0 +1,15 @@
+class Resource() {
+    deinit() { println("drop") }
+}
+
+fun consume(own item: Resource): Unit {}
+
+fun observe(flag: Boolean): Unit {
+    val spare = Resource()
+    var owner = Resource()
+    while (flag) {
+        consume(owner)
+        owner = Resource()
+    }
+    consume(owner)
+}

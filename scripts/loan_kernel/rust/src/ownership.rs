@@ -1,7 +1,8 @@
-//! 无环 CFG 上的整值所有权分析。
+//! 整值所有权分析。无环入口交付清理资格，工作列表入口只交付可用性判定。
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{LocalId, Op, Span};
+use crate::input::{Block, Input, LocalId, Op, Span};
+use std::collections::VecDeque;
 
 #[derive(Debug)]
 pub struct Checked {
@@ -22,72 +23,126 @@ pub(super) enum Availability {
     Maybe,
 }
 
-pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
-    let input = graph.input();
-    let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
-    let mut first_reject: Option<(Span, LocalId, &'static str, Option<Span>)> = None;
-    // 不同分支共用源码排序，拒绝后继续传播以检查坏图。
-    let mut reject = |code, local: LocalId, span: Span, conflict| {
-        let diagnostic = (span, local, code, conflict);
-        first_reject = Some(first_reject.map_or(diagnostic, |previous| previous.min(diagnostic)));
-    };
+type Rejection = (Span, LocalId, &'static str, Option<Span>);
 
-    for &id in graph.order() {
-        let mut slots = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
-        let block = &input.blocks[id];
-        for stmt in &block.statements {
-            if let Op::Init(to) | Op::Transfer { to, .. } = stmt.op
-                && slots[to] != Availability::Empty
-            {
-                return Err(Failure::Invalid("目标局部可能仍持有资源"));
-            }
-            if let Op::Move(from) | Op::Transfer { from, .. } = stmt.op
-                && slots[from] != Availability::Present
-            {
-                reject("MOVE_UNAVAILABLE", from, stmt.span, None);
-            }
-            match stmt.op {
-                Op::CallUnit {
-                    callee,
-                    ref arguments,
-                } => crate::loan::check_call(
-                    &input.callees[callee],
-                    arguments,
-                    &input.locals,
-                    &mut slots,
-                    &mut reject,
-                ),
-                Op::Init(to) => slots[to] = Availability::Present,
-                Op::Move(from) => slots[from] = Availability::Empty,
-                Op::Transfer { from, to } => {
-                    slots[to] = slots[from];
-                    slots[from] = Availability::Empty;
-                }
-            }
-        }
-        for successor in block.edge.successors() {
-            match &mut incoming[successor] {
-                Some(previous) => {
-                    for (merged, new) in previous.iter_mut().zip(&slots) {
-                        if *merged != *new {
-                            *merged = Availability::Maybe;
-                        }
-                    }
-                }
-                first @ None => *first = Some(slots.clone()),
-            }
-        }
-    }
-    if let Some((span, local, code, conflict)) = first_reject {
-        return Err(Failure::Reject {
+fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
+    match first {
+        Some((span, local, code, conflict)) => Err(Failure::Reject {
             code,
             local,
             span,
             conflict,
-        });
+        }),
+        None => Ok(()),
     }
+}
+
+// None 仅用于计算状态，不对尚未收敛的入口发布诊断。
+fn transfer_block(
+    input: &Input,
+    block: &Block,
+    slots: &mut [Availability],
+    mut first: Option<&mut Option<Rejection>>,
+) -> Result<(), Failure> {
+    let checking = first.is_some();
+    let mut reject = |code, local, span, conflict| {
+        if let Some(first) = first.as_deref_mut() {
+            let diagnostic = (span, local, code, conflict);
+            *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)));
+        }
+    };
+    for stmt in &block.statements {
+        if checking
+            && let Op::Init(to) | Op::Transfer { to, .. } = stmt.op
+            && slots[to] != Availability::Empty
+        {
+            return Err(Failure::Invalid("目标局部可能仍持有资源"));
+        }
+        if let Op::Move(from) | Op::Transfer { from, .. } = stmt.op
+            && slots[from] != Availability::Present
+        {
+            reject("MOVE_UNAVAILABLE", from, stmt.span, None);
+        }
+        match &stmt.op {
+            Op::CallUnit { callee, arguments } => crate::loan::check_call(
+                &input.callees[*callee],
+                arguments,
+                &input.locals,
+                slots,
+                &mut reject,
+            ),
+            Op::Init(to) => slots[*to] = Availability::Present,
+            Op::Move(from) => slots[*from] = Availability::Empty,
+            Op::Transfer { from, to } => {
+                slots[*to] = slots[*from];
+                slots[*from] = Availability::Empty;
+            }
+        }
+    }
+    Ok(())
+}
+
+// 首次到达与全空状态不同。同一入口的一个槽至多再从确定状态增长到 Maybe。
+fn merge(incoming: &mut Option<Vec<Availability>>, outgoing: &[Availability]) -> bool {
+    let Some(previous) = incoming else {
+        *incoming = Some(outgoing.to_vec());
+        return true;
+    };
+    let mut changed = false;
+    for (slot, new) in previous.iter_mut().zip(outgoing) {
+        if *slot != *new && *slot != Availability::Maybe {
+            *slot = Availability::Maybe;
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
+    let input = graph.input();
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
+    let mut first = None;
+    for &id in graph.order() {
+        let mut slots = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
+        let block = &input.blocks[id];
+        transfer_block(input, block, &mut slots, Some(&mut first))?;
+        for successor in block.edge.successors() {
+            merge(&mut incoming[successor], &slots);
+        }
+    }
+    verdict(first)?;
     Ok(Checked { graph })
+}
+
+/// 核对所有可达操作的整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
+pub fn check_flow(input: Input) -> Result<(), Failure> {
+    crate::graph::validate_input(&input)?;
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
+    let mut pending = VecDeque::from([input.entry]);
+    let mut queued = vec![false; input.blocks.len()];
+    queued[input.entry] = true;
+    while let Some(id) = pending.pop_front() {
+        queued[id] = false;
+        let mut slots = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        let block = &input.blocks[id];
+        transfer_block(&input, block, &mut slots, None)?;
+        for successor in block.edge.successors() {
+            if merge(&mut incoming[successor], &slots) && !queued[successor] {
+                queued[successor] = true;
+                pending.push_back(successor);
+            }
+        }
+    }
+
+    let mut first = None;
+    for (id, slots) in incoming.into_iter().enumerate() {
+        if let Some(mut slots) = slots {
+            transfer_block(&input, &input.blocks[id], &mut slots, Some(&mut first))?;
+        }
+    }
+    verdict(first)
 }
 
 #[cfg(test)]
