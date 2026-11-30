@@ -6,22 +6,18 @@ on:
       - main
     paths:
       - 'scripts/loan_kernel/**'
-      - 'scripts/tests/test_loan_kernel.py'
-      - 'scripts/tests/test_origin_accounting.py'
-      - 'scripts/tests/test_capability.py'
-      - 'scripts/tests/test_drop_plan.py'
-      - 'scripts/tests/test_failure_model.py'
+      - 'scripts/tests/**'
+      - 'conformance/expectations.json'
+      - 'docs/roadmap/v1.json'
       - '.github/workflows/kernel-prototype.yml'
   push:
     branches:
       - main
     paths:
       - 'scripts/loan_kernel/**'
-      - 'scripts/tests/test_loan_kernel.py'
-      - 'scripts/tests/test_origin_accounting.py'
-      - 'scripts/tests/test_capability.py'
-      - 'scripts/tests/test_drop_plan.py'
-      - 'scripts/tests/test_failure_model.py'
+      - 'scripts/tests/**'
+      - 'conformance/expectations.json'
+      - 'docs/roadmap/v1.json'
       - '.github/workflows/kernel-prototype.yml'
   workflow_dispatch:
 
@@ -50,7 +46,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run 5 kernel prototype unittest suites
+      # F5 needs Bison and a C compiler. The U0 sanitizer harness needs Clang
+      # with working ASan/UBSan/TSan runtimes; this job runs the Python models.
+      - name: Run kernel prototype unittest suites
         run: |
           set -euo pipefail
           python3 --version
@@ -59,4 +57,25 @@ jobs:
             scripts.tests.test_origin_accounting \
             scripts.tests.test_capability \
             scripts.tests.test_drop_plan \
-            scripts.tests.test_failure_model
+            scripts.tests.test_failure_model \
+            scripts.tests.test_coherence_unit_model \
+            scripts.tests.test_existential_route_x_model \
+            scripts.tests.test_extension_resolution_model \
+            scripts.tests.test_generic_conditional_impl_model \
+            scripts.tests.test_ir0_attribution_sampler \
+            scripts.tests.test_ir0_graph \
+            scripts.tests.test_ir0_roadmap_schema \
+            scripts.tests.test_ir1_ir2_lowering \
+            scripts.tests.test_ir5_suspend_frame_transform \
+            scripts.tests.test_iterable_slice_view_model \
+            scripts.tests.test_kb9_const_eval_model \
+            scripts.tests.test_kernel_differential \
+            scripts.tests.test_od3_cancel_surface_model \
+            scripts.tests.test_static_state_model \
+            scripts.tests.test_u0_al8_backend_attrs \
+            scripts.tests.test_u0_memory_model \
+            scripts.tests.test_u0_raw_model \
+            scripts.tests.test_u0_tr4_audit_scope \
+            scripts.tests.test_u1_layout_ffi_model \
+            scripts.tests.test_v1_freeze_audit \
+            scripts.tests.test_ve_simd_target_model
