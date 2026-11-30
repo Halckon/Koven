@@ -68,14 +68,17 @@ jobs:
             scripts.tests.test_ir1_borrow_returns \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
+            scripts.tests.test_ir1_field_moves \
             scripts.tests.test_ir1_ir2_lowering \
             scripts.tests.test_ir1_loans \
+            scripts.tests.test_ir1_loop_resources \
             scripts.tests.test_ir1_ownership \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
             scripts.tests.test_ir1_transfer \
             scripts.tests.test_ir1_two_phase \
+            scripts.tests.test_ir1_wrapper_origins \
             scripts.tests.test_ir5_suspend_frame_transform \
             scripts.tests.test_iterable_slice_view_model \
             scripts.tests.test_kb9_const_eval_model \
@@ -89,3 +92,19 @@ jobs:
             scripts.tests.test_u1_layout_ffi_model \
             scripts.tests.test_v1_freeze_audit \
             scripts.tests.test_ve_simd_target_model
+
+  offline-rust-kernel:
+    name: Offline Rust Kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scripts/loan_kernel/rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.96.0'
+      - run: cargo test --locked --offline
