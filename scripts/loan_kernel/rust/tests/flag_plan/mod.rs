@@ -1,4 +1,5 @@
-use super::{block, fixture, fixture_json, python_fixture};
+use super::python_replay::verify_flags;
+use super::{block, fixture};
 use koven_offline_kernel::cleanup::{FlagWrite, ReturnFlagPlan, return_flags};
 use koven_offline_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span};
 use koven_offline_kernel::{graph, ownership};
@@ -6,22 +7,6 @@ use koven_offline_kernel::{graph, ownership};
 fn generate(input: &Input) -> ReturnFlagPlan {
     let checked = ownership::analyze(graph::validate(input.clone()).unwrap()).unwrap();
     return_flags(&checked).unwrap()
-}
-
-fn verify(input: &Input, plan: &ReturnFlagPlan) -> String {
-    for (&block, writes) in &plan.writes {
-        assert!(block < input.blocks.len());
-        assert!(writes.iter().all(|w| plan.flags.contains(&w.owner)));
-    }
-    for (&block, slots) in &plan.returns {
-        assert!(matches!(input.blocks[block].edge, Edge::Return));
-        assert!(
-            slots
-                .iter()
-                .all(|s| s.always_owned || plan.flags.contains(&s.owner))
-        );
-    }
-    python_fixture(&fixture_json(input, Some(plan)), "flag-plan")
 }
 
 #[test]
@@ -52,11 +37,11 @@ fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() 
             .into(),
     );
     let mut plan = generate(&input);
-    assert_eq!(verify(&input, &plan), "accept");
+    assert_eq!(verify_flags(&input, &plan), "accept");
 
     let clear = plan.writes.remove(&1).unwrap();
     assert_eq!(
-        verify(&input, &plan),
+        verify_flags(&input, &plan),
         "DOUBLE_DROP: 4 对状态为 Moved 的 1 执行重复析构"
     );
     plan.writes.insert(1, clear);
@@ -67,13 +52,13 @@ fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() 
         owned: false,
     });
     assert_eq!(
-        verify(&input, &plan),
+        verify_flags(&input, &plan),
         "LEAK_ON_RETURN: 4 返回时 MoveOnly 局部 0 未消费也未析构"
     );
     plan.writes.get_mut(&1).unwrap().pop().unwrap();
     plan.writes.get_mut(&2).unwrap().retain(|w| w.owner != 1);
     assert_eq!(
-        verify(&input, &plan),
+        verify_flags(&input, &plan),
         "LEAK_ON_RETURN: 4 返回时 MoveOnly 局部 1 未消费也未析构"
     );
 }
@@ -104,7 +89,7 @@ fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
         mode: Mode::Shared,
     }]);
     let mut plan = generate(&input);
-    assert_eq!(verify(&input, &plan), "accept");
+    assert_eq!(verify_flags(&input, &plan), "accept");
     let optional = plan
         .returns
         .get_mut(&5)
@@ -114,7 +99,7 @@ fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
         .unwrap();
     optional.always_owned = true;
     assert_eq!(
-        verify(&input, &plan),
+        verify_flags(&input, &plan),
         "DROP_UNINIT: 5/after/2 析构未初始化的 1"
     );
 }
@@ -127,7 +112,7 @@ fn the_ir2_verifier_reports_its_transfer_boundary() {
         block(&[], Edge::Return),
     ]);
     assert_eq!(
-        verify(&input, &generate(&input)),
+        verify_flags(&input, &generate(&input)),
         "IR2_UNSUPPORTED_TRANSFER: 旧析构校验器尚不支持 Transfer"
     );
 }

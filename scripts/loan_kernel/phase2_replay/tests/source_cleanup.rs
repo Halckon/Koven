@@ -1,6 +1,8 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
 mod cleanup_input;
 mod host;
+#[path = "../../rust/tests/support/python_replay.rs"]
+mod python_replay;
 
 use koven_offline_kernel::{
     cleanup::{self, Action, FlagWrite, ResourceId},
@@ -242,4 +244,32 @@ fn unknown_effects_cannot_disappear_while_projecting_a_well_typed_source() {
             "{label}"
         );
     }
+}
+
+#[test]
+fn the_ir2_checker_requires_the_source_consumers_flag_clear() {
+    let input = cleanup_input::from_source(CONDITIONAL, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    plan.writes.get_mut(&1).unwrap().retain(|w| w.owned);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "DOUBLE_DROP: 3 对状态为 Moved 的 0 执行重复析构"
+    );
+}
+
+#[test]
+fn the_ir2_checker_requires_the_reinitialized_owner_at_the_common_return() {
+    let input = cleanup_input::from_source(REINITIALIZED, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    plan.returns.get_mut(&3).unwrap().retain(|s| s.owner != 0);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "LEAK_ON_RETURN: 3 返回时 MoveOnly 局部 0 未消费也未析构"
+    );
 }
