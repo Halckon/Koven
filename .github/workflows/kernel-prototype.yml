@@ -67,6 +67,7 @@ jobs:
             scripts.tests.test_ir0_attribution_sampler \
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
+            scripts.tests.test_caller_rust_transport \
             scripts.tests.test_ir1_borrow_returns \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
@@ -112,6 +113,19 @@ jobs:
       - run: cargo test --locked --offline
       - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
         run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
+      - name: Check both paths of the four caller fixtures through the Rust example
+        working-directory: .
+        run: |
+          python3 - <<'PYTHON'
+          from scripts.loan_kernel import caller_rust_replay as rust, ir1_caller_branches as branches
+          sources = [branches.diff.CORPUS / f"caller-{case}.ko" for case in branches.CASES]
+          status, rows = rust.run(sources)
+          if status != "OK":
+              raise SystemExit(status)
+          for case, source, row in zip(branches.CASES, sources, rows):
+              if not branches.matches_rust(case, source, row):
+                  raise SystemExit(f"{case}: {row}")
+          PYTHON
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
