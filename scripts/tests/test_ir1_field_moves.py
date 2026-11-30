@@ -20,6 +20,55 @@ class FieldMoveTests(unittest.TestCase):
     def access(self, *path, start=10):
         return fields.ValueUse(Place("x", path), Span(start, start + 1), Span(4, 9))
 
+    def assert_invalid_at(self, owner, caps, uses, span):
+        result = fields.analyze(owner, caps, uses)
+        self.assertEqual(("invalid-input", span, None), (result.verdict, result.span, result.cleanup))
+
+    def test_reversing_source_operands_cannot_turn_a_use_after_move_into_a_transfer(self):
+        source = fields.tdv.CORPUS / "field-move-read-after-consume.ko"
+        # 从正式对照入口取同一组已解析的操作数，只反转传给分析器的次序。
+        with patch.object(fields, "analyze", wraps=fields.analyze) as analyze, \
+                patch.object(fields.tdv, "v1_check", return_value={"verdict": "ERROR"}):
+            fields.compare(Path("unused-kovenc"), source, fields.FIXTURES[source])
+        owner, caps, (moved, read) = analyze.call_args.args
+        self.assertEqual((Span(212, 216), Span(234, 240)), (moved.span, read.span))
+        original = fields.analyze(owner, caps, [moved, read])
+        self.assertEqual(("L0131", read.span, moved.span), (original.code, original.span, original.moved_at))
+        self.assert_invalid_at(owner, caps, [read, moved], moved.span)
+
+    def test_only_operand_ranges_must_follow_each_other_in_source_order(self):
+        owner = replace(self.owner, span=Span(80, 81), fields=dict(reversed(self.owner.fields.items())))
+        first = replace(self.access("number"), span=Span(10, 14), parameter=Span(60, 68))
+        adjacent = replace(self.access(), span=Span(14, 18), parameter=Span(40, 49))
+        result = fields.analyze(owner, self.caps, [first, adjacent])
+        self.assertEqual(("accept", ()), (result.verdict, result.cleanup.actions))
+        for bad in (Span(13, 18), first.span):
+            with self.subTest(bad=bad):
+                self.assert_invalid_at(owner, self.caps, [first, replace(adjacent, span=bad)], bad)
+
+    def test_empty_input_anchors_identify_the_offending_declaration_or_operand(self):
+        read = self.access("number")
+        empty = Span(7, 7)
+        for member in ("number", "left"):
+            with self.subTest(member=member):
+                declarations = {**self.owner.fields, member: replace(self.owner.fields[member], span=empty)}
+                self.assert_invalid_at(replace(self.owner, fields=declarations), self.caps, [read], empty)
+        for label, owner, use in (
+            ("owner", replace(self.owner, span=empty), read),
+            ("operand", self.owner, replace(read, span=empty)),
+            ("parameter", self.owner, replace(read, parameter=empty)),
+        ):
+            with self.subTest(anchor=label):
+                self.assert_invalid_at(owner, self.caps, [use], empty)
+
+    def test_malformed_later_anchor_precedes_capability_and_partial_move_decisions(self):
+        empty = Span(21, 21)
+        later = replace(self.access("number", start=20), parameter=empty)
+        for caps, earlier in (({}, self.access()), ({self.owner.ty: False}, self.access("number")),
+                              (self.caps, self.access("left"))):
+            with self.subTest(caps=caps, earlier=earlier):
+                self.assert_invalid_at(self.owner, caps, [earlier, later], empty)
+
     def test_move_only_field_has_no_partial_cleanup_and_points_to_member(self):
         bad = self.access("left", start=20)
         result = fields.analyze(self.owner, self.caps, [self.access("number"), bad])

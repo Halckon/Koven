@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 
 pub mod cleanup;
+pub mod field_values;
 pub mod graph;
 pub mod input;
 mod loan;
 pub mod ownership;
+pub mod return_origin;
 
 use input::{LocalId, Span};
 

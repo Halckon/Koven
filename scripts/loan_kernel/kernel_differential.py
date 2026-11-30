@@ -82,7 +82,7 @@ def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
     if any(
         not isinstance(record, dict)
         or record.get("schema") != "koven.diagnostic"
-        or record.get("version") != 1
+        or type(record.get("version")) is not int or record["version"] != 1
         or record.get("severity") not in ("error", "warning")
         or not isinstance(record.get("code"), str)
         for record in records
@@ -163,7 +163,9 @@ def graph_check(source):
 
 def source_span(source, line, token, prefix=b""):
     """Return the one-based scalar column and half-open UTF-8 byte range."""
-    lines = source.read_bytes().splitlines(keepends=True)
+    # The .lk reference checker reads universal newlines; kovenc starts a line at LF only.
+    with source.open("rb") as stream:
+        lines = stream.read().splitlines(keepends=True) if source.suffix == ".lk" else stream.readlines()
     anchor = prefix + token
     if not 1 <= line <= len(lines) or lines[line - 1].count(anchor) != 1:
         return None
@@ -176,6 +178,12 @@ def source_span(source, line, token, prefix=b""):
 def matches_v1_location(location, source, line, token, prefix=b""):
     location_span = source_span(source, line, token, prefix)
     if location_span is None or not isinstance(location, dict):
+        return False
+    for key in ("start", "end"):
+        position = location.get(key)
+        if not isinstance(position, dict) or any(type(position.get(axis)) is not int for axis in ("line", "column")):
+            return False
+    if any(type(location.get(key)) is not int for key in ("byte_start", "byte_end")):
         return False
     column, byte_start, byte_end = location_span
     end_column = column + len(token.decode("utf-8"))

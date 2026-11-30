@@ -7,6 +7,7 @@ on:
     paths:
       - 'scripts/loan_kernel/**'
       - 'scripts/tests/**'
+      - 'crates/lang-frontend/tests/fixtures/phase3/structural-fail/partial-move.*'
       - 'conformance/expectations.json'
       - 'docs/roadmap/v1.json'
       - '.github/workflows/kernel-prototype.yml'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'scripts/loan_kernel/**'
       - 'scripts/tests/**'
+      - 'crates/lang-frontend/tests/fixtures/phase3/structural-fail/partial-move.*'
       - 'conformance/expectations.json'
       - 'docs/roadmap/v1.json'
       - '.github/workflows/kernel-prototype.yml'

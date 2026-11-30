@@ -223,7 +223,6 @@ class Ir1LoanTests(unittest.TestCase):
         for ops, expected in (
             ((projected_reservation,), "unsupported"), ((shared, activate), "invalid-graph"),
             ((projection,), "unsupported"), ((exclusive_projection,), "unsupported"),
-            ((shared, reborrow), "unsupported"),
             ((shared, bad_end), "invalid-graph"), ((shared, _begin("loan", "other", "Shared", 13)), "invalid-graph"),
         ):
             with self.subTest(ops=ops):
@@ -231,3 +230,9 @@ class Ir1LoanTests(unittest.TestCase):
                 result = ir1_ownership.analyze(graph)
                 self.assertEqual(expected, result.verdict)
                 self.assertFalse(result.diagnostics)
+
+        unclosed = _graph(_block("entry", (_place_op("Init", "value", 1), shared, reborrow)))
+        result = ir1_ownership.analyze(unclosed)
+        self.assertEqual("invalid-graph", result.verdict)
+        self.assertIn("Return 可能遗留活跃借用", result.detail)
+        self.assertFalse(result.diagnostics)

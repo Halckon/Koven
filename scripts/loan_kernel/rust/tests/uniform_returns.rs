@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::{Action, ResourceId, plan, uniform_returns};
+use koven_offline_kernel::cleanup::GuardedAction::{Always, IfOwned};
+use koven_offline_kernel::cleanup::{
+    Action, GuardedAction, ResourceId, conditional_returns, plan, uniform_returns,
+};
 use koven_offline_kernel::graph::validate;
 use koven_offline_kernel::input::{
     Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
@@ -24,6 +27,10 @@ fn block(ops: impl IntoIterator<Item = Op>, edge: Edge) -> Block {
 }
 
 fn checked(blocks: Vec<Block>) -> Checked {
+    checked_with_locals(blocks, 2)
+}
+
+fn checked_with_locals(blocks: Vec<Block>, locals: usize) -> Checked {
     let input = Input {
         source_len: 1,
         types: vec![TypeClass::LexicalResource],
@@ -33,7 +40,7 @@ fn checked(blocks: Vec<Block>) -> Checked {
                 scoped: false,
                 mutable: true
             };
-            2
+            locals
         ],
         callees: [Mode::Own, Mode::Inout]
             .map(|mode| vec![Parameter { ty: 0, mode }])
@@ -60,6 +67,52 @@ fn action(owner: usize, block: BlockId, init_index: usize) -> Action {
 
 type Returns = BTreeMap<BlockId, Vec<Action>>;
 
+fn check_guarded(graph: &Checked, expected: BTreeMap<BlockId, Vec<GuardedAction>>) {
+    let summary = conditional_returns(graph).unwrap();
+    assert_eq!(summary, expected);
+    for (path, actions) in plan(graph).unwrap() {
+        let concrete: Vec<_> = summary[path.last().unwrap()]
+            .iter()
+            .filter_map(|guarded| match guarded {
+                Always(action) => Some(*action),
+                IfOwned(action) => actions
+                    .iter()
+                    .any(|a| a.owner == action.owner)
+                    .then_some(*action),
+            })
+            .collect();
+        assert_eq!(concrete, actions, "路径 {path:?}");
+    }
+}
+
+#[test]
+fn conditional_consume_keeps_unrelated_cleanup_on_both_arms() {
+    let graph = checked(vec![
+        block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),
+        block([call(OWN, 0)], Edge::Goto(3)),
+        block([], Edge::Goto(3)),
+        block([], Edge::Return),
+    ]);
+    check_guarded(
+        &graph,
+        BTreeMap::from([(3, vec![Always(action(1, 0, 1)), IfOwned(action(0, 0, 0))])]),
+    );
+}
+
+#[test]
+fn transferring_on_one_arm_guards_each_current_owner_of_the_same_resource() {
+    let graph = checked(vec![
+        block([Op::Init(0)], Edge::Branch(1, 2)),
+        block([Op::Transfer { from: 0, to: 1 }], Edge::Goto(3)),
+        block([], Edge::Goto(3)),
+        block([], Edge::Return),
+    ]);
+    check_guarded(
+        &graph,
+        BTreeMap::from([(3, vec![IfOwned(action(1, 0, 0)), IfOwned(action(0, 0, 0))])]),
+    );
+}
+
 // 小图使用逐路径计划分组，验证独立手写预期与查询结果。
 fn check_small(graph: &Checked, expected: Option<Returns>) {
     let mut grouped = Returns::new();
@@ -69,7 +122,14 @@ fn check_small(graph: &Checked, expected: Option<Returns>) {
     });
     assert_eq!(uniform.then_some(grouped), expected);
     match expected {
-        Some(exits) => assert_eq!(uniform_returns(graph), Ok(exits)),
+        Some(exits) => {
+            assert_eq!(uniform_returns(graph).unwrap(), exits);
+            let guarded = exits
+                .into_iter()
+                .map(|(exit, actions)| (exit, actions.into_iter().map(Always).collect()))
+                .collect();
+            check_guarded(graph, guarded);
+        }
         None => assert!(matches!(
             uniform_returns(graph),
             Err(Failure::Unsupported(_))
@@ -111,6 +171,12 @@ fn divergent_resource_identity_survives_transfer_until_consumed() {
             block([Op::Init(0)], Edge::Goto(5)),
             block(ops, Edge::Return),
         ]);
+        if expected_exit.is_none() {
+            assert!(matches!(
+                conditional_returns(&graph),
+                Err(Failure::Unsupported(_))
+            ));
+        }
         check_small(
             &graph,
             expected_exit.map(|actions| Returns::from([(1, vec![]), (5, actions)])),
@@ -128,20 +194,53 @@ fn presence_on_only_one_predecessor_is_divergent() {
             block([], Edge::Return),
         ]);
         check_small(&graph, None);
+        check_guarded(
+            &graph,
+            BTreeMap::from([(3, vec![IfOwned(action(1, 1, 0))])]),
+        );
     }
 }
 
 #[test]
-fn opaque_inout_on_one_reachable_arm_blocks_the_summary() {
-    let graph = checked(vec![
-        block([Op::Init(0)], Edge::Branch(1, 2)),
-        block([], Edge::Return),
-        block([call(INOUT, 0)], Edge::Return),
-    ]);
-    assert!(matches!(
-        uniform_returns(&graph),
-        Err(Failure::Unsupported(_))
-    ));
+fn empty_predecessor_cannot_mask_two_different_initializers() {
+    for arm in [1, 3, 4] {
+        let mut blocks = vec![
+            block([], Edge::Branch(1, 2)),
+            block([Op::Init(0)], Edge::Goto(5)),
+            block([], Edge::Branch(3, 4)),
+            block([Op::Init(0)], Edge::Goto(5)),
+            block([Op::Init(0)], Edge::Goto(5)),
+            block([], Edge::Return),
+        ];
+        blocks[arm] = block([], Edge::Goto(5));
+        let graph = checked(blocks);
+        assert!(
+            matches!(conditional_returns(&graph), Err(Failure::Unsupported(_))),
+            "空分支 {arm}"
+        );
+    }
+}
+
+#[test]
+fn uniform_summary_reports_its_first_failure_even_with_a_later_opaque_call() {
+    let opaque = Failure::Unsupported("opaque inout may replace a resource");
+    let divergent = Failure::Unsupported("return cleanup depends on the path");
+    // 可达拓扑序先访问入口的右臂；交换分支，分别让两个失败出口先出现。
+    for (branch, first) in [
+        (Edge::Branch(1, 2), divergent),
+        (Edge::Branch(2, 1), opaque.clone()),
+    ] {
+        let graph = checked(vec![
+            block([Op::Init(0)], branch),
+            block([call(INOUT, 0)], Edge::Return),
+            block([], Edge::Branch(3, 4)),
+            block([Op::Move(0)], Edge::Goto(5)),
+            block([], Edge::Goto(5)),
+            block([], Edge::Return),
+        ]);
+        assert_eq!(uniform_returns(&graph), Err(first));
+        assert_eq!(conditional_returns(&graph), Err(opaque.clone()));
+    }
 }
 
 #[test]
@@ -155,10 +254,162 @@ fn same_resource_survives_repeated_joins_beyond_the_eager_budget() {
     }
     let end = blocks.len();
     blocks.push(block([], Edge::Return));
-    let graph = checked(blocks);
+    let graph = checked(blocks.clone());
     assert!(matches!(plan(&graph), Err(Failure::Unsupported(_))));
     assert_eq!(
         uniform_returns(&graph),
         Ok(Returns::from([(end, vec![action(0, 0, 0)])]))
     );
+    blocks[2] = block([Op::Init(1)], Edge::Goto(4));
+    let conditional = checked(blocks);
+    assert_eq!(
+        plan(&conditional),
+        Err(Failure::Unsupported(
+            "cleanup exceeds the 4096 reachable path-prefix budget"
+        ))
+    );
+    assert_eq!(
+        conditional_returns(&conditional),
+        Ok(BTreeMap::from([(
+            end,
+            vec![IfOwned(action(1, 2, 0)), Always(action(0, 0, 0))]
+        )]))
+    );
+}
+
+#[test]
+fn thirty_independent_conditional_owners_share_one_return_summary() {
+    const OWNERS: usize = 30;
+    let mut blocks = Vec::new();
+    for owner in 0..OWNERS {
+        let id = blocks.len();
+        blocks.push(block([Op::Init(owner)], Edge::Branch(id + 1, id + 2)));
+        blocks.push(block([Op::Move(owner)], Edge::Goto(id + 3)));
+        blocks.push(block([], Edge::Goto(id + 3)));
+    }
+    let exit = blocks.len();
+    blocks.push(block([], Edge::Return));
+    let graph = checked_with_locals(blocks, OWNERS);
+
+    let expected: Vec<_> = (0..OWNERS)
+        .rev()
+        .map(|i| IfOwned(action(i, 3 * i, 0)))
+        .collect();
+    assert_eq!(
+        conditional_returns(&graph),
+        Ok(BTreeMap::from([(exit, expected)]))
+    );
+    assert!(matches!(plan(&graph), Err(Failure::Unsupported(_))));
+
+    // 固定一条奇数槽被移走的真实路径，具体清理顺序应与摘要按占用筛选后的顺序相同。
+    let mut path = Vec::new();
+    for i in 0..OWNERS {
+        let arm = if i % 2 == 0 { 2 } else { 1 };
+        path.extend([3 * i, 3 * i + arm]);
+    }
+    path.push(exit);
+    let retained: Vec<_> = (0..OWNERS)
+        .rev()
+        .filter(|i| i % 2 == 0)
+        .map(|i| action(i, 3 * i, 0))
+        .collect();
+    assert_eq!(
+        koven_offline_kernel::cleanup::plan_path(&graph, &path),
+        Ok(retained)
+    );
+}
+
+type Slots = [Option<ResourceId>; 3];
+
+// 每行直接列出该臂结束时的资源身份，独立于清理器和逐路径计划共用的语句重放。
+fn arm_outcomes(block: BlockId) -> [(Vec<Op>, Slots); 8] {
+    let first = Some(ResourceId {
+        block: 0,
+        init_index: 0,
+    });
+    let second = Some(ResourceId {
+        block: 0,
+        init_index: 1,
+    });
+    let replacement = Some(ResourceId {
+        block,
+        init_index: 1,
+    });
+    [
+        (vec![], [first, second, None]),
+        (vec![Op::Move(0)], [None, second, None]),
+        (vec![Op::Move(1)], [first, None, None]),
+        (vec![Op::Move(0), Op::Move(1)], [None, None, None]),
+        (vec![Op::Move(0), Op::Init(0)], [replacement, second, None]),
+        (vec![Op::Move(1), Op::Init(1)], [first, replacement, None]),
+        (vec![Op::Transfer { from: 0, to: 2 }], [None, second, first]),
+        (vec![Op::Transfer { from: 1, to: 2 }], [first, None, second]),
+    ]
+}
+
+fn expected_join(arms: [&Slots; 3]) -> Option<Vec<GuardedAction>> {
+    let mut actions = vec![];
+    for owner in (0..3).rev() {
+        let slots = arms.map(|row| row[owner]);
+        let mut present = slots.into_iter().flatten();
+        if let Some(resource) = present.next() {
+            if present.any(|other| other != resource) {
+                return None;
+            }
+            let action = Action { owner, resource };
+            actions.push(if slots.contains(&None) {
+                IfOwned(action)
+            } else {
+                Always(action)
+            });
+        }
+    }
+    Some(actions)
+}
+
+#[test]
+fn three_predecessors_preserve_each_return_owners_initialization_identity() {
+    let mut supported = 0;
+    let mut ambiguous = 0;
+    let [left, middle, right] = [3, 4, 5].map(arm_outcomes);
+    for (a, end_a) in &left {
+        for (b, end_b) in &middle {
+            for (c, end_c) in &right {
+                let graph = checked_with_locals(
+                    vec![
+                        block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),
+                        block([], Edge::Branch(3, 4)),
+                        block([], Edge::Branch(5, 6)),
+                        block(a.iter().cloned(), Edge::Goto(7)),
+                        block(b.iter().cloned(), Edge::Goto(7)),
+                        block(c.iter().cloned(), Edge::Goto(7)),
+                        block([Op::Move(1)], Edge::Return),
+                        block([], Edge::Return),
+                    ],
+                    3,
+                );
+                let expected = match expected_join([end_a, end_b, end_c]) {
+                    Some(actions) => {
+                        supported += 1;
+                        Ok(BTreeMap::from([
+                            (6, vec![Always(action(0, 0, 0))]),
+                            (7, actions),
+                        ]))
+                    }
+                    None => {
+                        ambiguous += 1;
+                        Err(Failure::Unsupported(
+                            "return has multiple resource identities for an owner",
+                        ))
+                    }
+                };
+                assert_eq!(
+                    conditional_returns(&graph),
+                    expected,
+                    "前驱 {a:?} / {b:?} / {c:?}"
+                );
+            }
+        }
+    }
+    assert_eq!((supported, ambiguous), (240, 272));
 }

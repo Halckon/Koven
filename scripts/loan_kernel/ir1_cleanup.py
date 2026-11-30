@@ -105,13 +105,16 @@ def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | 
             candidate[(action.path, action.statement_index)].append(action)
 
     plan: list[CleanupAction] = []
-    pending: list[tuple[tuple[str, ...], dict[str, ResourceId], set[ResourceId]]] = [((graph.entry,), {}, set())]
+    pending: list[tuple[list[str], dict[str, ResourceId], set[ResourceId]]] = [([graph.entry], {}, set())]
     while pending:
         path, owners, cleaned = pending.pop()
         block = blocks[path[-1]]
+        boundary_path = None
         for index, stmt in enumerate(block.stmts):
             if stmt.kind == "StorageDead":
-                error = _at_boundary(path, index, {stmt.local}, owners, cleaned, plan, candidate)
+                if boundary_path is None:
+                    boundary_path = tuple(path)
+                error = _at_boundary(boundary_path, index, {stmt.local}, owners, cleaned, plan, candidate)
                 if error is not None:
                     return error
             elif stmt.kind == "Init":
@@ -128,11 +131,16 @@ def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | 
                     owners[stmt.destination.root] = resource
 
         if block.terminator.kind == "Return":
-            error = _at_boundary(path, len(block.stmts), set(owners), owners, cleaned, plan, candidate)
+            error = _at_boundary(boundary_path or tuple(path), len(block.stmts), set(owners), owners, cleaned, plan, candidate)
             if error is not None:
                 return error
-        for successor in reversed(tuple(dict.fromkeys(block.terminator.successors()))):
-            pending.append(((*path, successor), owners.copy(), cleaned.copy()))
+        successors = tuple(dict.fromkeys(block.terminator.successors()))
+        if successors:
+            # 首条边接管当前路径和资源状态，只有待另行访问的分支需要快照。
+            for sibling in reversed(successors[1:]):
+                pending.append((path + [sibling], owners.copy(), cleaned.copy()))
+            path.append(successors[0])
+            pending.append((path, owners, cleaned))
 
     if candidate:
         return CleanupResult("invalid-plan", code="UNKNOWN_BOUNDARY", detail="候选动作不对应可达清理边界")
