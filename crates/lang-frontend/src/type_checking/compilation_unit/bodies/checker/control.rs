@@ -9,7 +9,9 @@ use crate::{
 
 use super::flow::merge_flow_versions;
 use super::while_flow::PendingControlSite;
-use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, UnitExpressionId};
+use super::{
+    BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected, UnitExpressionId,
+};
 
 impl BodyChecker<'_> {
     pub(super) fn check_while_statement(
@@ -187,6 +189,7 @@ impl BodyChecker<'_> {
         expected: Option<UnitTypeId>,
         expected_span: Option<Span>,
         return_type: UnitTypeId,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
         let boolean = self.builtin(BuiltinType::Boolean);
@@ -260,6 +263,7 @@ impl BodyChecker<'_> {
                 expected_span,
                 return_type,
                 else_branch.is_some().then_some(&mut then_pending),
+                unit_lambda_tail,
             )
         })?;
         let then_versions = self.flow_versions.clone();
@@ -321,6 +325,7 @@ impl BodyChecker<'_> {
                 expected_span,
                 return_type,
                 Some(&mut else_pending),
+                unit_lambda_tail,
             )
         })?;
         let else_facts = self.flow_facts.clone();
@@ -412,7 +417,7 @@ impl BodyChecker<'_> {
         })
     }
 
-    pub(super) fn check_value_body(
+    pub(super) fn check_lambda_value_body(
         &mut self,
         source: SourceUnitId,
         statement: StatementId,
@@ -427,9 +432,11 @@ impl BodyChecker<'_> {
             expected_span,
             return_type,
             None,
+            expected == Some(self.builtin(BuiltinType::Unit)),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_value_body_with_replacement(
         &mut self,
         source: SourceUnitId,
@@ -438,6 +445,7 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let node = self
             .file(source)
@@ -458,6 +466,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 ),
             Statement::Expression { expression } => {
                 let result = self.check_value_tail(
@@ -467,6 +476,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 )?;
                 let pending_exit = self.has_pending_expression_exit(source, expression, result)?;
                 self.note_pending_statement_exit(source, statement, pending_exit);
@@ -491,6 +501,7 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let unit = self.builtin(BuiltinType::Unit);
         let Some((&last, prefix)) = elements.split_last() else {
@@ -526,6 +537,7 @@ impl BodyChecker<'_> {
                     expected_span,
                     return_type,
                     replacement_pending,
+                    unit_lambda_tail,
                 )
             } else {
                 checker.check_statement(source, last, return_type, expected_span)
@@ -546,6 +558,7 @@ impl BodyChecker<'_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_value_tail(
         &mut self,
         source: SourceUnitId,
@@ -554,10 +567,23 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         return_type: UnitTypeId,
         replacement_pending: Option<&mut bool>,
+        unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let result =
-            self.check_expression(source, expression, expected, expected_span, return_type)?;
+        let expectation = expected.map(|ty| {
+            if unit_lambda_tail {
+                ExpressionExpected::UnitLambdaTail(ty)
+            } else {
+                ExpressionExpected::Canonical(ty)
+            }
+        });
+        let result = self.check_expression_with_expectation(
+            source,
+            expression,
+            expectation,
+            expected_span,
+            return_type,
+        )?;
         if let Some(pending) = replacement_pending {
             *pending = self.replacement_value_pending(
                 UnitExpressionId::new(source, expression),

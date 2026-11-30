@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
-    diagnostic::Severity,
+    diagnostic::{Severity, codes},
     name_resolution::SourceUnitId,
     parser::CallArgument,
     source::Span,
@@ -409,7 +409,8 @@ impl BodyChecker<'_> {
         let mut successes = Vec::new();
         let mut has_deferred_trial = false;
         let mut shared_failure = None;
-        for candidate in candidates {
+        let mut shared_result_discards = Vec::new();
+        for (attempt, candidate) in candidates.into_iter().enumerate() {
             self.restore_trial_state(baseline.clone());
             let declaration_span = candidate.0.declaration_span;
             let retry = precheck_deferred.then(|| candidate.clone());
@@ -425,9 +426,22 @@ impl BodyChecker<'_> {
             };
             let trial_deferred =
                 self.is_deferred(result.ty) || self.has_deferred_facts_since(baseline_deferred);
-            let trial_has_errors = self.diagnostics[baseline_diagnostics..]
+            let trial_diagnostics = &self.diagnostics[baseline_diagnostics..];
+            let trial_has_errors = trial_diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.severity() == Severity::Error);
+            if attempt == 0 {
+                shared_result_discards.extend(
+                    trial_diagnostics
+                        .iter()
+                        .filter(|diagnostic| {
+                            diagnostic.code().to_string() == codes::DISCARDED_RESULT
+                        })
+                        .cloned(),
+                );
+            } else {
+                shared_result_discards.retain(|diagnostic| trial_diagnostics.contains(diagnostic));
+            }
             if shared_failure.is_none() && trial_has_errors {
                 shared_failure = self.repeated_storage_failure_since(baseline_diagnostics);
             }
@@ -448,6 +462,11 @@ impl BodyChecker<'_> {
                 ty: self.deferred_type(DeferredReason::Call),
                 falls_through: true,
             });
+        }
+        if successes.is_empty() && !shared_result_discards.is_empty() {
+            // Keep only discard diagnostics that hold for every contextual typing.
+            self.diagnostics.extend(shared_result_discards);
+            return Ok(self.rejected_call_recovery(site.source, site.expression));
         }
         if successes.is_empty()
             && let Some((diagnostic, origin)) = shared_failure
