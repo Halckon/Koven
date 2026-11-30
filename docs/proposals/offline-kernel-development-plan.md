@@ -177,9 +177,13 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 ### 在外层作用域建立借用后经过分支
 
-[分支宿主测试](../../scripts/loan_kernel/phase2_replay/tests/branch_cases/mod.rs)冻结在 `516fbaa67f5dea029940d7cfd9311efec4e8957d`。对带一个 Boolean 形参、返回普通 Unit 的 caller，宿主从同一个已验证的源码块识别绑定后的单层 `if (flag) … else …`，将共同前缀、各臂、共同后缀分别交给词法终点检查。两个结果按 then、else 排列。只有两条正常路径均有完整输入才交付结果。该入口覆盖分支外建立的绑定；仅在一臂创建绑定的 `caller-arm-local.ko` 继续使用既有 Python 与固定编译器的对照。
+[分支宿主测试](../../scripts/loan_kernel/phase2_replay/tests/branch_cases/mod.rs)冻结在 `516fbaa67f5dea029940d7cfd9311efec4e8957d`。对带一个 Boolean 形参、返回普通 Unit 的 caller，宿主从同一个已验证的源码块识别绑定后的单层 `if (flag) … else …`，将共同前缀、各臂、共同后缀分别交给词法终点检查。两个结果按 then、else 排列。只有两条正常路径均有完整输入才交付结果。该入口覆盖分支外建立的绑定。
 
 三份原始拒例均复现 L0135，主区间为 `505..511`、`529..535`、`470..476`，共同来源为 `423..429`，共同消费形参为 `43..56`。保留同一输入的起借，在 if 前、then、else 和合流后各自选择无操作、读取结果、消费来源或消费另一个局部，共 256 份源码。两份固定编译器各接受 52 份、拒绝 204 份。每个拒例的首条错误码及三个区间均在宿主对应的路径结果中复现。98 份源码还产生后续编译器错误。两臂先前各发生移动时，宿主保留每条路径自己的移动位置，完整编译器可在合流诊断中选择一个来源。
+
+[臂内起借测试](../../scripts/loan_kernel/phase2_replay/tests/arm_local_cases/mod.rs)在 `14dc3bde84da3246c255c3bff1ece8f601cf540e` 补上第四份原始语料 `caller-arm-local.ko`。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml` 可重放两种绑定位置。固定这套宿主和语料，分别使用主干 `387614cdd27b201846d351a65388621b8ff8ee3f` 与历史 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 的前端，在干净目录各通过 46 项。若唯一的绑定出现在 then 或 else 的首句，该臂的直线用途沿用精确最后使用。另一臂只给整值检查器交付实际局部上的消费，按声明身份保存结果。两个臂都经过共同后缀。
+
+原例接受。在合流后追加 `consume(source)`，起借臂可正常交付来源，另一臂的重复移动报 L0131，主区间、先前移动和形参区间分别为 `535..541`、`509..515`、`43..56`。在起借臂最后一次读取后立即移动来源也能通过。以起借臂在 then 或 else、起借后零至两条读取或消费、未起借臂与共同后缀各自零或一次整值消费组成 234 份源码。两份固定编译器各接受 104 份、拒绝 130 份。每个拒例的首条诊断及三个区间都由相应路径或 owner 复现，20 份另有后续编译器错误。
 
 ## P2 扩展证据与迁移边界
 
