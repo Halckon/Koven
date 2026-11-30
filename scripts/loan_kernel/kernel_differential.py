@@ -18,6 +18,7 @@
 import argparse
 from collections import Counter
 import hashlib
+import io
 import json
 from pathlib import Path
 import platform
@@ -63,11 +64,11 @@ def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
     try:
         result = subprocess.run(
             [str(compiler), "--message-format=json", "check", source.name],
-            cwd=source.parent, capture_output=True, encoding="utf-8", timeout=30,
+            cwd=source.parent, capture_output=True, timeout=30,
         )
     except subprocess.TimeoutExpired:
         return {"verdict": "TIMEOUT", "reason": "kovenc exceeded 30 seconds"}
-    except (OSError, UnicodeError) as error:
+    except OSError as error:
         return {"verdict": "ERROR", "reason": str(error)}
 
     if result.returncode == 0 and not result.stdout and not result.stderr:
@@ -76,7 +77,8 @@ def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
         return {"verdict": "ERROR", "reason": f"unexpected kovenc exit/protocol ({result.returncode})"}
 
     try:
-        records = [json.loads(line) for line in result.stderr.splitlines()]
+        # JSON Lines 以 LF 分隔，诊断中的文件名和消息可含 Unicode 行分隔符。
+        records = [json.loads(line.decode("utf-8")) for line in io.BytesIO(result.stderr)]
     except ValueError:
         return {"verdict": "ERROR", "reason": "invalid kovenc diagnostic JSON Lines"}
     if any(
