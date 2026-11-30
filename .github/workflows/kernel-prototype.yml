@@ -110,3 +110,9 @@ jobs:
         with:
           toolchain: '1.96.0'
       - run: cargo test --locked --offline
+      - name: Replay finite resource handoffs against the native observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked --offline --example trace_handoffs |
+            diff -u ../differential_cases/loop-resource-handoffs.stdout -

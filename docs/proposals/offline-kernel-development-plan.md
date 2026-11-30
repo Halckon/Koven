@@ -143,6 +143,18 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 [出口一致性测试](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)按返回块对小图的全量枚举计划分组，核对完整动作序列及分歧判定。含单臂消费资源的条件析构仍需逐路径取证。
 
+## 一层 Shared 包装的被调方来源
+
+Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核对该字段的实例化归属与结果类型，并对照 leaf 声明的来源形参。对 wrapper 的一或两个正常返回，按每个调用的实参位置映射这同一个字段。全部返回都符合各自的 `from` 声明时，才交付 wrapper 的来源证明。两个 Shared 实参可引用同一个 wrapper 形参。资料由宿主手工给定，包括稳定字段、借用形参身份和完整出口集。
+
+[真实语料对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)验证了两个 L0162 的主、关联位置。错误 leaf 返回指向 `119..129` 的字段表达式及 `70..78` 的形参。错误 wrapper 分支指向 `291..311` 的转发调用及 `151..157` 的形参。两个含 caller 的例子共享同一份合法的被调方来源；caller 是否在借用存活时移动该来源，需另外核验。
+
+用 P0 两份固定 `kovenc` 重放以下命令，静态差分各 4/4。另将 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko)复制至临时目录分别执行 `kovenc run wrapper-origin-last-use.ko`，两者均退出 2、stdout 为空，报 `native object UnsupportedSource: frontend lowering failed with UnsupportedNode`。此样例的原生输出和执行时来源仍是缺口。
+
+```sh
+python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
+```
+
 ## P2 扩展证据与迁移边界
 
 三个扩展先用现有 Python 分析入口和固定编译器取证，保持与 Rust 切片的独立性。下列命令从仓库根目录运行，末尾均追加 `--compiler <kovenc 路径>`。使用的两份工件见 P0 首轮验证表。扩展用例单独计数。
@@ -174,3 +186,18 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 | `flow-loop-restored.ko`，消费后重新初始化外层槽 | 接受 | 退出 2，报告 `ownership analysis contains deferred codegen facts`。保留为工具错误，v1 接受性未验收。 |
 
 独立复审用三槽具体占用状态逐步探索 120,000 张小图，覆盖 84,044 张含可达环的图及 35,956 张 DAG。合法、错图、拒绝与冲突位置均与 Rust 判定一致。上述三份源码仅验证静态 `check`；0/1/2 轮的原生析构轨迹属于单独的 P2 循环实验。
+
+## 有限循环轨迹的动态资源身份
+
+`cleanup::trace::replay` 先验证整个 CFG 的所有权，再核对选定的有限入口至 Return 块序列。每个实例以初始化块、语句序号和该处在轨迹上第几次执行标识。Transfer 保留实例并更新持有槽；Move 和 Own 记录对外交付，Own 还保留实参序号。返回处为仍持有的实例按 owner 逆声明序记录本地清理义务。`trace::verify` 核对候选事件的次数、实例、持有槽、轨迹步、语句、实参和顺序。所经 Inout 的替换效果继续单独报告范围外。
+
+[原生样例](../../scripts/loan_kernel/differential_cases/loop-resource-handoffs.ko)每轮构造一个带编号资源，转移后交给 Own 参数；另一个编号 0 的资源留在调用方。已知的 sink 打印接收编号，资源析构打印释放编号，调用方恢复执行后打印 back。按 0、1、2 轮运行时，两份固定编译器各自以状态 0 结束，24 行标准输出逐字节相同。每轮交付的实例在 back 之前析构，调用方持有的资源在 exit 之后析构。这项析构时机证据属于该 sink 的实际执行。一般循环体内词法局部的本地析构仍依赖显式存储寿命建模。
+
+从独立 Rust package 目录运行下列命令，可重放同一组轨迹并与已冻结的原生观测逐字节比较。重新采集时，将样例复制至临时目录，用对应完整提交和二进制 SHA-256 已核实的 `kovenc run loop-resource-handoffs.ko` 获取标准输出。
+
+```sh
+cargo run --quiet --locked --offline --example trace_handoffs |
+  diff -u ../differential_cases/loop-resource-handoffs.stdout -
+```
+
+[故障测试](../../scripts/loan_kernel/rust/tests/finite_trace.rs)覆盖跨轮转移、错轮身份、错 owner、遗漏、重复、同次调用的多个 Own 实参和空路径错误优先级。独立解释器另核对了 511 条分支轨迹和 8,705 个动态实例。指定轨迹的结论只覆盖本次执行路径。

@@ -20,6 +20,7 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+pub mod trace;
 mod uniform;
 pub use uniform::uniform_returns;
 
@@ -67,21 +68,34 @@ fn replay_block<T: From<ResourceId>>(
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
 ) -> Result<(), Failure> {
+    replay_with_handoffs(input, id, owners, T::from, |_, _, _, _| {})
+}
+
+// 外部交付回调接收语句、可选的 Own 实参序号、当前持有槽和移出的资源。
+fn replay_with_handoffs<T>(
+    input: &Input,
+    id: BlockId,
+    owners: &mut BTreeMap<LocalId, T>,
+    mut init: impl FnMut(ResourceId) -> T,
+    mut handoff: impl FnMut(usize, Option<usize>, LocalId, T),
+) -> Result<(), Failure> {
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         match &stmt.op {
             Op::Init(local) => {
                 owners.insert(
                     *local,
-                    ResourceId {
+                    init(ResourceId {
                         block: id,
                         init_index,
-                    }
-                    .into(),
+                    }),
                 );
             }
             Op::Move(local) => {
-                owners.remove(local);
+                let resource = owners
+                    .remove(local)
+                    .ok_or(Failure::Invalid("checked move has no source resource"))?;
+                handoff(init_index, None, *local, resource);
             }
             Op::Transfer { from, to } => {
                 let resource = owners
@@ -90,9 +104,14 @@ fn replay_block<T: From<ResourceId>>(
                 owners.insert(*to, resource);
             }
             Op::CallUnit { callee, arguments } => {
-                for (param, arg) in input.callees[*callee].iter().zip(arguments) {
+                for (index, (param, arg)) in
+                    input.callees[*callee].iter().zip(arguments).enumerate()
+                {
                     if param.mode == Mode::Own {
-                        owners.remove(&arg.local);
+                        let resource = owners
+                            .remove(&arg.local)
+                            .ok_or(Failure::Invalid("checked own argument has no resource"))?;
+                        handoff(init_index, Some(index), arg.local, resource);
                     }
                 }
             }
@@ -136,15 +155,12 @@ fn return_actions(owners: &Owners) -> Vec<Action> {
         .collect()
 }
 
-/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
-/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
-pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
-    let input = checked.graph().input();
+fn validate_path(input: &Input, path: &[BlockId]) -> Result<(), Failure> {
     let mut current = input.entry;
     if path.first() != Some(&current) {
         return Err(Failure::Invalid("path must start at the entry"));
     }
-    // 先验证整条路径。后继均由 Validated 保证存在，只有通过边检查后才使用其索引。
+    // 先验证整条路径。整图结构校验保证后继存在，只有通过边检查后才使用其索引。
     for &next in &path[1..] {
         if !input.blocks[current].edge.successors().any(|id| id == next) {
             return Err(Failure::Invalid("path does not follow a CFG edge"));
@@ -155,6 +171,14 @@ pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Fai
         return Err(Failure::Invalid("path must end at a return"));
     }
 
+    Ok(())
+}
+
+/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
+/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
+pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
+    let input = checked.graph().input();
+    validate_path(input, path)?;
     let mut owners = Owners::new();
     for &id in path {
         check_effects(input, &input.blocks[id])?;
