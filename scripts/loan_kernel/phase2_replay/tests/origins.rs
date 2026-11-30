@@ -236,3 +236,5 @@ fn a_proved_three_argument_wrapper_is_outside_the_two_operand_initializer_query(
     assert_eq!(check(&input).unwrap().source_parameter(), 0);
     assert!(initializer(&source).is_err());
 }
+
+mod branch_cases;

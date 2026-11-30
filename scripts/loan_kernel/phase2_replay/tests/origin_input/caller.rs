@@ -1,11 +1,13 @@
-//! 只投影完整的直线 caller。End 是最后一个只读语句完成后的边界。
+//! 从同一份被调方证明和 caller 初始化开始，重放直线和单层分支的完整路径。
+mod branches;
 use super::{Source, type_index, with_origin};
 use crate::host::{bytes, function, message, type_class};
+pub(crate) use branches::branch_outcomes;
 use koven_offline_kernel::{
     input::{Argument, Mode, Span, TypeClass},
     return_origin::{
         self,
-        caller::{self, Event, Outcome, ValueParameter},
+        caller::{self, ArgumentOrder, Event, Outcome, ValueParameter},
     },
 };
 use lang_frontend::{
@@ -259,13 +261,37 @@ impl Source<'_> {
     }
 }
 
-pub(crate) fn caller_outcome(
+struct CallerBody<'a> {
+    owners: Vec<Owner>,
+    view: UnitSymbolId,
+    remaining: &'a [StatementId],
+    scope: Span,
+    guard: Option<UnitSymbolId>,
+    order: ArgumentOrder,
+    input: caller::Input,
+}
+
+impl CallerBody<'_> {
+    fn push(&mut self, facts: &Source<'_>, statement: StatementId) -> Result<Event, String> {
+        let event = facts.caller_event(
+            statement,
+            self.view,
+            &self.owners,
+            &mut self.input.parameters,
+        )?;
+        self.input.events.push(event);
+        Ok(event)
+    }
+}
+
+fn with_caller<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
     caller: &str,
     binding: &str,
-) -> Result<Outcome, String> {
+    project: impl FnOnce(&Source<'_>, &return_origin::Proof<'_>, CallerBody<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     with_origin(
         source,
         leaf,
@@ -278,13 +304,22 @@ pub(crate) fn caller_outcome(
                 .declaration(declaration.id())
                 .and_then(|d| d.callable())
                 .ok_or("missing caller signature")?;
-            if !signature.parameters().is_empty()
+            if signature.borrow_return().is_some()
                 || !signature.type_parameters().is_empty()
                 || facts.typed.types().builtin(BuiltinType::Unit) != Some(signature.return_type())
             {
-                return Err("requires a parameterless concrete Unit caller".into());
+                return Err("requires a concrete caller returning owned Unit".into());
             }
-            let body = facts.block_statements(declaration)?;
+            let guard = match signature.parameters() {
+                [] => None,
+                [p] if p.mode() == ParameterMode::Borrow
+                    && Some(p.ty()) == facts.typed.types().builtin(BuiltinType::Boolean) =>
+                {
+                    Some(p.symbol().ok_or("missing Boolean guard symbol")?)
+                }
+                _ => return Err("caller requires zero parameters or one Boolean guard".into()),
+            };
+            let (body, scope) = facts.function_block(declaration)?;
             let binding = facts.borrow_initializer(body, binding)?;
             let mut owners = Vec::new();
             for &statement in &body[..binding.index] {
@@ -318,7 +353,7 @@ pub(crate) fn caller_outcome(
                     .map_err(message)?
                     .span(),
             );
-            let mut input = caller::Input {
+            let input = caller::Input {
                 owners: owners.iter().map(|o| o.ty).collect(),
                 parameters: vec![],
                 initializer,
@@ -326,21 +361,48 @@ pub(crate) fn caller_outcome(
                 arguments: [argument(first)?, argument(second)?],
                 events: vec![],
             };
-            let mut end = (0, initializer.end);
-            for &statement in &body[binding.index + 1..] {
-                let event = facts.caller_event(
-                    statement,
-                    binding.symbol,
-                    &owners,
-                    &mut input.parameters,
-                )?;
-                input.events.push(event);
-                if let Event::Use { statement, .. } = event {
-                    end = (input.events.len(), statement.end)
+            project(
+                facts,
+                &proof,
+                CallerBody {
+                    owners,
+                    view: binding.symbol,
+                    remaining: &body[binding.index + 1..],
+                    scope,
+                    guard,
+                    order: actuals.order,
+                    input,
+                },
+            )
+        },
+    )
+}
+
+pub(crate) fn caller_outcome(
+    source: &str,
+    leaf: &str,
+    wrapper: &str,
+    caller: &str,
+    binding: &str,
+) -> Result<Outcome, String> {
+    with_caller(
+        source,
+        leaf,
+        wrapper,
+        caller,
+        binding,
+        |facts, proof, mut body| {
+            if body.guard.is_some() {
+                return Err("requires a parameterless straight-line caller".into());
+            }
+            let mut end = (0, body.input.initializer.end);
+            for &statement in body.remaining {
+                if let Event::Use { statement, .. } = body.push(facts, statement)? {
+                    end = (body.input.events.len(), statement.end);
                 }
             }
-            input.events.insert(end.0, Event::End { at: end.1 });
-            caller::check_with_order(&proof, &input, actuals.order)
+            body.input.events.insert(end.0, Event::End { at: end.1 });
+            caller::check_with_order(proof, &body.input, body.order)
                 .map_err(|e| format!("caller: {e:?}"))
         },
     )
