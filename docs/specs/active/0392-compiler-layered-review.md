@@ -16927,3 +16927,124 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-codegen --lib ssa::refine::`：104 passed、0 failed、60 ignored（CI-only 故障注入）；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend -p lang-codegen --lib -- -D warnings`、
   改动文件行数检查（全部 ≤ 991 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不合入或推送。
+
+## 595. 可空枚举 `!= null`/`== null` 与 `is Enum.Case` 单调窄化合流及 `null` 比较期望类型（`SPEC-0392` E5）
+
+在最新 `main`（`50d72141`）上实测 `kovenc check --project` 时，可空枚举值组合空检查与变体测试存在两类对称前端缺口（Unit 与 Single checker 同步存在）：
+
+1. **非空根类型与 `EnumCase` 误判为流事实冲突（误报 `L0113`）**：
+   - `FlowFacts::apply_conditions` / `with_conditions` 与 `extend_facts`（Unit `bodies/checker/flow.rs`）以及 Single `checker/flow.rs::extend_facts` 原先将任意 `existing != addition` 视为冲突并清除流事实。
+   - 导致 `if (m != null && m is Maybe.Some) { m.item }`、嵌套 `if (m != null) { if (m is Maybe.Some) { m.item } }`、`if (m == null || m !is Maybe.Some) { return 0 }; m.item` 与 `while (m != null && m is Maybe.Some)` 在合并 `Maybe<Int>` 与 `EnumCase(Some, root = Maybe<Int>)` 时清空窄化并误报 `L0113`。
+   - 新增 `merge_narrowing`：当二者相等，或一方为 `EnumCase { root, .. }` 且 `root` 等于另一方时保留更窄的 `EnumCase`；互斥变体（如 `is Some && is None`）或其他不相关类型仍按冲突清除流事实。
+2. **`EnumCase` 窄化流下 `m != null` / `m == null` 无法为 `null` 提供可空期望类型（误报 `L0083`）**：
+   - Unit `bodies/checker/nullable.rs::null_comparison_expected` 与 Single `checker/flow.rs::null_comparison_expected` 原先仅检查 `*inner == read_type`，当 `m` 已被窄化为 `EnumCase { root, .. }`（且 `root == *inner`）时返回 `None`，导致 `if (m is Maybe.Some && m != null)`、嵌套 `if (m is Maybe.Some) { if (m != null) ... }` 及 `when (m) { is Maybe.Some -> if (m != null) ... }` 误报 `L0083`。
+   - 放宽 `null_comparison_expected` 同时识别 `EnumCase { root, .. }`（`*root == *inner`），保留原有 `record_non_null_use` 契约不变。
+3. **回归覆盖**：
+   - 更新 `crates/lang-frontend/tests/multifile_type_checking/nullable_flow.rs::conflicting_short_circuit_facts_are_removed_instead_of_overwritten` 使用真实互斥变体冲突（`input is Shape.Circle && input is Shape.Point`）。
+   - 在 `crates/lang-frontend/tests/type_checking/nominal_unit/flow.rs` 新增 3 项回归，覆盖 Unit（`MemoryDocument` + `Rooted`、跨包 `lib.Maybe<Int>?`）与 Single 双入口的全部正反例（含 `is Some && is None` 负对照保留 `L0113`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：318 + 107 + 67 + 168 = 660 passed、0 failed；
+- `kovenc check --project` 实测跨包/同文件探针全部转绿（`is Some && is None` 负对照仍报 `L0113`）；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 989 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 596. 可空期望类型（`T?`）下的泛型构造、容器列表/映射构造与整数字面量上下文推导（`SPEC-0392` E5）
+
+在 `fe42d3a6` 上继续探针时发现：虽然 Koven 允许非空值 `T` 隐式适配到 `T?`（`assignable(T, T?)`），
+但 4 类依赖外层期望类型的上下文推导点在 Unit 与 Single checker 中均未解包单层 `Nullable(inner)`：
+
+1. **名义/无载荷枚举构造**：Unit `bodies/checker/construction.rs::add_expected_construction_arguments`
+   与 Single `checker/construction.rs`（`infer_construction_instance`、`check_bare_enum_construction`）
+   仅匹配 `Nominal`，导致 `fun f(): Maybe<Int>? = Maybe.None`、`if (flag) null else Maybe.None`
+   与 `fun f(): Marker<Int>? = Marker()` 误报 `L0144`。
+2. **顺序容器列表式构造（`listOf`/`arrayOf`/`mutableListOf`）**：Unit `bodies/checker/container.rs`
+   与 Single `checker/container/construction.rs` 仅对未解包的 `expected` 调用 `container_parts`，
+   导致 `fun f(): List<Int>? = listOf()`、`arrayOf()` 误报 `L0126`，`fun f(): List<Byte>? = listOf(1)`
+   退回默认 `Int` 并误报 `L0084`。
+3. **映射构造（`mapOf`/`mutableMapOf`）**：Unit `bodies/checker/map_construction.rs` 与 Single
+   `checker/map.rs` 仅对未解包的 `expected` 调用 `map_parts`，导致 `fun f(): Map<String, Int>? = mapOf()`
+   误报 `L0126`。
+4. **整数字面量上下文定型**：Unit `bodies/checker/literals.rs::literal_type` 与 Single
+   `checker/literal.rs::check_integer_literal` 仅直接匹配 `Builtin`，导致 `fun f(): Byte? = 1`、
+   `fun f(): Byte? = -128` 与 `fun f(): UByte? = 255u` 退回默认 `Int`/`UInt` 并误报 `L0084`。
+
+修复方案：仅在上述 4 类上下文期望类型入口解包单层 `Nullable(inner)`（不修改 `container_parts`/
+`map_parts` 自身，避免误放宽可空接收者的成员/索引/迭代检查），表达式结果类型仍保持非空 `T` 并经由
+原有 `assignable(T, T?)` 适配；越界字面量（如 `fun f(): Byte? = 128`）仍精确报 `L0090`。
+
+回归与本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 与
+  `crates/lang-frontend/tests/multifile_type_checking/source_construction.rs` 新增 3 项 Unit + Single
+  双入口回归（含 `Byte? = 128` 越界 `L0090` 负对照）；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：319 + 109 + 67 + 168 = 663 passed、0 failed；
+- `kovenc check --project` 实测全部 10 项正例转绿、`Byte? = 128` 仍报 `L0090`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 964 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 597. 包限定非可调用目标调用（`lib.Singleton()`/`lib.TOP_CONST()`）消除误报包名作值诊断（`SPEC-0392` E5）
+
+在 `e583a278` 上实测 `kovenc check --project` 时发现：调用包限定的非可调用顶层声明（如 `lib.Singleton()`、`lib.TOP_CONST()`、`lib.sub.Nested()`）会同时报两条错误：
+1. 误报 `error[L0080]: package name cannot be used as a value`（锚定在包限定符 `lib` 上）；
+2. `error[L0119]: call target does not have a callable type`（锚定在 `lib.Singleton` 上）。
+
+根因：`calls.rs::check_call` 在顶层 callable 候选为空时回退调用 `calls/member.rs::member_call_candidates`，
+而 `member_call_candidates` 是 `calls/` 下唯一未用 `self.is_resolved_package_receiver(source, receiver)?`
+拦截已解析包前缀接收者的路径，直接对 `receiver`（包名）调用 `check_expression` 触发 `fallback_name_type` 的 `L0080`。
+
+修复与回归：
+- 在 `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/calls/member.rs::member_call_candidates`
+  入口跳过已解析包前缀接收者（与 `container_operations.rs`/`map.rs`/`rc.rs`/`string.rs`/`integer.rs` 一致），
+  使 `lib.Singleton()`、`lib.TOP_CONST()`、`lib.sub.Nested()` 仅在 `callee` 上报单条 `L0119`（与裸写 `Singleton()`、同文件 `S()` 一致）；
+- 在 `crates/lang-frontend/tests/final_type_admission/member_qualifier_scaling.rs` 新增
+  `package_qualified_non_callable_call_reports_l0119_without_package_as_value` 回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_type_checking --test type_checking --test multifile_ownership_checking`：68 + 319 + 109 + 168 = 664 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（501 / 251 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 598. 泛型 nominal 与裸 enum 构造优先使用外层期望类型种子化类型参数（`SPEC-0392` E5）
+
+在 `8879b25f` 上实测 `kovenc check --project` 时发现：在已有外层期望类型的上下文中构造泛型 nominal 或裸 enum 变体时，若实参本身依赖期望类型推断（如 `listOf()`、`mapOf()`、`null`、上下文整数 `Byte` 字面量 `1`），均报错失败：
+- `fun f(): Maybe<List<Int>> = Maybe.Some(listOf())` -> `L0126`；
+- `fun f(): Maybe<Map<String, Int>> = Maybe.Some(mapOf())` -> `L0126`；
+- `fun f(): Maybe<Int?> = Maybe.Some(null)` -> `L0083`；
+- `fun f(): Maybe<Byte> = Maybe.Some(1)` -> `L0144`；
+- `Holder<List<Int>> = Holder(listOf())` / `Holder(null)` / `Holder(1)` 及 `Result` 的 `Ok(listOf())` / `Ok(null)` / `Ok(1)` 同理。
+
+根因：`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction.rs` 与
+`crates/lang-frontend/src/type_checking/checker/construction.rs` 中的 `infer_construction_instance`
+先以 `expected = None` 预检全部构造实参，再从外层 `expected` 补全未定类型参数。导致空容器、裸 `null` 与 `Byte` 字面量在无期望类型阶段即已报错或默认为 `Int`。
+
+修复与回归：
+- 在 Unit 与 Single 两处 `infer_construction_instance` 中，先按外层 `expected`（经 `add_expected_construction_arguments` / `expected_nominal`，含单层 `Nullable(inner)` 解包）种子化 `substitutions`；若所有类型参数均已由外层 `expected` 确定，则跳过无期望预检，交由 `finish_construction` 直接以替换后的形参类型 `Some(parameter_type)` 校验全部实参；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 与
+  `crates/lang-frontend/tests/multifile_type_checking/source_construction.rs` 新增 3 项 Unit + Single 双入口回归，覆盖 `Maybe.Some(listOf()/mapOf()/null/1)`、`Maybe<List<Int>?>?`、`Holder(listOf()/null/1)`、双类型参数 `Outcome.Ok(listOf()/null/1)` 及错类型 `L0084` / `Byte` 越界 `L0090` 负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 111 + 68 + 168 = 667 passed、0 failed；
+- `kovenc check --project` 实测上述 11 项正例（含 `Result` 的 `Ok(...)`）全部通过，负对照 `Holder("hi")` 报 `L0084`、`Holder(128)` 报 `L0090`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（971 / 766 / 197 / 781 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 599. 同名嵌套泛型实例化（`Maybe<Maybe<Int>>`/`Holder<Holder<Int>>`）改用词法栈帧修复能力与布局环检测（`SPEC-0392` E5）
+
+在 `bf18e850` 上实测 `kovenc check --project` 时发现：凡涉及同名泛型 `value class` / `enum class` 嵌套实例化，前端存在三处同类缺陷：
+1. `Maybe<Maybe<Int>> = Maybe.Some(Maybe.None)`、`Holder<Holder<Int>> = Holder(Holder(1))`、`Result<Result<Int, String>, String> = Ok(Ok(1))` 在所有权检查阶段触发内部错误 `ownership checking failed: invalid compilation-unit construction`（`Copyability::Error`）；
+2. `value class PairOfMaybe(val x: Maybe<Maybe<Int>>)` 在签名内联布局检查阶段误报 `L0116: inline value layout forms an infinite recursive cycle`；
+3. `Transferable` 检查中（`SendOnly<Maybe<Maybe<Rc<Int>>>>`、`SendOnly<Node<Node<Rc<Int>>>>`）因内层同名 nominal 命中 `active` 集合直接余归纳返回 `Transferable`，漏掉内层 `Rc<Int>` 的非可转移诊断 `L0141`。
+
+根因：前端 6 处能力与内联布局遍历器（Unit/Single 的 `copyability`、`transferability`、`walk_inline_layout` 与 `ownership_checking/capture.rs`）共用平面 `active: BTreeSet<DeclarationId/NominalId>` 与扁平覆盖的 `substitutions: BTreeMap`，未区分“声明体内部的词法递归自引用”与“调用方传入的外层同名类型实参”。
+
+修复与回归：
+- 在以下 6 个文件统一引入词法栈帧（`CapabilityFrame` / `CopyabilityFrame` / `TransferabilityFrame` / `LayoutFrame`），查表 `TypeParameter` 时连同其外层父帧一起回退求值，仅在词法父帧链命中同声明时判定为真递归环：
+  - `crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/copyability.rs`
+  - `crates/lang-frontend/src/type_checking/compilation_unit/signatures/capabilities.rs`
+  - `crates/lang-frontend/src/type_checking/checker/copyability.rs`
+  - `crates/lang-frontend/src/type_checking/checker/callable/generic.rs`
+  - `crates/lang-frontend/src/type_checking/checker/layout.rs`
+  - `crates/lang-frontend/src/ownership_checking/capture.rs`
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 新增 2 项 Unit + Single 回归（正例：`PairOfMaybe`、`CopyOnly<Maybe<Maybe<Int>>>`、`CopyOnly<Holder<Holder<Int>>>`、`SendOnly<Maybe<Maybe<Int>>>`、`SendOnly<Node<Node<Int>>>`；负对照：`Wrap<Wrap<Bad>>` 报 `L0116`、`CopyOnly<Maybe<Maybe<String>>>` 报 `L0115`、`SendOnly<Maybe<Maybe<Rc<Int>>>>` 与 `SendOnly<Node<Node<Rc<Int>>>>` 报 `L0141`）；
+- 在 `crates/lang-frontend/tests/multifile_ownership_checking/constructions.rs` 新增 1 项所有权回归（`Maybe<Maybe<Int>>` 与 `Holder<Holder<Int>>` 复用不报移动错、`Maybe<Maybe<String>>` 二次使用仍报 `L0131`）。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 113 + 68 + 169 = 670 passed、0 failed；
+- `kovenc check --project` 实测 7 项正例全部通过、5 项负对照均按预期报 `L0115`/`L0141`/`L0116`；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 792 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

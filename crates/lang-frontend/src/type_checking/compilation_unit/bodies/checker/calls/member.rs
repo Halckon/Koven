@@ -174,6 +174,9 @@ impl BodyChecker<'_> {
         name_span: Span,
         return_type: UnitTypeId,
     ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
+        if self.is_resolved_package_receiver(source, receiver)? {
+            return Ok(Vec::new());
+        }
         let receiver_node = self
             .file(source)
             .ast()

@@ -2,31 +2,20 @@
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticCodeCatalog, Severity},
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        CompilationUnitOwnership, IterationSource, OwnershipBindingKind, OwnershipCheckedFile,
-        UnitIterationCleanupAction, check_compilation_unit_ownership, check_ownership,
-        validate_iteration_facts,
+        CompilationUnitOwnership, IterationSource, OwnershipBindingKind,
+        UnitIterationCleanupAction, check_compilation_unit_ownership,
     },
     parser::parse_file,
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::{
-        BuiltinType, IterationProvider, ParameterMode, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, complete_file_types, standard_environments,
+        BuiltinType, IterationProvider, ParameterMode, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
-fn checked(
-    text: &str,
-    include_legacy: bool,
-) -> (
-    SourceMap,
-    Option<OwnershipCheckedFile>,
-    Vec<CompilationUnitOwnership>,
-) {
-    println!("SOURCE {text}");
+fn checked(text: &str) -> (SourceMap, SourceId, [CompilationUnitOwnership; 2]) {
     let mut sources = SourceMap::new();
     let source = sources.add_source("iteration.ko", text).unwrap();
     let lexed = lex(&sources, source).unwrap();
@@ -34,33 +23,11 @@ fn checked(
     let file = parse_file(&sources, &lexed).unwrap();
     assert!(file.diagnostics().is_empty(), "{:?}", file.diagnostics());
     let (environment, types) = standard_environments();
-    // Only the distinct outer-container diagnostic retains the old witness.
-    let single = if include_legacy {
-        let names = resolve_names(&sources, &file, &environment).unwrap();
-        let typed = check_types(&sources, &file, &names, &types).unwrap();
-        complete_file_types(&sources, &file, &names, &types, &typed).unwrap();
-        let single = check_ownership(&sources, &file, &names, &typed).unwrap();
-        println!(
-            "SINGLE diagnostics={:?} deferred={:?} plans={:?}",
-            single.diagnostics(),
-            single.deferred(),
-            single.iterations()
-        );
-        if single.diagnostics().is_empty() && single.deferred().is_empty() {
-            validate_iteration_facts(&file, &names, &typed, &single).unwrap();
-        }
-        Some(single)
-    } else {
-        None
-    };
-    let mut units = Vec::new();
-    for (mode, input) in [
-        (
-            "rooted",
-            SourceUnitInput::new("root", "iteration.ko", source, &file),
-        ),
-        ("memory", SourceUnitInput::memory_document(source, &file)),
-    ] {
+    let units = [
+        SourceUnitInput::new("root", "iteration.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ]
+    .map(|input| {
         let inputs = [input];
         let index = index_compilation_unit(&sources, &inputs).unwrap();
         let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
@@ -72,17 +39,12 @@ fn checked(
         let typed = typed.validate().unwrap();
         let unit =
             check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
-        println!(
-            "UNIT {mode} diagnostics={:?} plans={:?}",
-            unit.diagnostics(),
-            unit.iterations()
-        );
         if unit.diagnostics().is_empty() {
             unit.clone().validate().unwrap();
         }
-        units.push(unit);
-    }
-    (sources, single, units)
+        unit
+    });
+    (sources, source, units)
 }
 
 fn assert_numeric(units: &[CompilationUnitOwnership], endpoint: BuiltinType, bindings: usize) {
@@ -118,7 +80,6 @@ fn assert_numeric(units: &[CompilationUnitOwnership], endpoint: BuiltinType, bin
 
 #[test]
 fn numeric_snapshots_allow_owned_items_source_reassignment_and_local_cleanup() {
-    let mut observed = Vec::new();
     for (range, integer, endpoint) in [
         ("IntRange", "Int", BuiltinType::Int),
         ("LongRange", "Long", BuiltinType::Long),
@@ -132,32 +93,17 @@ fn numeric_snapshots_allow_owned_items_source_reassignment_and_local_cleanup() {
             let text = format!(
                 "fun entry(input: {range}, replacement: {range}, fallback: {integer}): {integer} {{ var current = input; for (item in current) {{ {body} }}; return fallback }}"
             );
-            observed.push((checked(&text, false), endpoint, 1));
+            assert_numeric(&checked(&text).2, endpoint, 1);
         }
-        observed.push((
-            checked(
-                &format!("fun entry(input: {range}): Unit {{ for (_ in input) {{}} }}"),
-                false,
-            ),
-            endpoint,
-            0,
-        ));
-    }
-    for ((_, single, unit), endpoint, bindings) in observed {
-        assert!(single.is_none(), "positive sources use only Unit consumers");
-        assert_numeric(&unit, endpoint, bindings);
+        let text = format!("fun entry(input: {range}): Unit {{ for (_ in input) {{}} }}");
+        assert_numeric(&checked(&text).2, endpoint, 0);
     }
 }
 
 #[test]
 fn numeric_inner_loop_preserves_outer_container_borrow() {
     let text = "fun consume(own values: Array<Int>): Unit {}\nfun entry(values: Array<Int>, range: IntRange): Unit { for (outer in values) { for (inner in range) { consume(values) } } }";
-    let (sources, single, unit) = checked(text, true);
-    let single = single.expect("preserved distinct legacy diagnostic");
-    assert_eq!(single.diagnostics().len(), 1, "{:?}", single.diagnostics());
-    assert_eq!(single.diagnostics()[0].code().to_string(), "L0135");
-    assert_eq!(unit.len(), 2);
-    let source = single.diagnostics()[0].primary_span().source_id();
+    let (sources, source, unit) = checked(text);
     assert_eq!(sources.source_text(source), Ok(text));
     let primary_start = text.rfind("values").unwrap();
     let primary = sources
@@ -177,17 +123,6 @@ fn numeric_inner_loop_preserves_outer_container_borrow() {
         )
         .unwrap();
     let catalog = DiagnosticCodeCatalog::try_new(&["L0135"]).unwrap();
-    let mut expected_single = Diagnostic::new(
-        &sources,
-        Severity::Error,
-        catalog.resolve("L0135").unwrap(),
-        "access conflicts with the active iteration source loan",
-        primary,
-    )
-    .unwrap();
-    expected_single
-        .add_label(&sources, loan, "conflicting loan starts here")
-        .unwrap();
     let mut expected_unit = Diagnostic::new(
         &sources,
         Severity::Error,
@@ -202,12 +137,14 @@ fn numeric_inner_loop_preserves_outer_container_borrow() {
     expected_unit
         .add_label(&sources, parameter, "selected parameter declared here")
         .unwrap();
-    // Legacy and Unit retain their distinct complete diagnostic contracts.
-    assert_eq!(single.diagnostics(), &[expected_single]);
     for owned in &unit {
         assert_eq!(owned.diagnostics().len(), 1);
         assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
         assert_eq!(owned.diagnostics(), std::slice::from_ref(&expected_unit));
+        assert!(owned.iterations().is_empty());
+        assert!(owned.drops().is_empty());
+        assert!(owned.deferred().is_empty());
+        assert!(owned.clone().validate().is_err());
     }
     assert_eq!(
         unit[0].diagnostics(),

@@ -1,7 +1,7 @@
 //! Ordered operand checking retains suffix diagnostics without publishing unreachable exits.
 use super::{
     BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionId, SourceUnitId, Span,
-    UnitTypeId,
+    UnitExpressionId, UnitTypeId, while_flow::PendingControlSite,
 };
 
 pub(super) struct CallOperandFlow {
@@ -16,6 +16,30 @@ impl CallOperandFlow {
             ordinary: true,
             pending: true,
             track_pending,
+        }
+    }
+
+    pub(super) fn after_receiver(
+        checker: &BodyChecker<'_>,
+        source: SourceUnitId,
+        receiver: ExpressionId,
+        checked: ExpressionCheck,
+    ) -> Result<Self, CompilationUnitTypeError> {
+        let mut flow = Self::new(checker.tracks_pending_call_flow());
+        flow.ordinary = checked.falls_through;
+        flow.pending = flow.ordinary
+            && (!flow.track_pending
+                || checker.has_pending_expression_exit(source, receiver, checked)?);
+        Ok(flow)
+    }
+
+    pub(super) fn record_completion(
+        &self,
+        checker: &mut BodyChecker<'_>,
+        expression: UnitExpressionId,
+    ) {
+        if self.track_pending {
+            checker.note_pending_exit(PendingControlSite::Expression(expression), self.pending);
         }
     }
 

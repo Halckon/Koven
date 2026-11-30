@@ -7,6 +7,11 @@ use lang_frontend::{
 impl Checker<'_, '_> {
     pub(super) fn terminated_construction(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
+        // Completing constructions must not inspect their ownership plan here:
+        // they take the regular constructor gate, which authenticates it once.
+        if self.inputs.typed.expression_falls_through(id) != Some(false) {
+            return false;
+        }
         let Some(descriptor) = self
             .inputs
             .typed
@@ -36,13 +41,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|ty| self.c(*ty))
             .collect::<Vec<_>>();
-        let mut plans = self
-            .inputs
-            .owned
-            .construction_plans()
-            .iter()
-            .filter(|p| p.construction() == id);
-        let (Some(plan), None) = (plans.next(), plans.next()) else {
+        let Some(plan) = self.inputs.unique_construction_plan(id) else {
             return false;
         };
         let Some(terminating) = plan.terminating_operand() else {
@@ -56,7 +55,6 @@ impl Checker<'_, '_> {
             || plan.target() != descriptor.target()
             || plan.root_obligation().is_some()
             || terminating.source_unit() != self.inputs.source_unit
-            || self.inputs.typed.expression_falls_through(id) != Some(false)
             || self.inputs.typed.expression_falls_through(terminating) != Some(false)
         {
             return false;

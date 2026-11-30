@@ -86,6 +86,36 @@ fn map_remove_borrows_string_key() {
 }
 
 #[test]
+fn map_size_borrows_the_computed_integer_not_a_map_place() {
+    use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+    for (container, size) in [("Map", "m.size"), ("MutableMap", "(m.size)")] {
+        let call_text = format!("observe({size})");
+        let text = format!(
+            "fun observe(size: Int): Unit {{}}\nfun run(m: {container}<String, Int>): Unit {{ {call_text} }}"
+        );
+        check_each(&text, |sources, file, source_unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let call = expression(sources, file, &call_text, |node| {
+                matches!(node, Expression::Call { .. })
+            });
+            let size = expression(sources, file, size, |node| {
+                matches!(node, Expression::Member { .. } | Expression::Group { .. })
+            });
+            let call = UnitExpressionId::new(source_unit, call);
+            let size = UnitExpressionId::new(source_unit, size);
+            let loans = owned.loans_ending_at(call).collect::<Vec<_>>();
+            let [loan] = loans.as_slice() else {
+                panic!("one synchronous borrow of the computed integer");
+            };
+            assert_eq!(loan.argument(), size);
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.target(), &UnitLoanTarget::Temporary(size));
+            assert!(owned.clone().validate().is_ok());
+        });
+    }
+}
+
+#[test]
 fn map_temporary_null_comparisons_publish_one_result_cleanup() {
     for (ty, value) in [
         ("String", "\"text\".clone()"),

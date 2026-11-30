@@ -301,17 +301,24 @@ fn assert_released(
 
 #[test]
 fn two_live_capture_environments_keep_independent_slots_on_both_if_edges() {
-    let fixture = Fixture::new(&[("root.ko", TWO_ENVIRONMENTS)]);
+    let source = super::read_only_capture::clone_capture_return(TWO_ENVIRONMENTS);
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
     let captures = [
-        expected_capture(&fixture, &owned, observation, "move { first }", &["first"]),
         expected_capture(
             &fixture,
             &owned,
             observation,
-            "move { second }",
+            "move { first.clone() }",
+            &["first"],
+        ),
+        expected_capture(
+            &fixture,
+            &owned,
+            observation,
+            "move { second.clone() }",
             &["second"],
         ),
     ];
@@ -388,7 +395,8 @@ fn two_owned_string_slots_release_in_reverse_checked_order_on_each_path() {
 
 #[test]
 fn nested_capture_release_cannot_claim_its_ancestor_control() {
-    let fixture = Fixture::new(&[("root.ko", NESTED_UNUSED_EDGE)]);
+    let source = super::read_only_capture::clone_capture_return(NESTED_UNUSED_EDGE);
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
@@ -396,7 +404,7 @@ fn nested_capture_release_cannot_claim_its_ancestor_control() {
         &fixture,
         &owned,
         observation,
-        "move { text }",
+        "move { text.clone() }",
         &["text"],
     )];
     assert_live_at_fork(observation.events(), &captures);

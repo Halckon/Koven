@@ -5,6 +5,8 @@ pub mod d10_experiment;
 #[cfg(feature = "d10-catalog-experiment")]
 pub use ssa::d10_project_audit;
 
+mod abi;
+
 pub(crate) mod native;
 #[cfg(test)]
 mod native_borrow_last_use_cases {

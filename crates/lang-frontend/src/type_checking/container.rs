@@ -67,6 +67,7 @@ pub struct ContainerConstructionDescriptor {
 }
 
 impl ContainerConstructionDescriptor {
+    #[cfg(test)]
     pub(crate) fn new(
         expression: ExpressionId,
         kind: ContainerConstructionKind,
@@ -133,6 +134,7 @@ pub struct ElementPlaceDescriptor {
 }
 
 impl ElementPlaceDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -233,6 +235,7 @@ pub struct ContainerSizeDescriptor {
 }
 
 impl ContainerSizeDescriptor {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         expression: ExpressionId,
@@ -428,6 +431,7 @@ pub struct ContainerClearDescriptor {
 }
 
 impl ContainerClearDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -496,6 +500,7 @@ pub struct ContainerAppendDescriptor {
 }
 
 impl ContainerAppendDescriptor {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         expression: ExpressionId,
@@ -573,6 +578,7 @@ pub struct ContainerRemoveAtDescriptor {
 }
 
 impl ContainerRemoveAtDescriptor {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         expression: ExpressionId,
@@ -649,6 +655,7 @@ pub struct ContainerRemoveLastDescriptor {
 }
 
 impl ContainerRemoveLastDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -716,6 +723,7 @@ pub struct ContainerRemoveFirstDescriptor {
 }
 
 impl ContainerRemoveFirstDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,
@@ -785,6 +793,7 @@ pub struct ContainerInsertAtDescriptor {
 }
 
 impl ContainerInsertAtDescriptor {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
         expression: ExpressionId,

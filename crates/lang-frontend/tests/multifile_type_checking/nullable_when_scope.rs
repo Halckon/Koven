@@ -90,7 +90,13 @@ fn conditional_writes_and_lambda_creation_preserve_source_proof_boundaries() {
             if matches!(case, ScopeCase::ShortCircuitWrite | ScopeCase::LoopWrite) {
                 // Reuse the existing negative Boolean local-var contract, not its source.
                 // It checks the actual when subject/else reference, storage and target proof.
-                observe_unit(Case::InoutCondition, &sources, &file, &mut observation)
+                observe_unit(
+                    Case::InoutCondition,
+                    &sources,
+                    &file,
+                    true,
+                    &mut observation,
+                )
             } else {
                 observe_lambda_unit(case, &sources, &file, &mut observation)
             }

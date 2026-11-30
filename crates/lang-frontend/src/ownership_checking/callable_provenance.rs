@@ -62,7 +62,7 @@ pub enum UnitPointerCallableReturnOrigin {
 }
 
 macro_rules! origin_fact {
-    ($fact:ident, $expression:ty, $origin:ty) => {
+    ($(#[$constructor:meta])* $fact:ident, $expression:ty, $origin:ty) => {
         /// Callable provenance for one normally completed expression.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $fact {
@@ -71,6 +71,7 @@ macro_rules! origin_fact {
             span: Span,
         }
         impl $fact {
+            $(#[$constructor])*
             pub(super) const fn new(expression: $expression, origin: $origin, span: Span) -> Self {
                 Self {
                     expression,
@@ -96,11 +97,16 @@ macro_rules! origin_fact {
         }
     };
 }
-origin_fact!(CallableOriginFact, ExpressionId, CallableOrigin);
+origin_fact!(
+    #[cfg(test)]
+    CallableOriginFact,
+    ExpressionId,
+    CallableOrigin
+);
 origin_fact!(UnitCallableOriginFact, UnitExpressionId, UnitCallableOrigin);
 
 macro_rules! return_summary {
-    ($summary:ident, $target:ty, $expression:ty, $origin:ty, $ty:ty) => {
+    ($(#[$constructor:meta])* $summary:ident, $target:ty, $expression:ty, $origin:ty, $ty:ty) => {
         /// One normal pointer return from a completed source function body.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $summary {
@@ -111,6 +117,7 @@ macro_rules! return_summary {
             span: Span,
         }
         impl $summary {
+            $(#[$constructor])*
             pub(super) const fn new(
                 target: $target,
                 return_value: $expression,
@@ -155,6 +162,7 @@ macro_rules! return_summary {
     };
 }
 return_summary!(
+    #[cfg(test)]
     PointerCallableReturnSummary,
     SymbolId,
     ExpressionId,

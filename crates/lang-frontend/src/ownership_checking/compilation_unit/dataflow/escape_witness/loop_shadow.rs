@@ -75,6 +75,26 @@ impl LoopEscapeShadowState {
     }
 }
 impl LoopEscapeShadow {
+    pub(in super::super) fn has_borrowed_seed(&self, symbol: UnitSymbolId) -> bool {
+        self.0.as_ref().is_some_and(|row| {
+            row.candidates.contains(&symbol)
+                && row
+                    .bindings
+                    .get(&symbol)
+                    .is_some_and(|witnesses| !witnesses.is_empty())
+        })
+    }
+
+    /// Only the zero-iteration state sees the proven literal-null initializer.
+    /// Leave invalid/incomplete flags and every already evaluated body state intact.
+    pub(in super::super) fn restrict_zero_to_null(&mut self, symbol: UnitSymbolId) {
+        if let Some(row) = &mut self.0
+            && let Some(witnesses) = row.bindings.get_mut(&symbol)
+        {
+            witnesses.clear();
+        }
+    }
+
     pub(in super::super) fn seed(
         &mut self,
         symbol: UnitSymbolId,
@@ -158,7 +178,26 @@ impl Checker<'_> {
     }
 }
 impl State {
+    pub(in super::super) fn has_loop_escape_shadow(&self) -> bool {
+        self.loop_escape_shadow.0.is_some()
+    }
+
+    pub(in super::super) fn inside_loop_escape_shadow(&self) -> bool {
+        self.loop_escape_shadow
+            .0
+            .as_ref()
+            .is_some_and(|row| row.depth != 0)
+    }
+
     pub(in super::super) fn begin_loop_escape_shadow(&mut self) {
+        self.begin_shadow(false);
+    }
+
+    pub(in super::super) fn begin_opaque_for_escape_shadow(&mut self) {
+        self.begin_shadow(true);
+    }
+
+    fn begin_shadow(&mut self, keep_positive: bool) {
         // Quarantine every loop-written candidate (active pre-loop or published by
         // an earlier bounded loop) before any loop condition/body can read it.
         let Some(shadow) = &mut self.loop_escape_shadow.0 else {
@@ -170,7 +209,18 @@ impl State {
             .copied()
             .chain(std::mem::take(&mut shadow.published))
         {
-            self.escape_witnesses.bindings.remove(&symbol);
+            if keep_positive
+                && self
+                    .escape_witnesses
+                    .bindings
+                    .get(&symbol)
+                    .is_some_and(|row| !row.is_empty())
+            {
+                self.escape_witnesses.opaque_for_positive.insert(symbol);
+            } else {
+                self.escape_witnesses.bindings.remove(&symbol);
+                self.escape_witnesses.opaque_for_positive.remove(&symbol);
+            }
             self.escape_witnesses.known_bindings.remove(&symbol);
             self.escape_witnesses.mutable_locals.remove(&symbol);
         }
@@ -235,10 +285,7 @@ impl State {
 }
 impl Flows {
     pub(in super::super) fn finish_loop_escape_shadow(&mut self, supported: bool) {
-        for state in [&mut self.next, &mut self.breaks, &mut self.continues]
-            .into_iter()
-            .flatten()
-        {
+        for state in self.states_mut() {
             state.finish_loop_escape_shadow(supported);
             #[cfg(test)]
             tests::observe(state, supported);
@@ -515,6 +562,19 @@ mod tests {
             let owned = fixture.shared();
             let observations = OBSERVATIONS.with_borrow_mut(|slot| slot.take().unwrap());
             eprintln!("UNCLAIMED {body}: {:?}", owned.diagnostics());
+            if body.starts_with("while (iterate) { optional = null; break }; for ") {
+                // The actual For may execute zero times. Private quarantine
+                // must not erase the positive witness from that ordinary path.
+                let [diagnostic] = owned.diagnostics() else {
+                    panic!("one possible borrowed escape: {:?}", owned.diagnostics());
+                };
+                assert_eq!(diagnostic.code().to_string(), "L0137");
+                assert_eq!(
+                    fixture.sources.slice(diagnostic.primary_span()),
+                    Ok("optional!!")
+                );
+                assert!(owned.validate().is_err());
+            }
             // Deliberately do not assert that absence of a diagnostic is safe.
             // These checks concern the private proof boundary, not general loop acceptance.
             let last = observations.last().expect("actual loop exit observation");

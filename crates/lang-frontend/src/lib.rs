@@ -1,6 +1,10 @@
 //! Koven 源码前端的公共 crate 边界。
 #![allow(unexpected_cfgs)]
 
+// Shared lexer/parser assertions can serve both integration and crate tests.
+#[cfg(test)]
+extern crate self as lang_frontend;
+
 /// 显式内存源码的纯阶段编排与封闭只读 snapshot。
 pub mod analysis;
 

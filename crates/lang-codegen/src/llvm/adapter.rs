@@ -17,6 +17,9 @@ pub(crate) use module_lowering::integer_conversion;
 #[allow(unused_imports)]
 pub(crate) use range::callable;
 mod instruction;
+mod scalar_lowering;
+mod scoped_owning_callable;
+
 mod map;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::map_iteration;
@@ -48,6 +51,7 @@ use inkwell::{
     },
 };
 
+use crate::abi::{FnAbiPlan, ParamAbi, ReturnOperand};
 use crate::ssa::model::{
     BinaryOperator, BlockId, CheckedArithmeticOperator, ComparisonOperator, Edge, EntityId,
     EntityType, Function, FunctionId, Instruction, LoanId, Module, Operation, Ownership,
@@ -91,13 +95,18 @@ pub(super) use module_lowering::render_verified_program_with_debug;
 #[cfg(feature = "d10-catalog-experiment")]
 pub(super) use module_lowering::verified_library_object_bytes;
 
+struct DeclaredFunction<'ctx> {
+    value: FunctionValue<'ctx>,
+    abi: FnAbiPlan,
+}
+
 struct ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     context: &'ctx Context,
     llvm: &'llvm LlvmModule<'ctx>,
     ssa: &'ssa Module,
     type_map: TypeMap<'ctx>,
     runtime: RuntimeAbi<'ctx>,
-    functions: BTreeMap<FunctionId, FunctionValue<'ctx>>,
+    functions: BTreeMap<FunctionId, DeclaredFunction<'ctx>>,
     debug: Option<DebugEmitter<'ctx, 'sources>>,
 }
 
@@ -129,9 +138,11 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     ) -> Result<(), LlvmAdapterError> {
         self.declare_functions()?;
         self.runtime
-            .define_drop_functions(self.ssa, &self.type_map, &self.functions)?;
+            .define_drop_functions(self.ssa, &self.type_map, |id| {
+                self.functions.get(&id).map(|declaration| declaration.value)
+            })?;
         for function in &self.ssa.functions {
-            let llvm_function = *self
+            let declaration = self
                 .functions
                 .get(&function.id)
                 .ok_or_else(|| LlvmAdapterError::Build("缺少已声明 LLVM function".to_owned()))?;
@@ -140,7 +151,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 self.llvm,
                 self.ssa,
                 function,
-                llvm_function,
+                declaration,
                 FunctionDependencies {
                     type_map: &self.type_map,
                     runtime: &self.runtime,
@@ -151,14 +162,15 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             .lower()?;
         }
         if let Some(native_entry) = native_entry {
-            let target = *self
+            let target = self
                 .functions
                 .get(&native_entry.function())
                 .ok_or_else(|| {
                     LlvmAdapterError::InvalidEntry(
                         "validated entry declaration is missing".to_owned(),
                     )
-                })?;
+                })?
+                .value;
             entry::define_wrapper(
                 self.context,
                 self.llvm,
@@ -179,8 +191,14 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
 struct FunctionDependencies<'ctx, 'functions, 'sources> {
     type_map: &'functions TypeMap<'ctx>,
     runtime: &'functions RuntimeAbi<'ctx>,
-    functions: &'functions BTreeMap<FunctionId, FunctionValue<'ctx>>,
+    functions: &'functions BTreeMap<FunctionId, DeclaredFunction<'ctx>>,
     debug: Option<&'functions DebugEmitter<'ctx, 'sources>>,
+}
+
+impl<'ctx> FunctionDependencies<'ctx, '_, '_> {
+    fn declared_value(&self, id: FunctionId) -> Option<FunctionValue<'ctx>> {
+        self.functions.get(&id).map(|declaration| declaration.value)
+    }
 }
 
 struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
@@ -189,6 +207,10 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     module: &'ssa Module,
     function: &'ssa Function,
     llvm_function: FunctionValue<'ctx>,
+    abi: &'functions FnAbiPlan,
+    scoped_slots: [Option<scoped_owning_callable::PackedSlot<'ctx>>; 2],
+    scoped_local: Option<scoped_owning_callable::LocalSlot<'ctx>>,
+    scoped_nested: Option<scoped_owning_callable::LocalSlot<'ctx>>,
     dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
@@ -217,7 +239,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         llvm: &'llvm LlvmModule<'ctx>,
         module: &'ssa Module,
         function: &'ssa Function,
-        llvm_function: FunctionValue<'ctx>,
+        declaration: &'functions DeclaredFunction<'ctx>,
         dependencies: FunctionDependencies<'ctx, 'functions, 'sources>,
     ) -> Self {
         Self {
@@ -225,7 +247,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             llvm,
             module,
             function,
-            llvm_function,
+            llvm_function: declaration.value,
+            abi: &declaration.abi,
+            scoped_slots: [None, None],
+            scoped_local: None,
+            scoped_nested: None,
             dependencies,
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
@@ -247,6 +273,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             let llvm_block = self.block(block.id)?;
             self.builder.position_at_end(llvm_block);
             self.builder.unset_current_debug_location();
+            if block.id.index() == 0 {
+                self.prepare_scoped_local_backing()?;
+            }
             for instruction_id in &block.instructions {
                 let instruction = self.function.instruction(*instruction_id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("block 引用未知 instruction".to_owned())
@@ -263,6 +292,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                         (insert_block, insert_block.get_last_instruction()),
                     );
                 }
+            }
+            if self.scoped_slots[0].is_some() {
+                return Err(unsupported(
+                    "unconsumed scoped caller backing at block exit",
+                ));
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
                 LlvmAdapterError::InvalidSsa("basic block 缺少 terminator".to_owned())
@@ -289,26 +323,24 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             self.blocks.insert(block.id, llvm_block);
         }
 
-        let entry =
-            self.function.blocks.first().ok_or_else(|| {
-                LlvmAdapterError::InvalidSsa("function 缺少 entry block".to_owned())
-            })?;
-        if entry.parameters.len() != self.llvm_function.count_params() as usize {
+        let plan = self.abi;
+        if plan.parameters.len() != self.llvm_function.count_params() as usize {
             return Err(LlvmAdapterError::InvalidSsa(
                 "SSA entry 参数与 LLVM 签名数量不一致".to_owned(),
             ));
         }
-        for (index, entity) in entry.parameters.iter().enumerate() {
+        for (index, entity) in plan.parameters.iter().enumerate() {
             let llvm_value = self
                 .llvm_function
                 .get_nth_param(index as u32)
                 .ok_or_else(|| LlvmAdapterError::Build("缺少 LLVM function 参数".to_owned()))?;
             match entity {
-                EntityId::Value(value) => {
+                ParamAbi::Value { entity: value, .. }
+                | ParamAbi::ScopedOwner { entity: value, .. } => {
                     llvm_value.set_name(&value_name(*value));
                     self.values.insert(*value, llvm_value);
                 }
-                EntityId::Loan(loan) => {
+                ParamAbi::LoanAddress { entity: loan } => {
                     let BasicValueEnum::PointerValue(pointer) = llvm_value else {
                         return Err(LlvmAdapterError::InvalidSsa(
                             "LLVM Borrow 参数不是 pointer".to_owned(),
@@ -316,9 +348,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     };
                     pointer.set_name(&format!("l{}", loan.index()));
                     self.loans.insert(*loan, pointer);
-                }
-                EntityId::Place(_) => {
-                    return Err(unsupported("LLVM entry 参数不能是 place"));
                 }
             }
         }
@@ -368,350 +397,6 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         if let Some(debug) = self.dependencies.debug {
             debug.set_location(self.context, &self.builder, self.function.id, origin)?;
         }
-        Ok(())
-    }
-
-    fn lower_binary(
-        &mut self,
-        operator: BinaryOperator,
-        left: ValueId,
-        right: ValueId,
-        results: &[ValueId],
-    ) -> Result<(), LlvmAdapterError> {
-        let [result] = results else {
-            return Err(invalid_result_count("binary", 1, results.len()));
-        };
-        let left_value = self.int_value(left)?;
-        let right_value = self.int_value(right)?;
-        let name = value_name(*result);
-        let value = match operator {
-            BinaryOperator::Add => self.builder.build_int_add(left_value, right_value, &name)?,
-            BinaryOperator::Subtract => {
-                self.builder.build_int_sub(left_value, right_value, &name)?
-            }
-            BinaryOperator::Multiply => {
-                self.builder.build_int_mul(left_value, right_value, &name)?
-            }
-            BinaryOperator::Equal => {
-                self.builder
-                    .build_int_compare(IntPredicate::EQ, left_value, right_value, &name)?
-            }
-            BinaryOperator::LessThan => self.builder.build_int_compare(
-                scalar::ordering_predicate(
-                    self.module,
-                    self.function,
-                    left,
-                    IntPredicate::SLT,
-                    IntPredicate::ULT,
-                )?,
-                left_value,
-                right_value,
-                &name,
-            )?,
-        };
-        self.values.insert(*result, value.into());
-        Ok(())
-    }
-
-    fn lower_checked(
-        &mut self,
-        operator: CheckedArithmeticOperator,
-        left: ValueId,
-        right: ValueId,
-        results: &[ValueId],
-    ) -> Result<(), LlvmAdapterError> {
-        let [result, failed] = results else {
-            return Err(invalid_result_count("checked arithmetic", 2, results.len()));
-        };
-        match operator {
-            CheckedArithmeticOperator::Add
-            | CheckedArithmeticOperator::Subtract
-            | CheckedArithmeticOperator::Multiply => {
-                self.lower_overflow_intrinsic(operator, left, right, *result, *failed)
-            }
-            CheckedArithmeticOperator::Divide | CheckedArithmeticOperator::Remainder => {
-                self.lower_checked_division(operator, left, right, *result, *failed)
-            }
-        }
-    }
-
-    fn lower_overflow_intrinsic(
-        &mut self,
-        operator: CheckedArithmeticOperator,
-        left: ValueId,
-        right: ValueId,
-        result: ValueId,
-        failed: ValueId,
-    ) -> Result<(), LlvmAdapterError> {
-        let signed = scalar::integer_signed(self.module, self.function, left)?;
-        let intrinsic_name = match (operator, signed) {
-            (CheckedArithmeticOperator::Add, true) => "llvm.sadd.with.overflow",
-            (CheckedArithmeticOperator::Add, false) => "llvm.uadd.with.overflow",
-            (CheckedArithmeticOperator::Subtract, true) => "llvm.ssub.with.overflow",
-            (CheckedArithmeticOperator::Subtract, false) => "llvm.usub.with.overflow",
-            (CheckedArithmeticOperator::Multiply, true) => "llvm.smul.with.overflow",
-            (CheckedArithmeticOperator::Multiply, false) => "llvm.umul.with.overflow",
-            _ => return Err(unsupported("非法 overflow intrinsic operator")),
-        };
-        let int_type = self
-            .dependencies
-            .type_map
-            .int_type(value_type(self.function, left)?)?;
-        let intrinsic = Intrinsic::find(intrinsic_name)
-            .and_then(|intrinsic| intrinsic.get_declaration(self.llvm, &[int_type.into()]))
-            .ok_or_else(|| {
-                LlvmAdapterError::Build(format!("无法声明 LLVM intrinsic {intrinsic_name}"))
-            })?;
-        let arguments = [
-            BasicMetadataValueEnum::from(self.int_value(left)?),
-            BasicMetadataValueEnum::from(self.int_value(right)?),
-        ];
-        let aggregate = match self
-            .builder
-            .build_call(
-                intrinsic,
-                &arguments,
-                &format!("checked.{}", result.index()),
-            )?
-            .try_as_basic_value()
-        {
-            ValueKind::Basic(value) => value.into_struct_value(),
-            ValueKind::Instruction(_) => {
-                return Err(LlvmAdapterError::Build(
-                    "overflow intrinsic 未返回 aggregate".to_owned(),
-                ));
-            }
-        };
-        let value = self
-            .builder
-            .build_extract_value(aggregate, 0, &value_name(result))?
-            .into_int_value();
-        let overflow = self
-            .builder
-            .build_extract_value(aggregate, 1, &value_name(failed))?
-            .into_int_value();
-        self.values.insert(result, value.into());
-        self.values.insert(failed, overflow.into());
-        Ok(())
-    }
-
-    fn lower_checked_division(
-        &mut self,
-        operator: CheckedArithmeticOperator,
-        left: ValueId,
-        right: ValueId,
-        result: ValueId,
-        failed: ValueId,
-    ) -> Result<(), LlvmAdapterError> {
-        let left_value = self.int_value(left)?;
-        let right_value = self.int_value(right)?;
-        let ty = left_value.get_type();
-        let zero = ty.const_zero();
-        let one = ty.const_int(1, false);
-        let is_zero = self.builder.build_int_compare(
-            IntPredicate::EQ,
-            right_value,
-            zero,
-            &format!("v{}.zero", failed.index()),
-        )?;
-        let signed = scalar::integer_signed(self.module, self.function, left)?;
-        let failure = if signed {
-            let bits = ty.get_bit_width();
-            let minimum = ty.const_int(1_u64 << (bits - 1), false);
-            let minus_one = ty.const_all_ones();
-            let is_min = self.builder.build_int_compare(
-                IntPredicate::EQ,
-                left_value,
-                minimum,
-                &format!("v{}.min", failed.index()),
-            )?;
-            let is_minus_one = self.builder.build_int_compare(
-                IntPredicate::EQ,
-                right_value,
-                minus_one,
-                &format!("v{}.minus_one", failed.index()),
-            )?;
-            let signed_overflow = self.builder.build_and(
-                is_min,
-                is_minus_one,
-                &format!("v{}.signed_overflow", failed.index()),
-            )?;
-            self.builder
-                .build_or(is_zero, signed_overflow, &value_name(failed))?
-        } else {
-            is_zero.set_name(&value_name(failed));
-            is_zero
-        };
-        let safe_right = self
-            .builder
-            .build_select(
-                failure,
-                one,
-                right_value,
-                &format!("v{}.safe_rhs", result.index()),
-            )?
-            .into_int_value();
-        let value = match (operator, signed) {
-            (CheckedArithmeticOperator::Divide, true) => {
-                self.builder
-                    .build_int_signed_div(left_value, safe_right, &value_name(result))?
-            }
-            (CheckedArithmeticOperator::Divide, false) => {
-                self.builder
-                    .build_int_unsigned_div(left_value, safe_right, &value_name(result))?
-            }
-            (CheckedArithmeticOperator::Remainder, true) => {
-                self.builder
-                    .build_int_signed_rem(left_value, safe_right, &value_name(result))?
-            }
-            (CheckedArithmeticOperator::Remainder, false) => {
-                self.builder
-                    .build_int_unsigned_rem(left_value, safe_right, &value_name(result))?
-            }
-            _ => return Err(unsupported("非法 checked division operator")),
-        };
-        self.values.insert(result, value.into());
-        self.values.insert(failed, failure.into());
-        Ok(())
-    }
-
-    fn lower_comparison(
-        &mut self,
-        operator: ComparisonOperator,
-        left: ValueId,
-        right: ValueId,
-        results: &[ValueId],
-    ) -> Result<(), LlvmAdapterError> {
-        let [result] = results else {
-            return Err(invalid_result_count("comparison", 1, results.len()));
-        };
-        let ty = value_type(self.function, left)?;
-        if self.module.is_null_only(ty) {
-            let equal = match operator {
-                ComparisonOperator::Equal => true,
-                ComparisonOperator::NotEqual => false,
-                _ => return Err(unsupported("null-only comparison requires equality")),
-            };
-            self.values.insert(
-                *result,
-                self.context
-                    .bool_type()
-                    .const_int(u64::from(equal), false)
-                    .into(),
-            );
-            return Ok(());
-        }
-        if self.module.map_result_value(ty).is_some() {
-            return self.lower_map_result_comparison(operator, left, right, *result);
-        }
-        if self
-            .module
-            .inline_nullable(ty)
-            .is_some_and(|(inner, niche)| {
-                !niche
-                    && matches!(
-                        self.module.type_kind(inner),
-                        Some(
-                            crate::ssa::model::SsaTypeKind::Float32
-                                | crate::ssa::model::SsaTypeKind::Float64
-                        )
-                    )
-            })
-        {
-            return self.lower_nullable_float_comparison(operator, left, right, *result);
-        }
-        if matches!(
-            self.module.type_kind(ty),
-            Some(crate::ssa::model::SsaTypeKind::Float32 | crate::ssa::model::SsaTypeKind::Float64)
-        ) {
-            use inkwell::FloatPredicate;
-            let predicate = match operator {
-                ComparisonOperator::Equal => FloatPredicate::OEQ,
-                ComparisonOperator::NotEqual => FloatPredicate::UNE,
-                ComparisonOperator::LessThan => FloatPredicate::OLT,
-                ComparisonOperator::LessThanOrEqual => FloatPredicate::OLE,
-                ComparisonOperator::GreaterThan => FloatPredicate::OGT,
-                ComparisonOperator::GreaterThanOrEqual => FloatPredicate::OGE,
-            };
-            let value = self.builder.build_float_compare(
-                predicate,
-                self.value(left)?.into_float_value(),
-                self.value(right)?.into_float_value(),
-                &value_name(*result),
-            )?;
-            self.values.insert(*result, value.into());
-            return Ok(());
-        }
-        let predicate = scalar::comparison_predicate(self.module, self.function, left, operator)?;
-        let value = self.builder.build_int_compare(
-            predicate,
-            self.int_value(left)?,
-            self.int_value(right)?,
-            &value_name(*result),
-        )?;
-        self.values.insert(*result, value.into());
-        Ok(())
-    }
-
-    fn lower_nullable_float_comparison(
-        &mut self,
-        operator: ComparisonOperator,
-        left: ValueId,
-        right: ValueId,
-        result: ValueId,
-    ) -> Result<(), LlvmAdapterError> {
-        let negate = match operator {
-            ComparisonOperator::Equal => false,
-            ComparisonOperator::NotEqual => true,
-            _ => return Err(unsupported("nullable float comparison requires equality")),
-        };
-        let source = self.builder.get_insert_block().ok_or_else(|| {
-            LlvmAdapterError::Build("nullable comparison requires a current block".into())
-        })?;
-        let left_null = self.nullable_is_null(left, "nullable.left.null")?;
-        let right_null = self.nullable_is_null(right, "nullable.right.null")?;
-        let either_null = self
-            .builder
-            .build_or(left_null, right_null, "nullable.either.null")?;
-        let both_null = self
-            .builder
-            .build_and(left_null, right_null, "nullable.both.null")?;
-        let compare = self
-            .context
-            .append_basic_block(self.llvm_function, "nullable.compare.present");
-        let join = self
-            .context
-            .append_basic_block(self.llvm_function, "nullable.compare.join");
-        self.builder
-            .build_conditional_branch(either_null, join, compare)?;
-
-        // ADR-0033 leaves absent payloads undefined. Extract them only on the present edge.
-        self.builder.position_at_end(compare);
-        let payload = |value| {
-            self.inline_nullable_payload(value)?
-                .map(|(_, payload)| payload.into_float_value())
-                .ok_or_else(|| unsupported("nullable float comparison requires tagged payloads"))
-        };
-        let equal = self.builder.build_float_compare(
-            inkwell::FloatPredicate::OEQ,
-            payload(left)?,
-            payload(right)?,
-            "nullable.payload.equal",
-        )?;
-        self.builder.build_unconditional_branch(join)?;
-
-        self.builder.position_at_end(join);
-        let phi = self
-            .builder
-            .build_phi(self.context.bool_type(), "nullable.equal")?;
-        phi.add_incoming(&[(&both_null, source), (&equal, compare)]);
-        let equal = phi.as_basic_value().into_int_value();
-        let value = if negate {
-            self.builder.build_not(equal, &value_name(result))?
-        } else {
-            equal
-        };
-        self.values.insert(result, value.into());
         Ok(())
     }
 
@@ -807,28 +492,28 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     self.block(when_non_null.target)?,
                 )?;
             }
-            TerminatorKind::Return { values } => match values.as_slice() {
-                [] => {
-                    self.builder.build_return(None)?;
-                }
-                [value] => {
-                    let value = self.value(*value)?;
-                    self.builder.build_return(Some(&value))?;
-                }
-                _ => return Err(unsupported("SPEC-0034 不支持多返回值 return")),
-            },
+            TerminatorKind::Return { .. }
+            | TerminatorKind::RangeReturn { .. }
+            | TerminatorKind::BorrowReturn { .. } => {
+                self.end_scoped_local_backing()?;
+                let operand = self.abi.bind_return(terminator).ok_or_else(|| {
+                    LlvmAdapterError::InvalidSsa("return 与 LLVM 声明 ABI 不一致".to_owned())
+                })?;
+                match operand {
+                    ReturnOperand::Void => self.builder.build_return(None)?,
+                    ReturnOperand::Value(value) => {
+                        self.builder.build_return(Some(&self.value(value)?))?
+                    }
+                    ReturnOperand::BorrowAddress(loan) => self
+                        .builder
+                        .build_return(Some(&self.access(PlaceAccess::Loan(loan))?))?,
+                };
+            }
             TerminatorKind::Abort => {
                 self.lower_abort(None)?;
             }
             TerminatorKind::Unreachable => {
                 self.builder.build_unreachable()?;
-            }
-            TerminatorKind::RangeReturn { view, .. } => {
-                self.builder.build_return(Some(&self.value(*view)?))?;
-            }
-            TerminatorKind::BorrowReturn { loan } => {
-                let pointer = self.access(PlaceAccess::Loan(*loan))?;
-                self.builder.build_return(Some(&pointer))?;
             }
         }
         Ok(())

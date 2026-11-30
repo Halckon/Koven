@@ -7,7 +7,7 @@ use crate::{
     type_checking::{ParameterMode, UnitExpressionId, UnitTypeId},
 };
 
-use super::{BodyChecker, namespace_rank, trial::DeferredFact};
+use super::{BodyChecker, flow::FlowKey, namespace_rank, trial::DeferredFact};
 
 impl BodyChecker<'_> {
     pub(super) fn track_inout_parameters(
@@ -17,6 +17,31 @@ impl BodyChecker<'_> {
         for (symbol, ty) in parameters {
             let pending = self.contains_unresolved_call_type(ty);
             self.flow_versions.declare_mutable(symbol, pending);
+            if pending {
+                self.note_pending_mutable_origin(FlowKey::Symbol(symbol), None);
+            }
+        }
+    }
+
+    pub(super) fn note_pending_mutable_origin(
+        &mut self,
+        key: FlowKey,
+        value: Option<UnitExpressionId>,
+    ) {
+        let FlowKey::Symbol(symbol) = key else { return };
+        if !self.flow_versions.tracks_mutable(key) {
+            return;
+        }
+        let origin = self
+            .parts
+            .storage_recovery
+            .pending_mutable_origins
+            .entry(symbol)
+            .or_default();
+        if let Some(value) = value {
+            origin.expressions.insert(value);
+        } else {
+            origin.indirect = true;
         }
     }
 

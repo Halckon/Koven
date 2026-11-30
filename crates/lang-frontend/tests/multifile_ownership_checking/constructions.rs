@@ -611,3 +611,76 @@ fn list_form_move_reports_reuse_and_clears_executable_facts() {
     assert!(ownership.drops().is_empty());
     assert!(ownership.clone().validate().is_err());
 }
+
+#[test]
+fn nested_same_nominal_generic_constructions_classify_copyable_and_move_only_in_ownership() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "nested_generic_ownership.ko",
+        "package app\n\
+         enum class Maybe<T> { Some(item: T), None }\n\
+         value class Holder<T>(val item: T)\n\
+         fun takeMaybe(own x: Maybe<Maybe<Int>>) {}\n\
+         fun takeHolder(own x: Holder<Holder<Int>>) {}\n\
+         fun copyableNested(): Maybe<Maybe<Int>> {\n\
+             val nested: Maybe<Maybe<Int>> = Maybe.Some(Maybe.None)\n\
+             takeMaybe(nested)\n\
+             takeMaybe(nested)\n\
+             val holder: Holder<Holder<Int>> = Holder(Holder(1))\n\
+             takeHolder(holder)\n\
+             takeHolder(holder)\n\
+             return nested\n\
+         }",
+    );
+    let inputs = [SourceUnitInput::new(
+        "root",
+        "app/nested_generic_ownership.ko",
+        source,
+        &file,
+    )];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = validated_types(&sources, &inputs, &names, &type_environment);
+    let ownership =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("nested generic constructions pass ownership checking");
+    assert!(
+        ownership.diagnostics().is_empty(),
+        "{:?}",
+        ownership.diagnostics()
+    );
+    assert!(ownership.validate().is_ok());
+
+    let mut move_sources = SourceMap::new();
+    let (move_source, move_file) = parsed(
+        &mut move_sources,
+        "nested_move_only.ko",
+        "package app\n\
+         enum class Maybe<T> { Some(item: T), None }\n\
+         fun takeStr(own x: Maybe<Maybe<String>>) {}\n\
+         fun moveOnlyNested(own s: String) {\n\
+             val nested: Maybe<Maybe<String>> = Maybe.Some(Maybe.Some(s))\n\
+             takeStr(nested)\n\
+             takeStr(nested)\n\
+         }",
+    );
+    let move_inputs = [SourceUnitInput::new(
+        "root",
+        "app/nested_move_only.ko",
+        move_source,
+        &move_file,
+    )];
+    let move_names = validated_names(&move_sources, &move_inputs, &name_environment);
+    let move_typed = validated_types(&move_sources, &move_inputs, &move_names, &type_environment);
+    let move_ownership = check_compilation_unit_ownership(
+        &move_sources,
+        &move_inputs,
+        &move_names,
+        &type_environment,
+        &move_typed,
+    )
+    .expect("nested move-only ownership result");
+    assert_eq!(move_ownership.diagnostics().len(), 1);
+    assert_eq!(move_ownership.diagnostics()[0].code().to_string(), "L0131");
+}

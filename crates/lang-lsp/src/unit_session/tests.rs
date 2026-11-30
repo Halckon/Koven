@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod basic_ownership;
+mod finite_owned_loop;
 mod manual;
 
 const PROVIDER_URI: &str = "untitled:/z-provider.ko";

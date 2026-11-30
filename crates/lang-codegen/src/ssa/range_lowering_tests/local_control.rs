@@ -1,11 +1,13 @@
 //! Positive, normal-source probes for SPEC-0298's bounded local control flow.
 use super::*;
 
+#[path = "local_control_abort_evidence.rs"]
+mod abort_evidence;
+#[path = "local_control_derived_branch.rs"]
+mod derived_branch;
 #[path = "local_control_metadata.rs"]
 mod metadata;
-
 pub(in crate::ssa) use self::short_circuit::boundary::local_control_support as support;
-
 pub(in crate::ssa) use super::scalar_counts::local_control_assertions as assertions;
 
 mod ownership {
@@ -73,7 +75,6 @@ mod ownership {
         let one_scan = format!("a\nb\na\na\nb\na\nb\na\na\nb\nconsume\n{drops}");
         run_unmodified(&program, entry, &label, one_scan.repeat(2).as_bytes());
     }
-
     macro_rules! ownership_tests {
         ($single:ident, $unit:ident, $reversed:ident, $payload:ident) => {
             #[test]
@@ -90,7 +91,6 @@ mod ownership {
             }
         };
     }
-
     ownership_tests!(
         range_local_control_string_siblings_single,
         range_local_control_string_siblings_unit,
@@ -109,7 +109,6 @@ mod ownership {
         range_local_control_resource_siblings_unit_reversed,
         Resource
     );
-
     pub(super) fn carrier_scope_layout(case: &str, binding: &str, body: &str, expected: &[u8]) {
         let consumer = format!(
             r#"
@@ -124,7 +123,6 @@ mod ownership {
         );
         run_carrier_layouts(case, &consumer, binding, expected);
     }
-
     pub(super) fn run_carrier_layouts(case: &str, consumer: &str, binding: &str, expected: &[u8]) {
         for (variant, suffix) in [
             ("plain", ""),
@@ -142,7 +140,6 @@ mod ownership {
             }
         }
     }
-
     #[test]
     fn range_carrier_gate_descriptor_stays_live_across_one_arm_if() {
         carrier_scope_layout(
@@ -337,7 +334,7 @@ mod boundary {
         }
     }
 
-    fn scoped(statement: &str) -> String {
+    pub(super) fn scoped(statement: &str) -> String {
         format!(
             r#"
     fun check(flag:Boolean):Unit{{if(flag){{println("true")}}else{{println("false")}}}}
@@ -376,30 +373,25 @@ mod boundary {
     }
 
     #[test]
-    fn range_local_control_rejects_abort_arm() {
-        let expression = "if(flag){error(\"stop\")}else{read(part)}";
-        reject("abort-arm", &scoped(expression), expression);
-    }
-
-    #[test]
-    fn range_local_control_rejects_new_binding_inside_an_arm() {
-        let expression = "if(flag){borrow val child=take(part,1);read(child)}else{read(part)}";
-        reject("arm-binding", &scoped(expression), expression);
-    }
-
-    #[test]
     fn range_local_control_rejects_if_nested_in_a_loop() {
         let expression = "if(flag){read(part)}else{read(part)}";
-        for (label, statement) in [
-            ("while-if", format!("while(flag){{{expression}}}")),
-            ("for-if", format!("for(item in part){{{expression}}}")),
-        ] {
-            reject(label, &scoped(&statement), expression);
+        reject(
+            "while-if",
+            &scoped(&format!("while(flag){{{expression}}}")),
+            expression,
+        );
+    }
+    #[test]
+    fn ordinary_named_range_loop_observers_accept_original_two_layouts() {
+        let expression = "if(flag){read(part)}else{read(part)}";
+        let consumer = scoped(&format!("for(item in part){{{expression}}}"));
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, expression, pipeline).require_success("original for-if");
         }
     }
 
     #[test]
-    fn range_local_control_rejects_different_roots_in_the_same_scope() {
+    fn ordinary_two_root_continuing_branch_accepts_original_two_layouts() {
         let expression = "if(flag){read(part)}else{read(part)}";
         let consumer = format!(
             r#"
@@ -421,7 +413,10 @@ mod boundary {
     fun main():Unit{{scan(true)}}
     "#
         );
-        reject("different-roots", &consumer, expression);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, expression, pipeline)
+                .require_success("original distinct lexical roots");
+        }
     }
 
     #[test]
@@ -542,9 +537,22 @@ mod boundary {
     }
 
     #[test]
-    fn range_local_control_rejects_carrier_call_results() {
+    fn ordinary_named_branch_child_range_accepts_original_two_layouts() {
+        let carrier = "if(flag){borrow val child=take(part,1);read(child)}else{read(part)}";
+        let consumer = scoped(carrier);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, carrier, pipeline).require_success("original named child");
+        }
+    }
+
+    #[test]
+    fn ordinary_branch_child_range_accepts_original_two_layouts() {
         let carrier = "if(flag){read(take(part,1))}else{read(part)}";
-        reject("new-carrier-in-arm", &scoped(carrier), carrier);
+        let consumer = scoped(carrier);
+        for pipeline in [Pipeline::Unit, Pipeline::UnitReversed] {
+            lower_positive(&consumer, carrier, pipeline)
+                .require_success("original branch-local child fixture");
+        }
     }
 }
 

@@ -255,6 +255,9 @@ impl LayoutCalculator<'_, '_> {
                 let environment = self.dependency(*environment)?;
                 self.record(ty, &[self.pointer_layout, environment])?
             }
+            Some(SsaTypeKind::ScopedOwningCallable) => {
+                self.record(ty, &[self.pointer_layout; 3])?
+            }
             Some(SsaTypeKind::Opaque { .. }) => {
                 return Err(LlvmAdapterError::Unsupported(
                     "SSA type does not have target storage".to_owned(),
@@ -476,6 +479,7 @@ pub(crate) mod type_map {
     pub(crate) struct ClosureLayout<'ctx> {
         pub(crate) value: StructType<'ctx>,
         pub(crate) environment: StructType<'ctx>,
+        pub(crate) abi_bytes: u64,
     }
 
     #[derive(Clone)]
@@ -490,8 +494,7 @@ pub(crate) mod type_map {
             module: &Module,
             target: &TargetData,
         ) -> Result<Self, LlvmAdapterError> {
-            // Validate the closed SSA type graph before creating any LLVM composite type. This keeps
-            // oversized layouts out of opaque struct bodies, GEPs, and allocator lowering.
+            // Validate the closed SSA type graph before creating LLVM composite types.
             let layout_plan = TargetLayoutPlan::build(context, module, target)?;
             let mut types = BTreeMap::new();
             let mut container_unit_storage = BTreeMap::new();
@@ -613,6 +616,11 @@ pub(crate) mod type_map {
                         None
                     }
                     SsaTypeKind::Uninhabited => Some(context.struct_type(&[], false).into()),
+                    SsaTypeKind::ScopedOwningCallable => Some(
+                        context
+                            .struct_type(&[pointer.into(), pointer.into(), pointer.into()], false)
+                            .into(),
+                    ),
                     SsaTypeKind::Opaque { .. } => None,
                 };
                 if let Some(ty) = ty {
@@ -639,6 +647,7 @@ pub(crate) mod type_map {
                     ClosureLayout {
                         value: closure,
                         environment,
+                        abi_bytes: layout_plan.layout(id)?.size,
                     },
                 );
             }

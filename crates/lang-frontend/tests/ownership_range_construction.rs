@@ -282,6 +282,7 @@ fn live_range_or_sibling_keeps_the_root_protected() {
         "fun run(): Unit { val source = listOf(\"kept\"); borrow val part = rangeView(source, 0, 1); consume(source); observe(part) }",
         "fun run():Unit{val source=listOf(\"kept\");borrow val parent=rangeView(source,0,1);borrow val child=rangeView(parent,0,1);consume(source);observe(child)}",
         "fun run(): Unit { val source = listOf(\"kept\"); borrow val left = rangeView(source, 0, 1); borrow val right = rangeView(source, 0, 0); observe(left); consume(source); observe(right) }",
+        "fun id(source: List<String>): borrow List<String> from source = source\nfun run(): Unit { val source = listOf(\"kept\"); borrow val backing = id(source); borrow val part = rangeView(backing, 0, 1); consume(source); observe(part) }",
     ] {
         let (_, single, unit) = checked(body);
         for diagnostics in [single.diagnostics(), unit.diagnostics()] {

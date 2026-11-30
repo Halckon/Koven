@@ -67,6 +67,28 @@ fn rejected_assignment_keeps_prefix_and_revokes_rhs_range_use() {
             "rangeView(source,0,1)"
         );
         assert!(call_span.start() < checker.diagnostics[0].primary_span().start());
+        let rolled_back = checker
+            .parsed
+            .ast()
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                let span = node.span();
+                (span.start() > call_span.start()
+                    && fixture.sources.slice(span) == Ok("rangeView(source,0,1)"))
+                .then_some(id)
+            })
+            .expect("the distinct RHS Range expression");
+        assert_eq!(
+            checker.range_use(uses[0].expression().expression()),
+            Some(&uses[0]),
+        );
+        assert!(
+            !checker
+                .range_use_slots
+                .contains_key(&checker.unit_expression(rolled_back))
+        );
+        assert!(checker.range_use(rolled_back).is_none());
         assert_source_loans_present(checker);
     });
     // The existing aggregate failure gate already revokes public/raw products.
@@ -86,10 +108,46 @@ fn successful_assignment_keeps_both_range_uses_and_sources() {
         let uses = checker.borrow_results.range_uses();
         assert_eq!(uses.len(), 2);
         assert_ne!(uses[0].expression(), uses[1].expression());
+        for usage in uses {
+            assert_eq!(
+                checker.range_use(usage.expression().expression()),
+                Some(usage),
+            );
+        }
         assert_source_loans_present(checker);
     });
     let raw = fixture.dataflow(&parts);
     assert!(raw.diagnostics.is_empty());
     assert!(raw.deferred.is_empty());
     assert_eq!(raw.borrow_results.range_uses().len(), 2);
+}
+
+#[test]
+fn range_use_requires_a_source_loan_from_the_current_evaluation() {
+    let text = source(true);
+    let fixture = Fixture::range_source(&[("current_range.ko", &text)], 0);
+    let shared = fixture.shared();
+    let parts = fixture.parts(&shared);
+    with_checker_phase(&fixture, &parts, false, false, |checker| {
+        let [prior, _] = checker.borrow_results.range_uses() else {
+            panic!("genuine earlier Range uses");
+        };
+        let prior = prior.clone();
+        let start_without_new_loans = checker.loans.len();
+        assert!(
+            checker
+                .record_range_use(
+                    prior.expression().expression(),
+                    prior.site(),
+                    start_without_new_loans,
+                )
+                .is_none()
+        );
+        assert_eq!(checker.borrow_results.range_uses().len(), 2);
+        assert_eq!(
+            checker.range_use(prior.expression().expression()),
+            Some(&prior),
+            "no new witness, but the previous valid use remains queryable"
+        );
+    });
 }

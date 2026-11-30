@@ -14,7 +14,7 @@
 | A2 · 同一 owner 两次 Shared 调用 | 同方法、两次零实参调用；借用身份各自独立，最后只释放一次 owner，无后端 Protocol 2 收据。末次 Complete2 不追认首条借用。 |
 | A3 · owned nullable `when` | [SPEC-0455](../archive/specs/0455-refine-owned-nullable-when.md) 已交付；原 Node 12、Box 6、Rc 6 个函数实际走 Refine。后续 nullable place 需单独的 Borrow/Inout/字段/元素合同。 |
 | A4 · 原 inline `Int?` + `replace` | 原固定源码的普通入口走 Refine，LLVM 通过，native 输出 `ok`。`UnsupportedNode` 是强制旧路径的测试结果，不能据此推出所有可空值与 `replace` 组合均已支持。 |
-| 构造器内混合 return/break | 有既有独立触发条件的用例走 Refine；无该条件的用例仍是 Compatibility 对照。只在继续分支构造并释放，不扩大生产路由。 |
+| 构造器条件实参 | 非 Resource 普通双 Int class 的精确 return/break 和 break/break 已本地走普通 Refine；本地 `996900c3` 也覆盖具名 Boolean 加括号、两臂均 `break` 后继续的构造；分组提前返回及旧双 `while(true) { return }` 不在这次迁移范围。早期有独立触发条件的对照与本地无锚迁移须分别计证。 |
 
 [#454 PR-event CI](https://github.com/Halckon/Koven/actions/runs/44981089506)
 为 `8207b212` / `03699c3a` 的组合提供证据；在
@@ -121,6 +121,7 @@ Protocol 2 的三个动作和五个 SSA 生命周期指令。
 `6b11a4b1` 按实际源码和函数范围预选普通 Unit 的清理事实；不同文件的相同偏移不会串源。
 Mac 定向验证了同偏移路由正反例、单源 8/16 规模计数和跨源成对 receiver 的 SSA、LLVM 与 native。
 这是 #455 后的独立本地变更，尚未合入或通过远端 CI，不沿用上述 A2 主干证据。
+本地 `1a1669a3` 的[跨源回归](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/cross_source_methods.rs)在两种文件输入顺序核对：应用端两条零实参调用各指向库内实际不同的 Shared 方法，按源码顺序转发同一个继承的 receiver loan。本地 `73c2ca4d` 之后的隔离测试证明其中一条加唯一无前缀/后缀 Int 字面量、正式形参为显式 `own Int` 时，精确测试范围内可走 Refine：两布局 SSA/LLVM 与 Mac 原生保持实际 Value ABI、调用顺序和外层唯一释放，调用方不结束继承借用。该隔离证据本身不等于普通迁移；随后仅下文精确首调用的一参形态纳入本地普通路径。三次调用仍不获准入；E2 的独立早退重借合同不作为 E3 证明。
 
 ### 本地双方法 Shared 接收者迁移（2026-11-23）
 
@@ -148,12 +149,38 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 这不是新的 Protocol 2 收据，也未修改独立的单次调用门禁。Mac 定向验证了跨文件重复 ID、
 实际 SSA 借用起止与唯一释放、反转输入的 SSA/LLVM 等价及 native 顺序；无远端 CI 证据。
 
+### 本地 Borrow 接收者两次调用对照（2026-11-23）
+
+迁移前，同一普通 class 借用形参连续两次调用同一个无实参、返回 Int 的 Shared 方法时，原样源码走 Compatibility，加空可空绑定才走 Refine。
+2026-11-24 本地候选：非泛型、非 Resource class 的该原样源码现在默认走 Refine。逐调用核对 source-qualified 共享 receiver 事实、实际直达方法实例与借用根。
+两次实际调用转发同一入口 loan，内层不重借、不结束 loan、不释放 owner；外层在 `run` 返回后结束真实借用，再唯一释放原 owner。无新 ABI、无后端 Protocol 2 收据。
+本地默认路径也接纳同一借用根的两个不同无参 Shared 方法；每个调用分别核对实际静态目标，同一入口借用按源码顺序转发，外层只终止借用并释放一次。无锚双调用的两种顺序在 Mac 两种 Unit 布局验证了 SSA／LLVM；macOS 原生用例直接确认两种输出顺序及原 owner 各只释放一次。未运行 Linux 或远端 CI。后续本地默认 Refine 另外接纳两次不同直达方法之间的精确形态：首次唯一裸位置 Int 字面量交给 `own Int`，第二次无参。无 feature 双布局核对同一继承借用、真实 Value 实参与外层唯一释放，SSA／LLVM 和 macOS 原生通过。反序、两次都带参数和三次调用仍走 Compatibility；独立锚正控见 `8177875e`、`247a2c34`、`f4900248`。
+同方法双调用另有 8／16 个可达函数的规模回归：Unit 各扫描一次 16／32 条 receiver 记录，
+执行 48／96 次索引查找，且每个函数的两次实际 SSA 调用均转发自身的同一入口 loan。
+这验证指定查找操作随调用数量线性增长，不是编译耗时基准。
+
 ### #449：默认路由迁移不等于兼容实现退役
 
-Map 构造和大小读取、Rc 构造及顺序容器大小读取的独立用例默认走 Refine。
-普通 Unit 的混合函数若不满足整个 Refine 子集，仍可在 Compatibility 发出这些操作；
-不可仅按默认路由测试删除对应实现。定向测试用带可空对象替换的实际普通函数验证这四种
-SSA 操作及 LLVM/native 输出，未强制测试路由。此项本地证据不将其他 Map 操作外推为全覆盖。
+固定原语 `rangeView(id(xs), 0, 1)` 已在宿主授权的本地 List 来源下验证；普通应用用 `take(id(xs), 1)`，不获原语权限。真实 Carrier 来源凭据、原生验收及保留拒绝见 [Range 内联借用来源](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。
+Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役：普通 Unit 混合函数不满足整个 Refine 子集时，仍可能经 Compatibility 发出这些操作，不能以存在 Refine 正例替代旧消费者消失的证明。
+本地 `46bb895d` 将原 `c200c909` [混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)迁到普通 Refine：非空臂恰为 `observe(x); x = null`，同一真实投影先观察、结束借用，再释放原对象并清空。双布局 SSA/LLVM 保留四项 Map/List/Rc 操作；Mac 原生核对两次观察、空输入跳过及三次正确尺寸。本地 `7da6aa51` 另迁入精确四句非空臂：`observe(x); x = null; if (x != null) { observe(x) }; println("clear")`。原 Shared 借用在第一次观察返回时结束，再释放同一原 owner 并写入新 nullable SSA 值；后续真实判空使用新值，非空边产生不同的 Shared 投影及实际调用返回结束凭据，不依赖常量折叠或运行时跳过。无 feature 定向 3/3（含原短形态及覆盖对照）；双布局 SSA/LLVM 与 Mac 原生核对旧值只观察一次、刷新后跳过并唯一释放原分配。分组判空与再加无关语句仍走 Compatibility；证据不外推其他路由或远端 CI。
+
+当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 已验证旧用例。在本地 `f88d69e2` 临时组合恢复两个互不干扰的历史路由限制（借用 Map 别名、带非空视图的 while），当前两例均可完成 lowering，但在各自的 `expected refine routing` 断言处按预期失败。补丁已撤回；未重跑无变异基线，不改变默认路由。
+
+历史回归 `ccfb8edc` 的三个 SSA 对照显示：当时非空分支内替换（含新判空）仍走 Compatibility，前置替换已走 Refine。
+当前已迁移的固定写回形态见下文，不能沿用历史结论覆盖整类写回。
+
+2026-11-24 本地后续：上面固定候选中，非空分支第一句直接以同类型变量覆盖拥有的
+`class?` 本地根。原用例在类型表里只有赋值目标见证，没有 payload 读或借用，且存在
+旧 owner 在 subject 求值后的实际清理事实。Refine 现在对这一片只检测是否为 null，
+不创建指向待释放旧值的借用；覆盖后的判空重新建立自己的证明。原样 Map/Rc 混合用例
+已走 Refine；守卫有无和前置覆盖对照通过。MemoryDocument/Rooted 的具名普通 class
+回归通过 SSA/LLVM，native 检查四个独立分配按旧值、替换值及跳过分支的次序各释放一次。
+带显式 `deinit` 的同形尝试仍在前端 deferred 为 `ResourceLifetime`，不扩展该能力，
+不凭这些窄迁移删除 Compatibility：先替换的 `x = null`、同型无字段主构造与本地 `c3eacec8` 的[无参工厂覆盖](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/constructor_overwrite.rs)均走普通 Refine。后者仅已知同步直达、返回同一非泛型、非 Resource 普通 class 的 Owned 工厂；保持已发布的旧根释放点（主题 ASAP 或 RHS 求值完成，非一律 RHS-first），空臂不调用，非空臂用真实新返回值。两布局 SSA/LLVM 与 Mac 原生证实工厂唯一派发、两个物理分配各释放一次；同一窄形现也支持直接传唯一位置、无后缀且按值的 Int 字面量（如 `make(7)`），沿用真实旧根释放点与新值交付，不改析构生成。双布局普通 SSA／LLVM 和 Mac 原生通过，原／新分配各释放一次；同一覆盖形态现也接纳 `make(3 + 4)`：两个无后缀裸 Int 字面量相加且和在 Int 范围内，保留实际 checked Add 与 Value 传参，失败边不能进入工厂。两布局 SSA/LLVM 与 Mac 原生核对原／新 owner 各释放一次。溢出加法、含调用的加法及更宽计算实参仍走 Compatibility。该 write-only 见证按完整 control ID 建一次有序索引，准入和发射只检查该控制的行，重复见证仍拒绝。 typed 描述符也按完整控制表达式 ID 建一次索引，保留首项匹配；owned 计划沿用自己的二分查询并仍交叉核对。 Refine 的 owned String 纯判空也共用 typed-use 索引；provider 仍用原独立检查。覆盖旧具名根的清理证明复用现有按精确结束点分桶的发射索引，只读且不消费清理；无索引仍顺序查找。临时主体的提前清理缺席检查和控制点 0/1 次清理证明也共用该索引，保留括号层之间的交叉匹配及重复拒绝。受限的普通 Refine `make() ?: return` 同样按精确转移点查询唯一普通清理，仍拒绝额外同点清理。普通可空 String 字段判空的临时父对象查找也复用比较完成点的精确桶，保持原首项选择和未索引回退。普通标量容器元素复合赋值通过同一索引检查写回点必须没有析构，不再为每次写回扫描或分配记录集合。
+
+本地无锚[运行回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/temporary_sequential_for/mixed_constructor_loop.rs)：非泛型、非 Resource、两个 Int 字段且有完整根计划的普通 class，首实参为完成的无参直达调用；第二实参限定具名前端 Boolean、两臂有真实 loop 终止计划。原 return/break 只在继续臂构造；`0056255f` 的 break/break 两臂实际交付 1/2，SSA 保留第一实参，双布局 SSA/LLVM 和 Mac 原生核对字段及每次唯一释放。本地 `996900c3` 的分组具名 Boolean、两臂继续，在原样普通路径和双布局 SSA/LLVM 通过，Mac 原生两路均核对正确字段值及一次分配和释放；分组的提前返回仍不在本片。旧双 `while(true) { return }` 在实际保留路线只执行首实参、不分配，前端仍保守发布正常根计划；不能复用上述证据或把它当已退役。
+双 Unit 布局的实际 SSA、LLVM 和原生行为均核对前序实参先执行、不继续臂返回且不分配、继续臂唯一构造及清理；未执行 Linux 或远端 CI。已知可续行的构造不会进入提前退出计划查找；不续行构造使用 Unit 共用唯一计划索引，8／16 个真实调用者各一条索引记录及一次查询。普通函数体仅有一个顶层 for、直接由 Int 字面量构造临时 Array、具名元素且前端计划只有正常迭代/耗尽时，已有 provider 可直接进入 Refine，无需无关 anchor；同样接入直接无参、无 receiver 或泛型实参的 owned-return Array<Int> 生产调用，校验已规划直达目标和原临时根；有参调用与显式跳转保持原路由；同一临时 provider 的普通纯字面量 String Array 仅在单顶层具名 for、实际正常落底／耗尽清理计划成立时可进入 Refine。落底结束该轮元素借用；耗尽结束该临时来源借用，再唯一释放同一数组。正文继续走普通子集校验；Break、Return 和非字面量源不由本入口新增准入。单 type parameter 的表达式体泛型恒等函数，可按原入口 Value 交付同一个已实例化普通非 Resource class，不再需独立 Refine 触发条件；保留原签名和 Drop 检查。普通临时 Array 的 provider 准入和发射用同一 source-qualified statement 索引按首条计划定位；特殊 handoff 保留旧点查。纯标量函数中的裸 loop 已可直接按其明确可续行事实进入 Refine，仍检查整个标量签名和循环体，不改变其他类型的迁移条件。纯标量具名整数本地复合赋值也直接走 Refine，准入以已验证的同目标、同操作和同类型赋值事实为准，不增加字段或参数支持。直接自由函数的一次具名普通非 Resource class 借用现在按唯一 Shared loan、调用返回结束及同点唯一 owner 清理进入 Refine；String-only Protocol 3 收据范围不变。非泛型 `own String -> String` 的裸参数返还也通过既有直接 owner 转交进入 Refine；函数内无复制或释放。无参 String 表达式体直接拼接两个无插值文字也复用既有普通 Refine concat；原生验证实际 UTF-8/NUL 字节和一次分配释放。既有跨文件 `same/different/decorated/prefix` 的纯 Borrow String 二元函数也走同一设施，沿用入口 loan，不扩大 mixed Owned 或分支操作数。现有容器调用的纯 Borrow 普通非 Resource class 标量 getter 也由入口 loan 直接读取字段，不在 getter 内重借或释放。普通非 Resource class 的单 owned 空 Unit sink 则必须消费唯一真实 FunctionEntry 清理；原 Packet 例在 native 验证容器与 String payload 各释放一次。
 
 ## 局部组合候选验收（2026-11-22）
 

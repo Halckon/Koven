@@ -425,73 +425,6 @@ impl BodyChecker<'_> {
                 );
             }
         } else if !shape.type_parameters.is_empty() {
-            let parameter_set = shape
-                .type_parameters
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>();
-            let mut poisoned = false;
-            let mut partial_operands = Vec::new();
-            let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
-            for (argument_index, argument) in arguments.iter().enumerate() {
-                if self.is_lambda_syntax(source, argument.value) {
-                    continue;
-                }
-                let actual = flow
-                    .check(self, source, argument.value, None, None, return_type)?
-                    .ty;
-                let template = shape.parameters[mapping[argument_index]].ty();
-                let span = self
-                    .file(source)
-                    .ast()
-                    .expressions()
-                    .get(argument.value)
-                    .map_err(TypeCheckingError::from)?
-                    .span();
-                if self.construction_type_contains_poison(actual) {
-                    poisoned = true;
-                    if self.contains_unresolved_call_type(actual) {
-                        partial_operands.push((template, actual, span));
-                    }
-                    continue;
-                }
-                let actual = self.widen_inferred_storage_type(actual);
-                if let Err(parameter) = self.infer_unit_type_arguments(
-                    template,
-                    actual,
-                    &parameter_set,
-                    &mut substitutions,
-                    &mut origins,
-                    span,
-                ) {
-                    let rejected = self.reject_construction_inference(callee_span, parameter)?;
-                    self.check_construction_operands(source, arguments, return_type)?;
-                    return Ok(rejected);
-                }
-            }
-            if poisoned {
-                if !partial_operands.is_empty()
-                    && self
-                        .add_expected_construction_arguments(
-                            shape,
-                            expected,
-                            callee_span,
-                            &mut substitutions,
-                            &mut origins,
-                        )?
-                        .is_none()
-                {
-                    self.check_recovered_operand_bounds(
-                        partial_operands,
-                        &parameter_set,
-                        &substitutions,
-                        &origins,
-                        callee_span,
-                    )?;
-                }
-                self.check_construction_operands(source, arguments, return_type)?;
-                return Ok(None);
-            }
             if let Some(parameter) = self.add_expected_construction_arguments(
                 shape,
                 expected,
@@ -503,14 +436,88 @@ impl BodyChecker<'_> {
                 self.check_construction_operands(source, arguments, return_type)?;
                 return Ok(rejected);
             }
-            if let Some(&parameter) = shape
+            if !shape
                 .type_parameters
                 .iter()
-                .find(|parameter| !substitutions.contains_key(parameter))
+                .all(|parameter| substitutions.contains_key(parameter))
             {
-                let rejected = self.reject_construction_inference(callee_span, parameter)?;
-                self.check_construction_operands(source, arguments, return_type)?;
-                return Ok(rejected);
+                let parameter_set = shape
+                    .type_parameters
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                let mut poisoned = false;
+                let mut partial_operands = Vec::new();
+                let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+                for (argument_index, argument) in arguments.iter().enumerate() {
+                    if self.is_lambda_syntax(source, argument.value) {
+                        continue;
+                    }
+                    let actual = flow
+                        .check(self, source, argument.value, None, None, return_type)?
+                        .ty;
+                    let template = shape.parameters[mapping[argument_index]].ty();
+                    let span = self
+                        .file(source)
+                        .ast()
+                        .expressions()
+                        .get(argument.value)
+                        .map_err(TypeCheckingError::from)?
+                        .span();
+                    if self.construction_type_contains_poison(actual) {
+                        poisoned = true;
+                        if self.contains_unresolved_call_type(actual) {
+                            partial_operands.push((template, actual, span));
+                        }
+                        continue;
+                    }
+                    let actual = self.widen_inferred_storage_type(actual);
+                    if let Err(parameter) = self.infer_unit_type_arguments(
+                        template,
+                        actual,
+                        &parameter_set,
+                        &mut substitutions,
+                        &mut origins,
+                        span,
+                    ) {
+                        let rejected =
+                            self.reject_construction_inference(callee_span, parameter)?;
+                        self.check_construction_operands(source, arguments, return_type)?;
+                        return Ok(rejected);
+                    }
+                }
+                if poisoned {
+                    if !partial_operands.is_empty()
+                        && self
+                            .add_expected_construction_arguments(
+                                shape,
+                                expected,
+                                callee_span,
+                                &mut substitutions,
+                                &mut origins,
+                            )?
+                            .is_none()
+                    {
+                        self.check_recovered_operand_bounds(
+                            partial_operands,
+                            &parameter_set,
+                            &substitutions,
+                            &origins,
+                            callee_span,
+                        )?;
+                    }
+                    self.check_construction_operands(source, arguments, return_type)?;
+                    return Ok(None);
+                }
+                if let Some(&parameter) = shape
+                    .type_parameters
+                    .iter()
+                    .find(|parameter| !substitutions.contains_key(parameter))
+                {
+                    let rejected = self.reject_construction_inference(callee_span, parameter)?;
+                    self.check_construction_operands(source, arguments, return_type)?;
+                    return Ok(rejected);
+                }
             }
         } else if !type_refs.is_empty() {
             self.emit(
@@ -616,6 +623,10 @@ impl BodyChecker<'_> {
         if self.candidate_local_expected {
             return Ok(None);
         }
+        let expected = expected.map(|ty| match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        });
         let Some(UnitTypeKind::Nominal {
             declaration,
             arguments,

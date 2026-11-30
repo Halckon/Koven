@@ -1,30 +1,41 @@
-//! Ordinary control-join regression cases, kept separate from the legacy test inventory.
+//! Ordinary Unit control-join regression cases.
 use super::*;
+use lang_frontend::type_checking::UnitTypeKind;
 
 #[test]
 fn subjectless_when_requires_boolean_conditions_and_runtime_any_is_not_a_join_target() {
     let invalid = "fun invalid(): Int = when { 1 -> 1; else -> 0 }";
-    let (sources, _, _, typed) = checked(invalid);
-    assert_eq!(codes(typed.diagnostics()), ["L0107"]);
-    assert_eq!(
-        sources
-            .slice(typed.diagnostics()[0].primary_span())
-            .expect("condition span"),
-        "1"
-    );
-
     let runtime_any = "fun mixed(flag: Boolean): Any = when (flag) {
                      true -> 1
                      false -> \"text\"
                  }";
-    let (sources, _, _, typed) = checked(runtime_any);
-    assert_eq!(codes(typed.diagnostics()), ["L0112"]);
-    assert_eq!(
-        sources
-            .slice(typed.diagnostics()[0].primary_span())
-            .unwrap(),
-        "\"text\""
-    );
+    // A mismatched explicit expected type reports L0084 per branch; the
+    // inferred join test below pins the separate no-expected-type L0112.
+    for (text, expected) in [
+        (invalid, &[("L0107", "1")][..]),
+        (runtime_any, &[("L0084", "1"), ("L0084", "\"text\"")][..]),
+    ] {
+        let (sources, _, entries) = unit_entries::checked_entries(text);
+        for (_, typed) in entries {
+            let actual = typed
+                .diagnostics()
+                .iter()
+                .map(|diag| {
+                    (
+                        diag.code().to_string(),
+                        sources.slice(diag.primary_span()).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                actual,
+                expected
+                    .iter()
+                    .map(|&(code, span)| (code.to_string(), span))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
 }
 
 #[test]
@@ -38,31 +49,80 @@ fn when_branch_join_handles_nothing_nullable_enum_cases_and_rejects_mixed() {
                     }
                     val mixed = when (flag) { true -> 1; false -> \"text\" }
                 }
-                fun bottom(flag: Boolean): Int = when (flag) {
-                    true -> return 1
-                    false -> 2
+                fun bottom(flag: Boolean): Int {
+                    val inferred = when (flag) {
+                        true -> return 1
+                        false -> 2
+                    }
+                    return inferred
                 }";
-    let (_, _, names, typed) = checked(text);
-    assert_eq!(codes(typed.diagnostics()), ["L0112"]);
-
-    let symbol_type = |name: &str| {
-        let symbol = names
-            .symbols()
+    let (sources, file, entries) = unit_entries::checked_entries(text);
+    for (source, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0112"]);
+        assert_eq!(
+            diagnostic_spans(&sources, &typed.diagnostics()[0]),
+            ("\"text\"", "1")
+        );
+        let expression_type = |spelling: &str| {
+            let matches = file
+                .ast()
+                .expressions()
+                .iter()
+                .filter(|(_, expr)| sources.slice(expr.span()) == Ok(spelling))
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            let [id] = matches.as_slice() else {
+                panic!("expected one expression at {spelling}: {matches:?}");
+            };
+            typed
+                .expression_type(UnitExpressionId::new(source, *id))
+                .and_then(|ty| typed.types().get(ty))
+                .expect("control expression type")
+        };
+        assert!(matches!(
+            expression_type("when (flag) { true -> 1; false -> optional }"),
+            UnitTypeKind::Nullable(inner)
+                if matches!(typed.types().get(*inner), Some(UnitTypeKind::Builtin(BuiltinType::Int)))
+        ));
+        let (root, _) = file
+            .ast()
+            .expressions()
             .iter()
-            .find(|symbol| symbol.name() == name)
-            .expect("local symbol");
-        typed
-            .symbol_type(symbol.id())
-            .and_then(|ty| typed.types().get(ty))
-            .expect("local type")
-    };
-    assert!(matches!(
-        symbol_type("nullable"),
-        TypeKind::Nullable(inner)
-            if matches!(typed.types().get(*inner), Some(TypeKind::Builtin(BuiltinType::Int)))
-    ));
-    assert!(matches!(symbol_type("root"), TypeKind::Nominal { .. }));
-    assert!(matches!(symbol_type("mixed"), TypeKind::Error));
+            .find(|(_, expr)| {
+                sources
+                    .slice(expr.span())
+                    .unwrap()
+                    .starts_with("when (choice)")
+            })
+            .expect("enum join");
+        assert!(matches!(
+            typed
+                .expression_type(UnitExpressionId::new(source, root))
+                .and_then(|ty| typed.types().get(ty)),
+            Some(UnitTypeKind::Nominal { .. })
+        ));
+        assert_eq!(
+            expression_type("when (flag) { true -> 1; false -> \"text\" }"),
+            &UnitTypeKind::Error
+        );
+        let (bottom, _) = file
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, expr)| {
+                sources
+                    .slice(expr.span())
+                    .unwrap()
+                    .starts_with("when (flag) {\n")
+            })
+            .expect("return join");
+        assert_eq!(
+            typed
+                .expression_type(UnitExpressionId::new(source, bottom))
+                .and_then(|ty| typed.types().get(ty)),
+            Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        );
+    }
 }
 
 #[test]
@@ -79,9 +139,6 @@ fn elvis_abrupt_left_keeps_its_error_and_the_other_branch_facts() {
         assert_eq!(codes(diagnostics), ["L0085"]);
         assert_eq!(sources.slice(diagnostics[0].primary_span()).unwrap(), "?:");
     };
-    let (sources, _, _, single) = checked(text);
-    assert_diagnostics(&sources, single.diagnostics());
-
     let (sources, _, entries) = unit_entries::checked_entries(text);
     for (_, unit) in entries {
         assert_diagnostics(&sources, unit.diagnostics());

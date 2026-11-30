@@ -14,7 +14,7 @@ use crate::{
 use super::super::type_graph::CandidateTypes;
 use super::{
     ArgumentCheckStart, BodyChecker, CallCandidate, ExpressionCheck,
-    generic::{InstantiatedCandidate, UnitInstantiationFailure},
+    generic::{InstantiatedCandidate, PrecheckedArguments, UnitInstantiationFailure},
 };
 
 #[derive(Clone, Copy)]
@@ -129,7 +129,7 @@ impl CallSite<'_> {
         checker: &mut BodyChecker<'_>,
         candidate: InstantiatedCandidate,
         mapping: &[usize],
-        prechecked: Option<&[Option<UnitTypeId>]>,
+        prechecked: Option<&PrecheckedArguments>,
         checkpoint: usize,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let candidate_types = CandidateTypes::detach(checker.signatures.types_mut(), checkpoint);
@@ -154,7 +154,7 @@ impl CallSite<'_> {
         checker: &mut BodyChecker<'_>,
         (template, mapping): MappedCandidate,
         inference_types: &[Option<UnitTypeId>],
-        prechecked: Option<&[Option<UnitTypeId>]>,
+        prechecked: Option<&PrecheckedArguments>,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let checkpoint = checker.signatures.types().len();
         match self.instantiate(checker, template, &mapping, inference_types)? {
@@ -189,7 +189,7 @@ impl BodyChecker<'_> {
             && mapped
                 .iter()
                 .any(|(candidate, _)| !candidate.type_parameters.is_empty());
-        let inference_types = if needs_inference {
+        let inference = if needs_inference {
             self.check_generic_inference_arguments(
                 site.source,
                 site.arguments,
@@ -197,12 +197,16 @@ impl BodyChecker<'_> {
                 site.return_type,
             )?
         } else {
-            vec![None; site.arguments.len()]
+            PrecheckedArguments {
+                types: vec![None; site.arguments.len()],
+                ..Default::default()
+            }
         };
-        let prechecked = needs_inference.then_some(inference_types.as_slice());
+        let inference_types = inference.types.as_slice();
+        let prechecked = needs_inference.then_some(&inference);
         if initial_candidate_count > 1
             && let Some(types) = prechecked
-            && self.call_argument_precheck_failed(&site, types)
+            && self.call_argument_precheck_failed(&site, &types.types)
         {
             return self.reject_after_argument_precheck(&site);
         }
@@ -211,7 +215,7 @@ impl BodyChecker<'_> {
         if mapped.len() == 1 {
             let (template, mapping) = mapped.pop().expect("one mapped candidate");
             let checkpoint = self.signatures.types().len();
-            return match site.instantiate(self, template, &mapping, &inference_types)? {
+            return match site.instantiate(self, template, &mapping, inference_types)? {
                 Ok(candidate) => site.finish(self, candidate, &mapping, prechecked, checkpoint),
                 Err(failure) if initial_candidate_count == 1 => {
                     let mut uncommitted = false;
@@ -244,7 +248,7 @@ impl BodyChecker<'_> {
 
         let mut eligible = Vec::with_capacity(mapped.len());
         for candidate in mapped {
-            if site.probe(self, &candidate, &inference_types, None)? != Applicability::Rejected {
+            if site.probe(self, &candidate, inference_types, None)? != Applicability::Rejected {
                 eligible.push(candidate);
             }
         }
@@ -252,13 +256,13 @@ impl BodyChecker<'_> {
             0 => return self.reject_overload_before_context(&site),
             1 => {
                 let candidate = eligible.pop().expect("one eligible candidate");
-                return site.finish_selected(self, candidate, &inference_types, prechecked);
+                return site.finish_selected(self, candidate, inference_types, prechecked);
             }
             _ => {}
         }
 
-        let checked;
-        let argument_types = if let Some(prechecked) = prechecked {
+        let contextual;
+        let checked = if let Some(prechecked) = prechecked {
             prechecked
         } else {
             let expected = site
@@ -267,21 +271,22 @@ impl BodyChecker<'_> {
                 .iter()
                 .any(|&ty| self.contains_unresolved_call_type(ty))
                 .then(|| self.deferred_type(DeferredReason::ContextualArgument));
-            checked = self.check_generic_inference_arguments(
+            contextual = self.check_generic_inference_arguments(
                 site.source,
                 site.arguments,
                 expected,
                 site.return_type,
             )?;
-            &checked
+            &contextual
         };
+        let argument_types = checked.types.as_slice();
         if self.call_argument_precheck_failed(&site, argument_types) {
             return self.reject_after_argument_precheck(&site);
         }
         let mut applicable = Vec::new();
         let mut pending = false;
         for candidate in eligible {
-            match site.probe(self, &candidate, &inference_types, Some(argument_types))? {
+            match site.probe(self, &candidate, inference_types, Some(argument_types))? {
                 Applicability::Applicable => applicable.push(candidate),
                 Applicability::Pending => {
                     pending = true;
@@ -294,7 +299,7 @@ impl BodyChecker<'_> {
             0 => self.reject_overload_before_context(&site),
             1 => {
                 let candidate = applicable.pop().expect("one applicable candidate");
-                site.finish_selected(self, candidate, &inference_types, Some(argument_types))
+                site.finish_selected(self, candidate, inference_types, Some(checked))
             }
             _ if pending && argument_types.iter().all(Option::is_some) => {
                 Ok(self.unresolved_call())
@@ -302,13 +307,7 @@ impl BodyChecker<'_> {
             _ if argument_types.iter().all(Option::is_some) => {
                 self.overload_failure(site.callee_span, false)
             }
-            _ => self.select_lambda_overload(
-                &site,
-                applicable,
-                &inference_types,
-                argument_types,
-                pending,
-            ),
+            _ => self.select_lambda_overload(&site, applicable, inference_types, checked, pending),
         }
     }
 
@@ -395,7 +394,7 @@ impl BodyChecker<'_> {
         site: &CallSite<'_>,
         candidates: Vec<MappedCandidate>,
         inference_types: &[Option<UnitTypeId>],
-        argument_types: &[Option<UnitTypeId>],
+        checked: &PrecheckedArguments,
         pending: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let baseline = self.trial_state();
@@ -415,12 +414,8 @@ impl BodyChecker<'_> {
             let declaration_span = candidate.0.declaration_span;
             let retry = precheck_deferred.then(|| candidate.clone());
             // Instantiate inside the same transaction as contextual lambda facts.
-            let result = self.check_lambda_candidate(
-                &trial_site,
-                candidate,
-                inference_types,
-                argument_types,
-            );
+            let result =
+                self.check_lambda_candidate(&trial_site, candidate, inference_types, checked);
             let result = match result {
                 Ok(result) => result,
                 Err(error) => {
@@ -474,12 +469,7 @@ impl BodyChecker<'_> {
                 let (state, result, _, retry) =
                     successes.pop().expect("one successful candidate trial");
                 if let Some(candidate) = retry {
-                    return self.check_lambda_candidate(
-                        site,
-                        candidate,
-                        inference_types,
-                        argument_types,
-                    );
+                    return self.check_lambda_candidate(site, candidate, inference_types, checked);
                 }
                 self.restore_trial_state(state);
                 return Ok(result);
@@ -513,11 +503,11 @@ impl BodyChecker<'_> {
         site: &CallSite<'_>,
         candidate: MappedCandidate,
         inference_types: &[Option<UnitTypeId>],
-        argument_types: &[Option<UnitTypeId>],
+        checked: &PrecheckedArguments,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let previous = self.candidate_local_expected;
         self.candidate_local_expected = true;
-        let result = site.finish_selected(self, candidate, inference_types, Some(argument_types));
+        let result = site.finish_selected(self, candidate, inference_types, Some(checked));
         self.candidate_local_expected = previous;
         result
     }

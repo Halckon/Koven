@@ -133,10 +133,7 @@ impl Checker<'_> {
             };
             self.publish_string_binary_field_loan(binary, right, target)?;
         }
-        for edge in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-            .into_iter()
-            .flatten()
-        {
+        for edge in flows.states_mut() {
             edge.loans.retain(|loan| loan.owner != owner);
         }
         Ok(flows)

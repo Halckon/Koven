@@ -56,7 +56,7 @@ fn checked(
 fn carrier_source_does_not_inherit_ordinary_nested_borrow_call_authority() {
     let prefix = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\nfun observe(part: View<Int>): Unit {}\n";
     let (sources, memory, rooted) = checked(&format!(
-        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); observe(rangeView(id(xs), 0, 1)) }}"
+        "{prefix}fun run(): Unit {{ val xs = listOf(1, 2); val bound = 1; borrow val part = rangeView(id(xs), 0, bound); observe(part) }}"
     ));
     for owned in [memory, rooted] {
         let diagnostic = owned
@@ -74,6 +74,41 @@ fn carrier_source_does_not_inherit_ordinary_nested_borrow_call_authority() {
     ));
     for owned in [memory, rooted] {
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.validate().is_ok());
+    }
+}
+
+#[test]
+fn ordinary_borrow_handoff_for_the_same_range_backing_value_stays_synchronous() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitLoanTarget};
+
+    let text = "fun id(xs: List<Int>): borrow List<Int> from xs = xs\nfun observe(xs: List<Int>): Unit {}\nfun run(): Unit { val xs = listOf(1, 2); observe(id(xs)) }";
+    let (sources, memory, rooted) = checked(text);
+    for owned in [memory, rooted] {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let [handoff] = owned.borrow_results().call_uses() else {
+            panic!("one synchronous use of the borrowed List value");
+        };
+        assert_ne!(handoff.expression(), handoff.call());
+        assert_eq!(handoff.argument(), handoff.expression());
+        assert_eq!(
+            handoff.end_point(),
+            UnitDropPoint::CallReturn(handoff.call())
+        );
+        assert!(handoff.parent().is_none());
+        assert!(matches!(handoff.origin(), UnitLoanTarget::Place(place) if place.is_root()));
+        let source = handoff.source_loan();
+        let matches = owned
+            .loans()
+            .iter()
+            .filter(|loan| loan.call() == source.call() && loan.argument() == source.argument())
+            .collect::<Vec<_>>();
+        let [loan] = matches.as_slice() else {
+            panic!("the exact source loan is published once");
+        };
+        assert_eq!(loan.target(), handoff.origin());
+        assert_eq!(sources.slice(loan.begin_span()), Ok("xs"));
+        assert!(owned.borrow_results().range_uses().is_empty());
         assert!(owned.validate().is_ok());
     }
 }
@@ -293,6 +328,155 @@ fn qualified_unit_forwarding_preserves_origin_across_sources_and_input_order() {
         assert_eq!(unit.borrow_results().ends()[0].binding(), binding.binding());
         for fact in unit.borrow_results().range_return_origins() {
             assert_eq!(sources.slice(fact.declaration_span()).unwrap(), "from");
+        }
+    }
+}
+
+#[test]
+fn inline_source_short_range_keeps_a_separate_custody_chain_until_the_consumer() {
+    use lang_frontend::ownership_checking::{
+        RangeUseSite, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+    };
+
+    for consume_after in [false, true] {
+        let suffix = if consume_after { "; consume(xs)" } else { "" };
+        let text = format!(
+            "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+            fun observe(part: View<Int>): Unit {{}}
+            fun consume(own source: List<Int>): Unit {{}}
+            fun run(): Unit {{ val xs = listOf(1, 2); observe(rangeView(id(xs), 0, 1)){suffix} }}"
+        );
+        let (sources, memory, rooted) = checked(&text);
+        for owned in [memory, rooted] {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            assert!(
+                owned.borrow_results().call_uses().is_empty(),
+                "not a synchronous producer-to-Carrier Borrow call"
+            );
+            let [usage] = owned.borrow_results().range_uses() else {
+                panic!("one completed short-lived Range result");
+            };
+            let RangeUseSite::Call(consumer) = usage.site() else {
+                panic!("the temporary Range belongs to a real synchronous consumer");
+            };
+            let UnitLoanTarget::Place(place) = usage.origin() else {
+                panic!("actual root place")
+            };
+            assert!(place.is_root());
+            assert_ne!(usage.expression(), consumer);
+            let source = usage.source_loan();
+            let upstream = usage
+                .upstream_source_loan()
+                .expect("separate inline source proof");
+            assert_eq!(source.call(), usage.expression());
+            assert_eq!(upstream.call(), source.argument());
+            assert_ne!(source, upstream);
+            for (identity, spelling) in [(upstream, "xs"), (source, "id(xs)")] {
+                let [loan] = owned
+                    .loans()
+                    .iter()
+                    .filter(|loan| {
+                        loan.call() == identity.call() && loan.argument() == identity.argument()
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual shared loan per link in the proof");
+                };
+                assert_eq!(loan.target(), usage.origin());
+                assert_eq!(sources.slice(loan.begin_span()), Ok(spelling));
+            }
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|fact| fact.target() == UnitDropTarget::Named(place.root()))
+                .collect::<Vec<_>>();
+            if consume_after {
+                assert!(
+                    drops.is_empty(),
+                    "the original list is moved, not dropped by the caller"
+                );
+            } else {
+                let [drop] = drops.as_slice() else {
+                    panic!("one actual root drop")
+                };
+                assert_eq!(drop.point(), UnitDropPoint::CallReturn(consumer));
+            }
+            assert!(owned.validate().is_ok());
+        }
+    }
+}
+
+#[test]
+fn bound_inline_source_keeps_the_original_list_protected_until_its_last_use() {
+    use lang_frontend::ownership_checking::{BorrowBindingStorage, UnitDropTarget, UnitLoanTarget};
+
+    let prefix = "fun id(xs: List<Int>): borrow List<Int> from xs = xs
+        fun observe(part: View<Int>): Unit {}
+        fun consume(own source: List<Int>): Unit {}";
+    for (suffix, moves, rejected) in [
+        ("observe(part)", false, false),
+        ("observe(part); consume(xs)", true, false),
+        ("consume(xs); observe(part)", true, true),
+    ] {
+        let text = format!(
+            "{prefix}\nfun run(): Unit {{
+            val xs = listOf(1, 2)
+            borrow val part = rangeView(id(xs), 0, 1)
+            {suffix}
+        }}"
+        );
+        let (sources, memory, rooted) = checked(&text);
+        for owned in [memory, rooted] {
+            if rejected {
+                assert!(
+                    owned
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.code().to_string() == "L0135"
+                            && sources.slice(d.primary_span()) == Ok("xs")),
+                    "{:?}",
+                    owned.diagnostics()
+                );
+                assert!(owned.borrow_results().bindings().is_empty());
+                assert!(owned.borrow_results().range_uses().is_empty());
+                assert!(owned.validate().is_err());
+                continue;
+            }
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let [binding] = owned.borrow_results().bindings() else {
+                panic!("one explicit Range binding");
+            };
+            assert_eq!(binding.storage(), BorrowBindingStorage::NewRangeDescriptor);
+            assert!(binding.parent().is_none());
+            let incoming = binding
+                .upstream_range_source()
+                .expect("the separate upstream proof");
+            let carrier = binding.source_loan().expect("the real Range source");
+            assert_eq!(carrier.call(), binding.initializer());
+            assert_eq!(incoming.call(), carrier.argument());
+            assert!(owned.borrow_results().range_uses().is_empty());
+            assert!(owned.borrow_results().call_uses().is_empty());
+            let [end] = owned.borrow_results().ends() else {
+                panic!("one binding retirement");
+            };
+            assert_eq!(end.binding(), binding.binding());
+            let UnitLoanTarget::Place(place) = binding.origin() else {
+                panic!("real root");
+            };
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|d| d.target() == UnitDropTarget::Named(place.root()))
+                .collect::<Vec<_>>();
+            if moves {
+                assert!(drops.is_empty(), "one move, no caller drop");
+            } else {
+                let [drop] = drops.as_slice() else {
+                    panic!("root dropped after the bound Range");
+                };
+                assert_eq!(drop.point(), end.point());
+            }
+            assert!(owned.validate().is_ok());
         }
     }
 }

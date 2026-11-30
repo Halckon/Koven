@@ -85,6 +85,26 @@ pub(super) fn apply_operation(
             state,
             errors,
         ),
+        Operation::PackScopedOwningCallable { payload }
+        | Operation::WrapScopedOwningCallable {
+            body: crate::ssa::model::ScopedOwningBody::Empty { callable: payload },
+        }
+        | Operation::WrapScopedOwningCallable {
+            body: crate::ssa::model::ScopedOwningBody::Capture { inner: payload },
+        } => {
+            consume_value(
+                module,
+                function,
+                *payload,
+                aliases,
+                state,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                location,
+                origin,
+                errors,
+            );
+        }
         Operation::ClosureConstruct { captures, .. } => {
             closure::apply_construct(
                 module,

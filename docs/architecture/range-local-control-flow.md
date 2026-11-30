@@ -18,6 +18,14 @@ call结果另核Owned和Int/Boolean/Unit。Nothing、嵌套控制、lambda、赋
 传播、索引、cast、safe member与插值不由首片开放；新if也不能位于循环或lambda内。
 这不改变原来同root范围调用前缀的if/return支持。
 
+普通 Unit 另支持一个经过既有词法结束证据核对的窄例外：直接块内新建根 Range，之后的
+完整 `if` 一臂仅调用类型检查选中的标准 fatal `error("…")`，正常臂与后续语句读取
+同一描述符，再将原 MoveOnly owner 移交给拥有型参数。准入绑定实际外部目标和受信任的 Abort
+效果，拒绝同名本地函数、一般 `Nothing` 或额外语句。终止臂直接 Abort，不展开或排出清理；
+正常臂沿用原清理，先结束保护借用、再结束来源借用，最后移交同一个 owner。
+[定向回归](../../crates/lang-codegen/src/ssa/range_lowering_tests/local_control_abort_evidence.rs)
+在 Rooted Unit 两种源码输入顺序核对普通 lowering、SSA 验证及 LLVM 生成；未运行原生程序。
+
 真实CFG继续由原single linear-binding slots与unit carried-control运输descriptor Value、
 protecting Loan、source loans及root owner，分支各自重绑定，合流显式核对slots。
 verifier逐边核对精确descriptor/source配对和实际root能力；不存在按同类型猜来源的捷径。

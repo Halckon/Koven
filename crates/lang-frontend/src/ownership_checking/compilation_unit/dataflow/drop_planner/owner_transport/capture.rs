@@ -41,13 +41,55 @@ impl DropPlanner<'_, '_> {
         let shared = captures
             .first()
             .is_some_and(|capture| capture.borrow_kind() == Some(LoanKind::Shared));
-        for capture in captures {
+        for (position, capture) in captures.into_iter().enumerate() {
             if capture.mode() == ClosureCaptureMode::Owned
                 && capture.effect() == ClosureCaptureEffect::Move
                 && let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
             {
                 // Preserve the legacy removal and its order even when observation is disabled.
+                #[cfg(test)]
+                let child =
+                    super::super::selected_capture_replay::before_move(expression, symbol, state);
+                let lane_child = state.closures.get(&symbol).copied();
                 let value = self.take_named(expression, symbol, state);
+                if let Some(actual) = value.as_ref() {
+                    self.pending_owned_abort.take(expression, position, actual);
+                }
+
+                self.observe_marker_child_move(
+                    expression,
+                    position,
+                    symbol,
+                    lane_child,
+                    value.as_ref(),
+                    state,
+                );
+                if let Some(active) = &mut self.mixed_owned_wrapper {
+                    active.captured(expression, position, symbol, value.as_ref());
+                }
+                inherited_shared_site::record_move(state, expression, lane_child, value.as_ref());
+                if let Some(lane) = &mut self.alternative_terminal {
+                    lane.moved(expression, symbol, lane_child, value.as_ref(), state);
+                }
+                #[cfg(test)]
+                if let Some(child) = child
+                    && let Some(value) = value.as_ref()
+                    && !state.closures.contains_key(&symbol)
+                {
+                    super::super::selected_capture_replay::moved(
+                        child,
+                        value.origin,
+                        self.checker.captures_of(child.lambda),
+                    );
+                }
+                self.guard_capture_move(expression, symbol, value.as_ref());
+                self.observe_owned_alias_capture(
+                    expression,
+                    position,
+                    capture.reference_span(),
+                    value.as_ref(),
+                    state,
+                );
                 if self.owner_observation_active() {
                     if let Some(owner) = value.and_then(|value| value.owner) {
                         inputs.push((symbol, owner));
@@ -105,11 +147,10 @@ impl DropPlanner<'_, '_> {
         // unsupported captures. Its exact position and payload are unchanged.
         self.iteration_actions.push((
             point,
-            crate::ownership_checking::UnitIterationCleanupAction::EndCaptureLoan {
-                closure: capture.lambda(),
-                source: capture.source(),
-            },
+            shared_capture_end_action(capture.lambda(), capture.source()),
         ));
+        self.replacement_choice
+            .observe_old_end(point, value, capture);
         let environment = value.owner.as_ref();
         let source = capture.source();
         if !self.owner_observation_active() {
@@ -185,4 +226,11 @@ impl DropPlanner<'_, '_> {
             owner,
         });
     }
+}
+
+pub(in super::super) fn shared_capture_end_action(
+    closure: crate::type_checking::UnitExpressionId,
+    source: UnitClosureCaptureSource,
+) -> crate::ownership_checking::UnitIterationCleanupAction {
+    crate::ownership_checking::UnitIterationCleanupAction::EndCaptureLoan { closure, source }
 }

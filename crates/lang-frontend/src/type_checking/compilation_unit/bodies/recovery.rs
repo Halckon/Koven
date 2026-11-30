@@ -12,11 +12,18 @@ use crate::type_checking::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct PendingMutableOrigin {
+    pub(super) expressions: BTreeSet<UnitExpressionId>,
+    pub(super) indirect: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct StorageRecoveryFacts {
     pub(super) rejected_origins: BTreeMap<UnitExpressionId, Span>,
     pub(super) pending_values: BTreeMap<UnitExpressionId, UnitTypeId>,
     // A pending iteration can be traversed for diagnostics without acquiring a provider.
     pub(super) pending_iterations: BTreeSet<UnitStatementId>,
+    pub(super) pending_mutable_origins: BTreeMap<UnitSymbolId, PendingMutableOrigin>,
     // Keep the declaration label for a pending field assignment without publishing a projection.
     pub(super) pending_fields: BTreeMap<UnitExpressionId, UnitSymbolId>,
     // Recovery keeps the write role without exporting an executable put.
@@ -41,6 +48,20 @@ impl CompilationUnitTypes {
         self.storage_recovery
             .pending_iterations
             .contains(&statement)
+    }
+
+    // Diagnostic-only superset of origins: every possible concrete write must
+    // have its own error before admission can fold a downstream header message.
+    pub(crate) fn pending_mutable_origins(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> impl Iterator<Item = UnitExpressionId> + '_ {
+        self.storage_recovery
+            .pending_mutable_origins
+            .get(&symbol)
+            .filter(|origin| !origin.indirect)
+            .into_iter()
+            .flat_map(|origin| origin.expressions.iter().copied())
     }
 
     pub(crate) fn is_pending_storage_value(&self, expression: UnitExpressionId) -> bool {
@@ -141,9 +162,7 @@ impl CompilationUnitTypes {
                 .iter()
                 .find(|p| p.expression() == expression),
             None => self
-                .calls()
-                .iter()
-                .find(|call| call.expression() == expression)
+                .call(expression)
                 .and_then(|call| call.range_construction()),
         }
     }

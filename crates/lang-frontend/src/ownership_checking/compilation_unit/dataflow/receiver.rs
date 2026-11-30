@@ -18,6 +18,31 @@ use super::{
 };
 
 impl Checker<'_> {
+    pub(super) fn receiver_context(
+        &self,
+        name: crate::parser::NameMarker,
+    ) -> Option<ReceiverContext> {
+        let symbol = self.marker_symbol(name).copied()?;
+        self.typed
+            .signatures()
+            .declarations()
+            .iter()
+            .filter_map(|declaration| declaration.nominal())
+            .find_map(|nominal| {
+                nominal.members().iter().find_map(|callable| {
+                    (callable.target() == crate::type_checking::UnitCallableTarget::Symbol(symbol))
+                        .then(|| callable.receiver())
+                        .flatten()
+                        .map(|receiver| ReceiverContext {
+                            owner: nominal.declaration(),
+                            mode: receiver.mode(),
+                            ty: receiver.ty(),
+                            declaration_span: receiver.declaration_span(),
+                        })
+                })
+            })
+    }
+
     pub(super) fn expression_is_this(
         &self,
         expression: crate::ast::ExpressionId,

@@ -1,5 +1,21 @@
 //! compilation-unit lambda 的 function pointer/concrete closure、thunk 与调用 lowering。
+pub(in crate::ssa) mod previous_choice_preflight;
+
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+pub(in crate::ssa) mod alternative_owned;
+mod capture_layout;
+mod declaration;
+pub(in crate::ssa) mod mixed_owned_wrapper;
+pub(super) use declaration::refine_thunk;
+pub(super) mod guarded_layout;
+pub(super) mod local_nullable;
+mod nested;
+pub(super) mod nested_planned;
+mod refine_callables;
+#[cfg(test)]
+mod scoped_nested_callable;
+pub(super) use refine_callables::refine_callables;
+pub(in crate::ssa) mod rotating_outer;
 
 use std::collections::BTreeMap;
 
@@ -45,12 +61,15 @@ pub(in crate::ssa) struct CapturePlan {
     unit_ty: UnitTypeId,
     ty: SsaTypeId,
     storage: SsaTypeId,
+    callable_view: Option<SsaTypeId>,
+    concrete_view_source: Option<SsaTypeId>,
     mode: ClosureCaptureMode,
     effect: ClosureCaptureEffect,
     span: Span,
 }
 
 pub(in crate::ssa) struct CallableLayout {
+    enclosing: Option<UnitExpressionId>,
     identity: String,
     parameters: Vec<EntityType>,
     returns: Vec<SsaTypeId>,
@@ -71,6 +90,7 @@ pub(in crate::ssa) struct CallableLayout {
 #[derive(Clone)]
 pub(in crate::ssa) struct CallablePlan {
     pub(in crate::ssa) scope: FunctionId,
+    enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) source_token: crate::ssa::lowering_support::callable_instances::SourceToken,
     pub(in crate::ssa) source_unit: SourceUnitId,
     pub(in crate::ssa) expression: UnitExpressionId,
@@ -89,56 +109,6 @@ pub(in crate::ssa) struct CallablePlan {
 }
 
 /// The lambdas lowered inside `scope`, as the refinement layer sees them (ADR-0034).
-pub(super) fn refine_callables(
-    plans: &BTreeMap<CallablePlanKey, CallablePlan>,
-    scope: FunctionId,
-) -> BTreeMap<UnitExpressionId, crate::ssa::refine::RefineCallable> {
-    plans
-        .values()
-        .filter(|plan| plan.scope == scope)
-        .map(|plan| {
-            (
-                plan.expression,
-                crate::ssa::refine::RefineCallable {
-                    callable: plan.callable,
-                    thunk: plan.thunk,
-                    captures: plan
-                        .captures
-                        .iter()
-                        .map(|capture| crate::ssa::refine::RefineCapture {
-                            symbol: capture.symbol,
-                            ty: capture.ty,
-                            mode: capture.mode,
-                            effect: capture.effect,
-                        })
-                        .collect(),
-                },
-            )
-        })
-        .collect()
-}
-
-/// A lambda thunk body description for the refinement layer (SPEC-0370, ADR-0034).
-pub(super) fn refine_thunk(plan: &CallablePlan) -> crate::ssa::refine::RefineThunk {
-    crate::ssa::refine::RefineThunk {
-        expression: plan.expression,
-        body: plan.body,
-        result: plan.result_expression,
-        environment: plan.environment,
-        captures: plan
-            .captures
-            .iter()
-            .map(|capture| crate::ssa::refine::RefineThunkCapture {
-                symbol: capture.symbol,
-                ty: capture.unit_ty,
-                storage: capture.storage,
-                mode: capture.mode,
-                span: capture.span,
-            })
-            .collect(),
-    }
-}
-
 pub(in crate::ssa) fn declare(
     module: &mut Module,
     plans: &[FunctionPlan],
@@ -148,52 +118,46 @@ pub(in crate::ssa) fn declare(
         .iter()
         .map(|plan| (plan.instance.source_token(), plan.id))
         .collect::<BTreeMap<_, _>>();
-    let mut closures = BTreeMap::new();
+    let mut staged = BTreeMap::new();
     for ((source, expression), layout) in layouts {
         let scope = *owners
             .get(&source)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, layout.span))?;
-        let never_returns = module
-            .callable_signature(layout.callable)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, layout.span))?
-            .never_returns;
-        let thunk = module
-            .add_function(
-                format!("{}.thunk", layout.identity),
-                layout.returns,
-                Origin::Source(layout.span),
-            )
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        let function = module
-            .function_mut(thunk)
-            .ok_or_else(|| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        function.never_returns = never_returns;
-        function
-            .add_block(layout.parameters, Origin::Source(layout.span))
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, layout.span))?;
-        closures.insert(
-            (scope, expression),
-            CallablePlan {
-                scope,
-                source_token: source,
-                source_unit: layout.source_unit,
-                expression,
-                callable: layout.callable,
-                environment: layout.environment,
-                thunk,
-                body: layout.body,
-                span: layout.span,
-                parameter_symbols: layout.parameter_symbols,
-                parameter_modes: layout.parameter_modes,
-                return_type: layout.return_type,
-                result_expression: layout.result_expression,
-                captures: layout.captures,
-                substitutions: layout.substitutions,
-                static_self: layout.static_self,
-            },
+        let thunk = declaration::thunk(
+            module,
+            &layout.identity,
+            layout.callable,
+            layout.returns,
+            layout.parameters,
+            layout.span,
+        )?;
+        staged.insert(
+            (source, expression),
+            (
+                layout.enclosing,
+                CallablePlan {
+                    scope,
+                    enclosing: layout.enclosing,
+                    source_token: source,
+                    source_unit: layout.source_unit,
+                    expression,
+                    callable: layout.callable,
+                    environment: layout.environment,
+                    thunk,
+                    body: layout.body,
+                    span: layout.span,
+                    parameter_symbols: layout.parameter_symbols,
+                    parameter_modes: layout.parameter_modes,
+                    return_type: layout.return_type,
+                    result_expression: layout.result_expression,
+                    captures: layout.captures,
+                    substitutions: layout.substitutions,
+                    static_self: layout.static_self,
+                },
+            ),
         );
     }
-    Ok(closures)
+    nested::bind_enclosing_thunks(staged)
 }
 
 impl UnitExpressionLowerer<'_> {
@@ -258,29 +222,43 @@ pub(in crate::ssa) mod layout {
     //! Callable layouts precede source signatures; thunk declarations follow them.
 
     use super::*;
+
     use lang_frontend::parser::Statement;
 
-    fn shared_capture_storage(
-        module: &mut Module,
-        target: SsaTypeId,
-        span: Span,
-    ) -> Result<SsaTypeId, LoweringError> {
-        module
-            .add_shared_reference_type(target)
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
-    }
+    mod mutable_pointer_facts;
+    use mutable_pointer_facts::MutablePointerLayoutFacts;
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::ssa) fn declare(
         module: &mut Module,
         parsed_by_source: &[&lang_frontend::parser::ParsedFile],
         instances: &[crate::ssa::unit_plan::UnitPlannedInstance],
+        source_plan: Option<&crate::ssa::unit_plan::UnitCallablePlan>,
         names: &ValidatedCompilationUnitNames,
         typed: &lang_frontend::type_checking::CompilationUnitTypes,
         owned: &dyn UnitLoweringFacts,
         types: &mut UnitTypeLowering,
+        guarded: &mut guarded_layout::GuardedPlans,
+        previous: &mut previous_choice_preflight::Choices,
+        alternative: &mut alternative_owned::Choices,
+        rotating: &mut rotating_outer::Plans,
+        mixed: &mut mixed_owned_wrapper::Pending,
     ) -> Result<CallableLayouts, LoweringError> {
         let mut closures = BTreeMap::new();
+        let mut local_initializers = BTreeMap::new();
+        let mut iteration_elements = None;
+        let mut mutable_layout = None;
         for (ordinal, instance) in instances.iter().enumerate() {
+            let item = lang_frontend::type_checking::UnitItemId::new(
+                instance.source_unit(),
+                instance.item(),
+            );
+            if owned.requires_named_owned_body(item)
+                && owned.nullable_owned_loop(typed, item).is_none()
+            {
+                continue;
+            }
+            let mut factory_fields = capture_layout::FactoryParentFields::default();
             let references =
                 super::super::symbol_references(names, instance.source_unit(), Namespace::Value);
             let parsed = parsed_by_source
@@ -290,13 +268,35 @@ pub(in crate::ssa) mod layout {
                     kind: LoweringErrorKind::MissingFact,
                     span: None,
                 })?;
+            let alternative_site = if alternative_owned::has_receipt(parsed, instance, owned) {
+                let plan = alternative_owned::exact(parsed, instance, names, owned)
+                    .filter(|plan| plan.matched(owned))
+                    .ok_or_else(|| {
+                        lowering_error(LoweringErrorKind::MissingFact, instance.span())
+                    })?;
+                Some(plan)
+            } else {
+                None
+            };
+            let mixed_proof = mixed_owned_wrapper::proof(parsed, instance, owned);
+            let mixed_break = mixed_owned_wrapper::break_proof(parsed, instance, owned);
+            let rotating_site =
+                rotating_outer::checked(instance, parsed, names, typed, owned, &references);
+            // A sealed nested worker lowers just this wrapper through the
+            // dedicated affine operation. It is not an ordinary Function
+            // capture and must never reach conventional layout inference.
+            let scoped_wrapper = source_plan
+                .and_then(|plan| plan.scoped_worker(instance.key()))
+                .and_then(|worker| worker.nested)
+                .map(|worker| worker.wrapping);
             let lambdas = parsed
                 .ast()
                 .expressions()
                 .iter()
                 .filter_map(|(expression, node)| {
                     let id = UnitExpressionId::new(instance.source_unit(), expression);
-                    (matches!(node.payload(), Expression::Lambda { .. })
+                    (scoped_wrapper != Some(id)
+                        && matches!(node.payload(), Expression::Lambda { .. })
                         // Static descriptors also include lambdas after a terminating prefix.
                         && owned.callable_origin(id).is_some_and(|fact| {
                             fact.origin()
@@ -306,16 +306,33 @@ pub(in crate::ssa) mod layout {
                 })
                 .filter(|(_, span)| span_contains(instance.span(), *span))
                 .collect::<Vec<_>>();
-            for (expression, span) in &lambdas {
-                if lambdas
-                    .iter()
-                    .any(|(other, owner)| other != expression && strictly_contains(*owner, *span))
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, *span));
-                }
-            }
-            for (expression, span) in lambdas {
+            for &(expression, span) in &lambdas {
                 let id = UnitExpressionId::new(instance.source_unit(), expression);
+                let mut parents = lambdas
+                    .iter()
+                    .filter(|(_, owner)| strictly_contains(*owner, span));
+                let mut thin_parent = None;
+                let enclosing = if let Some(&(lambda, parent_span)) = parents.next() {
+                    let parent = UnitExpressionId::new(instance.source_unit(), lambda);
+                    let list = nested::admit(owned, typed, id, parent);
+                    if !list {
+                        thin_parent = nested::thin_child(
+                            owned,
+                            typed,
+                            parsed,
+                            id,
+                            parent,
+                            (names, &references),
+                        )
+                        .map(|shape| (parent_span, shape));
+                    }
+                    if parents.next().is_some() || (thin_parent.is_none() && !list) {
+                        return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+                    }
+                    Some(parent)
+                } else {
+                    None
+                };
                 let node = parsed
                     .ast()
                     .expressions()
@@ -435,7 +452,7 @@ pub(in crate::ssa) mod layout {
                     Some(BuiltinType::Unit | BuiltinType::Nothing)
                 );
                 let result_expression = returns_value
-                    .then(|| lambda_tail_expression(parsed, *body, span))
+                    .then(|| declaration::lambda_tail_expression(parsed, *body, span))
                     .transpose()?;
                 if returns_value && typed.copyability(return_type) == Copyability::MoveOnly {
                     let tail = result_expression
@@ -460,7 +477,7 @@ pub(in crate::ssa) mod layout {
                         let category = typed.expression_category(tail_id);
                         let parameter_place = category
                             == Some(lang_frontend::type_checking::ExpressionCategory::Place)
-                            && direct_reference_symbol(parsed, tail, &references)
+                            && declaration::direct_reference_symbol(parsed, tail, &references)
                                 .is_some_and(|symbol| move_only_value_parameters.contains(&symbol));
                         if (category
                             != Some(lang_frontend::type_checking::ExpressionCategory::Temporary)
@@ -484,6 +501,147 @@ pub(in crate::ssa) mod layout {
                 let mut capture_types = Vec::new();
                 let capture_facts = owned.captures_of(id).collect::<Vec<_>>();
 
+                if let Some(evidence) = owned.guarded_capture_layout(id) {
+                    guarded_layout::declare(
+                        module,
+                        (&closures, instance.source_token()),
+                        typed,
+                        evidence,
+                        id,
+                        ordinal,
+                        span,
+                        &capture_facts,
+                        crate::ssa::model::CallableSignature {
+                            parameters: callable_parameter_types.clone(),
+                            returns: callable_returns.clone(),
+                            never_returns,
+                        },
+                        |callable, environment, thunk, capture| CallablePlan {
+                            scope: thunk,
+                            enclosing,
+                            source_token: instance.source_token(),
+                            source_unit: instance.source_unit(),
+                            expression: id,
+                            callable,
+                            environment: Some(environment),
+                            thunk,
+                            body: *body,
+                            span,
+                            parameter_symbols: parameter_symbols.clone(),
+                            parameter_modes: parameter_modes.clone(),
+                            return_type,
+                            result_expression,
+                            captures: vec![capture],
+                            substitutions: instance.substitutions().clone(),
+                            static_self: instance.key().static_self(),
+                        },
+                        guarded,
+                    )?;
+                    continue;
+                }
+                if let Some(proof) = owned.previous_choice_wrapper(id) {
+                    let plans = previous_choice_preflight::declare(
+                        module,
+                        &closures,
+                        previous_choice_preflight::DeclarationEvidence {
+                            token: instance.source_token(),
+                            proof,
+                            span,
+                            captures: &capture_facts,
+                        },
+                        crate::ssa::model::CallableSignature {
+                            parameters: callable_parameter_types.clone(),
+                            returns: callable_returns.clone(),
+                            never_returns,
+                        },
+                        |callable, environment, thunk, capture| CallablePlan {
+                            scope: thunk,
+                            enclosing,
+                            source_token: instance.source_token(),
+                            source_unit: instance.source_unit(),
+                            expression: id,
+                            callable,
+                            environment: Some(environment),
+                            thunk,
+                            body: *body,
+                            span,
+                            parameter_symbols: parameter_symbols.clone(),
+                            parameter_modes: parameter_modes.clone(),
+                            return_type,
+                            result_expression,
+                            captures: vec![capture],
+                            substitutions: instance.substitutions().clone(),
+                            static_self: instance.key().static_self(),
+                        },
+                    )?;
+                    if previous
+                        .insert((instance.source_token(), proof.scope()), plans)
+                        .is_some()
+                    {
+                        return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
+                    }
+                    continue;
+                }
+                if let Some(proof) = mixed_break
+                    && id == proof.terminal().0
+                {
+                    mixed.defer_break(
+                        instance,
+                        proof,
+                        source_plan,
+                        typed,
+                        owned,
+                        (*body, return_type, span),
+                    )?;
+                    continue;
+                }
+                if let Some(proof) = mixed_proof
+                    && id == proof.terminal().0
+                {
+                    mixed.defer(
+                        instance,
+                        proof,
+                        source_plan,
+                        typed,
+                        owned,
+                        (*body, return_type, span),
+                    )?;
+                    continue;
+                }
+                if let Some(site) = &alternative_site
+                    && alternative_owned::declare_enclosing(
+                        module,
+                        site,
+                        owned,
+                        &closures,
+                        declaration::OwnedVariantSource {
+                            expression: id,
+                            body: *body,
+                            return_type,
+                            span,
+                        },
+                        alternative,
+                    )?
+                {
+                    continue;
+                }
+                if let Some(site) = rotating_site
+                    && rotating_outer::declare(
+                        module,
+                        instance.source_token(),
+                        owned,
+                        id,
+                        span,
+                        *body,
+                        return_type,
+                        &closures,
+                        site,
+                        rotating,
+                    )?
+                {
+                    continue;
+                }
+                let capture_count = capture_facts.len();
                 for capture in capture_facts {
                     if capture.borrow_kind()
                         == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
@@ -527,12 +685,227 @@ pub(in crate::ssa) mod layout {
                             capture.reference_span(),
                         ));
                     }
-                    let ty = types.intern(module, typed, concrete, capture.reference_span())?;
+                    let capture_span = capture.reference_span();
+                    let selected =
+                        factory_fields.take(id, (symbol, concrete), capture, capture_count);
+                    let checked = if selected.is_some() {
+                        selected
+                    } else if thin_parent.is_some()
+                        || (capture.mode() == ClosureCaptureMode::Owned
+                            && capture.effect() == ClosureCaptureEffect::Move
+                            && capture_layout::unit_callable(typed, concrete))
+                    {
+                        let locals = local_initializers
+                            .entry(instance.source_unit())
+                            .or_insert_with(|| capture_layout::local_initializers(parsed));
+                        let checked = thin_parent
+                            .is_none()
+                            .then(|| {
+                                capture_layout::owned_literal(
+                                    (&closures, instance.source_token()),
+                                    (names, typed, owned),
+                                    (
+                                        locals,
+                                        iteration_elements.get_or_insert_with(|| {
+                                            capture_layout::named_iteration_elements(typed)
+                                        }),
+                                    ),
+                                    symbol,
+                                    concrete,
+                                    (instance.span(), capture_span),
+                                    || {
+                                        let index = mutable_layout.get_or_insert_with(|| {
+                                            MutablePointerLayoutFacts::index(
+                                                names,
+                                                typed,
+                                                parsed_by_source,
+                                            )
+                                        });
+                                        index.references.get(&symbol).is_some_and(|uses| {
+                                            if alternative_site.as_ref().is_some_and(|site| {
+                                                site.certified_exclusive_base_use(
+                                                    id,
+                                                    uses,
+                                                    capture_span,
+                                                )
+                                            }) {
+                                                return true;
+                                            }
+                                            uses.as_slice() == [capture_span]
+                                        })
+                                    },
+                                )
+                                .or_else(|| {
+                                    capture_layout::owned_pointer_capture_layout(
+                                        parsed,
+                                        (names, typed, owned),
+                                        locals,
+                                        symbol,
+                                        concrete,
+                                        (instance.span(), capture_span),
+                                        |binding| {
+                                            let index = mutable_layout.get_or_insert_with(|| {
+                                                MutablePointerLayoutFacts::index(
+                                                    names,
+                                                    typed,
+                                                    parsed_by_source,
+                                                )
+                                            });
+                                            let uses = index.references.get(&symbol)?;
+                                            // The actual capture and its one later reset are
+                                            // the only allowed direct uses of this slot.
+                                            let [first, second] = uses.as_slice() else {
+                                                return None;
+                                            };
+                                            let reset = match (*first, *second) {
+                                                (capture, reset) if capture == capture_span => {
+                                                    reset
+                                                }
+                                                (reset, capture) if capture == capture_span => {
+                                                    reset
+                                                }
+                                                _ => return None,
+                                            };
+                                            if reset.start() <= capture_span.start() {
+                                                return None;
+                                            }
+                                            let for_span = index.containing_for(
+                                                symbol.source_unit(),
+                                                parsed,
+                                                capture_span,
+                                            )?;
+                                            if binding.end() > for_span.start()
+                                                || !span_contains(instance.span(), for_span)
+                                                || !span_contains(for_span, reset)
+                                            {
+                                                return None;
+                                            }
+                                            *index
+                                                .writes
+                                                .get(&(symbol.source_unit(), span_key(reset)))?
+                                        },
+                                    )
+                                    .map(|()| capture_layout::CapturedLayout::Pointer)
+                                })
+                            })
+                            .flatten()
+                            .or_else(|| {
+                                if let Some((
+                                    parent_span,
+                                    nested::ThinChild::IdleProvider { single },
+                                )) = thin_parent
+                                {
+                                    let direct = capture_layout::declared_immutable_thin(
+                                        module,
+                                        (&closures, instance.source_token()),
+                                        names,
+                                        locals,
+                                        symbol,
+                                    )
+                                    .and_then(|()| {
+                                        capture_layout::owned_pointer_capture_layout(
+                                            parsed,
+                                            (names, typed, owned),
+                                            locals,
+                                            symbol,
+                                            concrete,
+                                            (instance.span(), parent_span),
+                                            |_| None,
+                                        )
+                                    })
+                                    .map(|()| capture_layout::CapturedLayout::Pointer);
+                                    if direct.is_some() || !single {
+                                        return direct;
+                                    }
+                                }
+                                capture_layout::owned_thin_choice(
+                                    module,
+                                    capture_layout::ThinChoiceSource {
+                                        parsed,
+                                        layouts: &closures,
+                                        token: instance.source_token(),
+                                        source_plan: capture_layout::idle_factory_plan(
+                                            source_plan,
+                                            thin_parent,
+                                        ),
+                                        names,
+                                        typed,
+                                        owned,
+                                        locals,
+                                    },
+                                    symbol,
+                                    concrete,
+                                    (
+                                        instance.span(),
+                                        thin_parent.map_or(capture_span, |(span, _)| span),
+                                    ),
+                                    || {
+                                        let index = mutable_layout.get_or_insert_with(|| {
+                                            MutablePointerLayoutFacts::index(
+                                                names,
+                                                typed,
+                                                parsed_by_source,
+                                            )
+                                        });
+                                        index
+                                            .references
+                                            .get(&symbol)
+                                            .is_some_and(|uses| uses.as_slice() == [capture_span])
+                                    },
+                                )
+                            });
+                        if thin_parent.is_some() && checked.is_none() {
+                            return Err(lowering_error(
+                                LoweringErrorKind::UnsupportedNode,
+                                capture_span,
+                            ));
+                        }
+                        checked
+                    } else if capture.mode() == ClosureCaptureMode::Shared
+                        && capture.effect() == ClosureCaptureEffect::Borrow
+                        && capture_layout::unit_callable(typed, concrete)
+                    {
+                        let locals = local_initializers
+                            .entry(instance.source_unit())
+                            .or_insert_with(|| capture_layout::local_initializers(parsed));
+                        capture_layout::shared_callable_literal(
+                            (&closures, instance.source_token()),
+                            (names, typed, owned),
+                            locals,
+                            symbol,
+                            concrete,
+                            (instance.span(), capture_span),
+                        )
+                    } else {
+                        None
+                    };
+                    let factory = matches!(
+                        checked,
+                        Some(capture_layout::CapturedLayout::FactoryPointer)
+                    );
+                    let (ty, callable_view) = capture_layout::lower(
+                        module,
+                        types,
+                        typed,
+                        concrete,
+                        capture_span,
+                        checked,
+                    )?;
+                    factory_fields.record(factory, enclosing, (symbol, concrete, ty), capture)?;
+                    let (ty, callable_view, concrete_view_source) = if capture.mode()
+                        == ClosureCaptureMode::Shared
+                        && thin_parent.is_none()
+                        && let Some(view) = callable_view
+                    {
+                        (view, None, Some(ty))
+                    } else {
+                        (ty, callable_view, None)
+                    };
                     let (mode, storage) = match capture.mode() {
                         ClosureCaptureMode::Owned => (SsaCaptureMode::Owned, ty),
                         ClosureCaptureMode::Shared => (
                             SsaCaptureMode::Shared,
-                            shared_capture_storage(module, ty, span)?,
+                            capture_layout::shared_capture_storage(module, ty, span)?,
                         ),
                     };
                     environment_fields.push(storage);
@@ -542,6 +915,8 @@ pub(in crate::ssa) mod layout {
                         unit_ty: concrete,
                         ty,
                         storage,
+                        callable_view,
+                        concrete_view_source,
                         mode: capture.mode(),
                         effect: capture.effect(),
                         span: capture.reference_span(),
@@ -558,34 +933,20 @@ pub(in crate::ssa) mod layout {
                     returns: callable_returns.clone(),
                     never_returns,
                 };
-                let (callable, environment, thunk_parameters) = if captures.is_empty() {
-                    let callable = module
-                        .add_function_pointer_signature(signature)
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    (callable, None, callable_parameter_types)
-                } else {
-                    let environment = module
-                        .add_aggregate_type(format!("{identity}.environment"), environment_fields)
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    let callable = module
-                        .add_concrete_closure_signature(
-                            format!("{identity}.closure"),
-                            signature,
-                            environment,
-                            capture_types,
-                        )
-                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-                    let mut thunk_parameters = vec![EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target: environment,
-                    }];
-                    thunk_parameters.extend(callable_parameter_types);
-                    (callable, Some(environment), thunk_parameters)
-                };
+                let (callable, environment, thunk_parameters) = declaration::lambda_abi(
+                    module,
+                    &identity,
+                    signature,
+                    callable_parameter_types,
+                    environment_fields,
+                    capture_types,
+                    span,
+                )?;
                 if closures
                     .insert(
                         (instance.source_token(), id),
                         CallableLayout {
+                            enclosing,
                             identity,
                             returns: callable_returns,
                             parameters: thunk_parameters,
@@ -608,123 +969,26 @@ pub(in crate::ssa) mod layout {
                     return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
                 }
             }
+            factory_fields.finish(instance.span())?;
+            if mixed_break.is_some() && !mixed.contains_break(instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
+            }
+            if mixed_proof.is_some() && !mixed.contains(instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
+            }
+            if alternative_site.is_some() && !alternative.contains_key(&instance.source_token()) {
+                return Err(lowering_error(
+                    LoweringErrorKind::MissingFact,
+                    instance.span(),
+                ));
+            }
         }
         Ok(closures)
-    }
-
-    fn lambda_tail_expression(
-        parsed: &lang_frontend::parser::ParsedFile,
-        body: StatementId,
-        span: Span,
-    ) -> Result<ExpressionId, LoweringError> {
-        let body = parsed
-            .ast()
-            .statements()
-            .get(body)
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Statement::LambdaBody { elements } = body.payload() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        };
-        let last = elements
-            .last()
-            .copied()
-            .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
-        let last = parsed
-            .ast()
-            .statements()
-            .get(last)
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Statement::Expression { expression } = last.payload() else {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        Ok(*expression)
-    }
-
-    fn direct_reference_symbol(
-        parsed: &lang_frontend::parser::ParsedFile,
-        expression: ExpressionId,
-        references: &BTreeMap<(usize, usize), UnitSymbolId>,
-    ) -> Option<UnitSymbolId> {
-        let node = parsed.ast().expressions().get(expression).ok()?;
-        match node.payload() {
-            Expression::Name => references.get(&span_key(node.span())).copied(),
-            Expression::Group { expression } => {
-                direct_reference_symbol(parsed, *expression, references)
-            }
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        //! Synthetic invalid SSA identities only run in official CI; old witnesses remain.
-        use super::shared_capture_storage;
-        use crate::ssa::{
-            LoweringError, LoweringErrorKind,
-            model::{Program, SsaTypeId, SsaTypeKind},
-        };
-        use lang_frontend::source::SourceMap;
-
-        #[test]
-        fn checked_shared_capture_storage_preserves_local_type_and_interning() {
-            let mut sources = SourceMap::new();
-            let source = sources.add_source("capture.ko", "{ owner }").unwrap();
-            let span = sources.span(source, 0, 9).unwrap();
-            let mut program = Program::default();
-            let module_id = program.add_module("capture");
-            let module = program.module_mut(module_id).unwrap();
-            let target = module.intern_type(SsaTypeKind::Boolean);
-            let storage = shared_capture_storage(module, target, span).unwrap();
-            assert_eq!(
-                module.type_kind(storage),
-                Some(&SsaTypeKind::SharedReference { target })
-            );
-            assert_eq!(storage.module(), module_id);
-            assert_eq!(
-                shared_capture_storage(module, target, span).unwrap(),
-                storage
-            );
-            assert_eq!(module.types.len(), 2);
-        }
-
-        #[test]
-        fn invalid_shared_capture_identity_maps_to_exact_lowering_error_without_mutation() {
-            let mut sources = SourceMap::new();
-            let source = sources
-                .add_source("capture.ko", "prefix { owner }")
-                .unwrap();
-            let span = sources.span(source, 7, 16).unwrap();
-            let mut program = Program::default();
-            let module_id = program.add_module("capture");
-            let foreign_module_id = program.add_module("foreign");
-            let foreign_module = program
-                .module_mut(foreign_module_id)
-                .unwrap()
-                .intern_type(SsaTypeKind::Boolean);
-            let mut foreign_program = Program::default();
-            let foreign_owner_id = foreign_program.add_module("capture");
-            let foreign_owner = foreign_program
-                .module_mut(foreign_owner_id)
-                .unwrap()
-                .intern_type(SsaTypeKind::Boolean);
-            assert_eq!(module_id.index(), foreign_owner_id.index());
-            let module = program.module_mut(module_id).unwrap();
-            module.intern_type(SsaTypeKind::Boolean);
-            let unknown = SsaTypeId {
-                module: module_id,
-                index: module.types.len(),
-            };
-            for invalid in [foreign_module, foreign_owner, unknown] {
-                let before = module.types.clone();
-                assert_eq!(
-                    shared_capture_storage(module, invalid, span),
-                    Err(LoweringError {
-                        kind: LoweringErrorKind::InvalidModel,
-                        span: Some(span),
-                    })
-                );
-                assert_eq!(module.types, before);
-            }
-        }
     }
 }

@@ -26,9 +26,11 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 self.lower_function_address(*target, &results)?;
             }
             Operation::BorrowCall {
-                callee, arguments, ..
+                callee,
+                arguments,
+                source,
             } => {
-                self.lower_borrow_call(instruction, *callee, arguments)?;
+                self.lower_borrow_call(instruction, *callee, arguments, *source)?;
             }
             Operation::RangeConstruct { .. }
             | Operation::RangeCall { .. }

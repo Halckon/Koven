@@ -584,10 +584,7 @@ fn default_rc_construction_and_container_size_route_to_refine() {
     }
 }
 
-#[test]
-fn mixed_nullable_replacement_retains_compatibility_map_rc_and_size() {
-    use crate::ssa::model::Operation;
-    let source = r#"
+const MIXED_NULLABLE_REPLACEMENT_SOURCE: &str = r#"
 class Node {}
 fun observe(value: Node): Unit { println("node") }
 fun observeSize(own size: Int): Unit { if (size == 0) { println("map-empty") }; if (size == 2) { println("list-two") } }
@@ -610,6 +607,10 @@ fun f(own input: Node?, own replacement: Node?): Unit {
 }
 fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
 "#;
+
+#[test]
+fn mixed_nullable_replacement_refines_with_map_rc_and_size() {
+    let source = MIXED_NULLABLE_REPLACEMENT_SOURCE;
     let (result, routed) = super::routing::routes_from_entry(source, "main");
     let program = result.expect("ordinary mixed source lowers");
     let function = program.modules[0]
@@ -617,7 +618,20 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
         .iter()
         .find(|f| f.name.starts_with("koven.p.f.d"))
         .expect("the mixed caller is really emitted");
-    assert!(!routed.contains(&function.name), "{routed:?}");
+    assert!(routed.contains(&function.name), "{routed:?}");
+    assert_mixed_container_operations(function);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let output = crate::native_tests::emit_link_and_run("mixed-families.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output,
+        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+    );
+}
+
+fn assert_mixed_container_operations(function: &crate::ssa::model::Function) {
+    use crate::ssa::model::Operation;
+
     let ops = &function.instructions;
     for (operation, matches) in [
         (
@@ -635,14 +649,341 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
         assert_eq!(
             ops.iter().filter(|i| matches(&i.operation)).count(),
             1,
-            "the compatible function still emits exactly one {operation}"
+            "the mixed function emits exactly one {operation}"
         );
     }
+}
+
+#[path = "scalar/constructor_overwrite.rs"]
+mod constructor_overwrite;
+
+#[test]
+fn mixed_nullable_null_literal_overwrite_refines_with_map_rc_and_size() {
+    let source = MIXED_NULLABLE_REPLACEMENT_SOURCE.replace("x = replacement", "x = null");
+    assert_ne!(source, MIXED_NULLABLE_REPLACEMENT_SOURCE);
+    let (result, routes) = super::routing::routes_from_entry(&source, "main");
+    let program = result.expect("ordinary mixed source lowers");
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    assert!(routes.contains(&function.name), "{routes:?}");
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
-    let output = crate::native_tests::emit_link_and_run("mixed-families.ko", source, "main");
+    let output = crate::native_tests::emit_link_and_run("mixed-null-literal.ko", &source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(
         &output,
-        b"map-empty\nlist-two\nnode\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
+        b"map-empty\nlist-two\nmap-empty\nlist-two\nmap-empty\nlist-two\n",
     );
+}
+
+#[path = "scalar/read_then_clear.rs"]
+mod read_then_clear;
+
+#[test]
+fn nullable_literal_overwrite_keeps_old_owner_drop_and_actual_null_edge() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::Operation,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+    let source = r#"
+class Node {}
+fun observe(value: Node): Unit { println("unexpected node") }
+fun f(own input: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> { println("skip") }
+        else -> {
+            x = null
+            if (x != null) { observe(x) }
+            println("clear")
+        }
+    }
+}
+fun main(): Unit { f(Node()); f(null) }
+"#;
+    let (root, root_routes) = super::routing::routes_from_entry(source, "main");
+    let unit = UnitSource::analyze("nullable-literal-overwrite.ko", source).unwrap();
+    let (memory, memory_routes) =
+        observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+    let (memory, entry) = memory.unwrap();
+    let root = root.unwrap();
+    for (program, routes) in [(&root, root_routes), (&memory, memory_routes)] {
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|op| matches!(op.operation, Operation::NullableIsNull { .. }))
+                .count(),
+            1,
+            "original subject is a presence test"
+        );
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|op| matches!(op.operation, Operation::NullableNull { .. }))
+                .count(),
+            1,
+            "the replacement instantiates its own null"
+        );
+        crate::ssa::verify::verify_program(program).unwrap();
+        crate::llvm::render_verified_program(program).unwrap();
+    }
+    let llvm = crate::llvm::render_verified_program_with_entry(&memory, entry).unwrap();
+    assert_success(
+        &run_counted_allocations_in_order(&llvm, &[0]),
+        b"clear\nskip\n",
+    );
+
+    // A payload read of the old subject before replacement is not a presence-only write.
+    let payload_first = source.replace(
+        "            x = null",
+        "            observe(x)\n            x = null",
+    );
+    read_then_clear::check_read_then_clear_frontend_facts(&payload_first);
+}
+
+#[test]
+fn nullable_rebinding_refines_with_or_without_container_families() {
+    let input = MIXED_NULLABLE_REPLACEMENT_SOURCE;
+    let start = input.find("    val map = ").unwrap();
+    let replacement = input.find("    var x = input").unwrap();
+    let closing = input.find("\n}\nfun main").unwrap();
+    let variant = |prefix: &str, body: &str| {
+        format!("{}{}{}{}", &input[..start], prefix, body, &input[closing..])
+    };
+    let branches = &input[replacement..closing];
+    for (name, source, expected_route, expected_stdout) in [
+        (
+            "replacement without families",
+            variant("", branches),
+            true,
+            b"node\n".as_slice(),
+        ),
+        (
+            "families without nullable control",
+            variant(&input[start..replacement], ""),
+            true,
+            b"map-empty\nlist-two\nmap-empty\nlist-two\nmap-empty\nlist-two\n".as_slice(),
+        ),
+    ] {
+        let (result, routes) = super::routing::routes_from_entry(&source, "main");
+        let program = result.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        assert_eq!(routes.contains(&function.name), expected_route, "{name}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let output =
+            crate::native_tests::emit_link_and_run("mixed-route-control.ko", &source, "main");
+        crate::native_tests::boxed_enum_tests::assert_success(&output, expected_stdout);
+    }
+}
+
+#[test]
+fn nullable_subject_rebinding_keeps_replacement_and_fresh_guard_separate() {
+    let source = r#"
+class Node {}
+fun observe(value: Node): Unit { println("node") }
+fun f(own input: Node?, own replacement: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> {}
+        else -> {
+            x = replacement
+            if (x != null) { observe(x) }
+        }
+    }
+}
+fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
+"#;
+    let guard = "            if (x != null) { observe(x) }";
+    let inside_write =
+        "    when (x) {\n        null -> {}\n        else -> {\n            x = replacement";
+    let outside_write =
+        "    x = replacement\n    when (x) {\n        null -> {}\n        else -> {";
+    for (candidate, expected_refine) in [
+        (source.replace(guard, ""), true),
+        (source.to_owned(), true),
+        (
+            source
+                .replace(inside_write, outside_write)
+                .replace(guard, "            observe(x)"),
+            true,
+        ),
+    ] {
+        let (result, routes) = super::routing::routes_from_entry(&candidate, "main");
+        let program = result.unwrap();
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        assert_eq!(routes.contains(&function.name), expected_refine);
+        crate::ssa::verify::verify_program(&program).unwrap();
+    }
+}
+
+#[test]
+fn nullable_subject_replacement_drops_old_and_new_owners_once_on_real_edges() {
+    use crate::{
+        native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
+        },
+        ssa::model::Operation,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = r#"
+class Node(val label: String) {}
+fun observe(value: Node): Unit { println(value.label) }
+fun f(own input: Node?, own replacement: Node?): Unit {
+    var x = input
+    when (x) {
+        null -> {}
+        else -> {
+            x = replacement
+            if (x != null) { observe(x) }
+        }
+    }
+}
+fun main(): Unit {
+    f(Node("old-present"), Node("new-present"))
+    f(Node("old-null-rhs"), null)
+    f(null, Node("unused-rhs"))
+}
+"#;
+    let (rooted, routes) = super::routing::routes_from_entry(source, "main");
+    let unit = UnitSource::analyze("nullable-replace-owners.ko", source).unwrap();
+    let (memory, memory_routes) =
+        observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+    for (program, routes) in [
+        (rooted.unwrap(), routes),
+        (memory.unwrap().0, memory_routes),
+    ] {
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        assert!(routes.contains(&function.name), "{routes:?}");
+        assert_eq!(
+            function
+                .instructions
+                .iter()
+                .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
+                .count(),
+            1,
+            "only the original subject uses a pure presence test; the new payload needs its own proof"
+        );
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("main", SymbolKind::Function))
+        .unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    let output = run_counted_allocations_in_order(&llvm, &[0, 1, 2, 3]);
+    assert_success(&output, b"new-present\n");
+}
+
+mod owned_generic;
+
+mod bare_loop;
+
+mod local_compound;
+
+mod owned_string_return;
+
+mod string_concat_return;
+
+mod string_borrow_binary;
+
+#[test]
+fn ordinary_borrowed_class_scalar_field_uses_the_entry_loan_without_an_anchor() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for body in ["{ val anchor: Int? = null; return tag.n }", "= tag.n"] {
+        let source = format!("class Tag(val n: Int)\nfun f(tag: Tag): Int {body}");
+        let (result, routed) = super::route(&source);
+        let program = result.expect("ordinary Unit field read lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(routed, "borrowed scalar field should refine: {source}");
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let [EntityId::Loan(input)] = function
+            .block(function.entry_block().unwrap())
+            .unwrap()
+            .parameters
+            .as_slice()
+        else {
+            panic!("original borrowed parameter")
+        };
+        let operations: Vec<_> = function
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction.operation {
+                Operation::HeapFieldRead { receiver, field } => Some((receiver, field)),
+                Operation::BorrowBegin { .. }
+                | Operation::BorrowEnd { .. }
+                | Operation::Drop { .. } => panic!("local lifetime action on borrowed parameter"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(operations, [(*input, 0)]);
+    }
+}
+
+#[test]
+fn empty_owned_packet_sink_refines_and_drops_the_entry_owner_once() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for body in ["{ val anchor: Int? = null }", "{}"] {
+        let source =
+            format!("class Packet(val text: String)\nfun f(own item: Packet): Unit {body}");
+        let (result, routed) = super::route(&source);
+        let program = result.expect("ordinary Unit empty sink lowers");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(routed, "actual owned sink should refine: {source}");
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let block = f.block(f.entry_block().unwrap()).unwrap();
+        let [EntityId::Value(owner)] = block.parameters.as_slice() else {
+            panic!("one original owner")
+        };
+        let drops: Vec<_> = f
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::Drop { .. }))
+            .collect();
+        let [drop] = drops.as_slice() else {
+            panic!("one actual Drop")
+        };
+        assert_eq!(drop.operation, Operation::Drop { owner: *owner });
+        assert_eq!(
+            drop.block, block.id,
+            "the frontend entry obligation is applied at entry"
+        );
+    }
 }

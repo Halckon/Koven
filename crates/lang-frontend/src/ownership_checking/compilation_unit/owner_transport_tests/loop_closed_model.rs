@@ -359,7 +359,8 @@ fn parameter_capture_and_branch_catalogs_do_not_grant_closed_loop_admission() {
         "fun body(): Unit { val input = \"source\"; val closure = move { input } }",
         "fun body(flag: Boolean): Unit { if (flag) { val left = \"left\" } else { val right = \"right\" } }",
     ] {
-        let body = ClosedBody::from_source(source);
+        let legal = super::read_only_capture::clone_capture_return(source);
+        let body = ClosedBody::from_source(&legal);
         assert_eq!(body.catalog.status(), UnitOwnerObservationStatus::Complete);
         assert!(body.catalog.is_consistent());
         assert!(body.prefix(0).is_none());

@@ -1,20 +1,18 @@
 //! SPEC-0328 ordinary source probes: no fabricated facts or language execution.
-//! Positive ranges and endpoint rejection use Unit only; public API rejections retain Single.
+//! Compare real Unit layouts and freeze source rejection diagnostics independently.
 #[path = "integer_range_values/builtin_argument_diagnostics.rs"]
 mod builtin_argument_diagnostics;
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail, Severity},
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     parser::{BinaryOperator, Expression, parse_file},
     source::{SourceMap, Span},
     type_checking::{
-        BuiltinType, Copyability, FinalTypeAdmissionError, IntegerRangeOperationKind, TypeKind,
-        UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_compilation_unit_types, check_types,
-        complete_compilation_unit_types, complete_file_types, standard_environments,
+        BuiltinType, Copyability, FinalTypeAdmissionError, IntegerRangeOperationKind,
+        UnitExpressionId, UnitTypeKind, UnitTypeRefId, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -36,22 +34,7 @@ struct Observation {
     complete: Option<Result<(), FinalTypeAdmissionError>>,
 }
 
-fn observe(text: &str, root_text: &str, annotation: Option<&str>) -> Vec<Observation> {
-    observe_modes(text, root_text, annotation, true)
-}
-
-// Positive callers freeze the former comparator values independently of either Unit mode.
-// Public API rejection callers still use observe and retain their independent Single witness.
 fn observe_units(text: &str, root_text: &str, annotation: Option<&str>) -> Vec<Observation> {
-    observe_modes(text, root_text, annotation, false)
-}
-
-fn observe_modes(
-    text: &str,
-    root_text: &str,
-    annotation: Option<&str>,
-    include_single: bool,
-) -> Vec<Observation> {
     let mut sources = SourceMap::new();
     let source = sources.add_source("range.ko", text).expect("source");
     let lexed = lex(&sources, source).expect("lex API");
@@ -89,47 +72,6 @@ fn observe_modes(
     });
     let (environment, types) = standard_environments();
     let mut result = Vec::new();
-    if include_single {
-        let names = resolve_names(&sources, &file, &environment).expect("single names API");
-        let typed = check_types(&sources, &file, &names, &types).expect("single raw API");
-        let root_type = typed.expression_type(root_id);
-        let kind = root_type.and_then(|id| typed.types().get(id));
-        let single = Observation {
-            mode: "single",
-            root: root_node.span(),
-            operator_span,
-            range_fact_valid: typed.integer_range_operation(root_id).map(|fact| {
-                binary.is_some_and(|(left, right, operator, _)| {
-                    fact.expression() == root_id
-                        && fact.left() == left
-                        && fact.right() == right
-                        && Some(fact.kind()) == range_kind(operator)
-                        && typed.expression_type(left) == Some(fact.left_type())
-                        && typed.expression_type(right) == Some(fact.right_type())
-                        && root_type == Some(fact.result_type())
-                })
-            }),
-            range_fact_count: typed.integer_range_operations().len(),
-            names: names.diagnostics().to_vec(),
-            raw: Some(typed.diagnostics().to_vec()),
-            shape: Some(format!("{kind:?}")),
-            resolved: matches!(kind, Some(kind) if !matches!(kind, TypeKind::Error | TypeKind::Deferred(_))),
-            boolean: matches!(kind, Some(TypeKind::Builtin(BuiltinType::Boolean))),
-            builtin: match kind {
-                Some(TypeKind::Builtin(builtin)) => Some(*builtin),
-                _ => None,
-            },
-            copyable: root_type.and_then(|id| typed.copyability(id)) == Some(Copyability::Copyable),
-            matches_annotation: annotation_id
-                .map(|id| root_type.is_some() && root_type == typed.type_ref_type(id)),
-            complete: Some(
-                complete_file_types(&sources, &file, &names, &types, &typed).map(|complete| {
-                    assert!(complete.is_same_analysis(&typed));
-                }),
-            ),
-        };
-        result.push(single);
-    }
     // Both Unit descriptors reuse the exact SourceMap, SourceId and parsed AST above.
     for (mode, input) in [
         (
@@ -217,12 +159,9 @@ fn observe_modes(
         if let Some(first) = result.first() {
             assert_same_observation(first, &unit);
         }
-        if result.len() == 2 {
-            assert_same_observation(&result[1], &unit);
-        }
         result.push(unit);
     }
-    assert_eq!(result.len(), if include_single { 3 } else { 2 });
+    assert_eq!(result.len(), 2);
     for observation in &result {
         println!(
             "SOURCE {text:?} ROOT {root_text:?} MODE {} SPAN {:?} SHAPE {:?} OBS {observation:?}",
@@ -234,12 +173,21 @@ fn observe_modes(
 
 // Compare full Diagnostic values (including message, severity, labels and notes),
 // not a code-only projection. Internal admission errors are never accepted as parity.
-fn assert_same_observation(single: &Observation, unit: &Observation) {
-    assert_eq!(unit.root, single.root, "{unit:?}");
-    assert_eq!(unit.operator_span, single.operator_span, "{unit:?}");
-    assert_eq!(unit.names, single.names, "full name diagnostics: {unit:?}");
-    assert_eq!(unit.raw, single.raw, "full raw diagnostics: {unit:?}");
-    match (&single.complete, &unit.complete) {
+fn assert_same_observation(expected_layout: &Observation, unit: &Observation) {
+    assert_eq!(unit.root, expected_layout.root, "{unit:?}");
+    assert_eq!(
+        unit.operator_span, expected_layout.operator_span,
+        "{unit:?}"
+    );
+    assert_eq!(
+        unit.names, expected_layout.names,
+        "full name diagnostics: {unit:?}"
+    );
+    assert_eq!(
+        unit.raw, expected_layout.raw,
+        "full raw diagnostics: {unit:?}"
+    );
+    match (&expected_layout.complete, &unit.complete) {
         (Some(Ok(())), Some(Ok(()))) => {}
         (
             Some(Err(FinalTypeAdmissionError::Diagnostics(expected))),
@@ -247,16 +195,22 @@ fn assert_same_observation(single: &Observation, unit: &Observation) {
         ) => {
             assert_eq!(actual, expected, "full final diagnostics: {unit:?}");
         }
-        _ => panic!("final admission mismatch or internal failure: {single:?} / {unit:?}"),
+        _ => panic!("final admission mismatch or internal failure: {expected_layout:?} / {unit:?}"),
     }
-    assert_eq!(unit.range_fact_valid, single.range_fact_valid, "{unit:?}");
-    assert_eq!(unit.range_fact_count, single.range_fact_count, "{unit:?}");
-    assert_eq!(unit.resolved, single.resolved, "{unit:?}");
-    assert_eq!(unit.boolean, single.boolean, "{unit:?}");
-    assert_eq!(unit.builtin, single.builtin, "{unit:?}");
-    assert_eq!(unit.copyable, single.copyable, "{unit:?}");
     assert_eq!(
-        unit.matches_annotation, single.matches_annotation,
+        unit.range_fact_valid, expected_layout.range_fact_valid,
+        "{unit:?}"
+    );
+    assert_eq!(
+        unit.range_fact_count, expected_layout.range_fact_count,
+        "{unit:?}"
+    );
+    assert_eq!(unit.resolved, expected_layout.resolved, "{unit:?}");
+    assert_eq!(unit.boolean, expected_layout.boolean, "{unit:?}");
+    assert_eq!(unit.builtin, expected_layout.builtin, "{unit:?}");
+    assert_eq!(unit.copyable, expected_layout.copyable, "{unit:?}");
+    assert_eq!(
+        unit.matches_annotation, expected_layout.matches_annotation,
         "{unit:?}"
     );
 }
@@ -655,7 +609,7 @@ fn rejected_api(
     span_text: &str,
 ) -> Vec<(Observation, String, std::ops::Range<usize>)> {
     let start = text.rfind(span_text).expect("diagnostic source token");
-    observe(text, root, None)
+    observe_units(text, root, None)
         .into_iter()
         .map(|observation| {
             let span = start..start + span_text.len();

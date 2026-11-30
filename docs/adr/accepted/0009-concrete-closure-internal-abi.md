@@ -77,6 +77,10 @@ drop glue 和 LLVM adapter 中，同一源码函数类型可能获得互不兼�
   若现行 guide 的完整一等函数值验收最终需要 existential closure coercion，应先由新 guide / ADR
   明确其所有权与 drop ABI，再取代本记录的这一边界。
 
+- 唯一例外见 [ADR-0034 §4.1](0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外)：
+  可验证的一次内部同步直达 owning 调用可使用密封的调用方栈槽及配对 invoke/dispose。
+  它不是可储存、返回、转发或跨布局合流的 existential 值，不改变上述限制或公开 ABI。
+
 ## 替代方案
 
 ### 统一 heap-allocated type-erased environment

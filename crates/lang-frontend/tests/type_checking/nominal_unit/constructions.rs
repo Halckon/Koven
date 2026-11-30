@@ -87,3 +87,106 @@ fn expected_result_and_intrinsic_box_complete_construction_instances() {
         assert!(typed.calls().is_empty());
     }
 }
+
+#[test]
+fn nullable_expected_types_drive_constructors_containers_and_integer_literals_in_both_unit_entries()
+{
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                class Marker<T> {}
+                fun bareEnum(): Maybe<Int>? = Maybe.None
+                fun branchEnum(flag: Boolean): Maybe<Int>? = if (flag) null else Maybe.None
+                fun emptyCtor(): Marker<Int>? = Marker()
+                fun emptyList(): List<Int>? = listOf()
+                fun emptyArray(): Array<Int>? = arrayOf()
+                fun contextualBytes(): List<Byte>? = listOf(1)
+                fun signedByte(): Byte? = 1
+                fun minByte(): Byte? = -128
+                fun unsignedByte(): UByte? = 255u";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 3);
+        assert_eq!(typed.container_constructions().len(), 3);
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn nullable_expected_integer_overflow_still_reports_range_error_in_both_unit_entries() {
+    let text = "fun overflow(): Byte? = 128";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0090"]);
+    }
+}
+
+#[test]
+fn expected_type_seeds_generic_constructor_arguments_in_both_unit_entries() {
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                fun someList(): Maybe<List<Int>> = Maybe.Some(listOf())
+                fun someNull(): Maybe<Int?> = Maybe.Some(null)
+                fun someByte(): Maybe<Byte> = Maybe.Some(1)
+                fun nullableSomeList(): Maybe<List<Int>?>? = Maybe.Some(listOf())
+                fun holderList(): Holder<List<Int>> = Holder(listOf())
+                fun holderNull(): Holder<Int?> = Holder(null)
+                fun holderByte(): Holder<Byte> = Holder(1)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 7);
+        assert_eq!(typed.container_constructions().len(), 3);
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn expected_type_seeded_generic_constructor_rejects_bad_arguments_in_both_unit_entries() {
+    let text = "value class Holder<T>(val item: T)
+                fun wrongType(): Holder<Int> = Holder(\"hi\")
+                fun overflowByte(): Holder<Byte> = Holder(128)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0084", "L0090"]);
+    }
+}
+
+#[test]
+fn nested_same_nominal_generics_pass_layout_and_capability_checks_in_both_unit_entries() {
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                value class PairOfMaybe(val x: Maybe<Maybe<Int>>)
+                value class CopyOnly<T: Copyable>(val item: T)
+                value class SendOnly<T: Transferable>(val item: T)
+                class Node<T>(val next: Node<T>?, val item: T)
+                fun pair(): PairOfMaybe = PairOfMaybe(Maybe.Some(Maybe.None))
+                fun copyMaybe(): CopyOnly<Maybe<Maybe<Int>>> = CopyOnly(Maybe.Some(Maybe.Some(1)))
+                fun copyHolder(): CopyOnly<Holder<Holder<Int>>> = CopyOnly(Holder(Holder(1)))
+                fun sendMaybe(x: SendOnly<Maybe<Maybe<Int>>>): SendOnly<Maybe<Maybe<Int>>> = x
+                fun sendNode(x: SendOnly<Node<Node<Int>>>): SendOnly<Node<Node<Int>>> = x";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn nested_same_nominal_generics_still_reject_invalid_bounds_and_cycles_in_both_unit_entries() {
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Wrap<T>(val item: T)
+                value class Bad(val w: Wrap<Wrap<Bad>>)
+                value class CopyOnly<T: Copyable>(val item: T)
+                class Node<T>(val next: Node<T>?, val item: T)
+                fun <T: Transferable> send(x: T) {}
+                fun badCopy(x: CopyOnly<Maybe<Maybe<String>>>) {}
+                fun badSendMaybe(v: Maybe<Maybe<Rc<Int>>>) { send(v) }
+                fun badSendNode(v: Node<Node<Rc<Int>>>) { send(v) }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            codes(typed.diagnostics()),
+            ["L0116", "L0115", "L0141", "L0141"]
+        );
+    }
+}

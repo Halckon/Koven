@@ -9,6 +9,37 @@ use crate::{
 
 use super::{Checker, ExpressionUse, Flows, State, flow::merge_optional_state};
 
+/// Normal successors of an evaluated selector. Abrupt flow stays with the caller.
+pub(super) struct SelectorEdges<T> {
+    pub(super) matched: Option<T>,
+    pub(super) missed: Option<T>,
+}
+
+impl<T: Clone> SelectorEdges<T> {
+    /// A selector that has only an undifferentiated normal state uses that state
+    /// on both possible outcomes, never an invented state on an unreachable one.
+    pub(super) fn from_normal(normal: Option<T>, (can_match, can_miss): (bool, bool)) -> Self {
+        match (can_match, can_miss) {
+            (true, true) => Self {
+                matched: normal.clone(),
+                missed: normal,
+            },
+            (true, false) => Self {
+                matched: normal,
+                missed: None,
+            },
+            (false, true) => Self {
+                matched: None,
+                missed: normal,
+            },
+            (false, false) => Self {
+                matched: None,
+                missed: None,
+            },
+        }
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn check_if(
         &mut self,
@@ -26,32 +57,222 @@ impl Checker<'_> {
         if let Some(entry) = &original {
             unchanged &= self.prefix_unchanged(entry, &prefix);
         }
-        let Some(mut base) = prefix.next.take() else {
+        let Some(base) = prefix.next.take() else {
             return Ok(prefix);
         };
         let (then_branch, else_branch) = arms;
         let (reaches_then, reaches_else) = self.ordinary_condition_outcomes(condition);
         unchanged &= reaches_then && reaches_else;
-        if reaches_then {
-            let mut then_state = base.clone();
-            self.release_exclusive_branch(control, 0, &mut then_state);
-            let flows = self.check_control_body(then_branch, then_state, branch_usage, escaping)?;
-            if let Some(entry) = &original {
-                unchanged &= self.prefix_unchanged(entry, &flows);
+        let range_entry = self
+            .range_join_arm
+            .as_ref()
+            .filter(|arm| arm.control == control && reaches_then && reaches_else)
+            .and_then(|arm| arm.original_loan(&base))
+            .cloned();
+        let independent_entry = self
+            .independent_range_arm
+            .as_ref()
+            .filter(|arm| arm.control() == control && reaches_then && reaches_else)
+            .and_then(|arm| arm.loan(&base))
+            .cloned();
+        let mut independent_arms = [false; 2];
+        let mut range_arms = [false; 2];
+        let alias_entry = self
+            .alias_range_replacement
+            .as_ref()
+            .filter(|site| site.control == control && reaches_then && reaches_else)
+            .and_then(|site| site.loans(self, &base));
+        let mut alias_arms = [false; 2];
+        let selected_capture = self
+            .guarded_capture_site
+            .filter(|site| site.control == self.unit_expression(control));
+        let diagnostic_count = self.diagnostics.len();
+        let computed = self
+            .computed_callee_site
+            .as_ref()
+            .filter(|site| site.split == self.unit_expression(control))
+            .cloned();
+        let mut computed_arms = [None, None];
+        let mut capture_arms = [None, None];
+        let mut check_arm = |checker: &mut Self,
+                             index,
+                             body: Option<StatementId>,
+                             mut state: State| {
+            let delivery_start = checker.value_deliveries.len();
+            checker.release_branch_captures(control, index, &mut state);
+            let scoped =
+                body.and_then(|body| checker.conditional_else_scope(control, index, body, &state));
+            let flows = if let Some((outer, scope)) = scoped {
+                let carrier = scope.carrier;
+                let previous = checker.inline_range.replace(scope);
+                let previous_allowed = checker.allowed_borrow_call.replace(carrier);
+                let loan_start = checker.loans.len();
+                let diagnostics = checker.diagnostics.len();
+                let inner = checker.check_control_body(
+                    body.unwrap(),
+                    state,
+                    ExpressionUse::Place {
+                        parameter_span: None,
+                    },
+                    escaping,
+                );
+                let result = inner.map(|mut flows| {
+                    if flows.next.is_some()
+                        && checker.diagnostics.len() == diagnostics
+                        && checker
+                            .inline_range
+                            .as_ref()
+                            .is_some_and(|range| range.loan.is_some())
+                        && let Some(handoff) = checker.record_range_use(
+                            carrier,
+                            crate::ownership_checking::RangeUseSite::Call(
+                                checker.unit_expression(outer),
+                            ),
+                            loan_start,
+                        )
+                    {
+                        handoff.continue_to(
+                            super::ActiveLoanOwner::Call(checker.unit_expression(outer)),
+                            &mut flows,
+                        );
+                        checker.capture_conditional_else(control, carrier);
+                    }
+                    flows
+                });
+                checker.inline_range = previous;
+                checker.allowed_borrow_call = previous_allowed;
+                result?
+            } else if let Some(body) = body {
+                if let Some((outer, right)) =
+                    checker.range_first_list_arm(control, index, body, &state)
+                {
+                    checker.check_range_first_list_arm(outer, control, right, body, state)?
+                } else {
+                    checker.check_control_body(body, state, branch_usage, escaping)?
+                }
+            } else {
+                Flows::next(state)
+            };
+            if let Some((entry, arm)) = independent_entry
+                .as_ref()
+                .zip(checker.independent_range_arm.as_ref())
+            {
+                independent_arms[index] = arm.verifies(
+                    index,
+                    entry,
+                    &flows,
+                    &checker.value_deliveries[delivery_start..],
+                );
             }
-            prefix.merge(flows);
+            if let Some((entry, arm)) = range_entry.as_ref().zip(checker.range_join_arm.as_ref()) {
+                range_arms[index] = arm.verifies_arm(
+                    index,
+                    entry,
+                    &flows,
+                    &checker.value_deliveries[delivery_start..],
+                );
+            }
+            if let Some((entry, site)) = alias_entry
+                .as_ref()
+                .zip(checker.alias_range_replacement.as_ref())
+            {
+                alias_arms[index] = site.verifies(checker, index, entry, &flows, delivery_start);
+            }
+            if let Some(entry) = &original {
+                unchanged &= checker.prefix_unchanged(entry, &flows);
+            }
+            let split = checker.unit_expression(control);
+            if let Some(chosen) = checker
+                .test_state
+                .selected_owned_loop
+                .as_deref_mut()
+                .filter(|c| c.split(split))
+            {
+                use super::drop_planner::finite_selected_loop_plan::Stage;
+                chosen.flow(
+                    if index == 0 {
+                        Stage::TrueArm
+                    } else {
+                        Stage::FalseArm
+                    },
+                    &flows,
+                );
+            }
+            if let Some(prefix) = &mut checker.named_callable_prefix {
+                prefix.arm(split, index, &flows);
+            }
+            checker.observe_callback_arm(split, index, &flows);
+            checker.conditional_alias_arm(split, index, &flows);
+            if checker.diagnostics.len() == diagnostic_count {
+                checker.observe_conditional_for_arm(control, index, flows.next.as_ref());
+            }
+            checker.previous_pick_arm(split, index, &flows);
+            checker.replacement_choice.observe_arm(split, index, &flows);
+            computed_arms[index] = computed.as_ref().and_then(|site| site.arm(index, &flows));
+            capture_arms[index] = selected_capture.and_then(|site| site.arm(index, &flows));
+            #[cfg(test)]
+            let selected = super::tests::selected_capture_probe::branch(split, index, &flows);
+            #[cfg(not(test))]
+            let selected = true;
+            if selected {
+                prefix.merge(flows);
+            }
+            Ok::<(), OwnershipCheckingError>(())
+        };
+        if reaches_then {
+            check_arm(self, 0, Some(then_branch), base.clone())?;
         }
         if reaches_else {
-            self.release_exclusive_branch(control, 1, &mut base);
-            let flows = if let Some(else_branch) = else_branch {
-                self.check_control_body(else_branch, base, branch_usage, escaping)?
-            } else {
-                Flows::next(base)
-            };
-            if let Some(entry) = &original {
-                unchanged &= self.prefix_unchanged(entry, &flows);
-            }
-            prefix.merge(flows);
+            check_arm(self, 1, else_branch, base)?;
+        }
+        if let Some((entry, arm)) = range_entry.as_ref().zip(self.range_join_arm.as_mut()) {
+            arm.proven = range_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix
+                    .next
+                    .as_ref()
+                    .and_then(|state| arm.original_loan(state))
+                    == Some(entry);
+        }
+        if let Some((entry, arm)) = independent_entry
+            .as_ref()
+            .zip(self.independent_range_arm.as_mut())
+        {
+            arm.proven = independent_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix.next.as_ref().and_then(|state| arm.loan(state)) == Some(entry);
+        }
+        if let Some((entry, site)) = alias_entry
+            .as_ref()
+            .zip(self.alias_range_replacement.as_ref())
+        {
+            let ok = alias_arms == [true, true]
+                && self.diagnostics.len() == diagnostic_count
+                && prefix
+                    .next
+                    .as_ref()
+                    .and_then(|state| site.loans(self, state))
+                    .as_ref()
+                    == Some(entry);
+            self.alias_range_replacement.as_mut().unwrap().proven = ok;
+        }
+        if computed.is_some()
+            && let Some(site) = &mut self.computed_callee_site
+        {
+            site.observe(computed_arms);
+        }
+        if let Some(site) = selected_capture {
+            let pair = (self.diagnostics.len() == diagnostic_count)
+                .then(|| site.pair(capture_arms))
+                .flatten();
+            self.guarded_capture_inputs
+                .entry(site.control)
+                .and_modify(|prior| {
+                    if *prior != pair {
+                        *prior = None;
+                    }
+                })
+                .or_insert(pair);
         }
         if unchanged && let (Some(plan), Some(entry)) = (candidate, original) {
             self.prefix_complete(plan, entry);
@@ -119,13 +340,16 @@ impl Checker<'_> {
                     } else {
                         (true, true)
                     };
-                    let next = flows.next.take();
-                    if can_match {
-                        merge_optional_state(&mut body_state, next.clone());
-                    }
-                    if can_miss {
-                        condition_state = next;
-                    }
+                    self.observe_alias_when_selector(
+                        control_id,
+                        expression,
+                        (can_match, can_miss),
+                        flows.next.is_some(),
+                    );
+                    let edges =
+                        SelectorEdges::from_normal(flows.next.take(), (can_match, can_miss));
+                    merge_optional_state(&mut body_state, edges.matched);
+                    condition_state = edges.missed;
                     prefix.merge(flows);
                 } else {
                     merge_optional_state(&mut body_state, Some(current.clone()));
@@ -149,7 +373,7 @@ impl Checker<'_> {
             unmatched = next;
         }
         if closed_after.is_none() {
-            self.release_exclusive_branch(control, entries.len(), &mut unmatched);
+            self.release_branch_captures(control, entries.len(), &mut unmatched);
             branches.merge(Flows::next(unmatched));
         }
         prefix.merge(branches);
@@ -240,18 +464,22 @@ impl Checker<'_> {
                 self.check_expression_with_escape(expression, state, usage, true)
             }
             _ => {
-                let diagnostic_count = self.diagnostics.len();
+                let diagnostics = self.diagnostics.len();
                 self.reject_borrowed_closure_escape(expression, &state)?;
-                let flows = self.check_expression(expression, state, usage)?;
-                if self.diagnostics.len() == diagnostic_count
-                    && let Some(next) = &flows.next
-                    && let Some(witnesses) = next
-                        .escape_witnesses
-                        .results
-                        .get(&self.unit_expression(expression))
-                    && !witnesses.is_empty()
+                // Keep traversing an already-rejected value for diagnostics, but
+                // do not perform its rejected ownership transfer as well.
+                let usage = if self.diagnostics.len() != diagnostics
+                    && matches!(usage, ExpressionUse::Consume { .. })
                 {
-                    self.reject_borrowed_closure_roots(expression, next, witnesses.clone())?;
+                    ExpressionUse::Read
+                } else {
+                    usage
+                };
+                let flows = self.check_expression(expression, state, usage)?;
+                if self.diagnostics.len() == diagnostics
+                    && let Some(next) = &flows.next
+                {
+                    self.reject_result_escape_witness(expression, next)?;
                 }
                 Ok(flows)
             }

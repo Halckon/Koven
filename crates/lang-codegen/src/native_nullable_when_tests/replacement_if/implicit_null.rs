@@ -454,7 +454,7 @@ fun entry(): Unit {
 }
 
 #[test]
-fn compatibility_local_nullable_layout_survives_other_callable_demands() {
+fn local_nullable_layout_survives_sibling_demands_on_both_routes() {
     let template = r#"class Node {}
 class Guard { deinit() { println("drop guard") } }
 fun observe(node: Node): Unit { println("observe") }
@@ -503,22 +503,44 @@ fun entry(): Unit {
             (&touch[..], "touch(null)", ""),
             (&lookup[..], "lookup()", "map hit\nmap miss\n"),
         ] {
-            let path = "compatibility-inline-nullable-local.ko";
-            let text = template
+            let plain = template
                 .replace("TYPE", ty)
                 .replace("VALUE", value)
                 .replace("SIBLING", sibling)
                 .replace("CALL", call);
-            let source = checked(path, &text);
-            let entry = source.declaration("entry", SymbolKind::Function);
-            let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
-            let (program, _) = result.expect("the local must demand its own layout");
-            assert!(!routed.contains(&function(&source, &program, "run").name));
-            verify_program(&program).expect("original Unit SSA verifies");
-            let output = crate::native_tests::emit_link_and_run(path, &text, "entry");
-            let expected =
-                format!("{first_output}{status}\ndrop guard\nobserve\n{status}\ndrop guard\n");
-            crate::native_tests::boxed_enum_tests::assert_success(&output, expected.as_bytes());
+            let reads_old_payload = plain.replacen(
+                "            x = replacement",
+                "            observe(x)
+            x = replacement",
+                1,
+            );
+            assert_ne!(plain, reads_old_payload);
+            for (text, path, refine, old_read) in [
+                (&plain, "refined-inline-nullable-local.ko", true, ""),
+                (
+                    &reads_old_payload,
+                    "compatibility-inline-nullable-local.ko",
+                    false,
+                    "observe
+",
+                ),
+            ] {
+                let source = checked(path, text);
+                let entry = source.declaration("entry", SymbolKind::Function);
+                let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
+                let (program, _) = result.expect("the local must demand its own layout");
+                assert_eq!(
+                    routed.contains(&function(&source, &program, "run").name),
+                    refine,
+                    "{path}: {routed:?}"
+                );
+                verify_program(&program).expect("original Unit SSA verifies");
+                let output = crate::native_tests::emit_link_and_run(path, text, "entry");
+                let expected = format!(
+                    "{first_output}{old_read}{status}\ndrop guard\n{old_read}observe\n{status}\ndrop guard\n"
+                );
+                crate::native_tests::boxed_enum_tests::assert_success(&output, expected.as_bytes());
+            }
         }
     }
 }

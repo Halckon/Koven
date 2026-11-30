@@ -130,6 +130,9 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         normal_writes: Option<&mut Option<LogicalNormalWrites>>,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        if expression.operator == BinaryOperator::Elvis {
+            return self.check_elvis(source, expression, expected, expected_span, return_type);
+        }
         let BinaryExpression {
             expression,
             left,
@@ -137,17 +140,6 @@ impl BodyChecker<'_> {
             operator_span,
             right,
         } = expression;
-        if operator == BinaryOperator::Elvis {
-            return self.check_elvis(
-                source,
-                left,
-                operator_span,
-                right,
-                expected,
-                expected_span,
-                return_type,
-            );
-        }
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
@@ -399,7 +391,9 @@ impl BodyChecker<'_> {
                 self.flow_versions.share_versions_from(&entry.versions);
                 return std::mem::replace(&mut self.flow_facts, entry.facts.clone());
             }
-            let entered = self.flow_facts.with_conditions(right_entry);
+            let entered = self
+                .flow_facts
+                .with_conditions(self.signatures.types(), right_entry);
             let baseline = std::mem::replace(&mut self.flow_facts, entered);
             if let Some(BypassedWrites {
                 before,
@@ -707,17 +701,22 @@ impl BodyChecker<'_> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_elvis(
         &mut self,
         source: SourceUnitId,
-        left: crate::ast::ExpressionId,
-        operator_span: Span,
-        right: crate::ast::ExpressionId,
+        expression: BinaryExpression,
         expected: Option<UnitTypeId>,
         expected_span: Option<Span>,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let BinaryExpression {
+            expression,
+            left,
+            operator_span,
+            right,
+            ..
+        } = expression;
+        let expression = UnitExpressionId::new(source, expression);
         let left_result = self.check_expression(source, left, None, None, return_type)?;
         let (inner, left_can_bypass_right) = match self.signatures.types().get(left_result.ty) {
             Some(crate::type_checking::UnitTypeKind::Nullable(inner)) => {
@@ -745,15 +744,21 @@ impl BodyChecker<'_> {
         let right_expected = inner.filter(|inner| !self.is_builtin(*inner, BuiltinType::Nothing));
         let bypass =
             left_can_bypass_right.then(|| (self.flow_facts.clone(), self.flow_versions.clone()));
-        let right_result = self.check_expression(
-            source,
-            right,
-            right_expected.or(expected),
-            expected_span,
-            return_type,
-        )?;
+        let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
+        let right_result =
+            self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                checker.check_expression(
+                    source,
+                    right,
+                    right_expected.or(expected),
+                    expected_span,
+                    return_type,
+                )
+            })?;
+        let right_completes =
+            left_completes && self.has_pending_expression_exit(source, right, right_result)?;
         if let Some((facts, versions)) = bypass {
-            if self.has_pending_expression_exit(source, right, right_result)? {
+            if right_completes {
                 self.flow_facts = facts.intersect(&self.flow_facts);
                 self.flow_versions = merge_flow_versions(&versions, &self.flow_versions);
             } else {
@@ -770,6 +775,18 @@ impl BodyChecker<'_> {
         } else {
             self.deferred_type(crate::type_checking::DeferredReason::ControlJoin)
         };
+        self.note_pending_exit(
+            PendingControlSite::Expression(expression),
+            left_completes && (left_can_bypass_right || right_completes),
+        );
+        if inner.is_some_and(|inner| self.is_builtin(inner, BuiltinType::Nothing))
+            && right_completes
+            && self.is_builtin(ty, BuiltinType::Boolean)
+        {
+            // A Nothing? operand has no non-null value: every result is the RHS's.
+            let edges = self.boolean_pending_edges(source, right, &self.flow_versions)?;
+            self.pending_boolean_edges.insert(expression, edges);
+        }
         Ok(ExpressionCheck {
             ty,
             falls_through: left_result.falls_through

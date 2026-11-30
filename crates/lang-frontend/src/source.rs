@@ -45,7 +45,7 @@ impl fmt::Debug for SourceId {
 /// 关联源码的半开字节范围 `[start, end)`。
 ///
 /// 行列位置不存储在 span 中，而是由 [`SourceMap::position`] 在展示边界统一计算。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
     source_id: SourceId,
     start: usize,

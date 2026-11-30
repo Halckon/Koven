@@ -686,3 +686,60 @@ fn same_file_missing_enum_case_emits_single_l0080_without_duplicate() {
     );
     assert!(names.validate().is_err());
 }
+
+#[test]
+fn nullable_expected_map_constructions_infer_key_and_value_types_in_both_unit_entries() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "nullable_map.ko",
+        "package app\n\
+         fun emptyMap(): Map<String, Int>? = mapOf()\n\
+         fun emptyMutableMap(): MutableMap<String, Int>? = mutableMapOf()\n\
+         fun branchMap(flag: Boolean): Map<String, Int>? = if (flag) null else mapOf()",
+    );
+    let (name_environment, type_environment) = standard_environments();
+    for input in [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", "app/nullable_map.ko", source, &file),
+    ] {
+        let inputs = [input];
+        let names = validated_names(&sources, &inputs, &name_environment);
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+            .expect("nullable expected map constructions type check cleanly");
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.map_constructions().len(), 3);
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn expected_type_seeds_generic_constructor_map_and_result_arguments_in_both_unit_entries() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "seeded_generic_ctor.ko",
+        "package app\n\
+         enum class Maybe<T> { Some(item: T), None }\n\
+         enum class Outcome<T, E> { Ok(value: T), Err(error: E) }\n\
+         fun someMap(): Maybe<Map<String, Int>> = Maybe.Some(mapOf())\n\
+         fun okList(): Outcome<List<Int>, String> = Outcome.Ok(listOf())\n\
+         fun okNull(): Outcome<Int?, String> = Outcome.Ok(null)\n\
+         fun okByte(): Outcome<Byte, String> = Outcome.Ok(1)",
+    );
+    let (name_environment, type_environment) = standard_environments();
+    for input in [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", "app/seeded_generic_ctor.ko", source, &file),
+    ] {
+        let inputs = [input];
+        let names = validated_names(&sources, &inputs, &name_environment);
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment)
+            .expect("seeded generic constructors type check cleanly");
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 4);
+        assert_eq!(typed.map_constructions().len(), 1);
+        assert_eq!(typed.container_constructions().len(), 1);
+        assert!(typed.validate().is_ok());
+    }
+}

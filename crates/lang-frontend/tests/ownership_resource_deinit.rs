@@ -1,17 +1,15 @@
-//! SPEC-0245: named resource owners use lexical cleanup in both frontend entries.
+//! SPEC-0245: named resource owners use lexical cleanup in both Unit input layouts.
 
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
         CompilationUnitOwnership, DropPoint, UnitDropPoint, UnitDropTarget,
-        check_compilation_unit_ownership, check_ownership,
+        check_compilation_unit_ownership,
     },
     parser::{ParsedFile, parse_file},
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -189,54 +187,6 @@ fn recursive_resource_fields_inherit_lexical_cleanup() {
     }
 }
 
-fn ownership_codes(text: &str) -> [Vec<String>; 2] {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("resource-readonly.ko", text).unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (name_env, type_env) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &name_env).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &type_env).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    let single = owned
-        .diagnostics()
-        .iter()
-        .map(|diag| diag.code().to_string())
-        .collect();
-    assert!(owned.drops().is_empty(), "invalid body published drops");
-
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "resource-readonly.ko",
-        source,
-        &parsed,
-    )];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_env)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let owned =
-        check_compilation_unit_ownership(&sources, &inputs, &names, &type_env, &typed).unwrap();
-    let unit = owned
-        .diagnostics()
-        .iter()
-        .map(|diag| diag.code().to_string())
-        .collect();
-    assert!(owned.drops().is_empty(), "invalid body published drops");
-    [single, unit]
-}
-
 #[test]
 fn deinit_cannot_consume_this_or_move_a_field() {
     for body in ["val stolen = this", "val stolen = this.payload"] {
@@ -249,19 +199,6 @@ fn deinit_cannot_consume_this_or_move_a_field() {
             );
         }
     }
-}
-
-#[test]
-fn deinit_field_mutation_keeps_the_single_unit_diagnostic_difference() {
-    // The same exclusive reborrow is covered with full diagnostics and both
-    // layouts by unit_plans::readonly_deinit_rejection_keeps_exact_diagnostics_in_both_unit_entries.
-    // Retain the assignment-only comparison until the old diagnostic surface retires.
-    let body = "this.value = 3";
-    let [single, unit] = ownership_codes(&format!(
-        "fun update(inout value: Int): Unit {{}}\nclass Guard(var value: Int) {{ deinit() {{ {body} }} }}"
-    ));
-    assert_eq!(single, ["L0135"]);
-    assert_eq!(unit, ["L0134"]);
 }
 
 #[test]
@@ -305,38 +242,11 @@ fn replacement_releases_the_old_resource_then_keeps_declaration_cleanup_order() 
     }
 }
 
-fn single_resource_deferred(text: &str) -> bool {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("resource-deferred.ko", text).unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (name_env, type_env) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &name_env).unwrap();
-    let typed = check_types(&sources, &parsed, &names, &type_env).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    let single = owned
-        .deferred()
-        .iter()
-        .any(|fact| fact.reason() == OwnershipDeferredReason::ResourceLifetime);
-    if single {
-        assert!(owned.drops().is_empty());
-    }
-    single
-}
-
 #[test]
 fn unit_conditional_resource_move_is_deferred_instead_of_released_early_or_lost() {
     let text = format!(
         "{HEADER}fun consume(own consumed: Guard): Unit {{}}\nfun run(flag: Boolean): Unit {{ val guard = Guard(); if (flag) {{ consume(guard) }}; tick() }}"
     );
-    assert!(!single_resource_deferred(&text));
     assert_eq!(
         unit_plans::resource_lifetime_deferrals(&text, Some("if (flag) { consume(guard) }")),
         [true, true]

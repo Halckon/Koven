@@ -363,6 +363,30 @@ impl Checker<'_> {
     }
 }
 
+pub(super) fn collect_validated(
+    inputs: &[super::SourceUnitInput<'_>],
+    names: &super::CompilationUnitNames,
+    typed: &super::CompilationUnitTypes,
+) -> Result<super::ConstructionDescriptors, OwnershipCheckingError> {
+    let construction_descriptors = collect_construction_descriptors(
+        typed.constructions(),
+        names.index().source_units().len(),
+    )?;
+    for source in names.index().source_units() {
+        let input = inputs
+            .iter()
+            .copied()
+            .find(|input| input.source_id() == source.source_id())
+            .ok_or(OwnershipCheckingError::InvalidUnitSource {
+                source_unit: source.id().index(),
+            })?;
+        if let Some(descriptors) = construction_descriptors.get(&source.id()) {
+            validate_constructions(input.parsed(), source.id(), typed, descriptors.values())?;
+        }
+    }
+    Ok(construction_descriptors)
+}
+
 pub(super) fn collect_construction_descriptors(
     descriptors: &[UnitConstructionDescriptor],
     source_count: usize,

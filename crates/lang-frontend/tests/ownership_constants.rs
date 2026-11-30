@@ -1,12 +1,5 @@
 //! SPEC-0208：常量读取必须复用普通值的所有权路径。
 
-use lang_frontend::{
-    name_resolution::resolve_names,
-    ownership_checking::{OwnershipCheckedFile, check_ownership},
-    source::SourceMap,
-    type_checking::{TypedFile, check_types, standard_environments},
-};
-
 #[path = "support/parser_test_assertions.rs"]
 mod parser_test_assertions;
 
@@ -22,46 +15,6 @@ mod unit_owned_return;
 mod unit_runtime_identity;
 #[path = "ownership_constants/unit_transfer_cleanup.rs"]
 mod unit_transfer_cleanup;
-
-fn analyzed(text: &str) -> (SourceMap, TypedFile, OwnershipCheckedFile) {
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("constants.ko", text).expect("source");
-    let parsed = parser_test_assertions::parse_file_twice(&sources, source, "constants");
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (names, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &names).expect("names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).expect("types");
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    assert!(typed.constants().is_some());
-    let ownership = check_ownership(&sources, &parsed, &names, &typed).expect("ownership");
-    (sources, typed, ownership)
-}
-
-fn checked(text: &str) -> (SourceMap, OwnershipCheckedFile) {
-    let (sources, typed, ownership) = analyzed(text);
-    assert!(
-        ownership.diagnostics().is_empty(),
-        "{:?}",
-        ownership.diagnostics()
-    );
-    assert!(
-        ownership.deferred().is_empty(),
-        "{:?}",
-        ownership.deferred()
-    );
-    assert!(
-        ownership
-            .constant_materializations()
-            .expect("validated materializations")
-            .matches(&typed)
-    );
-    (sources, ownership)
-}
 
 #[test]
 fn repeated_string_borrows_own_distinct_temporaries_without_declaration_loans() {
@@ -159,71 +112,40 @@ fun use(own input: String): Unit {
 
 #[test]
 fn constant_cleanup_matches_literal_on_control_flow_edges() {
-    for body in [
-        "val result = view(VALUE, if (flag) { return } else { 0 })",
-        "val result = view(VALUE, if (flag) { stop() } else { 0 })",
-        "loop { val result = view(VALUE, if (flag) { break } else { 0 })\nbreak }",
-        "loop { val result = view(VALUE, if (flag) { continue } else { 0 })\nbreak }",
-        "val result = view(if (flag) { VALUE } else { VALUE }, 0)",
-        "val result = take(VALUE, if (flag) { stop() } else { 0 })",
+    for (body, control_exit) in [
+        (
+            "val result = view(VALUE, if (flag) { return } else { 0 })",
+            true,
+        ),
+        (
+            "loop { val result = view(VALUE, if (flag) { break } else { 0 })\nbreak }",
+            true,
+        ),
+        (
+            "loop { val result = view(VALUE, if (flag) { continue } else { 0 })\nbreak }",
+            true,
+        ),
+        (
+            "val result = view(if (flag) { VALUE } else { VALUE }, 0)",
+            false,
+        ),
     ] {
-        let source = format!(
-            "const val TEXT = \"hi\"\nfun stop(): Nothing = stop()\nfun view(text: String, number: Int): Unit {{}}\nfun take(own text: String, number: Int): Unit {{}}\nfun use(flag: Boolean): Unit {{ {body} }}"
-        );
-        let (constant_sources, constant) = checked(&source.replace("VALUE", "TEXT"));
-        let (literal_sources, literal) = checked(&source.replace("VALUE", "\"hi\""));
-        // Compare actual cleanup boundaries and owner origins, without comparing arena IDs.
-        let drops = |sources: &SourceMap, owned: &OwnershipCheckedFile| {
-            owned
-                .drops()
-                .iter()
-                .map(|drop| {
-                    (
-                        std::mem::discriminant(&drop.point()),
-                        std::mem::discriminant(&drop.target()),
-                        sources
-                            .slice(drop.value_origin())
-                            .unwrap()
-                            .replace("TEXT", "\"hi\""),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            drops(&constant_sources, &constant),
-            drops(&literal_sources, &literal),
-            "{body}"
-        );
-        assert_eq!(constant.loans().len(), literal.loans().len(), "{body}");
-        assert_eq!(
-            constant
-                .loan_ends()
-                .iter()
-                .map(|end| std::mem::discriminant(&end.point()))
-                .collect::<Vec<_>>(),
-            literal
-                .loan_ends()
-                .iter()
-                .map(|end| std::mem::discriminant(&end.point()))
-                .collect::<Vec<_>>(),
-            "{body}"
-        );
-        assert!(
-            !constant
-                .constant_materializations()
-                .unwrap()
-                .plans()
-                .is_empty(),
-            "{body}"
-        );
-        assert!(
-            literal
-                .constant_materializations()
-                .unwrap()
-                .plans()
-                .is_empty()
-        );
+        unit_transfer_cleanup::compare_constant_and_literal(body, control_exit, true);
     }
+}
+
+#[test]
+fn constant_cleanup_does_not_unwind_aborting_call_prefixes() {
+    unit_transfer_cleanup::compare_constant_and_literal(
+        "val result = view(VALUE, if (flag) { stop() } else { 0 })",
+        false,
+        true,
+    );
+    unit_transfer_cleanup::compare_constant_and_literal(
+        "val result = take(VALUE, if (flag) { stop() } else { 0 })",
+        false,
+        false,
+    );
 }
 
 #[test]
@@ -248,35 +170,18 @@ fn every_closed_scalar_type_repeats_value_delivery_without_runtime_owners() {
 }
 
 #[test]
-fn deferred_ownership_does_not_publish_constant_capability() {
+fn moving_a_constant_backed_field_does_not_publish_ownership() {
     let text = r#"
 const val TEXT = "hi"
 class Holder(val text: String)
 fun use(): String = Holder(TEXT).text
 "#;
-    let (_, _, owned) = analyzed(text);
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(!owned.deferred().is_empty());
-    assert!(owned.constant_materializations().is_none());
-
     unit_materialization::rejects_moving_constant_backed_field(text);
 }
 
 #[test]
 fn aborting_binary_left_has_no_right_or_following_materialization_cleanup() {
     let text = include_str!("ownership_constants/fixtures/aborting-binary-left.ko");
-    let (_, owned) = checked(text);
-    assert!(
-        owned
-            .constant_materializations()
-            .unwrap()
-            .plans()
-            .is_empty()
-    );
-    assert!(owned.loans().is_empty());
-    assert!(owned.loan_ends().is_empty());
-    assert!(owned.drops().is_empty(), "{:?}", owned.drops());
-    // Keep the historical Single oracle until the new layouts have been verified.
     unit_materialization::aborting_equality(text);
 }
 

@@ -67,16 +67,6 @@ pub(super) struct UnitEvidence {
     pub final_result: Result<(), FinalTypeAdmissionError>,
 }
 
-pub(super) struct Evidence {
-    pub sources: SourceMap,
-    pub file: ParsedFile,
-    pub names: NameResolution,
-    pub raw: TypedFile,
-    pub owned: Result<OwnershipCheckedFile, OwnershipCheckingError>,
-    pub final_result: Result<(), FinalTypeAdmissionError>,
-    pub unit: UnitEvidence,
-}
-
 pub(super) fn parsed(sources: &mut SourceMap, path: &str, text: &str) -> (SourceId, ParsedFile) {
     let source = sources.add_source(path, text).expect("unique source");
     let tokens = lex(sources, source).expect("lex ordinary source");
@@ -143,8 +133,8 @@ pub(super) fn collect_unit(
         inputs
             .iter()
             .map(|input| (
-                input.root_identity().expect("rooted source"),
-                input.logical_path().expect("rooted source"),
+                input.root_identity(),
+                input.logical_path(),
                 input.source_id(),
                 sources.source_text(input.source_id()).map(str::len)
             ))
@@ -213,85 +203,57 @@ pub(super) fn collect_unit(
     }
 }
 
-pub(super) fn collect(text: &str) -> Evidence {
+pub(super) struct UnitFixture {
+    pub sources: SourceMap,
+    pub file: ParsedFile,
+    pub unit: UnitEvidence,
+}
+
+impl UnitFixture {
+    pub(super) fn clean_raw(&self) {
+        assert!(
+            self.unit.raw.diagnostics().is_empty(),
+            "{:?}",
+            self.unit.raw.diagnostics()
+        );
+    }
+
+    pub(super) fn expression(&self, text: &str) -> ExpressionId {
+        expression(&self.sources, &self.file, text)
+    }
+
+    pub(super) fn unit_expression(&self, text: &str) -> UnitExpressionId {
+        UnitExpressionId::new(
+            source_unit(&self.unit.names, self.file.source_id()),
+            self.expression(text),
+        )
+    }
+}
+
+pub(super) fn collect_unit_fixture(text: &str, rooted: bool) -> UnitFixture {
     let mut sources = SourceMap::new();
-    let (source, file) = parsed(&mut sources, "enum-case-borrow.ko", text);
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).expect("single names");
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let raw = check_types(&sources, &file, &names, &types).expect("original single type checker");
-    let owned = check_ownership(&sources, &file, &names, &raw);
-    if let Ok(product) = &owned {
-        assert!(product.is_compatible_with(&names, &raw));
-    }
-    let final_result = complete_file_types(&sources, &file, &names, &types, &raw).map(|complete| {
-        assert!(std::ptr::eq(complete.types(), &raw));
-        assert!(complete.is_same_analysis(&raw));
-    });
-    println!(
-        "[0320 single] source={source:?} path={:?} bytes={} first_line={:?} raw_diagnostics={:?}",
-        sources.source_name(source),
-        text.len(),
-        text.lines().next(),
-        diagnostic_evidence(raw.diagnostics())
-    );
-    for construction in raw.constructions() {
-        println!(
-            "[0320 single] construction={:?} target={:?} root={:?} operands={} category={:?}",
-            construction.expression(),
-            construction.target(),
-            raw.types().get(construction.result_type()),
-            construction.arguments().len(),
-            raw.expression_category(construction.expression())
-        );
-    }
-    for call in raw.calls() {
-        println!(
-            "[0320 single] call={:?} arguments={:?}",
-            call.expression(),
-            call.arguments()
-                .iter()
-                .map(|argument| (
-                    argument.argument_index(),
-                    argument.parameter_index(),
-                    argument.mode(),
-                    argument.category()
-                ))
-                .collect::<Vec<_>>()
-        );
-    }
-    match &owned {
-        Ok(product) => println!(
-            "[0320 single] ownership=Ok diagnostics={:?} deferred={:?} loans={:?}",
-            diagnostic_evidence(product.diagnostics()),
-            product
-                .deferred()
-                .iter()
-                .map(|fact| fact.reason())
-                .collect::<Vec<_>>(),
-            product
-                .loans()
-                .iter()
-                .map(|loan| (loan.call(), loan.argument(), loan.kind(), loan.target()))
-                .collect::<Vec<_>>()
-        ),
-        Err(error) => println!("[0320 single] ownership=Err({error:?})"),
-    }
-    print_final_evidence("single", &final_result);
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "enum-case-borrow.ko",
-        source,
-        &file,
-    )];
+    let path = "enum-case-borrow.ko";
+    let (source, file) = parsed(&mut sources, path, text);
+    let inputs = [if rooted {
+        SourceUnitInput::new("root", path, source, &file)
+    } else {
+        SourceUnitInput::memory_document(source, &file)
+    }];
     let unit = collect_unit(&sources, &inputs, false);
-    Evidence {
+    let [entry] = unit.names.names().index().source_units() else {
+        panic!("one original source");
+    };
+    assert_eq!(entry.source_id(), source);
+    assert_eq!(
+        matches!(
+            entry.key(),
+            lang_frontend::name_resolution::SourceUnitKey::Rooted { .. }
+        ),
+        rooted,
+    );
+    UnitFixture {
         sources,
         file,
-        names,
-        raw,
-        owned,
-        final_result,
         unit,
     }
 }
@@ -324,42 +286,6 @@ pub(super) fn source_unit(names: &ValidatedCompilationUnitNames, source: SourceI
         .find(|unit| unit.source_id() == source)
         .expect("source is selected")
         .id()
-}
-
-impl Evidence {
-    pub(super) fn expression(&self, text: &str) -> ExpressionId {
-        expression(&self.sources, &self.file, text)
-    }
-
-    pub(super) fn unit_expression(&self, text: &str) -> UnitExpressionId {
-        UnitExpressionId::new(
-            source_unit(&self.unit.names, self.file.source_id()),
-            self.expression(text),
-        )
-    }
-
-    pub(super) fn accepted_single(&self) -> &OwnershipCheckedFile {
-        let owned = self
-            .owned
-            .as_ref()
-            .unwrap_or_else(|error| panic!("original single ownership: {error:?}"));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
-        owned
-    }
-
-    pub(super) fn clean_raw(&self) {
-        assert!(
-            self.raw.diagnostics().is_empty(),
-            "single raw: {:?}",
-            self.raw.diagnostics()
-        );
-        assert!(
-            self.unit.raw.diagnostics().is_empty(),
-            "unit raw: {:?}",
-            self.unit.raw.diagnostics()
-        );
-    }
 }
 
 pub(super) fn parameter_span(sources: &SourceMap, file: &ParsedFile, name: &str) -> Span {
@@ -436,90 +362,4 @@ pub(super) fn place_source_path(file: &ParsedFile, id: ExpressionId) -> (Span, V
         Expression::Name => (node.span(), Vec::new()),
         other => panic!("fixture has a source binding/field/element path: {other:?}"),
     }
-}
-
-// Retain failed construction input facts without changing raw type/diagnostic products.
-pub(super) fn log_unselected_member(checked: &Evidence, text: &str) {
-    let id = checked.expression(text);
-    let unit_id = checked.unit_expression(text);
-    let Expression::Member {
-        receiver,
-        name_span,
-        ..
-    } = checked.file.ast().expressions().get(id).unwrap().payload()
-    else {
-        panic!("observation fixture Member");
-    };
-    let receiver = checked.file.ast().expressions().get(*receiver).unwrap();
-    let qualifier_span = match receiver.payload() {
-        Expression::Member { name_span, .. } => *name_span,
-        _ => receiver.span(),
-    };
-    println!(
-        "[0320 failed-member] source={:?} member={:?} token={name_span:?} qualifier={qualifier_span:?}",
-        checked.file.source_id(),
-        span(&checked.file, id)
-    );
-    println!(
-        "[0320 failed-member single] type={:?} construction={:?} diagnostics={:?}",
-        checked
-            .raw
-            .expression_type(id)
-            .map(|ty| (ty, checked.raw.types().get(ty))),
-        checked.raw.construction(id).map(|fact| fact.target()),
-        diagnostic_evidence(checked.raw.diagnostics())
-    );
-    println!("[0320 failed-member single] references={:?} enum_cases={:?}",
-        checked.names.references().iter().filter(|reference| reference.span() == *name_span || reference.span() == qualifier_span).map(|reference| (reference.span(), reference.namespace(), reference.target())).collect::<Vec<_>>(),
-        checked.raw.enum_cases().iter().map(|case| (case.id(), case.value_symbol(), case.root())).collect::<Vec<_>>());
-    println!(
-        "[0320 failed-member single] symbols={:?}",
-        checked
-            .names
-            .symbols()
-            .iter()
-            .filter(|symbol| matches!(
-                symbol.kind(),
-                SymbolKind::EnumVariant | SymbolKind::Classifier
-            ))
-            .map(|symbol| (symbol.id(), symbol.kind(), symbol.span()))
-            .collect::<Vec<_>>()
-    );
-    println!(
-        "[0320 failed-member unit] type={:?} construction={:?} diagnostics={:?}",
-        checked
-            .unit
-            .raw
-            .expression_type(unit_id)
-            .map(|ty| (ty, checked.unit.raw.types().get(ty))),
-        checked
-            .unit
-            .raw
-            .construction(unit_id)
-            .map(|fact| fact.target()),
-        diagnostic_evidence(checked.unit.raw.diagnostics())
-    );
-    println!(
-        "[0320 failed-member unit] references={:?} enum_cases={:?}",
-        checked
-            .unit
-            .names
-            .names()
-            .references()
-            .iter()
-            .filter(|reference| reference.source_unit() == unit_id.source_unit()
-                && (reference.span() == *name_span || reference.span() == qualifier_span))
-            .map(|reference| (reference.span(), reference.namespace(), reference.target()))
-            .collect::<Vec<_>>(),
-        checked
-            .unit
-            .raw
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|declaration| declaration.nominal())
-            .flat_map(|nominal| nominal.enum_cases())
-            .map(|case| (case.value_symbol(), case.name_span()))
-            .collect::<Vec<_>>()
-    );
 }

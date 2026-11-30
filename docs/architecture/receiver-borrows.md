@@ -196,5 +196,5 @@ SPEC-0341 的有界路由现使单一显式 `own` 非 Resource 普通 class 参�
 本地候选另准入同一 `own` 非 Resource class 参数的两到三条连续零实参 Shared Int 调用。
 可为不同直接方法，也可给同一个具名根加透明括号；仍以原始接收者表达式证明借用起点，
 逐调用结束原 token，仅末次释放同根。不依赖可选观察，不产生 Protocol 2 receipt。
-普通 Refine 的准入与 Shared receiver 构建共用按调用索引，构建只取一条事实供计划与起点使用。无此索引的 thunk 仍走原查询，不涉及 Compatibility。
+普通 Refine 的函数体检查、具名／导入借用接收者准入与 Shared receiver 构建共用按调用索引。构建只取一条事实供计划与起点使用；此索引不包含条件交付事实。无此索引的 thunk 仍走原查询，不涉及 Compatibility。
 另有独立的借用转发路由：单一默认 Borrow、非 Resource 普通 class 参数，仅零实参 Shared 方法、owned Int 结果的单语句，直接传入 entry loan；caller 无本地借用起止或 Drop，无 Protocol 2 receipt。其余形态不因这些窄路由而迁移。

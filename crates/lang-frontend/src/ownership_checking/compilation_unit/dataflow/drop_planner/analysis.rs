@@ -6,8 +6,17 @@ pub(super) fn plan_with_observations(
     enabled: bool,
     loan_actions_enabled: bool,
 ) -> Result<Analysis, OwnershipCheckingError> {
+    plan_with_named_observation(checker, enabled, loan_actions_enabled, None)
+}
+
+pub(super) fn plan_with_named_observation(
+    checker: &Checker<'_>,
+    enabled: bool,
+    loan_actions_enabled: bool,
+    direct: Option<direct_replacement::Watch>,
+) -> Result<Analysis, OwnershipCheckingError> {
     let liveness = liveness::build(checker, true)?;
-    let mut deferred: Vec<_> = liveness
+    let deferred: Vec<_> = liveness
         .deferred
         .iter()
         .copied()
@@ -16,6 +25,57 @@ pub(super) fn plan_with_observations(
         })
         .collect();
     let mut planner = DropPlanner::new(checker, liveness);
+    {
+        planner.skipped_direct = direct.as_ref().and_then(|watch| {
+            Some(Box::new(super::skipped_direct::Watch {
+                control: watch.outer?.control,
+                holder: watch.holder,
+                original: watch.formations[0],
+                roots: watch.roots,
+                tail: watch.tail,
+                call: watch.terminal,
+                result: None,
+            }))
+        });
+    }
+    if let Some(watch) = &direct
+        && let direct_replacement::Completion::Continue(jump) = watch.completion
+        && let Some(template) = checker.iterations.get(&watch.provider)
+        && let Some(crate::ownership_checking::UnitLoanTarget::Place(source)) = template.source()
+        && source.is_root()
+    {
+        planner.completed_continue = Some(Box::new(super::completed_continue::Watch {
+            jump,
+            provider: watch.provider,
+            flags: source.root(),
+            holder: watch.holder,
+            roots: watch.roots,
+            fresh: watch.formations[1],
+            observed: None,
+            continued: None,
+        }));
+    }
+    if let Some(watch) = &direct
+        && let direct_replacement::Completion::Break(jump) = watch.completion
+        && let Some(template) = checker.iterations.get(&watch.provider)
+        && let Some(crate::ownership_checking::UnitLoanTarget::Place(source)) = template.source()
+        && source.is_root()
+    {
+        planner.completed_break = Some(Box::new(super::completed_break::Watch {
+            jump,
+            provider: watch.provider,
+            flags: source.root(),
+            holder: watch.holder,
+            roots: watch.roots,
+            forms: watch.formations,
+            tail: watch.tail,
+            terminal: watch.terminal,
+            zero: false,
+            start: None,
+            result: None,
+        }));
+    }
+    planner.direct_exhaustion = direct.map(Box::new);
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_producer_catalog();
     #[cfg(feature = "d10-catalog-experiment")]
@@ -24,10 +84,40 @@ pub(super) fn plan_with_observations(
     planner.enable_named_wrapper_probe();
     #[cfg(feature = "d10-catalog-experiment")]
     planner.enable_split_wrapper_probe();
+    if let Some(ready) = super::super::finite_mode::take_ready(checker) {
+        planner.arm_finite_mode(ready);
+    }
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
-    let planner = planner.run()?;
+    {
+        planner.nullable_recurrence = checker.nullable_recurrence.borrow_mut().take();
+    }
+    let mut planner = planner.run()?;
+    {
+        *checker.nullable_recurrence.borrow_mut() = planner.nullable_recurrence.take();
+    }
+    finish_analyzed_planner(planner, deferred)
+}
+
+/// Finalize the actual completed Planner with its original ordered sinks.
+/// The caller owns route/provider coverage; this produces flat observations only.
+pub(super) fn finish_analyzed_planner(
+    mut planner: DropPlanner<'_, '_>,
+    mut deferred: Vec<UnitOwnershipDeferredFact>,
+) -> Result<Analysis, OwnershipCheckingError> {
+    let checker = planner.checker;
+    if let Some(assignment) = planner.common_backing.failure() {
+        deferred.push(UnitOwnershipDeferredFact::new(
+            assignment,
+            OwnershipDeferredReason::AmbiguousClosureInstanceTransport,
+        ));
+        return Ok(Analysis {
+            deferred,
+            ..Analysis::default()
+        });
+    }
     let iterations = planner.iteration_plans()?;
+    let finite_loop = planner.finite_mode_seal(&iterations);
     let map_iterations = planner.map_iteration_plans()?;
     let mut iteration_owner_scopes: Vec<_> = planner
         .iteration_scope_depths
@@ -72,6 +162,16 @@ pub(super) fn plan_with_observations(
             ..Analysis::default()
         });
     }
+    let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
+        let mut receipt = watch.result?.ok()?;
+        receipt.seal_reader_returns(&planner.iteration_actions)?;
+        if let Some(outer) = watch.outer {
+            let skipped = planner.skipped_direct.take()?.result?.ok()?;
+            receipt.seal_scoped_skip(outer, skipped)?;
+        }
+        let projection = receipt.inspect_mirror(&planner)?;
+        Some(Box::new((receipt, projection)))
+    });
     let (direct_call_loan_ends, temporary_argument_unwinds) = planner.direct_call_unwinds();
     let borrow_call_prefix_ends = planner.borrow_call_prefix_ends();
     let exclusive_call_prefix_ends = planner.exclusive_call_prefix_ends();
@@ -80,6 +180,7 @@ pub(super) fn plan_with_observations(
     let borrow_call_handoffs = planner.iteration_actions.borrow_handoffs();
     let borrow_ends = planner.iteration_actions.borrow_binding_ends();
     let borrow_call_transports = planner.iteration_actions.consumer_transports();
+    let return_borrow_retirements = planner.return_borrow_retirements();
     let borrow_forward_transports = planner.iteration_actions.forward_transports();
     #[cfg(feature = "d10-catalog-experiment")]
     let loop_catalog = planner.loop_pending();
@@ -95,17 +196,126 @@ pub(super) fn plan_with_observations(
     let split_source_catalog = planner.split_source_pending();
     #[cfg(feature = "d10-catalog-experiment")]
     let wrapped_after_child_catalog = planner.wrapped_after_child_pending();
-    let drops = planner
-        .facts
+    let drops: Vec<_> = std::mem::take(&mut planner.facts)
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
+    let paired_range_retirements = planner.paired_range_retirements(&drops);
+    if deferred.is_empty() && checker.diagnostics.is_empty() && checker.checker_deferred.is_empty()
+    {
+        for scope in checker.same_backing_ranges.values() {
+            scope.seal();
+        }
+    }
+    let conditional_range_seals = planner.seal_conditional_ranges(&drops);
     let conditional_receiver_drops = planner
         .conditional_receiver_facts
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
+    let guarded_capture_inputs = planner
+        .guarded_teardown
+        .complete
+        .into_iter()
+        .filter_map(|(control, plan)| {
+            let plan = plan?;
+            let pair = checker.guarded_capture_inputs.get(&control)?.as_ref()?;
+            (plan.control == pair.site.control
+                && plan.arms[0].formation != plan.arms[1].formation
+                && plan.arms[0].drops == plan.arms[1].drops
+                && plan.arms[0].retirement.as_ref() == pair.retirement.as_ref()
+                && plan.arms[0].retirement.is_some()
+                && plan.arms[1].retirement.is_none())
+            .then(|| guarded_teardown::Receipt {
+                pair: pair.clone(),
+                plan,
+            })
+        })
+        .collect();
+    let nested_range = planner
+        .nested_range_seal
+        .take()
+        .and_then(|(call, binding, receipt)| {
+            use std::collections::btree_map::Entry;
+            match planner.nested_return_seals.entry(call) {
+                Entry::Vacant(slot) => {
+                    slot.insert(true);
+                    Some((binding, receipt))
+                }
+                Entry::Occupied(mut slot) => {
+                    slot.insert(false);
+                    None
+                }
+            }
+        });
     Ok(Analysis {
+        lexical_alias_replacements: planner.lexical_replacement.complete,
+        nested_range,
+        nested_return_seals: planner
+            .nested_return_seals
+            .into_iter()
+            .filter_map(|(key, unique)| unique.then_some(key))
+            .collect(),
+        direct_shared,
+        finite_loop,
+        common_backing_choices: planner.common_backing.into_receipts(),
+        mixed_owned_wrappers: planner.mixed_owned_wrappers,
+        mixed_break_completed: planner.mixed_break_completed,
+        comma_when: planner.comma_when.into_receipts(),
+        alternative_terminals: planner.alternative_terminals,
+        pending_owned_aborts: planner.pending_owned_abort.into_plans(),
+        replacement_choices: planner
+            .replacement_choice
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        previous_picks: planner
+            .alias_cleanup
+            .previous_pick
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        owned_conditional_aliases: planner
+            .alias_cleanup
+            .owning
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        nested_callable_choices: planner
+            .alias_cleanup
+            .nested
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        conditional_aliases: planner
+            .alias_cleanup
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        callback_prefixes: planner
+            .callback_cleanup
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        named_callable_prefixes: planner
+            .named_callable_cleanup
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        computed_callee_retirements: planner
+            .computed_callee
+            .complete
+            .into_values()
+            .flatten()
+            .collect(),
+        guarded_capture_inputs,
         #[cfg(feature = "d10-catalog-experiment")]
         drop_traversals: planner.drop_traversals,
         #[cfg(feature = "d10-catalog-experiment")]
@@ -134,6 +344,9 @@ pub(super) fn plan_with_observations(
         borrow_call_prefix_ends,
         borrow_call_handoffs,
         borrow_call_transports,
+        return_borrow_retirements,
+        paired_range_retirements,
+        conditional_range_seals,
         borrow_binding_transports: planner.borrow_binding_transports,
         borrow_forward_transports,
         exclusive_call_prefix_ends,

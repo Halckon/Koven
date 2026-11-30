@@ -56,6 +56,7 @@ pub struct RangeReturnOriginFact<E, T> {
     expression: E,
     origin: T,
     declaration_span: Span,
+    inline_source: Option<[BorrowSourceLoan<E>; 2]>,
 }
 impl<E: Copy, T> RangeReturnOriginFact<E, T> {
     pub(crate) const fn new(expression: E, origin: T, declaration_span: Span) -> Self {
@@ -63,7 +64,17 @@ impl<E: Copy, T> RangeReturnOriginFact<E, T> {
             expression,
             origin,
             declaration_span,
+            inline_source: None,
         }
+    }
+    pub(crate) fn with_inline_source(mut self, source: Option<[BorrowSourceLoan<E>; 2]>) -> Self {
+        self.inline_source = source;
+        self
+    }
+
+    /// Actual returned provider source and its imported-entry BorrowCall acquisition.
+    pub const fn inline_source(&self) -> Option<[BorrowSourceLoan<E>; 2]> {
+        self.inline_source
     }
     /// 实际返回构造/已证明转发的表达式。
     pub const fn expression(&self) -> E {
@@ -102,6 +113,7 @@ pub enum RangeUseSite<E> {
 pub struct RangeUseFact<E, T> {
     pub(crate) expression: E,
     pub(crate) source_loan: BorrowSourceLoan<E>,
+    pub(crate) upstream_source: Option<BorrowSourceLoan<E>>,
     pub(crate) origin: T,
     pub(crate) site: RangeUseSite<E>,
 }
@@ -113,6 +125,10 @@ impl<E: Copy, T> RangeUseFact<E, T> {
     /// 构造调用实际建立并续接的来源 loan。
     pub const fn source_loan(&self) -> BorrowSourceLoan<E> {
         self.source_loan
+    }
+    /// 普通借用调用交给 Range 的真实上游 source loan；不在 Range 返回时结束。
+    pub const fn upstream_source_loan(&self) -> Option<BorrowSourceLoan<E>> {
+        self.upstream_source
     }
     /// 从实际来源操作数验证的根 owner/place。
     pub const fn origin(&self) -> &T {
@@ -211,6 +227,7 @@ pub struct BorrowBindingFact<E, S, T> {
     pub(crate) origin: T,
     pub(crate) parent: Option<S>,
     pub(crate) source_loan: Option<BorrowSourceLoan<E>>,
+    pub(crate) upstream_range_source: Option<BorrowSourceLoan<E>>,
     pub(crate) marker: Span,
 }
 impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
@@ -237,6 +254,10 @@ impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
     /// 调用返回时交接给结果的来源 loan；stable-place 绑定没有调用 loan。
     pub const fn source_loan(&self) -> Option<BorrowSourceLoan<E>> {
         self.source_loan
+    }
+    /// 新 Range 接管的普通借用调用来源；必须与两层结果一起延续到本绑定结束。
+    pub const fn upstream_range_source(&self) -> Option<BorrowSourceLoan<E>> {
+        self.upstream_range_source
     }
     /// 显式 borrow val 的建立位置。
     pub const fn marker_span(&self) -> Span {
@@ -303,6 +324,80 @@ impl<E: Copy, S: Copy, T, P: Copy> BorrowCallUseFact<E, S, T, P> {
     }
 }
 
+// Original Unit checker witness, internal until confirmed by the owning product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoin<E, S, P> {
+    pub(crate) control: E,
+    pub(crate) terminal: Option<E>,
+    pub(crate) terminal_move: Option<ClosedRangeJoinTerminalMove<E, S>>,
+    pub(crate) continuing_move: Option<ClosedRangeJoinContinuingMove<E, S>>,
+    pub(crate) binding: S,
+    pub(crate) root: S,
+    pub(crate) end: P,
+    pub(crate) consume: E,
+    pub(crate) consumed_operand: E,
+}
+
+/// Exact checker candidate, separately certified against final Unit facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AliasRangeReplacement<E, S, P> {
+    pub(crate) control: E,
+    pub(crate) bindings: [S; 2],
+    pub(crate) backing: S,
+    pub(crate) spare: S,
+    pub(crate) spare_origin: Span,
+    pub(crate) spare_decl: crate::type_checking::UnitStatementId,
+    pub(crate) rhs: [E; 2],
+    pub(crate) end: P,
+    pub(crate) moves: [(E, E); 2],
+}
+
+/// Planner-sealed normal lexical sibling delivery; no interpreter state is exported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LexicalAliasReplacement<E, S> {
+    pub(crate) control: E,
+    pub(crate) bindings: [S; 2],
+    pub(crate) backing: S,
+    pub(crate) call: E,
+    pub(crate) operand: E,
+}
+
+/// An exact distinct local owner moved only on the terminal arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoinTerminalMove<E, S> {
+    pub(crate) call: E,
+    pub(crate) operand: E,
+    pub(crate) root: S,
+}
+
+// Exact true-arm move of a distinct owner that reaches the ordinary join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangeJoinContinuingMove<E, S> {
+    pub(crate) movement: ClosedRangeJoinTerminalMove<E, S>,
+    pub(crate) birth: crate::source::Span,
+}
+
+/// The two cuts of one selected, not independently publishable, scoped pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedRangePair<E, S, P> {
+    pub(crate) lanes: [ClosedRangeJoin<E, S, P>; 2],
+    pub(crate) initializers: [E; 2],
+    pub(crate) owned_entry: Option<S>,
+    pub(crate) common_backing: bool,
+}
+
+/// Distinct checked transfer roles for a named Range loop. A continue cannot
+/// consume the provider/source retirement assigned to a break.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NamedRangeLoopTransfer<E> {
+    /// Leaves this loop and retires its provider.
+    Break(E),
+    /// Returns to this loop's header, retaining its provider.
+    Continue(E),
+    /// Leaves the function and retires this provider and its original owner.
+    Return(E),
+}
+
 /// A candidate to verify against actual provider exit/end and value delivery.
 /// Kept distinct from a closed if or a declaration-scope lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +405,7 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
     pub(crate) loop_exit: P,
     pub(crate) source: E,
     pub(crate) body_control: E,
+    pub(crate) transfer: Option<NamedRangeLoopTransfer<E>>,
     pub(crate) binding: S,
     pub(crate) root: S,
     pub(crate) observer: E,
@@ -323,6 +419,10 @@ pub(crate) struct NamedRangeLoopReuse<E, S, P> {
 pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) bindings: Vec<BorrowBindingFact<E, S, T>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
+    pub(crate) alias_range_replacements: Vec<AliasRangeReplacement<E, S, P>>,
+    pub(crate) lexical_alias_replacements: Vec<LexicalAliasReplacement<E, S>>,
+    pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
+    pub(crate) closed_range_pairs: Vec<ClosedRangePair<E, S, P>>,
     pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
     pub(crate) forwarded: Vec<BorrowSourceLoan<E>>,
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
@@ -334,6 +434,10 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
         Self {
             bindings: Vec::new(),
             ends: Vec::new(),
+            alias_range_replacements: Vec::new(),
+            lexical_alias_replacements: Vec::new(),
+            closed_range_joins: Vec::new(),
+            closed_range_pairs: Vec::new(),
             named_range_loop_reuses: Vec::new(),
             forwarded: Vec::new(),
             range_returns: Vec::new(),
@@ -351,6 +455,10 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
         self.call_uses.extend(source.call_uses);
         self.bindings.extend(source.bindings);
         self.forwarded.extend(source.forwarded);
+        self.alias_range_replacements
+            .extend(source.alias_range_replacements);
+        self.closed_range_joins.extend(source.closed_range_joins);
+        self.closed_range_pairs.extend(source.closed_range_pairs);
         self.named_range_loop_reuses
             .extend(source.named_range_loop_reuses);
     }
@@ -408,6 +516,7 @@ impl super::CompilationUnitOwnership {
 }
 
 /// 本片只发布直线 caller 事实，不将短期结果/source 链推送到未证明 CFG。
+#[cfg(test)]
 pub(crate) fn call_use_is_straight_line(parsed: &ParsedFile, call: ExpressionId) -> bool {
     use crate::parser::{Item, PrefixOperator, Statement};
     let Ok(call_node) = parsed.ast().expressions().get(call) else {

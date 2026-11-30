@@ -42,7 +42,7 @@ fn sequential_containers_lower_in_refine() {
         )
         .expect("sequential containers lower in ssa::refine")
     });
-    for function in ["koven.p.main.d", "koven.p.read_tag.d"] {
+    for function in ["koven.p.main.d", "koven.p.read_tag.d", "koven.p.inspect.d"] {
         assert!(
             routed.iter().any(|name| name.starts_with(function)),
             "{function}: {routed:?}"

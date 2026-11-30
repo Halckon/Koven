@@ -21,6 +21,7 @@ pub struct RcOperationDescriptor {
 }
 
 impl RcOperationDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,

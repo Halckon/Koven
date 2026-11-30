@@ -1,12 +1,13 @@
 //! Subset rules for `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`,
 //! and `borrow_return` / `carrier_return` contracts. They mirror `build/range_borrow.rs`.
+mod carrier_return;
+
 use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    name_resolution::UnitSymbolId,
     ownership_checking::{
-        BorrowBindingStorage, BorrowSourceLoan, RangeUseSite, UnitDropPoint,
+        BorrowBindingStorage, BorrowSourceLoan, UnitDropPoint,
         UnitIterationCleanupAction as Action, UnitIterationSourceAccess, UnitLoanTarget,
     },
     parser::{Expression, WhenEntry},
@@ -303,29 +304,34 @@ impl Checker<'_, '_> {
 
     pub(super) fn local_borrow_binding(
         &mut self,
-        symbol: UnitSymbolId,
+        fact: crate::ssa::refine::drop_index::BindingFact,
         initializer: ExpressionId,
     ) -> bool {
-        let id = self.id(initializer);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.binding() == symbol && fact.initializer() == id)
-            .cloned()
-        else {
-            return false;
-        };
+        let symbol = fact.binding();
         let UnitLoanTarget::Place(place) = fact.origin() else {
             return false;
         };
         if place.element().is_some() {
             return false;
         }
+        let nested = self.inputs.owned.nested_range_binding(symbol).is_some();
+        if nested && fact.storage() != BorrowBindingStorage::NewRangeDescriptor {
+            return false;
+        }
         if fact.storage() == BorrowBindingStorage::NewRangeDescriptor {
-            if fact.source_loan().is_none() || !place.is_root() || !self.range_call(initializer) {
+            if fact.source_loan().is_none() || !place.is_root() {
+                return false;
+            }
+            let admitted = if nested {
+                self.inputs
+                    .nested_range_sources(&fact)
+                    .is_some_and(|chain| {
+                        self.range_call_with_sources(initializer, None, &chain[1..])
+                    })
+            } else {
+                self.range_call(initializer)
+            };
+            if !admitted {
                 return false;
             }
             self.known.insert(symbol);
@@ -440,6 +446,15 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         source: BorrowSourceLoan<UnitExpressionId>,
     ) -> bool {
+        self.result_call_with_sources(expression, source, &[])
+    }
+
+    pub(super) fn result_call_with_sources(
+        &mut self,
+        expression: ExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        nested: &[BorrowSourceLoan<UnitExpressionId>],
+    ) -> bool {
         let actual = self.ungrouped(expression);
         let id = self.id(actual);
         if source.call() != id {
@@ -492,7 +507,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments(actual, &values)
+        self.arguments_with_nested_range(actual, &values, None, nested)
     }
 
     fn map_require_value(
@@ -553,6 +568,23 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn range_call(&mut self, expression: ExpressionId) -> bool {
+        self.range_call_at(expression, None)
+    }
+
+    fn range_call_at(
+        &mut self,
+        expression: ExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+    ) -> bool {
+        self.range_call_with_sources(expression, iteration, &[])
+    }
+
+    fn range_call_with_sources(
+        &mut self,
+        expression: ExpressionId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+        nested: &[BorrowSourceLoan<UnitExpressionId>],
+    ) -> bool {
         let actual = self.ungrouped(expression);
         let id = self.id(actual);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
@@ -586,14 +618,18 @@ impl Checker<'_, '_> {
             let Some(src_ty) = self.expression_type(src) else {
                 return false;
             };
-            // A Carrier call accepts checked containers and range descriptors.
-            // The nested borrow-argument proof is only for Owned-result calls;
-            // it cannot establish custody for this Carrier's escaping source loan.
+            let inline_source = self.inputs.inline_range_source(id, self.id(src), None);
+            // Only the distinct Carrier fact admits an inline borrowed source.
             return (self.container_element(src_ty) == Some(elem_ty)
                 || self.range_view_element(src_ty) == Some(elem_ty))
-                && (self.borrowed_move_only_name(src, src_ty)
-                    || self.short_range_argument(src, src_ty)
-                    || self.expression(src))
+                && (if let Some((source, rest)) = nested.split_first() {
+                    self.result_call_with_sources(src, *source, rest)
+                } else {
+                    inline_source.is_some_and(|source| self.result_call(src, source))
+                        || self.borrowed_move_only_name(src, src_ty)
+                        || self.short_range_argument(src, src_ty)
+                        || self.expression(src)
+                })
                 && self.expression(arguments[1].value)
                 && self.expression(arguments[2].value);
         } else if !self
@@ -605,7 +641,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments(actual, &values)
+        self.arguments_with_nested_range(actual, &values, iteration, nested)
     }
 
     pub(super) fn range_size(&mut self, expression: ExpressionId) -> bool {
@@ -687,15 +723,12 @@ impl Checker<'_, '_> {
         }
         let actual_source = self.ungrouped(source);
         let actual_id = self.id(actual_source);
-        let is_short_range = self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == actual_id && fact.site() == RangeUseSite::Iteration);
+        let is_short_range = self.inputs.has_range_use(
+            actual_id,
+            crate::ssa::refine::drop_index::RangeRole::IterationSource,
+        );
         if is_short_range {
-            if !self.range_call(actual_source) {
+            if !self.range_call_at(actual_source, Some(plan)) {
                 return false;
             }
         } else {
@@ -761,6 +794,48 @@ impl Checker<'_, '_> {
         ok
     }
 
+    pub(super) fn check_scoped_conditional_carrier(
+        &mut self,
+        call: ExpressionId,
+        wrapper: ExpressionId,
+        carrier: UnitExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        self.inputs
+            .checked_between_operand_return(self.id(call), self.id(wrapper))
+            .is_some_and(|exit| self.expression(exit.expression()))
+            && self
+                .expression_type(wrapper)
+                .is_some_and(|ty| self.c(ty) == parameter)
+            && self
+                .expression_type(carrier.expression())
+                .is_some_and(|ty| self.c(ty) == parameter)
+            && self.short_range_argument(carrier.expression(), parameter)
+    }
+
+    pub(super) fn check_conditional_list_argument(
+        &mut self,
+        wrapper: ExpressionId,
+        list: UnitExpressionId,
+        source: lang_frontend::ownership_checking::BorrowSourceLoan<UnitExpressionId>,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(wrapper) else {
+            return false;
+        };
+        let Expression::If { condition, .. } = node.payload() else {
+            return false;
+        };
+        let condition = *condition;
+        let accepted = [wrapper, list.expression()].into_iter().all(|expr| {
+            self.expression_type(expr)
+                .is_some_and(|ty| self.c(ty) == parameter)
+        }) && self.expression(condition)
+            && self.result_call(list.expression(), source);
+        self.migrated |= accepted;
+        accepted
+    }
+
     pub(super) fn nested_borrow_argument(
         &mut self,
         call: ExpressionId,
@@ -771,11 +846,7 @@ impl Checker<'_, '_> {
         let argument_id = self.id(argument);
         let Some(fact) = self
             .inputs
-            .owned
-            .borrow_results()
-            .call_uses()
-            .iter()
-            .find(|fact| fact.call() == call_id && fact.argument() == argument_id)
+            .synchronous_borrow_use(call_id, argument_id)
             .cloned()
         else {
             return false;
@@ -807,6 +878,27 @@ impl Checker<'_, '_> {
         ok
     }
 
+    pub(super) fn inline_range_operand(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        mode: ParameterMode,
+        parameter: UnitTypeId,
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+    ) -> Option<bool> {
+        if mode != ParameterMode::Borrow {
+            return None;
+        }
+        let source =
+            self.inputs
+                .inline_range_source(self.id(call), self.id(argument), iteration)?;
+        Some(
+            self.expression_type(argument)
+                .is_some_and(|ty| self.c(ty) == parameter)
+                && self.result_call(argument, source),
+        )
+    }
+
     pub(super) fn short_range_argument(
         &mut self,
         argument: ExpressionId,
@@ -817,14 +909,10 @@ impl Checker<'_, '_> {
         }
         let actual = self.ungrouped(argument);
         let id = self.id(actual);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && matches!(fact.site(), RangeUseSite::Call(_)))
-        {
+        if !self.inputs.has_range_use(
+            id,
+            crate::ssa::refine::drop_index::RangeRole::ImmediateSource,
+        ) {
             return false;
         }
         let ok = self.range_call(actual);
@@ -847,13 +935,7 @@ impl Checker<'_, '_> {
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_return_origins()
-            .iter()
-            .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
-        else {
+        let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
             return false;
         };
         let UnitLoanTarget::Place(place) = fact.origin() else {
@@ -878,31 +960,6 @@ impl Checker<'_, '_> {
                 .is_some_and(|source| self.result_call(actual, source)),
             _ => false,
         };
-        self.migrated |= ok;
-        ok
-    }
-
-    pub(super) fn carrier_return_body(
-        &mut self,
-        control_expr: ExpressionId,
-        value_expr: ExpressionId,
-    ) -> bool {
-        if self.inputs.carrier_return.is_none() {
-            return false;
-        }
-        let return_id = self.id(control_expr);
-        let value_id = self.id(value_expr);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_return_origins()
-            .iter()
-            .any(|f| f.expression() == return_id || f.expression() == value_id)
-        {
-            return false;
-        }
-        let ok = self.range_call(value_expr);
         self.migrated |= ok;
         ok
     }

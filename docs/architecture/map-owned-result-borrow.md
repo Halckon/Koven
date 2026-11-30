@@ -28,7 +28,12 @@ stdout 只证明字段/析构事件，完整泄漏或内存安全不由本片声
 
 
 非Map class字段回归保留两借用后`!!`；删去后续消费的另一个一般nullable候选仍在lowering
-返回`InvalidSsa`，未在本片定位/修复。已通过的class/Box/Rc回归不代表一般nullable最后使用已闭合。
+返回`InvalidSsa`，首片未定位，历史记录未保留该失败候选的完整源码。当前本地 Unit
+基线 `49b580de` 的独立对照以动态 `Node?` 两次同步读取真实字段，不再执行 `!!`；
+SSA 两次使用同一非空证明，第二次后先结束证明再清理原 owner。macOS 原生核对非空路径
+的两次字段值与 String/Node 各释放一次，空路径不读取、不分配。现有
+[单次嵌套读取回归](../../crates/lang-codegen/src/ssa/unit_lower_nullable_tests/x01.rs)
+也不需要 `!!`。这些证据不能为历史失败源码或一般 nullable 最后使用销账。
 
 0316 的同源普通方法对照进一步证明：非空删除结果借给 `observe(value: Text)` 后，single
 与 unit 的该 Borrow 参数均可调用读取 Int 字段的只读 value-class 方法；两次只读调用后

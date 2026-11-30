@@ -97,7 +97,7 @@ fn both_entries_revoke_all_three_populated_borrow_event_tables() {
 
 #[test]
 fn ownership_error_clears_previously_observed_call_ends() {
-    let (observed, legacy) = observe_with_legacy(
+    let observed = observe(
         "fun read(text: String): Unit {}\nfun consume(own text: String): Unit {}\nfun run(): Unit { val text = \"held\"; read(text); consume(text); read(text) }",
     );
     let source = observed.parsed.source_id();
@@ -105,21 +105,6 @@ fn ownership_error_clears_previously_observed_call_ends() {
         assert_eq!(span.source_id(), source);
         (span.start(), span.end())
     };
-    let [single] = legacy.diagnostics() else {
-        panic!(
-            "one legacy use-after-move diagnostic: {:?}",
-            legacy.diagnostics()
-        );
-    };
-    assert_eq!(single.code().to_string(), "L0131");
-    assert_eq!(single.message(), "use of moved value");
-    assert_eq!(bytes(single.primary_span()), (140, 144));
-    let [lang_frontend::diagnostic::DiagnosticDetail::Label(moved)] = single.details() else {
-        panic!("legacy retains only the move origin");
-    };
-    assert_eq!(moved.message(), "value was moved here");
-    assert_eq!(bytes(moved.span()), (128, 132));
-    assert!(legacy.loan_ends().is_empty());
     assert_fixed_ends(&observed, &[]);
     for unit in observed.units {
         let [diagnostic] = unit.diagnostics() else {
@@ -128,18 +113,22 @@ fn ownership_error_clears_previously_observed_call_ends() {
                 unit.diagnostics()
             );
         };
-        assert_eq!(diagnostic.severity(), single.severity());
-        assert_eq!(diagnostic.code(), single.code());
-        assert_eq!(diagnostic.message(), single.message());
-        assert_eq!(diagnostic.primary_span(), single.primary_span());
+        assert_eq!(
+            diagnostic.severity(),
+            lang_frontend::diagnostic::Severity::Error
+        );
+        assert_eq!(diagnostic.code().to_string(), "L0131");
+        assert_eq!(diagnostic.message(), "use of moved value");
+        assert_eq!(bytes(diagnostic.primary_span()), (140, 144));
         let [
-            origin,
+            lang_frontend::diagnostic::DiagnosticDetail::Label(origin),
             lang_frontend::diagnostic::DiagnosticDetail::Label(parameter),
         ] = diagnostic.details()
         else {
             panic!("move origin followed by the selected parameter");
         };
-        assert_eq!(origin, &single.details()[0]);
+        assert_eq!(origin.message(), "value was moved here");
+        assert_eq!(bytes(origin.span()), (128, 132));
         assert_eq!(parameter.message(), "selected parameter declared here");
         assert_eq!(bytes(parameter.span()), (9, 21));
         assert!(unit.deferred().is_empty());

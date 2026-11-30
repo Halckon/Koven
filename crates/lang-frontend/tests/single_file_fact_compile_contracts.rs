@@ -153,3 +153,52 @@ fn iteration_validator_is_read_only_and_errors_remain_sealed() {
         &["private"],
     );
 }
+
+#[test]
+fn name_admission_only_exports_the_unit_entry() {
+    accepts(
+        "Unit name resolver remains public",
+        "use lang_frontend::name_resolution::resolve_compilation_unit_names;",
+    );
+    rejects(
+        "shared file resolver is not a public stage entry",
+        "use lang_frontend::name_resolution::resolve_names;",
+        "E0603",
+        &["function `resolve_names` is private"],
+    );
+}
+
+#[test]
+fn final_type_admission_only_exports_the_unit_capability() {
+    accepts(
+        "Unit final gate remains public",
+        "use lang_frontend::type_checking::{FinalCompilationUnitTypes, complete_compilation_unit_types};",
+    );
+    for name in ["FinalTypedFile", "complete_file_types"] {
+        rejects(
+            "retired Single final gate is not a public import",
+            &format!("use lang_frontend::type_checking::{name};"),
+            "E0432",
+            &[name],
+        );
+    }
+}
+
+#[test]
+fn type_and_ownership_admission_only_export_unit_entries() {
+    accepts(
+        "Unit type and ownership stages remain public",
+        "use lang_frontend::{type_checking::check_compilation_unit_types, ownership_checking::check_compilation_unit_ownership};",
+    );
+    for (module, name) in [
+        ("type_checking", "check_types"),
+        ("ownership_checking", "check_ownership"),
+    ] {
+        rejects(
+            "historical Single checker is not an external stage entry",
+            &format!("use lang_frontend::{module}::{name};"),
+            "E0432",
+            &[name],
+        );
+    }
+}

@@ -15,13 +15,19 @@ pub(super) struct PlannedBodyContext<'a> {
     pub(super) owned_receiver_sequence_facts: crate::ssa::refine::OwnedReceiverSequenceFacts,
     pub(super) single_receiver_receipts: crate::ssa::refine::SingleReceiverReceiptIndex,
     pub(super) single_receiver_facts: crate::ssa::refine::SingleReceiverFacts,
-    pub(super) subset_drop_index: Option<crate::ssa::refine::SubsetDropIndex>,
+    pub(super) drop_index: Option<crate::ssa::refine::RefineDropIndex>,
     pub(super) constant_owned: Option<&'a ConstEnabledOwnedUnit>,
     pub(super) function_ids: &'a BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     pub(super) callable_returns: &'a BTreeMap<FunctionId, SsaTypeId>,
     pub(super) known_functions: &'a BTreeMap<UnitCallableTarget, (FunctionId, SsaTypeId)>,
     pub(super) source_plan: &'a super::super::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: &'a callable_abi::CallableAbi,
+    pub(super) rotating: &'a closure::rotating_outer::Plans,
+    pub(super) mixed_owned_breaks: &'a closure::mixed_owned_wrapper::BreakPairs,
+    pub(super) mixed_owned_wrappers: &'a closure::mixed_owned_wrapper::Pairs,
+    pub(super) alternative_owned: &'a closure::alternative_owned::Choices,
+    pub(super) previous_choices: &'a closure::previous_choice_preflight::CallerIndex,
+    pub(super) guarded_captures: &'a closure::guarded_layout::RefineGuardedIndex,
     pub(super) callable_plans: &'a BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 impl PlannedBodyContext<'_> {
@@ -31,6 +37,12 @@ impl PlannedBodyContext<'_> {
         types: &mut type_lower::UnitTypeLowering,
         plan: FunctionPlan,
     ) -> Result<(), LoweringError> {
+        let scoped = self.source_plan.scoped_worker(plan.instance.key());
+        let scoped_owner_type = module.scoped_owning_callable_type();
+        let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
+        if let Some(receipt) = self.owned.nullable_owned_loop(self.typed, item) {
+            return closure::local_nullable::lower(self, module, types, &plan, receipt);
+        }
         let sources = self.sources;
         let parsed_by_source = self.parsed_by_source;
         let while_scopes = self.while_scopes;
@@ -45,8 +57,62 @@ impl PlannedBodyContext<'_> {
         let callable_abi = self.callable_abi;
         let callable_plans = self.callable_plans;
         let parsed = parsed_by_source[plan.instance.source_unit().index()];
+        if let Some(scoped) = owned.scoped_nested_callable(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        )) {
+            return closure::nested_planned::lower(self, module, types, plan, scoped);
+        }
+        if let Some(facts) = owned.conditional_break(
+            typed,
+            UnitItemId::new(plan.instance.source_unit(), plan.function_item),
+        ) {
+            return closure::rotating_outer::checked_shared::conditional_break::lower(
+                self, module, types, plan, &facts,
+            );
+        }
+        if let Some(readiness) =
+            closure::rotating_outer::checked_shared::selected(owned, typed, &plan.instance)
+        {
+            // The residue intentionally lacks this scope's provider/drop rows.
+            // A named failure is terminal; there is no compatibility fallback.
+            return closure::rotating_outer::checked_shared::lower(
+                self, module, types, plan, readiness,
+            );
+        }
+        if let lang_frontend::type_checking::UnitCallableTarget::Declaration(owner) =
+            plan.instance.key().target()
+            && let Some(receipt) = owned.direct_shared(
+                typed,
+                owner,
+                UnitItemId::new(plan.instance.source_unit(), plan.function_item),
+            )
+        {
+            return closure::rotating_outer::checked_shared::direct::lower(
+                self, module, types, plan, receipt,
+            );
+        }
         let references = symbol_references(names, plan.instance.source_unit(), Namespace::Value);
+        if owned.requires_named_owned_body(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        )) {
+            return Err(lowering_error(
+                LoweringErrorKind::MissingFact,
+                plan.instance.span(),
+            ));
+        }
         // ADR-0032: a function wholly inside the migrated subset uses the refinement layer.
+        let finite = owned.selected_owned_function(UnitItemId::new(
+            plan.instance.source_unit(),
+            plan.function_item,
+        ));
+        let same_backing = owned
+            .same_backing_range(UnitItemId::new(
+                plan.instance.source_unit(),
+                plan.function_item,
+            ))
+            .is_some();
         let refine_entry = {
             let function = &module.functions[plan.id.index()];
             let entry = function
@@ -87,6 +153,51 @@ impl PlannedBodyContext<'_> {
             })
         };
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
+        let guarded_captures = self.guarded_captures.get(&plan.id);
+        if same_backing && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        if (guarded_captures.is_some() || finite.is_some()) && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        let scoped_caller = source_plan.has_scoped_calls(plan.instance.source_token());
+        let pending_owned_callee = source_plan.is_pending_owned_instance(plan.instance.key());
+        let pending_owned_body = pending_owned_callee
+            || source_plan.has_pending_owned_calls(plan.instance.source_token());
+        if (pending_owned_body || scoped_caller || scoped.is_some()) && refine_entry.is_none() {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        if pending_owned_callee {
+            let missing = || lowering_error(LoweringErrorKind::MissingFact, plan.instance.span());
+            let [(0, token)] = plan.instance.key().callable_arguments() else {
+                return Err(missing());
+            };
+            let expected = callable_abi.token_type(source_plan, *token, plan.instance.span())?;
+            let Some((_, parameters, modes, _, _)) = refine_entry.as_ref() else {
+                return Err(missing());
+            };
+            let [first, _] = parameters.as_slice() else {
+                return Err(missing());
+            };
+            if modes != &[ParameterMode::Value, ParameterMode::Borrow]
+                || module
+                    .function(plan.id)
+                    .and_then(|func| func.entity(*first))
+                    .map(|value| value.ty)
+                    != Some(EntityType::Value(expected))
+            {
+                return Err(missing());
+            }
+        }
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -108,7 +219,7 @@ impl PlannedBodyContext<'_> {
                 owned_receiver_sequence_facts: Some(&self.owned_receiver_sequence_facts),
                 single_receiver_receipts: Some(&self.single_receiver_receipts),
                 single_receiver_facts: Some(&self.single_receiver_facts),
-                subset_drop_index: self.subset_drop_index.as_ref(),
+                drop_index: self.drop_index.as_ref(),
                 constant_owned,
                 function_ids,
                 callable_returns,
@@ -132,12 +243,80 @@ impl PlannedBodyContext<'_> {
                 substitutions: plan.instance.substitutions(),
                 static_self: plan.instance.key().static_self(),
                 callables: &refine_callables,
+                guarded_captures,
+                previous_choices: self.previous_choices.get(&plan.id),
+                mixed_owned_break: self.mixed_owned_breaks.get(&plan.instance.source_token()),
+                mixed_owned_wrapper: self.mixed_owned_wrappers.get(&plan.instance.source_token()),
+                alternative_owned: self.alternative_owned.get(&plan.instance.source_token()),
+                rotating: self.rotating.get(&plan.instance.source_token()),
                 views: callable_abi.views(),
                 borrow_return,
                 carrier_return,
             };
+            if let Some(receipt) = scoped {
+                crate::ssa::refine::prepare_types(&inputs, types, module)?;
+                let refine_types = crate::ssa::refine::RefineTypes {
+                    type_ids: types.type_ids(),
+                    heap_payloads: types.heap_payloads(),
+                    field_indices: types.field_indices(),
+                    enum_payloads: types.enum_payloads(),
+                    map_results: &module.map_results,
+                    nullable_maps: &module.nullable_maps,
+                    ssa_types: &module.types,
+                    scoped_owner_type,
+                };
+                let function = module.functions.get_mut(plan.id.index()).ok_or_else(|| {
+                    lowering_error(LoweringErrorKind::MissingFact, plan.instance.span())
+                })?;
+                return crate::ssa::refine::lower_scoped_worker(
+                    &inputs,
+                    function,
+                    entry,
+                    &entities,
+                    &refine_types,
+                    receipt,
+                );
+            }
             let route = crate::ssa::refine::route(&inputs);
+            if (pending_owned_body || scoped_caller) && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             compatibility = matches!(route, CallableRoute::Compatibility);
+            if same_backing && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
+            let comma_when = matches!(inputs.body, crate::ssa::refine::RefineBody::Block(body)
+                if inputs.owned.comma_when_cleanup(lang_frontend::type_checking::UnitStatementId::new(
+                    inputs.source_unit, body)).is_some());
+            if finite.is_some() && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
+            if compatibility
+                && (guarded_captures.is_some()
+                    || inputs.previous_choices.is_some()
+                    || inputs.mixed_owned_break.is_some()
+                    || inputs.mixed_owned_wrapper.is_some()
+                    || inputs.alternative_owned.is_some()
+                    || inputs.rotating.is_some()
+                    || inputs.single_receiver_facts.is_some_and(|facts| {
+                        facts.requires_member_entry_scalar(inputs.owned, &inputs.parameters)
+                    })
+                    || comma_when)
+            {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             #[cfg(test)]
             if compatibility && crate::ssa::refine::initializer_probe::requested(inputs.span) {
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;
@@ -149,10 +328,15 @@ impl PlannedBodyContext<'_> {
                     map_results: &module.map_results,
                     nullable_maps: &module.nullable_maps,
                     ssa_types: &module.types,
+                    scoped_owner_type,
                 };
                 crate::ssa::refine::initializer_probe::inspect(&inputs, &entities, &refine_types);
             }
-            if matches!(route, CallableRoute::Refine) {
+            if let CallableRoute::Refine | CallableRoute::OwnedNested(_) = route {
+                let selected = match route {
+                    CallableRoute::OwnedNested(site) => Some(site),
+                    _ => None,
+                };
                 crate::ssa::refine::prepare_types(&inputs, types, module)?;
                 let function = module
                     .functions
@@ -166,6 +350,7 @@ impl PlannedBodyContext<'_> {
                     map_results: &module.map_results,
                     nullable_maps: &module.nullable_maps,
                     ssa_types: &module.types,
+                    scoped_owner_type,
                 };
                 #[cfg(test)]
                 if crate::ssa::refine::initializer_probe::requested(inputs.span) {
@@ -175,9 +360,22 @@ impl PlannedBodyContext<'_> {
                         &refine_types,
                     );
                 }
-                crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types)?;
+                crate::ssa::refine::lower_routed(
+                    &inputs,
+                    function,
+                    entry,
+                    &entities,
+                    &refine_types,
+                    selected,
+                )?;
                 return Ok(());
             }
+        }
+        if scoped.is_some() || scoped_caller {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
         }
         let function = module
             .functions

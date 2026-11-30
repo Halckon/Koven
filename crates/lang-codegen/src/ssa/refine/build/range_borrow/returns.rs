@@ -1,7 +1,33 @@
 //! Borrow-return and carrier-return lowering in the refined CFG.
 use super::*;
+use crate::ssa::refine::body::BlockRef;
 
 impl Builder<'_, '_> {
+    // Ordinary forwarding cannot return its source loan across an argument branch yet.
+    // Gotos on the single execution path can be coalesced by the emitter.
+    pub(super) fn require_straight_line_result_arguments(
+        &self,
+        mut block: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let exit = self.current(span)?;
+        for _ in 0..self.body.blocks.len() {
+            if block == exit {
+                return Ok(());
+            }
+            let current = &self.body.blocks[block.0];
+            let (terminator, split_span) = current
+                .terminator
+                .as_ref()
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+            match terminator {
+                RTerm::Goto(next) if !current.folded_condition => block = *next,
+                _ => return Err(error(LoweringErrorKind::UnsupportedNode, *split_span)),
+            }
+        }
+        Err(error(LoweringErrorKind::InvalidModel, span))
+    }
+
     pub(in crate::ssa::refine::build) fn lower_borrow_return(
         &mut self,
         control_expr: ExpressionId,
@@ -39,22 +65,28 @@ impl Builder<'_, '_> {
         self.body
             .forward_plans
             .enter(return_id, value_id, &self.borrowed, span)?;
-        let fact = self
-            .inputs
-            .owned
-            .borrow_return_origins()
-            .iter()
-            .find(|fact| fact.expression() == return_id || fact.expression() == value_id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let UnitLoanTarget::Place(_) = fact.origin() else {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let (payload, node_span) = self.node(actual)?;
         let entry = self
             .inputs
             .borrow_return
             .and_then(|index| self.inputs.parameters.get(index))
             .copied();
+        let indexed_entry = entry.and_then(|entry| {
+            self.inputs
+                .drop_index?
+                .nullable_entry_returns()?
+                .for_return(return_id, value_id, entry)
+        });
+        let has_indexed_origin = indexed_entry.is_some();
+        if !has_indexed_origin {
+            let fact = self
+                .inputs
+                .borrow_return_origin(return_id, value_id)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if !matches!(fact.origin(), UnitLoanTarget::Place(_)) {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
+        }
+        let (payload, node_span) = self.node(actual)?;
         let (loan, forwards_entry) = match payload {
             Expression::Name | Expression::Member { .. } => {
                 let mut created = Vec::new();
@@ -64,15 +96,18 @@ impl Builder<'_, '_> {
                 (loan, false)
             }
             Expression::Call { .. } => {
-                let forwarded_entry = entry.and_then(|entry| {
-                    crate::ssa::provider::borrow_result::forwards_string_entry(
-                        self.inputs.parsed,
-                        self.inputs.names,
-                        self.inputs.typed,
-                        self.inputs.owned,
-                        id,
-                        entry,
-                    )
+                let indexed_source = indexed_entry.flatten();
+                let forwarded_entry = indexed_source.or_else(|| {
+                    entry.and_then(|entry| {
+                        crate::ssa::provider::borrow_result::forwards_string_entry(
+                            self.inputs.parsed,
+                            self.inputs.names,
+                            self.inputs.typed,
+                            self.inputs.owned,
+                            id,
+                            entry,
+                        )
+                    })
                 });
                 let source = forwarded_entry
                     .or_else(|| {
@@ -95,7 +130,7 @@ impl Builder<'_, '_> {
                     None
                 };
                 let Some((loan, _)) =
-                    self.lower_result_call(actual, source, node_span, None, entry_loan)?
+                    self.lower_result_call(actual, source, node_span, None, entry_loan, None)?
                 else {
                     return Ok(Lowered::Diverged);
                 };
@@ -122,10 +157,39 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let return_id = self.unit(control_expr);
         let actual = self.ungrouped_expr(value_expr)?;
-        let Some((view, source, created)) = self.lower_range_call(actual, span)? else {
+        let receipt = self.inputs.inline_carrier_return(self.unit(actual));
+        let lowered = if let Some(receipt) = receipt {
+            let entry = self
+                .borrowed
+                .get(&receipt.entry)
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if self.body.parameters.as_slice() != [entry]
+                || !matches!(
+                    self.body.slots.get(entry.0),
+                    Some(EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        ..
+                    })
+                )
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.lower_range_call_in_context(
+                actual,
+                SourceOperandContext::CarrierReturn {
+                    upstream: receipt.upstream,
+                    entry,
+                },
+                span,
+            )?
+        } else {
+            self.lower_range_call(actual, span)?
+        };
+        let Some((view, source, created)) = lowered else {
             return Ok(Lowered::Diverged);
         };
-        if !created.is_empty() {
+        if receipt.is_none() && !created.is_empty() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         self.end_enclosing_index_receiver_loans(span)?;

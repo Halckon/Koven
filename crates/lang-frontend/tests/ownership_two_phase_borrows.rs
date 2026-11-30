@@ -2,14 +2,10 @@
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
     lexer::lex,
-    name_resolution::resolve_names,
-    ownership_checking::{
-        DropPoint, LoanEndPoint, OwnershipCheckedFile, UnitDropPoint, UnitDropTarget,
-        UnitReceiverOwnershipKind, check_ownership,
-    },
+    ownership_checking::{UnitDropPoint, UnitDropTarget, UnitReceiverOwnershipKind},
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_types, standard_environments},
+    type_checking::standard_environments,
 };
 
 #[path = "support/parser_test_assertions.rs"]
@@ -17,26 +13,6 @@ mod parser_test_assertions;
 
 #[path = "support/borrow_rejection_unit.rs"]
 mod borrow_rejection_unit;
-
-// Retain Single for the independent complete loan-end and failed-fact witnesses.
-fn checked(body: &str) -> (SourceMap, OwnershipCheckedFile) {
-    let text = source_text(body);
-    let mut sources = SourceMap::new();
-    let source = sources.add_source("two_phase.ko", &text).unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(
-        parsed.diagnostics().is_empty(),
-        "{:?}",
-        parsed.diagnostics()
-    );
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    let owned = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    (sources, owned)
-}
 
 fn source_text(body: &str) -> String {
     format!(
@@ -97,17 +73,38 @@ fn receiver_reservation_allows_completed_nested_reads() {
 
 #[test]
 fn receiver_activation_keeps_callee_borrow_live_and_clears_invalid_facts() {
-    let (sources, owned) = checked("fun run(own worker: Worker): Unit { worker.link(worker) }");
-    assert_eq!(codes(owned.diagnostics()), ["L0135"]);
-    let diagnostic = &owned.diagnostics()[0];
-    assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), "worker");
-    let DiagnosticDetail::Label(label) = &diagnostic.details()[0] else {
-        panic!("loan label")
-    };
-    assert!(diagnostic.primary_span().start() > label.span().start());
-    assert!(owned.loans().is_empty());
-    assert!(owned.loan_ends().is_empty());
-    assert!(owned.drops().is_empty());
+    let body = "fun run(own worker: Worker): Unit { worker.link(worker) }";
+    for rooted in [false, true] {
+        let (sources, owned) = checked_unit(body, rooted);
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("one activation conflict: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0135");
+        assert_eq!(sources.slice(diagnostic.primary_span()), Ok("worker"));
+        let [DiagnosticDetail::Label(label)] = diagnostic.details() else {
+            panic!("the conflicting loan must be attributed to source");
+        };
+        assert_eq!(sources.slice(label.span()), Ok("worker"));
+        let text = source_text(body);
+        assert_eq!(
+            diagnostic.primary_span().start(),
+            text.rfind("link(worker)").unwrap() + "link(".len()
+        );
+        assert_eq!(label.span().start(), text.rfind("worker.link").unwrap());
+        assert_eq!(
+            diagnostic.message(),
+            "argument loan conflicts with receiver activation"
+        );
+        assert_eq!(label.message(), "conflicting loan starts here");
+        assert!(owned.loans().is_empty());
+        assert!(owned.receiver_facts().is_empty());
+        assert!(owned.receiver_call_prefix_ends().is_empty());
+        assert!(owned.receiver_call_return_ends().is_empty());
+        assert!(owned.loan_action_observations().is_empty());
+        assert!(owned.drops().is_empty());
+        assert!(owned.deferred().is_empty());
+        assert!(owned.validate().is_err());
+    }
 }
 
 #[test]
@@ -183,126 +180,99 @@ fn this_reservation_allows_nested_readonly_receiver() {
 }
 
 #[test]
-fn phase_facts_activate_only_on_reachable_call_entry() {
-    for operand in ["worker.read()", "return", "error(\"stop\")"] {
-        let (sources, owned) = checked(&format!(
-            "fun run(own worker: Worker): Unit {{ worker.update({operand}) }}"
-        ));
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let reservation = owned
-            .loans()
-            .iter()
-            .find(|fact| fact.is_receiver_reservation())
-            .unwrap();
-        assert_eq!(sources.slice(reservation.begin_span()).unwrap(), "worker");
-        assert_eq!(
-            reservation.activation_point(),
-            (operand == "worker.read()").then_some(DropPoint::CallEntry(reservation.call()))
-        );
-        let endings: Vec<_> = owned
-            .loan_ends()
-            .iter()
-            .filter(|fact| fact.call() == reservation.call())
-            .collect();
-        match operand {
-            "worker.read()" => assert!(
-                matches!(endings[0].point(), LoanEndPoint::CallReturn(call) if call == reservation.call())
-            ),
-            "return" => assert!(matches!(
-                endings[0].point(),
-                LoanEndPoint::ControlTransfer(_)
-            )),
-            _ => assert!(endings.is_empty(), "abort does not unwind"),
-        }
+fn original_receiver_reservation_records_normal_and_return_retirement_on_unit() {
+    for operand in ["worker.read()", "return"] {
+        assert_receiver_reservation_lifecycle(operand);
     }
 }
 
 #[test]
-fn original_receiver_reservation_records_normal_and_return_retirement_on_unit() {
+fn aborting_operand_does_not_activate_or_unwind_receiver_reservation() {
+    assert_receiver_reservation_lifecycle("error(\"stop\")");
+}
+
+fn assert_receiver_reservation_lifecycle(operand: &str) {
     use lang_frontend::ownership_checking::{
         UnitIterationCleanupAction, UnitLoanAction, UnitReceiverOwnershipTarget,
     };
+    let call_text = format!("worker.update({operand})");
+    let body = format!("fun run(own worker: Worker): Unit {{ {call_text} }}");
+    for rooted in [false, true] {
+        let (sources, unit) = checked_unit(&body, rooted);
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+        assert!(unit.clone().validate().is_ok());
 
-    for operand in ["worker.read()", "return"] {
-        let call_text = format!("worker.update({operand})");
-        let body = format!("fun run(own worker: Worker): Unit {{ {call_text} }}");
-        for rooted in [false, true] {
-            let (sources, unit) = checked_unit(&body, rooted);
-            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-            assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
-            assert!(unit.clone().validate().is_ok());
-
-            let [observation] = unit.loan_action_observations() else {
-                panic!("actual action catalog for the one source");
-            };
-            let mut events = Vec::new();
-            let mut reserved = None;
-            for action in observation.actions() {
-                match action {
-                    UnitLoanAction::ReceiverReserve(receiver) => {
-                        assert!(reserved.replace(receiver).is_none());
-                        assert_eq!(unit.receiver_fact(receiver.call()), Some(receiver));
-                        assert_eq!(receiver.kind(), UnitReceiverOwnershipKind::ExclusiveLoan);
-                        assert!(receiver.is_receiver_reservation());
-                        assert_eq!(sources.slice(receiver.begin_span()), Ok("worker"));
-                        assert_eq!(sources.slice(receiver.end_span()), Ok(call_text.as_str()));
-                        assert_eq!(
-                            receiver.activation_point(),
-                            (operand != "return").then_some(receiver.call()),
-                        );
-                        let UnitReceiverOwnershipTarget::Place(place) = receiver.target() else {
-                            panic!("actual named receiver place");
-                        };
-                        assert!(place.elements().is_empty());
-                        let binding = unit
-                            .bindings()
-                            .iter()
-                            .find(|b| b.symbol() == place.root())
-                            .unwrap();
-                        assert_eq!(
-                            sources.slice(binding.declaration_span()),
-                            Ok("own worker: Worker")
-                        );
-                        assert_eq!(place.root().source_unit(), receiver.call().source_unit());
-                        events.push("reserve");
-                    }
-                    UnitLoanAction::ReceiverActivate(receiver) => {
-                        assert_eq!(Some(receiver), reserved);
-                        events.push("activate");
-                    }
-                    UnitLoanAction::ReceiverEnd(end)
-                        if end.receiver().kind() == UnitReceiverOwnershipKind::ExclusiveLoan =>
-                    {
-                        assert_eq!(Some(end.receiver()), reserved);
-                        events.push("normal-end");
-                    }
-                    UnitLoanAction::Cleanup {
-                        point,
-                        action: UnitIterationCleanupAction::EndReceiverLoan(receiver),
-                    } if receiver.kind() == UnitReceiverOwnershipKind::ExclusiveLoan => {
-                        assert_eq!(Some(receiver), reserved);
-                        let UnitDropPoint::ControlTransfer(transfer) = *point else {
-                            panic!("the exact receiver was retired on return");
-                        };
-                        assert_eq!(transfer.source_unit(), receiver.call().source_unit());
-                        let source = receiver.begin_span().source_id();
-                        let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-                        let node = parsed
-                            .ast()
-                            .expressions()
-                            .get(transfer.expression())
-                            .unwrap();
-                        assert_eq!(sources.slice(node.span()), Ok("return"));
-                        events.push("prefix-end");
-                    }
-                    _ => {}
+        let [observation] = unit.loan_action_observations() else {
+            panic!("actual action catalog for the one source");
+        };
+        let mut events = Vec::new();
+        let mut reserved = None;
+        for action in observation.actions() {
+            match action {
+                UnitLoanAction::ReceiverReserve(receiver) => {
+                    assert!(reserved.replace(receiver).is_none());
+                    assert_eq!(unit.receiver_fact(receiver.call()), Some(receiver));
+                    assert_eq!(receiver.kind(), UnitReceiverOwnershipKind::ExclusiveLoan);
+                    assert!(receiver.is_receiver_reservation());
+                    assert_eq!(sources.slice(receiver.begin_span()), Ok("worker"));
+                    assert_eq!(sources.slice(receiver.end_span()), Ok(call_text.as_str()));
+                    assert_eq!(
+                        receiver.activation_point(),
+                        (operand == "worker.read()").then_some(receiver.call()),
+                    );
+                    let UnitReceiverOwnershipTarget::Place(place) = receiver.target() else {
+                        panic!("actual named receiver place");
+                    };
+                    assert!(place.elements().is_empty());
+                    let binding = unit
+                        .bindings()
+                        .iter()
+                        .find(|b| b.symbol() == place.root())
+                        .unwrap();
+                    assert_eq!(
+                        sources.slice(binding.declaration_span()),
+                        Ok("own worker: Worker")
+                    );
+                    assert_eq!(place.root().source_unit(), receiver.call().source_unit());
+                    events.push("reserve");
                 }
+                UnitLoanAction::ReceiverActivate(receiver) => {
+                    assert_eq!(Some(receiver), reserved);
+                    events.push("activate");
+                }
+                UnitLoanAction::ReceiverEnd(end)
+                    if end.receiver().kind() == UnitReceiverOwnershipKind::ExclusiveLoan =>
+                {
+                    assert_eq!(Some(end.receiver()), reserved);
+                    events.push("normal-end");
+                }
+                UnitLoanAction::Cleanup {
+                    point,
+                    action: UnitIterationCleanupAction::EndReceiverLoan(receiver),
+                } if receiver.kind() == UnitReceiverOwnershipKind::ExclusiveLoan => {
+                    assert_eq!(Some(receiver), reserved);
+                    let UnitDropPoint::ControlTransfer(transfer) = *point else {
+                        panic!("the exact receiver was retired on return");
+                    };
+                    assert_eq!(transfer.source_unit(), receiver.call().source_unit());
+                    let source = receiver.begin_span().source_id();
+                    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+                    let node = parsed
+                        .ast()
+                        .expressions()
+                        .get(transfer.expression())
+                        .unwrap();
+                    assert_eq!(sources.slice(node.span()), Ok("return"));
+                    events.push("prefix-end");
+                }
+                _ => {}
             }
-            if operand == "return" {
-                assert_eq!(events, ["reserve", "prefix-end"]);
-            } else {
-                assert_eq!(events, ["reserve", "activate", "normal-end"]);
-            }
+        }
+        match operand {
+            "return" => assert_eq!(events, ["reserve", "prefix-end"]),
+            "worker.read()" => assert_eq!(events, ["reserve", "activate", "normal-end"]),
+            _ => assert_eq!(events, ["reserve"], "abort does not unwind"),
         }
     }
 }

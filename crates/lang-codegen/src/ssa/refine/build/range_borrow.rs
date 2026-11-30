@@ -1,11 +1,16 @@
 //! `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`, and
 //! `borrow_return` / `carrier_return` contracts in the refined CFG.
+mod pair_return;
 mod returns;
+mod short_range;
+
+use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        BorrowSourceLoan, LoanKind as FrontendLoanKind, RangeUseSite, UnitDropPoint, UnitLoanTarget,
+        BorrowSourceLoan, LoanKind as FrontendLoanKind, UnitDropPoint, UnitDropTarget,
+        UnitLoanTarget,
     },
     parser::{CallArgument, Expression},
     source::Span,
@@ -20,11 +25,34 @@ use super::{Builder, Lowered};
 use crate::ssa::{
     borrow_result_support::ordinary_local::Policy,
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind, SsaTypeId, SsaTypeKind},
-    refine::body::{BlockRef, ROp, RTerm, Slot},
+    model::{EntityType, LoanKind, SsaTypeKind},
+    refine::body::{ROp, RTerm, Slot},
 };
 
 type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
+
+struct ResultOperandEvidence<'a> {
+    local_policy: Option<Policy>,
+    forwarded_entry: Option<Slot>,
+    early_controls: Option<&'a BTreeSet<usize>>,
+    nested_range: &'a [BorrowSourceLoan<UnitExpressionId>],
+}
+
+#[derive(Clone, Copy)]
+enum SourceOperandContext<'a> {
+    Ordinary,
+    NestedRange(&'a [BorrowSourceLoan<UnitExpressionId>]),
+    Reborrow(UnitExpressionId),
+    DeclaredEntry(
+        crate::ssa::provider::borrow_result::nullable_entry_return::DeclaredOperand,
+        Slot,
+    ),
+    Iteration(&'a lang_frontend::ownership_checking::UnitIterationOwnershipPlan),
+    CarrierReturn {
+        upstream: BorrowSourceLoan<UnitExpressionId>,
+        entry: Slot,
+    },
+}
 
 impl Builder<'_, '_> {
     pub(super) fn ungrouped_expr(
@@ -138,7 +166,34 @@ impl Builder<'_, '_> {
         span: Span,
         local_policy: Option<Policy>,
         forwarded_entry: Option<Slot>,
+        early_controls: Option<&BTreeSet<usize>>,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        self.lower_result_call_with_operand(
+            expression,
+            source,
+            span,
+            ResultOperandEvidence {
+                local_policy,
+                forwarded_entry,
+                early_controls,
+                nested_range: &[],
+            },
+        )
+    }
+
+    fn lower_result_call_with_operand(
+        &mut self,
+        expression: ExpressionId,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        span: Span,
+        evidence: ResultOperandEvidence<'_>,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        let ResultOperandEvidence {
+            local_policy,
+            forwarded_entry,
+            early_controls,
+            nested_range,
+        } = evidence;
         let actual = self.ungrouped_expr(expression)?;
         let id = self.unit(actual);
         self.body.forward_plans.source_call(id, source, span)?;
@@ -177,11 +232,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if self
             .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.site() == RangeUseSite::Call(id))
+            .has_range_use(id, crate::ssa::refine::drop_index::RangeRole::CallConsumer)
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, call_span));
         }
@@ -190,17 +241,8 @@ impl Builder<'_, '_> {
             && self.inputs.owned.field_replacements().is_empty()
             && self.inputs.typed.ownership_primitives().is_empty();
         if legacy_gate {
-            crate::ssa::borrow_result_support::binding(
-                self.inputs.parsed,
-                call_span,
-                false,
-                &[],
-                None,
-                None,
-                |_| None,
-                |_, _| false,
-                |_| false,
-            )?;
+            self.inputs
+                .check_ordinary_result_binding(call_span, early_controls)?;
         }
         let reborrow_proof = matches!(
             local_policy,
@@ -208,7 +250,7 @@ impl Builder<'_, '_> {
         );
         if legacy_gate || reborrow_proof || local_policy == Some(Policy::Scoped) {
             for argument in &arguments {
-                crate::ssa::borrow_result_support::argument(self.inputs.parsed, argument.span)?;
+                self.inputs.check_ordinary_result_argument(argument.span)?;
             }
         }
         let callee = *self
@@ -219,15 +261,26 @@ impl Builder<'_, '_> {
         let target = self.ssa_type(self.expression_type(actual)?, span)?;
         let argument_entry = self.current(call_span)?;
         let proof_source = reborrow_proof.then_some(source.argument());
+        let context = match (
+            forwarded_entry,
+            self.inputs
+                .drop_index
+                .and_then(|index| index.nullable_entry_returns())
+                .and_then(|plans| plans.declared_operand(id)),
+        ) {
+            (Some(entry), Some(operand)) => SourceOperandContext::DeclaredEntry(operand, entry),
+            _ => proof_source.map_or(
+                SourceOperandContext::Ordinary,
+                SourceOperandContext::Reborrow,
+            ),
+        };
+        let context = if nested_range.is_empty() {
+            context
+        } else {
+            SourceOperandContext::NestedRange(nested_range)
+        };
         let Some((lowered_args, mut arg_loans, created_loans, view_reads)) = self
-            .lower_source_call_arguments(
-                id,
-                &arguments,
-                &descriptor,
-                index,
-                proof_source,
-                call_span,
-            )?
+            .lower_source_call_arguments(id, &arguments, &descriptor, index, context, call_span)?
         else {
             return Ok(None);
         };
@@ -283,29 +336,76 @@ impl Builder<'_, '_> {
         Ok(Some((result, continued)))
     }
 
-    // Ordinary forwarding cannot return its source loan across an argument branch yet.
-    // Gotos on the single execution path can be coalesced by the emitter.
-    fn require_straight_line_result_arguments(
+    /// Only an original producer/consumer transaction can qualify its exact
+    /// AST nodes. Other syntax still goes through the ordinary guard.
+    pub(super) fn proved_early_consumer_return(
         &self,
-        mut block: BlockRef,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        origin: &UnitLoanTarget,
         span: Span,
-    ) -> Result<(), LoweringError> {
-        let exit = self.current(span)?;
-        for _ in 0..self.body.blocks.len() {
-            if block == exit {
-                return Ok(());
+    ) -> Result<Option<BTreeSet<usize>>, LoweringError> {
+        let retirement = match self
+            .inputs
+            .owned
+            .return_borrow_retirements_at(source.call())
+        {
+            [] => return Ok(None),
+            [retirement] => retirement,
+            _ => return Err(error(LoweringErrorKind::MissingFact, span)),
+        };
+        let [consumer, transported] = retirement.ended_loans();
+        let UnitLoanTarget::Place(place) = origin else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let exit = retirement.exit();
+        let control = retirement.control();
+        // The sealed transaction already holds the exact Drop from the original
+        // planner stream. Do not scan that stream again for every occurrence.
+        if (consumer.call(), consumer.argument()) != (call, argument)
+            || (transported.call(), transported.argument()) != (source.call(), source.argument())
+            || consumer.target() != origin
+            || transported.target() != origin
+            || [control, exit]
+                .iter()
+                .any(|id| id.source_unit() != self.inputs.source_unit)
+            || retirement.owner_drop().point() != UnitDropPoint::ControlTransfer(exit)
+            || retirement.owner_drop().target() != UnitDropTarget::Named(place.root())
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let mut controls =
+            BTreeSet::from([control.expression().index(), exit.expression().index()]);
+        if let Some(tail) = retirement.normal_tail() {
+            use lang_frontend::{
+                parser::{IntegerLiteralKind, LiteralKind},
+                type_checking::BuiltinType,
+            };
+            if tail.source_unit() != self.inputs.source_unit
+                || !controls.insert(tail.expression().index())
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
             }
-            let current = &self.body.blocks[block.0];
-            let (terminator, split_span) = current
-                .terminator
-                .as_ref()
-                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
-            match terminator {
-                RTerm::Goto(next) if !current.folded_condition => block = *next,
-                _ => return Err(error(LoweringErrorKind::UnsupportedNode, *split_span)),
+            let (
+                Expression::Return {
+                    value: Some(value), ..
+                },
+                _,
+            ) = self.node(tail.expression())?
+            else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            if !matches!(
+                self.node(value)?.0,
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+            ) || self.inputs.typed.types().get(self.expression_type(value)?)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
             }
         }
-        Err(error(LoweringErrorKind::InvalidModel, span))
+        Ok(Some(controls))
     }
 
     fn lower_map_require_result(
@@ -482,7 +582,7 @@ impl Builder<'_, '_> {
         arguments: &[CallArgument],
         descriptor: &UnitCallDescriptor,
         source_index: usize,
-        proof_source: Option<UnitExpressionId>,
+        context: SourceOperandContext<'_>,
         span: Span,
     ) -> Result<
         Option<(
@@ -539,6 +639,24 @@ impl Builder<'_, '_> {
         let mut delivered = Vec::new();
         for (param_slot, value_expr, call_arg_span, mode, param_ty) in call_args {
             let arg_id = self.unit(value_expr);
+            if let SourceOperandContext::DeclaredEntry(operand, entry) = context {
+                if mode != ParameterMode::Borrow
+                    || param_slot != source_index
+                    || arg_id != operand.argument
+                    || self.c(param_ty) != self.c(operand.target)
+                    || self.borrowed.get(&operand.root) != Some(&entry)
+                    || self.body.slots.get(entry.0)
+                        != Some(&EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: self.ssa_type(self.c(param_ty), call_arg_span)?,
+                        })
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
+                }
+                lowered_slots[param_slot] = Some(entry);
+                arg_loans.insert(arg_id, Vec::new());
+                continue;
+            }
             if mode == ParameterMode::Borrow {
                 if source_index == 0
                     && param_slot == 1
@@ -593,9 +711,82 @@ impl Builder<'_, '_> {
                     lowered_slots[param_slot] = Some(view);
                     continue;
                 }
-                if let Some((loan, created)) =
-                    self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
+                let borrowed = if param_slot == source_index
+                    && let SourceOperandContext::CarrierReturn { upstream, entry } = context
                 {
+                    if upstream.call() != arg_id {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    }
+                    let forwarded = self.lower_result_call(
+                        value_expr,
+                        upstream,
+                        call_arg_span,
+                        Some(Policy::Scoped),
+                        Some(entry),
+                        None,
+                    )?;
+                    if forwarded
+                        .as_ref()
+                        .is_some_and(|(_, parents)| !parents.is_empty())
+                    {
+                        return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
+                    }
+                    forwarded
+                } else if param_slot == source_index
+                    && let SourceOperandContext::NestedRange(chain) = context
+                {
+                    let Some((source, rest)) = chain.split_first() else {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    };
+                    if source.call() != arg_id {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    }
+                    // Do not open the synchronous consumer plan for this operand:
+                    // the actual returned Loan and its parents belong to the Range.
+                    self.lower_result_call_with_operand(
+                        value_expr,
+                        *source,
+                        call_arg_span,
+                        ResultOperandEvidence {
+                            local_policy: Some(Policy::Scoped),
+                            forwarded_entry: None,
+                            early_controls: None,
+                            nested_range: rest,
+                        },
+                    )?
+                } else if param_slot == source_index
+                    && matches!(descriptor.result_source(), CallableResultSource::Carrier(_))
+                    && let Some(source) = self.inputs.inline_range_source(
+                        call,
+                        arg_id,
+                        match context {
+                            SourceOperandContext::Iteration(plan) => Some(plan),
+                            _ => None,
+                        },
+                    )
+                {
+                    // The exact provider and both real exits have already been
+                    // validated by inline_range_source. Keep the scoped
+                    // operand check without the generic function-wide loop ban.
+                    let policy = matches!(context, SourceOperandContext::Iteration(_))
+                        .then_some(Policy::Scoped);
+                    let controls = self.inputs.paired_range_source_controls(call, source);
+                    let controls = controls
+                        .or_else(|| self.inputs.scoped_continuing_source_controls(call, source))
+                        .or_else(|| self.inputs.range_first_controls(call, source));
+
+                    self.lower_result_call(
+                        value_expr,
+                        source,
+                        call_arg_span,
+                        policy,
+                        None,
+                        controls.as_ref(),
+                    )?
+                } else {
+                    self.lower_nested_borrow_argument(call, value_expr, param_ty, call_arg_span)?
+                };
+                if let Some((loan, created)) = borrowed {
                     for &c in &created {
                         created_loans.push((c, call_arg_span));
                         self.pending_call_loans.push(c);
@@ -679,7 +870,9 @@ impl Builder<'_, '_> {
                 let Some((mut loan, mut created, read_expr)) = operand else {
                     return Ok(None);
                 };
-                if proof_source == Some(arg_id) && param_slot == source_index {
+                if matches!(context, SourceOperandContext::Reborrow(source) if source == arg_id)
+                    && param_slot == source_index
+                {
                     // The prefix owns this call loan, while the arm owns its proof.
                     loan = self.value(
                         ROp::SharedReborrow { source: loan },
@@ -718,249 +911,6 @@ impl Builder<'_, '_> {
         }
         Ok(Some((lowered, arg_loans, created_loans, view_reads)))
     }
-
-    pub(super) fn lower_range_call(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Option<(Slot, Slot, Vec<Slot>)>, LoweringError> {
-        let actual = self.ungrouped_expr(expression)?;
-        let (Expression::Call { arguments, .. }, call_span) = self.node(actual)? else {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let call = self.unit(actual);
-        let descriptor = self
-            .inputs
-            .typed
-            .call(call)
-            .cloned()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let CallableResultSource::Carrier(contract) = descriptor.result_source() else {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
-        };
-        let index = match contract.origin() {
-            BorrowReturnOrigin::Parameter(index) => index,
-            BorrowReturnOrigin::Receiver => 0,
-        };
-        let view_ty = self.ssa_type(self.expression_type(actual)?, span)?;
-        let Some(&SsaTypeKind::RangeView { source: source_ty }) =
-            self.types.ssa_types.get(view_ty.index())
-        else {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        };
-        let Some((lowered_args, mut arg_loans, created_loans, view_reads)) = self
-            .lower_source_call_arguments(call, &arguments, &descriptor, index, None, call_span)?
-        else {
-            return Ok(None);
-        };
-        let source = *lowered_args
-            .get(index)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let op = if descriptor.range_construction().is_some() {
-            let begin = self.range_index_operand(lowered_args[1], span)?;
-            let end = self.range_index_operand(lowered_args[2], span)?;
-            ROp::RangeConstruct {
-                view: view_ty,
-                source,
-                begin,
-                end,
-            }
-        } else {
-            let site = self
-                .inputs
-                .source_plan
-                .call_site(self.inputs.source_token, call)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let callee = *self
-                .inputs
-                .function_ids
-                .get(site.key())
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            ROp::RangeCall {
-                callee,
-                arguments: lowered_args,
-                source,
-            }
-        };
-        let view = self.body.slot(EntityType::Value(view_ty));
-        let protecting = self.body.slot(EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: source_ty,
-        });
-        self.push(op, vec![view, protecting], call_span)?;
-        let source_arg = match contract.origin() {
-            BorrowReturnOrigin::Parameter(i) => descriptor
-                .arguments()
-                .iter()
-                .find(|a| a.parameter_index() == i)
-                .and_then(|a| arguments.get(a.argument_index()))
-                .map(|a| self.unit(a.value)),
-            BorrowReturnOrigin::Receiver => descriptor.receiver().and_then(|r| match r.origin() {
-                UnitCallReceiverOrigin::Expression(e) => Some(e),
-                UnitCallReceiverOrigin::ImplicitThis(_) => None,
-            }),
-        };
-        let kept = if self.body.slots[source.0].semantic_type() == source_ty {
-            source_arg
-                .and_then(|a| arg_loans.remove(&a))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let mut continued = Vec::new();
-        for (created, end_span) in created_loans.into_iter().rev() {
-            self.pending_call_loans.retain(|&active| active != created);
-            if kept.contains(&created) {
-                continued.push(created);
-            } else {
-                self.end_short_call_loan(created, end_span)?;
-            }
-        }
-        continued.reverse();
-        for read_expr in view_reads {
-            self.drops(UnitDropPoint::AfterExpression(self.unit(read_expr)))?;
-        }
-        self.drops(UnitDropPoint::CallReturn(call))?;
-        Ok(Some((view, protecting, continued)))
-    }
-
-    fn range_index_operand(&mut self, slot: Slot, span: Span) -> Result<Slot, LoweringError> {
-        match self.body.slots[slot.0] {
-            EntityType::Value(_) => Ok(slot),
-            EntityType::Loan { target, .. } => self.value(
-                ROp::ReadLoan { loan: slot },
-                EntityType::Value(target),
-                span,
-            ),
-            EntityType::Place(_) => Err(error(LoweringErrorKind::InvalidModel, span)),
-        }
-    }
-
-    pub(super) fn lower_short_range_argument(
-        &mut self,
-        expression: ExpressionId,
-        parameter: UnitTypeId,
-        span: Span,
-    ) -> Result<Option<BorrowCallOperand>, LoweringError> {
-        let actual = self.ungrouped_expr(expression)?;
-        if let (Expression::Name, root_span) = self.node(actual)?
-            && let Ok(symbol) = self.reference(root_span)
-            && let Some(&view) = self.range_views.get(&symbol)
-        {
-            let target = self.ssa_type(parameter, span)?;
-            let place = self.value(
-                ROp::RootPlace { owner: view },
-                EntityType::Place(target),
-                span,
-            )?;
-            let loan = self.value(
-                ROp::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                },
-                EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target,
-                },
-                span,
-            )?;
-            return Ok(Some((loan, vec![loan], Some(expression))));
-        }
-        let id = self.unit(actual);
-        if !self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && matches!(fact.site(), RangeUseSite::Call(_)))
-        {
-            return Ok(None);
-        }
-        let ty = self.ssa_type(parameter, span)?;
-        let Some((view, protecting, continued)) = self.lower_range_call(actual, span)? else {
-            return Ok(None);
-        };
-        let metadata =
-            self.attach_short_range_metadata(id, (view, protecting, continued.clone()), ty, span)?;
-        let mut loans = continued;
-        loans.push(protecting);
-        loans.push(metadata);
-        Ok(Some((metadata, loans, None)))
-    }
-
-    /// Bind metadata to actual lowered Range slots. The caller must already
-    /// have obtained these slots through a checked Range acquisition.
-    pub(super) fn attach_short_range_metadata(
-        &mut self,
-        id: UnitExpressionId,
-        slots: (Slot, Slot, Vec<Slot>),
-        ty: SsaTypeId,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        let view = slots.0;
-        self.short_ranges.insert(id, slots);
-        let place = self.value(ROp::RootPlace { owner: view }, EntityType::Place(ty), span)?;
-        self.value(
-            ROp::BorrowBegin {
-                place,
-                kind: LoanKind::Shared,
-            },
-            EntityType::Loan {
-                kind: LoanKind::Shared,
-                target: ty,
-            },
-            span,
-        )
-    }
-
-    pub(super) fn end_short_call_loan(
-        &mut self,
-        loan: Slot,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let short_view = self
-            .short_ranges
-            .values()
-            .find_map(|&(view, protecting, _)| (protecting == loan).then_some(view));
-        if let Some(view) = short_view {
-            self.push(ROp::RangeEnd { view, source: loan }, Vec::new(), span)
-        } else {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)
-        }
-    }
-
-    pub(super) fn finish_short_range(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let actual = self.ungrouped_expr(expression)?;
-        let id = self.unit(actual);
-        let Some((view, protecting, continued)) = self.short_ranges.get(&id).cloned() else {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        };
-        self.push(
-            ROp::RangeEnd {
-                view,
-                source: protecting,
-            },
-            Vec::new(),
-            span,
-        )?;
-        for loan in continued.into_iter().rev() {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn end_pending_call_loans(&mut self, span: Span) -> Result<(), LoweringError> {
-        for loan in std::mem::take(&mut self.pending_call_loans)
-            .into_iter()
-            .rev()
-        {
-            self.end_short_call_loan(loan, span)?;
-        }
-        Ok(())
-    }
 }
+
+mod carrier_call;

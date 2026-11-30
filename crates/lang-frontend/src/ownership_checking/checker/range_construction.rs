@@ -25,6 +25,7 @@ impl Checker<'_> {
             .push(crate::ownership_checking::RangeUseFact {
                 expression: call,
                 source_loan: crate::ownership_checking::BorrowSourceLoan { call, argument },
+                upstream_source: None,
                 origin: loan.target().clone(),
                 site,
             });

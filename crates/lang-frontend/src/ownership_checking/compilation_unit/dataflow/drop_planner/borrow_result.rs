@@ -1,13 +1,68 @@
 //! Borrow binding 的来源保护及显式子到父终止顺序。
 use super::borrow_binding_transport::dependency_drop::Batch;
 use super::*;
-use crate::ownership_checking::BorrowBindingEndFact;
+use crate::ownership_checking::{BorrowBindingEndFact, RangeUseFact, UnitLoanTarget};
+
+type UnitRangeUse = RangeUseFact<UnitExpressionId, UnitLoanTarget>;
+pub(super) type RangeUseIndex<'a> = BTreeMap<UnitExpressionId, &'a UnitRangeUse>;
+
+pub(super) fn index_range_uses(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> {
+    // Checker rollback is complete. Keep the prior first-match behavior without
+    // scanning unrelated ranges (including on the common no-fact path).
+    let mut index = BTreeMap::new();
+    for fact in facts {
+        index.entry(fact.expression()).or_insert(fact);
+    }
+    index
+}
+
+pub(super) fn index_range_upstream(facts: &[UnitRangeUse]) -> RangeUseIndex<'_> {
+    let mut index = BTreeMap::new();
+    for fact in facts {
+        if let Some(source) = fact.upstream_source_loan() {
+            index.entry(source.call()).or_insert(fact);
+        }
+    }
+    index
+}
+
 impl DropPlanner<'_, '_> {
+    pub(super) fn borrow_return_reads(&self, expression: UnitExpressionId) -> bool {
+        #[cfg(test)]
+        {
+            let [queries, probes] = self.return_lookup_probe.get();
+            self.return_lookup_probe.set([queries + 1, probes + 1]);
+        }
+        self.return_reads.contains(&expression)
+    }
+
+    pub(super) fn range_use(&self, expression: ExpressionId) -> Option<&UnitRangeUse> {
+        self.range_use_index
+            .get(&self.checker.unit_expression(expression))
+            .copied()
+    }
+
     pub(super) fn continue_borrow_call_source(
         &self,
         id: ExpressionId,
         state: &mut ValueState,
     ) -> Option<(UnitSymbolId, PlannerDropPoint)> {
+        if let Some(fact) = self
+            .range_upstream_index
+            .get(&self.checker.unit_expression(id))
+            && let UnitLoanTarget::Place(place) = fact.origin()
+        {
+            let consumer = match fact.site() {
+                crate::ownership_checking::RangeUseSite::Call(consumer) => consumer.expression(),
+                crate::ownership_checking::RangeUseSite::Iteration => {
+                    fact.expression().expression()
+                }
+            };
+            let pending = (consumer, place.root());
+            if state.position(place.root()).is_some() && !state.pending_borrows.contains(&pending) {
+                state.pending_borrows.push(pending);
+            }
+        }
         let mut copied_source = None;
         for fact in self
             .checker
@@ -40,7 +95,7 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn continue_range_source(&self, id: ExpressionId, state: &mut ValueState) {
-        if let Some(fact) = self.checker.range_use(id) {
+        if let Some(fact) = self.range_use(id) {
             let consumer = match fact.site() {
                 crate::ownership_checking::RangeUseSite::Call(outer) => outer.expression(),
                 crate::ownership_checking::RangeUseSite::Iteration => id,
@@ -160,12 +215,20 @@ impl DropPlanner<'_, '_> {
                 continue;
             }
             state.borrow_bindings.remove(index);
+            self.end_selected_nested_local_binding(binding, point, state);
             let transport = self.finish_borrow_binding_transport(binding, point, state);
             let fact = BorrowBindingEndFact {
                 binding,
                 point: point.into_unit(self.checker.source_unit),
             };
+            let record_index = self.iteration_actions.break_checkpoint();
             let binding_end = self.iteration_actions.end_borrow_binding(fact);
+            super::nested_range_binding::end(self, binding, point, state, &binding_end);
+            self.checker.fresh_list_body.binding_end(
+                binding,
+                point.into_unit(self.checker.source_unit),
+                record_index,
+            );
             let child_retirement =
                 self.retire_borrow_binding_child(binding, point, binding_end.clone(), state);
             let (parent_retirement, auxiliary_retirement, use_set_cause) = transport
@@ -242,5 +305,41 @@ impl DropPlanner<'_, '_> {
                 self.drop_named_asap_with_binding_drop(point, root, state, cause);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ownership_checking::{
+        BorrowSourceLoan, RangeUseSite, compilation_unit::formed_tests::Fixture,
+    };
+
+    #[test]
+    fn range_use_index_keeps_first_fact_and_does_not_alias_source_local_ids() {
+        let fixture = Fixture::new(&[("a.ko", "fun a(): Int = 1"), ("b.ko", "fun b(): Int = 2")]);
+        let a = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "1"));
+        let b = UnitExpressionId::new(fixture.source(1), fixture.expression(1, "2"));
+        assert_eq!(a.expression(), b.expression(), "same local AST handle");
+        let fact = |expression, site| RangeUseFact {
+            expression,
+            source_loan: BorrowSourceLoan {
+                call: expression,
+                argument: expression,
+            },
+            upstream_source: None,
+            origin: UnitLoanTarget::Temporary(expression),
+            site,
+        };
+        let facts = [
+            fact(a, RangeUseSite::Iteration),
+            fact(b, RangeUseSite::Call(b)),
+            fact(a, RangeUseSite::Call(a)),
+        ];
+        let index = index_range_uses(&facts);
+        assert_eq!(index.len(), 2);
+        assert!(std::ptr::eq(index[&a], &facts[0]));
+        assert!(std::ptr::eq(index[&b], &facts[1]));
+        assert!(!index_range_uses(&[]).contains_key(&a));
     }
 }

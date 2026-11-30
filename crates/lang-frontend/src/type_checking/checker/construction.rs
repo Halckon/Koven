@@ -303,33 +303,12 @@ impl Checker<'_> {
                 origins.insert(parameter, self.ast().type_refs().get(type_ref)?.span());
             }
         } else if !type_parameters.is_empty() {
-            let parameter_set = type_parameters.iter().copied().collect::<BTreeSet<_>>();
-            let mut reachable = true;
-            for (argument_index, argument) in arguments.iter().enumerate() {
-                if self.is_lambda_literal(argument.value)? {
-                    self.note_deferred_argument_entry(argument.value);
-                    continue;
-                }
-                let actual = self
-                    .check_pending_operand(argument.value, None, None, &mut reachable)?
-                    .ty;
-                let span = self.ast().expressions().get(argument.value)?.span();
-                if self
-                    .infer_type_arguments(
-                        parameters[mapping[argument_index]].ty,
-                        actual,
-                        &parameter_set,
-                        &mut substitutions,
-                        &mut origins,
-                        span,
-                    )
-                    .is_err()
-                {
-                    return self.reject_construction_inference(callee_span, type_parameters);
-                }
-            }
+            let expected_nominal = expected.map(|ty| match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            });
             if !self.candidate_local_expected
-                && let Some(expected) = expected
+                && let Some(expected) = expected_nominal
                 && let TypeKind::Nominal { nominal, arguments } = self.kind(expected).clone()
                 && nominal == root
                 && arguments.len() == type_parameters.len()
@@ -338,19 +317,45 @@ impl Checker<'_> {
                     .all(|argument| self.is_complete_construction_expected(*argument))
             {
                 for (&parameter, actual) in type_parameters.iter().zip(arguments) {
-                    if let Some(previous) = substitutions.insert(parameter, actual)
-                        && previous != actual
-                    {
-                        return self.reject_construction_inference(callee_span, type_parameters);
-                    }
+                    substitutions.insert(parameter, actual);
                     origins.entry(parameter).or_insert(callee_span);
                 }
             }
-            if type_parameters
+            if !type_parameters
                 .iter()
-                .any(|parameter| !substitutions.contains_key(parameter))
+                .all(|parameter| substitutions.contains_key(parameter))
             {
-                return self.reject_construction_inference(callee_span, type_parameters);
+                let parameter_set = type_parameters.iter().copied().collect::<BTreeSet<_>>();
+                let mut reachable = true;
+                for (argument_index, argument) in arguments.iter().enumerate() {
+                    if self.is_lambda_literal(argument.value)? {
+                        self.note_deferred_argument_entry(argument.value);
+                        continue;
+                    }
+                    let actual = self
+                        .check_pending_operand(argument.value, None, None, &mut reachable)?
+                        .ty;
+                    let span = self.ast().expressions().get(argument.value)?.span();
+                    if self
+                        .infer_type_arguments(
+                            parameters[mapping[argument_index]].ty,
+                            actual,
+                            &parameter_set,
+                            &mut substitutions,
+                            &mut origins,
+                            span,
+                        )
+                        .is_err()
+                    {
+                        return self.reject_construction_inference(callee_span, type_parameters);
+                    }
+                }
+                if type_parameters
+                    .iter()
+                    .any(|parameter| !substitutions.contains_key(parameter))
+                {
+                    return self.reject_construction_inference(callee_span, type_parameters);
+                }
             }
         } else if !type_refs.is_empty() {
             self.emit(
@@ -728,7 +733,10 @@ impl Checker<'_> {
                 Vec::new(),
             )
         } else if !self.candidate_local_expected
-            && let Some(expected) = expected
+            && let Some(expected) = expected.map(|ty| match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            })
             && let TypeKind::Nominal {
                 nominal: root,
                 arguments,

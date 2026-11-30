@@ -19,6 +19,24 @@ fn loop_mutable_alias_preserves_zero_iteration_escape_rejection() {
             true,
         ),
         (
+            "same_guard_clears_before_borrowed_return",
+            true,
+            "var optional = if (iterate) f else null; while (iterate) { optional = null; break }; return optional!!",
+            false,
+        ),
+        (
+            "inverse_guard_can_skip_with_borrow",
+            true,
+            "var optional = if (iterate) null else f; while (iterate) { optional = null; break }; return optional!!",
+            true,
+        ),
+        (
+            "entered_edge_can_skip_the_clear",
+            true,
+            "var optional = if (iterate) f else null; while (iterate) { if (choose) { optional = null }; break }; return optional!!",
+            true,
+        ),
+        (
             "definite_overwrite",
             true,
             "var optional = if (choose) f else null; loop { optional = null; break }; return optional!!",
@@ -226,7 +244,7 @@ fn pre_loop_copy_and_unknown_branch_preserve_borrowed_escape_rejection() {
             "fun read(xs: List<Int>) {{}}\nfun make(): () -> Unit {{ return ({{}}) }}\nfun run(own xs: List<Int>, choose: Boolean, change: Boolean, iterate: Boolean): () -> Unit {{ val f: () -> Unit = {lambda}; {body} }}"
         );
         for rooted in [false, true] {
-            let (_, owned) = borrow_rejection_unit::checked(
+            let (sources, owned) = borrow_rejection_unit::checked(
                 &text,
                 "loop-p2.ko",
                 rooted,
@@ -238,9 +256,22 @@ fn pre_loop_copy_and_unknown_branch_preserve_borrowed_escape_rejection() {
                 .map(|d| d.code().to_string())
                 .collect();
             let raw = format!("{:?}", owned.diagnostics());
-            let valid = owned.validate().is_ok();
+            let valid = owned.clone().validate().is_ok();
             if reject {
                 assert_eq!(codes, ["L0137"], "{label}/{rooted}: {raw}");
+                let [diagnostic] = owned.diagnostics() else {
+                    unreachable!()
+                };
+                let operand = body.rsplit_once("return ").unwrap().1;
+                assert_eq!(sources.slice(diagnostic.primary_span()), Ok(operand));
+                assert!(diagnostic.details().iter().any(|detail| matches!(
+                    detail,
+                    lang_frontend::diagnostic::DiagnosticDetail::Label(label)
+                        if sources.slice(label.span()) == Ok(lambda)
+                            && label.message() == "borrowed closure formed here"
+                )));
+                assert!(owned.loans().is_empty() && owned.drops().is_empty());
+                assert!(owned.iterations().is_empty() && owned.non_null_assertions().is_empty());
                 assert!(!valid, "{label}/{rooted}");
             } else {
                 assert!(codes.is_empty(), "{label}/{rooted}: {raw}");

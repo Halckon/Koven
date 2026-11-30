@@ -20,6 +20,7 @@ pub struct IntegerOperationDescriptor {
     kind: IntegerOperationKind,
 }
 impl IntegerOperationDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,

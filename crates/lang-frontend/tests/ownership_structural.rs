@@ -4,12 +4,11 @@ use std::{fs, path::Path};
 
 use lang_frontend::{
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameEnvironment, resolve_names},
+    name_resolution::NameEnvironment,
     parser::ParsedFile,
     source::SourceMap,
     type_checking::{
         BuiltinType, Capability, Copyability, IntrinsicTypeConstructor, TypeEnvironment,
-        check_types,
     },
 };
 
@@ -592,30 +591,51 @@ fn legacy_borrowed_destructuring_does_not_read_discarded_private_fields() {
 }
 
 #[test]
-fn legacy_private_destructuring_recovers_after_a_missing_pattern_closer() {
-    use lang_frontend::type_checking::{FinalTypeAdmissionError, complete_file_types};
-
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source(
-            "legacy-private-missing-closer.ko",
-            "value class Vault(private val hidden: Int, val open: Int)\n\
-         fun reject(v: Vault): Int { val (open, hidden = v; return open }",
-        )
-        .unwrap();
-    let parsed = parse_file_twice(&sources, source, "legacy private missing closer");
-    assert_eq!(codes(parsed.diagnostics()), ["L0010"]);
-    let (names_env, types_env) = environments();
-    let names = resolve_names(&sources, &parsed, &names_env).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &parsed, &names, &types_env).unwrap();
-    assert_eq!(codes(typed.diagnostics()), ["L0080"]);
-    assert!(typed.destructurings().is_empty());
-    let result = complete_file_types(&sources, &parsed, &names, &types_env, &typed);
-    let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) = result else {
-        panic!("expected parser and private-field diagnostics: {result:?}");
+fn private_destructuring_recovers_after_a_missing_pattern_closer() {
+    use lang_frontend::analysis::{
+        UnitSourceDescriptor, analyze_parsed_unit_names, analyze_unit_recovery,
     };
-    assert_eq!(codes(&diagnostics), ["L0080", "L0010"]);
+
+    let path = "legacy-private-missing-closer.ko";
+    let text = "value class Vault(private val hidden: Int, val open: Int)\n\
+         fun reject(v: Vault): Int { val (open, hidden = v; return open }";
+    for rooted in [false, true] {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source(path, text).unwrap();
+        let parsed = parse_file_twice(&sources, source, "private destructuring recovery");
+        let (names_env, types_env) = environments();
+        let descriptor = if rooted {
+            UnitSourceDescriptor::new("root", path, source)
+        } else {
+            UnitSourceDescriptor::memory_document(source)
+        };
+        let snapshot =
+            analyze_parsed_unit_names(sources, vec![(descriptor, parsed)], names_env).unwrap();
+        let [missing] = snapshot.parsed_files()[0].diagnostics() else {
+            panic!("one missing-closer diagnostic")
+        };
+        assert_eq!(missing.code().to_string(), "L0010");
+        assert_eq!(missing.primary_span().start(), text.find("= v").unwrap());
+        assert!(missing.primary_span().is_empty());
+        assert!(snapshot.validated_names().is_none());
+        let (typed, owned) = analyze_unit_recovery(&snapshot, &types_env).unwrap();
+        let [private] = typed.diagnostics() else {
+            panic!(
+                "only the private-field diagnostic: {:?}",
+                typed.diagnostics()
+            )
+        };
+        assert_eq!(private.code().to_string(), "L0080");
+        assert_eq!(
+            snapshot.sources().slice(private.primary_span()),
+            Ok("hidden")
+        );
+        assert!(private.primary_span().start() < missing.primary_span().start());
+        assert!(typed.destructurings().is_empty());
+        assert!(typed.clone().validate().is_err());
+        assert!(owned.drops().is_empty());
+        assert!(owned.validate().is_err());
+    }
 }
 
 #[test]

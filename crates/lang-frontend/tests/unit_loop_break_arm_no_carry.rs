@@ -1,15 +1,13 @@
 //! Ordinary terminal-break coverage; never injects producer or receipt faults.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::{
-        UnitDropPoint, UnitLoopNoCarryExitKind, check_compilation_unit_ownership, check_ownership,
+        UnitDropPoint, UnitLoopNoCarryExitKind, check_compilation_unit_ownership,
     },
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 fn observing<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     #[cfg(feature = "loan-observation-test-support")]
@@ -35,27 +33,7 @@ fn check(body: &str, accepted: bool) {
         parsed.diagnostics()
     );
     let (env, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &env).unwrap();
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     for enabled in [false, true] {
-        let single = observing(enabled, || {
-            check_ownership(&sources, &parsed, &names, &typed).unwrap()
-        });
-        assert_eq!(
-            single.diagnostics().is_empty(),
-            accepted,
-            "Single {body}: {:?}",
-            single.diagnostics()
-        );
-        assert_eq!(
-            single.borrow_results().bindings().len(),
-            if accepted { 2 } else { 0 }
-        );
-        assert_eq!(
-            single.borrow_results().ends().len(),
-            if accepted { 2 } else { 0 }
-        );
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "break.ko", source, &parsed)

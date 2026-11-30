@@ -3,16 +3,13 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         SourceUnitId, SourceUnitInput, SourceUnitKey, ValidatedCompilationUnitNames,
-        index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        index_compilation_unit, resolve_compilation_unit_names,
     },
-    ownership_checking::{
-        CompilationUnitOwnership, check_compilation_unit_ownership, check_ownership,
-    },
+    ownership_checking::{CompilationUnitOwnership, check_compilation_unit_ownership},
     parser::{ParsedFile, parse_file},
     source::SourceMap,
     type_checking::{
-        check_compilation_unit_types, check_types, complete_compilation_unit_types,
-        standard_environments,
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -457,7 +454,7 @@ fn owned_and_unproved_continuations_clear_call_uses_atomically() {
             "view(source)",
         ),
         (
-            "fun wrap(source: String): borrow String from source = view(view(source))",
+            "fun wrap(source: String): borrow String from source { return view(view(source)) }",
             "L0164",
             "view(source)",
         ),
@@ -682,35 +679,6 @@ fn nullable_parent_conflict_reports_the_unit_selected_inout_parameter() {
         expect_span(parameter.span(), (80, 98), "inout changed: Int");
     }
     assert_rejected_without_executable_ownership(&checked);
-}
-
-#[test]
-fn nullable_copy_preserves_a_live_parent_and_ends_a_last_use_source() {
-    // The legacy diagnostic has no selected-parameter label. Unit checks the
-    // same input independently with its full two-label diagnostic above.
-    let mut sources = SourceMap::new();
-    let source = sources
-        .add_source("nested_borrow.ko", NULLABLE_PARENT_OVERLAP)
-        .unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    assert!(parsed.diagnostics().is_empty());
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &parsed, &environment).unwrap();
-    assert!(names.diagnostics().is_empty());
-    let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty());
-    let single = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-    let [diagnostic] = single.diagnostics() else {
-        panic!("{:?}", single.diagnostics());
-    };
-    assert_eq!(diagnostic.code().to_string(), "L0135");
-    assert_eq!(sources.slice(diagnostic.primary_span()), Ok("&"));
-    let [lang_frontend::diagnostic::DiagnosticDetail::Label(conflict)] = diagnostic.details()
-    else {
-        panic!("only the legacy conflict label: {:?}", diagnostic.details());
-    };
-    assert_eq!(conflict.message(), "conflicting loan starts here");
-    assert_eq!(sources.slice(conflict.span()), Ok("n"));
 }
 
 #[test]

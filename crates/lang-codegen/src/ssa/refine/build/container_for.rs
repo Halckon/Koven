@@ -1,5 +1,15 @@
 //! Loop statements (`loop`, sequential container `for`, `RangeView` `for`, and
 //! `Map`/`MutableMap` `for`) and ordered exit cleanup in the refined CFG.
+mod advanced_delivery;
+pub(in crate::ssa::refine) mod first_borrowed_rebind;
+mod mixed_break;
+mod named_range_return;
+mod retained_provider;
+mod selected_owned_loop;
+use selected_owned_loop::FirstDelivery;
+mod sequential_cursor;
+mod unit_terminal;
+
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::{
@@ -147,16 +157,7 @@ impl Builder<'_, '_> {
         self.drop_interpolation_prefixes(self.loops.len(), span)?;
         self.drops(UnitDropPoint::ControlTransfer(self.unit(expression)))?;
         if !is_break && let Some(seq) = frame.seq_for {
-            let next = self.value(
-                ROp::Binary {
-                    operator: BinaryOperator::Add,
-                    left: seq.cursor,
-                    right: seq.step,
-                },
-                EntityType::Value(seq.int_ty),
-                span,
-            )?;
-            self.push(ROp::Alias { source: next }, vec![seq.cursor], span)?;
+            self.advance_sequential_cursor(seq, span)?;
         }
         if !is_break && let Some(map_for) = frame.map_for {
             let next = self.value(
@@ -262,35 +263,38 @@ impl Builder<'_, '_> {
         if self.inputs.owned.map_iteration(statement_id).is_some() {
             return self.map_for(statement, source, loop_body, span);
         }
-        let plan = self
+        if self
             .inputs
             .owned
-            .iteration(statement_id)
+            .selected_owned_loop(statement_id)
+            .is_some()
+        {
+            return self.sequential_for(statement, source, loop_body, span, None);
+        }
+        let plan = self
+            .inputs
+            .ordinary_iteration(statement_id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         match plan.descriptor().provider() {
             IterationProvider::NumericRange(_) => {
                 self.numeric_for(statement, source, loop_body, span)
             }
             IterationProvider::Sequential(_) | IterationProvider::RangeView => {
-                self.sequential_for(statement, source, loop_body, span)
+                self.sequential_for(statement, source, loop_body, span, None)
             }
         }
     }
 
-    fn sequential_for(
+    pub(super) fn sequential_for(
         &mut self,
         statement: StatementId,
         source: ExpressionId,
         loop_body: StatementId,
         span: Span,
+        retained: Option<(super::Slot, Span)>,
     ) -> Result<Lowered, LoweringError> {
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
-        let plan = self
-            .inputs
-            .owned
-            .iteration(statement_id)
-            .cloned()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let plan = self.sequential_plan_for_selected_or_ordinary(statement_id, span)?;
         let descriptor = plan.descriptor();
         let is_range_view = descriptor.provider() == IterationProvider::RangeView;
         let container_ty = self.c(descriptor.source_type());
@@ -312,7 +316,7 @@ impl Builder<'_, '_> {
         let int_ty = self.ssa_type(int_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
         let source_loan = if is_range_view {
-            let Some(loan) = self.range_iteration_loan(source, container, span)? else {
+            let Some(loan) = self.range_iteration_loan(&plan, source, container, span)? else {
                 return Ok(Lowered::Diverged);
             };
             loan
@@ -410,12 +414,15 @@ impl Builder<'_, '_> {
             EntityType::Value(int_ty),
             span,
         )?;
+        let seed = FirstDelivery::new(source_loan, cursor, length, step, elem_ssa_ty, bool_unit);
+        if self.try_selected_owned_loop_first_delivery(&plan, loop_body, seed, span)? {
+            return Ok(Lowered::Unit);
+        }
         let header = self.body.block();
         let body_block = self.body.block();
         let exhausted = self.body.block();
         let exit = self.body.block();
         self.goto(header, span)?;
-
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
         let cond = self.value(
@@ -437,27 +444,15 @@ impl Builder<'_, '_> {
         )?;
 
         let mark = self.enter(body_block);
-        let elem_place_op = if is_range_view {
-            ROp::RangeElementPlace {
-                view: source_loan,
-                index: cursor,
-            }
-        } else {
-            ROp::ContainerElementPlace {
-                owner: source_loan,
-                index: cursor,
-            }
-        };
-        let elem_place = self.value(elem_place_op, EntityType::Place(elem_ssa_ty), span)?;
-        let elem_loan = self.value(
-            ROp::BorrowBegin {
-                place: elem_place,
-                kind: LoanKind::Shared,
-            },
+        let elem_loan = self.deliver_shared_sequential_element(
+            source_loan,
+            cursor,
+            elem_ssa_ty,
             EntityType::Loan {
                 kind: LoanKind::Shared,
                 target: elem_ssa_ty,
             },
+            is_range_view,
             span,
         )?;
         match descriptor.binding() {
@@ -509,8 +504,40 @@ impl Builder<'_, '_> {
             }),
             map_for: None,
         });
+        if self.try_lower_mixed_break(descriptor, loop_body, exhausted, span)? {
+            return Ok(Lowered::Unit);
+        }
+        if self.lower_rotating_outer(statement_id, loop_body, span)? {
+            return Ok(Lowered::Unit);
+        }
+        if self.lower_prior_current(statement_id, loop_body, span)? {
+            return Ok(Lowered::Unit);
+        }
+        if self.lower_owned_nested_loop(statement_id, source_loan, loop_body, span)? {
+            return Ok(Lowered::Unit);
+        }
+        if self.lower_nested_borrowed_rebind(
+            statement_id,
+            source_loan,
+            elem_loan,
+            loop_body,
+            span,
+        )? {
+            return Ok(Lowered::Unit);
+        }
+        let guarded = self
+            .inputs
+            .guarded_captures
+            .and_then(|plans| plans.get(&statement_id))
+            .cloned();
         let exhausted_temporaries = self.temporaries.clone();
-        let reached = self.statement(loop_body)? != Lowered::Diverged;
+        let reached = if let Some((owner, call_span)) = retained {
+            self.retained_provider_body(owner, call_span, loop_body, guarded.is_some(), span)?
+        } else if let Some(guarded) = guarded {
+            self.guarded_capture_loop_body(&guarded, loop_body)? != Lowered::Diverged
+        } else {
+            self.statement(loop_body)? != Lowered::Diverged
+        };
         self.leave(mark, span)?;
         if reached {
             let next = self.value(
@@ -674,7 +701,6 @@ impl Builder<'_, '_> {
         }
         self.body.blocks[exit.0].origin = Some(span);
         self.goto(header, span)?;
-
         let mark = self.enter(header);
         self.leave_unclaimed(mark, span)?;
         let cond = self.value(
@@ -770,27 +796,34 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
     ) -> Result<bool, LoweringError> {
-        let Some(actions) = self
-            .inputs
-            .owned
-            .iteration_cleanup_at(point)
-            .map(<[_]>::to_vec)
-        else {
+        let actions = match self.mixed_break_cleanup(point)? {
+            Some(actions) => actions,
+            None => self.inputs.owned.iteration_cleanup_at(point),
+        };
+        let Some(actions) = actions.map(<[_]>::to_vec) else {
             return Ok(false);
         };
+        self.emit_iteration_cleanup_actions(point, actions)?;
+        Ok(true)
+    }
+
+    fn emit_iteration_cleanup_actions(
+        &mut self,
+        point: UnitDropPoint,
+        actions: Vec<Action>,
+    ) -> Result<(), LoweringError> {
         let is_control_transfer = matches!(point, UnitDropPoint::ControlTransfer(_));
         for action in actions {
             match action {
                 Action::Drop(fact) => {
-                    let index = self
-                        .inputs
-                        .owned
-                        .drops()
-                        .iter()
-                        .position(|candidate| *candidate == fact)
-                        .ok_or_else(|| {
-                            error(LoweringErrorKind::MissingFact, fact.value_origin())
-                        })?;
+                    let index = self.inputs.exact_drop_ordinal(&fact).ok_or_else(|| {
+                        error(LoweringErrorKind::MissingFact, fact.value_origin())
+                    })?;
+                    if self.guarded_flat_drop(point, fact.target())
+                        && self.consumed_drops.contains(&index)
+                    {
+                        continue;
+                    }
                     let item = [(index, fact.target(), fact.value_origin())];
                     self.emit_drops(&item)?;
                     if is_control_transfer {
@@ -880,32 +913,6 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        Ok(true)
-    }
-
-    fn seq_for_frame(&self, statement: UnitStatementId) -> Option<SeqForFrame> {
-        self.loops
-            .iter()
-            .rev()
-            .find(|frame| frame.statement == statement)
-            .and_then(|frame| frame.seq_for)
-    }
-
-    fn map_for_frame(&self, statement: UnitStatementId) -> Option<MapForFrame> {
-        self.loops
-            .iter()
-            .rev()
-            .find(|frame| frame.statement == statement)
-            .and_then(|frame| frame.map_for)
-    }
-
-    pub(super) fn statement_span(&self, statement: StatementId) -> Result<Span, LoweringError> {
-        self.inputs
-            .parsed
-            .ast()
-            .statements()
-            .get(statement)
-            .map(|node| node.span())
-            .map_err(|_| error(LoweringErrorKind::MissingFact, self.inputs.span))
+        Ok(())
     }
 }

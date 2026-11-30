@@ -77,8 +77,10 @@ impl Checker<'_> {
             let val = self.resolve_type_ref(call.type_arguments[1])?;
             (key, val)
         } else if call.type_arguments.is_empty() {
-            if let Some(expected_ty) = expected
-                && let Some((expected_ctor, k, v)) = self.map_parts(expected_ty)
+            if let Some(expected_ty) = expected.map(|ty| match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            }) && let Some((expected_ctor, k, v)) = self.map_parts(expected_ty)
                 && expected_ctor == target_constructor
             {
                 (k, v)

@@ -78,6 +78,7 @@ fn original_map_private_damage_preserves_rooted_and_memory_recovery() {
         name_resolution::{
             SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
         },
+        ownership_checking::{LoanKind, MapIterationComponent, OwnershipBindingKind},
         parser::parse_file,
         source::SourceMap,
         type_checking::{
@@ -116,8 +117,65 @@ fn original_map_private_damage_preserves_rooted_and_memory_recovery() {
         assert_eq!(valid.map_iterations().len(), 2);
         assert!(valid.map_iteration_headers_are_valid());
         assert!(valid.iterations_are_valid());
-        for plan in valid.map_iterations() {
-            assert_eq!(plan.descriptor.statement().source_unit(), source_unit);
+        let [first, second] = valid.map_iterations() else {
+            panic!("two actual Map providers")
+        };
+        assert_ne!(
+            first.descriptor().statement(),
+            second.descriptor().statement()
+        );
+        assert_ne!(first.source(), second.source());
+        let resolution = names.names().source_units()[source_unit.index()].resolution();
+        for (plan, source_name) in [(first, "first"), (second, "second")] {
+            let descriptor = plan.descriptor();
+            let statement = descriptor.statement();
+            assert_eq!(statement.source_unit(), source_unit);
+            let statement_span = parsed
+                .ast()
+                .statements()
+                .get(statement.statement())
+                .unwrap()
+                .span();
+            assert_eq!(
+                sources.slice(statement_span).unwrap(),
+                format!("for ((key, value) in {source_name}) {{ println(value) }}")
+            );
+            let source_expression = parsed
+                .ast()
+                .expressions()
+                .get(descriptor.source().expression())
+                .unwrap();
+            assert_eq!(sources.slice(source_expression.span()), Ok(source_name));
+            let Some(UnitLoanTarget::Place(backing)) = plan.source() else {
+                panic!("the actual named Map backing")
+            };
+            assert!(backing.is_root());
+            assert_eq!(backing.root().source_unit(), source_unit);
+            assert_eq!(
+                resolution.symbols()[backing.root().symbol().index()].name(),
+                source_name
+            );
+            let [key, value] = plan.loans();
+            assert_ne!(key.binding(), value.binding());
+            for ((loan, binding), (component, name)) in
+                plan.loans().iter().zip(plan.bindings()).zip([
+                    (MapIterationComponent::Key, "key"),
+                    (MapIterationComponent::Value, "value"),
+                ])
+            {
+                assert_eq!(loan.component(), component);
+                assert_eq!(loan.kind(), LoanKind::Shared);
+                assert_eq!(loan.statement(), statement);
+                assert_eq!(loan.source(), descriptor.source());
+                assert_eq!(loan.origin(), plan.source().unwrap());
+                assert_eq!(loan.binding(), binding.symbol());
+                assert_eq!(binding.kind(), OwnershipBindingKind::Shared);
+                assert_eq!(binding.symbol().source_unit(), source_unit);
+                assert_eq!(
+                    resolution.symbols()[binding.symbol().symbol().index()].name(),
+                    name
+                );
+            }
         }
         for fault in 0..8 {
             let mut damaged = valid.clone();
@@ -154,6 +212,16 @@ fn original_map_private_damage_preserves_rooted_and_memory_recovery() {
                 }
                 _ => unreachable!(),
             }
+            // Only the original first provider was damaged; the second
+            // provider's source, component loans and cleanup remain authentic.
+            assert_eq!(
+                damaged.map_iteration(second.descriptor().statement()),
+                Some(second)
+            );
+            assert_eq!(
+                damaged.map_iteration_templates,
+                valid.map_iteration_templates
+            );
             assert_ne!(
                 damaged, valid,
                 "fault={fault}: independent nonempty mutation"

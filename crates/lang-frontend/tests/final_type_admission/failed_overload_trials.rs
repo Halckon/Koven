@@ -3,12 +3,10 @@
 use super::*;
 use lang_frontend::{
     diagnostic::Diagnostic,
-    name_resolution::{Namespace, ReferenceTarget, UnitReferenceTarget},
+    name_resolution::{Namespace, UnitReferenceTarget},
     parser::Expression,
     source::Span,
-    type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types},
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -83,10 +81,10 @@ fn failed_contextual_lambda_recovery_preserves_call_and_live_roots() {
         Case::OrdinaryArgument,
         Case::IndependentRoot,
     ] {
-        for unit in [false, true] {
+        for rooted in [false, true] {
             let mut observation = Observation {
                 case,
-                mode: if unit { "unit" } else { "single" },
+                mode: if rooted { "unit-rooted" } else { "unit-memory" },
                 stage: "parse; later phases not reached",
                 checks: Vec::new(),
                 details: Vec::new(),
@@ -97,11 +95,12 @@ fn failed_contextual_lambda_recovery_preserves_call_and_live_roots() {
                 let (source, file) = parsed(&mut sources, "failed-trial.ko", &text);
                 let targets = targets(&sources, &file, case)?;
                 observation.details.push(format!("targets {targets:?}"));
-                if unit {
-                    observe_unit(case, &sources, source, &file, &targets, &mut observation)
+                let input = if rooted {
+                    SourceUnitInput::new("root", "failed-trial.ko", source, &file)
                 } else {
-                    observe_single(case, &sources, &file, &targets, &mut observation)
-                }
+                    SourceUnitInput::memory_document(source, &file)
+                };
+                observe_unit(case, &sources, input, &file, &targets, &mut observation)
             }));
             match result {
                 Ok(Ok(())) => observation.stage = "observed",
@@ -319,134 +318,16 @@ fn record_admission(
     }
 }
 
-fn observe_single(
-    case: Case,
-    sources: &SourceMap,
-    file: &ParsedFile,
-    targets: &Targets,
-    observation: &mut Observation,
-) -> Result<(), String> {
-    let (environment, types) = standard_environments();
-    observation.stage = "single names";
-    let names =
-        resolve_names(sources, file, &environment).map_err(|error| format!("names: {error:?}"))?;
-    observation
-        .details
-        .push(format!("names {:?}", names.diagnostics()));
-    if !names.diagnostics().is_empty() {
-        return Err("unexpected name diagnostics".to_owned());
-    }
-    observation.stage = "single raw";
-    let typed =
-        check_types(sources, file, &names, &types).map_err(|error| format!("raw: {error:?}"))?;
-    let raw = typed.diagnostics().to_vec();
-    let before = file
-        .ast()
-        .expressions()
-        .iter()
-        .map(|(id, _)| typed.expression_type(id))
-        .collect::<Vec<_>>();
-    observation.check("real two-candidate overload reference", names.references().iter().any(|reference| {
-        reference.span() == targets.callee && reference.namespace() == Namespace::Value
-            && matches!(reference.target(), ReferenceTarget::OverloadSet(candidates) if candidates.len() == 2)
-    }));
-    observation.details.push(format!(
-        "expression types {before:?}; calls {:?}; nonnull {:?}; when plans {:?}",
-        typed.calls(),
-        typed.non_null_uses(),
-        typed.nullable_whens()
-    ));
-    if case.selected() {
-        let inner = expression(sources, file, "intResult(it)");
-        let read = expression(sources, file, "it");
-        let int = typed.types().builtin(BuiltinType::Int);
-        observation.check(
-            "selected outer and nested calls retain actual Int facts",
-            int.is_some()
-                && typed.calls().len() == 2
-                && typed
-                    .call(targets.call)
-                    .is_some_and(|call| Some(call.return_type()) == int)
-                && typed
-                    .call(inner)
-                    .is_some_and(|call| Some(call.return_type()) == int)
-                && typed.expression_type(read) == int
-                && matches!(
-                    typed
-                        .expression_type(targets.lambda)
-                        .and_then(|ty| typed.types().get(ty)),
-                    Some(TypeKind::Function { .. })
-                ),
-        );
-    } else {
-        observation.check(
-            "failed call has Error and no selected descriptor",
-            typed.call(targets.call).is_none()
-                && matches!(
-                    typed
-                        .expression_type(targets.call)
-                        .and_then(|ty| typed.types().get(ty)),
-                    Some(TypeKind::Error)
-                ),
-        );
-        observation.check(
-            "failed contextual lambda remains uncommitted Error",
-            matches!(
-                typed
-                    .expression_type(targets.lambda)
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(TypeKind::Error)
-            ),
-        );
-        observation.check(
-            "failed lambda has no selected call, nonnull, or when plan",
-            typed
-                .calls()
-                .iter()
-                .all(|fact| !inside_lambda(file, targets, fact.expression()))
-                && typed
-                    .non_null_uses()
-                    .iter()
-                    .all(|fact| !inside_lambda(file, targets, fact.expression()))
-                && typed
-                    .nullable_whens()
-                    .iter()
-                    .all(|fact| !inside_lambda(file, targets, fact.expression())),
-        );
-    }
-    observation.stage = "single complete";
-    let result = complete_file_types(sources, file, &names, &types, &typed)
-        .map(|complete| complete.is_same_analysis(&typed));
-    record_admission(case, sources, targets, &raw, result, observation);
-    observation.check(
-        "completion leaves raw diagnostics and expression facts unchanged",
-        typed.diagnostics() == raw
-            && file
-                .ast()
-                .expressions()
-                .iter()
-                .map(|(id, _)| typed.expression_type(id))
-                .collect::<Vec<_>>()
-                == before,
-    );
-    Ok(())
-}
-
 fn observe_unit(
     case: Case,
     sources: &SourceMap,
-    source: SourceId,
+    input: SourceUnitInput<'_>,
     file: &ParsedFile,
     targets: &Targets,
     observation: &mut Observation,
 ) -> Result<(), String> {
     let (environment, types) = standard_environments();
-    let inputs = [SourceUnitInput::new(
-        "root",
-        "failed-trial.ko",
-        source,
-        file,
-    )];
+    let inputs = [input];
     observation.stage = "unit names";
     let index = index_compilation_unit(sources, &inputs)
         .map_err(|error| format!("unit index: {error:?}"))?;

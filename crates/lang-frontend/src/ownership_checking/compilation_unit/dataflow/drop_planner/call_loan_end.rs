@@ -4,7 +4,8 @@ use crate::{
     ast::ExpressionId,
     name_resolution::SymbolKind,
     ownership_checking::{
-        LoanKind, UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
+        ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource,
+        UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
         UnitLoanTarget,
     },
     parser::{Expression, LiteralKind},
@@ -115,9 +116,23 @@ impl DropPlanner<'_, '_> {
                         && self.is_move_only_temporary(loan.argument().expression())
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument());
                 }
+                Expression::Lambda { .. } => {
+                    // A formed direct callback has its own temporary and a
+                    // distinct capture loan (released by the environment drop).
+                    let mut captures = self.checker.captures_of(operand);
+                    return kind == LoanKind::Shared
+                        && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument())
+                        && self.is_move_only_temporary(loan.argument().expression())
+                        && captures.next().is_some_and(|capture| {
+                            capture.mode() == ClosureCaptureMode::Shared
+                                && capture.effect() == ClosureCaptureEffect::Borrow
+                                && matches!(capture.source(), UnitClosureCaptureSource::Symbol(_))
+                        })
+                        && captures.next().is_none();
+                }
                 Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_)) => {
-                    // Observe only the original bare Copyable scalar operand. A grouped
-                    // literal is deliberately not widened by the traversal above.
+                    // Group traversal classifies the inner scalar, but the actual loan
+                    // and the typed contract still name the original outer operand.
                     let argument = loan.argument();
                     let Some(ty) = self.checker.typed.expression_type(argument) else {
                         return false;
@@ -135,7 +150,13 @@ impl DropPlanner<'_, '_> {
                         return false;
                     }
                     return kind == LoanKind::Shared
-                        && operand == argument.expression()
+                        && (operand == argument.expression()
+                            || !control_transfer
+                                && self
+                                    .checker
+                                    .typed
+                                    .expression_type(self.checker.unit_expression(operand))
+                                    == Some(ty))
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == argument)
                         && self.checker.typed.expression_category(argument)
                             == Some(ExpressionCategory::Temporary)
@@ -174,6 +195,7 @@ impl DropPlanner<'_, '_> {
             let super::model::PendingLoan(action, _, acquisition) =
                 state.pending_loans.remove(index);
             if let Action::EndCallLoan(loan) = &action {
+                self.observe_alias_view_end(PlannerDropPoint::CallReturn(call), loan);
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Some(probe) = &mut self.origin_probe {
                     probe.push(
@@ -236,7 +258,7 @@ impl DropPlanner<'_, '_> {
         false
     }
 
-    fn is_named_singleton_prefix(
+    pub(super) fn is_named_singleton_prefix(
         &self,
         call: &UnitCallDescriptor,
         expression: UnitExpressionId,

@@ -158,6 +158,7 @@ impl UnitClosureDescriptor {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Analysis {
     pub(super) captures: Vec<UnitClosureCaptureDescriptor>,
     pub(super) closures: Vec<UnitClosureDescriptor>,

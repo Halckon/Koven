@@ -3,8 +3,10 @@
 use crate::{
     ast::{ExpressionId, ItemId},
     diagnostic::{Diagnostic, Severity},
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{UnitValueDeliveryKind, UnitValueDeliverySource},
-    parser::{Expression, Item, VariableKind},
+    parser::{Expression, Item, NameMarker, VariableKind},
+    source::Span,
     type_checking::{
         Copyability, ExpressionCategory, NominalKind, RcOperationKind, UnitAggregateProjectionKind,
         UnitExpressionId, UnitTypeKind,
@@ -13,10 +15,72 @@ use crate::{
 
 use super::{
     AccessKind, Checker, OwnershipBindingKind, OwnershipCheckingError, State,
-    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label,
+    UnitCallArgumentOwnershipContract, UnitOwnershipPlace, add_parameter_label, span_key,
 };
 
 impl Checker<'_> {
+    pub(super) fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
+        if !matches!(
+            self.symbol_kind(symbol),
+            Some(
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
+            )
+        ) {
+            return false;
+        }
+        if self
+            .bindings
+            .get(&symbol)
+            .is_some_and(|binding| binding.kind() != OwnershipBindingKind::Owned)
+        {
+            return false;
+        }
+        self.typed
+            .symbol_type(symbol)
+            .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+    }
+
+    pub(super) fn symbol_kind(&self, symbol: UnitSymbolId) -> Option<SymbolKind> {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.kind())
+    }
+
+    pub(super) fn symbol_span(&self, symbol: UnitSymbolId) -> Result<Span, OwnershipCheckingError> {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.span())
+            .ok_or(OwnershipCheckingError::InvalidUnitSymbol {
+                source_unit: symbol.source_unit().index(),
+                symbol: symbol.symbol().index(),
+            })
+    }
+
+    pub(super) fn mark_available(&self, marker: NameMarker, state: &mut State) {
+        if let Some(symbol) = self.marker_symbol(marker) {
+            state.moved.remove(symbol);
+        }
+    }
+
+    pub(super) fn marker_symbol(&self, marker: NameMarker) -> Option<&UnitSymbolId> {
+        let NameMarker::Present(span) = marker else {
+            return None;
+        };
+        self.symbols_by_span.get(&span_key(span))
+    }
+
+    pub(super) fn reference_symbol(&self, span: Span) -> Option<UnitSymbolId> {
+        self.references_by_span.get(&span_key(span)).copied()
+    }
+
     pub(super) fn collect_mutability(&mut self, id: ItemId) -> Result<(), OwnershipCheckingError> {
         match self.parsed.ast().items().get(id)?.payload().clone() {
             Item::Error | Item::Constant { .. } | Item::Function { .. } | Item::Deinit { .. } => {}

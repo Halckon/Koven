@@ -1,14 +1,23 @@
 //! AST + typed + ownership facts → slot CFG. Ownership decisions come only from facts:
 //! drops at their published points, loans per Borrow argument, moves per Value delivery.
 mod aggregate_value;
+mod alternative_owned_caller;
 mod binding_consumer;
 mod borrow_binding;
 mod callable;
+mod callback_prefix;
 mod checked_edge_receipt;
 mod child_receipt;
+mod comma_when;
+mod computed_callee;
 pub(in crate::ssa::refine) mod condition;
+mod conditional_alias;
 mod container;
 mod container_for;
+mod entry_scalar_argument;
+mod mixed_owned_wrapper;
+mod pending_owned_prefix;
+pub(super) use container_for::first_borrowed_rebind;
 mod control_bridge;
 mod copyable_narrowing;
 mod counter_tail_receipt;
@@ -18,8 +27,16 @@ mod element_swap;
 mod entry_lifecycle;
 mod expression;
 mod field_assignment;
+mod guarded_capture;
 mod interpolation;
+mod named_callable;
+pub(super) mod named_rotation;
+pub(in crate::ssa) use named_rotation::direct_shared::emit_direct_shared;
+pub(in crate::ssa) use named_rotation::nested_scope;
+pub(in crate::ssa) use named_rotation::nullable_recurrence;
+mod previous_pick;
 mod receiver_field_replace;
+mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
 // modules stay reachable under their historical names.
@@ -41,12 +58,15 @@ mod owner_consumer;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support;
 mod range_borrow;
+mod short_range_index;
+use short_range_index::ShortRanges;
 pub(in crate::ssa) mod rc;
 mod while_loop;
 use rc::receiver;
 mod scalar_text;
 mod statements;
 mod tagged;
+mod temporary_delivery;
 mod value;
 mod when;
 
@@ -90,10 +110,12 @@ pub(super) struct Builder<'i, 'a> {
     /// `None` after a terminator: the rest of the sequence is unreachable.
     block: Option<BlockRef>,
     bindings: BTreeMap<UnitSymbolId, Slot>,
+    storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
+    shared_wrapper_parent: Option<(Slot, usize)>,
     /// The current receiver's value, or the shared loan of a Borrow receiver.
     receiver: Option<Slot>,
     /// Copyable inner values available in each block while constructing the CFG.
@@ -104,6 +126,8 @@ pub(super) struct Builder<'i, 'a> {
     taken_arguments: BTreeSet<UnitExpressionId>,
     conditional_temporary_ids: BTreeSet<UnitExpressionId>,
     consumed_drops: BTreeSet<usize>,
+    consumed_finite_provider: Option<UnitStatementId>,
+    if_entry_drops: BTreeMap<(UnitExpressionId, usize), Vec<usize>>,
     /// Source scopes and exact edge points proven unreachable by the constructed CFG.
     unreachable_drop_scopes: Vec<Span>,
     unreachable_drop_points: Vec<UnitDropPoint>,
@@ -132,14 +156,20 @@ pub(super) struct Builder<'i, 'a> {
     range_views: BTreeMap<UnitSymbolId, Slot>,
     /// Short-lived `RangeView` temporaries created for call arguments or `for` iteration:
     /// `(view_slot, protecting_loan, continued_loans)`.
-    short_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
+    short_ranges: ShortRanges,
     expected_nullable: Option<SsaTypeId>,
+    nested_borrowed_rebind: first_borrowed_rebind::State,
+    selected_list: Option<super::OwnedNestedSite>,
+    scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
 }
 
 pub(super) fn build(
     inputs: &RefineInputs<'_>,
     entities: &[crate::ssa::model::EntityId],
     types: &RefineTypes<'_>,
+    selected_list: Option<super::OwnedNestedSite>,
+    pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
+    scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
 ) -> Result<RefinedBody, LoweringError> {
     let mut builder = Builder {
         inputs,
@@ -191,8 +221,10 @@ pub(super) fn build(
         },
         block: None,
         bindings: BTreeMap::new(),
+        storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         capture_loans: Vec::new(),
+        shared_wrapper_parent: None,
         receiver: None,
         narrowed: BTreeMap::new(),
         narrow_slots: BTreeMap::new(),
@@ -200,6 +232,8 @@ pub(super) fn build(
         taken_arguments: BTreeSet::new(),
         conditional_temporary_ids: inputs.conditional_temporary_ids(),
         consumed_drops: BTreeSet::new(),
+        consumed_finite_provider: None,
+        if_entry_drops: condition::index_if_entry_drops(inputs),
         unreachable_drop_scopes: Vec::new(),
         unreachable_drop_points: Vec::new(),
         pending_views: Vec::new(),
@@ -215,8 +249,11 @@ pub(super) fn build(
         index_receiver_loans: Vec::new(),
         result_source_loans: BTreeMap::new(),
         range_views: BTreeMap::new(),
-        short_ranges: BTreeMap::new(),
+        short_ranges: ShortRanges::default(),
         expected_nullable: None,
+        nested_borrowed_rebind: first_borrowed_rebind::State::new(inputs),
+        selected_list,
+        scoped_rhs,
     };
     builder.check_multi_root_plan_exclusivity()?;
     let entry = builder.body.block();
@@ -251,7 +288,7 @@ pub(super) fn build(
         builder.body.parameters.push(slot);
         builder.receiver = Some(slot);
     }
-    builder.bind_parameters(entities)?;
+    builder.bind_parameters(entities, pending_owned_formals)?;
     builder.fresh_loop_parameters(inputs.span)?;
     let function_item = inputs
         .function_item
@@ -296,6 +333,12 @@ pub(super) fn build(
     builder.finish_checked_edge_receipts()?;
     builder.finish_counter_tail_receipt()?;
     builder.finish_control_bridge()?;
+    if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
+    if builder.selected_list.is_some() {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
     Ok(builder.body)
 }
 
@@ -486,6 +529,7 @@ impl Builder<'_, '_> {
     pub(super) fn bind_parameters(
         &mut self,
         entities: &[crate::ssa::model::EntityId],
+        pending_owned_formals: &[(UnitSymbolId, SsaTypeId)],
     ) -> Result<(), LoweringError> {
         if self.inputs.modes.len() != self.inputs.parameters.len() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
@@ -498,7 +542,14 @@ impl Builder<'_, '_> {
             .zip(&self.inputs.modes)
             .enumerate()
         {
-            let ty = self.symbol_ssa_type(*symbol, self.inputs.span)?;
+            let ty = if let Some((_, ty)) = pending_owned_formals
+                .iter()
+                .find(|(formal, _)| formal == symbol)
+            {
+                *ty
+            } else {
+                self.symbol_ssa_type(*symbol, self.inputs.span)?
+            };
             let arg_no = u32::try_from(param_index + 1).ok();
             match (entity, loan_kind(*mode)) {
                 (crate::ssa::model::EntityId::Value(_), None) => {
@@ -568,6 +619,9 @@ impl Builder<'_, '_> {
         {
             return Ok(());
         }
+        if self.emit_sealed_rebind_role(point)? {
+            return Ok(());
+        }
         let facts = self.collect_drops(point);
         self.emit_drops(&facts)?;
         if let UnitDropPoint::ControlTransfer(_) = point {
@@ -583,21 +637,36 @@ impl Builder<'_, '_> {
 
     /// The not-yet-consumed facts at `point`.
     pub(super) fn collect_drops(&self, point: UnitDropPoint) -> Vec<(usize, UnitDropTarget, Span)> {
-        let mut facts: Vec<_> = self
-            .inputs
-            .owned
-            .drops()
-            .iter()
-            .enumerate()
-            .filter(|(index, fact)| fact.point() == point && !self.consumed_drops.contains(index))
-            .map(|(index, fact)| (index, fact.target(), fact.value_origin()))
-            .collect();
-        if let Some(cond) = self
-            .inputs
-            .owned
-            .conditional_receiver_drops()
-            .iter()
-            .find(|fact| fact.point() == point)
+        let drops = self.inputs.owned.drops();
+        let conditional = self.inputs.owned.conditional_receiver_drops();
+        let mut facts = Vec::new();
+        let mut add = |index: usize| {
+            #[cfg(test)]
+            super::receiver_receipt::work_count::visit(|c| c.emission_drop_rows += 1);
+            if let Some(fact) = drops.get(index)
+                && fact.point() == point
+                && !self.consumed_drops.contains(&index)
+            {
+                facts.push((index, fact.target(), fact.value_origin()));
+            }
+        };
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| {
+            c.emission_drop_queries += 1;
+            c.emission_drop_full_scan_rows += drops.len();
+        });
+        let selected = if let Some(index) = self.inputs.drop_index {
+            index
+                .emission_rows(point, drops)
+                .iter()
+                .copied()
+                .for_each(&mut add);
+            index.first_conditional_emission(point, conditional)
+        } else {
+            (0..drops.len()).for_each(&mut add);
+            conditional.iter().find(|fact| fact.point() == point)
+        };
+        if let Some(cond) = selected
             && self
                 .inputs
                 .receiver
@@ -732,12 +801,23 @@ impl Builder<'_, '_> {
 
     /// Every drop fact whose point lies in this function must have been consumed.
     fn check_all_drops_consumed(&self) -> Result<(), LoweringError> {
+        let selected = self.inputs.function_item.and_then(|item| {
+            let key = lang_frontend::type_checking::UnitItemId::new(self.inputs.source_unit, item);
+            self.inputs
+                .owned
+                .selected_owned_function(key)
+                .map(|plan| plan.provider())
+        });
+        if selected != self.consumed_finite_provider {
+            return Err(error(LoweringErrorKind::MissingFact, self.inputs.span));
+        }
         let item = self
             .inputs
             .scope_span()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.inputs.span))?;
         for (index, fact) in self.inputs.owned.drops().iter().enumerate() {
             if self.consumed_drops.contains(&index)
+                || self.inputs.is_enclosing_capture_drop(fact.target())
                 || matches!(
                     (&self.inputs.body, fact.target()),
                     (RefineBody::Lambda(thunk), UnitDropTarget::Captured { closure, .. })
@@ -854,98 +934,5 @@ impl Builder<'_, '_> {
             }
             UnitDropPoint::FunctionEntry(item) => item.source_unit() == unit,
         }
-    }
-
-    /// The named owner a pending argument value was moved out of.
-    fn pending_symbol(&self, expression: UnitExpressionId) -> Option<UnitSymbolId> {
-        if self.taken_arguments.contains(&expression)
-            || expression.source_unit() != self.inputs.source_unit
-            || self
-                .inputs
-                .constant_owned
-                .is_some_and(|owned| owned.materialization_at(expression).is_some())
-        {
-            return None;
-        }
-        let (payload, span) = self.node(expression.expression()).ok()?;
-        matches!(payload, Expression::Name)
-            .then(|| self.reference(span).ok())
-            .flatten()
-    }
-
-    /// Records a MoveOnly temporary so its published drop or delivery can find it; a
-    /// value a jump may abandon before its call (a pending argument) is recorded too.
-    fn register_temporary(
-        &mut self,
-        expression: ExpressionId,
-        slot: Slot,
-    ) -> Result<(), LoweringError> {
-        self.owner_result(self.unit(expression), slot)?;
-        let ty = self.expression_type(expression)?;
-        let unit = self.unit(expression);
-        let pending = self.inputs.owned.drops().iter().any(|fact| {
-            matches!(fact.point(), UnitDropPoint::ControlTransfer(_))
-                && fact.target() == UnitDropTarget::Temporary(unit)
-        });
-        let is_const_temp = self
-            .inputs
-            .constant_owned
-            .is_some_and(|owned| owned.materialization_at(unit).is_some());
-        if self.move_only(ty)
-            && (pending
-                || is_const_temp
-                || self.inputs.typed.expression_category(unit)
-                    == Some(lang_frontend::type_checking::ExpressionCategory::Temporary))
-        {
-            self.temporaries.insert(self.unit(expression), slot);
-        }
-        Ok(())
-    }
-
-    /// A recorded temporary now lives in `slot` (its adapted value).
-    fn repoint_temporary(&mut self, mut expression: ExpressionId, slot: Slot) {
-        if let Some(recorded) = self.temporaries.get_mut(&self.unit(expression)) {
-            *recorded = slot;
-        }
-        while let Ok((Expression::Group { expression: inner }, _)) = self.node(expression) {
-            expression = inner;
-            if let Some(recorded) = self.temporaries.get_mut(&self.unit(expression)) {
-                *recorded = slot;
-            }
-        }
-    }
-
-    /// The temporary is delivered by value; its owner obligation moves with it. A
-    /// delivered MoveOnly named owner is gone on this path: a later exit drop skips it.
-    fn deliver(&mut self, expression: ExpressionId) {
-        self.temporaries.remove(&self.unit(expression));
-        let mut root = expression;
-        while let Ok((Expression::Group { expression: inner }, _)) = self.node(root) {
-            root = inner;
-            self.temporaries.remove(&self.unit(root));
-        }
-        if matches!(self.node(root), Ok((Expression::This, _)))
-            && self
-                .inputs
-                .receiver
-                .is_some_and(|r| r.mode == ParameterMode::Value && self.move_only(r.ty))
-        {
-            self.deliver_this();
-        }
-        if !self.taken_arguments.contains(&self.unit(expression))
-            && let Some(symbol) = self.pending_symbol(self.unit(root))
-            && self.bindings.contains_key(&symbol)
-            && self
-                .expression_type(root)
-                .is_ok_and(|ty| self.move_only(ty))
-        {
-            self.sync_dead();
-            self.dead.insert(symbol);
-        }
-    }
-
-    pub(super) fn deliver_this(&mut self) {
-        self.sync_dead();
-        self.this_dead = true;
     }
 }

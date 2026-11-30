@@ -243,17 +243,35 @@ impl DropPlanner<'_, '_> {
     /// Retire exactly the tokens removed by the old normal-return retain. Move the
     /// qualifying receiver token into its own observation, never synthesize it from
     /// final descriptors. This does not add iteration actions or claim cross-table order.
-    pub(super) fn finish_call_pending_loans(&mut self, call: ExpressionId, state: &mut ValueState) {
+    pub(super) fn finish_call_pending_loans(
+        &mut self,
+        call: ExpressionId,
+        state: &mut ValueState,
+        mut on_removed_receiver: impl FnMut(&UnitReceiverOwnershipFact),
+    ) {
         let call = self.checker.unit_expression(call);
+        self.consume_paired_range_terminal(
+            crate::ownership_checking::UnitDropPoint::CallReturn(call),
+            state,
+        );
+        state.paired_range_associations.discard_call(call);
+        let selected_nested = self.nested_return_loan_to_keep(call, state);
+        let selected_nested = selected_nested
+            .or_else(|| super::nested_range_binding::retain_carrier(self, call, state));
         for super::model::PendingLoan(action, _, acquisition) in
             state
                 .pending_loans
                 .extract_if(.., |super::model::PendingLoan(action, _, _)| match action {
-                    Action::EndCallLoan(loan) => loan.call() == call,
+                    Action::EndCallLoan(loan) => {
+                        loan.call() == call && selected_nested.as_ref() != Some(loan)
+                    }
                     Action::EndReceiverLoan(receiver) => receiver.call() == call,
                     _ => false,
                 })
         {
+            if let Action::EndReceiverLoan(receiver) = &action {
+                on_removed_receiver(receiver);
+            }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             if let Action::EndReceiverLoan(receiver) = &action
                 && let Some(probe) = &mut self.origin_probe
@@ -271,6 +289,24 @@ impl DropPlanner<'_, '_> {
                         .end_receiver(UnitReceiverCallReturnEndFact { receiver });
                 }
                 Action::EndCallLoan(loan) => {
+                    if let Some(scope) = self.active_same_backing_scope {
+                        scope.end(
+                            crate::ownership_checking::UnitDropPoint::CallReturn(call),
+                            &loan,
+                        );
+                    }
+                    self.observe_range_producer_removal(
+                        &loan,
+                        &mut state.paired_range_associations,
+                    );
+                    self.observe_alias_view_end(
+                        PlannerDropPoint::CallReturn(call.expression()),
+                        &loan,
+                    );
+                    self.observe_callback_end(
+                        PlannerDropPoint::CallReturn(call.expression()),
+                        &loan,
+                    );
                     #[cfg(any(test, feature = "d10-catalog-experiment"))]
                     if let Some(probe) = &mut self.origin_probe {
                         probe.push(

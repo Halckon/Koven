@@ -20,6 +20,11 @@ use lang_frontend::{
 
 use super::Checker;
 
+#[cfg(test)]
+mod compound_drop_work;
+mod runtime_statement;
+mod standalone_array_for;
+
 impl Checker<'_, '_> {
     /// A concrete sequential container (`Array<T>`, `List<T>`, `MutableList<T>`) whose
     /// element type is a supported non-`Unit` storage type.
@@ -524,14 +529,20 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let facts: Vec<_> = self
-            .inputs
-            .owned
-            .drops()
-            .iter()
-            .filter(|fact| fact.point() == UnitDropPoint::AfterReplacement(assignment_id))
-            .collect();
-        if !facts.is_empty() {
+        #[cfg(test)]
+        compound_drop_work::probe();
+        let point = UnitDropPoint::AfterReplacement(assignment_id);
+        let drops = self.inputs.owned.drops();
+        let has_drop = if let Some(index) = self.inputs.drop_index {
+            !index.emission_rows(point, drops).is_empty()
+        } else {
+            drops.iter().any(|fact| {
+                #[cfg(test)]
+                compound_drop_work::visit();
+                fact.point() == point
+            })
+        };
+        if has_drop {
             return false;
         }
         let index = place_desc.index().expression();
@@ -766,7 +777,7 @@ impl Checker<'_, '_> {
         if self.inputs.typed.map_iteration(statement_id).is_some() {
             return false;
         }
-        let Some(plan) = self.inputs.owned.iteration(statement_id) else {
+        let Some(plan) = self.inputs.ordinary_iteration(statement_id) else {
             return false;
         };
         let descriptor = plan.descriptor();
@@ -776,7 +787,7 @@ impl Checker<'_, '_> {
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
-        let needs_local_destructuring = self.scope_has_while_loop()
+        let needs_local_destructuring = self.scope_has_potentially_repeating_while()
             && if is_temporary {
                 !self.scope_requires_refine_without_when()
             } else {
@@ -869,8 +880,32 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let ok = self.loop_body(body);
-        self.has_temporary_sequential_for |= ok && is_temporary;
+        let ok = if let Some(guarded) = self
+            .inputs
+            .guarded_captures
+            .and_then(|plans| plans.get(&statement_id))
+        {
+            let [split, _, _] = guarded.evidence.points();
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(split.expression())
+                .ok()
+                .and_then(|node| match node.payload() {
+                    Expression::If {
+                        condition,
+                        else_branch: Some(_),
+                        ..
+                    } => Some(*condition),
+                    _ => None,
+                })
+                .is_some_and(|condition| self.expression(condition))
+        } else {
+            self.loop_body(body)
+        };
+        self.has_temporary_for_requiring_anchor |=
+            ok && is_temporary && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }
@@ -956,32 +991,6 @@ impl Checker<'_, '_> {
                     && bspan.end() <= span.end()
                     && bspan.start() <= target.start()
                     && target.end() <= bspan.end()
-            })
-    }
-
-    pub(super) fn stmt_has_runtime_container(
-        &self,
-        statement: lang_frontend::ast::StatementId,
-    ) -> bool {
-        let Ok(stmt) = self.inputs.parsed.ast().statements().get(statement) else {
-            return false;
-        };
-        let span = stmt.span();
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(expr_id, node)| {
-                let expr_span = node.span();
-                span.source_id() == expr_span.source_id()
-                    && span.start() <= expr_span.start()
-                    && expr_span.end() <= span.end()
-                    && self
-                        .inputs
-                        .typed
-                        .container_construction(self.id(expr_id))
-                        .is_some_and(|d| d.kind() == ContainerConstructionKind::RuntimeLength)
             })
     }
 }

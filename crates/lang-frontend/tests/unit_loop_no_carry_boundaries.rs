@@ -1,13 +1,11 @@
 //! The new core capability does not authorize other loop-local borrowing shapes.
 use lang_frontend::{
     lexer::lex,
-    name_resolution::{
-        SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
-    },
-    ownership_checking::{check_compilation_unit_ownership, check_ownership},
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
+    ownership_checking::check_compilation_unit_ownership,
     parser::parse_file,
     source::SourceMap,
-    type_checking::{check_compilation_unit_types, check_types, standard_environments},
+    type_checking::{check_compilation_unit_types, standard_environments},
 };
 fn observing<T>(on: bool, run: impl FnOnce() -> T) -> T {
     #[cfg(feature = "loan-observation-test-support")]
@@ -102,44 +100,6 @@ fn ordinary_no_carry_rejects_unsealed_control_and_resource_boundaries() {
         let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
         assert!(parsed.diagnostics().is_empty(), "{name}");
         let (env, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &env).unwrap();
-        assert!(names.diagnostics().is_empty(), "{name}");
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(
-            typed.diagnostics().is_empty(),
-            "{name}: {:?}",
-            typed.diagnostics()
-        );
-        let mut single = None;
-        for on in [false, true] {
-            let result = observing(on, || {
-                check_ownership(&sources, &parsed, &names, &typed).unwrap()
-            });
-            assert!(
-                result
-                    .diagnostics()
-                    .iter()
-                    .any(|d| d.code().to_string() == "L0164"),
-                "{name}: {:?}",
-                result.diagnostics()
-            );
-            assert!(result.borrow_results().bindings().is_empty(), "{name}");
-            if let Some(prior) = single.as_ref() {
-                assert_eq!(
-                    prior,
-                    &(
-                        result.diagnostics().to_vec(),
-                        result.borrow_results().clone(),
-                        result.loans().to_vec()
-                    )
-                );
-            }
-            single = Some((
-                result.diagnostics().to_vec(),
-                result.borrow_results().clone(),
-                result.loans().to_vec(),
-            ));
-        }
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "boundary.ko", source, &parsed)
@@ -220,15 +180,6 @@ fn ordinary_no_carry_siblings_keep_identities_and_global_failure_revokes_all() {
         let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
         assert!(parsed.diagnostics().is_empty());
         let (env, types) = standard_environments();
-        let names = resolve_names(&sources, &parsed, &env).unwrap();
-        let typed = check_types(&sources, &parsed, &names, &types).unwrap();
-        assert!(typed.diagnostics().is_empty());
-        let single = check_ownership(&sources, &parsed, &names, &typed).unwrap();
-        assert_eq!(single.diagnostics().is_empty(), !rejected);
-        assert_eq!(
-            single.borrow_results().bindings().len(),
-            if rejected { 0 } else { 2 }
-        );
         for rooted in [false, true] {
             let inputs = [if rooted {
                 SourceUnitInput::new("root", "siblings.ko", source, &parsed)

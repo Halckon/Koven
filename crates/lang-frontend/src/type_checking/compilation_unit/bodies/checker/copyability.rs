@@ -48,22 +48,51 @@ impl CopyabilityTrace {
     }
 }
 
+struct CapabilityFrame<'a> {
+    parent: Option<&'a CapabilityFrame<'a>>,
+    declaration: DeclarationId,
+    bindings: BTreeMap<UnitSymbolId, UnitTypeId>,
+}
+
+impl<'a> CapabilityFrame<'a> {
+    fn contains(mut frame: Option<&'a Self>, declaration: DeclarationId) -> bool {
+        while let Some(node) = frame {
+            if node.declaration == declaration {
+                return true;
+            }
+            frame = node.parent;
+        }
+        false
+    }
+
+    fn lookup(
+        mut frame: Option<&'a Self>,
+        symbol: UnitSymbolId,
+    ) -> Option<(UnitTypeId, Option<&'a Self>)> {
+        while let Some(node) = frame {
+            if let Some(&actual) = node.bindings.get(&symbol) {
+                return Some((actual, node.parent));
+            }
+            frame = node.parent;
+        }
+        None
+    }
+}
+
 impl CapabilityQuery<'_> {
     pub(super) fn copyability_of(&self, ty: UnitTypeId) -> Copyability {
-        self.copyability_with(ty, &BTreeMap::new(), &mut BTreeSet::new(), None)
+        self.copyability_with(ty, None, None)
     }
 
     fn copyability_with(
         &self,
         ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
         mut trace: Option<&mut CopyabilityTrace>,
     ) -> Copyability {
         match trace.as_deref_mut() {
             Some(CopyabilityTrace::Failure(failure)) => {
-                failure.unexplained |=
-                    !self.complete_type_inputs(ty, substitutions, &mut BTreeSet::new());
+                failure.unexplained |= !self.complete_type_inputs(ty, frame, &mut BTreeSet::new());
             }
             Some(CopyabilityTrace::Unresolved { found, visited }) if !*found => {
                 *found = contains_unresolved(self.signatures.types(), ty, visited);
@@ -97,21 +126,15 @@ impl CapabilityQuery<'_> {
                 | UnitTypeKind::Function { .. }
                 | UnitTypeKind::Intrinsic { .. },
             ) => Copyability::MoveOnly,
-            Some(UnitTypeKind::Nullable(inner)) => {
-                self.copyability_with(*inner, substitutions, active, trace)
-            }
+            Some(UnitTypeKind::Nullable(inner)) => self.copyability_with(*inner, frame, trace),
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) => self.nominal_copyability(*declaration, arguments, substitutions, active, trace),
-            Some(UnitTypeKind::EnumCase { root, .. }) => {
-                self.copyability_with(*root, substitutions, active, trace)
-            }
+            }) => self.nominal_copyability(*declaration, arguments, frame, trace),
+            Some(UnitTypeKind::EnumCase { root, .. }) => self.copyability_with(*root, frame, trace),
             Some(UnitTypeKind::TypeParameter(symbol)) => {
-                if let Some(actual) = substitutions.get(symbol).copied()
-                    && actual != ty
-                {
-                    return self.copyability_with(actual, substitutions, active, trace);
+                if let Some((actual, parent)) = CapabilityFrame::lookup(frame, *symbol) {
+                    return self.copyability_with(actual, parent, trace);
                 }
                 match self
                     .signatures
@@ -153,15 +176,14 @@ impl CapabilityQuery<'_> {
         &self,
         declaration: DeclarationId,
         arguments: &[UnitTypeId],
-        outer: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
         mut trace: Option<&mut CopyabilityTrace>,
     ) -> Copyability {
         if self
             .signatures
             .invalid_inline_nominals()
             .contains(&declaration)
-            || !active.insert(declaration)
+            || CapabilityFrame::contains(frame, declaration)
         {
             if let Some(trace) = trace.and_then(CopyabilityTrace::failure) {
                 trace.unexplained = true;
@@ -173,13 +195,12 @@ impl CapabilityQuery<'_> {
             .declaration(declaration)
             .and_then(|signature| signature.nominal())
         else {
-            active.remove(&declaration);
             if let Some(trace) = trace.and_then(CopyabilityTrace::failure) {
                 trace.unexplained = true;
             }
             return Copyability::Error;
         };
-        let result = match nominal.kind() {
+        match nominal.kind() {
             NominalKind::Class | NominalKind::Object => Copyability::MoveOnly,
             NominalKind::Interface => {
                 if let Some(trace) = trace.as_deref_mut().and_then(CopyabilityTrace::failure) {
@@ -189,13 +210,7 @@ impl CapabilityQuery<'_> {
             }
             NominalKind::ValueClass | NominalKind::EnumClass => {
                 if let Some(trace) = trace.as_deref_mut().and_then(CopyabilityTrace::failure) {
-                    // Never let zip silently certify missing/extra arguments or replace an
-                    // unrelated outer mapping. These checks affect evidence, not the result.
-                    trace.unexplained |= nominal.type_parameters().len() != arguments.len()
-                        || nominal
-                            .type_parameters()
-                            .iter()
-                            .any(|p| outer.contains_key(p));
+                    trace.unexplained |= nominal.type_parameters().len() != arguments.len();
                     let fields = nominal
                         .fields()
                         .iter()
@@ -204,14 +219,16 @@ impl CapabilityQuery<'_> {
                         self.signatures.symbol_type(field.symbol()) != Some(field.ty())
                     });
                 }
-                let mut substitutions = outer.clone();
-                substitutions.extend(
-                    nominal
+                let next = CapabilityFrame {
+                    parent: frame,
+                    declaration,
+                    bindings: nominal
                         .type_parameters()
                         .iter()
                         .copied()
-                        .zip(arguments.iter().copied()),
-                );
+                        .zip(arguments.iter().copied())
+                        .collect(),
+                };
                 let components = if nominal.kind() == NominalKind::ValueClass {
                     nominal
                         .fields()
@@ -230,18 +247,11 @@ impl CapabilityQuery<'_> {
                     .fold(Copyability::Copyable, |state, component| {
                         combine(
                             state,
-                            self.copyability_with(
-                                component,
-                                &substitutions,
-                                active,
-                                trace.as_deref_mut(),
-                            ),
+                            self.copyability_with(component, Some(&next), trace.as_deref_mut()),
                         )
                     })
             }
-        };
-        active.remove(&declaration);
-        result
+        }
     }
 
     /// Structural completeness is a veto only, never evidence of a source Error.
@@ -250,7 +260,7 @@ impl CapabilityQuery<'_> {
     fn complete_type_inputs(
         &self,
         ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        frame: Option<&CapabilityFrame<'_>>,
         active: &mut BTreeSet<UnitTypeId>,
     ) -> bool {
         if !active.insert(ty) {
@@ -260,9 +270,7 @@ impl CapabilityQuery<'_> {
             Some(
                 UnitTypeKind::Builtin(_) | UnitTypeKind::IntegerLiteral(_) | UnitTypeKind::Error,
             ) => true,
-            Some(UnitTypeKind::Nullable(inner)) => {
-                self.complete_type_inputs(*inner, substitutions, active)
-            }
+            Some(UnitTypeKind::Nullable(inner)) => self.complete_type_inputs(*inner, frame, active),
             Some(UnitTypeKind::Function {
                 parameters,
                 return_type,
@@ -270,12 +278,12 @@ impl CapabilityQuery<'_> {
             }) => {
                 parameters
                     .iter()
-                    .all(|p| self.complete_type_inputs(p.ty(), substitutions, active))
-                    && self.complete_type_inputs(*return_type, substitutions, active)
+                    .all(|p| self.complete_type_inputs(p.ty(), frame, active))
+                    && self.complete_type_inputs(*return_type, frame, active)
             }
             Some(UnitTypeKind::Intrinsic { arguments, .. }) => arguments
                 .iter()
-                .all(|argument| self.complete_type_inputs(*argument, substitutions, active)),
+                .all(|argument| self.complete_type_inputs(*argument, frame, active)),
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
@@ -283,7 +291,7 @@ impl CapabilityQuery<'_> {
                 self.complete_nominal_identity(*declaration, arguments.len())
                     && arguments
                         .iter()
-                        .all(|argument| self.complete_type_inputs(*argument, substitutions, active))
+                        .all(|argument| self.complete_type_inputs(*argument, frame, active))
             }
             Some(UnitTypeKind::TypeParameter(symbol)) => {
                 let identity = self
@@ -299,9 +307,9 @@ impl CapabilityQuery<'_> {
                     })
                     && self.signatures.symbol_type(*symbol) == Some(ty);
                 identity
-                    && match substitutions.get(symbol).copied() {
-                        Some(actual) if actual != ty => {
-                            self.complete_type_inputs(actual, substitutions, active)
+                    && match CapabilityFrame::lookup(frame, *symbol) {
+                        Some((actual, parent)) if actual != ty => {
+                            self.complete_type_inputs(actual, parent, active)
                         }
                         _ => true,
                     }
@@ -376,14 +384,13 @@ impl CapabilityQuery<'_> {
     }
 
     pub(super) fn transferability_of(&self, ty: UnitTypeId) -> UnitTransferability {
-        self.transferability_with(ty, &BTreeMap::new(), &mut BTreeSet::new())
+        self.transferability_with(ty, None)
     }
 
     fn transferability_with(
         &self,
         ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
     ) -> UnitTransferability {
         match self.signatures.types().get(ty) {
             Some(
@@ -411,9 +418,7 @@ impl CapabilityQuery<'_> {
             Some(UnitTypeKind::Builtin(BuiltinType::Any) | UnitTypeKind::Function { .. }) => {
                 UnitTransferability::NotTransferable
             }
-            Some(UnitTypeKind::Nullable(inner)) => {
-                self.transferability_with(*inner, substitutions, active)
-            }
+            Some(UnitTypeKind::Nullable(inner)) => self.transferability_with(*inner, frame),
             Some(UnitTypeKind::Intrinsic {
                 constructor:
                     crate::type_checking::IntrinsicTypeConstructor::Rc
@@ -424,24 +429,17 @@ impl CapabilityQuery<'_> {
                 arguments
                     .iter()
                     .fold(UnitTransferability::Transferable, |state, argument| {
-                        combine_transferability(
-                            state,
-                            self.transferability_with(*argument, substitutions, active),
-                        )
+                        combine_transferability(state, self.transferability_with(*argument, frame))
                     })
             }
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) => self.nominal_transferability(*declaration, arguments, substitutions, active),
-            Some(UnitTypeKind::EnumCase { root, .. }) => {
-                self.transferability_with(*root, substitutions, active)
-            }
+            }) => self.nominal_transferability(*declaration, arguments, frame),
+            Some(UnitTypeKind::EnumCase { root, .. }) => self.transferability_with(*root, frame),
             Some(UnitTypeKind::TypeParameter(symbol)) => {
-                if let Some(actual) = substitutions.get(symbol).copied()
-                    && actual != ty
-                {
-                    return self.transferability_with(actual, substitutions, active);
+                if let Some((actual, parent)) = CapabilityFrame::lookup(frame, *symbol) {
+                    return self.transferability_with(actual, parent);
                 }
                 match self
                     .signatures
@@ -470,8 +468,7 @@ impl CapabilityQuery<'_> {
         &self,
         declaration: DeclarationId,
         arguments: &[UnitTypeId],
-        outer: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
     ) -> UnitTransferability {
         if self
             .signatures
@@ -480,7 +477,7 @@ impl CapabilityQuery<'_> {
         {
             return UnitTransferability::Error;
         }
-        if !active.insert(declaration) {
+        if CapabilityFrame::contains(frame, declaration) {
             return UnitTransferability::Transferable;
         }
         let Some(nominal) = self
@@ -488,21 +485,22 @@ impl CapabilityQuery<'_> {
             .declaration(declaration)
             .and_then(|signature| signature.nominal())
         else {
-            active.remove(&declaration);
             return UnitTransferability::Error;
         };
-        let result = match nominal.kind() {
+        match nominal.kind() {
             NominalKind::Object => UnitTransferability::NotTransferable,
             NominalKind::Interface => UnitTransferability::Error,
             NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass => {
-                let mut substitutions = outer.clone();
-                substitutions.extend(
-                    nominal
+                let next = CapabilityFrame {
+                    parent: frame,
+                    declaration,
+                    bindings: nominal
                         .type_parameters()
                         .iter()
                         .copied()
-                        .zip(arguments.iter().copied()),
-                );
+                        .zip(arguments.iter().copied())
+                        .collect(),
+                };
                 let components = if nominal.kind() == NominalKind::EnumClass {
                     nominal
                         .enum_cases()
@@ -521,14 +519,12 @@ impl CapabilityQuery<'_> {
                     |state, component| {
                         combine_transferability(
                             state,
-                            self.transferability_with(component, &substitutions, active),
+                            self.transferability_with(component, Some(&next)),
                         )
                     },
                 )
             }
-        };
-        active.remove(&declaration);
-        result
+        }
     }
 }
 
@@ -544,12 +540,7 @@ pub(in crate::type_checking::compilation_unit) fn unit_copyability_error_is_diag
     ty: UnitTypeId,
 ) -> bool {
     let mut trace = CopyabilityTrace::Failure(CopyabilityFailureTrace::default());
-    let result = CapabilityQuery { signatures }.copyability_with(
-        ty,
-        &BTreeMap::new(),
-        &mut BTreeSet::new(),
-        Some(&mut trace),
-    );
+    let result = CapabilityQuery { signatures }.copyability_with(ty, None, Some(&mut trace));
     result == Copyability::Error
         && matches!(trace, CopyabilityTrace::Failure(failure)
             if failure.source_error && !failure.unexplained)
@@ -575,7 +566,7 @@ impl BodyChecker<'_> {
         let copyability = CapabilityQuery {
             signatures: &self.signatures,
         }
-        .copyability_with(ty, &BTreeMap::new(), &mut BTreeSet::new(), Some(&mut trace));
+        .copyability_with(ty, None, Some(&mut trace));
         (
             copyability,
             matches!(trace, CopyabilityTrace::Unresolved { found: true, .. }),

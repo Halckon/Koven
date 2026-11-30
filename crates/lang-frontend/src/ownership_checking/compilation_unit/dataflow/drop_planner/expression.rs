@@ -159,13 +159,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         {
             return self.construction_operands(id, &descriptor, state);
         }
-        let usage = if self
-            .checker
-            .borrow_return_origins
-            .iter()
-            .any(|fact| fact.expression() == self.checker.unit_expression(id))
-            || self.checker.is_range_return_expression(id)
-        {
+        let usage = if self.borrow_return_reads(self.checker.unit_expression(id)) {
             DropExpressionUse::Read
         } else {
             usage
@@ -181,6 +175,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Expression::Lambda { .. } => {
                 *owner_result = self.form_capture_owner(id, usage, state);
+                self.computed_callee_formation(id, state)?;
+                self.observe_callback_formation(id, state)?;
+                self.replacement_choice
+                    .observe_formation(self.checker.unit_expression(id), state);
+                self.observe_alias_formation(id, state);
                 Ok(true)
             }
             Expression::Name => {
@@ -299,6 +298,14 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     self.push_this_fact(PlannerDropPoint::ControlTransfer(id), receiver);
                 }
                 Ok(true)
+            }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
+                self.plan_elvis(id, left, right, selection, state)
             }
             Expression::Binary {
                 left,
@@ -517,6 +524,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         self.hold_pending_capture_borrows(id, callee, Some(place.root()), state);
                     }
                 } else {
+                    self.begin_named_callable_cleanup(id);
+                    self.begin_computed_callee(id);
                     if !self.expression(callee, DropExpressionUse::Read, state)? {
                         return Ok(false);
                     }
@@ -533,6 +542,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         )?;
                     }
                 }
+                self.begin_callback_cleanup(id);
+                let two_arguments = arguments.len() == 2;
                 for (index, argument) in arguments.into_iter().enumerate() {
                     let kind = contracts
                         .and_then(|contracts| contracts.get(index))
@@ -540,15 +551,32 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         .unwrap_or(UnitCallArgumentOwnershipKind::SharedLoan);
                     match kind {
                         UnitCallArgumentOwnershipKind::Value => {
+                            let armed = index == 0
+                                && two_arguments
+                                && self
+                                    .pending_owned_abort
+                                    .begin(self.checker, id, argument.value);
                             let result = self.evaluate_owner_expression(
                                 argument.value,
                                 DropExpressionUse::Consume,
                                 state,
                             )?;
                             if !result.continues {
+                                if armed {
+                                    self.pending_owned_abort.attach(false);
+                                }
                                 return Ok(false);
                             }
                             self.register_value_argument(id, argument.value, state)?;
+                            if armed {
+                                let carrier = self.pending_owned_abort.attach(result.continues);
+                                self.attach_owned_callable_carrier(
+                                    id,
+                                    argument.value,
+                                    carrier,
+                                    state,
+                                );
+                            }
                             self.register_pending_identity(id, argument.value, result.owner, state);
                             self.register_replace_call_consumer(
                                 id,
@@ -602,6 +630,14 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                 )? {
                                     return Ok(false);
                                 }
+                                if self.register_conditional_borrow_operand(
+                                    id,
+                                    argument.value,
+                                    kind,
+                                    state,
+                                )? {
+                                    continue;
+                                }
                                 self.register_borrow_temporary_argument(
                                     id,
                                     argument.value,
@@ -646,15 +682,26 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.transport_borrow_call_source(id, state);
                 self.transport_borrow_binding_source(id, state);
                 self.transport_borrow_forward_source(id, state);
-                self.finish_borrow_call_transports(id, state);
-                self.finish_call_pending_loans(id, state);
+                if !self.consume_normal_member(id, state) {
+                    self.capture_mixed_range_terminal(
+                        crate::ownership_checking::UnitDropPoint::CallReturn(
+                            self.checker.unit_expression(id),
+                        ),
+                        state,
+                    );
+                    self.finish_borrow_call_transports(id, state);
+                    self.finish_call_pending_loans(id, state, |_| {});
+                }
                 self.continue_range_source(id, state);
                 // Closure cleanup can recursively try to drop the borrowed source.
                 self.call_return_copy_source = copied_source.map(|(root, _)| root);
                 self.finish_pending_temporaries(id, PlannerDropPoint::CallReturn(id), state);
+                self.finish_computed_callee(id);
+                self.finish_named_callable_cleanup(id);
                 let mut copied_drop = None;
                 for root in borrowed_roots {
                     if !self.liveness.expression_after[id.index()].contains(&root) {
+                        self.guard_capture_call_return(id, root, state);
                         if let Some(copy) = copied_source.filter(|(source, _)| *source == root) {
                             copied_drop = Some(copy);
                         } else {
@@ -666,6 +713,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if let Some((root, point)) = copied_drop {
                     self.drop_named_asap(point, root, state);
                 }
+                self.replacement_choice
+                    .observe_call(self.checker.unit_expression(id), state);
                 self.iteration_actions.complete_region(loan_region);
                 *replace_consumer = self.finish_replace_return_call(id, state);
                 Ok(true)

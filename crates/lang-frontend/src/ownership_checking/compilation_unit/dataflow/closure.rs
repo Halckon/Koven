@@ -1,5 +1,7 @@
 //! Source-qualified closure formation、逃逸与跨线程交付。
 
+mod call_cleanup;
+
 use crate::{
     ast::{ExpressionId, StatementId},
     diagnostic::{Diagnostic, Severity},
@@ -216,6 +218,26 @@ impl Checker<'_> {
                     ClosureCaptureEffect::Move,
                 ) => {
                     let binding = self.symbol_span(symbol)?;
+                    if state
+                        .immutable_captures
+                        .get(&symbol)
+                        .is_some_and(|capture| capture.owned_environment)
+                    {
+                        let mut diagnostic = Diagnostic::new(
+                            self.sources,
+                            Severity::Error,
+                            self.codes.illegal_owned_capture,
+                            "cannot move a capture out of a read-only closure environment",
+                            capture.reference_span(),
+                        )?;
+                        diagnostic.add_label(
+                            self.sources,
+                            binding,
+                            "this binding is now owned by the enclosing closure",
+                        )?;
+                        self.diagnostics.push(diagnostic);
+                        continue;
+                    }
                     if self
                         .bindings
                         .get(&symbol)
@@ -307,6 +329,7 @@ impl Checker<'_> {
                         symbol,
                         CaptureRestriction {
                             origin: capture.reference_span(),
+                            owned_environment: capture.mode() == ClosureCaptureMode::Owned,
                             exclusive_assignment: capture.exclusive_assignment(),
                             write_allowed: capture.borrow_kind() == Some(LoanKind::Exclusive)
                                 && self.supports_capture_write(symbol),
@@ -337,7 +360,16 @@ impl Checker<'_> {
                 != Some(&crate::type_checking::UnitTypeKind::Builtin(
                     crate::type_checking::BuiltinType::Unit,
                 )) {
-            self.check_control_body(body, body_state, ExpressionUse::Read, true)
+            // A MoveOnly tail transfers its result just like an explicit return.
+            // Reading it would let a borrowed place leave the lambda as an owner.
+            let usage = if self.typed.copyability(ty) == Copyability::MoveOnly {
+                ExpressionUse::Consume {
+                    parameter_span: None,
+                }
+            } else {
+                ExpressionUse::Read
+            };
+            self.check_control_body(body, body_state, usage, true)
         } else {
             self.check_statement(body, body_state)
         };
@@ -365,6 +397,8 @@ impl Checker<'_> {
             return Ok(Flows::next(entry_state));
         }
         state.closure_captures.insert(lambda_id, captured_closures);
+        #[cfg(test)]
+        super::tests::selected_capture_probe::formation(lambda_id, &state);
         // Preserve diagnostic evidence from the value captured at formation, not
         // a holder edge or a later lookup of the source binding.
         let witnesses: BTreeSet<_> = captures
@@ -476,13 +510,15 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
     pub(super) fn closure_origins(
         &self,
         expression: ExpressionId,
         state: &State,
     ) -> Result<BTreeSet<UnitExpressionId>, OwnershipCheckingError> {
         let node = self.parsed.ast().expressions().get(expression)?;
+        if let Some(rhs) = self.known_null_closure_rhs(expression, node.payload())? {
+            return self.closure_origins(rhs, state);
+        }
         Ok(match node.payload() {
             Expression::Lambda { .. } => BTreeSet::from([self.unit_expression(expression)]),
             Expression::Group { expression } => self.closure_origins(*expression, state)?,
@@ -497,7 +533,6 @@ impl Checker<'_> {
                 .unwrap_or_default(),
         })
     }
-
     pub(super) fn closure_result_origins(
         &self,
         expression: ExpressionId,
@@ -525,7 +560,6 @@ impl Checker<'_> {
             _ => self.closure_origins(expression, state),
         }
     }
-
     fn closure_body_origins(
         &self,
         body: StatementId,
@@ -593,6 +627,16 @@ impl Checker<'_> {
         retained: &BTreeSet<UnitExpressionId>,
         state: &mut State,
     ) {
+        self.release_unheld_closure_with(closure, retained, state, |_| {});
+    }
+
+    fn release_unheld_closure_with(
+        &self,
+        closure: UnitExpressionId,
+        retained: &BTreeSet<UnitExpressionId>,
+        state: &mut State,
+        mut removed: impl FnMut(&ActiveLoan),
+    ) {
         let mut pending = vec![closure];
         let mut seen = std::collections::BTreeSet::new();
         while let Some(current) = pending.pop() {
@@ -611,9 +655,15 @@ impl Checker<'_> {
             {
                 continue;
             }
-            state
-                .loans
-                .retain(|loan| loan.owner != ActiveLoanOwner::Closure(current));
+            state.loans.retain(|loan| {
+                let keep = loan.owner != ActiveLoanOwner::Closure(current);
+                if !keep {
+                    removed(loan);
+                    #[cfg(test)]
+                    super::tests::selected_capture_probe::removed(loan);
+                }
+                keep
+            });
             if let Some(captured) = state.closure_captures.remove(&current) {
                 pending.extend(captured);
             }
@@ -633,90 +683,7 @@ impl Checker<'_> {
                 .any(|lambda| roots.contains_key(lambda))
     }
 
-    pub(super) fn hold_call_closure(
-        &mut self,
-        call: UnitExpressionId,
-        operand: ExpressionId,
-        is_callee: bool,
-        flows: &mut Flows,
-    ) -> Result<(), OwnershipCheckingError> {
-        if let Some(state) = &mut flows.next {
-            let origins = self.closure_origins(operand, state)?;
-            if !origins.is_empty() {
-                let mut exclusive = false;
-                if !self.capture_index.roots.is_empty() {
-                    let environments = state.closure_tree(origins.iter().copied());
-                    exclusive = environments
-                        .iter()
-                        .any(|lambda| self.capture_index.roots.contains_key(lambda));
-                    if exclusive {
-                        let operand = self.unit_expression(operand);
-                        self.call_capture_sources
-                            .entry((call, operand))
-                            .or_default()
-                            .extend(environments.iter().flat_map(|lambda| {
-                                self.capture_index
-                                    .borrowed_sources
-                                    .get(lambda)
-                                    .into_iter()
-                                    .flatten()
-                                    .copied()
-                            }));
-                    }
-                }
-                if exclusive
-                    && self.allowed_borrow_call == Some(call.expression())
-                    && self.borrowed_call_source(call.expression()) == Some(operand)
-                {
-                    self.emit_borrow_binding_diagnostic(
-                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
-                        "borrow result cannot yet retain an exclusive closure environment",
-                        self.parsed.ast().expressions().get(operand)?.span(),
-                    )?;
-                }
-                if exclusive
-                    && is_callee
-                    && let Some(symbol) = self.expression_root_symbol(operand)?
-                {
-                    state.loans.push(ActiveLoan {
-                        owner: ActiveLoanOwner::Call(call),
-                        target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(
-                            symbol,
-                            Vec::new(),
-                        )),
-                        kind: LoanKind::Shared,
-                        reserved: false,
-                        origin: self.parsed.ast().expressions().get(operand)?.span(),
-                    });
-                }
-                state
-                    .pending_closure_calls
-                    .entry(call)
-                    .or_default()
-                    .extend(origins);
-                #[cfg(test)]
-                super::closure_lifecycle_probe::record("held", call, state);
-            }
-        }
-        Ok(())
-    }
-    pub(super) fn finish_call_closures(&self, call: UnitExpressionId, flows: &mut Flows) {
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-            .into_iter()
-            .flatten()
-        {
-            #[cfg(test)]
-            super::closure_lifecycle_probe::record("before_finish", call, state);
-            if let Some(origins) = state.pending_closure_calls.remove(&call) {
-                for origin in origins {
-                    self.release_unheld_closure(origin, &BTreeSet::new(), state);
-                }
-            }
-            #[cfg(test)]
-            super::closure_lifecycle_probe::record("after_finish", call, state);
-        }
-    }
-    pub(super) fn release_exclusive_branch(
+    pub(super) fn release_branch_captures(
         &mut self,
         control: ExpressionId,
         branch: usize,
@@ -728,7 +695,17 @@ impl Checker<'_> {
             .and_then(|arms| arms.get(branch))
             .or_else(|| self.when_entry_live_in.get(&(control.index(), branch)))
             .unwrap_or(&self.expression_live_after[control.index()]);
-        for (holder, origins) in self.release_dead_exclusive_captures(live, state) {
+        // Keep iteration capture releases on the enclosing exit protocol.
+        let include_shared = !state.loans.iter().any(|loan| {
+            matches!(
+                loan.owner,
+                ActiveLoanOwner::IterationSource(_)
+                    | ActiveLoanOwner::IterationElement(_)
+                    | ActiveLoanOwner::MapIterationBinding { .. }
+            )
+        });
+        for (holder, origins) in self.release_dead_captures(live, state, include_shared) {
+            self.branch_release_holders.insert(holder);
             self.branch_capture_releases
                 .entry((self.unit_expression(control), branch))
                 .or_default()
@@ -743,17 +720,31 @@ impl Checker<'_> {
         live: &BTreeSet<UnitSymbolId>,
         state: &mut State,
     ) -> Vec<(UnitSymbolId, BTreeSet<UnitExpressionId>)> {
-        let exclusive = state
-            .loans
-            .iter()
-            .filter_map(|loan| match loan.owner {
-                ActiveLoanOwner::Closure(origin) if loan.kind == LoanKind::Exclusive => {
-                    Some(origin)
+        self.release_dead_captures(live, state, false)
+    }
+
+    fn release_dead_captures(
+        &self,
+        live: &BTreeSet<UnitSymbolId>,
+        state: &mut State,
+        include_shared: bool,
+    ) -> Vec<(UnitSymbolId, BTreeSet<UnitExpressionId>)> {
+        let mut exclusive = BTreeSet::new();
+        let mut shared = BTreeSet::new();
+        for loan in &state.loans {
+            if let ActiveLoanOwner::Closure(origin) = loan.owner {
+                match loan.kind {
+                    LoanKind::Exclusive => {
+                        exclusive.insert(origin);
+                    }
+                    LoanKind::Shared if include_shared => {
+                        shared.insert(origin);
+                    }
+                    LoanKind::Shared => {}
                 }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-        if exclusive.is_empty() {
+            }
+        }
+        if exclusive.is_empty() && shared.is_empty() {
             return Vec::new();
         }
         let externally_borrowed = state
@@ -787,10 +778,12 @@ impl Checker<'_> {
             .closures
             .iter()
             .filter(|(holder, origins)| {
-                !retain_holder(holder)
-                    && !state
-                        .closure_tree(origins.iter().copied())
-                        .is_disjoint(&exclusive)
+                if retain_holder(holder) {
+                    return false;
+                }
+                let tree = state.closure_tree(origins.iter().copied());
+                // The branch destruction planner needs a single shared holder origin.
+                !tree.is_disjoint(&exclusive) || (origins.len() == 1 && !tree.is_disjoint(&shared))
             })
             .map(|(&symbol, origins)| (symbol, origins.clone()))
             .collect::<Vec<_>>();
@@ -822,36 +815,6 @@ impl Checker<'_> {
                 self.release_closure_except(symbol, retained, state);
             }
         }
-    }
-
-    pub(super) fn release_last_closure_use(
-        &self,
-        expression: ExpressionId,
-        flows: &mut Flows,
-    ) -> Result<(), OwnershipCheckingError> {
-        if let Some(symbol) = self.expression_root_symbol(expression)? {
-            if self.expression_live_after[expression.index()].contains(&symbol) {
-                return Ok(());
-            }
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
-                self.release_closure(symbol, state);
-            }
-        } else {
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
-                // The completed argument owns its actual result, including a consumed branch-local tail.
-                let temporaries = self.closure_origins(expression, state)?;
-                for closure in temporaries {
-                    self.release_unheld_closure(closure, &BTreeSet::new(), state);
-                }
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn reject_borrowed_closure_escape(

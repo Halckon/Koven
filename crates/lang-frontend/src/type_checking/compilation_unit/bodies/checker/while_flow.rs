@@ -105,11 +105,8 @@ impl BodyChecker<'_> {
     ) -> Result<bool, crate::ast::AstError> {
         let ast = self.file(source).ast();
         while let Expression::Group { expression: inner }
-        | Expression::Prefix {
-            operand: inner,
-            operator: PrefixOperator::Not,
-            ..
-        } = ast.expressions().get(expression)?.payload()
+        | Expression::Prefix { operand: inner, .. } =
+            ast.expressions().get(expression)?.payload()
         {
             expression = *inner;
         }
@@ -350,7 +347,9 @@ impl BodyChecker<'_> {
                     self.flow_versions.set_pending_keys(yes.iter().copied());
                 }
                 let (true_facts, _) = self.condition_facts(source, condition)?;
-                self.flow_facts = self.flow_facts.with_conditions(&true_facts);
+                self.flow_facts = self
+                    .flow_facts
+                    .with_conditions(self.signatures.types(), &true_facts);
                 let ordinary =
                     self.parts
                         .structural_boolean_outcomes_at(source, self.file(source), condition);

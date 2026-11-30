@@ -300,10 +300,6 @@ impl Checker<'_> {
                 .references_by_span
                 .get(&super::span_key(span))
                 .is_some_and(|symbol| state.escape_witnesses.known_bindings.contains(symbol));
-        state
-            .escape_witnesses
-            .coverage
-            .remove(&self.unit_expression(id));
         let alias_witnesses = if matches!(expression, Expression::Name) {
             self.references_by_span
                 .get(&super::span_key(span))
@@ -315,8 +311,7 @@ impl Checker<'_> {
         };
         state
             .escape_witnesses
-            .results
-            .remove(&self.unit_expression(id));
+            .forget_expression(self.unit_expression(id));
         state.origins.result = Default::default();
         let is_lambda = matches!(expression, Expression::Lambda { .. });
         let previous = if is_lambda {
@@ -447,6 +442,11 @@ impl Checker<'_> {
                     {
                         self.callable_sources
                             .leaf(UnitCallableOrigin::FactoryResult(self.unit_expression(id)))
+                    }
+                    Expression::Binary { .. }
+                        if self.known_null_closure_rhs(id, &expression)?.is_some() =>
+                    {
+                        next.origins.result
                     }
                     _ => Default::default(),
                 }

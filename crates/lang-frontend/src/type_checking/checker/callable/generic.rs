@@ -363,14 +363,13 @@ impl Checker<'_> {
         &self,
         ty: TypeId,
     ) -> Transferability {
-        self.transferability_with(ty, &BTreeMap::new(), &mut BTreeSet::new())
+        self.transferability_with(ty, None)
     }
 
     fn transferability_with(
         &self,
         ty: TypeId,
-        substitutions: &BTreeMap<SymbolId, TypeId>,
-        active: &mut BTreeSet<NominalId>,
+        frame: Option<&TransferabilityFrame<'_>>,
     ) -> Transferability {
         match self.kind(ty) {
             TypeKind::Builtin(
@@ -396,9 +395,9 @@ impl Checker<'_> {
             TypeKind::Builtin(BuiltinType::Any) | TypeKind::Function { .. } => {
                 Transferability::NotTransferable
             }
-            TypeKind::Nullable(inner) => self.transferability_with(*inner, substitutions, active),
+            TypeKind::Nullable(inner) => self.transferability_with(*inner, frame),
             TypeKind::Nominal { nominal, arguments } => {
-                self.nominal_transferability(*nominal, arguments, substitutions, active)
+                self.nominal_transferability(*nominal, arguments, frame)
             }
             TypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Rc | IntrinsicTypeConstructor::View,
@@ -416,19 +415,12 @@ impl Checker<'_> {
             } => arguments
                 .iter()
                 .fold(Transferability::Transferable, |state, argument| {
-                    combine_transferability(
-                        state,
-                        self.transferability_with(*argument, substitutions, active),
-                    )
+                    combine_transferability(state, self.transferability_with(*argument, frame))
                 }),
-            TypeKind::EnumCase { root, .. } => {
-                self.transferability_with(*root, substitutions, active)
-            }
+            TypeKind::EnumCase { root, .. } => self.transferability_with(*root, frame),
             TypeKind::TypeParameter(parameter) => {
-                if let Some(actual) = substitutions.get(parameter).copied()
-                    && actual != ty
-                {
-                    return self.transferability_with(actual, substitutions, active);
+                if let Some((actual, parent)) = TransferabilityFrame::lookup(frame, *parameter) {
+                    return self.transferability_with(actual, parent);
                 }
                 match self
                     .type_parameters
@@ -462,10 +454,9 @@ impl Checker<'_> {
         &self,
         nominal: NominalId,
         arguments: &[TypeId],
-        outer: &BTreeMap<SymbolId, TypeId>,
-        active: &mut BTreeSet<NominalId>,
+        frame: Option<&TransferabilityFrame<'_>>,
     ) -> Transferability {
-        if !active.insert(nominal) {
+        if TransferabilityFrame::contains(frame, nominal) {
             return Transferability::Transferable;
         }
         let Some(descriptor) = self
@@ -474,21 +465,22 @@ impl Checker<'_> {
             .find(|descriptor| descriptor.id() == nominal)
             .cloned()
         else {
-            active.remove(&nominal);
             return Transferability::Error;
         };
-        let result = match descriptor.kind() {
+        match descriptor.kind() {
             NominalKind::Object => Transferability::NotTransferable,
             NominalKind::Interface => Transferability::Error,
             NominalKind::ValueClass | NominalKind::Class | NominalKind::EnumClass => {
-                let mut substitutions = outer.clone();
-                substitutions.extend(
-                    descriptor
+                let next = TransferabilityFrame {
+                    parent: frame,
+                    nominal,
+                    bindings: descriptor
                         .type_parameters()
                         .iter()
                         .copied()
-                        .zip(arguments.iter().copied()),
-                );
+                        .zip(arguments.iter().copied())
+                        .collect(),
+                };
                 let components = if descriptor.kind() == NominalKind::EnumClass {
                     self.enum_cases
                         .iter()
@@ -502,7 +494,6 @@ impl Checker<'_> {
                         .map(|field| self.symbol_type(*field))
                         .collect::<Option<Vec<_>>>()
                     else {
-                        active.remove(&nominal);
                         return Transferability::Error;
                     };
                     fields
@@ -512,13 +503,39 @@ impl Checker<'_> {
                     .fold(Transferability::Transferable, |state, component| {
                         combine_transferability(
                             state,
-                            self.transferability_with(component, &substitutions, active),
+                            self.transferability_with(component, Some(&next)),
                         )
                     })
             }
-        };
-        active.remove(&nominal);
-        result
+        }
+    }
+}
+
+struct TransferabilityFrame<'a> {
+    parent: Option<&'a TransferabilityFrame<'a>>,
+    nominal: NominalId,
+    bindings: BTreeMap<SymbolId, TypeId>,
+}
+
+impl<'a> TransferabilityFrame<'a> {
+    fn contains(mut frame: Option<&'a Self>, nominal: NominalId) -> bool {
+        while let Some(node) = frame {
+            if node.nominal == nominal {
+                return true;
+            }
+            frame = node.parent;
+        }
+        false
+    }
+
+    fn lookup(mut frame: Option<&'a Self>, symbol: SymbolId) -> Option<(TypeId, Option<&'a Self>)> {
+        while let Some(node) = frame {
+            if let Some(&actual) = node.bindings.get(&symbol) {
+                return Some((actual, node.parent));
+            }
+            frame = node.parent;
+        }
+        None
     }
 }
 

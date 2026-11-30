@@ -67,7 +67,12 @@ impl BodyChecker<'_> {
         let UnitTypeKind::Nullable(inner) = self.signatures.types().get(declared)? else {
             return None;
         };
-        (*inner == read_type && self.flow_facts.get(&FlowKey::Symbol(symbol)) == Some(&read_type))
+        let matches_inner = *inner == read_type
+            || matches!(
+                self.signatures.types().get(read_type),
+                Some(UnitTypeKind::EnumCase { root, .. }) if *root == *inner
+            );
+        (matches_inner && self.flow_facts.get(&FlowKey::Symbol(symbol)) == Some(&read_type))
             .then_some(declared)
     }
 

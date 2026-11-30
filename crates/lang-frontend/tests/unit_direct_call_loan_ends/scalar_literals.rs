@@ -1,4 +1,4 @@
-//! Bare Copyable Int/Boolean tokens retire through the existing pending-loan traversal.
+//! Copyable Int/Boolean literal tokens retire through the existing pending-loan traversal.
 use super::*;
 
 fn operand<'a>(
@@ -88,14 +88,28 @@ fn scalar_literal_prefix_unwinds_only_acquired_tokens() {
 }
 
 #[test]
-fn scalar_observation_does_not_admit_group_long_call_or_computation() {
+fn scalar_observation_ends_grouped_literals_but_not_long_call_or_computation() {
     let observed = observe(
         "fun value():Int=7\nfun read(a:Int,b:Long,c:Int,d:Int,e:Boolean):Unit {}\nfun run():Unit {read((3),4L,value(),1+2,(true))}",
     );
     assert_units_admitted(&observed);
     for unit in &observed.units {
-        assert!(!unit.loans().is_empty());
-        assert!(unit.direct_call_loan_ends().is_empty());
+        let ends = unit.direct_call_loan_ends();
+        assert_eq!(
+            ends.iter()
+                .map(|end| operand(&observed, end.loan()))
+                .collect::<Vec<_>>(),
+            ["(true)", "(3)"],
+        );
+        for end in ends {
+            let loan = end.loan();
+            assert!(unit.loans().contains(loan));
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.target(), &UnitLoanTarget::Temporary(loan.argument()));
+            assert_eq!(end.point(), UnitDropPoint::CallReturn(loan.call()));
+            assert_eq!(end.preceding_drops(), 0);
+        }
+        assert!(ends[0].preceding_call_loan_ends() < ends[1].preceding_call_loan_ends());
     }
 }
 

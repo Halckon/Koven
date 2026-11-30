@@ -83,29 +83,62 @@ pub use loan_later_auxiliary_binding_regions::UnitBorrowLaterAuxiliaryBindingReg
 
 mod loan;
 pub use loan::{
-    UnitBorrowBindingTransportFact, UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact,
-    UnitBorrowCallTransportFact, UnitBorrowForwardTransportFact, UnitDirectCallLoanEndFact,
-    UnitExclusiveCallPrefixEndFact, UnitLoanFact, UnitLoanTarget,
+    ReturnBorrowRetirement, UnitBorrowBindingTransportFact, UnitBorrowCallHandoffFact,
+    UnitBorrowCallPrefixEndFact, UnitBorrowCallTransportFact, UnitBorrowForwardTransportFact,
+    UnitDirectCallLoanEndFact, UnitExclusiveCallPrefixEndFact, UnitLoanFact, UnitLoanTarget,
 };
 
 mod analysis;
+pub use dataflow::drop_planner::direct_replacement::Receipt as UnitDirectSharedDeclaration;
+mod rotation_declaration;
+pub use rotation_declaration::{
+    UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
+};
 mod binding;
+mod callback_prefix_cleanup;
 mod capture;
+mod common_backing_cleanup;
+mod computed_callee_cleanup;
+mod conditional_alias_cleanup;
+mod previous_pick_cleanup;
+pub use previous_pick_cleanup::{UnitPreviousChoiceCleanup, UnitPreviousPickCleanup};
 mod constant;
 #[cfg(test)]
 mod constants_tests;
 mod construction;
 pub(super) mod contracts;
+mod guarded_capture_layout;
+mod named_callable_cleanup;
+mod replacement_choice_cleanup;
+pub use callback_prefix_cleanup::{UnitCallbackCleanup, UnitCallbackTerminal};
+pub use common_backing_cleanup::UnitCommonBackingCleanup;
+pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeCleanup};
+pub use conditional_alias_cleanup::{
+    UnitConditionalAliasCleanup, UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup,
+};
+pub use dataflow::drop_planner::pending_owned_abort::UnitPendingOwnedCallable;
+pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
+pub use replacement_choice_cleanup::UnitReplacementChoiceCleanup;
 mod iteration;
 mod iteration_validation;
 mod map_iteration;
 mod map_iteration_validation;
 mod product;
+pub use guarded_capture_layout::UnitGuardedCaptureLayout;
 pub use map_iteration::*;
 #[cfg(test)]
 mod iteration_validation_tests;
 pub use iteration::*;
+mod paired_range_retirement;
+pub use paired_range_retirement::PairedRangeRetirement;
+mod same_backing_range_retirement;
+pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
+mod finite_route;
+pub use dataflow::AlternativeOwnedTerminalPlan;
+pub use dataflow::drop_planner::finite_selected_loop_plan::{
+    Plan as UnitSelectedOwnedLoop, Role as UnitSelectedOwnedLoopRole,
+};
 mod field_replace;
 #[cfg(test)]
 mod formed_tests;
@@ -157,8 +190,8 @@ use crate::{
     name_resolution::{DeclarationId, UnitSymbolId},
     source::Span,
     type_checking::{
-        CompilationUnitTypes, ExpressionCategory, UnitExpressionId, UnitStatementId, UnitTypeId,
-        ValidatedCompilationUnitTypes,
+        CompilationUnitTypes, ExpressionCategory, UnitExpressionId, UnitItemId, UnitStatementId,
+        UnitTypeId, ValidatedCompilationUnitTypes,
     },
 };
 
@@ -450,11 +483,56 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    pub(super) nullable_owned_loop: Option<SealedNullableLoop>,
+    pub(super) scoped_nested:
+        Option<Arc<dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt>>,
+    pub(super) conditional_break: Option<Arc<dataflow::conditional_break::SealedConditionalBreak>>,
+    named_direct: Option<Box<dataflow::drop_planner::direct_replacement::Receipt>>,
+    held_rotation: Option<dataflow::rotation_candidate::Ready>,
+    // Only validated source-qualified, exclusively routed finite plans.
+    pub(super) selected_owned_loops:
+        std::collections::BTreeMap<UnitStatementId, UnitSelectedOwnedLoop>,
+    pub(super) alternative_terminals:
+        std::collections::BTreeMap<UnitStatementId, Box<[AlternativeOwnedTerminalPlan; 2]>>,
+    pub(super) mixed_owned_breaks: std::collections::BTreeMap<
+        crate::type_checking::UnitStatementId,
+        crate::ownership_checking::UnitMixedOwnedBreak,
+    >,
+    pub(super) mixed_owned_wrappers:
+        std::collections::BTreeMap<UnitStatementId, super::UnitMixedOwnedWrapper>,
+    pub(super) comma_when: std::collections::BTreeMap<UnitStatementId, super::UnitCommaWhenCleanup>,
+    pub(super) conditional_alias_views:
+        std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
+    pub(super) previous_choice_wrappers:
+        std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
+    pub(super) previous_pick_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitPreviousPickCleanup>,
+    pub(super) owned_conditional_alias_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitOwnedConditionalAliasCleanup>,
+    pub(super) common_backing_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitCommonBackingCleanup>,
+    pub(super) replacement_choice_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitReplacementChoiceCleanup>,
+    pub(super) nested_callable_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitNestedCallableCleanup>,
+    pub(super) conditional_alias_cleanups:
+        std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
+    pub(super) pending_owned_aborts:
+        std::collections::BTreeMap<UnitExpressionId, UnitPendingOwnedCallable>,
+    pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
+    pub(super) named_callable_cleanups:
+        std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,
+    pub(super) computed_callee_cleanups:
+        std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
+    pub(super) guarded_capture_layouts:
+        std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
     #[cfg(feature = "d10-catalog-experiment")]
     source_collection_ledger: Option<d10_catalog_experiment::SourceCollectionLedger>,
     no_carry: loop_no_carry::CompletedNoCarry,
     pub(super) callable_provenance: super::callable_provenance::UnitCallableFacts,
     pub(super) borrow_results: super::borrow_result::UnitBorrowResults,
+    pub(super) nested_ranges:
+        std::collections::BTreeMap<crate::name_resolution::UnitSymbolId, NestedRangeBinding>,
     pub(super) borrow_return_origins:
         Vec<super::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
     iteration_conditional_scopes: Vec<(UnitConditionalReceiverDropFact, Vec<UnitStatementId>)>,
@@ -501,6 +579,10 @@ pub struct CompilationUnitOwnership {
     singleton_temporary_argument_unwinds: Vec<UnitDirectCallLoanEndFact>,
     borrow_call_handoffs: Vec<UnitBorrowCallHandoffFact>,
     borrow_call_transports: Vec<UnitBorrowCallTransportFact>,
+    conditional_range_custody: Vec<ConditionalRangeCustody>,
+    paired_range_retirements: Vec<PairedRangeRetirement>,
+    same_backing_ranges: Vec<SameBackingRangeRetirement>,
+    return_borrow_retirements: Vec<loan::ReturnBorrowRetirement>,
     borrow_binding_transports: Vec<UnitBorrowBindingTransportFact>,
     borrow_forward_transports: Vec<UnitBorrowForwardTransportFact>,
     borrow_call_prefix_ends: Vec<UnitBorrowCallPrefixEndFact>,
@@ -523,6 +605,14 @@ pub struct CompilationUnitOwnership {
 pub struct ValidatedCompilationUnitOwnership(CompilationUnitOwnership);
 
 impl ValidatedCompilationUnitOwnership {
+    /// Qualified exact nested Range binding authority from the validated Unit.
+    pub fn nested_range_binding(
+        &self,
+        binding: crate::name_resolution::UnitSymbolId,
+    ) -> Option<&NestedRangeBinding> {
+        self.0.nested_ranges.get(&binding)
+    }
+
     /// 返回 recovery product 的只读视图。
     #[must_use]
     pub const fn ownership(&self) -> &CompilationUnitOwnership {
@@ -538,9 +628,19 @@ impl ValidatedCompilationUnitOwnership {
 
 pub use analysis::check_compilation_unit_ownership;
 pub(crate) use analysis::check_compilation_unit_ownership_recovering;
+pub use dataflow::ConditionalRangeCustody;
+mod nested_range_binding;
+#[doc(hidden)]
+pub use dataflow::drop_planner::nullable_recurrence::SealedNullableLoop;
+pub use nested_range_binding::NestedRangeBinding;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;
 
 #[cfg(feature = "d10-catalog-experiment")]
 pub mod d10_catalog_experiment;
+
+pub use dataflow::conditional_break::ConditionalBreakInputs;
+
+#[doc(hidden)]
+pub use dataflow::drop_planner::nested_shared::ScopedNestedCallableReceipt;

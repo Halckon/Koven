@@ -95,6 +95,7 @@ fn wrapped_choice_conditions_do_not_admit_loops_or_following_owner_uses() {
         r#"val chosen = if (!flag) "left" else "right"; val callback = move { chosen }"#,
     ] {
         let source = format!("fun run(flag: Boolean): Unit {{ {body} }}");
+        let source = super::read_only_fixture::legalize(&source);
         let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{source}");

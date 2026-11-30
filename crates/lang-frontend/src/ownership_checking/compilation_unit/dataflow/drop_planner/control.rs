@@ -18,6 +18,95 @@ use super::{
 };
 
 impl DropPlanner<'_, '_> {
+    pub(super) fn plan_elvis(
+        &mut self,
+        id: ExpressionId,
+        left: ExpressionId,
+        right: ExpressionId,
+        selection: super::super::elvis::ElvisSelection,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        use super::super::elvis::ElvisSelection;
+        if matches!(selection, ElvisSelection::OnlyNullClosure) {
+            // No alternate owner exists; do not insert an artificial branch
+            // cleanup before the fallback environment reaches its binding.
+            return Ok(self.expression(left, DropExpressionUse::Read, state)?
+                && self.expression(right, DropExpressionUse::Consume, state)?);
+        }
+        if matches!(selection, ElvisSelection::BorrowedProjection) {
+            // Recovery must never publish an owned projected Elvis transfer.
+            self.defer_resource(id);
+        }
+        let moves = matches!(selection, ElvisSelection::Move { .. });
+        let temporary_move = match selection {
+            ElvisSelection::MoveFromTemporary { owner } => Some(owner),
+            _ => None,
+        };
+        let backing_owner = match selection {
+            ElvisSelection::CopyFromTemporary { owner } => Some(owner),
+            _ => None,
+        };
+        let left_use = if moves || backing_owner.is_some() {
+            DropExpressionUse::Place
+        } else {
+            DropExpressionUse::Read
+        };
+        if !self.expression(left, left_use, state)? {
+            return Ok(false);
+        }
+        if let Some(owner) = backing_owner {
+            let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+            self.register_pending_temporary(id, owner, origin, false, state)?;
+        }
+        let mut continuing = Vec::new();
+        if selection.may_skip_rhs() {
+            let mut non_null = state.clone();
+            if let ElvisSelection::Move { expression, symbol } = selection {
+                self.take_named(expression, symbol, &mut non_null);
+            }
+            if backing_owner.is_some() {
+                self.finish_pending_temporaries(
+                    id,
+                    PlannerDropPoint::BranchExit {
+                        control: id,
+                        branch: 0,
+                    },
+                    &mut non_null,
+                );
+            }
+            self.drop_branch_exit(id, 0, &mut non_null);
+            continuing.push(non_null);
+        }
+        if let Some(owner) = temporary_move {
+            // The non-null successor transfers the evaluated result. Only the null
+            // successor retains its wrapper while evaluating the diverging fallback.
+            let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+            self.register_pending_temporary(id, owner, origin, false, state)?;
+        }
+        let right_use = if moves || temporary_move.is_some() {
+            DropExpressionUse::Consume
+        } else {
+            DropExpressionUse::Read
+        };
+        if self.expression(right, right_use, state)? {
+            if backing_owner.is_some() || temporary_move.is_some() {
+                self.finish_pending_temporaries(
+                    id,
+                    PlannerDropPoint::BranchExit {
+                        control: id,
+                        branch: 1,
+                    },
+                    state,
+                );
+            }
+            self.drop_branch_exit(id, 1, state);
+            continuing.push(std::mem::take(state));
+        }
+        let falls_through = !continuing.is_empty();
+        *state = super::model::merge_value_states(continuing);
+        Ok(falls_through)
+    }
+
     /// Execute the release selected by the loan checker against concrete planner owners.
     pub(super) fn drop_branch_entry(
         &mut self,
@@ -64,7 +153,20 @@ impl DropPlanner<'_, '_> {
             })
             .chain(settled.iter().copied())
             .collect::<BTreeSet<_>>();
-        if required.keys().any(|symbol| !released.contains(symbol)) {
+        // A current owner still needs its exact BranchEntry row. An absent
+        // owner is settled only by a matching retirement on every predecessor,
+        // not just because the current planner state has no value.
+        if required.iter().any(|(symbol, origins)| {
+            if released.contains(symbol) {
+                return false;
+            }
+            let settled_earlier = state.position(*symbol).is_none()
+                && !state.closures.contains_key(symbol)
+                && state
+                    .shared_retirement(*symbol)
+                    .is_some_and(|origin| origins.contains(&origin));
+            !settled_earlier
+        }) {
             self.defer_resource(control);
         }
     }
@@ -190,6 +292,14 @@ impl DropPlanner<'_, '_> {
                         if !self.expression(*expression, DropExpressionUse::Read, &mut input)? {
                             break;
                         }
+                        self.comma_when.selector_evaluated(
+                            control,
+                            entry_index,
+                            alternative,
+                            self.checker.unit_expression(*expression),
+                            &input,
+                            self.facts.len(),
+                        );
                         if subject.is_none() {
                             self.checker.ordinary_condition_outcomes(*expression)
                         } else {
@@ -198,13 +308,15 @@ impl DropPlanner<'_, '_> {
                     }
                     WhenCondition::TypeTest { .. } => (true, true),
                 };
-                if can_match {
-                    matched.push(input.clone());
+                let edges = super::super::control::SelectorEdges::from_normal(
+                    Some(input),
+                    (can_match, can_miss),
+                );
+                if let Some(incoming) = edges.matched {
+                    matched.push(incoming);
                     alternatives.push(alternative);
                 }
-                if can_miss {
-                    remaining = Some(input);
-                }
+                remaining = edges.missed;
             }
             if matched.is_empty() {
                 continue;
@@ -246,6 +358,8 @@ impl DropPlanner<'_, '_> {
                     );
                 }
             }
+            self.comma_when
+                .alternative_rows(control, entry_index, first_match_fact, &self.facts);
             // Conditional resource obligations remain deferred, never silently intersected.
             let settled = self.settled_alternative_releases(
                 id,
@@ -256,10 +370,12 @@ impl DropPlanner<'_, '_> {
             let mut branch = self.merge_resource_states(id, matched);
             self.drop_branch_entry(id, entry_index, &settled, &mut branch);
             self.enter_root_branch_arm(id, entry_index);
+            let alias = self.start_alias_arm(id, entry_index);
             let evaluated = self.control_body(entry.body, usage, &mut branch);
             self.leave_root_branch_arm(id, entry_index);
             if evaluated? {
                 self.drop_branch_exit(id, entry_index, &mut branch);
+                self.finish_alias_arm(id, entry_index, alias);
                 self.finish_pending_temporaries(
                     id,
                     PlannerDropPoint::AfterExpression(id),

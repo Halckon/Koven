@@ -4,14 +4,13 @@ use lang_frontend::{
     lexer::lex,
     name_resolution::{
         NameEnvironment, SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
-        resolve_names,
     },
     parser::{ParsedFile, parse_file},
     source::{SourceId, SourceMap},
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, EnvironmentType, TypeCheckingError, TypeEnvironment,
-        check_compilation_unit_types, check_types, collect_compilation_unit_signatures,
-        standard_environments, validate_compilation_unit_body_inputs,
+        BuiltinType, CompilationUnitTypeError, EnvironmentType, TypeEnvironment,
+        check_compilation_unit_types, collect_compilation_unit_signatures, standard_environments,
+        validate_compilation_unit_body_inputs,
     },
 };
 
@@ -162,9 +161,15 @@ fn divergent_name_environments_cannot_reinterpret_an_external_symbol_id() {
     let (source, file) = parsed(&mut sources, "main.ko", "fun entry(): Int = wanted");
     let inputs = [SourceUnitInput::memory_document(source, &file)];
     let unit_names = validated_names(&sources, &inputs, &left);
-    let single_names = resolve_names(&sources, &file, &left).unwrap();
-    let matching = check_types(&sources, &file, &single_names, &left_types).unwrap();
-    assert_eq!(matching.diagnostics()[0].code().to_string(), "L0084");
+    let matching = check_compilation_unit_types(&sources, &inputs, &unit_names, &left_types)
+        .expect("the matching environment reaches the actual Unit body");
+    let [mismatch] = matching.diagnostics() else {
+        panic!("one source type mismatch, got {:?}", matching.diagnostics());
+    };
+    assert_eq!(mismatch.code().to_string(), "L0084");
+    assert_eq!(mismatch.primary_span().source_id(), source);
+    assert_eq!(sources.slice(mismatch.primary_span()), Ok("wanted"));
+    assert!(matching.validate().is_err());
     let signatures =
         collect_compilation_unit_signatures(&sources, &inputs, &unit_names, &left_types)
             .unwrap()
@@ -172,8 +177,8 @@ fn divergent_name_environments_cannot_reinterpret_an_external_symbol_id() {
             .unwrap();
 
     assert!(matches!(
-        check_types(&sources, &file, &single_names, &right_types),
-        Err(TypeCheckingError::MismatchedNameEnvironment)
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &right_types),
+        Err(CompilationUnitTypeError::MismatchedNameEnvironment)
     ));
     assert!(matches!(
         collect_compilation_unit_signatures(&sources, &inputs, &unit_names, &right_types),
@@ -222,13 +227,6 @@ fn append_only_name_extension_preserves_existing_external_bindings() {
             .bind_value(wanted, EnvironmentType::Builtin(BuiltinType::String))
             .unwrap();
         let unit_names = validated_names(&sources, &inputs, name_environment);
-        let single_names = resolve_names(&sources, &file, name_environment).unwrap();
-        assert!(
-            check_types(&sources, &file, &single_names, &types)
-                .unwrap()
-                .diagnostics()
-                .is_empty()
-        );
         let signatures =
             collect_compilation_unit_signatures(&sources, &inputs, &unit_names, &types)
                 .unwrap()
@@ -236,11 +234,9 @@ fn append_only_name_extension_preserves_existing_external_bindings() {
                 .unwrap();
         validate_compilation_unit_body_inputs(&sources, &inputs, &unit_names, &types, &signatures)
             .unwrap();
-        assert!(
-            check_compilation_unit_types(&sources, &inputs, &unit_names, &types)
-                .unwrap()
-                .validate()
-                .is_ok()
-        );
+        let body = check_compilation_unit_types(&sources, &inputs, &unit_names, &types)
+            .expect("Unit bodies accept both append-only environment directions");
+        assert!(body.diagnostics().is_empty());
+        assert!(body.validate().is_ok());
     }
 }

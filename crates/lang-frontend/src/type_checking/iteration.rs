@@ -1,4 +1,5 @@
 //! 封闭 for provider 的交付事实；不证明 Phase 3 loan 或 native 可执行性。
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use super::{BuiltinType, ParameterMode, SequentialContainerKind, TypeId, TypedFile};
@@ -10,10 +11,12 @@ use crate::{
 #[derive(Clone, Debug)]
 pub(crate) struct FileIterations {
     pub(super) sequential: Vec<SequentialIterationDescriptor>,
+    #[cfg(test)]
     pub(super) pending_sources: BTreeSet<usize>,
 }
 
 impl TypedFile {
+    #[cfg(test)]
     /// Only the recovery ownership walk can use this marker. Final admission
     /// still demands the source diagnostic or a complete provider fact.
     pub(crate) fn iteration_source_pending(&self, source: ExpressionId) -> bool {

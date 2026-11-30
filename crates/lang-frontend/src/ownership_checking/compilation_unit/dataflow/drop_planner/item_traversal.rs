@@ -16,7 +16,11 @@ impl DropPlanner<'_, '_> {
                 #[cfg(feature = "d10-catalog-experiment")]
                 let drop_start = (self.facts.len(), self.conditional_receiver_facts.len());
                 self.begin_owner_function(id);
-                let mut state = ValueState::default();
+                let mut state = ValueState {
+                    inherited_shared: inherited_shared_site::recognize(self.checker, id)
+                        .map(|site| inherited_shared_site::Retention::AwaitChild(site, 0)),
+                    ..ValueState::default()
+                };
                 if self.checker.receiver_context(name).is_some() {
                     self.reject_owner_callable(id);
                 }

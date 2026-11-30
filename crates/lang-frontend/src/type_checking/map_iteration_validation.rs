@@ -319,6 +319,7 @@ impl CompilationUnitTypes {
 }
 
 /// complete 复用同一次 final walker 的实际 For 集合，返回实际失败身份。
+#[cfg(test)]
 pub(super) fn complete_file_map_iterations(
     parsed: &ParsedFile,
     names: &NameResolution,

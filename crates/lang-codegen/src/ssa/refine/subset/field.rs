@@ -1,5 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
-use std::collections::BTreeSet;
+mod conditional_drop;
+mod value_class;
 
 use lang_frontend::{
     ast::{ExpressionId, ItemId},
@@ -8,17 +9,17 @@ use lang_frontend::{
         LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget, UnitLoanFact,
         UnitLoanTarget,
     },
-    parser::{AssignmentOperator, Expression, Item, NameMarker},
+    parser::{AssignmentOperator, Expression, Item, NameMarker, VariableKind},
     source::Span,
     type_checking::{
         CallableResultSource, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitExpressionId,
-        UnitNominalSignature, UnitTypeId, UnitTypeKind,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
 use super::{Checker, receiver::Owner};
-use crate::ssa::{refine::RefineBody, unit_plan::resolve_nominal_runtime_field_types};
+use crate::ssa::refine::RefineBody;
 
 impl Checker<'_, '_> {
     /// Uncalled siblings do not contribute local storage types to this callable's plan.
@@ -47,9 +48,9 @@ impl Checker<'_, '_> {
                     && span.end() <= scope.end())
                 .then(|| self.symbol_type(*symbol))
                 .flatten()
+                .filter(|ty| !super::super::elvis::is_null_only(self.inputs, *ty))
             })
     }
-
     pub(super) fn local_variable(&mut self, mut declaration: ItemId) -> bool {
         while let Ok(node) = self.inputs.parsed.ast().items().get(declaration) {
             if let Item::Modified {
@@ -65,6 +66,7 @@ impl Checker<'_, '_> {
             return false;
         };
         let Item::Variable {
+            kind,
             name: NameMarker::Present(name_span),
             initializer,
             ..
@@ -77,15 +79,25 @@ impl Checker<'_, '_> {
             // The initializer never establishes the binding or its result loan.
             return self.expression(initializer);
         }
-        if let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .iter()
-            .find(|fact| fact.initializer() == initializer_id)
-        {
-            return self.local_borrow_binding(fact.binding(), initializer);
+        let bindings = self.inputs.owned.borrow_results().bindings();
+        let fact = if bindings.is_empty() {
+            None
+        } else if let Some(index) = self.inputs.drop_index {
+            let row = index.binding_initializer(bindings, initializer_id, None);
+            #[cfg(test)]
+            if row.is_some() {
+                super::super::drop_index::range_use_work::visit(|work| {
+                    work.named_binding_probes += 1
+                });
+            }
+            row
+        } else {
+            bindings
+                .iter()
+                .find(|fact| fact.initializer() == initializer_id)
+        };
+        if let Some(fact) = fact.cloned() {
+            return self.local_borrow_binding(fact, initializer);
         }
         if self
             .inputs
@@ -123,9 +135,15 @@ impl Checker<'_, '_> {
         let Some(declared) = self.symbol_type(symbol) else {
             return false;
         };
+        if super::super::elvis::storage_free_null_local(self.inputs, kind, declared, initializer) {
+            // There is no value slot. Ordinary name reads remain unsupported.
+            self.storage_free_nulls.insert(symbol);
+            self.migrated = true;
+            return true;
+        }
         self.note_nullable(declared);
         if self.view_or_function(declared) {
-            return self.callable_local(symbol, initializer);
+            return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
         let supported = (self.unit(declared)
@@ -138,7 +156,6 @@ impl Checker<'_, '_> {
         self.known.insert(symbol);
         supported
     }
-
     pub(super) fn assignment(
         &mut self,
         assignment: ExpressionId,
@@ -170,12 +187,43 @@ impl Checker<'_, '_> {
             return false;
         }
         if self.callables.contains(&symbol) {
-            let ok = self.parameter_mode(symbol).is_none()
+            let mut ok = false;
+            if self.parameter_mode(symbol).is_none()
                 && self.view_or_function(target_ty)
                 && self.callable_value_expr(value)
-                && self
-                    .callable_ssa_type(value)
-                    .is_some_and(|rhs| self.callable_ssa_types.get(&symbol).copied() == Some(rhs));
+                && let (Some(rhs), Some(current)) = (
+                    self.callable_ssa_type(value),
+                    self.callable_ssa_types.get(&symbol).copied(),
+                )
+            {
+                ok = current == rhs;
+                if !ok
+                    && super::super::callable_rebinding::one_shot(
+                        self.inputs,
+                        assignment,
+                        target,
+                        value,
+                        symbol,
+                    ) == Some((current, rhs))
+                {
+                    self.callable_ssa_types.insert(symbol, rhs);
+                    ok = true;
+                }
+                if !ok
+                    && super::super::build::first_borrowed_rebind::check(
+                        self.inputs,
+                        assignment,
+                        target,
+                        value,
+                        symbol,
+                        current,
+                        rhs,
+                    )
+                {
+                    self.callable_ssa_types.insert(symbol, rhs);
+                    ok = true;
+                }
+            }
             self.migrated |= ok;
             self.view_symbols.remove(&symbol);
             return ok;
@@ -322,15 +370,53 @@ impl Checker<'_, '_> {
         self.replacements.insert(assignment_id);
         true
     }
-
-    /// Drop facts must name plain bindings or temporaries at points the builder emits.
     pub(super) fn drops_supported(&self) -> bool {
-        let supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
+        // Drop facts are visited in their original emission order. A backing
+        // can only be released after the exact immutable shared holder on the
+        // same branch, never just because it has a matching source spelling.
+        let mut shared_backing_drops = std::collections::BTreeSet::new();
+        let mut supported = |fact: &lang_frontend::ownership_checking::UnitDropFact| {
             #[cfg(test)]
             super::super::receiver_receipt::work_count::visit(|c| c.subset_drop_rows += 1);
+            if self.inputs.is_enclosing_capture_drop(fact.target()) {
+                return true;
+            }
             let point_ok = match fact.point() {
-                // This cleanup must run before the selected arm starts.
-                UnitDropPoint::BranchEntry { .. } => false,
+                UnitDropPoint::BranchEntry { control, branch } => {
+                    if let RefineBody::Block(body) = self.inputs.body
+                        && let Some(proof) = self.inputs.owned.comma_when_cleanup(
+                            lang_frontend::type_checking::UnitStatementId::new(
+                                self.inputs.source_unit,
+                                body,
+                            ),
+                        )
+                        && proof.selectors()[1] == control
+                        && branch == 0
+                        && proof.paths()[1].early().contains(fact)
+                    {
+                        return true;
+                    }
+                    let direct = self.shared_if_entry_drop(control, branch, fact.target());
+                    if let UnitDropTarget::Named(symbol) = fact.target()
+                        && self.fact_in_function(fact.value_origin())
+                        && !self.inside_lambda(fact.value_origin())
+                    {
+                        let backing = shared_backing_drops.remove(&(control, branch, symbol));
+                        if direct
+                            && let Some(lambda) = self.shared_capture_bindings.get(&symbol)
+                            && let Some(plan) = self.inputs.callables.get(lambda)
+                        {
+                            shared_backing_drops.extend(
+                                plan.captures
+                                    .iter()
+                                    .map(|capture| (control, branch, capture.symbol)),
+                            );
+                        }
+                        direct || backing
+                    } else {
+                        direct
+                    }
+                }
                 UnitDropPoint::AfterExpression(expression)
                 | UnitDropPoint::AfterBinaryOperands(expression) => {
                     !self.branch_form.contains(&expression)
@@ -349,10 +435,11 @@ impl Checker<'_, '_> {
                     self.element_replacements.contains(&assignment)
                         && fact.target() == UnitDropTarget::ReplacedElement(assignment)
                 }
-                // A jump drops the arguments it abandons once their pending loans end.
+                // A jump may abandon a proven caller-held temporary.
                 UnitDropPoint::ControlTransfer(transfer) => match fact.target() {
                     UnitDropTarget::Temporary(expression) => {
-                        self.pending_owner(expression, transfer, fact)
+                        self.scoped_temporary_transfer(fact, expression, transfer)
+                            || self.pending_owner(expression, transfer, fact)
                     }
                     _ => true,
                 },
@@ -373,6 +460,18 @@ impl Checker<'_, '_> {
                 // Released by the drop glue of a closure formed in this function.
                 UnitDropTarget::Captured { closure, .. } => {
                     self.inputs.callables.contains_key(&closure)
+                        || (self.inputs.guarded_captures.is_some()
+                            && self.inputs.owned.guarded_capture_layout(closure).is_some_and(|evidence| {
+                                #[cfg(test)]
+                                super::super::drop_index::guarded_capture_work::visit(|counts| counts.layout_candidates += 1);
+                                self.inputs.guarded_captures
+                                    .and_then(|plans| plans.get(&evidence.provider().0))
+                                    .is_some_and(|guarded| &guarded.evidence == evidence)
+                                    && fact.point() == UnitDropPoint::ControlTransfer(evidence.points()[2])
+                                    && fact.target() == UnitDropTarget::Captured {
+                                        closure, source: lang_frontend::ownership_checking::UnitClosureCaptureSource::Symbol(evidence.selected()),
+                                    }
+                            }))
                         || matches!(
                             &self.inputs.body,
                             RefineBody::Lambda(thunk) if thunk.expression == closure
@@ -384,7 +483,7 @@ impl Checker<'_, '_> {
                 || (point_ok && target_ok)
         };
         let drops = self.inputs.owned.drops();
-        let selected = self.inputs.subset_drop_index.and_then(|index| {
+        let selected = self.inputs.drop_index.and_then(|index| {
             index.candidates(
                 self.inputs.names,
                 self.inputs.source_unit,
@@ -399,31 +498,7 @@ impl Checker<'_, '_> {
         } else {
             drops.iter().all(supported)
         };
-        ordinary
-            && self
-                .inputs
-                .owned
-                .conditional_receiver_drops()
-                .iter()
-                .all(|fact| {
-                    #[cfg(test)]
-                    super::super::receiver_receipt::work_count::visit(|c| {
-                        c.subset_conditional_drop_rows += 1
-                    });
-                    !self.fact_in_function(fact.value_origin())
-                        || self.inside_lambda(fact.value_origin())
-                        || (!match fact.point() {
-                            UnitDropPoint::AfterExpression(expression)
-                            | UnitDropPoint::AfterBinaryOperands(expression) => {
-                                self.branch_form.contains(&expression)
-                            }
-                            _ => false,
-                        } && self.inputs.receiver.is_some_and(|receiver| {
-                            receiver.owner == fact.owner()
-                                && receiver.mode == ParameterMode::Value
-                                && receiver.ty == self.c(fact.receiver_type())
-                        }))
-                })
+        ordinary && self.conditional_drop_facts_supported()
     }
 
     /// A pending argument a jump may abandon: a MoveOnly named owner or non-borrowed
@@ -472,7 +547,7 @@ impl Checker<'_, '_> {
         let borrowed = lender.is_some_and(|(_, loan)| {
             let call = loan.call();
             let abandoned_callback = ty.is_some_and(|ty| self.view_function(ty))
-                && self.inputs.owned.call_may_dispatch(call) == Some(false);
+                && self.callback_abandoned_at(expression, transfer, loan);
             let abandoned_borrow_result = self.inputs.abandoned_borrow_result_call(call)
                 && (self.inputs.borrow_return.is_none()
                     || self.returns_from_string_entry(transfer.expression()));
@@ -544,7 +619,6 @@ impl Checker<'_, '_> {
                         )
                 })
     }
-
     fn pending_forwarded_string_argument(
         &self,
         expression: UnitExpressionId,
@@ -632,86 +706,6 @@ impl Checker<'_, '_> {
             expression = *inner;
         }
         expression
-    }
-
-    pub(super) fn value_signature(
-        &self,
-        ty: UnitTypeId,
-    ) -> Option<(&UnitNominalSignature, Vec<UnitTypeId>)> {
-        let Some(UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        }) = self.kind(ty)
-        else {
-            return None;
-        };
-        let nominal = self
-            .inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)?
-            .nominal()?;
-        (nominal.kind() == NominalKind::ValueClass).then(|| (nominal, arguments.clone()))
-    }
-
-    /// Concrete field types of a value class, in declaration order.
-    pub(super) fn value_fields(&self, ty: UnitTypeId) -> Option<Vec<UnitTypeId>> {
-        let (nominal, arguments) = self.value_signature(ty)?;
-        resolve_nominal_runtime_field_types(self.inputs.typed, ty, nominal, &arguments).ok()
-    }
-
-    /// A concrete Copyable value class whose fields are supported storage types.
-    pub(super) fn value_class(&self, ty: UnitTypeId) -> bool {
-        self.value_class_seen(ty, &mut BTreeSet::new())
-    }
-
-    pub(super) fn value_class_seen(
-        &self,
-        ty: UnitTypeId,
-        active: &mut BTreeSet<UnitTypeId>,
-    ) -> bool {
-        let Some(fields) = self
-            .value_fields(ty)
-            .filter(|_| self.inputs.typed.copyability(ty) == Copyability::Copyable)
-        else {
-            return false;
-        };
-        if !active.insert(ty) {
-            return false;
-        }
-        let ok = fields
-            .iter()
-            .all(|field| self.storage_type_seen(*field, active));
-        active.remove(&ty);
-        ok
-    }
-
-    /// A concrete MoveOnly value class whose fields are supported storage types.
-    pub(super) fn move_value_class(&self, ty: UnitTypeId) -> bool {
-        self.move_value_class_seen(ty, &mut BTreeSet::new())
-    }
-
-    pub(super) fn move_value_class_seen(
-        &self,
-        ty: UnitTypeId,
-        active: &mut BTreeSet<UnitTypeId>,
-    ) -> bool {
-        let Some(fields) = self
-            .value_fields(ty)
-            .filter(|_| self.inputs.typed.copyability(ty) == Copyability::MoveOnly)
-        else {
-            return false;
-        };
-        if !active.insert(ty) {
-            // Unit admission has rejected inline layout cycles. As with enums,
-            // keep checking the remaining fields in the original visit.
-            return true;
-        }
-        let ok = fields
-            .iter()
-            .all(|field| self.storage_type_seen(*field, active));
-        active.remove(&ty);
-        ok
     }
 
     /// A stateless `object` singleton (`NominalKind::Object` with no fields or type arguments).

@@ -1,0 +1,320 @@
+use super::super::conditional_alias::{alias_if, conditional_alias_split};
+use super::*;
+use lang_frontend::type_checking::UnitStatementId;
+
+impl Checker<'_, '_> {
+    pub(super) fn previous_choice_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+        plan: &crate::ssa::unit_lower::closure::previous_choice_preflight::Caller,
+    ) -> bool {
+        let proof = &plan.proof;
+        let ok = scope == proof.scope()
+            && elements
+                .iter()
+                .copied()
+                .eq(proof.statements().map(UnitStatementId::statement))
+            && proof.controls().into_iter().all(|id| {
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(id.expression())
+                    .ok()
+                    .and_then(|node| alias_if(node.payload()))
+                    .is_some_and(|(scalar, _)| self.expression(scalar))
+            })
+            && proof
+                .arms()
+                .into_iter()
+                .all(|id| self.callable_value_expr(id.expression()))
+            && self.inputs.typed.call(proof.call()).is_some_and(|d| {
+                d.target() == lang_frontend::type_checking::UnitCallTarget::FunctionValue
+                    && !d.aborts()
+                    && d.arguments().is_empty()
+            });
+        self.migrated |= ok;
+        ok
+    }
+
+    pub(super) fn previous_pick_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope) else {
+            return false;
+        };
+        let [root, _, _, _] = receipt.symbols();
+        let (prior, wrapper) = receipt.formations();
+        let (split, call) = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(split.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        // The nested invocation derives its provenance from the caller-created
+        // View. The ultimate g/prior dispatch is emitted per arm, not as a
+        // heterogenous f value in the normal subtype.
+        let ok = receipt.scope() == scope
+            && elements.iter().copied().eq(receipt.statements().map(UnitStatementId::statement))
+            && [prior, wrapper, split, call].iter().all(|id| id.source_unit() == self.inputs.source_unit)
+            && self.known.contains(&root)
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.callable_value_expr(prior.expression())
+            && self.inputs.callables.get(&wrapper).is_some_and(|plan|
+                matches!(plan.captures.as_slice(), [capture] if capture.captured_view.is_some()))
+            && self.inputs.typed.call(call).is_some_and(|d|
+                d.target() == lang_frontend::type_checking::UnitCallTarget::FunctionValue
+                    && !d.aborts() && d.arguments().is_empty());
+        self.migrated |= ok;
+        ok
+    }
+
+    pub(super) fn conditional_alias_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.conditional_alias_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.ordered_statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (split, call) = receipt.points();
+        let arms = receipt.arms();
+        let argument = receipt.view_end().map(|view| view.argument().expression());
+        let values = argument.as_slice();
+        if split.source_unit() != self.inputs.source_unit
+            || call.source_unit() != self.inputs.source_unit
+            || !self.call(call.expression(), values)
+        {
+            return false;
+        }
+        if let Some((_, earlier)) = receipt.prefix()
+            && (earlier.source_unit() != self.inputs.source_unit
+                || receipt.view_end().is_some()
+                || !self.call(earlier.expression(), &[]))
+        {
+            return false;
+        }
+        if let Some((statement, _)) = receipt.prefix()
+            && matches!(
+                self.inputs
+                    .parsed
+                    .ast()
+                    .statements()
+                    .get(statement.statement())
+                    .ok()
+                    .map(|node| node.payload()),
+                Some(lang_frontend::parser::Statement::For { .. })
+            )
+            && super::super::conditional_alias::alias_loop_prefix(self.inputs, statement).is_none()
+        {
+            return false;
+        }
+        let Ok(node) = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(split.expression())
+        else {
+            return false;
+        };
+        let Some((condition, _)) = conditional_alias_split(receipt, node.payload()) else {
+            return false;
+        };
+        let ok = self.expression(condition)
+            && arms.into_iter().all(|(formation, source)| {
+                formation.source_unit() == self.inputs.source_unit
+                    && self.known.contains(&source)
+                    && self.callable_value_expr(formation.expression())
+            });
+        self.migrated |= ok;
+        ok
+    }
+    pub(super) fn nested_callable_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.nested_callable_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (_, call, _) = receipt.terminal();
+        if call.source_unit() != self.inputs.source_unit || !self.call(call.expression(), &[]) {
+            return false;
+        }
+        let ok = receipt.controls().into_iter().all(|control| {
+            control.source_unit() == self.inputs.source_unit
+                && self
+                    .inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(control.expression())
+                    .ok()
+                    .and_then(|node| alias_if(node.payload()))
+                    .is_some_and(|(condition, _)| self.expression(condition))
+        }) && receipt.formations().into_iter().all(|(formation, source)| {
+            formation.source_unit() == self.inputs.source_unit
+                && self.known.contains(&source)
+                && self.callable_value_expr(formation.expression())
+        });
+        self.migrated |= ok;
+        ok
+    }
+    pub(super) fn owned_conditional_alias_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.owned_conditional_alias_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (split, call) = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(split.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        let ok = split.source_unit() == self.inputs.source_unit
+            && call.source_unit() == self.inputs.source_unit
+            && selector.is_some_and(|selector| self.expression(selector))
+            && receipt.idle_provider().is_none_or(|provider| {
+                super::super::conditional_alias::owned_idle_provider(self.inputs, provider)
+                    .is_some()
+            })
+            && self.call(call.expression(), &[])
+            && receipt
+                .captures()
+                .into_iter()
+                .all(|(formation, field, source, _)| {
+                    field == 0
+                        && formation.source_unit() == self.inputs.source_unit
+                        && self.known.contains(&source)
+                        && self.callable_value_expr(formation.expression())
+                });
+        self.migrated |= ok;
+        ok
+    }
+    pub(super) fn replacement_choice_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.replacement_choice_cleanup(scope) else {
+            return false;
+        };
+        if receipt.scope() != scope
+            || !elements
+                .iter()
+                .copied()
+                .eq(receipt.statements().map(UnitStatementId::statement))
+        {
+            return false;
+        }
+        let (_, _, rhs, final_call) = receipt.points();
+        let (old, root) = receipt.old_formation();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(rhs.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(condition, _)| condition);
+        let ok = [old, rhs, final_call]
+            .iter()
+            .all(|id| id.source_unit() == self.inputs.source_unit)
+            && self.known.contains(&root)
+            && self.callable_value_expr(old.expression())
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.call(final_call.expression(), &[])
+            && receipt
+                .branches()
+                .into_iter()
+                .all(|(call, _, formation, source)| {
+                    call.source_unit() == self.inputs.source_unit
+                        && formation.source_unit() == self.inputs.source_unit
+                        && self.known.contains(&source)
+                        && self.call(call.expression(), &[])
+                        && self.callable_value_expr(formation.expression())
+                });
+        self.migrated |= ok;
+        ok
+    }
+    pub(super) fn common_backing_replacement_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(receipt) = self.inputs.owned.common_backing_cleanup(scope) else {
+            return false;
+        };
+        let Some(plan) = super::super::common_backing_preflight::inspect(self.inputs) else {
+            return false;
+        };
+        let (_, backing) = receipt.owners();
+        let [_, rhs, _] = receipt.points();
+        let selector = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(rhs.expression())
+            .ok()
+            .and_then(|node| alias_if(node.payload()))
+            .map(|(selector, _)| selector);
+        let ok = elements
+            .iter()
+            .copied()
+            .eq(receipt.statements().map(UnitStatementId::statement))
+            && self.known.contains(&backing)
+            && selector.is_some_and(|selector| self.expression(selector))
+            && self.call(plan.final_call.expression(), &[])
+            && receipt
+                .branches()
+                .iter()
+                .all(|[_, call, _]| self.call(call.expression(), &[]))
+            && plan
+                .formations
+                .into_iter()
+                .all(|(id, _, _)| self.callable_value_expr(id.expression()));
+        self.migrated |= ok;
+        ok
+    }
+}
