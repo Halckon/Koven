@@ -65,10 +65,17 @@ jobs:
             scripts.tests.test_ir0_attribution_sampler \
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
+            scripts.tests.test_ir1_borrow_returns \
+            scripts.tests.test_ir1_cleanup \
+            scripts.tests.test_ir1_exclusive_calls \
             scripts.tests.test_ir1_ir2_lowering \
             scripts.tests.test_ir1_loans \
             scripts.tests.test_ir1_ownership \
+            scripts.tests.test_ir1_reborrow \
+            scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
+            scripts.tests.test_ir1_transfer \
+            scripts.tests.test_ir1_two_phase \
             scripts.tests.test_ir5_suspend_frame_transform \
             scripts.tests.test_iterable_slice_view_model \
             scripts.tests.test_kb9_const_eval_model \
