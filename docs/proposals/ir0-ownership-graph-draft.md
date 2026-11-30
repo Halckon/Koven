@@ -214,6 +214,8 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 与 §2.9 的两个独立返回出口相比，本例有唯一的 `join → Return`。`original` 和 `unrelated` 都带 `deinit`，第一臂把 `original` 移交给拥有参数，另一臂保留。独立图仅在保留路径为 `original` 产生清理义务，对 `unrelated` 在两条路径都产生义务。手写候选在 `join` 按声明逆序放置析构动作，`original` 由自己的 `DropFlag` 控制。图级检查接受候选，对错用另一 owner 的标志、移出后未清空标志、漏析构、双析构均给出拒绝。旧 IR2 校验器只核对手写候选，独立路径义务生成在禁用它与旧 checker 时运行。单独的参考演算对照也给出先无条件析构 `unrelated`、再按 `if_owned` 析构 `original` 的计划。重放命令为 `python3 -m unittest scripts.tests.test_ir1_cleanup`。 [图级回归](../../scripts/tests/test_ir1_cleanup.py) · [参考演算语料](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.lk)
 
+Rust 离线回归以 #527 合入点 `6d8c6ed6d25070d8312aa1b9767922661730921a` 的 `cleanup::conditional_returns` 为基线。三个前驱各选八种保留、移出、重新初始化或转移操作，另设一个提前返回。预期直接取自每臂的槽位和资源身份表。512 张图中，240 张在两个出口都得到预期的清理动作与顺序；其余 272 张在合流出口的同一 owner 上可能持有不同初始化点的资源，均报告该身份歧义。该对照验证无环图摘要，原生主例的执行结果另列如下。 [Rust 回归](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
 从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
 
 原生复验保留相同的 `main`，按 `moved` 和 `retained` 两次调用分别观察资源。下表每行都从原始 `.ko` 单独修改，两份固定编译器的 `check` / `run` 退出码一致。成功行仅列 `deinit` 打印的资源名，次序为实际执行次序。
