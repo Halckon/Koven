@@ -50,7 +50,7 @@ fn diamonds(depth: usize, back_edge: bool) -> Input {
 
 fn main() {
     println!(
-        "diamonds\tback_edge\tblocks\treturn_paths\tvalidate_ns\townership_ns\tcleanup_ns\tplan_key_block_ids\tleft_path_block_ids\tleft_cleanup_ns"
+        "diamonds\tback_edge\tblocks\treturn_paths\tvalidate_ns\townership_ns\tcleanup_ns\tplan_key_block_ids\tleft_path_block_ids\tleft_cleanup_ns\tuniform_return_blocks\tuniform_cleanup_ns"
     );
     for (depth, cycle) in [
         (1, false),
@@ -70,7 +70,9 @@ fn main() {
                 validated,
                 Err(Failure::Unsupported("reachable cycle"))
             ));
-            println!("{depth}\ttrue\t{blocks}\tunsupported-cycle\t{validate_ns}\t-\t-\t-\t-\t-");
+            println!(
+                "{depth}\ttrue\t{blocks}\tunsupported-cycle\t{validate_ns}\t-\t-\t-\t-\t-\t-\t-"
+            );
             continue;
         }
         let start = Instant::now();
@@ -104,14 +106,22 @@ fn main() {
         for i in 0..depth {
             left_path.extend([3 * i, 3 * i + 1]);
         }
-        left_path.push(3 * depth);
+        let return_block = 3 * depth;
+        left_path.push(return_block);
         let start = Instant::now();
         let actions = cleanup::plan_path(&checked, &left_path);
         let left_cleanup_ns = start.elapsed().as_nanos();
         assert_eq!(actions.unwrap(), expected);
         let left_ids = left_path.len();
+        let start = Instant::now();
+        let returns = cleanup::uniform_returns(&checked);
+        let uniform_cleanup_ns = start.elapsed().as_nanos();
+        let returns = returns.unwrap();
+        let return_count = returns.len();
+        assert_eq!(return_count, 1);
+        assert_eq!(returns[&return_block], expected);
         println!(
-            "{depth}\tfalse\t{blocks}\t{paths}\t{validate_ns}\t{ownership_ns}\t{cleanup_ns}\t{key_ids}\t{left_ids}\t{left_cleanup_ns}"
+            "{depth}\tfalse\t{blocks}\t{paths}\t{validate_ns}\t{ownership_ns}\t{cleanup_ns}\t{key_ids}\t{left_ids}\t{left_cleanup_ns}\t{return_count}\t{uniform_cleanup_ns}"
         );
     }
 }
