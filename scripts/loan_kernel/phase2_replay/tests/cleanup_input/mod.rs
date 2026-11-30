@@ -1,4 +1,5 @@
 //! 将一个 Boolean 条件下根资源的直接构造、移交和重新初始化投影到正常返回图。
+mod call_targets;
 mod resource;
 mod roots;
 
@@ -257,6 +258,24 @@ fn at_end(span: Span) -> Span {
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+    project_source(source, target)?.verify()
+}
+
+/// 候选可被负例改写；槽号对应的原声明和按源码区间独立收集的期望保留在宿主。
+pub(super) struct Projection {
+    pub(super) input: Input,
+    declarations: Vec<DeclarationId>,
+    expected: call_targets::SourceCalls,
+}
+
+impl Projection {
+    pub(super) fn verify(self) -> Result<Input, String> {
+        self.expected.verify(&self.input, &self.declarations)?;
+        Ok(self.input)
+    }
+}
+
+pub(super) fn project_source(source: &str, target: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, target)?;
         let facts = Source {
@@ -297,6 +316,7 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     facts.project_statement(id, false, &mut slots, &mut arm)?;
                 }
                 branch = Some((
+                    *then_branch,
                     bytes(facts.expression(*condition)?.span()),
                     Block {
                         statements: arm,
@@ -314,17 +334,20 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                 facts.project_statement(id, true, &mut slots, steps)?;
             }
         }
-        let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
-        Ok(Input {
+        let (then_branch, condition, then_block, false_edge) =
+            branch.ok_or("missing caller branch")?;
+        let expected = facts.source_calls(body, then_branch, &slots)?;
+        let (declarations, callees) = slots
+            .callees
+            .into_iter()
+            .map(|(declaration, parameter)| (declaration, vec![parameter]))
+            .unzip();
+        let input = Input {
             source_len: source.len(),
             entry: 0,
             types: slots.types.into_iter().map(|(_, class)| class).collect(),
             locals: slots.locals.into_iter().map(|(_, local)| local).collect(),
-            callees: slots
-                .callees
-                .into_iter()
-                .map(|(_, parameter)| vec![parameter])
-                .collect(),
+            callees,
             blocks: vec![
                 Block {
                     statements: before,
@@ -343,6 +366,11 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     span: at_end(bytes(facts.statement(body)?.span())),
                 },
             ],
+        };
+        Ok(Projection {
+            input,
+            declarations,
+            expected,
         })
     })
 }

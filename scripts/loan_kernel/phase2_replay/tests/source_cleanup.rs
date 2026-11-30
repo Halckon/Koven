@@ -273,3 +273,6 @@ fn the_ir2_checker_requires_the_reinitialized_owner_at_the_common_return() {
         "LEAK_ON_RETURN: 3 返回时 MoveOnly 局部 0 未消费也未析构"
     );
 }
+
+#[path = "source_cleanup/call_targets.rs"]
+mod call_targets;
