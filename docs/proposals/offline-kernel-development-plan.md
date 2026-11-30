@@ -232,3 +232,17 @@ cargo run --quiet --locked --offline --example trace_scoped_loop |
 [定向回归](../../scripts/loan_kernel/rust/tests/scoped_storage.rs)同时验证了混入上一轮身份会被拒绝、交给 Own 形参后关闭空槽不重复析构，以及条件初始化路径的清理差异。后两项属于中立输入测试。原生观测只覆盖上述固定样例。
 
 独立具体状态解释器比较 150,000 张小图，覆盖 467,272 个具体状态，其中 87,160 张图没有可达 Return。整图判定、69,922 条选定正常路径的结果及旧 DAG 入口的适用边界均与 Rust 一致。
+
+## 普通可变资源槽的覆盖赋值对照
+
+[原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)区分三个正常执行路径。覆盖活槽时，右值工厂先打印 `evaluate fresh`，旧实例随后在 `join` 前析构。跳过赋值时，旧实例保留到共同出口，在后声明的 `sibling` 之后析构。第三条路径的右值把目标旧实例交给 Own 参数，旧实例在 `consume` 与 `handoff finished` 之间析构一次，出口只回收 sibling 和替代实例。[Guide 的赋值与析构规则](../guide/10-ownership-borrowing-drop.md)
+
+上文 P0 记录的两份 macOS arm64 编译器均按二进制 SHA-256 核实。两者执行 `kovenc check` 均静默退出 0，执行 `kovenc run` 均退出 0，stderr 为空，stdout 逐字节匹配[17 行预期](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.stdout)。在临时目录复制样例后可用以下命令重放，其中 `kovenc` 指向对应的固定工件。
+
+```sh
+kovenc check cleanup-live-replacement.ko &&
+  kovenc run cleanup-live-replacement.ko > actual.stdout &&
+  diff -u cleanup-live-replacement.stdout actual.stdout
+```
+
+这组记录独立于 #518 的十例分母。它验证上述具体函数的正常返回；原始条件消费样例的原生缺口仍见 #519。
