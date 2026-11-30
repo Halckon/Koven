@@ -144,7 +144,8 @@ impl Checker<'_, '_> {
             }
             let inner_ok = match self.kind(nullable) {
                 Some(UnitTypeKind::Nullable(inner))
-                    if self.scalar(*inner)
+                    if self.nothing(*inner)
+                        || self.nullable_scalar_inner(*inner)
                         || self.range_type(*inner)
                         || self.value_class(*inner) =>
                 {
