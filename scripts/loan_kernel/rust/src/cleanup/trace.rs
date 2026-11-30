@@ -35,18 +35,42 @@ pub struct Event {
     pub disposition: Disposition,
 }
 
-/// 先验证整图可用性和完整路径，再按执行次序记录外部交付与返回义务。
-pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
-    check_flow_input(input)?;
-    validate_path(input, path)?;
-    let mut state = TraceState::default();
-    let mut visits = vec![0; input.blocks.len()];
-    for (step, &id) in path.iter().enumerate() {
-        check_effects(input, &input.blocks[id])?;
-        visits[id] += 1;
-        state.visit(input, step, id, visits[id])?;
+/// 保存已通过整图所有权检查的不可变输入。每次重放独立计算实例和义务。
+pub struct Replay<'a> {
+    input: &'a Input,
+}
+
+impl<'a> Replay<'a> {
+    pub fn new(input: &'a Input) -> Result<Self, Failure> {
+        check_flow_input(input)?;
+        Ok(Self { input })
     }
-    Ok(state.finish(input, path))
+
+    pub fn replay(&self, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
+        validate_path(self.input, path)?;
+        let mut state = TraceState::default();
+        let mut visits = vec![0; self.input.blocks.len()];
+        for (step, &id) in path.iter().enumerate() {
+            check_effects(self.input, &self.input.blocks[id])?;
+            visits[id] += 1;
+            state.visit(self.input, step, id, visits[id])?;
+        }
+        Ok(state.finish(self.input, path))
+    }
+
+    pub fn verify(&self, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
+        if self.replay(path)? != candidate {
+            return Err(Failure::Invalid(
+                "resource trace does not match the selected path",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 验证整图后重放单条路径。多次查询同图可复用 Replay。
+pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
+    Replay::new(input)?.replay(path)
 }
 
 /// 枚举预算内每条完整的无环返回路径，保留途中交付、显式离域和返回事件，以及无事件路径。
@@ -117,10 +141,5 @@ impl TraceState {
 
 /// 同一实例的交付地点、所在轮次、持有者及动作次序都必须与候选一致。
 pub fn verify(input: &Input, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
-    if replay(input, path)? != candidate {
-        return Err(Failure::Invalid(
-            "resource trace does not match the selected path",
-        ));
-    }
-    Ok(())
+    Replay::new(input)?.verify(path, candidate)
 }
