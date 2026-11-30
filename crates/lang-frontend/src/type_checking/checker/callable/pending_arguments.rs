@@ -100,6 +100,24 @@ impl Checker<'_> {
         Ok(self.pending_checked_exit(callee))
     }
 
+    pub(super) fn ordinary_call_receiver_exit(
+        &self,
+        callee: ExpressionId,
+    ) -> Result<bool, TypeCheckingError> {
+        if let Expression::Member { receiver, .. } = self.ast().expressions().get(callee)?.payload()
+            && self
+                .iteration_recovery
+                .ordinary_abrupt_expressions
+                .contains(&receiver.index())
+        {
+            return Ok(false);
+        }
+        Ok(!self
+            .iteration_recovery
+            .ordinary_abrupt_expressions
+            .contains(&callee.index()))
+    }
+
     pub(in crate::type_checking::checker) fn note_deferred_argument_entry(
         &mut self,
         argument: ExpressionId,
@@ -164,15 +182,19 @@ impl Checker<'_> {
         let mut deferred = false;
         let mut rejected = false;
         let mut reaches_argument = self.pending_call_receiver_exit(callee)?;
+        let mut ordinary_falls_through = self.ordinary_call_receiver_exit(callee)?;
         for (argument_index, argument) in arguments.iter().enumerate() {
             let parameter = &candidate.parameters[mapping[argument_index]];
             let was_checked = self.expression_types[argument.value.index()].is_some();
-            let result = self.check_pending_operand(
-                argument.value,
-                Some(parameter.ty),
-                parameter.span,
-                &mut reaches_argument,
-            )?;
+            let result = self.check_loop_paths(ordinary_falls_through, true, |checker| {
+                checker.check_pending_operand(
+                    argument.value,
+                    Some(parameter.ty),
+                    parameter.span,
+                    &mut reaches_argument,
+                )
+            })?;
+            ordinary_falls_through &= result.falls_through;
             let recovery = self.call_operand_recovery(argument.value, result.ty);
             valid &= !self.is_error(result.ty);
             deferred |= recovery.is_some() && !self.is_error(result.ty);
@@ -223,6 +245,13 @@ impl Checker<'_> {
                 falls_through: true,
             });
         }
-        self.record_call(expression, callee, arguments, candidate, mapping)
+        self.record_call(
+            expression,
+            callee,
+            arguments,
+            candidate,
+            mapping,
+            ordinary_falls_through,
+        )
     }
 }

@@ -869,6 +869,7 @@ impl Checker<'_> {
         arguments: &[CallArgument],
         candidate: CallCandidate,
         mapping: Vec<usize>,
+        operands_fall_through: bool,
     ) -> Result<ExprCheck, TypeCheckingError> {
         if let Expression::SuperMember { name_span, .. } =
             self.ast().expressions().get(callee)?.payload()
@@ -932,7 +933,8 @@ impl Checker<'_> {
         );
         Ok(ExprCheck {
             ty: candidate.return_type,
-            falls_through: !self.is_builtin(candidate.return_type, BuiltinType::Nothing),
+            falls_through: operands_fall_through
+                && !self.is_builtin(candidate.return_type, BuiltinType::Nothing),
         })
     }
 

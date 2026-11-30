@@ -17113,3 +17113,18 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 121 + 68 + 169 = 678 passed、0 failed；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（651 / 452 / 264 / 829 / 388 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 604. Single 检查器普通调用与 `is` 类型测试传播发散操作数的完成性（与 Unit §119 对齐，`SPEC-0392` E5）
+
+在 `22e0f594` 上验证 `for (item in makeList(return 1))`、成员接收者发散 `makeNode(return 2).read()`、函数值被调发散 `makeFn(return 3)(1)`、普通调用发散实参 `sink(1, return 0)`、循环内 `sink(return 4, break)` 以及 `if (makeShape(return 5) is Shape.Circle)` 时，Unit 全部通过，而 Single 均误报 `L0088`。
+
+根因：Single 检查器的 `record_call`（`crates/lang-frontend/src/type_checking/checker/callable.rs`）仅按返回类型是否为 `Nothing` 判定 `falls_through`，未检查接收者/被调表达式与实参是否发散；`check_type_test`（`checker/expression.rs`）硬编码 `falls_through: true`；且表达式缓存命中时仅依据类型是否为 `Nothing` 反推 `falls_through`，丢失了带非 `Nothing` 静态类型的发散子表达式信息。
+
+修复与回归：
+- 在 `IterationRecovery`（`checker/iteration.rs`）中新增 `ordinary_abrupt_expressions`（随 `trial_state` 一起回滚），并在 `check_expression`（`checker/expression.rs`）记录与读取缓存表达式的普通发散状态；`check_type_test` 改为透传 `actual.falls_through`；
+- 在 `pending_arguments.rs` 新增 `ordinary_call_receiver_exit`，在 `finish_unique_call` 中按源码实参求值顺序累加 `ordinary_falls_through` 并通过 `check_loop_paths` 隔离后续死实参，传入 `record_call` 与返回类型 `Nothing` 合并；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/flow.rs` 新增 2 项 Unit + Single 对等回归，覆盖发散实参、发散 `for` 调用源、发散成员接收者、发散函数值被调、调用内死 `break` 隔离、发散 `is` 操作数以及正常完成调用仍报 `L0088` 的负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 123 + 68 + 169 = 680 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（341 / 975 / 979 / 257 / 452 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

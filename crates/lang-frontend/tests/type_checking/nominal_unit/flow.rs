@@ -381,3 +381,72 @@ fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_un
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
+
+#[test]
+fn diverging_call_operands_and_type_test_propagate_completion_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "class Node { fun read(): Int = 1 }
+                enum class Shape { Circle(radius: Int), Point }
+                fun makeList(x: Int): List<Int> = listOf(x)
+                fun makeNode(x: Int): Node = Node()
+                fun makeFn(x: Int): (Int) -> Int = { y -> y }
+                fun sink(a: Int, b: Int): Int = a + b
+                fun divergingCallArg(): Int {
+                    val v = sink(1, return 0)
+                }
+                fun divergingForCallSource(): Int {
+                    for (item in makeList(return 1)) { val ignored = item }
+                }
+                fun divergingReceiver(): Int {
+                    val v = makeNode(return 2).read()
+                }
+                fun divergingCallee(): Int {
+                    val v = makeFn(return 3)(1)
+                }
+                fun deadBreakInCall(): Int {
+                    loop {
+                        val v = sink(return 4, break)
+                    }
+                }
+                fun makeShape(x: Int): Shape = Shape.Point
+                fun divergingTypeTest(): Int {
+                    if (makeShape(return 5) is Shape.Circle) { val ignored = 0 }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn completing_call_still_reports_missing_return_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun sink(a: Int): Int = a
+                fun missing(): Int {
+                    val v = sink(1)
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
+}
