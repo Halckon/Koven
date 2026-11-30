@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.loan_kernel import checker, kernel_differential as differential
+from scripts.loan_kernel import checker, ir0_graph, kernel_differential as differential
 
 
 class KernelDifferential(unittest.TestCase):
@@ -26,6 +26,55 @@ class KernelDifferential(unittest.TestCase):
             self.assertEqual(differential.prototype_check(source), {
                 "verdict": "ERROR", "reason": "RuntimeError: prototype failed",
             })
+
+    def test_graph_control_flow_verdicts_are_independent_of_the_reference_checker(self):
+        for accepted_case, rejected_case in (
+            ("move-other-owner-before-join", "use-after-conditional-move"),
+            ("fresh-owner-on-loop-backedge", "use-after-loop-backedge"),
+        ):
+            with self.subTest(case=rejected_case):
+                with (
+                    patch.object(checker, "check", side_effect=AssertionError("old verdict")),
+                    patch.object(checker, "Checker", side_effect=AssertionError("old checker")),
+                    patch.object(checker.DP, "Verifier", side_effect=AssertionError("old drop")),
+                    patch.object(ir0_graph, "verify_ir2_invariants", side_effect=AssertionError("graph drop")),
+                ):
+                    clean = differential.graph_check(differential.CORPUS / f"{accepted_case}.lk")
+                    source = differential.CORPUS / f"{rejected_case}.lk"
+                    invalid = differential.graph_check(source)
+
+                self.assertEqual(clean, {"verdict": "ACCEPT", "diagnostics": []})
+                self.assertEqual(invalid["verdict"], "REJECT")
+                self.assertEqual(1, len(invalid["diagnostics"]))
+                diagnostic = invalid["diagnostics"][0]
+                self.assertEqual("MOVE_UNAVAILABLE", diagnostic["code"])
+                self.assertEqual("original", diagnostic["local"])
+                raw = source.read_bytes()
+                self.assertEqual(raw.rindex(b"move original"), diagnostic["byte_start"])
+                self.assertEqual(b"move original", raw[diagnostic["byte_start"]:diagnostic["byte_end"]])
+
+    def test_graph_wrong_anchor_fails_even_when_all_three_verdicts_match(self):
+        v1 = {"verdict": "REJECT", "diagnostics": [{
+            "severity": "error", "code": "L0131", "primary": {
+                "source": "use-after-conditional-move.ko", "start": {"line": 9, "column": 12},
+                "end": {"line": 9, "column": 20}, "byte_start": 194, "byte_end": 202,
+            },
+        }]}
+        source = differential.CORPUS / "use-after-conditional-move.lk"
+        graph = differential.graph_check(source)
+        self.assertEqual("REJECT", graph["verdict"])
+        with patch.object(differential, "v1_check", return_value=v1):
+            self.assertTrue(differential.compare_case("use-after-conditional-move", Path("kovenc"))["matched"])
+            # 仍指向正确的变量和操作，但锚点误用了分支内更早的移动。
+            diagnostic = graph["diagnostics"][0]
+            diagnostic["byte_start"] = source.read_bytes().index(b"move original")
+            diagnostic["byte_end"] = diagnostic["byte_start"] + len(b"move original")
+            with patch.object(differential, "graph_check", return_value=graph):
+                mismatch = differential.compare_case("use-after-conditional-move", Path("kovenc"))
+
+        self.assertTrue(mismatch["d1_match"])
+        self.assertFalse(mismatch["d2_match"])
+        self.assertFalse(mismatch["matched"])
 
     def test_nonownership_rejection_and_process_failures_are_not_phase_three_rejections(self):
         source = differential.CORPUS / "use-after-move.ko"
