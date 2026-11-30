@@ -860,3 +860,125 @@ fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_unit_and_
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
+
+#[test]
+fn pr515_box_rc_empty_branch_reports_mismatch_without_panicking_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "value class Boxed(val v: Int)
+                fun boxEmptyIf(flag: Boolean): Box<Boxed> =
+                    Box(if (flag) {} else { Boxed(1) })
+                fun rcEmptyIf(flag: Boolean): Rc<Int> =
+                    Rc(if (flag) {} else { 1 })";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0084", "L0084"]);
+}
+
+#[test]
+fn pr515_generic_construction_nested_short_circuit_when_boolean_and_if_narrowing_match() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "class P<T>(val tag: T, val a: Int, val b: Int)
+                fun id(x: Int): Int = x
+                fun pred(x: Int): Boolean = x > 0
+                fun genericConstructionDeadBreak(): Int {
+                    loop {
+                        val p = P(1, return 1, id(break))
+                    }
+                }
+                fun nestedShortCircuitAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag && pred(return 1)) && pred(break)
+                    }
+                }
+                fun nestedShortCircuitOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag || pred(return 1)) || pred(break)
+                    }
+                }
+                fun whenBooleanSubjectDeadBreak(flag: Boolean): Int {
+                    loop {
+                        when (flag && pred(return 1)) {
+                            true -> break
+                            false -> return 2
+                        }
+                    }
+                }
+                fun unreachableIfAssignKeepsNarrowing(input: Int?, flag: Boolean): Int {
+                    var x = input
+                    val y = x ?: return 0
+                    if (flag && pred(return 1)) {
+                        x = null
+                    }
+                    return x
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn pr515_unit_container_pending_exits_do_not_record_dead_break_in_loop_recovery() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let text = "fun mapPendingDeadBreak(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        val v = (if (true) { return 1 } else { m }).get(break)
+                    }
+                }
+                fun listPendingDeadBreak(xs: MutableList<Int>): Int {
+                    loop {
+                        (if (true) { return 1 } else { xs }).add(break)
+                    }
+                }
+                fun listConstructionPendingDeadBreak(): Int {
+                    loop {
+                        val ys = mutableListOf(if (true) { return 1 } else { 0 }, break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("flow_pending_container.ko", text)
+        .expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_pending_container");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert_eq!(
+        crate::codes(unit_typed.diagnostics()),
+        ["L0088", "L0088", "L0088"]
+    );
+}

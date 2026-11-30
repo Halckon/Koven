@@ -43,6 +43,7 @@ impl Checker<'_> {
         expected_span: Option<Span>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let mut boolean_subject = None;
+        let mut ordinary_boolean_subject = None;
         let (subject_type, subject_completes, mut reaches_remaining) =
             if let Some(subject) = subject {
                 let result = self.check_expression(subject, None, None)?;
@@ -50,6 +51,10 @@ impl Checker<'_> {
                     let edges = self.pending_boolean_edges(subject, result.falls_through)?;
                     if edges.yes != edges.no {
                         boolean_subject = Some(edges);
+                    }
+                    let outcomes = self.ordinary_boolean_outcomes(subject);
+                    if outcomes != (true, true) {
+                        ordinary_boolean_subject = Some(outcomes);
                     }
                 }
                 (
@@ -75,10 +80,21 @@ impl Checker<'_> {
         let mut remaining_facts = self.flow_facts.clone();
         let mut remaining_pending = self.iteration_recovery.bindings.clone();
         let mut pending_exits = PendingBooleanEdges::default();
-        let mut remaining_domain = domain
-            .clone()
-            .map(WhenDomain::Finite)
-            .unwrap_or(WhenDomain::Nullable);
+        let mut remaining_domain = if let Some((yes, no)) = ordinary_boolean_subject {
+            let mut atoms = Vec::new();
+            if no {
+                atoms.push(CoverageAtom::Boolean(false));
+            }
+            if yes {
+                atoms.push(CoverageAtom::Boolean(true));
+            }
+            WhenDomain::Finite(atoms)
+        } else {
+            domain
+                .clone()
+                .map(WhenDomain::Finite)
+                .unwrap_or(WhenDomain::Nullable)
+        };
         let mut plans = Vec::new();
         let mut covered = BTreeMap::<CoverageAtom, Span>::new();
         let mut first_else = None;

@@ -191,6 +191,8 @@ impl BodyChecker<'_> {
             }));
         }
 
+        let receiver_pending =
+            self.has_pending_expression_exit(source, receiver, receiver_result)?;
         match name {
             "consume" => Ok(Some(self.check_map_consume_call(
                 source,
@@ -243,6 +245,7 @@ impl BodyChecker<'_> {
                     expression,
                     receiver,
                     receiver_result.falls_through,
+                    receiver_pending,
                     key_type,
                     value_type,
                     arguments,
@@ -258,6 +261,7 @@ impl BodyChecker<'_> {
                     expression,
                     receiver,
                     receiver_result.falls_through,
+                    receiver_pending,
                     key_type,
                     arguments,
                     call_span,
@@ -283,6 +287,7 @@ impl BodyChecker<'_> {
                     expression,
                     receiver,
                     receiver_result.falls_through,
+                    receiver_pending,
                     key_type,
                     value_type,
                     arguments,
@@ -310,6 +315,7 @@ impl BodyChecker<'_> {
                     expression,
                     receiver,
                     receiver_result.falls_through,
+                    receiver_pending,
                     key_type,
                     value_type,
                     arguments,
@@ -329,6 +335,7 @@ impl BodyChecker<'_> {
         expression: ExpressionId,
         receiver: ExpressionId,
         receiver_falls_through: bool,
+        receiver_pending: bool,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -350,7 +357,7 @@ impl BodyChecker<'_> {
         }
 
         let arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_pending, true);
         let arg_result = flow.check(self, source, arg.value, Some(key_type), None, return_type)?;
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
@@ -444,6 +451,7 @@ impl BodyChecker<'_> {
         expression: ExpressionId,
         receiver: ExpressionId,
         receiver_falls_through: bool,
+        receiver_pending: bool,
         key_type: UnitTypeId,
         arguments: &[CallArgument],
         call_span: Span,
@@ -463,7 +471,7 @@ impl BodyChecker<'_> {
         }
 
         let arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_pending, true);
         let arg_result = flow.check(self, source, arg.value, Some(key_type), None, return_type)?;
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
@@ -503,6 +511,7 @@ impl BodyChecker<'_> {
         expression: ExpressionId,
         receiver: ExpressionId,
         receiver_falls_through: bool,
+        receiver_pending: bool,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -525,7 +534,7 @@ impl BodyChecker<'_> {
 
         let key_arg = &arguments[0];
         let val_arg = &arguments[1];
-        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_pending, true);
         let key_result = flow.check(
             self,
             source,
@@ -609,6 +618,7 @@ impl BodyChecker<'_> {
         expression: ExpressionId,
         receiver: ExpressionId,
         receiver_falls_through: bool,
+        receiver_pending: bool,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -629,7 +639,7 @@ impl BodyChecker<'_> {
         }
 
         let key_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_pending, true);
         let key_result = flow.check(
             self,
             source,

@@ -427,11 +427,17 @@ impl BodyChecker<'_> {
         if let Some(pending) = &rhs_pending {
             self.flow_versions.set_pending_keys(pending.iter().copied());
         }
+        let (left_yes, left_no) =
+            self.parts
+                .structural_boolean_outcomes_at(source, self.file(source), left);
+        let ordinary_reaches_right = if operator == BinaryOperator::LogicalAnd {
+            left_yes
+        } else {
+            left_no
+        };
         let mut right_writes = None;
-        let right_result = self.check_loop_paths(
-            left_result.falls_through,
-            rhs_pending.is_some(),
-            |checker| {
+        let right_result =
+            self.check_loop_paths(ordinary_reaches_right, rhs_pending.is_some(), |checker| {
                 checker.check_expression_with_normal_writes(
                     source,
                     right,
@@ -440,8 +446,7 @@ impl BodyChecker<'_> {
                     return_type,
                     Some(&mut right_writes),
                 )
-            },
-        );
+            });
         let right_versions = std::mem::replace(&mut self.flow_versions, baseline_versions);
         if let Some(baseline) = baseline {
             self.flow_facts = baseline;

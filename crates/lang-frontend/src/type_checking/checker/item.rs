@@ -661,14 +661,17 @@ impl Checker<'_> {
     ) -> Result<StatementCheck, TypeCheckingError> {
         let unit = self.builtin(BuiltinType::Unit);
         let Some((&last, prefix)) = elements.split_last() else {
-            if let Some(expected) = expected
+            let ty = if let Some(expected) = expected
                 && !self.assignable(unit, expected)
             {
-                let span = expected_span.expect("known expected body type has a source span");
+                let span = self.ast().statements().get(id)?.span();
                 self.mismatch(span, expected_span, unit, expected)?;
-            }
+                self.error_type()
+            } else {
+                unit
+            };
             return Ok(StatementCheck {
-                ty: unit,
+                ty,
                 falls_through: true,
             });
         };

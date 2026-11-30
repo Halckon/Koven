@@ -340,6 +340,7 @@ impl Checker<'_> {
                 .all(|parameter| substitutions.contains_key(parameter))
             {
                 let parameter_set = type_parameters.iter().copied().collect::<BTreeSet<_>>();
+                let mut ordinary = true;
                 let mut reachable = true;
                 for (argument_index, argument) in arguments.iter().enumerate() {
                     if self.is_lambda_literal(argument.value)? {
@@ -347,7 +348,13 @@ impl Checker<'_> {
                         continue;
                     }
                     let actual = self
-                        .check_pending_operand(argument.value, None, None, &mut reachable)?
+                        .check_operand_flow(
+                            argument.value,
+                            None,
+                            None,
+                            &mut ordinary,
+                            &mut reachable,
+                        )?
                         .ty;
                     let span = self.ast().expressions().get(argument.value)?.span();
                     if self
@@ -507,15 +514,13 @@ impl Checker<'_> {
             let parameter = &parameters[parameter_index];
             let parameter_type = self.substitute_type(parameter.ty, substitutions)?;
             let already_checked = self.expression_types[argument.value.index()].is_some();
-            let checked = self.check_loop_paths(falls_through, true, |checker| {
-                checker.check_pending_operand(
-                    argument.value,
-                    Some(parameter_type),
-                    parameter.span,
-                    &mut reachable,
-                )
-            })?;
-            falls_through &= checked.falls_through;
+            let checked = self.check_operand_flow(
+                argument.value,
+                Some(parameter_type),
+                parameter.span,
+                &mut falls_through,
+                &mut reachable,
+            )?;
             if already_checked
                 && !self.is_error(checked.ty)
                 && !self.is_deferred(checked.ty)
@@ -740,9 +745,10 @@ impl Checker<'_> {
         &mut self,
         arguments: &[CallArgument],
     ) -> Result<(), TypeCheckingError> {
+        let mut ordinary = true;
         let mut reachable = true;
         for argument in arguments {
-            self.check_pending_operand(argument.value, None, None, &mut reachable)?;
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
         Ok(())
     }

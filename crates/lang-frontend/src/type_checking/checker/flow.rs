@@ -31,13 +31,15 @@ impl Checker<'_> {
         left_result: ExprCheck,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let left_edges = self.pending_boolean_edges(left, left_result.falls_through)?;
-        let (entry, bypass) = if operator == BinaryOperator::LogicalAnd {
+        let (left_yes, left_no) = self.ordinary_boolean_outcomes(left);
+        let (entry, bypass, ordinary_reaches_right) = if operator == BinaryOperator::LogicalAnd {
             (
                 left_edges.yes,
                 PendingBooleanEdges {
                     yes: None,
                     no: left_edges.no,
                 },
+                left_yes,
             )
         } else {
             (
@@ -46,14 +48,14 @@ impl Checker<'_> {
                     yes: left_edges.yes,
                     no: None,
                 },
+                left_no,
             )
         };
         let reaches_right = entry.is_some();
         self.iteration_recovery.bindings = entry.unwrap_or_default();
-        let result =
-            self.check_loop_paths(left_result.falls_through, reaches_right, |checker| {
-                checker.check_expression(right, None, None)
-            })?;
+        let result = self.check_loop_paths(ordinary_reaches_right, reaches_right, |checker| {
+            checker.check_expression(right, None, None)
+        })?;
         let mut exits = bypass;
         if reaches_right {
             exits.merge(self.pending_boolean_edges(right, result.falls_through)?);
@@ -349,24 +351,27 @@ impl Checker<'_> {
         }
         let then_facts = self.flow_facts.clone();
         let then_versions = self.flow_versions.clone();
+        let then_falls_through = ordinary_then && then_result.falls_through;
         let Some(else_branch) = else_branch else {
             if let Some(bindings) = edges.no {
                 pending_exits.merge(PendingBooleanEdges::unknown(&bindings));
             }
             self.finish_pending_boolean(expression, pending_exits);
-            self.flow_facts = if then_result.falls_through {
-                intersect_facts(&then_facts, &false_path)
-            } else {
-                false_path
+            self.flow_facts = match (then_falls_through, ordinary_else) {
+                (true, true) => intersect_facts(&then_facts, &false_path),
+                (true, false) => then_facts,
+                (false, true) => false_path,
+                (false, false) => baseline,
             };
-            self.flow_versions = if then_result.falls_through {
-                merge_flow_versions(&then_versions, &false_versions)
-            } else {
-                false_versions
+            self.flow_versions = match (then_falls_through, ordinary_else) {
+                (true, true) => merge_flow_versions(&then_versions, &false_versions),
+                (true, false) => then_versions,
+                (false, true) => false_versions,
+                (false, false) => baseline_versions,
             };
             return Ok(ExprCheck {
                 ty: self.builtin(BuiltinType::Unit),
-                falls_through: ordinary_else || (ordinary_then && then_result.falls_through),
+                falls_through: ordinary_else || then_falls_through,
             });
         };
         self.flow_facts = false_path;
@@ -384,13 +389,14 @@ impl Checker<'_> {
         self.finish_pending_boolean(expression, pending_exits);
         let else_facts = self.flow_facts.clone();
         let else_versions = self.flow_versions.clone();
-        self.flow_facts = match (then_result.falls_through, else_result.falls_through) {
+        let else_falls_through = ordinary_else && else_result.falls_through;
+        self.flow_facts = match (then_falls_through, else_falls_through) {
             (true, true) => intersect_facts(&then_facts, &else_facts),
             (true, false) => then_facts,
             (false, true) => else_facts,
             (false, false) => baseline,
         };
-        self.flow_versions = match (then_result.falls_through, else_result.falls_through) {
+        self.flow_versions = match (then_falls_through, else_falls_through) {
             (true, true) => merge_flow_versions(&then_versions, &else_versions),
             (true, false) => then_versions,
             (false, true) => else_versions,
@@ -412,8 +418,7 @@ impl Checker<'_> {
         };
         Ok(ExprCheck {
             ty,
-            falls_through: (ordinary_then && then_result.falls_through)
-                || (ordinary_else && else_result.falls_through),
+            falls_through: then_falls_through || else_falls_through,
         })
     }
 

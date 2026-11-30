@@ -322,6 +322,7 @@ impl BodyChecker<'_> {
             ));
         }
         let mut falls_through = true;
+        let mut pending_exit = true;
         let element = if let Some(element) = explicit.or(contextual) {
             element
         } else if let Some(first) = call.arguments.first() {
@@ -342,6 +343,8 @@ impl BodyChecker<'_> {
                 self.check_expression(call.source, first.value, None, None, call.return_type)?
             };
             falls_through &= first_result.falls_through;
+            pending_exit =
+                self.has_pending_expression_exit(call.source, first.value, first_result)?;
             if self.is_builtin(first_result.ty, BuiltinType::Nothing)
                 || self.is_nullable_nothing(first_result.ty)
             {
@@ -375,7 +378,7 @@ impl BodyChecker<'_> {
                 valid &= !self.construction_type_contains_poison(element);
                 continue;
             }
-            let result = self.check_loop_paths(falls_through, falls_through, |checker| {
+            let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
                 checker.check_expression(
                     call.source,
                     argument.value,
@@ -385,6 +388,10 @@ impl BodyChecker<'_> {
                 )
             })?;
             falls_through &= result.falls_through;
+            if pending_exit {
+                pending_exit =
+                    self.has_pending_expression_exit(call.source, argument.value, result)?;
+            }
             valid &= !self.construction_type_contains_poison(result.ty);
         }
         valid &= invalid_shape.is_none();
@@ -432,6 +439,7 @@ impl BodyChecker<'_> {
             }
         };
         let mut falls_through = true;
+        let mut pending_exit = true;
         if call.arguments.len() != modes.len() {
             self.emit(
                 codes::INVALID_CONTAINER_CONSTRUCTION,
@@ -462,7 +470,7 @@ impl BodyChecker<'_> {
                     valid = false;
                 }
                 let expected = if index == 0 { int } else { initializer };
-                let result = self.check_loop_paths(falls_through, falls_through, |checker| {
+                let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
                     checker.check_expression(
                         call.source,
                         argument.value,
@@ -472,6 +480,10 @@ impl BodyChecker<'_> {
                     )
                 })?;
                 falls_through &= result.falls_through;
+                if pending_exit {
+                    pending_exit =
+                        self.has_pending_expression_exit(call.source, argument.value, result)?;
+                }
                 valid &= !self.construction_type_contains_poison(result.ty);
             }
         }

@@ -19,6 +19,8 @@ use crate::{
 
 use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
+type PreparedMutableListCall = (ExpressionId, UnitTypeId, UnitTypeId, bool, bool);
+
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_container_assignment(
@@ -283,8 +285,7 @@ impl BodyChecker<'_> {
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
         return_type: UnitTypeId,
-    ) -> Result<Option<(ExpressionId, UnitTypeId, UnitTypeId, bool)>, CompilationUnitTypeError>
-    {
+    ) -> Result<Option<PreparedMutableListCall>, CompilationUnitTypeError> {
         let Expression::Member {
             receiver,
             name_span,
@@ -315,32 +316,31 @@ impl BodyChecker<'_> {
         let Some((container, element_type)) = self.container_parts(receiver_result.ty) else {
             return Ok(None);
         };
-        if container != SequentialContainerKind::MutableList {
-            self.emit(
+        let receiver_pending =
+            self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        let rejection = if container != SequentialContainerKind::MutableList {
+            Some((
                 codes::INVALID_CONTAINER_MEMBER,
-                &format!("sequential container does not support '{expected_name}'"),
-                name_span,
-            )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
-            return Ok(Some((
-                receiver,
-                self.error_type(),
-                self.error_type(),
-                receiver_result.falls_through,
-            )));
-        }
-        if !type_arguments.is_empty() {
-            self.emit(
+                format!("sequential container does not support '{expected_name}'"),
+            ))
+        } else if !type_arguments.is_empty() {
+            Some((
                 codes::TYPE_ARGUMENT_ARITY,
-                &format!("MutableList.{expected_name} accepts no type arguments"),
-                name_span,
-            )?;
+                format!("MutableList.{expected_name} accepts no type arguments"),
+            ))
+        } else {
+            None
+        };
+        if let Some((code, message)) = rejection {
+            self.emit(code, &message, name_span)?;
             self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            let err = self.error_type();
             return Ok(Some((
                 receiver,
-                self.error_type(),
-                self.error_type(),
+                err,
+                err,
                 receiver_result.falls_through,
+                receiver_pending,
             )));
         }
         Ok(Some((
@@ -348,6 +348,7 @@ impl BodyChecker<'_> {
             receiver_result.ty,
             element_type,
             receiver_result.falls_through,
+            receiver_pending,
         )))
     }
 
@@ -363,15 +364,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through)) = self
+        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
             .prepare_mutable_list_method_call(
-                source,
-                callee,
-                "add",
-                type_arguments,
-                arguments,
-                return_type,
-            )?
+            source,
+            callee,
+            "add",
+            type_arguments,
+            arguments,
+            return_type,
+        )?
         else {
             return Ok(None);
         };
@@ -401,7 +402,7 @@ impl BodyChecker<'_> {
             }
         }
         let element_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let element_result = flow.check(
             self,
             source,
@@ -487,7 +488,7 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through)) = self
+        let Some((receiver, receiver_type, element_type, falls_through, _)) = self
             .prepare_mutable_list_method_call(
                 source,
                 callee,
@@ -560,15 +561,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through)) = self
+        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
             .prepare_mutable_list_method_call(
-                source,
-                callee,
-                "removeAt",
-                type_arguments,
-                arguments,
-                return_type,
-            )?
+            source,
+            callee,
+            "removeAt",
+            type_arguments,
+            arguments,
+            return_type,
+        )?
         else {
             return Ok(None);
         };
@@ -599,7 +600,7 @@ impl BodyChecker<'_> {
             }
         }
         let index_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let index_result = flow.check(
             self,
             source,
@@ -681,7 +682,7 @@ impl BodyChecker<'_> {
         expected_name: &'static str,
     ) -> Result<Option<(ExpressionId, UnitTypeId, UnitTypeId, bool)>, CompilationUnitTypeError>
     {
-        let Some((receiver, receiver_type, element_type, falls_through)) = self
+        let Some((receiver, receiver_type, element_type, falls_through, _)) = self
             .prepare_mutable_list_method_call(
                 source,
                 callee,
@@ -839,15 +840,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through)) = self
+        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
             .prepare_mutable_list_method_call(
-                source,
-                callee,
-                "insertAt",
-                type_arguments,
-                arguments,
-                return_type,
-            )?
+            source,
+            callee,
+            "insertAt",
+            type_arguments,
+            arguments,
+            return_type,
+        )?
         else {
             return Ok(None);
         };
@@ -886,7 +887,7 @@ impl BodyChecker<'_> {
             }
         }
         let index_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let index_result = flow.check(
             self,
             source,
