@@ -1,6 +1,7 @@
 """整值移动差分协议的边界，不依赖宿主安装 Rust 编译器。"""
 
 import contextlib
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -9,7 +10,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.loan_kernel import checker, ir0_graph, kernel_differential as differential
+from scripts.loan_kernel import checker, ir0_graph, ir1_straight_line, kernel_differential as differential
+
+
+def mutate_statements(case, transform):
+    source = (differential.CORPUS / f"{case}.lk").read_text(encoding="utf-8")
+    built = ir1_straight_line.build_graphs(source)
+    graph = built.graphs["transfer"]
+    blocks = {name: replace(block, stmts=transform(block.stmts)) for name, block in graph.blocks.items()}
+    return replace(built, graphs={"transfer": replace(graph, blocks=blocks)})
 
 
 class KernelDifferential(unittest.TestCase):
@@ -75,6 +84,7 @@ class KernelDifferential(unittest.TestCase):
         self.assertTrue(mismatch["d1_match"])
         self.assertFalse(mismatch["d2_match"])
         self.assertFalse(mismatch["matched"])
+        self.assertEqual("diagnostic_mismatch", mismatch["comparison_status"])
 
     def test_shared_call_compares_the_conflicting_move_and_loan_start(self):
         case = "move-during-shared-call"
@@ -127,6 +137,116 @@ class KernelDifferential(unittest.TestCase):
         span = diagnostic["conflict_span"]
         self.assertEqual(b"&original.id", raw[span["byte_start"]:span["byte_end"]])
 
+    def test_field_loan_uses_the_resolved_name_even_when_it_is_not_a_python_identifier(self):
+        for case, verdict in (("move-after-field-borrow-call", "ACCEPT"),
+                              ("move-during-field-borrow-call", "REJECT")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                fixture = differential.CORPUS / f"{case}.lk"
+                source = Path(directory) / fixture.name
+                source.write_text(fixture.read_text(encoding="utf-8")
+                                  .replace("Resource(id:", "Resource(id²:")
+                                  .replace("original.id", "original.id²"), encoding="utf-8")
+                self.assertEqual(verdict, differential.prototype_check(source)["verdict"])
+                with patch.object(checker, "check", side_effect=AssertionError("old verdict")):
+                    result = differential.graph_check(source)
+                self.assertEqual(verdict, result["verdict"], result)
+                if verdict == "REJECT":
+                    diagnostic, = result["diagnostics"]
+                    self.assertEqual("LOAN_CONFLICT", diagnostic["code"])
+                    span = diagnostic["conflict_span"]
+                    self.assertEqual("&original.id²".encode(), source.read_bytes()[span["byte_start"]:span["byte_end"]])
+
+    def test_field_borrow_builder_rejects_tokens_that_are_not_field_names(self):
+        fixture = differential.CORPUS / "move-after-field-borrow-call.lk"
+        original = fixture.read_text(encoding="utf-8")
+        for field in ("0", "*"):
+            with self.subTest(field=field):
+                source = original.replace("Resource(id:", f"Resource({field}:").replace("original.id", f"original.{field}")
+                result = ir1_straight_line.build_graphs(source)
+                self.assertFalse(result.graphs)
+                self.assertIn("字段名", result.unsupported["transfer"])
+
+    def test_missing_loan_end_excludes_the_damaged_graph_from_the_comparison(self):
+        case = "move-after-field-borrow-call"
+        built = mutate_statements(case, lambda stmts: tuple(stmt for stmt in stmts if stmt.kind != "LoanEnd"))
+        with (
+            patch.object(ir1_straight_line, "build_graphs", return_value=built),
+            patch.object(differential, "v1_check", return_value={"verdict": "ACCEPT", "diagnostics": []}),
+        ):
+            result = differential.compare_case(case, Path("kovenc"))
+
+        self.assertEqual("INVALID_GRAPH", result["graph"]["verdict"])
+        self.assertEqual("ACCEPT", result["prototype"]["verdict"])
+        self.assertFalse(result["d1_compared"])
+        self.assertFalse(result["matched"])
+        self.assertEqual("not_compared", result["comparison_status"])
+        self.assertEqual({"graph": "INVALID_GRAPH"}, result["uncompared_by"])
+
+    def test_loan_on_the_wrong_owner_cannot_hide_the_reference_rejection(self):
+        case = "move-during-field-borrow-call"
+
+        def loan_on_other_owner(stmts):
+            return tuple(
+                replace(stmt, place=replace(stmt.place, root="unrelated")) if stmt.kind == "LoanBegin" else stmt
+                for stmt in stmts
+            )
+
+        built = mutate_statements(case, loan_on_other_owner)
+        with (
+            patch.object(ir1_straight_line, "build_graphs", return_value=built),
+            patch.object(differential, "v1_check", return_value={"verdict": "REJECT", "diagnostics": []}),
+        ):
+            result = differential.compare_case(case, Path("kovenc"))
+
+        self.assertEqual("ACCEPT", result["graph"]["verdict"])
+        self.assertEqual("REJECT", result["prototype"]["verdict"])
+        self.assertTrue(result["d1_compared"])
+        self.assertFalse(result["matched"])
+        self.assertEqual("verdict_mismatch", result["comparison_status"])
+        self.assertEqual({}, result["uncompared_by"])
+
+    def test_ledger_counts_cases_and_distinguishes_each_engine_failure(self):
+        cases = (
+            "move-to-local", "move-other-owner-before-join", "fresh-owner-on-loop-backedge",
+            "move-after-field-borrow-call", "move-after-shared-call",
+        )
+        accepted = {"verdict": "ACCEPT", "diagnostics": []}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(differential, "CASES", cases),
+            patch.object(differential, "v1_check", side_effect=[
+                accepted, accepted, accepted, {"verdict": "ERROR"}, {"verdict": "TIMEOUT"},
+            ]),
+            patch.object(differential, "prototype_check", side_effect=[
+                accepted, accepted, {"verdict": "OUT_OF_SCOPE"}, accepted, accepted,
+            ]),
+            patch.object(differential, "graph_check", side_effect=[
+                accepted, {"verdict": "INVALID_GRAPH"}, accepted, {"verdict": "INVALID_GRAPH"}, accepted,
+            ]),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            dummy_compiler = Path(directory) / "kovenc"
+            dummy_compiler.write_text("fake compiler byte identity", encoding="utf-8")
+            status = differential.main(["--compiler", str(dummy_compiler)])
+
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(status, 1)
+        self.assertEqual(4, report["schema_version"])
+        self.assertEqual(
+            {"compared_fields": ["rule", "line"], "cause_verified": False},
+            report["d2_scope"]["prototype"],
+        )
+        self.assertEqual({
+            "applicable": 5, "compared": 1, "not_compared": 4, "diagnostics_compared": 0, "matched": 1,
+            "unmatched": 4, "comparison_outcomes": {"matched": 1, "not_compared": 4},
+            "engine_outcomes": {
+                "v1": {"ACCEPT": 3, "ERROR": 1, "TIMEOUT": 1},
+                "prototype": {"ACCEPT": 4, "OUT_OF_SCOPE": 1},
+                "graph": {"ACCEPT": 3, "INVALID_GRAPH": 2},
+            },
+        }, report["summary"])
+        self.assertEqual({"v1": "ERROR", "graph": "INVALID_GRAPH"}, report["cases"][3]["uncompared_by"])
+
     def test_nonownership_rejection_and_process_failures_are_not_phase_three_rejections(self):
         source = differential.CORPUS / "use-after-move.ko"
         out_of_scope = json.dumps({
@@ -152,6 +272,25 @@ class KernelDifferential(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("kovenc", 30)):
             self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], "TIMEOUT")
 
+    def test_another_probe_can_explicitly_select_exclusive_borrow_diagnostics(self):
+        source = differential.CORPUS / "use-after-move.ko"
+        diagnostic = {"schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0134"}
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 1, "", json.dumps(diagnostic),
+        )):
+            self.assertEqual("OUT_OF_SCOPE", differential.v1_check(Path("kovenc"), source)["verdict"])
+            result = differential.v1_check(Path("kovenc"), source, ownership_codes=("L0134", "L0135"))
+        self.assertEqual({"verdict": "REJECT", "diagnostics": [diagnostic]}, result)
+
+    def test_builder_structure_failure_and_tool_error_have_distinct_verdicts(self):
+        source = differential.CORPUS / "move-after-shared-call.lk"
+        for error, verdict in (
+            (ir1_straight_line.InvalidGraph("dangling block"), "INVALID_GRAPH"),
+            (ValueError("adapter failed"), "ERROR"),
+        ):
+            with self.subTest(verdict=verdict), patch.object(ir1_straight_line, "build_graphs", side_effect=error):
+                self.assertEqual(verdict, differential.graph_check(source)["verdict"])
+
     def test_correct_verdict_with_the_wrong_primary_source_anchor_fails(self):
         diagnostics = [{
             "severity": "error", "code": "L0131", "primary": {
@@ -167,19 +306,51 @@ class KernelDifferential(unittest.TestCase):
             self.assertFalse(mismatch["d2_match"])
             self.assertFalse(mismatch["matched"])
 
-    def test_shared_wrong_verdict_fails_against_the_guide_expectation(self):
+    def test_v1_anchor_preserves_unicode_scalar_columns_and_utf8_byte_offsets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "unicode.ko"
+            source.write_bytes("é\r\n🚀\tmove élan\n".encode("utf-8"))
+            token = "élan".encode("utf-8")
+            location = {
+                "source": source.name, "start": {"line": 2, "column": 8},
+                "end": {"line": 2, "column": 12}, "byte_start": 14, "byte_end": 19,
+            }
+            self.assertTrue(differential.matches_v1_location(location, source, 2, token, b"move "))
+            wrong_column = {**location, "end": {"line": 2, "column": 13}}
+            self.assertFalse(differential.matches_v1_location(wrong_column, source, 2, token, b"move "))
+            wrong_byte_end = {**location, "byte_end": 18}
+            self.assertFalse(differential.matches_v1_location(wrong_byte_end, source, 2, token, b"move "))
+
+    def test_disagreeing_verdicts_are_distinct_from_agreement_against_the_expectation(self):
+        accepted = {"verdict": "ACCEPT", "diagnostics": []}
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch.object(differential, "v1_check", return_value={"verdict": "ACCEPT", "diagnostics": []}),
-            patch.object(differential, "prototype_check", return_value={"verdict": "ACCEPT", "diagnostics": []}),
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            patch.object(differential, "v1_check", return_value=accepted),
+            patch.object(differential, "prototype_check", return_value=accepted),
         ):
             dummy_compiler = Path(directory) / "kovenc"
             dummy_compiler.write_text("fake compiler byte identity", encoding="utf-8")
-            status = differential.main(["--compiler", str(dummy_compiler), "--case", "use-after-move"])
-        report = json.loads(stdout.getvalue())
-        self.assertEqual(status, 1)
-        self.assertEqual(report["summary"], {
-            "applicable": 1, "compared": 1, "diagnostics_compared": 0, "matched": 0, "unmatched": 1,
-        })
-        self.assertEqual(report["v2"], {"status": "not_implemented"})
+            args = ["--compiler", str(dummy_compiler), "--case", "use-after-move"]
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                disagreement_status = differential.main(args)
+            disagreement = json.loads(stdout.getvalue())
+            with (
+                patch.object(differential, "graph_check", return_value=accepted),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                agreement_status = differential.main(args)
+            agreement = json.loads(stdout.getvalue())
+
+        for exit_status, report, comparison, graph_verdict in (
+            (disagreement_status, disagreement, "verdict_mismatch", "REJECT"),
+            (agreement_status, agreement, "expectation_mismatch", "ACCEPT"),
+        ):
+            with self.subTest(comparison=comparison):
+                self.assertEqual(1, exit_status)
+                self.assertEqual(comparison, report["cases"][0]["comparison_status"])
+                self.assertEqual(report["summary"], {
+                    "applicable": 1, "compared": 1, "not_compared": 0, "diagnostics_compared": 0, "matched": 0,
+                    "unmatched": 1, "comparison_outcomes": {comparison: 1},
+                    "engine_outcomes": {"v1": {"ACCEPT": 1}, "prototype": {"ACCEPT": 1}, "graph": {graph_verdict: 1}},
+                })
+                self.assertEqual(report["v2"], {"status": "not_implemented"})

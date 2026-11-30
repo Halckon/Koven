@@ -1,0 +1,10 @@
+class Resource(val id: Int)
+
+fun inspect(inout first: Resource, borrow second: Resource): Unit {}
+
+fun transfer(): Resource {
+    var original = Resource(1)
+    val unrelated = Resource(2)
+    inspect(&original, original)
+    return original
+}

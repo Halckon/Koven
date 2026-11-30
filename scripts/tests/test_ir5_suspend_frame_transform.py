@@ -28,6 +28,21 @@ P = IR0.Place
 
 
 class Ir5SuspendFrameTransformTests(unittest.TestCase):
+    def test_transfer_is_outside_frame_layout_until_resource_identity_is_consumed(self):
+        entry = IR0.BasicBlock("entry", (
+            IR0.GraphStmt("Init", S, place=P("source")),
+            IR0.GraphStmt("Transfer", S, place=P("source"), destination=P("target")),
+            IR0.GraphStmt("SuspendPoint", S),
+        ), IR0.GraphTerminator("Return", S))
+        graph = IR0.OwnershipGraph("transfer", "Ok", {
+            "source": IR0.LocalDecl("source", "Resource"),
+            "target": IR0.LocalDecl("target", "Resource"),
+        }, "entry", {"entry": entry})
+        self.assertEqual([], IR0.verify_structure(graph))
+        frame = IR5.transform_suspend_frame(graph)
+        self.assertEqual((), frame.states)
+        self.assertTrue(frame.errors and frame.errors[0].startswith("IR5_UNSUPPORTED_TRANSFER:"))
+
     def test_real_lk_suspend_function_lowers_to_state_machine_with_lifo_destroy_order(self):
         """对真实 cases/P4.lk 中的挂起函数执行 P0-1 构图 + P2-1 状态机变换，核对存活局部与逆序清理。"""
         text = (ROOT / "cases" / "P4.lk").read_text(encoding="utf-8")

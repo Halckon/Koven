@@ -61,6 +61,12 @@ def transform_suspend_frame(
     struct_errs = IR0.verify_structure(graph)
     if struct_errs:
         return StateMachineFrame(graph.name, is_parallel, (), False, tuple(struct_errs))
+    if any(stmt.kind == "Transfer" for block in graph.blocks.values() for stmt in block.stmts):
+        errors = ("IR5_UNSUPPORTED_TRANSFER: 挂起帧布局尚不支持 Transfer",)
+        return StateMachineFrame(graph.name, is_parallel, (), False, errors)
+    if graph.has_borrow_return_flow():
+        errors = ("IR5_UNSUPPORTED_BORROW_RETURN: 挂起帧布局尚不支持借用结果传播",)
+        return StateMachineFrame(graph.name, is_parallel, (), False, errors)
 
     # 沿所有可达路径记录到达每个 SuspendPoint 时处于 Live 的局部变量及初始化顺序、活跃内部借用
     suspend_hits: Dict[str, Tuple[Set[str], List[str], bool]] = {}

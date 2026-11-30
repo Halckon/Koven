@@ -1,0 +1,12 @@
+class Counter(var count: Int) {
+    fun read(): Int = count
+    inout fun update(own next: Int): Unit {}
+    inout fun link(borrow other: Counter): Unit {}
+}
+fun consume(own item: Counter): Int = 1
+fun transfer(): Counter {
+    var worker = Counter(1)
+    val output = Counter(2)
+    worker.update(consume(worker))
+    return output
+}

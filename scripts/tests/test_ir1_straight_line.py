@@ -1,5 +1,6 @@
 """从 .lk 语法输入验证独立整值构图。"""
 
+from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -36,11 +37,11 @@ class Ir1StraightLineTests(unittest.TestCase):
                 block = graph.blocks[graph.entry]
                 raw = source.encode("utf-8")
                 self.assertEqual([
-                    ("Init", "original", b"val original = Resource(1)"),
-                    ("Move", "original", b"move original"),
-                    ("Init", "moved", b"val moved = move original"),
-                    ("Move", returned_local, f"move {returned_local}".encode("ascii")),
-                ], [(stmt.kind, stmt.place.root, raw[stmt.span.start:stmt.span.end]) for stmt in block.stmts])
+                    ("Init", "original", None, b"val original = Resource(1)"),
+                    ("Transfer", "original", ir0_graph.Place("moved"), b"move original"),
+                    ("Move", returned_local, None, f"move {returned_local}".encode("ascii")),
+                ], [(stmt.kind, stmt.place.root, stmt.destination, raw[stmt.span.start:stmt.span.end])
+                    for stmt in block.stmts])
                 self.assertEqual("Return", block.terminator.kind)
                 span = block.terminator.span
                 self.assertEqual(f"return move {returned_local}".encode("ascii"), raw[span.start:span.end])
@@ -58,7 +59,7 @@ fun transfer(): Resource {
         starts = (raw.index(needle), raw.rindex(needle))
         self.assertNotEqual(starts[0], starts[1])
         self.assertEqual([ir0_graph.Span(start, start + len(needle)) for start in starts], [
-            stmt.span for stmt in graph.blocks[graph.entry].stmts if stmt.kind == "Move"
+            stmt.span for stmt in graph.blocks[graph.entry].stmts if stmt.kind in ("Transfer", "Move")
         ])
 
     def test_branch_fixtures_keep_both_paths_and_the_exact_join_move(self):
@@ -77,11 +78,12 @@ fun transfer(): Resource {
                 then_id, else_id = branch.targets
                 self.assertNotEqual(then_id, else_id)
                 then_block, else_block = graph.blocks[then_id], graph.blocks[else_id]
-                self.assertEqual(("StorageLive", "Move", "Init", "StorageDead"),
+                self.assertEqual(("StorageLive", "Transfer", "StorageDead"),
                                  tuple(op.kind for op in then_block.stmts))
                 self.assertEqual("moved", then_block.stmts[0].local)
                 moved = then_block.stmts[1]
                 self.assertEqual(branch_owner, moved.place.root)
+                self.assertEqual(ir0_graph.Place("moved"), moved.destination)
                 spelling = f"move {branch_owner}".encode("ascii")
                 offset = raw.index(spelling, branch.span.end)
                 self.assertEqual(ir0_graph.Span(offset, offset + len(spelling)), moved.span)
@@ -200,9 +202,10 @@ fun transfer(): Resource {
                 self.assertEqual("Goto", body.terminator.kind)
                 self.assertEqual([
                     ("StorageLive", "fresh"), ("Init", "fresh"), ("StorageLive", "moved"),
-                    ("Move", moved_owner), ("Init", "moved"),
+                    ("Transfer", moved_owner),
                     ("StorageDead", "moved"), ("StorageDead", "fresh"),
                 ], [(stmt.kind, stmt.place.root if stmt.place else stmt.local) for stmt in body.stmts])
+                self.assertEqual(ir0_graph.Place("moved"), body.stmts[3].destination)
                 spelling = f"move {moved_owner}".encode("ascii")
                 offset = raw.index(spelling, header.terminator.span.end)
                 self.assertEqual(ir0_graph.Span(offset, offset + len(spelling)), body.stmts[3].span)
@@ -211,6 +214,36 @@ fun transfer(): Resource {
                 self.assertGreater(graph.locals["fresh"].scope, 0)
                 self.assertEqual("output", exit_block.stmts[0].place.root)
                 self.assertEqual("Return", exit_block.terminator.kind)
+
+    def test_transfer_structure_preserves_source_and_destination_distinction(self):
+        source = (CORPUS / "move-to-local.lk").read_text(encoding="utf-8")
+        graph = build_without_old_checker(source).graphs["transfer"]
+        block = graph.blocks[graph.entry]
+        init, transfer, move = block.stmts
+        for corrupted, prefix in (
+            (replace(transfer, destination=None), "STRUCT_TRANSFER:"),
+            (replace(transfer, place=None), "STRUCT_TRANSFER:"),
+            (replace(transfer, destination=ir0_graph.Place("missing")), "STRUCT_LOCAL:"),
+            (replace(transfer, destination=transfer.place), "STRUCT_TRANSFER:"),
+            (replace(transfer, local="moved"), "STRUCT_TRANSFER:"),
+            (replace(transfer, kind="Move"), "STRUCT_TRANSFER:"),
+        ):
+            with self.subTest(corrupted=corrupted):
+                bad_block = replace(block, stmts=(init, corrupted, move))
+                bad_graph = replace(graph, blocks={graph.entry: bad_block})
+                self.assertTrue(any(error.startswith(prefix) for error in ir0_graph.verify_structure(bad_graph)))
+
+    def test_legacy_ir2_explicitly_rejects_a_graph_with_resource_transfer(self):
+        source = (CORPUS / "move-to-local.lk").read_text(encoding="utf-8")
+        graph = build_without_old_checker(source).graphs["transfer"]
+        errors = ir0_graph.verify_ir2_invariants(graph)
+        self.assertTrue(errors and errors[0].startswith("IR2_UNSUPPORTED_TRANSFER:"))
+
+    def test_invalid_constructed_graph_raises_a_distinct_error(self):
+        source = (CORPUS / "move-to-local.lk").read_text(encoding="utf-8")
+        with patch.object(ir0_graph, "verify_structure", return_value=["STRUCT_TRANSFER: malformed graph"]):
+            with self.assertRaises(ir1_straight_line.InvalidGraph):
+                ir1_straight_line.build_graphs(source)
 
     def test_break_or_shadow_in_loop_leaves_function_outside_slice(self):
         for body, reason in (("break", "break"), ("val survivor = Resource(2)", "重复声明")):

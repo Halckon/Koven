@@ -1,0 +1,149 @@
+"""离线核对无环所有权图在正常边界的清理归属与次数。"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
+
+from scripts.loan_kernel import ir0_graph, ir1_ownership
+
+
+@dataclass(frozen=True)
+class ResourceId:
+    block: str
+    init_index: int
+
+
+@dataclass(frozen=True)
+class CleanupAction:
+    path: tuple[str, ...]
+    statement_index: int
+    owner: str
+    resource: ResourceId
+
+
+@dataclass(frozen=True)
+class CleanupResult:
+    verdict: str
+    actions: tuple[CleanupAction, ...] = ()
+    code: str = ""
+    detail: str = ""
+
+
+def _reachable_dag(
+    graph: ir0_graph.OwnershipGraph,
+) -> dict[str, ir0_graph.BasicBlock] | CleanupResult:
+    ownership = ir1_ownership.analyze(graph)
+    if ownership.verdict != "accept":
+        detail = ownership.detail or "所有权分析拒绝了输入图"
+        code = "OWNERSHIP_REJECT" if ownership.verdict == "reject" else "OWNERSHIP_INPUT"
+        return CleanupResult(ownership.verdict, code=code, detail=detail)
+
+    blocks = {}
+    pending = [graph.entry]
+    sorter = TopologicalSorter()
+    allowed = ("Init", "Move", "Transfer", "StorageLive", "StorageDead")
+    while pending:
+        name = pending.pop()
+        if name in blocks:
+            continue
+        block = blocks[name] = graph.blocks[name]
+        if block.block_id != name:
+            return CleanupResult("invalid-graph", code="BLOCK_ID_MISMATCH", detail=f"CFG 块 {name} 自报 ID {block.block_id}")
+        if block.terminator.kind not in ("Goto", "Branch", "Return"):
+            return CleanupResult("unsupported", code="UNSUPPORTED_TERMINATOR", detail=block.terminator.kind)
+        for stmt in block.stmts:
+            if stmt.kind not in allowed:
+                return CleanupResult("unsupported", code="UNSUPPORTED_STATEMENT", detail=stmt.kind)
+        sorter.add(name)
+        for successor in block.terminator.successors():
+            sorter.add(successor, name)
+            pending.append(successor)
+    try:
+        sorter.prepare()
+    except CycleError:
+        return CleanupResult("unsupported", code="CYCLIC_GRAPH", detail="回边需要区分各轮 Init 的动态身份")
+    return blocks
+
+
+def _at_boundary(
+    path: tuple[str, ...], index: int, permitted: set[str], owners: dict[str, ResourceId],
+    cleaned: set[ResourceId], plan: list[CleanupAction],
+    candidate: dict[tuple[tuple[str, ...], int], list[CleanupAction]] | None,
+) -> CleanupResult | None:
+    if candidate is None:
+        actions = [CleanupAction(path, index, owner, owners[owner]) for owner in sorted(permitted & owners.keys())]
+        plan.extend(actions)
+    else:
+        actions = candidate.pop((path, index), [])
+
+    # 候选动作实际消费当前 owner；资源 ID 持续跨越 Transfer 与更早的清理边界。
+    for action in actions:
+        if action.resource in cleaned:
+            return CleanupResult("invalid-plan", code="DOUBLE_CLEANUP", detail=f"{action.resource} 已清理")
+        if action.owner not in permitted or owners.get(action.owner) != action.resource:
+            return CleanupResult("invalid-plan", code="WRONG_OWNER",
+                                 detail=f"{path[-1]}[{index}] {action.owner} 不持有本边界可清理的 {action.resource}")
+        del owners[action.owner]
+        cleaned.add(action.resource)
+
+    remaining = permitted & owners.keys()
+    if remaining:
+        return CleanupResult("invalid-plan", code="MISSING_CLEANUP", detail=f"{path[-1]}[{index}] {min(remaining)} 未清理")
+    return None
+
+
+def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | None) -> CleanupResult:
+    blocks = _reachable_dag(graph)
+    if isinstance(blocks, CleanupResult):
+        return blocks
+    candidate = None
+    if actions is not None:
+        candidate = defaultdict(list)
+        for action in actions:
+            candidate[(action.path, action.statement_index)].append(action)
+
+    plan: list[CleanupAction] = []
+    pending: list[tuple[tuple[str, ...], dict[str, ResourceId], set[ResourceId]]] = [((graph.entry,), {}, set())]
+    while pending:
+        path, owners, cleaned = pending.pop()
+        block = blocks[path[-1]]
+        for index, stmt in enumerate(block.stmts):
+            if stmt.kind == "StorageDead":
+                error = _at_boundary(path, index, {stmt.local}, owners, cleaned, plan, candidate)
+                if error is not None:
+                    return error
+            elif stmt.kind == "Init":
+                root = stmt.place.root
+                if root in owners:
+                    return CleanupResult("invalid-graph", code="INIT_OVERWRITE", detail=f"Init 覆盖了 {root} 的现有资源")
+                owners[root] = ResourceId(path[-1], index)
+            elif stmt.kind in ("Move", "Transfer"):
+                root = stmt.place.root
+                resource = owners.pop(root, None)
+                if resource is None:
+                    return CleanupResult("invalid-graph", code="NO_RESOURCE", detail=f"{root} 没有可转移的资源")
+                if stmt.kind == "Transfer":
+                    owners[stmt.destination.root] = resource
+
+        if block.terminator.kind == "Return":
+            error = _at_boundary(path, len(block.stmts), set(owners), owners, cleaned, plan, candidate)
+            if error is not None:
+                return error
+        for successor in reversed(tuple(dict.fromkeys(block.terminator.successors()))):
+            pending.append(((*path, successor), owners.copy(), cleaned.copy()))
+
+    if candidate:
+        return CleanupResult("invalid-plan", code="UNKNOWN_BOUNDARY", detail="候选动作不对应可达清理边界")
+    return CleanupResult("accept", tuple(plan if actions is None else actions))
+
+
+def plan_cleanup(graph: ir0_graph.OwnershipGraph) -> CleanupResult:
+    """枚举路径上的 StorageDead/Return 清理义务，动作顺序只用于确定性展示。"""
+    return _walk(graph, actions=None)
+
+
+def verify_cleanup(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...]) -> CleanupResult:
+    """执行候选清理动作并检查资源归属与清理次数。"""
+    return _walk(graph, actions)
