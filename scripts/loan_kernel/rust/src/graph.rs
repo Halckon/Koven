@@ -73,8 +73,8 @@ fn validate_call(
     Ok(())
 }
 
-/// 先检查所有引用与位置，再筛选此阶段支持的类型和控制流。
-pub fn validate(input: Input) -> Result<Validated, Failure> {
+/// 检查全部块的结构、引用、源码位置及当前支持的类型能力。
+pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     if input.entry >= input.blocks.len() {
         return Err(Failure::Invalid("invalid entry block"));
     }
@@ -122,7 +122,7 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
                     callee,
                     ref arguments,
                 } => {
-                    validate_call(&input, callee, arguments, statement.span)?;
+                    validate_call(input, callee, arguments, statement.span)?;
                 }
             }
         }
@@ -136,6 +136,12 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
             "only lexical resource locals are supported",
         ));
     }
+    Ok(())
+}
+
+/// 交付无环所有权分析需要的可达拓扑序。
+pub fn validate(input: Input) -> Result<Validated, Failure> {
+    validate_input(&input)?;
     let order = reachable_order(&input)?;
     Ok(Validated { input, order })
 }
@@ -303,8 +309,17 @@ mod tests {
             graph(&[Edge::Goto(0)]),
             graph(&[Edge::Goto(1), Edge::Branch(2, 0), Edge::Return]),
         ] {
+            assert_eq!(validate_input(&input), Ok(()));
             assert!(matches!(validate(input), Err(Failure::Unsupported(_))));
         }
+    }
+
+    #[test]
+    fn unreachable_invalid_reference_precedes_reachable_cycle_and_type_profile() {
+        let mut input = graph(&[Edge::Goto(0), Edge::Goto(2)]);
+        input.types[0] = TypeClass::Unknown;
+        assert!(matches!(validate_input(&input), Err(Failure::Invalid(_))));
+        assert!(matches!(validate(input), Err(Failure::Invalid(_))));
     }
 
     fn call_graph(callee: usize, arguments: Vec<Argument>) -> Input {

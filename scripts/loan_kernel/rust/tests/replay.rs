@@ -133,7 +133,16 @@ fn python_result(input: &Input, query: &str) -> String {
 }
 
 fn rust_verdict(input: Input) -> String {
-    match graph::validate(input).and_then(ownership::analyze) {
+    let flow = ownership::check_flow(input.clone());
+    let dag = graph::validate(input)
+        .and_then(ownership::analyze)
+        .map(|_| ());
+    assert_eq!(flow, dag, "两个 Rust 入口对同一 DAG 的完整结果应一致");
+    verdict(flow)
+}
+
+fn verdict(result: Result<(), Failure>) -> String {
+    match result {
         Ok(_) => "accept".into(),
         Err(Failure::Invalid(_)) => "invalid-graph".into(),
         Err(Failure::Unsupported(_)) => "unsupported".into(),
@@ -151,6 +160,89 @@ fn rust_verdict(input: Input) -> String {
                 span.start, span.end
             )
         }
+    }
+}
+
+// 头块可直接退出，也可执行任意轮循环体后退出。
+fn repeated_body(body: &[(Op, usize)], exit: &[(Op, usize)]) -> Input {
+    fixture(vec![
+        block(&[(Op::Init(1), 1)], Edge::Goto(1)),
+        block(&[], Edge::Branch(2, 3)),
+        block(body, Edge::Goto(1)),
+        block(exit, Edge::Return),
+    ])
+}
+
+fn assert_cyclic_replay(input: Input, expected: &str) {
+    assert!(matches!(
+        graph::validate(input.clone()),
+        Err(Failure::Unsupported(_))
+    ));
+    assert_eq!(python_result(&input, "ownership"), expected);
+    assert_eq!(verdict(ownership::check_flow(input)), expected);
+}
+
+#[test]
+fn backedges_merge_with_the_function_entry_and_propagate_to_the_exit() {
+    use Op::{Init, Move};
+    assert_cyclic_replay(
+        repeated_body(&[(Move(1), 20), (Init(1), 28)], &[(Move(1), 40)]),
+        "accept",
+    );
+    assert_cyclic_replay(
+        repeated_body(&[(Move(1), 20)], &[]),
+        "reject MOVE_UNAVAILABLE 1 20..22 none",
+    );
+    // 出口先于循环体的源码位置，首诊断因此能证明回边也影响了退出路径。
+    assert_cyclic_replay(
+        repeated_body(&[(Move(1), 35)], &[(Move(1), 20)]),
+        "reject MOVE_UNAVAILABLE 1 20..22 none",
+    );
+    // 首次进入时槽为空，此后每次回到入口时槽均有值。
+    let entry_loop = fixture(vec![block(&[(Move(0), 5), (Init(0), 11)], Edge::Goto(0))]);
+    assert_cyclic_replay(entry_loop, "reject MOVE_UNAVAILABLE 0 5..7 none");
+}
+
+#[test]
+fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed() {
+    use Mode::{Inout, Own, Shared};
+    for (modes, consume_after_call, expected) in [
+        (vec![Inout], false, "accept"),
+        (vec![Own], false, "reject MOVE_UNAVAILABLE 1 15..16 none"),
+        (vec![Shared], true, "reject LOAN_UNAVAILABLE 1 15..16 none"),
+        (
+            vec![Shared, Inout],
+            false,
+            "reject LOAN_CONFLICT 1 16..17 15..16",
+        ),
+    ] {
+        let arguments = (15..15 + modes.len())
+            .map(|start| Argument {
+                local: 1,
+                span: Span {
+                    start,
+                    end: start + 1,
+                },
+            })
+            .collect();
+        let mut body = vec![(
+            Op::CallUnit {
+                callee: 0,
+                arguments,
+            },
+            15,
+        )];
+        if consume_after_call {
+            body.push((Op::Move(1), 29));
+        }
+        let mut input = repeated_body(&body, &[]);
+        input.callees.push(
+            modes
+                .into_iter()
+                .map(|mode| Parameter { ty: 0, mode })
+                .collect(),
+        );
+        assert_cyclic_replay(input, expected);
     }
 }
 
@@ -314,6 +406,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     });
     let expected = "0/1/3 1 0/1\n0/2/3 1 0/1\n0/2/3 2 0/0";
     assert_eq!(python_result(&input, "cleanup"), expected);
+    assert_eq!(ownership::check_flow(input.clone()), Ok(()));
     let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
     let plan = cleanup::plan(&checked).unwrap();
     let mut actions = Vec::new();
@@ -380,4 +473,118 @@ fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
         assert_eq!(python_result(&input, "ownership"), expected);
         assert_eq!(rust_verdict(input), expected);
     }
+}
+
+#[test]
+fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
+    enum Body {
+        Fresh,
+        Consumed,
+        Restored,
+    }
+    use Body::*;
+    for (source, body) in [
+        (
+            include_str!("../../differential_cases/flow-loop-fresh.ko"),
+            Fresh,
+        ),
+        (
+            include_str!("../../differential_cases/flow-loop-consumed.ko"),
+            Consumed,
+        ),
+        (
+            include_str!("../../differential_cases/flow-loop-restored.ko"),
+            Restored,
+        ),
+    ] {
+        // 操作与 CFG 独立手写，源码仅用于取得精确字节区间。
+        let site = |context: &str, token: &str| {
+            let start = source.find(context).unwrap() + context.find(token).unwrap();
+            Span {
+                start,
+                end: start + token.len(),
+            }
+        };
+        let init = |local, context| Statement {
+            op: Op::Init(local),
+            span: site(context, "Resource()"),
+        };
+        let consume = |context: &str, call: &str, arg: &str| Statement {
+            op: Op::CallUnit {
+                callee: 0,
+                arguments: vec![Argument {
+                    local: 1,
+                    span: site(context, arg),
+                }],
+            },
+            span: site(context, call),
+        };
+        let mut entry = vec![init(0, "val spare = Resource()")];
+        let mut repeat = Vec::new();
+        let mut exit = Vec::new();
+        if matches!(body, Fresh) {
+            repeat.push(init(1, "val fresh = Resource()"));
+            repeat.push(consume("        consume(fresh)", "consume(fresh)", "fresh"));
+        } else {
+            entry.push(init(1, "var owner = Resource()"));
+            repeat.push(consume("        consume(owner)", "consume(owner)", "owner"));
+            if matches!(body, Restored) {
+                repeat.push(init(1, "        owner = Resource()"));
+            }
+            exit.push(consume("\n    consume(owner)", "consume(owner)", "owner"));
+        }
+        let head = site("while (flag)", "flag");
+        let end = source.rfind('}').unwrap();
+        let mut input = fixture(vec![
+            Block {
+                statements: entry,
+                edge: Edge::Goto(1),
+                span: head,
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(2, 3),
+                span: head,
+            },
+            Block {
+                statements: repeat,
+                edge: Edge::Goto(1),
+                span: head,
+            },
+            Block {
+                statements: exit,
+                edge: Edge::Return,
+                span: Span {
+                    start: end,
+                    end: end + 1,
+                },
+            },
+        ]);
+        input.source_len = source.len();
+        input.locals[1].mutable = !matches!(body, Fresh);
+        input.callees.push(vec![Parameter {
+            ty: 0,
+            mode: Mode::Own,
+        }]);
+        let expected = if matches!(body, Consumed) {
+            "reject MOVE_UNAVAILABLE 1 221..226 none"
+        } else {
+            "accept"
+        };
+        assert_eq!(python_result(&input, "ownership"), expected);
+        assert_eq!(verdict(ownership::check_flow(input)), expected);
+    }
+}
+
+#[test]
+fn overwrite_revealed_only_by_a_backedge_precedes_a_separate_rejection() {
+    let input = fixture(vec![
+        block(&[], Edge::Branch(1, 2)),
+        block(&[(Op::Move(0), 2)], Edge::Return),
+        block(&[(Op::Init(1), 20)], Edge::Goto(2)),
+    ]);
+    assert!(matches!(
+        ownership::check_flow(input),
+        Err(Failure::Invalid(_))
+    ));
 }
