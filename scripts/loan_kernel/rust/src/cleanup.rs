@@ -21,7 +21,7 @@ pub struct Action {
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
 mod uniform;
-pub use uniform::uniform_returns;
+pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
 
