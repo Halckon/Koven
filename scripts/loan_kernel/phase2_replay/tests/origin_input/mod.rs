@@ -7,7 +7,7 @@ pub(super) use initializer::initializer_origin;
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     input::Mode,
-    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature},
+    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature, caller::ArgumentOrder},
 };
 use lang_frontend::{
     ast::{AstNode, ExpressionId, ItemId, StatementId},
@@ -25,6 +25,11 @@ use lang_frontend::{
         UnitTypeId, UnitTypeKind,
     },
 };
+
+struct BoundArguments {
+    by_parameter: [(UnitSymbolId, Span); 2],
+    order: ArgumentOrder,
+}
 
 struct Source<'a> {
     ast: &'a SyntaxAst,
@@ -317,7 +322,7 @@ impl<'a> Source<'a> {
         &self,
         id: ExpressionId,
         target: &Callee<'_>,
-    ) -> Result<[(UnitSymbolId, Span); 2], String> {
+    ) -> Result<BoundArguments, String> {
         let Expression::Call {
             callee, arguments, ..
         } = self.expression(id)?.payload()
@@ -353,7 +358,7 @@ impl<'a> Source<'a> {
                 .get_mut(arg.parameter_index())
                 .ok_or("invalid parameter index")?;
             if slot
-                .replace((sym, self.expression(actual)?.span()))
+                .replace(((sym, self.expression(actual)?.span()), arg.argument_index()))
                 .is_some()
                 || arg.mode() != ParameterMode::Borrow
                 || self.typed.symbol_type(sym) != Some(arg.parameter_type())
@@ -361,10 +366,18 @@ impl<'a> Source<'a> {
                 return Err("requires a unique exact typed Shared argument mapping".into());
             }
         }
-        let [Some(first), Some(second)] = mapping else {
+        let [Some((first, first_index)), Some((second, second_index))] = mapping else {
             return Err("unmapped Shared argument".into());
         };
-        Ok([first, second])
+        let order = match (first_index, second_index) {
+            (0, 1) => ArgumentOrder::Declaration,
+            (1, 0) => ArgumentOrder::Reversed,
+            _ => return Err("each formal must bind its own source argument".into()),
+        };
+        Ok(BoundArguments {
+            by_parameter: [first, second],
+            order,
+        })
     }
 
     fn forward(
@@ -373,7 +386,7 @@ impl<'a> Source<'a> {
         leaf: &Callee<'_>,
         wrapper_roles: &[UnitSymbolId; 2],
     ) -> Result<Forward, String> {
-        let [first, second] = self.direct_arguments(id, leaf)?;
+        let [first, second] = self.direct_arguments(id, leaf)?.by_parameter;
         let role = |symbol| {
             wrapper_roles
                 .iter()

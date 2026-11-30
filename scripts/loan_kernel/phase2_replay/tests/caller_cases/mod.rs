@@ -116,18 +116,7 @@ fn unsupported_code_cannot_publish_a_partial_verdict() {
     );
     let nested = LAST_USE.replace("Holder(\"other\")", "Holder(source.name)");
     let opaque = LAST_USE.replace("{ println(h.name) }", "{ consume(h) }");
-    let reversed = LAST_USE.replace(
-        "nameOf(source, other)",
-        "nameOf(second = other, source = source)",
-    );
-    for source in [
-        hidden_read,
-        before_loan,
-        after_conflict,
-        nested,
-        opaque,
-        reversed,
-    ] {
+    for source in [hidden_read, before_loan, after_conflict, nested, opaque] {
         assert!(replay(&source).is_err(), "{source}");
     }
 }
@@ -164,4 +153,79 @@ fn an_unrelated_owner_uses_its_own_type_and_selected_consumer_parameter() {
             parameter: at(twice.find(parameter).unwrap(), parameter),
         }
     );
+}
+
+#[test]
+fn named_order_preserves_the_selected_formal_and_the_consumed_binding() {
+    let named = "nameOf(second = other, source = source)";
+    let source = LAST_USE.replace("nameOf(source, other)", named);
+    let last = source.find("println(view)").unwrap() + "println(view)".len();
+    assert_eq!(replay(&source).unwrap(), accepted(0, last));
+
+    let other = source.replace(
+        "from source = leaf(second, source)",
+        "from second = leaf(source, second)",
+    );
+    assert_eq!(
+        replay(&other).unwrap(),
+        Outcome::Rejected {
+            code: "L0135",
+            local: 1,
+            primary: at(
+                other.find("consume(other)").unwrap() + "consume(".len(),
+                "other"
+            ),
+            origin: at(
+                other.find("second = other").unwrap() + "second = ".len(),
+                "other"
+            ),
+            parameter: at(43, "own h: Holder"),
+        }
+    );
+}
+
+#[test]
+fn repeated_named_actuals_point_to_the_first_occurrence_when_it_supplies_the_second_formal() {
+    let source = LIVE_SOURCE
+        .replace(
+            "from source = leaf(second, source)",
+            "from second = leaf(source, second)",
+        )
+        .replace(
+            "nameOf(source, other)",
+            "nameOf(second = source, source = source)",
+        );
+    let origin = source.find("second = source").unwrap() + "second = ".len();
+    let moved = source.find("consume(source)").unwrap() + "consume(".len();
+    assert_eq!(
+        replay(&source).unwrap(),
+        Outcome::Rejected {
+            code: "L0135",
+            local: 0,
+            primary: at(moved, "source"),
+            origin: at(origin, "source"),
+            parameter: at(43, "own h: Holder"),
+        }
+    );
+}
+
+#[test]
+fn different_parameter_types_follow_the_named_binding_in_reverse_order() {
+    let source = LAST_USE
+        .replace("class Holder", "class Spare(val id: Int)\nclass Holder")
+        .replace("fun leaf(", "fun consume(own x: Spare): Unit {}\nfun leaf(")
+        .replace("borrow spare: Holder", "borrow spare: Spare")
+        .replace("borrow second: Holder", "borrow second: Spare")
+        .replace("Holder(\"other\")", "Spare(3)")
+        .replace(
+            "nameOf(source, other)",
+            "nameOf(second = other, source = source)",
+        );
+    let end = source.find("println(view)").unwrap() + "println(view)".len();
+    assert_eq!(replay(&source).unwrap(), accepted(0, end));
+    let mismatched = source.replace(
+        "second = other, source = source",
+        "second = source, source = other",
+    );
+    assert!(replay(&mismatched).is_err());
 }
