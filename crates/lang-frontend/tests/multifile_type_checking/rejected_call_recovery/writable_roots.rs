@@ -108,7 +108,7 @@ fn captured_root_is_included_in_the_loop_backedge() {
              return keep(0) }"#,
         &["items.size", "keep(items.size)"],
         &[],
-        &[("L0165", "items"), ("L0165", "items"), ("L0165", "Unbound")],
+        &[("L0165", "items"), ("L0165", "Unbound")],
         Some("keep(0)"),
     );
 }

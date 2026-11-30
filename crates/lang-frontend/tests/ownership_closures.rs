@@ -469,18 +469,18 @@ fn borrowed_closure_may_stay_local_but_cannot_escape() {
 
 #[test]
 fn only_compiler_bound_cross_thread_effect_requires_transferability() {
-    let external = "class Local(val callback: () -> Unit)\n\
+    let external = "class Local(val callback: () -> Unit)\nfun observe(item: Local): Unit {}\n\
                     fun invalid(own local: Local): Unit {\n\
-                        val sent = dispatch(move { val read = local })\n\
+                        val sent = dispatch(move { observe(local) })\n\
                     }\n\
                     fun empty(): Unit { val sent = dispatch(move {}) }\n\
                     fun opaque(own callback: move () -> Unit): Unit {\n\
                         val sent = dispatch(callback)\n\
                     }";
-    let source_same_name = "class Local(val callback: () -> Unit)\n\
+    let source_same_name = "class Local(val callback: () -> Unit)\nfun observe(item: Local): Unit {}\n\
                             fun dispatch(own callback: move () -> Unit): Unit {}\n\
                             fun ordinary(own local: Local): Unit {\n\
-                                val sent = dispatch(move { val read = local })\n\
+                                val sent = dispatch(move { observe(local) })\n\
                             }";
     capability_unit::cross_thread(external, source_same_name);
 }

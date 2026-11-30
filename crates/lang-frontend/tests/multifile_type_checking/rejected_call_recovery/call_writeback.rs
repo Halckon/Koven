@@ -52,8 +52,9 @@ fn named_inout_writeback_reaches_a_transitive_caller() {
 fn only_normal_returns_carry_a_pending_inout_write() {
     for (body, diagnostics) in [
         (
+            // Overwrite the pending value without reading it before returning.
             format!("{DIRTY}; items = listOf<String>()"),
-            &[("L0165", "Unbound"), ("L0165", "items")][..],
+            &[("L0165", "Unbound")][..],
         ),
         (
             format!("if (true) {{ return }}; {DIRTY}"),

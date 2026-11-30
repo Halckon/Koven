@@ -121,15 +121,31 @@ pub(super) fn structural(text: &str) {
 pub(super) fn cross_thread(external: &str, source_same_name: &str) {
     visit(external, true, |_, _, typed, owned| {
         assert_eq!(unit_codes(owned), ["L0139", "L0139"]);
-        assert!(
-            typed
-                .calls()
-                .iter()
-                .filter(|call| !call.arguments().is_empty())
-                .all(|call| call.arguments()[0].crosses_thread())
-        );
+        let mut dispatches = 0;
+        let mut observations = 0;
+        for call in typed.calls() {
+            let [argument] = call.arguments() else {
+                panic!("one argument at each call in the fixture");
+            };
+            if matches!(
+                call.target(),
+                lang_frontend::type_checking::UnitCallTarget::External(_)
+            ) {
+                dispatches += 1;
+                assert!(argument.crosses_thread());
+            } else {
+                observations += 1;
+                assert!(!argument.crosses_thread());
+            }
+        }
+        assert_eq!((dispatches, observations), (3, 1));
     });
-    visit(source_same_name, false, |_, _, _, owned| {
+    visit(source_same_name, false, |_, _, typed, owned| {
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert_eq!(typed.calls().len(), 2);
+        assert!(typed.calls().iter().all(|call| matches!(
+            call.arguments(),
+            [argument] if !argument.crosses_thread()
+        )));
     });
 }
