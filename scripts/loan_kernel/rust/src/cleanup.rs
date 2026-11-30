@@ -20,9 +20,11 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+mod flags;
 mod origins;
 pub mod trace;
 mod uniform;
+pub use flags::{FlagWrite, ReturnFlagPlan, return_flags};
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
