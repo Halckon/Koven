@@ -19,6 +19,7 @@ mod checked_file;
 #[cfg(test)]
 mod checker;
 mod cleanup_condition;
+#[cfg(any(test, kani))]
 mod cleanup_condition_kernel;
 #[cfg(kani)]
 mod cleanup_condition_kernel_kani;

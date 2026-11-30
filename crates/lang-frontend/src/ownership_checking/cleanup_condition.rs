@@ -23,9 +23,9 @@ pub use snapshot::{
 pub struct CleanupConditionId(usize);
 
 impl CleanupConditionId {
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     pub(crate) const ALWAYS: Self = Self(0);
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     pub(crate) const NEVER: Self = Self(1);
 
     /// 返回条件表中的索引；身份只在所属产物中有效。
