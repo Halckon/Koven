@@ -71,12 +71,18 @@ class _OutsideSlice(Exception):
     pass
 
 
+class InvalidGraph(ValueError):
+    """构图器生成的图未通过结构校验。"""
+
+
 def _move(
-    expr: checker.Expr, parser: _SourceParser, visible: set[str],
+    expr: checker.Expr, parser: _SourceParser, visible: set[str], destination: ir0_graph.Place | None = None,
 ) -> ir0_graph.GraphStmt:
     if expr.kind != "move" or expr.place.fields or expr.place.root not in visible:
         raise _OutsideSlice(f"第 {expr.line} 行：仅支持显式移动当前作用域内已声明的整值局部绑定")
-    return ir0_graph.GraphStmt("Move", parser.expression_span(expr), place=ir0_graph.Place(expr.place.root))
+    kind = "Transfer" if destination is not None else "Move"
+    return ir0_graph.GraphStmt(kind, parser.expression_span(expr), place=ir0_graph.Place(expr.place.root),
+                               destination=destination)
 
 
 class _FunctionBuilder:
@@ -199,16 +205,19 @@ class _FunctionBuilder:
             if scope:
                 ops.append(ir0_graph.GraphStmt("StorageLive", span, local=stmt.name))
             expr = stmt.expr
+            destination = ir0_graph.Place(stmt.name)
             if expr.kind == "move":
-                ops.append(_move(expr, self.parser, visible))
-            elif not (expr.kind == "call" and expr.name == self.resource.name
-                      and len(expr.args) == len(self.resource.fields) and all(arg.kind == "int" for arg in expr.args)):
+                operation = _move(expr, self.parser, visible, destination)
+            elif (expr.kind == "call" and expr.name == self.resource.name
+                  and len(expr.args) == len(self.resource.fields) and all(arg.kind == "int" for arg in expr.args)):
+                operation = ir0_graph.GraphStmt("Init", span, place=destination)
+            else:
                 raise _OutsideSlice(f"第 {expr.line} 行：仅支持整值移动或以 Int 字面量构造同一资源类型")
 
             self.locals[stmt.name] = ir0_graph.LocalDecl(stmt.name, self.resource.name, scope=scope)
             visible.add(stmt.name)
             declared.append(stmt.name)
-            ops.append(ir0_graph.GraphStmt("Init", span, place=ir0_graph.Place(stmt.name)))
+            ops.append(operation)
         return block, ops, declared
 
     def build(self, fun: checker.Fun) -> ir0_graph.OwnershipGraph:
@@ -258,6 +267,6 @@ def build_graphs(source: str) -> BuildReport:
             continue
         errors = ir0_graph.verify_structure(graph)
         if errors:
-            raise ValueError(f"{name}: {', '.join(errors)}")
+            raise InvalidGraph(f"{name}: {', '.join(errors)}")
         graphs[name] = graph
     return BuildReport(graphs, unsupported)

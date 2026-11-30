@@ -210,7 +210,8 @@ class Ir1LoanTests(unittest.TestCase):
 
     def test_out_of_slice_loan_forms_and_bad_operands_stay_distinct(self):
         shared = _begin("loan", "value", "Shared", 5)
-        reserved = _begin("loan", "value", "Reserved", 5)
+        projected_reservation = G.GraphStmt("LoanBegin", _span(5), place=G.Place("value", ("field",)),
+                                           loan="loan", loan_kind="Reserved")
         activate = G.GraphStmt("LoanActivate", _span(7), loan="loan")
         projection = G.GraphStmt("LoanBegin", _span(9), place=G.Place("value", ("field", "nested")),
                                  loan="projected", loan_kind="Shared")
@@ -220,7 +221,7 @@ class Ir1LoanTests(unittest.TestCase):
                                loan_kind="Shared", parent_loan="loan")
         bad_end = G.GraphStmt("LoanEnd", _span(11), place=G.Place("value"), loan="loan")
         for ops, expected in (
-            ((reserved,), "unsupported"), ((shared, activate), "unsupported"),
+            ((projected_reservation,), "unsupported"), ((shared, activate), "invalid-graph"),
             ((projection,), "unsupported"), ((exclusive_projection,), "unsupported"),
             ((shared, reborrow), "unsupported"),
             ((shared, bad_end), "invalid-graph"), ((shared, _begin("loan", "other", "Shared", 13)), "invalid-graph"),

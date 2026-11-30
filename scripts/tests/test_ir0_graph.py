@@ -201,8 +201,8 @@ class Ir0GraphTests(unittest.TestCase):
         conflict_errs = IR0.verify_ir2_invariants(build(end_shared_before_activate=False))
         self.assertTrue(any("TWO_PHASE_ACTIVATE_CONFLICT" in e for e in conflict_errs))
 
-    def test_shadow_diff_blocks_ir3_switch_until_all_diffs_categorized(self):
-        """IR0 §2.5 #3：生产检查器与图参考检查器存在未归因差异时禁止 IR3 切换权威，全部归入四类后放行。"""
+    def test_shadow_diff_distinguishes_classification_from_a_closed_difference(self):
+        """构图缺陷留在账本中，单独批准的放宽须可追溯。"""
         prod = {
             "ok_case": IR0.DiagnosticOutcome("ok_case", True),
             "span_diff": IR0.DiagnosticOutcome("span_diff", False, ("E_MOVE",), IR0.Span(10, 15)),
@@ -213,18 +213,42 @@ class Ir0GraphTests(unittest.TestCase):
             "span_diff": IR0.DiagnosticOutcome("span_diff", False, ("E_MOVE",), IR0.Span(10, 18)),
             "relaxed": IR0.DiagnosticOutcome("relaxed", True),
         }
-        blocked = IR0.evaluate_shadow_diff(prod, graph, {"relaxed": "ApprovedRelaxation"})
-        self.assertFalse(blocked.ir3_switch_allowed)
+        approved = {"relaxed": "decision-123"}
+        blocked = IR0.evaluate_shadow_diff(prod, graph, {"relaxed": "ApprovedRelaxation"},
+                                          expected_cases=prod, approval_refs=approved)
+        self.assertFalse(blocked.passes_differential_gate)
         self.assertEqual(("span_diff",), blocked.unexplained)
 
-        allowed = IR0.evaluate_shadow_diff(
+        classified = IR0.evaluate_shadow_diff(
             prod,
             graph,
             {"span_diff": "GraphBuilderBug", "relaxed": "ApprovedRelaxation"},
+            expected_cases=prod, approval_refs=approved,
         )
-        self.assertTrue(allowed.ir3_switch_allowed)
-        self.assertEqual(1, allowed.matched)
-        self.assertEqual((), allowed.unexplained)
+        self.assertFalse(classified.passes_differential_gate)
+        self.assertEqual(1, classified.matched)
+        self.assertEqual((), classified.unexplained)
+
+        graph["span_diff"] = prod["span_diff"]
+        unapproved = IR0.evaluate_shadow_diff(prod, graph, {"relaxed": "ApprovedRelaxation"}, expected_cases=prod)
+        self.assertFalse(unapproved.passes_differential_gate)
+        closed = IR0.evaluate_shadow_diff(prod, graph, {"relaxed": "ApprovedRelaxation"},
+                                         expected_cases=prod, approval_refs=approved)
+        self.assertTrue(closed.passes_differential_gate)
+        self.assertEqual((("relaxed", "decision-123"),), closed.approved)
+
+    def test_shadow_diff_requires_results_from_both_engines_for_the_declared_scope(self):
+        case = {"case": IR0.DiagnosticOutcome("case", True)}
+        self.assertFalse(IR0.evaluate_shadow_diff({}, {}, expected_cases=()).passes_differential_gate)
+        self.assertFalse(IR0.evaluate_shadow_diff(case, case).passes_differential_gate)
+        missing = IR0.evaluate_shadow_diff(case, {}, {"case": "ApprovedRelaxation"},
+                                          expected_cases=("case", "absent"), approval_refs={"case": "decision-123"})
+        self.assertFalse(missing.passes_differential_gate)
+        self.assertEqual(("absent", "case"), missing.not_compared)
+        self.assertEqual((), missing.approved)
+        unexpected = IR0.evaluate_shadow_diff(case, case, expected_cases=("other",))
+        self.assertFalse(unexpected.passes_differential_gate)
+        self.assertEqual(("case",), unexpected.unexpected)
 
 
 if __name__ == "__main__":
