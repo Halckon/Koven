@@ -153,7 +153,11 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 独立 L0 另用[直接构造的图](../../scripts/tests/test_ir1_reborrow.py)验证单层整值重借。父独占 loan 在所有可达前驱都须有效，才可授予同根的子 Shared 或 Exclusive 权限。子借用的冲突检查仅跳过授予它权限的父 loan，仍检查活跃兄弟。父先结束或父子根不同归错图。`Inout` 重借的返回延续与真实类型化 Unit 的重借输入另行验收。
 
-共享父借用可继续授予同根的单层 Shared。即使调用者的原槽为 `var`，从 Shared 父借用请求 Exclusive 仍报 `LOAN_IMMUTABLE`。[原生对照语料](../../scripts/loan_kernel/differential_cases/shared-parent-reborrow.ko)从同一父借用读取两次，两个固定编译器均输出两次 `original`，接着输出 `done` 和析构的 `original`。把第一次读取改成 `edit(&held)`，两者均在 `&` 报 L0134，两个标签分别指向 `held` 的声明和选中的 `inout` 形参。再将父形参及调用实参改为独占，替换成功，输出顺序为 `original → replacement → done → replacement`。运行 `python3 -m scripts.tests.test_ir1_reborrow --compiler <kovenc>` 可重放三例。多层或带投影的普通重借仍在此切片范围外。
+共享父借用可继续授予同根的单层 Shared。即使调用者的原槽为 `var`，从 Shared 父借用请求 Exclusive 仍报 `LOAN_IMMUTABLE`。[原生对照语料](../../scripts/loan_kernel/differential_cases/shared-parent-reborrow.ko)从同一父借用读取两次，两个固定编译器均输出两次 `original`，接着输出 `done` 和析构的 `original`。把第一次读取改成 `edit(&held)`，两者均在 `&` 报 L0134，两个标签分别指向 `held` 的声明和选中的 `inout` 形参。再将父形参及调用实参改为独占，替换成功，输出顺序为 `original → replacement → done → replacement`。运行 `python3 -m scripts.tests.test_ir1_reborrow --compiler <kovenc>` 可重放三例。该整值基线另有以下一级字段扩展。
+
+[普通字段重借差分](../../scripts/loan_kernel/ir1_projected_reborrow.py)固定于 `169f1dd7eb508dc395c893b0435cfa40b3aa4053`，运行 `python3 -m scripts.loan_kernel.ir1_projected_reborrow --compiler /path/to/kovenc`。宿主给出按普通 class 类型索引的字段声明，图在整值父 loan 的权限内比较子字段路径。两份固定 v1 工件各匹配四例。同次调用可借读 `left` 并借写 `right`；两次访问同一字段报 L0135，只读父借用或只读字段报 L0134。三个拒例均核对编译器主位置和两个标签。变换父权限、两个字段的可写性、两个子借用的权限及第二次借用的字段，64 份源码在每份编译器上均为 21 份接受、43 份拒绝，拒例首个错误码与图一致。类型与字段来自手工见证，多级重借与真实类型化 Unit 仍待验。
+
+两份固定工件对该正例分别执行 `kovenc run`，均退出 2，stdout 为空，原生 lowering 报 `UnsupportedNode`。目前只能重放静态借用结论。
 
 [整值接收者探针](../../scripts/loan_kernel/ir1_receiver_calls.py)对照固定 `kovenc` 与独立图。接收者先取得独占准入并保留权限，实参期间结束的临时共享读允许激活，持续到激活的共享实参和求值期间的整值移动均被拒绝。三例判定一致，两条拒绝均核对冲突实参与接收者的字节区间。另有固定编译器对照和图测试确认，保留前已存在的同根共享 loan 会在创建保留时阻止接收者取得权限。探针限整值可变接收者和普通返回。
 
@@ -165,7 +169,7 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 |---|---|---|
 | 调用期 loan 与合流 | 按实参源码顺序建立借用。同次调用后续实参移动被借用的根触发冲突，普通返回后可再次移动。图合流时，任一可达前驱上的活跃 loan 都参与冲突判断，公共 `LoanEnd` 在全部可达前驱上验证。见 [调用期 Loan](../guide/10-ownership-borrowing-drop.md#所有者参数绑定与调用期-loan)与[图上 loan 回归](../../scripts/tests/test_ir1_loans.py)。 | 当前 `.lk` 构图覆盖声明明确的直接同步调用及正常返回边。单来源借用返回已有中立图两方对照，真实类型化 Unit 的参数绑定仍待取证。 |
 | 存储生命周期 | CFG 在 `StorageDead` 前结束该存储上的全部 loan，正常返回无遗留活跃借用。缺失的结束标记归错图，用户移动冲突保留为语义拒绝。见 [L0 存储校验](../../scripts/loan_kernel/ir1_ownership.py)。 | 图上存储结束的形状证据和 IR2 的析构义务分开验证。当前结果仅覆盖可达块。 |
-| Place 重叠与类型能力 | `Place` 根与一层普通字段采用前缀重叠。共享字段与整根移动冲突，另一根的移动通过。字段身份及参数类型先由离线构图器查声明。语料中的普通 `class` 按 `MoveOnly` 对照。见 [Place 规则](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵)与 [Copyable 判定](../guide/11-copyability-layout-construction.md#封闭的-copyable-判定)。 | 生产 Place 需要已解析的稳定根和投影身份。索引、投影重借、多层字段、真实 Unit 类型资格和通用能力查询待验。 |
+| Place 重叠与类型能力 | `Place` 根与一层普通字段采用前缀重叠。共享字段与整根移动冲突，另一根的移动通过。字段身份及参数类型先由离线构图器查声明。语料中的普通 `class` 按 `MoveOnly` 对照。见 [Place 规则](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵)与 [Copyable 判定](../guide/11-copyability-layout-construction.md#封闭的-copyable-判定)。 | 生产 Place 需要已解析的稳定根和投影身份。索引、超出一级普通字段的投影重借、多层字段、真实 Unit 类型资格和通用能力查询待验。 |
 | 输入资格与诊断位置 | 固定编译器使用公开 `kovenc check`，参考 checker 使用固定演算。图端从同一份演算语料独立建立借用事件并分析。两处主次字节锚点在固定编译器和图之间比较，参考 checker 对照规则与源码行。见 [差分运行器](../../scripts/loan_kernel/kernel_differential.py)。 | `.lk` 是有界离线语料。真实 Phase 2 产物接入后还要对照文件、调用身份及同码异因的分类。 |
 
 本节是现有 Loan 切片的 A02/A03 定向复审。Phase A 要求的全量规则矩阵及其他原型的独立深审另有验收范围。
