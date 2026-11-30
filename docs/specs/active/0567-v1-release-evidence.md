@@ -80,10 +80,16 @@ GitHub 报告原始 artifact 保留至 2026-12-03 10:18 SGT。本片不将原始
 Linux sanitizer [同次 CI job](https://github.com/Halckon/Koven/actions/runs/46340044170/job/141589780379)
 的 artifact `15342428095` 中 `compiler-sha.stdout` 为完整基点。其 `acceptance.txt` 记录了
 ASan 开/关及 LSan 开/关的检测控制、一个 Map fixture 和十二种 provider/入口组合。
-两个已可运行的 V1 程序尚未接入 sanitizer。首片后续应以真实 conformance 源码和 stdout
-为输入，复用现有真实 IR 导出及 Linux ASan/LSan 装配，对每个程序分别用 single/project
-两个入口生成原始及 ASan 标注 IR，记录源码、project 变换、IR 及工具身份。
-保留现有能检出错误的对照，四个程序/入口组合分别核退出 0、stdout 逐字节相同及 stderr 为空。
+该次基点运行早于两个 V1 程序的接入。当前分支从原始 conformance 源码和 `expected.txt`
+导出 `raii_state_machine`、`varint_codec` 的四组 verified LLVM，保留原始 IR、ASan 标注 IR、
+源码、期望和项目变换 SHA-256。两个程序均使用真实标准库 Result 和 Display 来源。single
+以 `main.ko` 进入 rooted Unit，project 使用 `package app` 变换和 `src/app/main.ko` 对应的
+`src` 根及 `app/main.ko` 逻辑路径。公开 CLI 的项目加载和入口选择由 conformance job 验证。
+Rust 导出给全部 LLVM 定义添加 ASan 属性。现有 Linux 门保留检出错误的对照，分别核验
+`Session.apply` 和 `Reader.next` 在两种输入下的实际 LLVM 定义中出现访存检查，并将核验过的
+同一份 IR 编译、链接。
+工具身份、命令和运行产物随 CI 留存。ASan 和独立 LSan 各自要求退出 0、stdout 与
+`expected.txt` 逐字节相同及 stderr 为空。
 完整矩阵与剩余八个程序需要后续实现以及同提交双宿主运行证据。
 
 | 验收项 | 检查 | 实测结果 |
@@ -92,5 +98,7 @@ ASan 开/关及 LSan 开/关的检测控制、一个 Map fixture 和十二种 pr
 | 拒绝双方同缺与同宿主 | `python3 -m unittest scripts.tests.test_conformance_gate scripts.tests.test_conformance_audit` | 红测复现旧选样验证放行，严格模式拒绝缺项及同宿主，19 项自测通过 |
 | 结构、生成物与空白检查 | `python3 scripts/check_docs.py`、`git diff --check` | 通过，重生成 Oracle 审计账本字节不变 |
 | Z9 迁移 | 分离目标期望与暂时登记 | 待实施 |
-| V1 程序 sanitizer | Linux 两程序两模式 ASan/LSan | 待实施与运行 |
+| V1 程序脚本回归 | `python3 -m unittest discover -s scripts/tests -p 'test_check_native_sanitizers.py'` | macOS 24 项通过，Linux 专用 `/proc` 实测一项跳过 |
+| V1 程序普通运行对照 | 基点 macOS 预览包的 `kovenc build` 与执行，single/project | 四组均退出 0，stdout 与 `expected.txt` 逐字节相同，stderr 为空 |
+| V1 程序 sanitizer | `python3 scripts/check_native_sanitizers.py --linux --artifacts <new-directory>` | 已接入两程序两种 rooted Unit 输入。本机精确 Rust 导出编译中，Linux x86_64 动态验收待 CI |
 | 本分支正式验收 | 分支精确 head CI 与独立审查 | 待核 |
