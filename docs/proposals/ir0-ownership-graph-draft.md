@@ -214,6 +214,19 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
 
+原生复验保留相同的 `main`，按 `moved` 和 `retained` 两次调用分别观察资源。下表每行都从原始 `.ko` 单独修改，两份固定编译器的 `check` / `run` 退出码一致。成功行仅列 `deinit` 打印的资源名，次序为实际执行次序。
+
+| 对原始源码的修改 | 退出码 | `atJoin(true)` 的析构 | `atJoin(false)` 的析构 |
+|---|---|---|---|
+| 保留单臂消费和共同出口 | 2 / 2 | 无原生执行 | 无原生执行 |
+| 将 `consume(original)` 改为 `println("keep")` | 0 / 0 | unrelated → original | unrelated → original |
+| 在 `else` 中也调用 `consume(original)` | 0 / 0 | original → unrelated | original → unrelated |
+| 将消费改为局部转移 `val moved = original` 后打印 `"transfer"` | 2 / 2 | 无原生执行 | 无原生执行 |
+| 在原消费后打印 `"join"` 并立即 `return` | 0 / 0 | original → unrelated | unrelated → original |
+| 把 `original` 改为 `var`，在原消费后执行 `original = Resource("replacement")` | 0 / 0 | original → unrelated → replacement | unrelated → original |
+
+两行状态 2 均报告上述 deferred codegen facts。提前返回对照验证了两个独立出口上的次数与次序。重初始化对照验证了原生执行可以在同一出口析构不同初始化点的资源，此情形超出 Rust 单身份条件摘要的表示范围。
+
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 
 按[演进总纲之十三](evolution-13-implementation-roadmap.md) §6（2026-11-11 用户决定：v1 之后每个阶段各用一份路线图文件，在该阶段入口条件满足时建立），现行 `scripts/gen_roadmap.py` 只读取单一 `docs/roadmap/v1.json`。未来立 Spec 扩展该脚本时固定以下约束：
