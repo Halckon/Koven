@@ -18,6 +18,22 @@
 | KB7 裸内存 | [U0 硬门槛证据账本](u0-ub-harness-evidence.md)（`checker.py` + `Z48.lk`、`u0_raw_model.py`、`u1_layout_ffi_model.py`、`u0_sanitizer_harness.py`、`u0_al8_backend_attrs.py`、`u0_memory_model.py`、`u0_tr4_audit_scope.py`） | 已在主参考检查器与独立原型中验证 AL1/AL2/AL6/AL7/AL8、MM1–MM7、TR2–TR4、FFI1/FFI3 与 UB2–UB4/UB6(TSan)/UB9–UB11 预 U1 代理套件；U0 仍留 `docs/proposals/` 待正式评审签核 |
 | KB9 编译期求值 | `scripts/loan_kernel/kb9_const_eval_model.py`（图上封闭编译期求值器） | 已覆盖 CFG 步数上限、Int32 溢出/除零、纯内存 `value class` 静态构造与运行时副作用拒绝；另含 `ve_simd_target_model.py`（VE1–VE3） |
 
+### 1.1 现行语义与候选模型的对照入口
+
+以下对照用于选择离线语料。正反例需先按引用的 Guide 规则确定预期，再核对真实 `.ko` 与演算 `.lk` 是否表达同一行为。候选场景继续使用其模型的规则与预期。
+
+| 基底 | 现行 v0.47 对照入口 | 首批对照与候选边界 |
+|---|---|---|
+| KB1 值与析构义务 | [双轨析构和 ASAP](../guide/10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型) | `test_drop_plan` 的条件清理、字段析构次序与手写错误计划可用于挑选用例；候选 `open`、任意部分移出和可路由失败需要各自的规则与映射。 |
+| KB2 Place 与 Loan | [参数与调用期 Loan](../guide/10-ownership-borrowing-drop.md#所有者参数绑定与调用期-loan)、[Place 重叠](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵) | 从整值 Move/Copy、再次使用及普通同步借用起步。`test_loan_kernel` 有方法接收者的两阶段正反对照；索引、重借及接收者应各自核对映射。 |
+| KB3 Origin | [普通借用结果与显式局部绑定](../guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)、[普通闭包捕获](../guide/07-calls-lambdas-closures.md#capture-身份与普通闭包) | 可选唯一 `from` 来源、绑定、逃逸拒绝和真实 loan 结束。`test_origin_accounting` 的多源视图、可存储来源和 `flows` 合同留在候选档位。 |
+| KB4 结构能力 | [四值 Copyable 判定](../guide/11-copyability-layout-construction.md#封闭的-copyable-判定)、[Transferable](../guide/10-ownership-borrowing-drop.md#transferable) | `test_capability` 含四值、结构与上界对照。v1 的内建身份和泛型替换应独立核对，可声明能力和 `Shareable` 属于候选。 |
+| KB5 类型抽象 | [泛型 Litmus](../guide/15-conformance-and-staging.md#litmus-6-泛型接口与单态化) | `test_coherence_unit_model` 的接口产物失效及语言版本隔离属于候选；现行泛型实例化另取真实 Unit 用例。 |
+| KB6 内部可变单元 | [Place 重叠与冲突矩阵](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵) | 现行对照用普通 Borrow/Inout 与重叠拒绝。演算 §15 的 `cell` 作为候选类型保存。 |
+| KB7 裸内存 | [Phase 边界](../guide/15-conformance-and-staging.md#phase-边界) | U0 别名、弱内存和宿主专项继续由 [U0 证据账本](u0-ub-harness-evidence.md)跟踪。 |
+| KB8 帧挂起 | [Phase 边界](../guide/15-conformance-and-staging.md#phase-边界) | `test_ir5_suspend_frame_transform` 的帧稳定性、挂起限制和销毁次序属于候选。 |
+| KB9 编译期求值 | [const val 阶段交接](../guide/15-conformance-and-staging.md#const-val-的阶段交接) | `test_kb9_const_eval_model` 的图上循环和步数界限属于候选。现行 `const val` 单独按其封闭语法选例。 |
+
 ## 2. 排期的原则
 
 未覆盖项分两类处理（2026-11-15）：
