@@ -1,4 +1,4 @@
-"""离线 .lk 整值构图，从语法树保留移动、分支、循环与 UTF-8 字节位置。
+"""离线 .lk 整值构图，保留移动、控制流、同步调用借用及 UTF-8 字节位置。
 
 共享演算的解析规则。产物只具备结构校验资格，所有权、借用和析构仍需分析。
 """
@@ -60,6 +60,9 @@ class _SourceParser(checker.Parser):
         start, _ = self.statement_tokens[id(stmt)]
         return self.condition_spans[start]
 
+    def expression_span(self, expr: checker.Expr) -> ir0_graph.Span:
+        return self.span(*self.expression_tokens[expr.site])
+
     def span(self, start: int, end: int) -> ir0_graph.Span:
         return ir0_graph.Span(self.token_spans[start].start, self.token_spans[end - 1].end)
 
@@ -73,13 +76,13 @@ def _move(
 ) -> ir0_graph.GraphStmt:
     if expr.kind != "move" or expr.place.fields or expr.place.root not in visible:
         raise _OutsideSlice(f"第 {expr.line} 行：仅支持显式移动当前作用域内已声明的整值局部绑定")
-    start, end = parser.expression_tokens[expr.site]
-    return ir0_graph.GraphStmt("Move", parser.span(start, end), place=ir0_graph.Place(expr.place.root))
+    return ir0_graph.GraphStmt("Move", parser.expression_span(expr), place=ir0_graph.Place(expr.place.root))
 
 
 class _FunctionBuilder:
-    def __init__(self, resource: checker.ClassDecl, parser: _SourceParser):
+    def __init__(self, resource: checker.ClassDecl, trusted: dict[str, checker.Fun], parser: _SourceParser):
         self.resource = resource
+        self.trusted = trusted
         self.parser = parser
         self.locals: dict[str, ir0_graph.LocalDecl] = {}
         self.blocks: dict[str, ir0_graph.BasicBlock] = {}
@@ -124,6 +127,54 @@ class _FunctionBuilder:
         self._lower_scope(stmt.body, body_entry, visible, header, condition)
         return exit_block
 
+    def _lower_call(
+        self, expr: checker.Expr, block: str, ops: list[ir0_graph.GraphStmt], visible: set[str],
+    ) -> tuple[str, list[ir0_graph.GraphStmt]]:
+        signature = self.trusted.get(expr.name)
+        if expr.kind != "call" or signature is None or expr.name in visible:
+            raise _OutsideSlice(f"第 {expr.line} 行：仅支持直接调用未被遮蔽的 trusted 声明")
+        if (signature.result != ("", "Unit") or signature.owner or signature.suspend or signature.tparams
+                or signature.sources or signature.flows or len(signature.params) != len(expr.args)
+                or not any(mode == "borrow" for mode, _, _ in signature.params)
+                or any(mode not in ("borrow", "own") for mode, _, _ in signature.params)):
+            raise _OutsideSlice(f"第 {expr.line} 行：调用须匹配同步 Unit 签名及 borrow/own 参数")
+
+        loans = []
+        for (mode, _, parameter_type), arg in zip(signature.params, expr.args):
+            if mode == "own":
+                if parameter_type != self.resource.name:
+                    raise _OutsideSlice(f"第 {arg.line} 行：own 参数须匹配整值局部类型")
+                ops.append(_move(arg, self.parser, visible))
+                continue
+            if arg.kind != "ref" or arg.mut or arg.place is None or arg.place.root not in visible:
+                raise _OutsideSlice(f"第 {arg.line} 行：borrow 须显式共享借用作用域内的整值局部或其字段")
+            fields = tuple(arg.place.fields)
+            if len(fields) > 1:
+                raise _OutsideSlice(f"第 {arg.line} 行：borrow 仅支持一层普通字段投影")
+            operand_type = self.resource.name
+            if fields:
+                field = self.resource.field(fields[0])
+                if field is None:
+                    raise _OutsideSlice(f"第 {arg.line} 行：borrow 字段 {fields[0]} 未声明")
+                operand_type = field[2]
+            if operand_type != parameter_type:
+                raise _OutsideSlice(f"第 {arg.line} 行：borrow 实参与参数类型不匹配")
+            loan = f"L{arg.site}"
+            ops.append(ir0_graph.GraphStmt(
+                "LoanBegin", self.parser.expression_span(arg), place=ir0_graph.Place(arg.place.root, fields),
+                loan=loan, loan_kind="Shared",
+            ))
+            loans.append(loan)
+
+        continuation, _ = self._new_block()
+        start, end = self.parser.expression_tokens[expr.site]
+        self._finish(block, ops, ir0_graph.GraphTerminator(
+            "Call", self.parser.span(start, end), normal_bb=continuation,
+        ))
+        # Unit 结果和无来源合同的签名让实参 loan 在正常返回处一并结束。
+        return_span = self.parser.span(end - 1, end)
+        return continuation, [ir0_graph.GraphStmt("LoanEnd", return_span, loan=loan) for loan in reversed(loans)]
+
     def lower(
         self, body: list[checker.Stmt], block: str, visible: set[str], scope: int,
     ) -> tuple[str, list[ir0_graph.GraphStmt], list[str]]:
@@ -136,8 +187,11 @@ class _FunctionBuilder:
             if stmt.kind == "while":
                 block, ops = self._lower_while(stmt, block, ops, visible), []
                 continue
+            if stmt.kind == "call":
+                block, ops = self._lower_call(stmt.expr, block, ops, visible)
+                continue
             if stmt.kind != "val":
-                raise _OutsideSlice(f"第 {stmt.line} 行：仅支持 val 初始化、if (*) 和 while (*)，实际为 {stmt.kind}")
+                raise _OutsideSlice(f"第 {stmt.line} 行：不支持语句 {stmt.kind}")
             if stmt.name in self.locals:
                 raise _OutsideSlice(f"第 {stmt.line} 行：不支持重复声明局部绑定 {stmt.name}")
 
@@ -168,9 +222,9 @@ class _FunctionBuilder:
 
 
 def _build_function(
-    fun: checker.Fun, classes: dict[str, checker.ClassDecl], parser: _SourceParser,
+    fun: checker.Fun, classes: dict[str, checker.ClassDecl], trusted: dict[str, checker.Fun], parser: _SourceParser,
 ) -> ir0_graph.OwnershipGraph:
-    if (fun.params or fun.trusted or fun.deinit_of or fun.owner or fun.tparams or fun.suspend
+    if (fun.params or fun.deinit_of or fun.owner or fun.tparams or fun.suspend
             or fun.flows or fun.sources or fun.result[0] or fun.ret is None):
         raise _OutsideSlice("仅支持无参数、按值返回且有函数体的普通同步函数")
 
@@ -181,19 +235,24 @@ def _build_function(
         or any(kind or ty != "Int" for kind, _, ty in resource.fields)
     ):
         raise _OutsideSlice("仅支持由 Int 字段组成的普通资源类")
+    if len({name for _, name, _ in resource.fields}) != len(resource.fields):
+        raise _OutsideSlice(f"{resource.name} 的字段名须唯一")
 
-    return _FunctionBuilder(resource, parser).build(fun)
+    return _FunctionBuilder(resource, trusted, parser).build(fun)
 
 
 def build_graphs(source: str) -> BuildReport:
-    """生成支持的函数图，其余函数附原因；语法错误由共享 Parser 报告。"""
+    """生成函数体的图，范围外函数体附原因；trusted 声明仅提供签名。"""
     parser = _SourceParser(source)
     classes, functions, _ = parser.program()
+    trusted = {name: fun for name, fun in functions.items() if fun.trusted and name not in classes}
     graphs: dict[str, ir0_graph.OwnershipGraph] = {}
     unsupported: dict[str, str] = {}
     for name, fun in functions.items():
+        if fun.trusted:
+            continue
         try:
-            graph = _build_function(fun, classes, parser)
+            graph = _build_function(fun, classes, trusted, parser)
         except _OutsideSlice as error:
             unsupported[name] = str(error)
             continue

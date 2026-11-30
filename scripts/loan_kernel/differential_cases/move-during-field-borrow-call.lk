@@ -1,0 +1,10 @@
+class Resource(id: Int)
+
+fun inspect(borrow first: Int, own second: Resource): Unit trusted
+
+fun transfer(): Resource {
+    val original = Resource(1)
+    val unrelated = Resource(2)
+    inspect(&original.id, move original)
+    return move unrelated
+}

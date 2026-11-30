@@ -1,7 +1,7 @@
-"""对照固定兼容基线与 Python 原型的局部整值移动语料。
+"""对照固定兼容基线与 Python 原型的局部整值移动和借用语料。
 
 比较固定编译器、参考检查器和独立所有权图对整值移动的判定与主诊断位置。
-规则映射只适用于这里的直线、分支合流及循环回边语料。
+规则映射只适用于这里的直线、分支合流、循环回边与同步调用语料。
 
 使用以下命令从 V1_REVISION 的干净源码树构建对照编译器。
 
@@ -38,8 +38,11 @@ RULE_REFS = [
 CASES = (
     "move-to-local", "use-after-move", "move-other-owner-before-join", "use-after-conditional-move",
     "fresh-owner-on-loop-backedge", "use-after-loop-backedge",
+    "move-after-shared-call", "move-during-shared-call",
+    "move-after-field-borrow-call", "move-during-field-borrow-call",
 )
 REJECT_LINES = {"use-after-move": 6, "use-after-conditional-move": 9, "use-after-loop-backedge": 8}
+BORROW_REJECT_ANCHORS = {"move-during-shared-call": "original", "move-during-field-borrow-call": "original.id"}
 GRAPH_FILES = ("ir0_graph.py", "ir1_straight_line.py", "ir1_ownership.py")
 
 
@@ -88,7 +91,7 @@ def v1_check(compiler, source):
                 "diagnostics": records,
             }
         return {"verdict": "ERROR", "reason": "exit 1 without a compiler error diagnostic"}
-    if any(record["code"] != "L0131" for record in errors):
+    if any(record["code"] not in ("L0131", "L0135") for record in errors):
         return {
             "verdict": "OUT_OF_SCOPE",
             "reason": "compiler reported a diagnostic outside the pilot rule mapping",
@@ -106,7 +109,7 @@ def prototype_check(source):
         return {"verdict": "ERROR", "reason": f"{type(error).__name__}: {error}"}
 
     diagnostics = [{"rule": rule, "line": line, "message": message} for rule, line, message in records]
-    if any(rule != "K8" for rule, _, _ in records):
+    if any(rule not in ("K8", "K1") for rule, _, _ in records):
         return {
             "verdict": "OUT_OF_SCOPE",
             "reason": "prototype reported a diagnostic outside the pilot rule mapping",
@@ -135,23 +138,41 @@ def graph_check(source):
         return {"verdict": "OUT_OF_SCOPE", "reason": result.detail}
     if result.verdict not in ("accept", "reject"):
         return {"verdict": "ERROR", "reason": result.detail}
-    return {
-        "verdict": result.verdict.upper(),
-        "diagnostics": [
-            {"code": diagnostic.code, "local": diagnostic.local,
-             "byte_start": diagnostic.span.start, "byte_end": diagnostic.span.end}
-            for diagnostic in result.diagnostics
-        ],
-    }
+    diagnostics = []
+    for diagnostic in result.diagnostics:
+        record = {
+            "code": diagnostic.code, "local": diagnostic.local,
+            "byte_start": diagnostic.span.start, "byte_end": diagnostic.span.end,
+        }
+        if diagnostic.conflict_span is not None:
+            record["conflict_span"] = {
+                "byte_start": diagnostic.conflict_span.start, "byte_end": diagnostic.conflict_span.end,
+            }
+        diagnostics.append(record)
+    return {"verdict": result.verdict.upper(), "diagnostics": diagnostics}
 
 
-def source_span(source, line, token):
+def source_span(source, line, token, prefix=b""):
     lines = source.read_bytes().splitlines(keepends=True)
-    if line > len(lines) or lines[line - 1].count(token) != 1:
+    anchor = prefix + token
+    if not 1 <= line <= len(lines) or lines[line - 1].count(anchor) != 1:
         return None
-    offset = lines[line - 1].index(token)
+    offset = lines[line - 1].index(anchor) + len(prefix)
     start = sum(map(len, lines[:line - 1])) + offset
     return offset + 1, start, start + len(token)
+
+
+def matches_v1_location(location, source, line, token, prefix=b""):
+    location_span = source_span(source, line, token, prefix)
+    if location_span is None or not isinstance(location, dict):
+        return False
+    column, byte_start, byte_end = location_span
+    return (
+        location.get("source") == source.name
+        and location.get("start") == {"line": line, "column": column}
+        and location.get("end") == {"line": line, "column": column + len(token)}
+        and (location.get("byte_start"), location.get("byte_end")) == (byte_start, byte_end)
+    )
 
 
 def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, expected):
@@ -160,29 +181,38 @@ def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, exp
     graph_errors = graph["diagnostics"]
     if (len(v1_errors), len(model_errors), len(graph_errors)) != (1, 1, 1):
         return False
-    primary = v1_errors[0].get("primary")
-    if not isinstance(primary, dict):
-        return False
     line = expected["source_line"]
     token = expected["source_token"].encode("ascii")
-    v1_span = source_span(koven_source, line, token)
     graph_span = source_span(prototype_source, line, b"move " + token)
-    if v1_span is None or graph_span is None:
+    if graph_span is None:
         return False
-    column, byte_start, byte_end = v1_span
     _, graph_start, graph_end = graph_span
+    graph_expected = {
+        "code": expected["graph_code"], "local": expected["source_token"],
+        "byte_start": graph_start, "byte_end": graph_end,
+    }
+    primary_prefix = b""
+    if expected["diagnostic_class"] == "move-while-borrowed":
+        primary_prefix = b", "
+        borrowed = expected["borrow_source"].encode("ascii")
+        labels = v1_errors[0].get("details", [])
+        if not isinstance(labels, list) or not any(
+            isinstance(label, dict) and label.get("kind") == "label"
+            and matches_v1_location(label.get("location"), koven_source, line, borrowed, b"inspect(")
+            for label in labels
+        ):
+            return False
+        loan_span = source_span(prototype_source, line, b"&" + borrowed)
+        if loan_span is None:
+            return False
+        _, loan_start, loan_end = loan_span
+        graph_expected["conflict_span"] = {"byte_start": loan_start, "byte_end": loan_end}
     return (
         v1_errors[0]["code"] == expected["v1_code"]
-        and primary.get("source") == koven_source.name
-        and primary.get("start") == {"line": line, "column": column}
-        and primary.get("end") == {"line": line, "column": column + len(token)}
-        and (primary.get("byte_start"), primary.get("byte_end")) == (byte_start, byte_end)
+        and matches_v1_location(v1_errors[0].get("primary"), koven_source, line, token, primary_prefix)
         and model_errors[0]["rule"] == expected["prototype_rule"]
         and model_errors[0]["line"] == line
-        and graph_errors[0] == {
-            "code": expected["graph_code"], "local": expected["source_token"],
-            "byte_start": graph_start, "byte_end": graph_end,
-        }
+        and graph_errors[0] == graph_expected
     )
 
 
@@ -198,6 +228,12 @@ def compare_case(case_id, compiler):
             "verdict": "REJECT", "diagnostic_class": "use-after-move",
             "v1_code": "L0131", "prototype_rule": "K8", "graph_code": "MOVE_UNAVAILABLE",
             "source_line": REJECT_LINES[case_id], "source_token": "original",
+        }
+    elif case_id in BORROW_REJECT_ANCHORS:
+        expected = {
+            "verdict": "REJECT", "diagnostic_class": "move-while-borrowed",
+            "v1_code": "L0135", "prototype_rule": "K1", "graph_code": "LOAN_CONFLICT",
+            "source_line": 8, "source_token": "original", "borrow_source": BORROW_REJECT_ANCHORS[case_id],
         }
     compared = all(result["verdict"] in ("ACCEPT", "REJECT") for result in (v1, model, graph))
     d1_match = all(result["verdict"] == expected["verdict"] for result in (v1, model, graph))
@@ -241,7 +277,7 @@ def main(argv=None):
         "profile": "V1_COMPAT",
         "v1": {"target_source_revision": V1_REVISION, "executable_sha256": compiler_sha256},
         "prototype": {"revision": V1_REVISION, "model_sha256": MODEL_DIGESTS, "python": platform.python_version()},
-        "graph_prototype": {"scope": "offline-whole-value-ownership", "source_sha256": graph_digests},
+        "graph_prototype": {"scope": "offline-whole-value-ownership-and-loans", "source_sha256": graph_digests},
         "v2": {"status": "not_implemented"},
         "host": {"system": platform.system(), "machine": platform.machine()},
         "summary": {
