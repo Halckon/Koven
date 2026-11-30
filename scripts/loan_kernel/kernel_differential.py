@@ -15,6 +15,7 @@
 """
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -44,6 +45,8 @@ CASES = (
 REJECT_LINES = {"use-after-move": 6, "use-after-conditional-move": 9, "use-after-loop-backedge": 8}
 BORROW_REJECT_ANCHORS = {"move-during-shared-call": "original", "move-during-field-borrow-call": "original.id"}
 GRAPH_FILES = ("ir0_graph.py", "ir1_straight_line.py", "ir1_ownership.py")
+ENGINES = ("v1", "prototype", "graph")
+COMPARABLE_VERDICTS = ("ACCEPT", "REJECT")
 
 
 def sha256(path):
@@ -54,7 +57,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def v1_check(compiler, source):
+def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
     try:
         result = subprocess.run(
             [str(compiler), "--message-format=json", "check", source.name],
@@ -91,7 +94,7 @@ def v1_check(compiler, source):
                 "diagnostics": records,
             }
         return {"verdict": "ERROR", "reason": "exit 1 without a compiler error diagnostic"}
-    if any(record["code"] not in ("L0131", "L0135") for record in errors):
+    if any(record["code"] not in ownership_codes for record in errors):
         return {
             "verdict": "OUT_OF_SCOPE",
             "reason": "compiler reported a diagnostic outside the pilot rule mapping",
@@ -131,11 +134,15 @@ def graph_check(source):
         if len(graph_build.graphs) != 1:
             return {"verdict": "ERROR", "reason": "expected one function graph for the pilot fixture"}
         result = ir1_ownership.analyze(next(iter(graph_build.graphs.values())))
+    except ir1_straight_line.InvalidGraph as error:
+        return {"verdict": "INVALID_GRAPH", "reason": str(error)}
     except Exception as error:
         return {"verdict": "ERROR", "reason": f"{type(error).__name__}: {error}"}
 
     if result.verdict == "unsupported":
         return {"verdict": "OUT_OF_SCOPE", "reason": result.detail}
+    if result.verdict == "invalid-graph":
+        return {"verdict": "INVALID_GRAPH", "reason": result.detail}
     if result.verdict not in ("accept", "reject"):
         return {"verdict": "ERROR", "reason": result.detail}
     diagnostics = []
@@ -153,13 +160,15 @@ def graph_check(source):
 
 
 def source_span(source, line, token, prefix=b""):
+    """Return the one-based scalar column and half-open UTF-8 byte range."""
     lines = source.read_bytes().splitlines(keepends=True)
     anchor = prefix + token
     if not 1 <= line <= len(lines) or lines[line - 1].count(anchor) != 1:
         return None
     offset = lines[line - 1].index(anchor) + len(prefix)
+    column = len(lines[line - 1][:offset].decode("utf-8")) + 1
     start = sum(map(len, lines[:line - 1])) + offset
-    return offset + 1, start, start + len(token)
+    return column, start, start + len(token)
 
 
 def matches_v1_location(location, source, line, token, prefix=b""):
@@ -167,10 +176,11 @@ def matches_v1_location(location, source, line, token, prefix=b""):
     if location_span is None or not isinstance(location, dict):
         return False
     column, byte_start, byte_end = location_span
+    end_column = column + len(token.decode("utf-8"))
     return (
         location.get("source") == source.name
         and location.get("start") == {"line": line, "column": column}
-        and location.get("end") == {"line": line, "column": column + len(token)}
+        and location.get("end") == {"line": line, "column": end_column}
         and (location.get("byte_start"), location.get("byte_end")) == (byte_start, byte_end)
     )
 
@@ -182,7 +192,7 @@ def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, exp
     if (len(v1_errors), len(model_errors), len(graph_errors)) != (1, 1, 1):
         return False
     line = expected["source_line"]
-    token = expected["source_token"].encode("ascii")
+    token = expected["source_token"].encode("utf-8")
     graph_span = source_span(prototype_source, line, b"move " + token)
     if graph_span is None:
         return False
@@ -194,7 +204,7 @@ def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, exp
     primary_prefix = b""
     if expected["diagnostic_class"] == "move-while-borrowed":
         primary_prefix = b", "
-        borrowed = expected["borrow_source"].encode("ascii")
+        borrowed = expected["borrow_source"].encode("utf-8")
         labels = v1_errors[0].get("details", [])
         if not isinstance(labels, list) or not any(
             isinstance(label, dict) and label.get("kind") == "label"
@@ -235,11 +245,25 @@ def compare_case(case_id, compiler):
             "v1_code": "L0135", "prototype_rule": "K1", "graph_code": "LOAN_CONFLICT",
             "source_line": 8, "source_token": "original", "borrow_source": BORROW_REJECT_ANCHORS[case_id],
         }
-    compared = all(result["verdict"] in ("ACCEPT", "REJECT") for result in (v1, model, graph))
-    d1_match = all(result["verdict"] == expected["verdict"] for result in (v1, model, graph))
+    verdicts = {name: result["verdict"] for name, result in zip(ENGINES, (v1, model, graph))}
+    uncompared_by = {
+        name: verdict for name, verdict in verdicts.items() if verdict not in COMPARABLE_VERDICTS
+    }
+    compared = not uncompared_by
+    d1_match = compared and all(verdict == expected["verdict"] for verdict in verdicts.values())
     d2_match = None
     if expected["verdict"] == "REJECT" and d1_match:
         d2_match = matches_diagnostic(v1, model, graph, koven, prototype, expected)
+    if uncompared_by:
+        status = "not_compared"
+    elif len(set(verdicts.values())) != 1:
+        status = "verdict_mismatch"
+    elif not d1_match:
+        status = "expectation_mismatch"
+    elif d2_match is False:
+        status = "diagnostic_mismatch"
+    else:
+        status = "matched"
     prototype_hash = sha256(prototype)
     return {
         "case_id": case_id,
@@ -251,7 +275,9 @@ def compare_case(case_id, compiler):
         "d1_compared": compared,
         "d1_match": d1_match,
         "d2_match": d2_match,
-        "matched": d1_match and d2_match is not False,
+        "comparison_status": status,
+        "uncompared_by": uncompared_by,
+        "matched": status == "matched",
     }
 
 
@@ -273,8 +299,9 @@ def main(argv=None):
         print(str(error), file=sys.stderr)
         return 2
     report = {
-        "schema_version": 2,
+        "schema_version": 4,
         "profile": "V1_COMPAT",
+        "d2_scope": {"prototype": {"compared_fields": ["rule", "line"], "cause_verified": False}},
         "v1": {"target_source_revision": V1_REVISION, "executable_sha256": compiler_sha256},
         "prototype": {"revision": V1_REVISION, "model_sha256": MODEL_DIGESTS, "python": platform.python_version()},
         "graph_prototype": {"scope": "offline-whole-value-ownership-and-loans", "source_sha256": graph_digests},
@@ -283,9 +310,14 @@ def main(argv=None):
         "summary": {
             "applicable": len(cases),
             "compared": sum(case["d1_compared"] for case in cases),
+            "not_compared": sum(not case["d1_compared"] for case in cases),
             "diagnostics_compared": sum(case["d2_match"] is not None for case in cases),
             "matched": sum(case["matched"] for case in cases),
             "unmatched": sum(not case["matched"] for case in cases),
+            "comparison_outcomes": dict(Counter(case["comparison_status"] for case in cases)),
+            "engine_outcomes": {
+                name: dict(Counter(case[name]["verdict"] for case in cases)) for name in ENGINES
+            },
         },
         "cases": cases,
     }
