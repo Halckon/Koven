@@ -257,6 +257,8 @@ class KernelDifferential(unittest.TestCase):
         })
         outcomes = [
             (1, out_of_scope, "OUT_OF_SCOPE"),
+            (1, json.dumps({**json.loads(out_of_scope), "version": True}), "ERROR"),
+            (1, json.dumps({**json.loads(out_of_scope), "version": 1.0}), "ERROR"),
             (1, warning, "OUT_OF_SCOPE"),
             (0, warning, "ERROR"),
             (1, "invalid json", "ERROR"),
@@ -340,6 +342,14 @@ class KernelDifferential(unittest.TestCase):
                 "end": {"line": 2, "column": 12}, "byte_start": 14, "byte_end": 19,
             }
             self.assertTrue(differential.matches_v1_location(location, source, 2, token, b"move "))
+            # JSON 的整数、布尔和浮点是不同的线协议值，即使 Python 的 == 会接受等值替换。
+            for key in ("byte_start", "byte_end"):
+                malformed = {**location, key: float(location[key])}
+                self.assertFalse(differential.matches_v1_location(malformed, source, 2, token, b"move "))
+            for key in ("start", "end"):
+                for axis in ("line", "column"):
+                    malformed = {**location, key: {**location[key], axis: float(location[key][axis])}}
+                    self.assertFalse(differential.matches_v1_location(malformed, source, 2, token, b"move "))
             wrong_column = {**location, "end": {"line": 2, "column": 13}}
             self.assertFalse(differential.matches_v1_location(wrong_column, source, 2, token, b"move "))
             wrong_byte_end = {**location, "byte_end": 18}
