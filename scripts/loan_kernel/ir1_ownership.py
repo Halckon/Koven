@@ -195,8 +195,9 @@ def _validate_slice(
             return OwnershipResult("invalid-graph", detail=f"LoanBegin {loan_id} 没有可达的父借用 {loan.parent}")
         if parent.place.root != loan.place.root:
             return OwnershipResult("invalid-graph", detail=f"LoanBegin {loan_id} 与父借用须为同根")
-        if parent.kind != "Exclusive" or parent.parent is not None or parent.place.projections or loan.place.projections:
-            unsupported = unsupported or f"LoanBegin {loan_id} 超出单层整值 Inout 重借切片"
+        if (parent.kind not in ("Shared", "Exclusive") or parent.parent is not None
+                or parent.place.projections or loan.place.projections):
+            unsupported = unsupported or f"LoanBegin {loan_id} 超出单层整值重借切片"
     for name, local in sorted(graph.locals.items()):
         if graph.borrow_return is not None:
             if local.mode != "Borrow" or local.scope or local.is_temp:
@@ -228,9 +229,11 @@ def _check_access(
     stmt: ir0_graph.GraphStmt, local: str, unavailable: set[str], active: set[str], reserved: set[str],
     loans: dict[str, _Loan],
 ) -> OwnershipDiagnostic | None:
-    if (stmt.kind == "LoanBegin" and stmt.loan_kind == "Exclusive" and stmt.parent_loan is None
-            and not loans[stmt.loan].mutable):
-        return OwnershipDiagnostic("LOAN_IMMUTABLE", local, stmt.span)
+    if stmt.kind == "LoanBegin" and stmt.loan_kind == "Exclusive":
+        # 重借的权限来自直接父借用；即使调用者的槽可变，Shared 形参仍只能只读转借。
+        writable = loans[stmt.loan].mutable if stmt.parent_loan is None else loans[stmt.parent_loan].kind == "Exclusive"
+        if not writable:
+            return OwnershipDiagnostic("LOAN_IMMUTABLE", local, stmt.span)
     if stmt.kind in ("Move", "Transfer", "LoanBegin") and local in unavailable:
         code = "LOAN_UNAVAILABLE" if stmt.kind == "LoanBegin" else "MOVE_UNAVAILABLE"
         return OwnershipDiagnostic(code, local, stmt.span)
