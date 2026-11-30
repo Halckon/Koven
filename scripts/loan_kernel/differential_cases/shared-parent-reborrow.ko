@@ -1,0 +1,14 @@
+class Token(val name: String) {
+    deinit() { println(this.name) }
+}
+fun read(borrow value: Token): Unit { println(value.name) }
+fun edit(inout value: Token): Unit { value = Token("replacement") }
+fun relay(borrow held: Token): Unit {
+    read(held)
+    read(held)
+}
+fun main(): Unit {
+    var item = Token("original")
+    relay(item)
+    println("done")
+}
