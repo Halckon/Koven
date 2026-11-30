@@ -201,6 +201,8 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
         if bb is None:
             errors.append(f"STRUCT_BLOCK: 悬空基本块引用 {bb_id}")
             continue
+        if bb.block_id != bb_id:
+            errors.append(f"STRUCT_BLOCK_ID: CFG 块 {bb_id} 自报 ID {bb.block_id}")
         for idx, stmt in enumerate(bb.stmts):
             if stmt.kind not in STMT_KINDS:
                 errors.append(f"STRUCT_STMT: {bb_id}[{idx}] 未知语句 {stmt.kind}")

@@ -313,4 +313,5 @@ class Ir1CleanupTests(unittest.TestCase):
         conflicting = {name: replace(block, block_id="reused") for name, block in graph.blocks.items()}
         result = cleanup.plan_cleanup(replace(graph, blocks=conflicting))
         self.assertEqual("invalid-graph", result.verdict)
+        self.assertEqual("BLOCK_ID_MISMATCH", result.code)
         self.assertFalse(result.actions)

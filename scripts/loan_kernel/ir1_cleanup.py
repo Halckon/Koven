@@ -38,6 +38,8 @@ def _reachable_dag(
     if ownership.verdict != "accept":
         detail = ownership.detail or "所有权分析拒绝了输入图"
         code = "OWNERSHIP_REJECT" if ownership.verdict == "reject" else "OWNERSHIP_INPUT"
+        if ownership.verdict == "invalid-graph" and detail.startswith("STRUCT_BLOCK_ID:"):
+            code = "BLOCK_ID_MISMATCH"
         return CleanupResult(ownership.verdict, code=code, detail=detail)
 
     blocks = {}
@@ -49,8 +51,6 @@ def _reachable_dag(
         if name in blocks:
             continue
         block = blocks[name] = graph.blocks[name]
-        if block.block_id != name:
-            return CleanupResult("invalid-graph", code="BLOCK_ID_MISMATCH", detail=f"CFG 块 {name} 自报 ID {block.block_id}")
         if block.terminator.kind not in ("Goto", "Branch", "Return"):
             return CleanupResult("unsupported", code="UNSUPPORTED_TERMINATOR", detail=block.terminator.kind)
         for stmt in block.stmts:
