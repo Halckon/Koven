@@ -24,7 +24,7 @@
 
 **用完整 Git commit 固定基线。** 从 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 建一个干净的 detached worktree，得到同一份原型、语料、预期和相对路径。tag 可以作为查找用的别名，证据记录写其解引用后的完整提交 SHA。重放命令和档位沿用 [#518 基线](https://github.com/Halckon/Koven/pull/518) 已验口径。
 
-对照编译器单独记录源码 commit、二进制 SHA-256 和必要的宿主/工具链。现有差分报告会记录哈希；比较其他已核实的编译器时，用可选 `--compiler-revision <完整 SHA>` 填入来源提交。参考演算修订和报告格式保持独立。编译器构建来源由构建记录核实。两份 macOS arm64 工件及各自的 `build.json` 保存在主 checkout 的 Git 忽略目录 `.local-artifacts/offline-kernel/sha256/<sha256>/`，重放依赖对应 LLVM 运行环境。
+对照编译器单独记录源码 commit、二进制 SHA-256 和必要的宿主/工具链。现有差分报告会记录哈希；比较其他已核实的编译器时，用可选 `--compiler-revision <完整 SHA>` 填入来源提交。参考演算修订和报告格式保持独立。编译器构建来源由构建记录核实。P0 首轮的两份 macOS arm64 工件及各自的 `build.json` 保存在主 checkout 的 Git 忽略目录 `.local-artifacts/offline-kernel/sha256/<sha256>/`，重放依赖对应 LLVM 运行环境。
 
 v1 推进时，先在同一套图、语料和预期上重放旧、新两份编译器，记录接受、拒绝、诊断位置或工具失败的变化。随后把需要更新的语料和预期另提交，保留旧 SHA 供历史重放。两次构建间若没有编译器源码和依赖变化，结果用于验证对照工件轮换；编译器行为变化后的兼容性另验。
 
@@ -69,7 +69,18 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 | 历史 | `5d9796386b09a5a513270e3e1a468f542920c33d` / `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52` | 判定 10/10，拒绝诊断 5/5。 |
 | 候选 | `7c90d95cd58c89404e4cf23fe7753bf3974709dd` / `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f` | 判定 10/10，拒绝诊断 5/5，报告记录候选修订。 |
 
-两次构建的 `crates/`、`Cargo.toml` 和 `Cargo.lock` 相同，实测覆盖了工件身份迁移。随后 v1 源码演进的兼容性仍需用新编译器重放。条件析构主例的原生 `deferred codegen facts` 继续保留，属于另一个验收范围。 [条件析构记录](https://github.com/Halckon/Koven/pull/519)
+两次构建的 `crates/`、`Cargo.toml` 和 `Cargo.lock` 相同，实测覆盖了工件身份迁移。不同编译器源码的对照见下一节。条件析构主例的原生 `deferred codegen facts` 继续保留，属于另一个验收范围。 [条件析构记录](https://github.com/Halckon/Koven/pull/519)
+
+### 编译器源码变化后的重放
+
+保留 #518 的十例、参考模型和图源码，用 `bdd9c69cafda659ea5b5f00ededc283bc9b7c937` 的差分入口传入实际的 `--compiler-revision`。从下表两个 Git 提交独立取出干净源码，在 macOS arm64 上用 Rust 1.96.0、LLVM 21.1.8、`CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --offline -p lang-cli --bin kovenc` 重建。两个提交的 `crates/` 内容不同。每次重放的对应输入摘要一致。本轮的本地构建记录以 `build-<源码提交>.json` 命名；#526 合入点复用了首轮历史工件的二进制哈希。
+
+| 编译器源码提交 | 实际二进制 SHA-256 | #518 判定 / 拒例诊断 | caller 分支 / 一级字段重借 |
+|---|---|---|---|
+| `bff0be0eef54f5d18b2581f1d2ee5301ee609570`（较早主干） | `f581b8de85ea2625a665600a150e4b1ab44623ffb6b26b58dde0a1cdd9277b72` | 10/10、5/5 | 4/4、4/4 |
+| `387614cdd27b201846d351a65388621b8ff8ee3f`（#526 合入点） | `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52` | 10/10、5/5 | 4/4、4/4 |
+
+扩展各有一例接受、三例拒绝。caller 在 `0234e3636a628f3e5fae3b174c1587608307eff3` 运行 `ir1_caller_branches --rust-replay`，字段重借在 `169f1dd7eb508dc395c893b0435cfa40b3aa4053` 运行 `ir1_projected_reborrow`。命令以 `python3 -m scripts.loan_kernel.<模块>` 启动并传入 `--compiler <工件路径>`。两个固定工件对条件析构主例的 `check` 和 `run` 均退出 2，原因为 `ownership analysis contains deferred codegen facts`。该项单独记录。[caller 重放源码](https://github.com/Halckon/Koven/tree/0234e3636a628f3e5fae3b174c1587608307eff3/scripts/loan_kernel) · [字段重借源码](https://github.com/Halckon/Koven/tree/169f1dd7eb508dc395c893b0435cfa40b3aa4053/scripts/loan_kernel)
 
 ## P1 首片输入和交接
 
@@ -127,7 +138,21 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 | 10 | 414.96 µs，1,024 条路径 | 0.79 µs，1 条路径 | 1.79 µs，1 个返回块 |
 | 11 | 0.38 µs，预检超限 | 0.79 µs，1 条路径 | 1.79 µs，1 个返回块 |
 
-[出口一致性测试](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)按返回块对小图的全量枚举计划分组，核对完整动作序列及分歧判定。含单臂消费资源的条件析构仍需逐路径取证。
+[出口一致性测试](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)按返回块对小图的全量枚举计划分组，核对完整动作序列及分歧判定。
+
+若某个槽只在部分路径持有资源，`cleanup::conditional_returns(&checked)` 可按返回块交付条件动作。每条持有路径须指向同一初始化点。调用方按当前 owner 的占用情况执行 `IfOwned`，始终持有的槽执行 `Always`，两类动作一起按逆声明序排列。若同一槽在出口可能持有两个不同的初始化身份，查询报告范围外。30 个槽各自经过一次独立条件消费时，91 块图有 2³⁰ 条返回路径，回归核对了一个出口的 30 个条件动作，以及选定路径实际保留的 15 个资源。运行时标志的生成和更新仍待验证。 [原生对照](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
+
+## 一层 Shared 包装的被调方来源
+
+Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核对该字段的实例化归属与结果类型，并对照 leaf 声明的来源形参。对 wrapper 的一或两个正常返回，按每个调用的实参位置映射这同一个字段。全部返回都符合各自的 `from` 声明时，才交付 wrapper 的来源证明。两个 Shared 实参可引用同一个 wrapper 形参。资料由宿主手工给定，包括稳定字段、借用形参身份和完整出口集。
+
+[真实语料对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)验证了两个 L0162 的主、关联位置。错误 leaf 返回指向 `119..129` 的字段表达式及 `70..78` 的形参。错误 wrapper 分支指向 `291..311` 的转发调用及 `151..157` 的形参。两个含 caller 的例子共享同一份合法的被调方来源；caller 是否在借用存活时移动该来源，需另外核验。
+
+用 P0 两份固定 `kovenc` 重放以下命令，静态差分各 4/4。另将 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko)复制至临时目录分别执行 `kovenc run wrapper-origin-last-use.ko`，两者均退出 2、stdout 为空，报 `native object UnsupportedSource: frontend lowering failed with UnsupportedNode`。此样例的原生输出和执行时来源仍是缺口。
+
+```sh
+python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
+```
 
 ## P2 扩展证据与迁移边界
 
@@ -143,7 +168,22 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 [四份源码的 Rust 对照](../../scripts/loan_kernel/rust/tests/field_values.rs)直接引用已有语料，手工提供声明身份并核对源码字节。两份固定编译器各有两个接受和两个拒绝。L0132 的主区间、字段声明、所选形参分别为 `182..187`、`45..50`、`79..97`。L0131 的主区间、此前整值移动和当前形参分别为 `234..240`、`212..216`、`130..144`。真实 Phase 2 的类型及声明输入仍是后续接入工作。
 
+字段探针要求声明和操作数的源码区间非空，直线用途按源码顺序排列。将上例 `212..216` 的整值移动与 `234..240` 的字段读取对调，Python 返回 `invalid-input`，Rust 返回 `Failure::Invalid`；二者均在检查移动语义前发现输入错序。相邻用途允许首尾相接，各声明的位置独立核对。Python 的手写输入只提供区间，Rust 会另外核对输入源长度。 [输入回归](../../scripts/tests/test_ir1_field_moves.py)
+
 在 Python 既有工作列表上计数，带词法资源的循环样例求值 3 个块，#518 的回边拒绝样例求值 7 次、合流状态增长 3 次。循环前串联 1、4、8 个菱形分别求值 6、15、27 次；这些图的最大工作队列均为 2。有限轨迹只证明对应运行。一般循环清理、跨 Unit 包装、真实 Phase 2 接入，以及提交生产 ADR 的准入条件留待后续阶段。
+
+### 一层 Shared 包装的原生对照
+
+以 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko) 为输入，两份 P0 固定编译器都接受静态检查。原样运行均退出 2，stdout 为空，报 `frontend lowering failed with UnsupportedNode`。保留同样的 owner 构造、两次消费和字段打印，即使去掉借用返回函数、将 `println(view)` 改为直接读取字段，仍可观察到相同的工具错误。仅凭这条错误不能定位失败的 lowering 节点。
+
+[原生重放入口](../../scripts/tests/test_ir1_wrapper_origins.py)在临时目录把 `consume` 的函数体从打印 `h.name` 改为打印固定的 `"taken"`。对照保留一层 wrapper、稳定字段、显式结果绑定，以及最后使用前后各一次整值交付。交换 wrapper 两个 caller 实参时，同时调整两次消费的 owner。两份固定编译器和离线判定分别重放两种顺序，四次原生运行均退出 0、stderr 为空，标准输出逐字节吻合。
+
+| wrapper 实参 | 使用前、后消费的 owner | 原生输出顺序 |
+|---|---|---|
+| `source, other` | `other`、`source` | taken → borrowed → taken |
+| `other, source` | `source`、`other` | taken → other → taken |
+
+从仓库根目录运行 `python3 -m scripts.tests.test_ir1_wrapper_origins --compiler <kovenc>`。这两次成功取证单独计数。原样例的工具错误继续保留；这里的运行结果只覆盖使用固定标记的消费函数。
 
 本轮本地验收在 macOS arm64 上通过 Rust 25 项单元测试、5 项宿主集成测试、rustfmt 和全 target Clippy。专用工作流列出的 Python 39 组测试在 3.9.6 和 3.12.13 上各通过 360 项，均无跳过。以上为本地结果。
 

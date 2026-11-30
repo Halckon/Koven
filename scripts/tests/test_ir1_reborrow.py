@@ -1,8 +1,13 @@
-"""离线图上单层整值 Inout 重借。"""
+"""离线图上单层整值重借的权限和生命周期。"""
 
+import argparse
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.loan_kernel import ir0_graph as G, ir1_ownership as own
+from scripts.loan_kernel import kernel_differential as diff
 
 
 def _span(start):
@@ -82,18 +87,52 @@ class Ir1ReborrowTests(unittest.TestCase):
         self.assertIn("LoanBegin", result.detail)
         self.assertFalse(result.diagnostics)
 
+    def test_shared_parent_outlives_its_child_until_explicitly_ended(self):
+        for end_parent in (True, False):
+            with self.subTest(end_parent=end_parent):
+                tail = ((_end("parent", 9), _access("Move", 11)) if end_parent else
+                        (_access("Move", 11), _end("parent", 13)))
+                graph = _graph(
+                    _block("entry", _access("Init", 1), _begin("parent", "Shared", 3),
+                           _begin("child", "Shared", 5, parent="parent"), kind="Call", normal_bb="after"),
+                    _block("after", _end("child", 7), *tail),
+                )
+                result = own.analyze(graph)
+                self.assertEqual("accept" if end_parent else "reject", result.verdict)
+                diagnostics = () if end_parent else (own.OwnershipDiagnostic(
+                    "LOAN_CONFLICT", "value", _span(11), _span(3),
+                ),)
+                self.assertEqual(diagnostics, result.diagnostics)
+
+    def test_shared_parent_cannot_grant_exclusive_access_even_to_a_mutable_owner(self):
+        for sibling in (False, True):
+            with self.subTest(sibling=sibling):
+                begin = (_begin("sibling", "Shared", 5, parent="parent"),) if sibling else ()
+                end = (_end("sibling", 11),) if sibling else ()
+                graph = _graph(_block(
+                    "entry", _access("Init", 1), _begin("parent", "Shared", 3), *begin,
+                    _begin("child", "Exclusive", 7, parent="parent"), _end("child", 9), *end, _end("parent", 13),
+                ))
+                result = own.analyze(graph)
+                self.assertEqual("reject", result.verdict)
+                self.assertEqual((own.OwnershipDiagnostic("LOAN_IMMUTABLE", "value", _span(7)),),
+                                 result.diagnostics)
+
     def test_parent_cannot_end_when_a_child_may_still_be_active(self):
-        graph = _graph(
-            _block("entry", _access("Init", 1), _begin("parent", "Exclusive", 3), kind="Branch", targets=("left", "right")),
-            _block("left", _begin("child", "Shared", 5, parent="parent"), kind="Goto", target="join"),
-            _block("right", kind="Goto", target="join"),
-            _block("join", _end("parent", 9)),
-        )
-        result = own.analyze(graph)
-        self.assertEqual("invalid-graph", result.verdict)
-        self.assertIn("LoanEnd", result.detail)
-        self.assertIn("child", result.detail)
-        self.assertFalse(result.diagnostics)
+        for parent, child in (("Exclusive", "Shared"), ("Shared", "Shared"), ("Shared", "Exclusive")):
+            with self.subTest(parent=parent, child=child):
+                graph = _graph(
+                    _block("entry", _access("Init", 1), _begin("parent", parent, 3),
+                           kind="Branch", targets=("left", "right")),
+                    _block("left", _begin("child", child, 5, parent="parent"), kind="Goto", target="join"),
+                    _block("right", kind="Goto", target="join"),
+                    _block("join", _end("parent", 9)),
+                )
+                result = own.analyze(graph)
+                self.assertEqual("invalid-graph", result.verdict)
+                self.assertIn("LoanEnd", result.detail)
+                self.assertIn("child", result.detail)
+                self.assertFalse(result.diagnostics)
 
     def test_missing_parent_ended_parent_and_wrong_root_are_graph_errors(self):
         init = _access("Init", 1)
@@ -102,7 +141,11 @@ class Ir1ReborrowTests(unittest.TestCase):
         for ops, detail in (
             ((init, child, _end("child", 9)), "STRUCT_LOAN"),
             ((init, parent, _end("parent", 5), child, _end("child", 9)), "父借用"),
+            ((init, _begin("parent", "Shared", 3), _end("parent", 5),
+              _begin("child", "Exclusive", 7, parent="parent"), _end("child", 9)), "父借用"),
             ((init, parent, _begin("child", "Shared", 7, parent="parent", place=G.Place("other"))), "同根"),
+            ((init, _begin("parent", "Shared", 3),
+              _begin("child", "Exclusive", 7, parent="parent", place=G.Place("other"))), "同根"),
         ):
             with self.subTest(detail=detail):
                 result = own.analyze(_graph(_block("entry", *ops)))
@@ -110,17 +153,75 @@ class Ir1ReborrowTests(unittest.TestCase):
                 self.assertIn(detail, result.detail)
                 self.assertFalse(result.diagnostics)
 
-    def test_multi_level_shared_parent_and_projected_reborrows_remain_outside_slice(self):
+    def test_multi_level_reserved_and_projected_reborrows_remain_outside_slice(self):
         init = _access("Init", 1)
         parent = _begin("parent", "Exclusive", 3)
-        for tail in (
-            (_begin("child", "Exclusive", 5, parent="parent"), _begin("grandchild", "Shared", 7, parent="child")),
-            (_begin("child", "Shared", 5, parent="parent", place=G.Place("value", ("field",))),),
+        shared = _begin("parent", "Shared", 3)
+        field = G.Place("value", ("field",))
+        for loans in (
+            (parent, _begin("child", "Exclusive", 5, parent="parent"), _begin("grandchild", "Shared", 7, parent="child")),
+            (shared, _begin("child", "Shared", 5, parent="parent"), _begin("grandchild", "Shared", 7, parent="child")),
+            (parent, _begin("child", "Shared", 5, parent="parent", place=field)),
+            (_begin("parent", "Shared", 3, place=field), _begin("child", "Shared", 5, parent="parent")),
+            (_begin("parent", "Reserved", 3), _begin("child", "Shared", 5, parent="parent")),
+            (shared, _begin("child", "Reserved", 5, parent="parent")),
         ):
-            with self.subTest(tail=tail):
-                result = own.analyze(_graph(_block("entry", init, parent, *tail)))
+            with self.subTest(loans=loans):
+                result = own.analyze(_graph(_block("entry", init, *loans)))
                 self.assertEqual("unsupported", result.verdict)
                 self.assertFalse(result.diagnostics)
-        shared = _begin("parent", "Shared", 3)
-        child = _begin("child", "Shared", 5, parent="parent")
-        self.assertEqual("unsupported", own.analyze(_graph(_block("entry", init, shared, child))).verdict)
+
+
+def compare_native(compiler):
+    """按已选父子权限构图，与固定编译器的真实调用和源码锚点对照。"""
+    compiler = compiler.resolve(strict=True)
+    source = diff.CORPUS / "shared-parent-reborrow.ko"
+    shared = source.read_text(encoding="utf-8")
+    calls = "    read(held)\n    read(held)"
+    if shared.count(calls) != 1:
+        raise ValueError("语料应包含连续两次只读重借")
+    denied = shared.replace(calls, "    edit(&held)\n    read(held)")
+    exclusive = denied.replace("relay(borrow held", "relay(inout held").replace("relay(item)", "relay(&item)")
+    print(f"kovenc SHA-256 {diff.sha256(compiler)}", flush=True)
+    for parent, child, text, output in (
+        ("Shared", "Shared", shared, b"original\noriginal\ndone\noriginal\n"),
+        ("Shared", "Exclusive", denied, None),
+        ("Exclusive", "Exclusive", exclusive, b"original\nreplacement\ndone\nreplacement\n"),
+    ):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / source.name
+            path.write_text(text, encoding="utf-8")
+            token = b"&" if child == "Exclusive" else b"held"
+            prefix = b"edit(" if child == "Exclusive" else b"read("
+            _, start, end = diff.source_span(path, 7, token, prefix)
+            events = (_access("Init", 1), _begin("parent", parent, 3),
+                      _begin("first", child, start, parent="parent"), _end("first", end),
+                      _begin("second", "Shared", end + 1, parent="parent"), _end("second", end + 2),
+                      _end("parent", end + 3))
+            graph = own.analyze(_graph(_block("entry", *events)))
+            verdict = diff.v1_check(compiler, path, ownership_codes=("L0134",))
+            if output is None:
+                expected = own.OwnershipDiagnostic("LOAN_IMMUTABLE", "value", G.Span(start, end))
+                if graph.verdict != "reject" or graph.diagnostics != (expected,) or verdict["verdict"] != "REJECT":
+                    raise AssertionError((graph, verdict))
+                diagnostic, = verdict["diagnostics"]
+                locations = [item["location"] for item in diagnostic["details"] if item["kind"] == "label"]
+                anchors = [(6, b"held", b"borrow "), (5, b"inout value: Token", b"edit(")]
+                if (not diff.matches_v1_location(diagnostic["primary"], path, 7, token, prefix)
+                        or len(locations) != len(anchors)
+                        or not all(any(diff.matches_v1_location(loc, path, *anchor) for loc in locations)
+                                   for anchor in anchors)):
+                    raise AssertionError(diagnostic)
+            else:
+                if graph.verdict != "accept" or verdict["verdict"] != "ACCEPT":
+                    raise AssertionError((graph, verdict))
+                ran = subprocess.run([str(compiler), "run", path.name], cwd=directory, capture_output=True, timeout=60)
+                if (ran.returncode, ran.stdout, ran.stderr) != (0, output, b""):
+                    raise AssertionError((ran.returncode, ran.stdout, ran.stderr))
+            print(f"{parent} -> {child}: {verdict['verdict']}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=compare_native.__doc__)
+    parser.add_argument("--compiler", type=Path, required=True)
+    compare_native(parser.parse_args().compiler)
