@@ -142,6 +142,14 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 若某个槽只在部分路径持有资源，`cleanup::conditional_returns(&checked)` 可按返回块交付条件动作。每条持有路径须指向同一初始化点。调用方按当前 owner 的占用情况执行 `IfOwned`，始终持有的槽执行 `Always`，两类动作一起按逆声明序排列。若同一槽在出口可能持有两个不同的初始化身份，查询报告范围外。30 个槽各自经过一次独立条件消费时，91 块图有 2³⁰ 条返回路径，回归核对了一个出口的 30 个条件动作，以及选定路径实际保留的 15 个资源。运行时标志的生成和更新仍待验证。 [原生对照](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
 
+### 同一返回槽的多个初始化来源
+
+`cleanup::return_resources(&checked)` 按出口和 owner 汇总所有可能的初始化点，并报告到达该出口的每条路径是否都持有资源。合流取来源并集，整值转移保留来源，消费移除当前槽。只有查询来源时才保留完整集合。各槽独立汇总，要确定某条具体路径上实际持有的资源组合，可用 `plan_path` 重放。
+
+同一槽经过 30 次可选重初始化，有 2³⁰ 条路径和 31 个可能的初始化点。定向回归核对了这 31 个身份及全路径持有，完整路径计划则命中 4096 个路径前缀预算。重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_resources::`。 [来源查询回归](../../scripts/loan_kernel/rust/tests/return_resources/mod.rs)
+
+在已有重初始化原生对照中，一臂消费原资源后构造替代资源，另一臂保留原资源。两份固定编译器的 `check` 和 `run` 均成功，10 行输出与冻结结果逐字节一致。共同出口先释放无关资源，随后分别释放替代资源或原资源。原始单臂消费主例的原生缺口继续记在 §2.10。 [重初始化样例与预期](https://github.com/Halckon/Koven/tree/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases) · [条件析构主例](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
+
 ## 一层 Shared 包装的被调方来源
 
 Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核对该字段的实例化归属与结果类型，并对照 leaf 声明的来源形参。对 wrapper 的一或两个正常返回，按每个调用的实参位置映射这同一个字段。全部返回都符合各自的 `from` 声明时，才交付 wrapper 的来源证明。两个 Shared 实参可引用同一个 wrapper 形参。资料由宿主手工给定，包括稳定字段、借用形参身份和完整出口集。

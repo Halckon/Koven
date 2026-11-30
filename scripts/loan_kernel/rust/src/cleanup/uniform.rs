@@ -26,27 +26,36 @@ impl From<ResourceId> for Slot {
     }
 }
 
-impl Slot {
+// 缺少前驱槽意味着该前驱的所有路径均为空。第一个可达前驱直接移交整张槽表。
+pub(super) trait ReturnSlot: From<ResourceId> + Clone {
+    fn merge_predecessor(&mut self, other: Option<&Self>);
+}
+
+impl ReturnSlot for Slot {
     // 缺键代表整条前驱路径上为空。Multiple 表示出现过不同 Init，加入空槽也不能恢复身份。
-    fn join(self, other: Option<Self>) -> Self {
+    fn merge_predecessor(&mut self, other: Option<&Self>) {
         use Slot::{Known, MaybeOwned, Multiple};
-        match (self, other) {
+        *self = match (*self, other.copied()) {
             (left, Some(right)) if left == right => left,
             (Known(r) | MaybeOwned(r), None) => MaybeOwned(r),
             (Known(a), Some(MaybeOwned(b))) | (MaybeOwned(a), Some(Known(b))) if a == b => {
                 MaybeOwned(a)
             }
             _ => Multiple,
-        }
+        };
     }
 }
 
-fn merge(existing: &mut BTreeMap<LocalId, Slot>, other: &BTreeMap<LocalId, Slot>) {
+fn merge<S: ReturnSlot>(existing: &mut BTreeMap<LocalId, S>, other: &BTreeMap<LocalId, S>) {
     for (owner, slot) in existing.iter_mut() {
-        *slot = slot.join(other.get(owner).copied());
+        slot.merge_predecessor(other.get(owner));
     }
-    for (&owner, &slot) in other {
-        existing.entry(owner).or_insert_with(|| slot.join(None));
+    for (&owner, slot) in other {
+        existing.entry(owner).or_insert_with(|| {
+            let mut added = slot.clone();
+            added.merge_predecessor(None);
+            added
+        });
     }
 }
 
@@ -72,14 +81,14 @@ pub fn conditional_returns(
 }
 
 // 遍历中就检查每个出口，保留各查询原有的错误次序。
-fn summarize<T>(
+pub(super) fn summarize<S: ReturnSlot, T>(
     checked: &Checked,
-    at_return: impl Fn(LocalId, Slot) -> Result<T, Failure>,
+    at_return: impl Fn(LocalId, S) -> Result<T, Failure>,
 ) -> Result<BTreeMap<BlockId, Vec<T>>, Failure> {
     let graph = checked.graph();
     let input = graph.input();
     let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(BTreeMap::<LocalId, Slot>::new());
+    incoming[input.entry] = Some(BTreeMap::<LocalId, S>::new());
     let mut returns = BTreeMap::new();
     for &id in graph.order() {
         let mut owners = incoming[id].take().expect("可达块在拓扑遍历时已有前驱状态");
