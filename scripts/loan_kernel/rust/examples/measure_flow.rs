@@ -32,7 +32,8 @@ fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
         locals: vec![
             Local {
                 ty: 0,
-                mutable: false
+                mutable: false,
+                scoped: false,
             };
             slot_count
         ],
