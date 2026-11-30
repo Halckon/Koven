@@ -31,10 +31,38 @@ pub struct Event {
     pub disposition: Disposition,
 }
 
-/// 先验证整图可用性和完整路径，再按执行次序记录外部交付与返回义务。
+/// 保存已通过整图所有权检查的不可变输入。每次重放独立计算实例和义务。
+pub struct Replay<'a> {
+    input: &'a Input,
+}
+
+impl<'a> Replay<'a> {
+    pub fn new(input: &'a Input) -> Result<Self, Failure> {
+        check_flow_input(input)?;
+        Ok(Self { input })
+    }
+
+    pub fn replay(&self, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
+        validate_path(self.input, path)?;
+        events_on_path(self.input, path)
+    }
+
+    pub fn verify(&self, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
+        if self.replay(path)? != candidate {
+            return Err(Failure::Invalid(
+                "resource trace does not match the selected path",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 验证整图后重放单条路径。多次查询同图可复用 Replay。
 pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
-    check_flow_input(input)?;
-    validate_path(input, path)?;
+    Replay::new(input)?.replay(path)
+}
+
+fn events_on_path(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
     let mut owners = BTreeMap::new();
     let mut visits = vec![0; input.blocks.len()];
     let mut events = Vec::new();
@@ -77,10 +105,5 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
 
 /// 同一实例的交付地点、所在轮次、持有者及动作次序都必须与候选一致。
 pub fn verify(input: &Input, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
-    if replay(input, path)? != candidate {
-        return Err(Failure::Invalid(
-            "resource trace does not match the selected path",
-        ));
-    }
-    Ok(())
+    Replay::new(input)?.verify(path, candidate)
 }
