@@ -19,6 +19,168 @@ fn fixture() -> CompilationUnitOwnership {
     owned
 }
 
+const EXACT_TEMPORARY_ARRAY: &str = "fun source(): Array<Int> = arrayOf(1, 2)
+fun scan(): Int { for (item in source()) { if (item == 1) { return item } }; return 0 }";
+
+#[test]
+fn exact_array_iteration_remains_unchanged_after_unit_validation() {
+    use crate::type_checking::{IterationProvider, SequentialContainerKind};
+
+    // Preserve the original Single acceptance and read-only contract, not its
+    // independent malformed-product schema controls.
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            EXACT_TEMPORARY_ARRAY,
+            rooted,
+        );
+        let raw = fixture.shared();
+        assert!(raw.diagnostics().is_empty() && raw.deferred().is_empty());
+        let before = raw.iterations().to_vec();
+        let [plan] = before.as_slice() else {
+            panic!("one actual Array provider")
+        };
+        assert_eq!(
+            plan.descriptor().provider(),
+            IterationProvider::Sequential(SequentialContainerKind::Array)
+        );
+        assert!(
+            plan.exits()
+                .iter()
+                .any(|exit| matches!(exit.kind(), Exit::Return(_)))
+        );
+        assert!(
+            plan.exits()
+                .iter()
+                .any(|exit| matches!(exit.kind(), Exit::Exhaustion))
+        );
+        let validated = raw.validate().expect("ordinary sealed Unit product");
+        assert_eq!(validated.ownership().iterations(), before);
+    }
+}
+
+#[test]
+fn exact_temporary_array_source_cannot_be_substituted_by_a_literal() {
+    use crate::{
+        ownership_checking::{IterationSource, UnitLoanTarget},
+        parser::Expression,
+        type_checking::UnitExpressionId,
+    };
+
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            EXACT_TEMPORARY_ARRAY,
+            rooted,
+        );
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one actual temporary provider")
+        };
+        let call = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "source()"));
+        assert_eq!(plan.descriptor().source(), call);
+        assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(call)));
+
+        // Same first actual AST literal used by the original Single mutation.
+        let (literal, _) = fixture.parsed[0]
+            .ast()
+            .expressions()
+            .iter()
+            .find(|(_, node)| matches!(node.payload(), Expression::Literal(_)))
+            .unwrap();
+        let replacement = UnitExpressionId::new(fixture.source(0), literal);
+        assert_ne!(replacement, call);
+        let mut damaged = valid.clone();
+        damaged.iterations[0].source =
+            IterationSource::BorrowedSource(UnitLoanTarget::Temporary(replacement));
+        assert_eq!(damaged.iterations[0].descriptor(), plan.descriptor());
+        assert_eq!(damaged.iterations[0].exits(), plan.exits());
+        assert_eq!(damaged.iteration_templates, valid.iteration_templates);
+        assert_eq!(
+            damaged.iteration_required_exits,
+            valid.iteration_required_exits
+        );
+        assert!(damaged.diagnostics().is_empty() && damaged.deferred().is_empty());
+        assert!(damaged.is_compatible_with(&fixture.typed));
+        assert!(!damaged.iterations_are_valid());
+        let recovery = damaged
+            .clone()
+            .validate()
+            .expect_err("forged source root must not publish");
+        assert_eq!(*recovery, damaged);
+        assert!(valid.validate().is_ok());
+    }
+}
+
+#[test]
+fn exact_temporary_array_requires_return_and_ordered_exhaustion() {
+    use crate::type_checking::UnitExpressionId;
+
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::standard_source(
+            "array-iteration-validator.ko",
+            EXACT_TEMPORARY_ARRAY,
+            rooted,
+        );
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one actual Array provider")
+        };
+        let returned =
+            UnitExpressionId::new(fixture.source(0), fixture.expression(0, "return item"));
+        let required = plan
+            .exits()
+            .iter()
+            .filter(|exit| matches!(exit.kind(), Exit::Return(_)))
+            .map(|exit| exit.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(required, [Exit::Return(returned)]);
+
+        let mut missing = valid.clone();
+        missing.iterations[0]
+            .exits
+            .retain(|exit| exit.kind() != Exit::Return(returned));
+        assert_eq!(missing.iterations[0].exits.len() + 1, plan.exits().len());
+
+        let mut reordered = valid.clone();
+        let mut exhaustions = reordered.iterations[0]
+            .exits
+            .iter_mut()
+            .filter(|exit| exit.kind() == Exit::Exhaustion);
+        let exhaustion = exhaustions.next().expect("one actual exhaustion");
+        assert!(exhaustions.next().is_none());
+        let prior = exhaustion.actions.clone();
+        exhaustion.actions.reverse();
+        assert_ne!(
+            prior, exhaustion.actions,
+            "the reversal must actually change cleanup order"
+        );
+
+        for (damage, label) in [
+            (missing, "missing actual Return"),
+            (reordered, "reversed Exhaustion actions"),
+        ] {
+            assert_eq!(damage.iterations[0].descriptor(), plan.descriptor());
+            assert_eq!(damage.iterations[0].source_kind(), plan.source_kind());
+            assert_eq!(damage.iteration_templates, valid.iteration_templates);
+            assert_eq!(
+                damage.iteration_required_exits,
+                valid.iteration_required_exits
+            );
+            assert!(damage.diagnostics().is_empty() && damage.deferred().is_empty());
+            assert!(damage.is_compatible_with(&fixture.typed));
+            assert!(!damage.iterations_are_valid(), "{label}, rooted={rooted}");
+            let recovery = damage.clone().validate().expect_err(label);
+            assert_eq!(*recovery, damage);
+        }
+        assert!(valid.validate().is_ok());
+    }
+}
+
 fn return_point(owned: &CompilationUnitOwnership) -> UnitDropPoint {
     owned
         .iterations()
@@ -406,5 +568,74 @@ fn temporary_range_unit_schema_requires_the_actual_source_loan_continuation() {
         let mut wrong = valid;
         wrong.borrow_results.range_uses[0].origin = super::UnitLoanTarget::Temporary(source.call());
         assert!(wrong.validate().is_err());
+    }
+}
+
+#[test]
+fn exact_temporary_range_requires_shared_source_loan_and_continuation_in_both_layouts() {
+    use crate::{
+        ownership_checking::{LoanKind, UnitLoanTarget},
+        type_checking::UnitExpressionId,
+    };
+
+    const SOURCE: &str = "fun run():Unit{for(item in rangeView(listOf(\"a\"),0,1)){println(item)}}";
+    for rooted in [false, true] {
+        let fixture = super::formed_tests::Fixture::range_prefix_source("range.ko", SOURCE, rooted);
+        let valid = fixture.shared();
+        assert!(valid.diagnostics().is_empty() && valid.deferred().is_empty());
+        assert!(valid.clone().validate().is_ok());
+        let [plan] = valid.iterations() else {
+            panic!("one real Range provider")
+        };
+        let [continuation] = valid.borrow_results.range_uses.as_slice() else {
+            panic!("one actual source continuation")
+        };
+        let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let call = id("rangeView(listOf(\"a\"),0,1)");
+        let storage = id("listOf(\"a\")");
+        assert_eq!(plan.range_source_call, Some(call));
+        assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(storage)));
+        let source = continuation.source_loan();
+        assert_eq!((source.call(), source.argument()), (call, storage));
+        let matching = |loan: &super::UnitLoanFact| {
+            loan.call() == source.call() && loan.argument() == source.argument()
+        };
+        let authoritative = valid
+            .loans
+            .iter()
+            .filter(|loan| matching(loan))
+            .collect::<Vec<_>>();
+        let [loan] = authoritative.as_slice() else {
+            panic!("one authoritative loan")
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+
+        let mut missing = valid.clone();
+        missing.borrow_results.range_uses.clear();
+        let mut missing_loan = valid.clone();
+        missing_loan.loans.retain(|loan| !matching(loan));
+        assert_eq!(missing_loan.loans.len() + 1, valid.loans.len());
+        let mut wrong_origin = valid.clone();
+        wrong_origin.borrow_results.range_uses[0].origin = UnitLoanTarget::Temporary(call);
+        assert_ne!(wrong_origin.borrow_results.range_uses[0], *continuation);
+
+        for (damage, case) in [
+            (missing, "missing Range continuation"),
+            (missing_loan, "missing authoritative Shared loan"),
+            (wrong_origin, "Range result substituted for backing origin"),
+        ] {
+            assert_eq!(damage.iterations(), valid.iterations());
+            assert_eq!(damage.iteration_templates, valid.iteration_templates);
+            assert_eq!(
+                damage.iteration_required_exits,
+                valid.iteration_required_exits
+            );
+            assert!(damage.diagnostics().is_empty() && damage.deferred().is_empty());
+            assert!(damage.is_compatible_with(&fixture.typed));
+            assert!(!damage.iterations_are_valid(), "{case}, rooted={rooted}");
+            let recovery = damage.clone().validate().expect_err(case);
+            assert_eq!(*recovery, damage);
+        }
+        assert!(valid.validate().is_ok());
     }
 }

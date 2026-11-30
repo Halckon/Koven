@@ -519,16 +519,24 @@ fn borrow_call_lowering_unit_groups_and_field_forwarding_run_without_owner_leaks
             &format!("package p\n{provider}"),
             &format!("package q\nimport p.*\nfun entry() {{ {body} }}"),
         );
-        let (program, entry) = lower_scalar_unit_with_entry(
-            &analysis.sources,
-            &analysis.inputs(),
-            &analysis.names,
-            &analysis.environment,
-            &analysis.typed,
-            &analysis.owned,
-            analysis.declaration("q", "entry"),
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let (lowered, routes) = crate::ssa::observe_routing(|| {
+            lower_scalar_unit_with_entry(
+                &analysis.sources,
+                &analysis.inputs(),
+                &analysis.names,
+                &analysis.environment,
+                &analysis.typed,
+                &analysis.owned,
+                analysis.declaration("q", "entry"),
+            )
+        });
+        let (program, entry) = lowered.unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        if name == "field-forwarding" {
+            assert!(
+                routes.iter().any(|name| name.contains(".consume.d")),
+                "{routes:?}"
+            );
+        }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let counted =
             crate::native_tests::boxed_enum_tests::run_counted_allocations(&llvm, allocations);

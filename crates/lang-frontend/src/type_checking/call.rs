@@ -78,6 +78,7 @@ pub struct CallableInstanceKey {
 }
 
 impl CallableInstanceKey {
+    #[cfg(test)]
     pub(crate) fn new(target: CallableTarget, type_arguments: Vec<TypeId>) -> Self {
         Self {
             target,
@@ -110,6 +111,7 @@ pub struct CallArgumentDescriptor {
 }
 
 impl CallArgumentDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         argument_index: usize,
         parameter_index: usize,
@@ -185,13 +187,16 @@ impl CallDescriptor {
     pub const fn text_primitive(&self) -> Option<super::TextPrimitiveKind> {
         self.text_primitive
     }
+    #[cfg(test)]
     pub(crate) fn set_text_primitive(&mut self, kind: super::TextPrimitiveKind) {
         self.text_primitive = Some(kind);
     }
 
+    #[cfg(test)]
     pub(crate) fn clear_range_construction(&mut self) {
         self.range_construction = None;
     }
+    #[cfg(test)]
     pub(crate) fn with_range_construction(
         mut self,
         descriptor: super::RangeConstructionDescriptor<ExpressionId, TypeId>,
@@ -205,6 +210,7 @@ impl CallDescriptor {
     ) -> Option<&super::RangeConstructionDescriptor<ExpressionId, TypeId>> {
         self.range_construction.as_ref()
     }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         expression: ExpressionId,
@@ -230,6 +236,7 @@ impl CallDescriptor {
         }
     }
 
+    #[cfg(test)]
     /// 返回 call expression identity。
     pub(crate) fn with_result_source(mut self, contract: super::CallableResultSource) -> Self {
         self.result_source = contract;

@@ -1,6 +1,6 @@
 //! Identity is transported at existing planner transitions, never reconstructed from drops.
 mod branch;
-mod capture;
+pub(super) mod capture;
 #[cfg(test)]
 pub(super) mod carry_probe;
 pub(super) mod choice;
@@ -316,9 +316,18 @@ impl DropPlanner<'_, '_> {
         expression: ExpressionId,
         value: Option<OwnedValue>,
     ) -> Option<UnitOwnerId> {
+        if let Some(value) = &value {
+            self.mixed_ranges
+                .moved(self.checker.unit_expression(expression), value.symbol);
+        }
         #[cfg(any(test, feature = "d10-catalog-experiment"))]
         if let Some(value) = &value {
             self.origin_moved(expression, value.symbol);
+        }
+        if let Some(value) = &value
+            && let Some(scope) = self.active_same_backing_scope
+        {
+            scope.move_owner(self.checker.unit_expression(expression), value.symbol);
         }
         if self.is_string_expression(expression) {
             self.owner_loop
@@ -703,6 +712,9 @@ impl DropPlanner<'_, '_> {
         } = result?;
         if continues && scope == id {
             self.finish_pending_temporaries(id, PlannerDropPoint::AfterExpression(id), state);
+        }
+        if let Some(active) = &mut self.mixed_owned_wrapper {
+            active.completed_expression(id, usage, continues);
         }
         self.scalar_entry_call_completed(id, continues);
         self.normal_assignment_completed(id, continues);

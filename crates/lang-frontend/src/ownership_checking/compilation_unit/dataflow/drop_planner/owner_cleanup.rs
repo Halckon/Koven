@@ -2,12 +2,37 @@
 //! Exit selection and liveness remain with the enclosing planner; no observation changes execution.
 use super::{
     DropPlanner, ExpressionId, OwnedValue, PlannerDropFact, PlannerDropPoint, PlannerDropTarget,
-    UnitSymbolId, ValueState, action_source,
+    UnitSymbolId, ValueState, action_source, inherited_shared_site,
 };
 use crate::{
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource},
     parser::Expression,
+    source::Span,
 };
+
+pub(super) enum OwnerTeardown {
+    Captured {
+        wrapper: ExpressionId,
+        source: UnitClosureCaptureSource,
+    },
+    Named {
+        symbol: UnitSymbolId,
+        _closure: Option<ExpressionId>,
+    },
+}
+
+impl OwnerTeardown {
+    pub(super) fn fact(&self, point: PlannerDropPoint, origin: Span) -> PlannerDropFact {
+        let target = match *self {
+            Self::Captured { wrapper, source } => PlannerDropTarget::Captured {
+                closure: wrapper,
+                source,
+            },
+            Self::Named { symbol, .. } => PlannerDropTarget::Named(symbol),
+        };
+        PlannerDropFact::new(point, target, origin)
+    }
+}
 
 impl DropPlanner<'_, '_> {
     pub(super) fn drop_named(
@@ -26,9 +51,16 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
         cause: Option<action_source::BindingDropCause>,
     ) {
+        if self
+            .common_backing
+            .protects(symbol, point.into_unit(self.checker.source_unit))
+        {
+            return;
+        }
         if self.call_return_copy_source == Some(symbol)
             || self.borrow_source_protected(symbol, state)
             || state.capture_borrow_protects(symbol)
+            || inherited_shared_site::protects(state, symbol)
         {
             return;
         }
@@ -79,6 +111,19 @@ impl DropPlanner<'_, '_> {
         let closure = state.take_closure(symbol);
         if let Some(value) = state.remove_value(symbol) {
             self.drop_owned_value_with_binding_drop(point, value, closure, state, cause);
+            if let Some(closure) = closure
+                && self.checker.branch_release_holders.contains(&symbol)
+            {
+                let mut captures = self.checker.captures_of(closure).peekable();
+                if captures.peek().is_some()
+                    && captures.all(|capture| {
+                        capture.mode() == ClosureCaptureMode::Shared
+                            && capture.effect() == ClosureCaptureEffect::Borrow
+                    })
+                {
+                    state.remember_shared_retirement(symbol, self.checker.unit_expression(closure));
+                }
+            }
         }
     }
 
@@ -102,6 +147,7 @@ impl DropPlanner<'_, '_> {
     ) {
         self.owner_loop
             .segment_drop(point.into_unit(self.checker.source_unit), value.symbol);
+        let inherited = inherited_shared_site::retire(state, &value, closure);
         let mut shared_sources = Vec::new();
         if let Some(closure) = closure {
             let captures = self.checker.captures_of(closure).collect::<Vec<_>>();
@@ -113,14 +159,15 @@ impl DropPlanner<'_, '_> {
                     && capture.effect() == ClosureCaptureEffect::Move
                 {
                     self.drop_capture_owner(point, value.owner.as_ref(), capture.source());
-                    self.push_fact(PlannerDropFact::new(
+                    self.emit_owner_teardown(
                         point,
-                        PlannerDropTarget::Captured {
-                            closure,
+                        OwnerTeardown::Captured {
+                            wrapper: closure,
                             source: capture.source(),
                         },
                         capture.reference_span(),
-                    ));
+                        None,
+                    );
                 } else if capture.mode() == ClosureCaptureMode::Shared
                     && let UnitClosureCaptureSource::Symbol(source) = capture.source()
                 {
@@ -142,19 +189,140 @@ impl DropPlanner<'_, '_> {
             self.iteration_actions
                 .verify_removed_binding_owner(cause, &value)
         });
-        self.push_fact_with_binding_drop(
-            PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin),
+        let before = self.facts.len();
+        let old_actions = self.iteration_actions.len();
+        self.emit_owner_teardown(
+            point,
+            OwnerTeardown::Named {
+                symbol: value.symbol,
+                _closure: closure,
+            },
+            value.origin,
             cause,
         );
+        if self.common_backing.tracks_holder(value.symbol) {
+            let expected =
+                PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin)
+                    .into_unit(self.checker.source_unit);
+            let actual = self
+                .iteration_actions
+                .newly_recorded_drop(old_actions, point, expected)
+                .map(|_| (before, expected));
+            if let Some(terminal) = self.common_backing.finish(
+                &value,
+                point.into_unit(self.checker.source_unit),
+                actual,
+                state,
+            ) {
+                let backing = terminal.backing();
+                if self.live_after(point).contains(&backing.symbol) {
+                    self.common_backing.fail(terminal.assignment());
+                } else {
+                    let flat_ordinal = self.facts.len();
+                    let old_actions = self.iteration_actions.len();
+                    self.drop_named_asap(point, backing.symbol, state);
+                    let expected = PlannerDropFact::new(
+                        point,
+                        PlannerDropTarget::Named(backing.symbol),
+                        backing.origin,
+                    )
+                    .into_unit(self.checker.source_unit);
+                    let actual = if state.position(backing.symbol).is_none() {
+                        self.iteration_actions
+                            .newly_recorded_drop(old_actions, point, expected)
+                            .map(|_| (flat_ordinal, expected))
+                    } else {
+                        None
+                    };
+                    self.common_backing.finish_backing(terminal, actual);
+                }
+            }
+        }
+        self.observe_alias_call_drop(point, &value, before);
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
-        for source in shared_sources {
+        for source in shared_sources.into_iter().chain(inherited) {
             // Match-edge liveness excludes reads in the selected entry body.
             if !matches!(point, PlannerDropPoint::WhenAlternativeMatch { .. })
                 && !self.has_live_shared_capture(state, source)
                 && !self.live_after(point).contains(&source)
             {
                 self.drop_named_asap(point, source, state);
+            }
+        }
+        if self
+            .comma_when
+            .watches_terminal(point.into_unit(self.checker.source_unit), value.symbol)
+        {
+            let actual_unit_call = match point {
+                PlannerDropPoint::CallReturn(call) => self
+                    .checker
+                    .typed
+                    .call(self.checker.unit_expression(call))
+                    .is_some_and(|desc| {
+                        desc.target() == crate::type_checking::UnitCallTarget::FunctionValue
+                            && !desc.aborts()
+                            && desc.receiver().is_none()
+                            && desc.arguments().is_empty()
+                            && desc.borrow_return().is_none()
+                            && self.checker.typed.types().get(desc.return_type())
+                                == Some(&crate::type_checking::UnitTypeKind::Builtin(
+                                    crate::type_checking::BuiltinType::Unit,
+                                ))
+                    }),
+                _ => false,
+            };
+            self.comma_when.terminal(
+                point.into_unit(self.checker.source_unit),
+                &value,
+                before,
+                &self.facts,
+                actual_unit_call,
+            );
+        }
+        self.alias_cleanup.previous_pick.terminal(
+            self.checker.source_unit,
+            point,
+            &value,
+            before,
+            &self.facts,
+        );
+    }
+
+    /// Emit the real teardown for an owner already removed from planner state.
+    /// The caller determines liveness and orders shared-loan ends separately.
+    fn emit_owner_teardown(
+        &mut self,
+        point: PlannerDropPoint,
+        target: OwnerTeardown,
+        origin: Span,
+        cause: Option<action_source::BindingDropCause>,
+    ) {
+        let fact = target.fact(point, origin);
+        if let Some(lane) = &mut self.alternative_terminal {
+            lane.record(point, &target, fact.into_unit(self.checker.source_unit));
+        }
+        #[cfg(test)]
+        let previous = self.iteration_actions.len();
+        self.push_fact_with_binding_drop(fact, cause);
+        #[cfg(test)]
+        {
+            let recorded = self.iteration_actions.newly_recorded_drop(
+                previous,
+                point,
+                fact.into_unit(self.checker.source_unit),
+            );
+            match target {
+                OwnerTeardown::Captured { wrapper, source } => {
+                    super::selected_capture_replay::cleanup(point, wrapper, source, recorded);
+                }
+                OwnerTeardown::Named {
+                    symbol,
+                    _closure: Some(wrapper),
+                } => {
+                    super::selected_capture_replay::owner_cleanup(point, wrapper, symbol, recorded);
+                }
+                OwnerTeardown::Named { _closure: None, .. } => {}
             }
         }
     }
@@ -195,6 +363,9 @@ impl DropPlanner<'_, '_> {
             self.facts.push(fact);
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_dropped(fact);
+            if let Some(scope) = self.active_same_backing_scope {
+                scope.drop_owner(fact.into_unit(self.checker.source_unit));
+            }
             self.drop_root_old_token(fact);
             self.iteration_actions.push_with_binding_drop(
                 (

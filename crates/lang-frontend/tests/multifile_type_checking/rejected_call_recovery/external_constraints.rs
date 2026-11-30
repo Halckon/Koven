@@ -629,7 +629,8 @@ fn mutable_replacement_tracks_only_reachable_when_selectors() {
 fn mutable_storage_reads_follow_loop_backedges_and_jumps() {
     let declarations = "fun flag(): Boolean = true\nfun keep(value: Int): Int = value\nfun sink(value: String): Unit {}\nfun cond(value: String): Boolean = true";
     let pending = r#"listOf("${listOf<Unbound>()}")"#;
-    let backedge_diagnostics = &[("L0165", "items"), ("L0165", "items"), ("L0165", "Unbound")];
+    // A plain replacement does not read the old value. Keep the actual backedge read.
+    let backedge_diagnostics = &[("L0165", "items"), ("L0165", "Unbound")];
     let exit_diagnostics = &[("L0165", "Unbound"), ("L0165", "items")];
     for (body, diagnostics) in [
         (
@@ -652,7 +653,7 @@ fn mutable_storage_reads_follow_loop_backedges_and_jumps() {
             format!(
                 "for (n in listOf<Int>(1)) {{ items = {pending}; continue }}; return keep(items.size)"
             ),
-            &[("L0165", "items"), ("L0165", "Unbound"), ("L0165", "items")],
+            exit_diagnostics.as_slice(),
         ),
         (
             format!(
@@ -770,13 +771,9 @@ fn mutable_storage_reads_follow_loop_backedges_and_jumps() {
         &entry,
         &["keep(items.size)", "items.size"],
         &[],
-        &[
-            ("L0165", "items"),
-            ("L0165", "items"),
-            ("L0165", "buffer"),
-            ("L0165", "buffer"),
-            ("L0165", "Unbound"),
-        ],
+        // The write locations are not reads; the alias RHS is explained by its
+        // diagnosed producer. The real downstream member read remains blocked.
+        backedge_diagnostics,
         Some("keep(1)"),
     );
 }

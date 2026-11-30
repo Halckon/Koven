@@ -26,6 +26,7 @@ mod combination;
 mod control_tail;
 #[cfg(feature = "d10-catalog-experiment")]
 mod dual_parent_after_child;
+mod finite_selected_owned;
 mod invariant_break;
 mod invariant_break_suffix;
 mod invariant_continue;
@@ -41,6 +42,9 @@ mod open_loop_return;
 mod origin_probe;
 mod parameter_open_loop;
 mod range_prefix_trace;
+mod read_only_fixture;
+mod return_origin_lookup;
+mod straight_line_binding_work;
 
 use super::super::super::*;
 use super::super::plan_with_owner_observation;
@@ -64,6 +68,17 @@ fn compare_and_inspect_control_mode(
     constant_control: bool,
     inspect: impl FnOnce(&Checker<'_>),
 ) -> usize {
+    with_fixture_checker(fixture, parts, constant_control, |checker| {
+        compare_existing_checker(checker, inspect)
+    })
+}
+
+fn with_fixture_checker<T>(
+    fixture: &Fixture,
+    parts: &Parts,
+    constant_control: bool,
+    use_checker: impl FnOnce(&mut Checker<'_>) -> T,
+) -> T {
     let inputs = fixture.inputs();
     let fields = traversal::collect_field_mutability(&inputs, fixture.names.names()).unwrap();
     let constructions = collect_construction_descriptors(
@@ -127,13 +142,22 @@ fn compare_and_inspect_control_mode(
         fixture.typed.types(),
     )
     .unwrap();
+    let list_forms = Default::default();
+    checker.list_forms = Some(&list_forms);
     checker.constant_control = constant_control;
+    use_checker(&mut checker)
+}
+
+fn compare_existing_checker(
+    checker: &mut Checker<'_>,
+    inspect: impl FnOnce(&Checker<'_>),
+) -> usize {
     let drop_analysis = checker.run().unwrap();
     assert!(drop_analysis.deferred.is_empty());
-    assert!(checker.primitive_deferred.is_empty());
-    inspect(&checker);
-    let mut observed = plan_with_owner_observation(&checker, true).unwrap();
-    let mut disabled = plan_with_owner_observation(&checker, false).unwrap();
+    assert!(checker.checker_deferred.is_empty());
+    inspect(checker);
+    let mut observed = plan_with_owner_observation(checker, true).unwrap();
+    let mut disabled = plan_with_owner_observation(checker, false).unwrap();
     assert!(!observed.owner_observations.is_empty());
     assert!(disabled.owner_observations.is_empty());
     // Region certificates may require actual owner identities and therefore fail closed
@@ -211,7 +235,8 @@ fun run(): Unit { var a = "old"; val old = replace(&a, "new"); val opaque = make
         r#"fun run(): Unit { var a = "old"; val old = replace(&a, "new"); val callback = move { a + old }; val forwarded = (callback) }"#,
         r#"fun run(own a: String): Unit { val callback = move { a } }"#,
     ] {
-        let fixture = Fixture::new(&[("root.ko", text)]);
+        let source = read_only_fixture::legalize(text);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let shared = fixture.shared();
         assert!(shared.clone().validate().is_ok());
         let parts = fixture.parts(&shared);
@@ -266,7 +291,8 @@ fn branch_local_shared_capture_preserves_full_cleanup_analysis() {
         BOUNDARIES, SOURCES,
     };
     for source in SOURCES.iter().chain(BOUNDARIES) {
-        let fixture = Fixture::new(&[("root.ko", source)]);
+        let source = read_only_fixture::legalize(source);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
         compare(&fixture, &fixture.parts(&owned));
@@ -296,7 +322,8 @@ fn owned_capture_return_preserves_full_cleanup_analysis() {
         BOTH_RETURN_RELEASE, RETURN_RELEASE,
     };
     for source in [RETURN_RELEASE, BOTH_RETURN_RELEASE] {
-        let fixture = Fixture::new(&[("root.ko", source)]);
+        let source = read_only_fixture::legalize(source);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
         compare(&fixture, &fixture.parts(&owned));
@@ -313,7 +340,8 @@ fn terminal_if_observation_preserves_full_legacy_cleanup_analysis() {
         .map(|(source, _, _)| *source)
         .chain(BOUNDARIES.iter().copied())
     {
-        let fixture = Fixture::new(&[("root.ko", source)]);
+        let source = read_only_fixture::legalize(source);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
         compare(&fixture, &fixture.parts(&owned));

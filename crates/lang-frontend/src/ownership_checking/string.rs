@@ -10,6 +10,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StringOwnershipEffect(StringOperationDescriptor);
 impl StringOwnershipEffect {
+    #[cfg(test)]
     pub(crate) const fn new(descriptor: StringOperationDescriptor) -> Self {
         Self(descriptor)
     }

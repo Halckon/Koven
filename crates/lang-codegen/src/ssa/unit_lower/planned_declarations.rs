@@ -9,22 +9,28 @@ pub(super) struct DeclaredUnit {
     pub(super) plans: Vec<FunctionPlan>,
     pub(super) source_plan: crate::ssa::unit_plan::UnitCallablePlan,
     pub(super) callable_abi: callable_abi::CallableAbi,
+    pub(super) rotating: closure::rotating_outer::Plans,
+    pub(super) mixed_owned_breaks: closure::mixed_owned_wrapper::BreakPairs,
+    pub(super) mixed_owned_wrappers: closure::mixed_owned_wrapper::Pairs,
+    pub(super) alternative_owned: closure::alternative_owned::Choices,
+    pub(super) previous_choices: closure::previous_choice_preflight::Choices,
+    pub(super) guarded_plans: closure::guarded_layout::GuardedPlans,
     pub(super) callable_plans: BTreeMap<closure::CallablePlanKey, closure::CallablePlan>,
 }
 // A module ABI prepared by the declaration/type phase, not body authority.
-struct CheckedFunctionSignature {
-    name: String,
-    receiver: Option<EntityType>,
-    return_types: Vec<SsaTypeId>,
-    parameter_types: Vec<EntityType>,
-    result_builtin: Option<BuiltinType>,
-    borrow_return: Option<lang_frontend::type_checking::BorrowReturnOrigin>,
-    span: Span,
+pub(super) struct CheckedFunctionSignature {
+    pub(super) name: String,
+    pub(super) receiver: Option<EntityType>,
+    pub(super) return_types: Vec<SsaTypeId>,
+    pub(super) parameter_types: Vec<EntityType>,
+    pub(super) result_builtin: Option<BuiltinType>,
+    pub(super) borrow_return: Option<lang_frontend::type_checking::BorrowReturnOrigin>,
+    pub(super) span: Span,
 }
 
 /// Register the actual function and entry parameter entities for an already checked ABI.
 /// Carrier facts and callable layout obligations stay with the declaration driver.
-fn register_checked_function_signature(
+pub(super) fn register_checked_function_signature(
     module: &mut crate::ssa::model::Module,
     signature: CheckedFunctionSignature,
 ) -> Result<FunctionId, LoweringError> {
@@ -66,14 +72,25 @@ pub(super) fn declare(
     let mut callable_returns = BTreeMap::new();
     let mut plans = Vec::new();
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
+    let mut previous_choices = closure::previous_choice_preflight::Choices::new();
+    let mut alternative_owned = closure::alternative_owned::Choices::new();
+    let mut mixed = closure::mixed_owned_wrapper::Pending::default();
+    let mut rotating = closure::rotating_outer::Plans::new();
+    let mut guarded_plans = closure::guarded_layout::GuardedPlans::new();
     let callable_layouts = closure::layout::declare(
         module,
         parsed_by_source,
         &instances,
+        Some(&source_plan),
         names,
         typed,
         owned,
         &mut types,
+        &mut guarded_plans,
+        &mut previous_choices,
+        &mut alternative_owned,
+        &mut rotating,
+        &mut mixed,
     )?;
     let mut callable_abi = callable_abi::CallableAbi::declare(
         module,
@@ -232,11 +249,32 @@ pub(super) fn declare(
                 instance.key().static_self(),
                 parameter.span(),
             )?;
-            let ty = if matches!(
+            let scoped_ty = if let Some(receipt) =
+                source_plan.scoped_worker(instance.key()).filter(|receipt| {
+                    receipt
+                        .at_argument(parameter_types.len())
+                        .is_some_and(|formal| formal.formal == symbol)
+                }) {
+                Some(type_plan::scoped_owned_parameter(
+                    module,
+                    typed,
+                    receipt,
+                    symbol,
+                    concrete,
+                    parameter.mode(),
+                    &parameter_types,
+                    parameter.span(),
+                )?)
+            } else {
+                None
+            };
+            let ty = if let Some(scoped_ty) = scoped_ty {
+                scoped_ty
+            } else if matches!(
                 typed.types().get(concrete),
                 Some(UnitTypeKind::Function { .. })
             ) {
-                {
+                if parameter.mode() == ParameterMode::Borrow {
                     let view = callable_abi::view_type(
                         module,
                         typed,
@@ -246,6 +284,33 @@ pub(super) fn declare(
                     )?;
                     callable_abi.record_view(concrete, view);
                     view
+                } else if parameter.mode() == ParameterMode::Value
+                    && parameter_types.is_empty()
+                    && source_plan.is_pending_owned_instance(instance.key())
+                {
+                    let [(0, token)] = instance.key().callable_arguments() else {
+                        return Err(lowering_error(
+                            LoweringErrorKind::MissingFact,
+                            parameter.span(),
+                        ));
+                    };
+                    let physical =
+                        callable_abi.token_type(&source_plan, *token, parameter.span())?;
+                    if !matches!(module.type_kind(physical),
+                        Some(crate::ssa::model::SsaTypeKind::ConcreteClosure { captures, .. })
+                        if matches!(captures.as_slice(), [field] if field.mode == crate::ssa::model::ClosureCaptureMode::Owned))
+                    {
+                        return Err(lowering_error(
+                            LoweringErrorKind::InvalidModel,
+                            parameter.span(),
+                        ));
+                    }
+                    physical
+                } else {
+                    return Err(lowering_error(
+                        LoweringErrorKind::UnsupportedNode,
+                        parameter.span(),
+                    ));
                 }
             } else {
                 types.intern(module, typed, concrete, parameter.span())?
@@ -382,6 +447,24 @@ pub(super) fn declare(
             &mut types,
         )?;
     }
+    if !guarded_plans.is_empty() {
+        let callers = plans
+            .iter()
+            .map(|plan| (plan.instance.source_token(), plan.id))
+            .collect::<BTreeMap<_, _>>();
+        for arm in guarded_plans.values_mut() {
+            arm.plan.scope = *callers
+                .get(&arm.plan.source_token)
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, arm.plan.span))?;
+        }
+    }
+    let (mixed_owned_wrappers, mixed_owned_breaks) = mixed.finish(
+        module,
+        &source_plan,
+        &callable_layouts,
+        &function_ids,
+        &callable_returns,
+    )?;
     let callable_plans = closure::declare(module, &plans, callable_layouts)?;
     for plan in callable_plans.values() {
         type_plan::intern_lambda_formed_nullable_map_types(
@@ -421,6 +504,12 @@ pub(super) fn declare(
         plans,
         source_plan,
         callable_abi,
+        guarded_plans,
+        previous_choices,
+        mixed_owned_breaks,
+        mixed_owned_wrappers,
+        alternative_owned,
+        rotating,
         callable_plans,
     })
 }

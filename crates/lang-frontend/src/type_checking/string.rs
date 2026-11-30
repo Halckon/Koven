@@ -17,6 +17,7 @@ pub struct StringOperationDescriptor {
     receiver_type: TypeId,
 }
 impl StringOperationDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         receiver: ExpressionId,

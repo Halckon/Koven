@@ -1,6 +1,6 @@
 //! Unit drop planner 的局部状态与 source-qualified fact 转换。
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 use crate::{
     ast::{ExpressionId, ItemId, StatementId},
@@ -282,6 +282,8 @@ pub(super) struct MultiMerge {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ValueState {
+    pub(super) nested_range_held: Option<super::nested_range_binding::Held>,
+    pub(super) nested_range_ended: Option<super::nested_range_binding::Ended>,
     /// Pure observation scope; never part of value availability or owner eligibility.
     pub(super) forward_scope: Option<super::borrow_forward_transport::ForwardScope>,
     pub(super) multi_continuation: Option<super::action_source::MultiState>,
@@ -293,6 +295,7 @@ pub(super) struct ValueState {
     pub(super) replace_consumer:
         Option<super::owner_transport::replace_consumer::ReplaceConsumerCarrier>,
     pub(super) lambda: Option<ExpressionId>,
+    pub(super) inherited_shared: Option<super::inherited_shared_site::Retention>,
     pub(super) borrow_bindings: Vec<UnitSymbolId>,
     pub(super) pending_borrow_results: Vec<UnitSymbolId>,
     /// Observational direct initializer/source identities; not an established result.
@@ -302,6 +305,7 @@ pub(super) struct ValueState {
     )>,
     /// 实际已求值的实参loan与建立时loop深度；未求值后缀不得参与退出清理。
     pub(super) pending_loans: Vec<PendingLoan>,
+    pub(super) paired_range_associations: super::paired_range_association::Associations,
     pub(super) borrow_call_transports: Vec<super::borrow_transport::PendingTransport>,
     pub(super) borrow_binding_transports:
         Vec<super::borrow_binding_transport::PendingBindingTransport>,
@@ -319,6 +323,8 @@ pub(super) struct ValueState {
     pub(super) closures: BTreeMap<UnitSymbolId, ExpressionId>,
     /// Concrete current environments only; a proof never grants owner availability.
     pub(super) closure_asap: BTreeMap<UnitSymbolId, bool>,
+    /// Exact, already-emitted shared environment retirements; never owner availability.
+    pub(super) retired_shared_holders: Option<Rc<BTreeMap<UnitSymbolId, UnitExpressionId>>>,
     pub(super) this: Option<OwnedThis>,
 }
 
@@ -342,12 +348,38 @@ impl ValueState {
         self.closures.remove(&symbol)
     }
 
+    pub(super) fn remember_shared_retirement(
+        &mut self,
+        symbol: UnitSymbolId,
+        origin: UnitExpressionId,
+    ) {
+        Rc::make_mut(self.retired_shared_holders.get_or_insert_with(Rc::default))
+            .insert(symbol, origin);
+    }
+
+    pub(super) fn shared_retirement(&self, symbol: UnitSymbolId) -> Option<UnitExpressionId> {
+        self.retired_shared_holders.as_ref()?.get(&symbol).copied()
+    }
+
+    fn forget_shared_retirement(&mut self, symbol: UnitSymbolId) {
+        if let Some(retired) = &mut self.retired_shared_holders
+            && retired.contains_key(&symbol)
+        {
+            Rc::make_mut(retired).remove(&symbol);
+            if retired.is_empty() {
+                self.retired_shared_holders = None;
+            }
+        }
+    }
+
     pub(super) fn take(&mut self, symbol: UnitSymbolId) -> Option<OwnedValue> {
+        self.forget_shared_retirement(symbol);
         self.take_closure(symbol);
         self.remove_value(symbol)
     }
 
     pub(super) fn insert(&mut self, value: OwnedValue) {
+        self.forget_shared_retirement(value.symbol);
         self.remove_value(value.symbol);
         let index = self
             .values
@@ -402,6 +434,8 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
     }
     // Nested lineage never survives a live continuation merge, even a single survivor.
     merged.nested_forward = None;
+    merged.nested_range_held = None;
+    merged.nested_range_ended = None;
     merged.bounded_forward = None;
     merged.multi_continuation = None;
     merged.multi_merge = multi_merge;
@@ -416,6 +450,9 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
         for state in &states {
             pending.reconcile(&state.pending_loans);
         }
+    }
+    if !states.is_empty() {
+        merged.paired_range_associations.clear();
     }
     merged.borrow_forward_transports.retain(|transport| {
         states
@@ -474,6 +511,18 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
             }
         }
     }
+    if !states.is_empty()
+        && let Some(retired) = &mut merged.retired_shared_holders
+    {
+        Rc::make_mut(retired).retain(|symbol, origin| {
+            states
+                .iter()
+                .all(|state| state.shared_retirement(*symbol) == Some(*origin))
+        });
+        if retired.is_empty() {
+            merged.retired_shared_holders = None;
+        }
+    }
     // Purity needs the same current environment and proof on every incoming path.
     let closures = &merged.closures;
     merged.closure_asap.retain(|symbol, pure| {
@@ -494,4 +543,44 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
         }
     }
     merged
+}
+
+#[cfg(test)]
+mod shared_retirement_tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    #[test]
+    fn shared_retirement_needs_every_predecessor_and_is_cleared_by_a_new_binding() {
+        let fixture = Fixture::new(&[(
+            "main.ko",
+            r#"fun run(text: String): Unit { val holder = { text == "a" }; holder() }"#,
+        )]);
+        let symbol = fixture.local(0, "holder");
+        let expression = fixture.expression(0, r#"{ text == "a" }"#);
+        let origin = UnitExpressionId::new(fixture.source(0), expression);
+        let mut retired = ValueState::default();
+        retired.remember_shared_retirement(symbol, origin);
+        let equal = merge_value_states(vec![retired.clone(), retired.clone()]);
+        assert_eq!(equal.shared_retirement(symbol), Some(origin));
+        let partial = merge_value_states(vec![ValueState::default(), retired.clone()]);
+        assert_eq!(partial.shared_retirement(symbol), None);
+
+        let span = fixture.parsed[0]
+            .ast()
+            .expressions()
+            .get(expression)
+            .unwrap()
+            .span();
+        let mut rebound = retired;
+        rebound.insert(OwnedValue {
+            owner: None,
+            symbol,
+            origin: span,
+            declaration: span,
+            scope_depth: 1,
+        });
+        assert_eq!(rebound.shared_retirement(symbol), None);
+        assert!(rebound.position(symbol).is_some());
+    }
 }

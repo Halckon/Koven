@@ -236,7 +236,7 @@ fn outer_non_null_view_with_loop_reassignment_routes_to_refine() {
 
 #[test]
 fn sequential_for_temporary_container_scope_has_field_replace_routing_pairs() {
-    // Pair 1: Sequential for with temporary container but NO field replacement stays on unit_lower.
+    // Pair 1: The literal String provider refines on its own; field replacement is not an anchor.
     let source_no_replace = r#"
     fun f(): Unit {
         for (x in arrayOf("a", "b")) {
@@ -245,8 +245,8 @@ fn sequential_for_temporary_container_scope_has_field_replace_routing_pairs() {
     }"#;
     let (res, routed) = route(source_no_replace);
     assert!(
-        !routed,
-        "temporary container without field replace remains on legacy lowering: {routed}"
+        routed,
+        "plain standalone temporary String Array must refine: {routed}"
     );
     assert!(res.is_ok());
 
@@ -283,10 +283,18 @@ fn sequential_for_temporary_container_scope_has_field_replace_routing_pairs() {
     }"#;
     let (res, routed) = route(source_unrelated);
     assert!(
-        !routed,
-        "f has no field replace and must stay legacy even if sibling g has replace: {routed}"
+        routed,
+        "an unrelated sibling does not disable the standalone provider proof: {routed}"
     );
-    assert!(res.is_ok());
+    let program = res.expect("the ordinary entry still lowers");
+    assert!(
+        program
+            .modules
+            .iter()
+            .flat_map(|module| &module.functions)
+            .all(|f| !f.name.starts_with("koven.p.g.")),
+        "the unrelated replacement function must not be a reachable lowering reason"
+    );
 }
 
 #[path = "refine_subset_tests/temporary_sequential_for.rs"]
@@ -948,3 +956,6 @@ fn element_compound_assignment_reads_element_before_rhs_and_checks_bounds() {
         "side effect must not run when index is out of bounds; got stdout: {stdout}"
     );
 }
+
+#[path = "refine_subset_tests/named_class_borrow.rs"]
+mod named_class_borrow;

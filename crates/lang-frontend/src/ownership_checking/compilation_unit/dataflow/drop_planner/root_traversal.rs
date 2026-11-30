@@ -4,11 +4,23 @@ use super::*;
 impl DropPlanner<'_, '_> {
     pub(super) fn run(mut self) -> Result<Self, OwnershipCheckingError> {
         for &root in self.checker.parsed.roots() {
+            if self.route_nested_callable_root(root)? {
+                continue;
+            }
+            if self.route_conditional_break_root(root)? {
+                continue;
+            }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             let trace_start = self.origin_probe.as_ref().map(Vec::len);
             #[cfg(feature = "d10-catalog-experiment")]
             let drop_start = self.facts.len();
-            self.item(root)?;
+            self.alternative_site = alternative_terminal_lane::exact_site(self.checker, root);
+            let item = crate::type_checking::UnitItemId::new(self.checker.source_unit, root);
+            self.active_same_backing_scope = self.checker.same_backing_ranges.get(&item);
+            let planned = self.item(root);
+            self.active_same_backing_scope = None;
+            planned?;
+            self.alternative_site = None;
             #[cfg(feature = "d10-catalog-experiment")]
             self.record_drop_traversal(
                 super::super::super::d10_catalog_experiment::DropTraversal::SourceRoot(
@@ -27,6 +39,9 @@ impl DropPlanner<'_, '_> {
             }
         }
         for (lambda, node) in self.checker.parsed.ast().expressions().iter() {
+            if self.isolated_nested_callable_lambda(self.checker.unit_expression(lambda)) {
+                continue;
+            }
             let Expression::Lambda {
                 opener_span,
                 parameters,

@@ -753,14 +753,14 @@ pub(in crate::ssa) mod assignment_contract {
         assert_eq!(zero.block, entry.id);
         assert_eq!(first.block, entry.id);
         assert_eq!(entry.instructions, [zero.id, first.id]);
-        let (assigned, normal) =
+        let (assigned, number, normal) =
             checked_success(function, first, *initial, number, assignment_span);
         assert_eq!(
             second.block, normal,
             "the return sum follows compound success"
         );
         assert_eq!(function.block(normal).unwrap().instructions, [second.id]);
-        let (returned, done) = checked_success(function, second, assigned, number, sum_span);
+        let (returned, _, done) = checked_success(function, second, assigned, number, sum_span);
         for instruction in [first, second] {
             let [value, failure] = instruction.results.as_slice() else {
                 panic!("checked arithmetic has value and failure results")
@@ -792,7 +792,7 @@ pub(in crate::ssa) mod assignment_contract {
         left: ValueId,
         right: ValueId,
         span: Span,
-    ) -> (ValueId, BlockId) {
+    ) -> (ValueId, ValueId, BlockId) {
         assert_eq!(
             instruction.operation,
             Operation::CheckedArithmetic {
@@ -819,22 +819,46 @@ pub(in crate::ssa) mod assignment_contract {
         assert_eq!(condition, failure);
         assert_source(&terminator.origin, span, function);
         assert_ne!(when_true.target, when_false.target);
-        assert!(when_true.arguments.is_empty());
-        assert!(when_false.arguments.is_empty());
+        // The checked-edge value transport may explicitly deliver the result
+        // and the inherited number. Every column must come from those exact
+        // scalar identities, and the success continuation must consume them.
+        for edge in [when_true, when_false] {
+            let target = function.block(edge.target).unwrap();
+            assert_eq!(edge.arguments.len(), target.parameters.len());
+            let mut seen = std::collections::BTreeSet::new();
+            for (&argument, &parameter) in edge.arguments.iter().zip(&target.parameters) {
+                assert!(
+                    [EntityId::Value(*value), EntityId::Value(right)].contains(&argument)
+                        && seen.insert(argument)
+                        && matches!(parameter, EntityId::Value(_)),
+                    "checked edge has a wrong or double delivery: {edge:?}"
+                );
+                assert_eq!(
+                    function.entity(argument).unwrap().ty,
+                    function.entity(parameter).unwrap().ty
+                );
+            }
+        }
         let failure_block = function.block(when_true.target).unwrap();
-        assert!(failure_block.parameters.is_empty());
         assert!(failure_block.instructions.is_empty());
         let abort = failure_block.terminator.as_ref().unwrap();
         assert_eq!(abort.kind, TerminatorKind::Abort);
         assert_source(&abort.origin, span, function);
-        assert!(
-            function
-                .block(when_false.target)
-                .unwrap()
-                .parameters
-                .is_empty()
-        );
-        (*value, when_false.target)
+        let success = function.block(when_false.target).unwrap();
+        let received = |value| {
+            let Some(slot) = when_false
+                .arguments
+                .iter()
+                .position(|id| *id == EntityId::Value(value))
+            else {
+                return value;
+            };
+            let EntityId::Value(parameter) = success.parameters[slot] else {
+                panic!("the checked scalar remains a value");
+            };
+            parameter
+        };
+        (received(*value), received(right), when_false.target)
     }
 
     fn source_spans(source: &str, unit: bool) -> [Span; 4] {

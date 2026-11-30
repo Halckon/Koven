@@ -207,6 +207,7 @@ fn two_aliases_keep_replacement_chains_and_unbounded_consumers_closed() {
         let source = format!(
             "fun run(flag: Boolean): Unit {{ {body} }}\nfun consume(own value: String): Unit {{}}"
         );
+        let source = super::read_only_fixture::legalize(&source);
         let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.diagnostics().is_empty(), "{source}");

@@ -444,7 +444,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
         &self,
         module: &Module,
         types: &TypeMap<'ctx>,
-        functions: &BTreeMap<FunctionId, FunctionValue<'ctx>>,
+        lookup_function: impl Fn(FunctionId) -> Option<FunctionValue<'ctx>>,
     ) -> Result<(), LlvmAdapterError> {
         for (ty, function) in &self.drop_functions {
             let entry = self.context.append_basic_block(*function, "entry");
@@ -515,7 +515,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 }
                 Some(SsaTypeKind::HeapOwner { payload, .. }) => {
                     if let Some(deinit) = module.deinit(*ty) {
-                        let deinit = functions.get(&deinit).copied().ok_or_else(|| {
+                        let deinit = lookup_function(deinit).ok_or_else(|| {
                             LlvmAdapterError::InvalidSsa("deinit body is not declared".to_owned())
                         })?;
                         // The existing Borrow ABI passes a pointer to the owner handle, not

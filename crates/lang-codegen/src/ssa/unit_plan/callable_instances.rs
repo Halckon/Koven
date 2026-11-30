@@ -1,6 +1,10 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
+mod freeze_return;
+mod pending_owned;
 mod route_plan;
+use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
+mod scoped_calls;
 
 use runtime_callback_scope::RuntimeCallbackScope;
 
@@ -57,6 +61,10 @@ impl UnitPlannedCallableReturn {
 pub(crate) struct UnitCallablePlan {
     arena: CallableArena<UnitFunctionInstanceKey, UnitExpressionId>,
     routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
+    pending_owned: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, [PendingOwnedArm; 2]>>,
+    pending_owned_instances: BTreeSet<UnitFunctionInstanceKey>,
+    scoped_workers: BTreeMap<UnitFunctionInstanceKey, super::scoped_owned::Worker>,
+    scoped_sites: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, ScopedCallSite>>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -67,18 +75,55 @@ pub(crate) struct UnitCallablePlan {
     prefix_views: BTreeMap<UnitTypeId, Span>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScopedCallSite {
+    first: ScopedCallArgument,
+    second: Option<ScopedCallArgument>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScopedCallArgument {
+    pub(in crate::ssa) token: CallableToken,
+    pub(crate) delivery: super::scoped_owned::Delivery,
+}
+
+impl ScopedCallSite {
+    pub(crate) fn at(self, ordinal: usize) -> Option<ScopedCallArgument> {
+        if self.first.delivery.ordinal == ordinal {
+            return Some(self.first);
+        }
+        self.second
+            .filter(|argument| argument.delivery.ordinal == ordinal)
+    }
+
+    pub(crate) fn argument_ordinal(self, logical: usize) -> Option<usize> {
+        match logical {
+            0 => Some(self.first.delivery.ordinal),
+            1 => self.second.map(|argument| argument.delivery.ordinal),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn owners(self) -> usize {
+        1 + usize::from(self.second.is_some())
+    }
+}
+
 pub(super) struct CallablePlanner<'a> {
     plan: UnitCallablePlan,
+    names: &'a ValidatedCompilationUnitNames,
     parsed: &'a [&'a ParsedFile],
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
     runtime_callback_scope: RuntimeCallbackScope,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
+    scoped_evidence: super::scoped_owned::Evidence,
 }
 
 impl<'a> CallablePlanner<'a> {
     pub(super) fn new(
+        names: &'a ValidatedCompilationUnitNames,
         parsed: &'a [&'a ParsedFile],
         typed: &'a CompilationUnitTypes,
         owned: &'a dyn UnitLoweringFacts,
@@ -87,12 +132,14 @@ impl<'a> CallablePlanner<'a> {
     ) -> Self {
         Self {
             plan: UnitCallablePlan::default(),
+            names,
             parsed,
             typed,
             owned,
             runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
             templates,
             by_target,
+            scoped_evidence: Default::default(),
         }
     }
 
@@ -230,6 +277,20 @@ impl<'a> CallablePlanner<'a> {
                     .iter()
                     .map(|(_, token)| *token)
             })
+            .chain(
+                self.plan
+                    .pending_owned
+                    .get(&source)
+                    .into_iter()
+                    .flat_map(|by_call| by_call.values())
+                    .flat_map(|arms| arms.iter())
+                    .flat_map(|arm| {
+                        arm.key()
+                            .callable_arguments()
+                            .iter()
+                            .map(|(_, token)| *token)
+                    }),
+            )
             .chain(self.plan.runtime_callbacks_for(source))
             .chain(self.plan.borrowed_arguments(source))
             .chain(
@@ -306,7 +367,19 @@ impl<'a> CallablePlanner<'a> {
         }
         let callable = unit_callable_signature(self.typed, key.target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        for parameter in callable.parameters() {
+        let pending = self.plan.is_pending_owned_instance(key);
+        let specialized = if pending {
+            let [(0, token)] = key.callable_arguments() else {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            };
+            if !matches!(self.plan.callable(*token), Some(CallableKey::Lambda { .. })) {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            true
+        } else {
+            false
+        };
+        for (index, parameter) in callable.parameters().iter().enumerate() {
             // ADR-0034: a Borrow function parameter is a view, never a specialization slot.
             if self
                 .function_type(
@@ -317,6 +390,7 @@ impl<'a> CallablePlanner<'a> {
                 )?
                 .is_some()
                 && parameter.mode() != ParameterMode::Borrow
+                && !(specialized && index == 0 && parameter.mode() == ParameterMode::Value)
             {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,
@@ -324,7 +398,7 @@ impl<'a> CallablePlanner<'a> {
                 ));
             }
         }
-        if !key.callable_arguments().is_empty() {
+        if !pending && !key.callable_arguments().is_empty() {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }
         Ok(())
@@ -339,6 +413,14 @@ impl<'a> CallablePlanner<'a> {
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<bool, LoweringError> {
+        if self
+            .plan_pending_owned(caller, substitutions, call, resolved, pending, span)?
+            .is_some()
+        {
+            // The two authenticated instances are already queued; never queue
+            // the unspecialized resolved key or publish a joined ordinary route.
+            return Ok(false);
+        }
         let dispatches = self.owned.call_may_dispatch(call.expression()) != Some(false);
         let current = self
             .plan
@@ -427,6 +509,43 @@ impl<'a> CallablePlanner<'a> {
                     .prefix_views
                     .entry(expected)
                     .or_insert(operand_span);
+            }
+            let guarded_arms = self
+                .owned
+                .callback_cleanup(call.expression())
+                .and_then(|proof| (proof.points().2 == expression).then(|| proof.arms()))
+                .or_else(|| {
+                    let proof = self.owned.conditional_alias_view(call.expression())?;
+                    let view = proof.view_end()?;
+                    (view.call() == call.expression() && view.argument() == expression)
+                        .then(|| proof.arms())
+                });
+            if let Some(arms) = guarded_arms {
+                if mapping.parameter_index() != 0 {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, operand_span));
+                }
+                // The proven caller branches form two distinct concrete lambdas;
+                // the original callee still receives the one view ABI. Never
+                // intern a concrete token for the conditional expression itself.
+                for (formation, _) in arms {
+                    if formation.source_unit() != expression.source_unit()
+                        || !matches!(self.owned.callable_origin(formation).map(|fact| fact.origin()),
+                                Some(UnitCallableOrigin::Lambda(actual)) if actual == formation)
+                    {
+                        return Err(lowering_error(LoweringErrorKind::MissingFact, operand_span));
+                    }
+                    let token = self
+                        .origin(caller, substitutions, formation, pending, operand_span)?
+                        .ok_or_else(|| {
+                            lowering_error(LoweringErrorKind::MissingFact, operand_span)
+                        })?;
+                    self.plan
+                        .borrowed_arguments
+                        .entry(caller)
+                        .or_default()
+                        .insert(formation, token);
+                }
+                continue;
             }
             // ADR-0034: the callee receives a view; the concrete callable is the caller's.
             if self.owned.callable_origin(expression).is_none()
@@ -721,177 +840,6 @@ impl<'a> CallablePlanner<'a> {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }
         Ok(result.callable())
-    }
-
-    /// Every reachable pointer factory needs a frozen return ABI, including direct constructors.
-    pub(super) fn freeze_pointer_return(
-        &mut self,
-        factory: SourceToken,
-        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        if self.plan.callable_return(factory).is_some() {
-            return Ok(());
-        }
-        let key = self
-            .plan
-            .source(factory)
-            .cloned()
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Some(summary) = self.owned.pointer_callable_return(key.target()) else {
-            // SPEC-0365: a capturing (move) closure return keeps its concrete identity.
-            if let Some(summary) = self.owned.closure_callable_return(key.target()).copied() {
-                return self.freeze_closure_return(factory, &key, summary, span);
-            }
-            return Ok(());
-        };
-        let signature = unit_callable_signature(self.typed, key.target())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if summary.function_type() != signature.return_type() {
-            return Err(lowering_error(
-                LoweringErrorKind::MissingFact,
-                summary.span(),
-            ));
-        }
-        let factory_substitutions = self.substitutions(&key, span)?;
-        let function_type = resolve_concrete_type(
-            self.typed,
-            summary.function_type(),
-            &factory_substitutions,
-            key.static_self(),
-            summary.span(),
-        )?;
-        let return_value_type = self
-            .typed
-            .expression_type(summary.return_value())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, summary.span()))?;
-        let actual = resolve_concrete_type(
-            self.typed,
-            return_value_type,
-            &factory_substitutions,
-            key.static_self(),
-            summary.span(),
-        )?;
-        if function_type != actual
-            || !matches!(
-                self.typed.types().get(function_type),
-                Some(UnitTypeKind::Function { .. })
-            )
-        {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        }
-        let callable = match summary.origin() {
-            UnitPointerCallableReturnOrigin::Lambda(lambda) => {
-                let template = &self.templates[*self
-                    .by_target
-                    .get(&key.target())
-                    .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?];
-                let node = self
-                    .parsed
-                    .get(lambda.source_unit().index())
-                    .and_then(|parsed| parsed.ast().expressions().get(lambda.expression()).ok())
-                    .ok_or_else(|| {
-                        lowering_error(LoweringErrorKind::MissingFact, summary.span())
-                    })?;
-                if lambda.source_unit() != template.source_unit
-                    || !span_contains(template.span, node.span())
-                    || self.owned.closure(lambda).is_none()
-                    || self.owned.captures_of(lambda).next().is_some()
-                {
-                    return Err(lowering_error(
-                        LoweringErrorKind::MissingFact,
-                        summary.span(),
-                    ));
-                }
-                self.plan
-                    .arena
-                    .intern_callable(CallableKey::Lambda {
-                        owner: factory,
-                        expression: lambda,
-                    })
-                    .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, summary.span()))?
-            }
-            UnitPointerCallableReturnOrigin::KnownFunction(target) => {
-                self.known_function(target, pending, summary.span())?
-            }
-        };
-        self.plan.returns.insert(
-            factory,
-            UnitPlannedCallableReturn {
-                callable,
-                function_type,
-            },
-        );
-        Ok(())
-    }
-
-    /// ADR-0034 §4: the returned move closure's concrete layout is the factory's return ABI.
-    fn freeze_closure_return(
-        &mut self,
-        factory: SourceToken,
-        key: &UnitFunctionInstanceKey,
-        summary: lang_frontend::ownership_checking::UnitClosureCallableReturnSummary,
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let signature = unit_callable_signature(self.typed, key.target())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if summary.function_type() != signature.return_type() {
-            return Err(lowering_error(
-                LoweringErrorKind::MissingFact,
-                summary.span(),
-            ));
-        }
-        let factory_substitutions = self.substitutions(key, span)?;
-        let function_type = resolve_concrete_type(
-            self.typed,
-            summary.function_type(),
-            &factory_substitutions,
-            key.static_self(),
-            summary.span(),
-        )?;
-        let lambda = summary.origin();
-        let template = &self.templates[*self
-            .by_target
-            .get(&key.target())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?];
-        let node = self
-            .parsed
-            .get(lambda.source_unit().index())
-            .and_then(|parsed| parsed.ast().expressions().get(lambda.expression()).ok())
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, summary.span()))?;
-        if lambda.source_unit() != template.source_unit
-            || !span_contains(template.span, node.span())
-            || self
-                .owned
-                .closure(lambda)
-                .is_none_or(|closure| !closure.move_owned())
-            || self.owned.captures_of(lambda).next().is_none()
-            || !matches!(
-                self.typed.types().get(function_type),
-                Some(UnitTypeKind::Function { .. })
-            )
-        {
-            return Err(lowering_error(
-                LoweringErrorKind::MissingFact,
-                summary.span(),
-            ));
-        }
-        let callable = self
-            .plan
-            .arena
-            .intern_callable(CallableKey::Lambda {
-                owner: factory,
-                expression: lambda,
-            })
-            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, summary.span()))?;
-        self.plan.returns.insert(
-            factory,
-            UnitPlannedCallableReturn {
-                callable,
-                function_type,
-            },
-        );
-        Ok(())
     }
 
     pub(super) fn finish(

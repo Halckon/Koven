@@ -7,11 +7,18 @@ use crate::{
 
 use super::{
     AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State,
-    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind,
+    UnitCallArgumentOwnershipContract, UnitCallArgumentOwnershipKind, UnitExpressionId,
 };
 
+pub(super) mod alias_range_replacement;
+mod elements;
 mod expression_ast;
-mod named_range_loop;
+mod named_range_pair;
+mod non_scope_statement;
+mod range_join;
+pub(super) use range_join::RangeJoinArm;
+mod range_join_independent;
+pub(super) use range_join_independent::IndependentRangeArm;
 
 /// Collect declaration-owned permissions once; callers may project fields from any source.
 pub(super) fn collect_field_mutability(
@@ -59,6 +66,22 @@ pub(super) fn collect_field_mutability(
 }
 
 impl Checker<'_> {
+    pub(super) fn is_constant_use(&self, expression: ExpressionId) -> bool {
+        self.constant_use(expression).is_some()
+    }
+
+    pub(super) fn constant_use(
+        &self,
+        expression: ExpressionId,
+    ) -> Option<&crate::type_checking::UnitConstantUseDescriptor> {
+        let uses = self.typed.constants()?.uses();
+        uses.binary_search_by_key(&self.unit_expression(expression), |usage| {
+            usage.expression()
+        })
+        .ok()
+        .map(|index| &uses[index])
+    }
+
     pub(super) fn check_item(
         &mut self,
         id: ItemId,
@@ -92,7 +115,8 @@ impl Checker<'_> {
                     },
                 )?;
                 if let Some(next) = flows.next.as_mut() {
-                    if self.diagnostics.len() == diagnostic_count
+                    if matches!(kind, super::VariableKind::Val | super::VariableKind::Var)
+                        && self.diagnostics.len() == diagnostic_count
                         && let Some(symbol) = self.marker_symbol(name).copied()
                     {
                         self.bind_local_escape_witness(kind, symbol, initializer, next)?;
@@ -222,7 +246,7 @@ impl Checker<'_> {
         match form {
             FunctionForm::ImplicitUnitAbsent => {}
             FunctionForm::ImplicitUnitBlock(body) => {
-                self.check_statement(body, state)?;
+                self.check_function_block(body, state)?;
             }
             FunctionForm::Explicit { body, .. } => match body {
                 FunctionBody::Absent => {
@@ -247,11 +271,22 @@ impl Checker<'_> {
                     )?;
                 }
                 FunctionBody::Block(body) => {
-                    self.check_statement(body, state)?;
+                    self.check_function_block(body, state)?;
                 }
             },
         }
         Ok(())
+    }
+
+    fn check_function_block(
+        &mut self,
+        body: StatementId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let previous = self.replacement_choice.function_body.replace(body);
+        let result = self.check_statement(body, state);
+        self.replacement_choice.function_body = previous;
+        result
     }
 
     pub(super) fn check_statement(
@@ -262,138 +297,42 @@ impl Checker<'_> {
         self.prefix_init_before(id, &state);
         self.no_carry_update_before(id, &state);
         let statement = self.parsed.ast().statements().get(id)?.payload().clone();
-        let loop_exit = matches!(
-            statement,
-            Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
-        );
-        let checked: Result<Flows, OwnershipCheckingError> = match statement {
-            Statement::Error => Ok(Flows::next(state)),
+        match statement {
             Statement::Block { elements }
             | Statement::LambdaBody { elements }
-            | Statement::ControlBody { elements } => self.check_borrow_scope(id, &elements, state),
-            Statement::LocalVariable { declaration } => {
-                if let Item::Variable {
-                    kind: super::VariableKind::BorrowVal(marker),
-                    name,
-                    initializer,
-                    ..
-                } = self.parsed.ast().items().get(declaration)?.payload()
-                {
-                    return self.check_borrow_binding(*name, *initializer, *marker, state);
-                }
-                let diagnostic_count = self.diagnostics.len();
-                let mut flows = self.check_item(declaration, state)?;
-                if flows.next.is_some()
-                    && self.diagnostics.len() == diagnostic_count
-                    && let Item::Variable {
-                        kind: super::VariableKind::Val | super::VariableKind::Var,
-                        name,
-                        ..
-                    } = self.parsed.ast().items().get(declaration)?.payload()
-                    && let Some(symbol) = self.marker_symbol(*name).copied()
-                {
-                    self.formed_owned_locals.push(symbol);
-                }
-                if let Item::Variable { name, .. } = self
-                    .parsed
-                    .ast()
-                    .items()
-                    .get(declaration)?
-                    .payload()
-                    .clone()
-                    && let Some(symbol) = self.marker_symbol(name).copied()
-                    && !self.statement_live_after[id.index()].contains(&symbol)
-                {
-                    for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                        .into_iter()
-                        .flatten()
-                    {
-                        self.release_closure(symbol, state);
-                    }
-                }
-                Ok(flows)
-            }
-            Statement::LocalDestructuring { initializer, .. } => self.check_expression(
-                initializer,
-                state,
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                },
-            ),
-            Statement::While {
-                condition, body, ..
-            } => {
-                let errors = self.diagnostics.len();
-                let mut state = state;
-                state.begin_loop_escape_shadow();
-                state.origins.attach(&self.callable_sources.arena);
-                #[cfg(any(test, feature = "loan-observation-test-support"))]
-                let _zero = self.research_zero_header(id, body, &state);
-                let headers = state.origins.begin_loop();
-                let prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
-                let (can_enter, can_skip) = self.ordinary_condition_outcomes(condition);
-                if can_enter {
-                    let (mut flows, no_backedge) =
-                        self.check_maybe_loop(prefix, body, id, errors, &headers, can_skip)?;
-                    flows
-                        .finish_loop_escape_shadow(no_backedge && self.diagnostics.len() == errors);
-                    if !can_skip && flows.next.is_none() {
-                        self.non_fallthrough_whiles.insert(id.index());
-                    }
-                    Ok(flows)
-                } else {
-                    let mut prefix = prefix;
-                    prefix.finish_loop_escape_shadow(self.diagnostics.len() == errors);
-                    Ok(prefix)
-                }
+            | Statement::ControlBody { elements } => {
+                let checked = self.check_borrow_scope(id, &elements, state)?;
+                self.finish_checked_statement(id, false, checked)
             }
             Statement::For { source, body, .. } => {
-                let mut state = state;
-                state.begin_loop_escape_shadow();
-                let mut flows = self.check_iteration(id, source, body, state)?;
-                // Iteration transport is not part of this no-backedge while/loop family.
-                flows.finish_loop_escape_shadow(false);
-                Ok(flows)
+                self.check_counted_iteration_statement(id, source, body, state)
             }
-            Statement::Loop { body, .. } => {
-                let errors = self.diagnostics.len();
-                let body_id = body;
-                let mut state = state;
-                state.begin_loop_escape_shadow();
-                state.origins.attach(&self.callable_sources.arena);
-                let headers = state.origins.begin_loop();
-                let entry = state.clone();
-                let body = self.check_statement(body, state)?;
-                for state in [&body.next, &body.continues].into_iter().flatten() {
-                    state.origins.backedge(&headers);
-                }
-                if self.diagnostics.len() == errors {
-                    self.check_loop_backedge(body_id, body_id, &body)?;
-                    self.check_loop_capture_transport(id, body_id, &entry, &body)?;
-                }
-                // Preserve the analyzed successor, not the presence of a syntactic break.
-                self.loop_has_exit.insert(id.index(), body.breaks.is_some());
-                let no_backedge = body.next.is_none() && body.continues.is_none();
-                let mut flows = Flows {
-                    next: body.breaks,
-                    ..Flows::default()
-                };
-                flows.finish_loop_escape_shadow(no_backedge && self.diagnostics.len() == errors);
-                Ok(flows)
-            }
-            Statement::Expression { expression } => {
-                let mut flows = self.check_expression(expression, state, ExpressionUse::Read)?;
-                self.release_last_closure_use(expression, &mut flows)?;
-                Ok(flows)
-            }
-        };
-        let mut flows = checked?;
-        self.no_carry_update_after(id, &flows);
-        self.prefix_init_after(id, &flows);
-        if loop_exit && let Some(state) = &mut flows.next {
-            self.release_dead_exclusive_captures(&self.statement_live_after[id.index()], state);
+            other => self.check_non_scope_statement(id, other, state),
         }
-        Ok(flows)
+    }
+
+    // Do not reserve the counted-loop entry and exit states in every recursive
+    // statement frame: nested ordinary loop/when/block bodies never need them.
+    #[inline(never)]
+    fn check_counted_iteration_statement(
+        &mut self,
+        id: StatementId,
+        source: ExpressionId,
+        body: StatementId,
+        mut state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        use super::escape_witness::IterationWitness;
+        let (witness, opaque) = if let Some(skipped) = self.take_conditional_for_skip(id) {
+            (IterationWitness::Conditional(skipped), false)
+        } else {
+            let (count, opaque) = self.begin_for_escape_witness(source, &mut state);
+            (IterationWitness::Count(count), opaque)
+        };
+        let mut checked = self.check_iteration(id, source, body, state, witness)?;
+        if opaque {
+            checked.finish_loop_escape_shadow(false);
+        }
+        self.finish_checked_statement(id, true, checked)
     }
 
     pub(super) fn check_elements(
@@ -402,109 +341,6 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         self.check_element_prefix(elements, elements.len(), state)
-    }
-
-    pub(super) fn check_element_prefix(
-        &mut self,
-        elements: &[StatementId],
-        prefix_len: usize,
-        state: State,
-    ) -> Result<Flows, OwnershipCheckingError> {
-        let inherited: std::collections::BTreeSet<_> =
-            state.borrow_bindings.keys().copied().collect();
-        let closed_for = (inherited.is_empty() && prefix_len == elements.len())
-            .then(|| self.closed_range_for_reuse(elements))
-            .flatten();
-        let uses = crate::ownership_checking::borrow_last_use::StraightLineBorrowUses::build_with_named_range_loop(
-            self.parsed,
-            elements,
-            |id| self.place(id).map(|place| place.map(|p| p.root())),
-            closed_for.map(|shape| (shape.provider, shape.source, shape.observe)),
-        )?;
-        let first_binding = self.borrow_results.bindings.len();
-        let mut flows = Flows::next(state);
-        for &element in &elements[..prefix_len] {
-            let Some(next) = flows.next.take() else {
-                break;
-            };
-            let mut checked = self.check_statement(element, next)?;
-            // The typed candidate never manufactures a source receipt. Only a
-            // published new Range descriptor for this exact local root can shorten.
-            let proved = closed_for.is_none_or(|named_range_loop::NamedRangeLoopShape { observe, binding, root, .. }| {
-                element == observe
-                    && self.borrow_results.bindings
-                        .get(first_binding..)
-                        .is_some_and(|local| {
-                            let mut matching = local.iter().filter(|fact| fact.binding() == binding);
-                            matching.next().is_some_and(|fact| {
-                                fact.storage() == crate::ownership_checking::BorrowBindingStorage::NewRangeDescriptor
-                                    && fact.source_loan().is_some()
-                                    && matches!(fact.origin(), crate::ownership_checking::UnitLoanTarget::Place(place)
-                                        if place.is_root() && place.root() == root)
-                            }) && matching.next().is_none()
-                        })
-            });
-            let proved = proved && closed_for.is_none_or(|named_range_loop::NamedRangeLoopShape { provider, source, binding, root, .. }| {
-                let loop_id = crate::type_checking::UnitStatementId::new(self.source_unit, provider);
-                let Some(plan) = self.iterations.get(&loop_id) else { return false; };
-                let Some(state) = checked.next.as_ref() else { return false; };
-                plan.descriptor().source() == self.unit_expression(source)
-                    && matches!(plan.source(), Some(crate::ownership_checking::UnitLoanTarget::Place(place))
-                        if place.is_root() && place.root() == binding)
-                    && state.borrow_bindings.contains_key(&binding)
-                    && state.loans.iter().any(|loan|
-                        loan.owner == super::ActiveLoanOwner::BorrowBinding(binding)
-                            && matches!(&loan.target, super::ActiveLoanTarget::Place(place)
-                                if place.is_root() && place.root() == root))
-                    && !state.loans.iter().any(|loan| matches!(loan.owner,
-                        super::ActiveLoanOwner::IterationSource(id) | super::ActiveLoanOwner::IterationElement(id)
-                            if id == loop_id))
-            });
-            let first_end = self.borrow_results.ends.len();
-            self.end_last_borrow_uses(
-                element,
-                uses.as_ref().filter(|_| proved),
-                &inherited,
-                closed_for.map(|_| first_binding).unwrap_or_default(),
-                &mut checked,
-            );
-            if let Some(named_range_loop::NamedRangeLoopShape {
-                provider,
-                source,
-                observe,
-                binding,
-                root,
-                body_control,
-                consume,
-                moved,
-            }) = closed_for
-                && element == observe
-                && let [end] = &self.borrow_results.ends[first_end..]
-                && end.binding() == binding
-                && let Statement::Expression {
-                    expression: observer,
-                } = self.parsed.ast().statements().get(observe)?.payload()
-            {
-                let loop_exit = crate::ownership_checking::UnitDropPoint::LoopExit(
-                    crate::type_checking::UnitStatementId::new(self.source_unit, provider),
-                );
-                self.borrow_results.named_range_loop_reuses.push(
-                    crate::ownership_checking::borrow_result::NamedRangeLoopReuse {
-                        loop_exit,
-                        source: self.unit_expression(source),
-                        body_control: self.unit_expression(body_control),
-                        binding,
-                        root,
-                        observer: self.unit_expression(*observer),
-                        end: end.point(),
-                        consume: self.unit_expression(consume),
-                        consumed_operand: self.unit_expression(moved),
-                    },
-                );
-            }
-            flows.merge(checked);
-        }
-        Ok(flows)
     }
 
     pub(super) fn check_expression_inner(
@@ -587,13 +423,16 @@ impl Checker<'_> {
             .map(ExpressionStep::Complete)
     }
 
-    fn check_call(
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn check_call_inner(
         &mut self,
         id: ExpressionId,
         callee: ExpressionId,
         arguments: &[crate::parser::CallArgument],
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if arguments.len() == 3 {
+            self.consider_mixed_range_return(id, &state);
+        }
         let diagnostic_count = self.diagnostics.len();
         let call = self.unit_expression(id);
         let contracts = self
@@ -608,9 +447,12 @@ impl Checker<'_> {
                 expression: id.index(),
             });
         }
+        let prior_callback = self.begin_callback_prefix(call, arguments);
+        let prior_named = self.begin_named_callable_prefix(call, callee, arguments, &state);
         let mut receiver_expression = None;
         let consume = self.typed.map_consume(call).is_some();
         let mut receiver_admitted = true;
+        let mut computed = None;
         let mut flows = if let Some(contract) = receiver_contract {
             match contract.source() {
                 crate::type_checking::UnitCallReceiverOrigin::Expression(receiver) => {
@@ -650,6 +492,7 @@ impl Checker<'_> {
                     if let Some(actual) = range {
                         self.allowed_borrow_call = Some(actual);
                     }
+                    let loan_start = self.loans.len();
                     let checked = if consume {
                         self.check_map_consume_receiver(receiver.expression(), state)
                             .map(|(flows, admitted)| {
@@ -664,29 +507,35 @@ impl Checker<'_> {
                     if let Some(actual) = range
                         && self.diagnostics.len() == diagnostic_count
                         && flows.next.is_some()
-                    {
-                        self.record_range_use(
+                        && let Some(handoff) = self.record_range_use(
                             actual,
                             crate::ownership_checking::RangeUseSite::Call(call),
-                        );
-                        self.continue_range_source(
-                            actual,
-                            super::ActiveLoanOwner::Call(call),
-                            &mut flows,
-                        );
+                            loan_start,
+                        )
+                    {
+                        handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
                     }
                     flows
                 }
                 crate::type_checking::UnitCallReceiverOrigin::ImplicitThis(_) => Flows::next(state),
             }
         } else {
-            self.check_expression(callee, state, ExpressionUse::Read)?
+            let site = arguments
+                .is_empty()
+                .then(|| self.computed_call_site(call, callee))
+                .flatten();
+            let (flows, site) = self.check_computed_callee(site, callee, state)?;
+            computed = site;
+            flows
         };
+        let mut normal_member = None;
         if receiver_admitted
             && self.diagnostics.len() == diagnostic_count
             && let (Some(contract), Some(next)) = (receiver_contract, flows.next.as_mut())
         {
+            let first_receiver = self.receiver_facts.len();
             self.apply_receiver_contract(contract, next)?;
+            normal_member = self.normal_member_receiver(id, arguments, first_receiver, next);
         }
         if let Some(operand) = receiver_expression.or(receiver_contract.is_none().then_some(callee))
         {
@@ -746,9 +595,21 @@ impl Checker<'_> {
                         && !contract.crosses_thread()
                 })
                 .and_then(|contract| {
-                    self.borrow_call_argument(id, argument.value, contract.parameter_type())
+                    self.borrow_call_argument(
+                        id,
+                        argument.value,
+                        contract.parameter_type(),
+                        normal_member.is_some(),
+                    )
                 });
-            if let Some((expression, _)) = borrow_call {
+            let inline_source = self.inline_range_argument(id, argument.value);
+            let loan_start = self.loans.len();
+            let previous_inline = range
+                .and_then(|carrier| self.inline_range_scope(id, argument.value, carrier))
+                .map(|scope| self.inline_range.replace(scope));
+            if inline_source {
+                self.allowed_borrow_call = Some(argument.value);
+            } else if let Some((expression, _)) = borrow_call {
                 self.allowed_borrow_call = Some(expression);
             } else if let Some(actual) = range {
                 self.allowed_borrow_call = Some(actual);
@@ -777,21 +638,31 @@ impl Checker<'_> {
             if let Some(actual) = range
                 && self.diagnostics.len() == diagnostic_count
                 && flows.next.is_some()
+                && let Some(handoff) = self.record_range_use(
+                    actual,
+                    crate::ownership_checking::RangeUseSite::Call(call),
+                    loan_start,
+                )
             {
-                self.record_range_use(
-                    actual,
-                    crate::ownership_checking::RangeUseSite::Call(self.unit_expression(id)),
-                );
-                self.continue_range_source(
-                    actual,
-                    super::ActiveLoanOwner::Call(self.unit_expression(id)),
-                    &mut flows,
-                );
+                handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
+            }
+            if let Some(previous) = previous_inline {
+                self.inline_range = previous;
+            }
+            if inline_source && self.diagnostics.len() == diagnostic_count {
+                self.record_inline_range_source(id, argument.value, loan_start, &mut flows)?;
             }
             if self.diagnostics.len() == diagnostic_count
                 && let Some((expression, copies)) = borrow_call
             {
-                self.record_borrow_call_use(id, argument.value, expression, copies, &mut flows)?;
+                self.record_borrow_call_use(
+                    id,
+                    argument.value,
+                    expression,
+                    copies,
+                    loan_start,
+                    &mut flows,
+                )?;
             }
             let operand = self.unit_expression(argument.value);
             if self.is_nothing_expression(operand) {
@@ -808,21 +679,44 @@ impl Checker<'_> {
                     self.check_cross_thread_delivery(argument.value, next)?;
                 } else if escaping {
                     self.reject_borrowed_closure_escape(argument.value, next)?;
-                    if self.diagnostics.len() == diagnostic_count
-                        && let Some(witnesses) = next.escape_witnesses.results.get(&operand)
-                        && !witnesses.is_empty()
-                    {
-                        self.reject_borrowed_closure_roots(
-                            argument.value,
-                            next,
-                            witnesses.clone(),
-                        )?;
+                    if self.diagnostics.len() == diagnostic_count {
+                        self.reject_result_escape_witness(argument.value, next)?;
                     }
                 }
                 if self.diagnostics.len() == diagnostic_count {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     let acquired = self.research_body_acquiring(id, argument.value, next);
                     self.apply_contract(contract, copy_to_nullable, next)?;
+                    if self.diagnostics.len() == diagnostic_count {
+                        self.capture_conditional_left(call, loan_start, index);
+                    }
+                    if self.diagnostics.len() == diagnostic_count
+                        && let (Some(receiver), Some((_, false))) =
+                            (normal_member.take(), borrow_call)
+                    {
+                        if self
+                            .imported_member_return_candidate(id, argument.value)
+                            .is_some()
+                            && !self.accepts_imported_member_prefix(
+                                id,
+                                argument.value,
+                                &receiver,
+                                loan_start,
+                                next,
+                            )
+                        {
+                            self.emit_borrow_binding_diagnostic(
+                                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                                "member argument return prefix has no exact live transport",
+                                contract.argument_span(),
+                            )?;
+                        } else {
+                            self.normal_member_receivers
+                                .entry((call, operand))
+                                .and_modify(|previous| *previous = None)
+                                .or_insert(Some(receiver));
+                        }
+                    }
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     self.research_body_acquired(acquired, Some(next));
                 }
@@ -847,28 +741,43 @@ impl Checker<'_> {
                     .find(|fact| fact.call() == call && fact.argument() == argument)
                     .map(|fact| fact.begin_span())
             });
+        let inline_upstream = self.inline_range_loan(id).map(|loan| loan.begin);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let consumer_return = self.research_prepare_consumer(id, &flows);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let body_return = self.research_body_prepare_return(id, &flows);
         let no_carry_return = self.no_carry_prepare(id, &flows);
+        self.finish_callback_prefix(
+            call,
+            prior_callback,
+            &flows,
+            self.diagnostics.len() == diagnostic_count,
+        );
         // Only a completed call can deliver a borrowed result. Prefix jumps never
         // create that result, even when another branch of the same operand completes.
-        for (flow, completes) in [
-            (&mut flows.next, true),
-            (&mut flows.breaks, false),
-            (&mut flows.continues, false),
-        ] {
+        for (flow, completes) in flows.tagged_states_mut() {
             if let Some(state) = flow {
+                let alias_view = completes
+                    .then(|| self.alias_view_at_dispatch(call, state))
+                    .flatten();
                 #[cfg(test)]
                 let before = super::tests::borrow_binding_origin_probe::before(
                     &state.loans,
                     super::ActiveLoanOwner::Call(call),
                 );
+                let nested_upstream = completes
+                    .then(|| self.capture_nested_return_upstream(call, state))
+                    .flatten();
                 state.loans.retain(|loan| {
                     loan.owner != super::ActiveLoanOwner::Call(call)
-                        || completes && source_origin == Some(loan.origin)
+                        || completes
+                            && (source_origin == Some(loan.origin)
+                                || inline_upstream == Some(loan.origin)
+                                || nested_upstream == Some(loan.origin))
                 });
+                if completes {
+                    self.close_alias_view(call, alias_view, state);
+                }
                 #[cfg(test)]
                 if completes {
                     super::tests::borrow_binding_origin_probe::after_call(before, &state.loans);
@@ -887,7 +796,18 @@ impl Checker<'_> {
         {
             self.release_last_closure_use(expression, &mut flows)?;
         }
-        self.finish_call_closures(call, &mut flows);
+        #[cfg(test)]
+        let before = super::tests::selected_capture_probe::call_input(&flows);
+        self.finish_named_callable_prefix(
+            call,
+            prior_named,
+            &flows,
+            self.diagnostics.len() == diagnostic_count,
+        );
+        let computed = computed.filter(|_| self.diagnostics.len() == diagnostic_count);
+        self.finish_call_closures(call, &mut flows, computed.as_ref());
+        #[cfg(test)]
+        super::tests::selected_capture_probe::call_return(call, before, &flows);
         // The callee may itself return Nothing. Only the operand prefix controls entry.
         *self.call_dispatch.entry(call).or_default() |= flows.next.is_some();
         if self.is_nothing_expression(call) {
@@ -899,5 +819,39 @@ impl Checker<'_> {
         self.research_body_complete_return(body_return, &flows);
         self.no_carry_complete(no_carry_return, &flows);
         Ok(flows)
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn chain_expression(
+        &mut self,
+        mut flows: Flows,
+        id: ExpressionId,
+        usage: ExpressionUse,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(next) = flows.next.take() {
+            flows.merge(self.check_expression(id, next, usage)?);
+        }
+        Ok(flows)
+    }
+
+    pub(super) fn is_place_symbol(&self, symbol: crate::name_resolution::UnitSymbolId) -> bool {
+        matches!(
+            self.symbol_kind(symbol),
+            Some(
+                crate::name_resolution::SymbolKind::Variable
+                    | crate::name_resolution::SymbolKind::Field
+                    | crate::name_resolution::SymbolKind::ValueParameter
+                    | crate::name_resolution::SymbolKind::LambdaParameter
+                    | crate::name_resolution::SymbolKind::ForBinding
+                    | crate::name_resolution::SymbolKind::DestructuringBinding
+            )
+        )
+    }
+}
+
+impl Checker<'_> {
+    pub(super) const fn unit_expression(&self, expression: ExpressionId) -> UnitExpressionId {
+        UnitExpressionId::new(self.source_unit, expression)
     }
 }

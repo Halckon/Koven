@@ -15,8 +15,11 @@ use crate::{
 use super::super::constant::UnitShortCircuitRhs;
 use super::{Checker, ExpressionUse, OwnershipCheckingError, UnitCallArgumentOwnershipKind};
 
+mod root_planning;
+
 type LiveSet = BTreeSet<UnitSymbolId>;
 
+#[derive(Default)]
 pub(super) struct Liveness {
     pub(super) expression_after: Vec<LiveSet>,
     pub(super) if_branch_live_in: BTreeMap<usize, [LiveSet; 2]>,
@@ -83,33 +86,6 @@ pub(super) fn build(
         lambda_live_in: builder.lambda_live_in,
         deferred: builder.deferred,
     })
-}
-
-impl Checker<'_> {
-    pub(super) fn run(&mut self) -> Result<super::drop_planner::Analysis, OwnershipCheckingError> {
-        for (item, _) in self.parsed.ast().items().iter() {
-            self.collect_mutability(item)?;
-        }
-        let liveness = build(self, false)?;
-        self.expression_live_after = liveness.expression_after;
-        self.if_branch_live_in = liveness.if_branch_live_in;
-        self.when_entry_live_in = liveness.when_entry_live_in;
-        self.statement_live_after = liveness.statement_after;
-        let result = (|| {
-            for &root in self.parsed.roots() {
-                self.check_item(root, super::State::default())?;
-            }
-            if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
-                super::drop_planner::plan(self)
-            } else {
-                Ok(super::drop_planner::Analysis::default())
-            }
-        })();
-        // These witnesses belong only to this checker/planner pass, including
-        // error/deferred results. No raw parallel activation table escapes it.
-        self.receiver_activations.clear();
-        result
-    }
 }
 
 impl Builder<'_, '_> {
@@ -642,6 +618,18 @@ impl Builder<'_, '_> {
             }
             | Expression::Propagate { value: operand, .. } => {
                 self.expression(operand, ExpressionUse::Read, live_after)
+            }
+            Expression::Binary {
+                left,
+                operator: crate::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
+                let mut live = self.expression(right, selection.rhs_use(), live_after.clone())?;
+                if selection.may_skip_rhs() {
+                    live.extend(live_after);
+                }
+                self.expression(left, ExpressionUse::Read, live)
             }
             Expression::Binary { left, right, .. } => {
                 let live = self.expression(right, ExpressionUse::Read, live_after)?;

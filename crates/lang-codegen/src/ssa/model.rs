@@ -237,6 +237,7 @@ pub(crate) enum SsaTypeKind {
     CallableView {
         signature: CallableSignature,
     },
+    ScopedOwningCallable,
     ConcreteClosure {
         name: String,
         signature: CallableSignature,
@@ -389,7 +390,7 @@ mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{Operation, ScalarConstant};
+pub(crate) use operation::{Operation, ScalarConstant, ScopedOwningBody};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {
@@ -834,6 +835,13 @@ impl Module {
             .is_some_and(|kind| kind.is_null_only(&self.types))
     }
 
+    pub(crate) fn scoped_owning_callable_type(&self) -> Option<SsaTypeId> {
+        self.type_ids
+            .get(&SsaTypeKind::ScopedOwningCallable)
+            .copied()
+            .filter(|&id| self.type_kind(id) == Some(&SsaTypeKind::ScopedOwningCallable))
+    }
+
     pub(crate) fn intern_type(&mut self, kind: SsaTypeKind) -> SsaTypeId {
         if let Some(id) = self.type_ids.get(&kind).copied() {
             return id;
@@ -943,55 +951,5 @@ impl Module {
     }
 }
 
-pub(crate) struct Program {
-    owner: ProgramOwner,
-    pub(crate) modules: Vec<Module>,
-}
-
-impl Default for Program {
-    fn default() -> Self {
-        Self {
-            owner: ProgramOwner(NEXT_PROGRAM_OWNER.fetch_add(1, Ordering::Relaxed)),
-            modules: Vec::new(),
-        }
-    }
-}
-
-impl Program {
-    pub(crate) fn add_module(&mut self, name: impl Into<String>) -> ModuleId {
-        let id = ModuleId {
-            owner: self.owner,
-            index: self.modules.len(),
-        };
-        self.modules.push(Module {
-            id,
-            name: name.into(),
-            types: Vec::new(),
-            type_ids: BTreeMap::new(),
-            named_type_ids: BTreeMap::new(),
-            type_origins: BTreeMap::new(),
-            functions: Vec::new(),
-            deinits: BTreeMap::new(),
-            map_results: BTreeMap::new(),
-            nullable_maps: BTreeMap::new(),
-            integer_ranges: BTreeMap::new(),
-        });
-        id
-    }
-
-    pub(crate) fn module(&self, id: ModuleId) -> Option<&Module> {
-        (id.owner == self.owner)
-            .then(|| self.modules.get(id.index()))
-            .flatten()
-    }
-
-    pub(crate) fn module_mut(&mut self, id: ModuleId) -> Option<&mut Module> {
-        (id.owner == self.owner)
-            .then(|| self.modules.get_mut(id.index()))
-            .flatten()
-    }
-
-    pub(crate) fn type_origin(&self, ty: SsaTypeId) -> Option<TypeOrigin> {
-        self.module(ty.module())?.type_origin(ty)
-    }
-}
+mod program;
+pub(crate) use program::Program;

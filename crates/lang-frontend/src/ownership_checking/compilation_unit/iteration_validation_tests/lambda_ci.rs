@@ -1,4 +1,4 @@
-//! Stage A: actual callable-boundary Return identities; preserve both Single witnesses.
+//! Verify actual callable-boundary Return identities through both Unit layouts.
 use super::super::*;
 
 #[test]

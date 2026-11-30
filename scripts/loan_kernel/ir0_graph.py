@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 DESUGAR_ORIGINS = frozenset({
     "Direct",
@@ -33,10 +33,12 @@ STMT_KINDS = frozenset({
     "Init",
     "Assign",
     "Move",
+    "Transfer",
     "Copy",
     "LoanBegin",
     "LoanActivate",
     "LoanEnd",
+    "LoanUse",
     "Drop",
     "SetFlag",
     "SuspendPoint",
@@ -65,6 +67,7 @@ class Span:
 @dataclass(frozen=True)
 class Place:
     root: str
+    # 离线图使用已解析的普通字段身份。构图时筛除索引等其他投影。
     projections: Tuple[str, ...] = ()
 
 
@@ -93,6 +96,21 @@ class GraphStmt:
     drop_policy: str = ""
     drop_flag: Optional[str] = None
     flag_value: Optional[bool] = None
+    destination: Optional[Place] = None  # Transfer 的目标；place 是源。
+
+
+@dataclass(frozen=True)
+class CallBorrow:
+    result_loan: str
+    source_parameter: str
+    argument_loans: Tuple[Tuple[str, str], ...]  # 已解析的形参到调用期 loan 映射。
+    projections: Tuple[str, ...] = ()  # 已校验的被调方返回投影，按来源实参重定位。
+
+
+@dataclass(frozen=True)
+class BorrowReturn:
+    source: str
+    source_span: Span
 
 
 @dataclass(frozen=True)
@@ -105,6 +123,8 @@ class GraphTerminator:
     normal_bb: Optional[str] = None
     failure_bb: Optional[str] = None
     reason: str = ""
+    borrow_result: Optional[CallBorrow] = None
+    return_place: Optional[Place] = None
 
     def successors(self) -> Tuple[str, ...]:
         out: List[str] = []
@@ -132,6 +152,14 @@ class OwnershipGraph:
     locals: Dict[str, LocalDecl]
     entry: str
     blocks: Dict[str, BasicBlock]
+    borrow_return: Optional[BorrowReturn] = None
+
+    def has_borrow_return_flow(self) -> bool:
+        return self.borrow_return is not None or any(
+            (block.terminator is not None and block.terminator.borrow_result is not None)
+            or any(stmt.kind == "LoanUse" for stmt in block.stmts)
+            for block in self.blocks.values()
+        )
 
 
 def places_overlap(a: Place, b: Place) -> bool:
@@ -152,6 +180,9 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
     if graph.entry not in graph.blocks:
         errors.append(f"STRUCT_ENTRY: 入口块 {graph.entry} 不存在")
         return errors
+    if graph.borrow_return is not None:
+        if graph.borrow_return.source not in graph.locals or not graph.borrow_return.source_span.is_valid():
+            errors.append("STRUCT_RETURN_ORIGIN: 借用返回声明的来源局部或 Span 无效")
 
     declared_loans: Set[str] = set()
     for bb in graph.blocks.values():
@@ -181,6 +212,16 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
                 errors.append(f"STRUCT_LOCAL: {bb_id}[{idx}] 悬空局部引用 {stmt.local}")
             if stmt.place is not None and stmt.place.root not in graph.locals:
                 errors.append(f"STRUCT_LOCAL: {bb_id}[{idx}] 悬空 place 根 {stmt.place.root}")
+            if stmt.destination is not None and stmt.destination.root not in graph.locals:
+                errors.append(f"STRUCT_LOCAL: {bb_id}[{idx}] 悬空目标 place 根 {stmt.destination.root}")
+            if stmt.kind == "Transfer":
+                if stmt.place is None or stmt.destination is None or stmt.place.root == stmt.destination.root:
+                    errors.append(f"STRUCT_TRANSFER: {bb_id}[{idx}] Transfer 须有不同根的源与目标 place")
+                if (stmt.local or stmt.loan or stmt.loan_kind or stmt.parent_loan is not None
+                        or stmt.drop_policy or stmt.drop_flag is not None or stmt.flag_value is not None):
+                    errors.append(f"STRUCT_TRANSFER: {bb_id}[{idx}] Transfer 含无关操作数")
+            elif stmt.destination is not None:
+                errors.append(f"STRUCT_TRANSFER: {bb_id}[{idx}] 只有 Transfer 可有目标 place")
             if stmt.kind == "Drop" and stmt.drop_policy not in DROP_POLICIES:
                 errors.append(f"STRUCT_DROP_POLICY: {bb_id}[{idx}] 非法析构策略 {stmt.drop_policy}")
             if stmt.kind == "LoanBegin":
@@ -189,7 +230,7 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
                 if stmt.parent_loan is not None:
                     if stmt.parent_loan == stmt.loan or stmt.parent_loan not in declared_loans:
                         errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] 非法 parent_loan {stmt.parent_loan}")
-            elif stmt.kind in ("LoanActivate", "LoanEnd"):
+            elif stmt.kind in ("LoanActivate", "LoanEnd", "LoanUse"):
                 if not stmt.loan or stmt.loan not in declared_loans:
                     errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] {stmt.kind} 引用未声明的 loan {stmt.loan}")
 
@@ -203,6 +244,18 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
             errors.append(f"STRUCT_SPAN: {bb_id} 终结符含非法 Span {term.span}")
         if term.origin not in DESUGAR_ORIGINS:
             errors.append(f"STRUCT_ORIGIN: {bb_id} 终结符含非法 DesugarOrigin {term.origin}")
+        if term.return_place is not None:
+            if term.kind != "Return" or graph.borrow_return is None or term.return_place.root not in graph.locals:
+                errors.append(f"STRUCT_RETURN_ORIGIN: {bb_id} 返回 Place、终结符或来源声明不匹配")
+        elif term.kind == "Return" and graph.borrow_return is not None:
+            errors.append(f"STRUCT_RETURN_ORIGIN: {bb_id} 普通返回缺少借用结果 Place")
+        if term.borrow_result is not None:
+            call = term.borrow_result
+            args = dict(call.argument_loans)
+            if (term.kind != "Call" or len(args) != len(call.argument_loans) or call.source_parameter not in args
+                    or len(set(args.values())) != len(args) or not set(args.values()) <= declared_loans
+                    or call.result_loan in args.values() or call.result_loan not in declared_loans):
+                errors.append(f"STRUCT_CALL_ORIGIN: {bb_id} 借用结果的调用或 loan 引用无效")
         succs = term.successors()
         if term.kind == "FatalAbort" and succs:
             errors.append(f"STRUCT_FATAL_ABORT: {bb_id} FatalAbort 不得有后继块 {succs}")
@@ -216,10 +269,14 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
 
 
 def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
-    """第二层：Phase 3 / IR2 析构展开与两阶段借用不变量校验（IR0 §2.5 #2）。"""
+    """校验 IR2 不变量；结构损坏时仅返回以 STRUCT_ 开头的错误。"""
     struct_errs = verify_structure(graph)
     if struct_errs:
         return struct_errs
+    if any(stmt.kind == "Transfer" for block in graph.blocks.values() for stmt in block.stmts):
+        return ["IR2_UNSUPPORTED_TRANSFER: 旧析构校验器尚不支持 Transfer"]
+    if graph.has_borrow_return_flow():
+        return ["IR2_UNSUPPORTED_BORROW_RETURN: 旧析构校验器尚不支持借用结果传播"]
 
     violations: List[str] = []
     init_own = tuple(
@@ -377,32 +434,51 @@ class ShadowDiffReport:
     matched: int
     unexplained: Tuple[str, ...]
     categorized: Tuple[Tuple[str, str], ...]
+    not_compared: Tuple[str, ...] = ()
+    unexpected: Tuple[str, ...] = ()
+    approved: Tuple[Tuple[str, str], ...] = ()
+    scope_declared: bool = False
 
     @property
-    def ir3_switch_allowed(self) -> bool:
-        return len(self.unexplained) == 0
+    def passes_differential_gate(self) -> bool:
+        return (self.scope_declared and self.total > 0 and not self.not_compared and not self.unexpected
+                and not self.unexplained and len(self.categorized) == len(self.approved))
 
 
 def evaluate_shadow_diff(
     prod: Dict[str, DiagnosticOutcome],
     graph: Dict[str, DiagnosticOutcome],
     classifications: Optional[Dict[str, str]] = None,
+    *,
+    expected_cases: Optional[Iterable[str]] = None,
+    approval_refs: Optional[Dict[str, str]] = None,
 ) -> ShadowDiffReport:
-    """对比生产检查器与图参考检查器的接受/拒绝、诊断码与主 Span；存在未归因差异时禁止 IR3 切换权威。"""
+    """比较已执行的结果并保留归因。差分门禁需要声明分母和具体差异的批准引用。"""
     classifications = classifications or {}
-    all_ids = sorted(set(prod) | set(graph))
+    approval_refs = approval_refs or {}
+    observed = set(prod) | set(graph)
+    expected = set(expected_cases) if expected_cases is not None else observed
+    all_ids = sorted(observed | expected)
     matched = 0
     unexplained: List[str] = []
     categorized: List[Tuple[str, str]] = []
+    not_compared: List[str] = []
+    approved: List[Tuple[str, str]] = []
     for cid in all_ids:
         p = prod.get(cid)
         g = graph.get(cid)
-        if p == g and p is not None:
+        if p is None or g is None:
+            not_compared.append(cid)
+            continue
+        if p == g:
             matched += 1
             continue
         cat = classifications.get(cid)
         if cat in DIFF_CATEGORIES:
             categorized.append((cid, cat))
+            approval = approval_refs.get(cid, "").strip()
+            if cat == "ApprovedRelaxation" and approval:
+                approved.append((cid, approval))
         else:
             unexplained.append(cid)
     return ShadowDiffReport(
@@ -410,4 +486,8 @@ def evaluate_shadow_diff(
         matched=matched,
         unexplained=tuple(unexplained),
         categorized=tuple(categorized),
+        not_compared=tuple(not_compared),
+        unexpected=tuple(sorted(observed - expected)),
+        approved=tuple(approved),
+        scope_declared=expected_cases is not None,
     )

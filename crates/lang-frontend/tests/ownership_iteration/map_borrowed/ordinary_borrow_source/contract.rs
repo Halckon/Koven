@@ -2,12 +2,12 @@
 use super::super::{
     Report,
     fixture::{Blocked, Fixture, blocked, diagnostics},
-    type_facts::{single_reference, symbol_at, unit_reference},
+    type_facts::{symbol_at, unit_reference},
 };
 use lang_frontend::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, DiagnosticDetail},
-    name_resolution::{NameResolution, SymbolKind, ValidatedCompilationUnitNames},
+    name_resolution::{SymbolKind, ValidatedCompilationUnitNames},
     parser::{
         BorrowReturnSource, Expression, ForBinding, FunctionBody, FunctionForm,
         FunctionResultSource, Item, NameMarker, Statement,
@@ -15,8 +15,8 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BorrowReturnContract, BorrowReturnOrigin, BuiltinType, CallableResultSource,
-        CallableTarget, CompilationUnitTypes, IntrinsicTypeConstructor, ParameterMode, TypeId,
-        TypeKind, TypedFile, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        CompilationUnitTypes, IntrinsicTypeConstructor, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -186,83 +186,9 @@ fn contract_matches(contract: BorrowReturnContract, sites: &Sites) -> bool {
         && contract.source_span() == sites.from_source
 }
 
-fn single_map(raw: &TypedFile, ty: Option<TypeId>) -> bool {
-    matches!(ty.and_then(|ty| raw.types().get(ty)), Some(TypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::Map, arguments })
-        if arguments.len() == 2 && arguments.iter().all(|ty| raw.types().get(*ty) == Some(&TypeKind::Builtin(BuiltinType::Int))))
-}
-
 fn unit_map(raw: &CompilationUnitTypes, ty: Option<UnitTypeId>) -> bool {
     matches!(ty.and_then(|ty| raw.types().get(ty)), Some(UnitTypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::Map, arguments })
         if arguments.len() == 2 && arguments.iter().all(|ty| raw.types().get(*ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))))
-}
-
-pub(super) fn single(
-    fixture: &Fixture,
-    sites: &Sites,
-    names: &NameResolution,
-    raw: &TypedFile,
-    report: &mut Report,
-) {
-    let view = symbol_at(names, sites.view);
-    let source = symbol_at(names, sites.view_parameter);
-    let caller = symbol_at(names, sites.scan_parameter);
-    let returned = single_reference(names, sites.returned_span);
-    let argument = single_reference(names, sites.argument_span);
-    report.record(
-        "helper RHS real parameter identity",
-        source.is_some_and(|symbol| {
-            symbol.kind() == SymbolKind::ValueParameter
-                && returned == Some(symbol.id())
-                && raw.parameter_mode(symbol.id()) == Some(ParameterMode::Borrow)
-                && raw.symbol_type(symbol.id()) == raw.expression_type(sites.returned)
-        }),
-        (source, returned),
-    );
-    report.record(
-        "caller argument real distinct parameter",
-        caller.zip(source).is_some_and(|(caller, source)| {
-            caller.kind() == SymbolKind::ValueParameter
-                && caller.id() != source.id()
-                && argument == Some(caller.id())
-                && raw.parameter_mode(caller.id()) == Some(ParameterMode::Borrow)
-        }),
-        (caller, argument),
-    );
-    let call = raw.call(sites.call);
-    report.record(
-        "ordinary local view target",
-        view.is_some_and(|view| {
-            view.kind() == SymbolKind::Function
-                && call.is_some_and(|call| call.target() == CallableTarget::Source(view.id()))
-        }),
-        (view, call.map(|call| call.target())),
-    );
-    report.record("ordinary Borrow result marker/origin", call.is_some_and(|call| {
-        matches!(call.result_source(), CallableResultSource::Borrow(contract) if contract_matches(contract, sites))
-            && raw.call_borrow_return(sites.call) == call.borrow_return()
-    }), call.map(|call| call.result_source()));
-    report.record(
-        "source and returned intrinsic Map<Int,Int>",
-        single_map(raw, raw.expression_type(sites.call))
-            && single_map(raw, raw.expression_type(sites.returned)),
-        (
-            raw.expression_type(sites.call)
-                .and_then(|ty| raw.types().get(ty)),
-            raw.expression_type(sites.returned)
-                .and_then(|ty| raw.types().get(ty)),
-        ),
-    );
-    report.record("actual Borrow argument mapping", call.is_some_and(|call| matches!(call.arguments(), [argument]
-        if argument.argument_index() == 0 && argument.parameter_index() == 0 && argument.mode() == ParameterMode::Borrow
-            && single_map(raw, Some(argument.parameter_type()))
-            && raw.expression_type(sites.argument) == Some(argument.parameter_type()))), call);
-    report.note(
-        "real marker/call source slices",
-        (
-            fixture.sources.slice(sites.marker),
-            fixture.sources.slice(sites.call_span),
-        ),
-    );
 }
 
 pub(super) fn unit(
@@ -287,12 +213,22 @@ pub(super) fn unit(
     let caller = symbol_at(source_names.resolution(), sites.scan_parameter);
     let returned = unit_reference(names, sites.returned_span);
     let argument = unit_reference(names, sites.argument_span);
+    let parameter_mode = |id| {
+        raw.signatures()
+            .declarations()
+            .iter()
+            .filter_map(|declaration| declaration.callable())
+            .flat_map(|callable| callable.parameters())
+            .find(|parameter| parameter.symbol() == Some(id))
+            .map(|parameter| parameter.mode())
+    };
     report.record(
         "helper RHS real unit parameter identity",
         source.zip(returned).is_some_and(|(local, symbol)| {
             local.kind() == SymbolKind::ValueParameter
                 && symbol.source_unit() == unit
                 && symbol.symbol() == local.id()
+                && parameter_mode(symbol) == Some(ParameterMode::Borrow)
                 && raw.symbol_type(symbol) == raw.expression_type(expression(sites.returned))
         }),
         (source, returned),
@@ -307,6 +243,7 @@ pub(super) fn unit(
                     && caller.id() != source.id()
                     && argument.source_unit() == unit
                     && argument.symbol() == caller.id()
+                    && parameter_mode(argument) == Some(ParameterMode::Borrow)
             }),
         (caller, argument),
     );

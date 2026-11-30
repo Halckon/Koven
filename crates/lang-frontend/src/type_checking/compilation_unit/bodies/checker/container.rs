@@ -14,7 +14,10 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck, ExpressionExpected};
+use super::{
+    BodyChecker, ExpressionCheck, ExpressionExpected, call_operand_flow::CallOperandFlow,
+    while_flow::PendingControlSite,
+};
 
 #[derive(Clone, Copy)]
 struct ContainerCall<'a> {
@@ -44,7 +47,6 @@ struct CheckedConstruction {
     element: UnitTypeId,
     modes: Vec<ParameterMode>,
     valid: bool,
-    falls_through: bool,
 }
 
 impl BodyChecker<'_> {
@@ -321,8 +323,7 @@ impl BodyChecker<'_> {
                 vec![element],
             ));
         }
-        let mut falls_through = true;
-        let mut pending_exit = true;
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
         let element = if let Some(element) = explicit.or(contextual) {
             element
         } else if let Some(first) = call.arguments.first() {
@@ -332,7 +333,8 @@ impl BodyChecker<'_> {
                     .signatures
                     .types_mut()
                     .intern(UnitTypeKind::Nullable(nothing));
-                self.check_expression(
+                flow.check(
+                    self,
                     call.source,
                     first.value,
                     Some(nullable_nothing),
@@ -340,11 +342,8 @@ impl BodyChecker<'_> {
                     call.return_type,
                 )?
             } else {
-                self.check_expression(call.source, first.value, None, None, call.return_type)?
+                flow.check(self, call.source, first.value, None, None, call.return_type)?
             };
-            falls_through &= first_result.falls_through;
-            pending_exit =
-                self.has_pending_expression_exit(call.source, first.value, first_result)?;
             if self.is_builtin(first_result.ty, BuiltinType::Nothing)
                 || self.is_nullable_nothing(first_result.ty)
             {
@@ -378,20 +377,14 @@ impl BodyChecker<'_> {
                 valid &= !self.construction_type_contains_poison(element);
                 continue;
             }
-            let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
-                checker.check_expression(
-                    call.source,
-                    argument.value,
-                    Some(element),
-                    None,
-                    call.return_type,
-                )
-            })?;
-            falls_through &= result.falls_through;
-            if pending_exit {
-                pending_exit =
-                    self.has_pending_expression_exit(call.source, argument.value, result)?;
-            }
+            let result = flow.check(
+                self,
+                call.source,
+                argument.value,
+                Some(element),
+                None,
+                call.return_type,
+            )?;
             valid &= !self.construction_type_contains_poison(result.ty);
         }
         valid &= invalid_shape.is_none();
@@ -403,8 +396,8 @@ impl BodyChecker<'_> {
                 element,
                 modes: vec![ParameterMode::Value; call.arguments.len()],
                 valid,
-                falls_through,
             },
+            flow,
         )
     }
 
@@ -438,8 +431,7 @@ impl BodyChecker<'_> {
                 (ContainerConstructionKind::EmptyMutableList, Vec::new())
             }
         };
-        let mut falls_through = true;
-        let mut pending_exit = true;
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
         if call.arguments.len() != modes.len() {
             self.emit(
                 codes::INVALID_CONTAINER_CONSTRUCTION,
@@ -470,20 +462,14 @@ impl BodyChecker<'_> {
                     valid = false;
                 }
                 let expected = if index == 0 { int } else { initializer };
-                let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
-                    checker.check_expression(
-                        call.source,
-                        argument.value,
-                        Some(expected),
-                        None,
-                        call.return_type,
-                    )
-                })?;
-                falls_through &= result.falls_through;
-                if pending_exit {
-                    pending_exit =
-                        self.has_pending_expression_exit(call.source, argument.value, result)?;
-                }
+                let result = flow.check(
+                    self,
+                    call.source,
+                    argument.value,
+                    Some(expected),
+                    None,
+                    call.return_type,
+                )?;
                 valid &= !self.construction_type_contains_poison(result.ty);
             }
         }
@@ -495,8 +481,8 @@ impl BodyChecker<'_> {
                 element,
                 modes,
                 valid,
-                falls_through,
             },
+            flow,
         )
     }
 
@@ -504,34 +490,49 @@ impl BodyChecker<'_> {
         &mut self,
         call: ContainerCall<'_>,
         construction: CheckedConstruction,
+        flow: CallOperandFlow,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let falls_through = flow.falls_through();
+        if self.tracks_pending_call_flow() {
+            self.note_pending_exit(
+                PendingControlSite::Expression(UnitExpressionId::new(call.source, call.expression)),
+                flow.has_pending_exit(),
+            );
+        }
         if self.diagnostics.len() == call.diagnostics
             && self.contains_unresolved_call_type(construction.element)
             && self.could_be_structurally_storable_type(construction.element)
         {
-            return Ok(self.deferred_container_construction(
+            let mut result = self.deferred_container_construction(
                 UnitExpressionId::new(call.source, call.expression),
                 Self::container_constructor(construction.container),
                 vec![construction.element],
-            ));
+            );
+            result.falls_through = falls_through;
+            return Ok(result);
         }
         if !construction.valid
             || self.construction_type_contains_poison(construction.element)
             || self.diagnostics.len() != call.diagnostics
         {
-            return Ok(self.failed_construction());
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through,
+            });
         }
         let constructor = Self::container_constructor(construction.container);
         let container_type = self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
             constructor,
             arguments: vec![construction.element],
         });
-        if !self.validate_construction_result(
-            container_type,
-            call.expected,
-            call.span,
-            call.expected_span,
-        )? {
+        if falls_through
+            && !self.validate_construction_result(
+                container_type,
+                call.expected,
+                call.span,
+                call.expected_span,
+            )?
+        {
             return Ok(self.failed_construction());
         }
         if self.has_pending_storage_value_since(call.deferred) {
@@ -541,7 +542,7 @@ impl BodyChecker<'_> {
             );
             return Ok(ExpressionCheck {
                 ty: container_type,
-                falls_through: construction.falls_through,
+                falls_through,
             });
         }
         self.parts
@@ -557,7 +558,7 @@ impl BodyChecker<'_> {
         self.record_container_callee(call.source, call.callee);
         Ok(ExpressionCheck {
             ty: container_type,
-            falls_through: construction.falls_through,
+            falls_through,
         })
     }
 

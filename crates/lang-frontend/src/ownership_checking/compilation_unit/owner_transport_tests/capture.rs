@@ -151,22 +151,90 @@ val callback = move { a + b }
 }
 
 #[test]
+fn shared_capture_cannot_implicitly_return_a_replaced_borrowed_string() {
+    for tail in ["a", "n; a"] {
+        let prefix = if tail == "a" { "" } else { "val n = 1; " };
+        let text = format!(
+            r#"fun run(): Unit {{ var a = "old"; val old = replace(&a, "new"); {prefix}val callback = {{ {tail} }} }}"#
+        );
+        let fixture = Fixture::new(&[("root.ko", &text)]);
+        let owned = fixture.shared();
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("one borrowed move for {tail}: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0133");
+        let span = diagnostic.primary_span();
+        assert_eq!(span.start(), text.rfind('a').unwrap());
+        assert_eq!(fixture.sources.slice(span), Ok("a"));
+        assert!(owned.validate().is_err());
+    }
+}
+
+#[test]
 fn capture_boundaries_discard_the_entire_observation_without_language_errors() {
+    const MIXED_SUFFIX: &str = r#"val n = 1; val callback = { n == 1 && a == "new" }"#;
+    const NESTED_SUFFIX: &str = "val inner = move { a }; val outer = move { inner }";
     for suffix in [
-        // Pure Shared String is now admitted; its exact former source is retained
-        // by shared_replaced_source_keeps_real_owner_and_ordered_retirement.
-        "val n = 1; val callback = { n; a }",
+        MIXED_SUFFIX,
         "val n = 1; val callback = move { n; a }",
-        "val inner = move { a }; val outer = move { inner }",
+        NESTED_SUFFIX,
         "move { a }",
         "val callback = move { a }; callback()",
     ] {
         let text = format!(
             "fun run(): Unit {{ var a = \"old\"; val old = replace(&a, \"new\"); {suffix} }}"
         );
+        let text = if suffix == NESTED_SUFFIX {
+            // The Fn has no Clone operation. Keep its real capture, but call
+            // it rather than taking it out of the enclosing environment.
+            let string = text.find("move { a }").expect("inner closure") + "move { ".len();
+            let function = text.find("move { inner }").expect("outer closure") + "move { ".len();
+            super::read_only_capture::assert_capture_move_out(
+                &text,
+                &[(string, "a"), (function, "inner")],
+            );
+            text.replace("move { a }", "move { a.clone() }")
+                .replace("move { inner }", "move { inner() }")
+        } else {
+            super::read_only_capture::clone_capture_return(&text)
+        };
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok(), "{suffix}");
+        if suffix == MIXED_SUFFIX {
+            use crate::ownership_checking::UnitClosureCaptureSource;
+            let lambda = UnitExpressionId::new(
+                fixture.source(0),
+                fixture.expression(0, r#"{ n == 1 && a == "new" }"#),
+            );
+            let captured = owned
+                .captures_of(lambda)
+                .map(|fact| fact.source())
+                .collect::<Vec<_>>();
+            assert_eq!(captured.len(), 2);
+            for name in ["n", "a"] {
+                assert!(
+                    captured.contains(&UnitClosureCaptureSource::Symbol(fixture.symbol(0, name)))
+                );
+            }
+        }
+        if suffix == NESTED_SUFFIX {
+            use crate::ownership_checking::{
+                ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource,
+            };
+            let lambda =
+                UnitExpressionId::new(fixture.source(0), fixture.expression(0, "move { inner() }"));
+            let captures: Vec<_> = owned.captures_of(lambda).collect();
+            let [capture] = captures.as_slice() else {
+                panic!("one actual nested closure capture");
+            };
+            assert_eq!(
+                capture.source(),
+                UnitClosureCaptureSource::Symbol(fixture.symbol(0, "inner"))
+            );
+            assert_eq!(capture.mode(), ClosureCaptureMode::Owned);
+            assert_eq!(capture.effect(), ClosureCaptureEffect::Move);
+        }
         let observation = function(&owned);
         assert!(
             matches!(
@@ -183,10 +251,10 @@ fn capture_boundaries_discard_the_entire_observation_without_language_errors() {
 
 #[test]
 fn capture_formation_consumes_the_actual_owned_parameter() {
-    let fixture = Fixture::new(&[(
-        "root.ko",
+    let source = super::read_only_capture::clone_capture_return(
         "fun run(own seed: String): Unit { val callback = move { seed } }",
-    )]);
+    );
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
@@ -212,10 +280,10 @@ fn capture_formation_consumes_the_actual_owned_parameter() {
 
 #[test]
 fn capture_environment_and_release_tokens_reject_matching_foreign_definitions() {
-    let fixture = Fixture::new(&[(
-        "root.ko",
+    let source = super::read_only_capture::clone_capture_return(
         "fun run(own seed: String): Unit { val callback = move { seed } }",
-    )]);
+    );
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     let other = fixture.shared();
     assert!(owned.clone().validate().is_ok());
@@ -281,8 +349,7 @@ fn capture_environment_and_release_tokens_reject_matching_foreign_definitions() 
 
 #[test]
 fn independent_live_environments_cannot_exchange_capture_slots() {
-    let fixture = Fixture::new(&[(
-        "root.ko",
+    let source = super::read_only_capture::clone_capture_return(
         r#"fun run(): Unit {
 val a = "same"
 val b = "same"
@@ -291,7 +358,8 @@ val second = move { b }
 val forwarded_first = first
 val forwarded_second = second
 }"#,
-    )]);
+    );
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
@@ -389,16 +457,19 @@ val forwarded_second = second
 
 #[test]
 fn linear_capture_release_rejects_a_forged_same_source_branch_exit() {
-    let fixture = Fixture::new(&[(
-        "root.ko",
+    let source = super::read_only_capture::clone_capture_return(
         "fun run(own seed: String): Unit { val callback = move { seed } }",
-    )]);
+    );
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
     assert_eq!(observation.status(), UnitOwnerObservationStatus::Complete);
     assert!(observation.is_consistent());
-    let control = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "move { seed }"));
+    let control = UnitExpressionId::new(
+        fixture.source(0),
+        fixture.expression(0, "move { seed.clone() }"),
+    );
     for branch in [0, 1] {
         let mut damaged = observation.clone();
         let point = damaged

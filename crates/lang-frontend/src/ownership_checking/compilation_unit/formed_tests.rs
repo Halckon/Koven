@@ -263,7 +263,29 @@ impl Fixture {
         }
     }
 
+    // Build the same inputs as ordinary ownership analysis before its refusal clears output.
+    // Never reconstruct qualified descriptors from a refused/partial published product.
+    pub(super) fn prepublication_parts(&self) -> Parts {
+        let inputs = self.inputs();
+        let names = self.names.names();
+        let typed = self.typed.types();
+        Parts {
+            bindings: analysis::collect_bindings(&inputs, names, typed).unwrap(),
+            arguments: contracts::collect_call_argument_contracts(&inputs, names, typed).unwrap(),
+            receivers: contracts::collect_call_receiver_contracts(&inputs, names, typed).unwrap(),
+            capture: capture::analyze(&inputs, names, typed).unwrap(),
+        }
+    }
+
     pub(super) fn dataflow(&self, parts: &Parts) -> dataflow::Analysis {
+        self.dataflow_with_policy(parts, super::finite_route::TestPolicy::Normal)
+    }
+
+    pub(super) fn dataflow_with_policy(
+        &self,
+        parts: &Parts,
+        policy: super::finite_route::TestPolicy,
+    ) -> dataflow::Analysis {
         dataflow::analyze(
             &self.sources,
             &self.inputs(),
@@ -276,12 +298,21 @@ impl Fixture {
                 &parts.capture.captures,
                 &parts.capture.closures,
                 &parts.capture.transferabilities,
+            )
+            .with_rotation(
+                matches!(policy, super::finite_route::TestPolicy::ObserveRotation)
+                    .then_some(dataflow::rotation_candidate::Request::Any),
             ),
+            policy,
         )
         .unwrap()
     }
 
-    fn publish(&self, parts: Parts, dataflow: dataflow::Analysis) -> CompilationUnitOwnership {
+    pub(super) fn publish(
+        &self,
+        parts: Parts,
+        dataflow: dataflow::Analysis,
+    ) -> CompilationUnitOwnership {
         CompilationUnitOwnership::new(
             self.typed.types(),
             parts.bindings.into_values().collect(),
@@ -441,3 +472,12 @@ fn formed_history_final_gate_preserves_source_identity_and_clears_incomplete_res
     assert!(raw.deferred.is_empty());
     assert!(shared.formed_owned_locals().is_empty());
 }
+
+mod alias_range_replacement;
+mod branch_local_closure;
+mod callee_operand_retention;
+mod iteration_local_replay;
+mod read_only_environment;
+mod read_only_environment_transfer;
+
+pub(super) mod nested_list_range;

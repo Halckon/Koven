@@ -1,4 +1,5 @@
 use super::LoanKind;
+#[cfg(any(test, kani))]
 use crate::type_checking::ParameterMode;
 
 /// 单文件与 compilation-unit 借用检查器共用的 5 类访问种类。
@@ -12,6 +13,7 @@ pub(super) enum LoanAccessKind {
 }
 
 /// Copyable 值的 Move 访问降级为 Read；其余访问种类保持不变。
+#[cfg(any(test, kani))]
 #[must_use]
 pub(super) const fn effective_access_kind(
     access: LoanAccessKind,
@@ -24,6 +26,7 @@ pub(super) const fn effective_access_kind(
 }
 
 /// 写访问、独占借用与移动操作会触发保留 receiver、迭代源与 nullable view 失效检查。
+#[cfg(any(test, kani))]
 #[must_use]
 pub(super) const fn is_write_or_exclusive_access(access: LoanAccessKind) -> bool {
     matches!(
@@ -46,6 +49,7 @@ pub(super) const fn access_conflicts_with_loan(
 }
 
 /// 字段根绑定的 inout 能力门控：非字段根恒放行，字段根仅在 `inout` receiver 下放行。
+#[cfg(any(test, kani))]
 #[must_use]
 pub(super) const fn field_root_can_inout(
     is_field: bool,
@@ -55,6 +59,7 @@ pub(super) const fn field_root_can_inout(
 }
 
 /// 访问冲突诊断文案映射。
+#[cfg(any(test, kani))]
 #[must_use]
 pub(super) const fn loan_conflict_message(access: LoanAccessKind) -> &'static str {
     match access {

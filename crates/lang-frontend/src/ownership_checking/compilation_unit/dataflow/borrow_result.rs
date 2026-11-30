@@ -45,11 +45,7 @@ impl Checker<'_> {
             return Some((descriptor.receiver().expression(), None));
         }
 
-        let call = self
-            .typed
-            .calls()
-            .iter()
-            .find(|call| call.expression() == self.unit_expression(expression))?;
+        let call = self.typed.call(self.unit_expression(expression))?;
         if let Some(range) = self.typed.diagnostic_range_construction(call.expression()) {
             return Some((range.source().expression(), None));
         }
@@ -208,13 +204,49 @@ impl Checker<'_> {
             )?);
             return Ok(Flows::next(state));
         }
+        let return_prefix = source
+            .new_range
+            .then(|| {
+                let carrier = self.borrow_result_call(expression)?;
+                let (producer, operand) = self.range_producers.inline_identity(
+                    self.unit_expression(carrier),
+                    source.marker,
+                    source.span,
+                )?;
+                let place = self.place(operand).ok()??;
+                (place.is_root()
+                    && Some(place.root()) == source.symbol
+                    && self.symbol_kind(place.root())
+                        == Some(crate::name_resolution::SymbolKind::ValueParameter)
+                    && self.bindings.get(&place.root()).is_some_and(|binding| {
+                        binding.kind() == super::OwnershipBindingKind::Shared
+                    })
+                    && !state.moved.contains_key(&place.root())
+                    && !state.borrow_bindings.contains_key(&place.root()))
+                .then_some((carrier, producer, place))
+            })
+            .flatten();
+        let previous_inline = return_prefix.as_ref().map(|(carrier, producer, _)| {
+            self.inline_range
+                .replace(super::inline_range_custody::Scope {
+                    carrier: *carrier,
+                    producer: *producer,
+                    destination: super::inline_range_custody::Destination::Return,
+                    loan: None,
+                })
+        });
+        let loan_start = self.loans.len();
         let before = self.diagnostics.len();
         let previous = std::mem::replace(&mut self.checking_borrow_return, true);
         let call = self.borrow_result_call(expression);
         let allowed = std::mem::replace(&mut self.allowed_borrow_call, call);
+        let nested = self.enter_nested_borrow_return(expression, &state);
         let checked = self.check_expression(expression, state, ExpressionUse::Read);
+        self.restore_nested_borrow_return(nested);
         self.checking_borrow_return = previous;
         self.allowed_borrow_call = allowed;
+        let inline = previous_inline
+            .and_then(|previous| std::mem::replace(&mut self.inline_range, previous));
         let flows = checked?;
         if flows.next.is_none() {
             return Ok(flows);
@@ -242,6 +274,28 @@ impl Checker<'_> {
             .is_some_and(|expected| self.borrow_needs_nullable_conversion(expression, expected));
         if let Some(place) = place.filter(|place| place.root() == symbol && !needs_conversion) {
             if self.diagnostics.len() == before {
+                let inline_source = {
+                    if let Some((carrier, producer, root)) = return_prefix {
+                        let Some(pair) = self.exact_range_return_acquisitions(
+                            carrier,
+                            producer,
+                            root,
+                            inline.and_then(|s| s.loan),
+                            loan_start,
+                            &flows,
+                        ) else {
+                            self.emit_borrow_binding_diagnostic(
+                                codes::UNSUPPORTED_BORROW_FLOW,
+                                "range return lacks its live entry-source pair",
+                                self.parsed.ast().expressions().get(expression)?.span(),
+                            )?;
+                            return Ok(flows);
+                        };
+                        Some(pair)
+                    } else {
+                        None
+                    }
+                };
                 if let Some(call) = self.borrow_result_call(expression)
                     && let Some(argument) = self.borrowed_call_source(call)
                 {
@@ -258,7 +312,8 @@ impl Checker<'_> {
                             self.unit_expression(expression),
                             LoanTarget::Place(place),
                             source.marker,
-                        ),
+                        )
+                        .with_inline_source(inline_source),
                     );
                 } else {
                     self.borrow_return_origins.push(BorrowReturnOriginFact::new(
@@ -288,5 +343,69 @@ impl Checker<'_> {
             self.diagnostics.push(diagnostic);
         }
         Ok(flows)
+    }
+
+    fn exact_range_return_acquisitions(
+        &self,
+        carrier: ExpressionId,
+        producer: ExpressionId,
+        root: super::UnitOwnershipPlace,
+        upstream: Option<super::inline_range_custody::Upstream>,
+        loan_start: usize,
+        flows: &Flows,
+    ) -> Option<
+        [crate::ownership_checking::BorrowSourceLoan<crate::type_checking::UnitExpressionId>; 2],
+    > {
+        use super::{ActiveLoanOwner, ActiveLoanTarget};
+        use crate::ownership_checking::{BorrowSourceLoan, LoanKind};
+        let state = flows.next.as_ref()?;
+        let upstream = upstream?;
+        let carrier = self.unit_expression(carrier);
+        let producer = self.unit_expression(producer);
+        let origin = LoanTarget::Place(root.clone());
+        if upstream.target != origin || upstream.source.call() != producer {
+            return None;
+        }
+        let fresh = self.loans.get(loan_start..)?;
+        let unique = |call, argument| {
+            let mut rows = fresh.iter().filter(|row| {
+                row.call() == call
+                    && row.argument() == argument
+                    && row.kind() == LoanKind::Shared
+                    && row.target() == &origin
+            });
+            let only = rows.next()?;
+            rows.next().is_none().then_some(only.begin_span())
+        };
+        let outer = unique(carrier, producer)?;
+        if unique(producer, upstream.source.argument())? != upstream.begin
+            || outer == upstream.begin
+        {
+            return None;
+        }
+        let mut active = state
+            .loans
+            .iter()
+            .filter(|loan| loan.owner == ActiveLoanOwner::Call(carrier));
+        for span in [upstream.begin, outer] {
+            let loan = active.next()?;
+            if loan.origin != span
+                || loan.kind != LoanKind::Shared
+                || loan.reserved
+                || loan.target != ActiveLoanTarget::Place(root.clone())
+            {
+                return None;
+            }
+        }
+        if active.next().is_some() {
+            return None;
+        }
+        Some([
+            BorrowSourceLoan {
+                call: carrier,
+                argument: producer,
+            },
+            upstream.source,
+        ])
     }
 }

@@ -94,6 +94,23 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return self.expression(subject);
         }
+        if let Expression::Binary {
+            left,
+            operator: BinaryOperator::Elvis,
+            right,
+            ..
+        } = *node.payload()
+            && super::super::elvis::null_local_returns(
+                self.inputs,
+                expression,
+                left,
+                right,
+                |symbol| self.storage_free_nulls.contains(&symbol),
+            )
+        {
+            self.migrated = true;
+            return self.expression(right);
+        }
         let id = self.id(expression);
         if let Some(descriptor) = self.inputs.abandoned_map_require_value(id) {
             return self.abandoned_map_require_value(descriptor);
@@ -188,7 +205,7 @@ impl Checker<'_, '_> {
         if self.inputs.typed.range_size(id).is_some() {
             return self.storage_type(ty) && self.range_size(expression);
         }
-        if let Some(descriptor) = self.inputs.typed.nullable_when(id) {
+        if let Some(descriptor) = self.inputs.nullable_when_descriptor(id) {
             let accepted = self.nullable_when(expression);
             self.has_refine_only_when |= accepted
                 && (!matches!(
@@ -401,6 +418,14 @@ impl Checker<'_, '_> {
             }
             Expression::Call { arguments, .. } => {
                 let values: Vec<_> = arguments.iter().map(|argument| argument.value).collect();
+                if self
+                    .inputs
+                    .owned
+                    .pending_owned_callable_at(self.id(expression))
+                    .is_some()
+                {
+                    return self.pending_owned_prefix(expression, &values);
+                }
                 let function_value = self
                     .inputs
                     .typed
@@ -408,7 +433,16 @@ impl Checker<'_, '_> {
                     .is_some_and(|descriptor| descriptor.target() == UnitCallTarget::FunctionValue);
                 let accepted = self.call(expression, &values)
                     && (!function_value || self.function_callee(expression, &values))
-                    && self.arguments(expression, &values);
+                    && if self
+                        .inputs
+                        .owned
+                        .callback_cleanup(self.id(expression))
+                        .is_some()
+                    {
+                        self.callback_prefix(expression, &values)
+                    } else {
+                        self.arguments(expression, &values)
+                    };
                 if accepted && let Some(proof) = self.whole_nominal_exit(expression, &values) {
                     self.whole_nominal_exit = Some(proof);
                 }
@@ -645,6 +679,28 @@ impl Checker<'_, '_> {
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> bool {
+        if operator == BinaryOperator::Elvis {
+            if super::super::elvis::returning_scalar_parameter(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
+            if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
+                .is_some()
+            {
+                self.migrated = true;
+                return self.expression(left) && self.expression(right);
+            }
+            if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)
+                .is_none()
+                || !self.expression(left)
+            {
+                return false;
+            }
+            self.migrated = true;
+            return true;
+        }
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr

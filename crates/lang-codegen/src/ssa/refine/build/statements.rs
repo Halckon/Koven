@@ -17,9 +17,65 @@ impl Builder<'_, '_> {
             Statement::Block { elements }
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
+                let scope = UnitStatementId::new(self.inputs.source_unit, statement);
+                if let Some(pair) = self.inputs.mixed_owned_wrapper
+                    && pair.proof.statements().0 == scope
+                {
+                    return self.lower_mixed_owned_wrapper(pair, scope, &elements, span);
+                }
+                if let Some(plan) = self.inputs.alternative_owned
+                    && plan.caller.root == statement
+                {
+                    return self.lower_alternative_owned_caller(plan, span);
+                }
+                if let Some(receipt) = self
+                    .inputs
+                    .previous_choices
+                    .and_then(|plans| plans.get(&scope))
+                    .cloned()
+                {
+                    return self.lower_previous_choice(scope, &elements, &receipt, span);
+                }
+                if let Some(proof) = self.inputs.owned.comma_when_cleanup(scope) {
+                    return self.lower_comma_when(scope, &elements, proof, span);
+                }
+                if let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope).cloned() {
+                    return self.lower_previous_pick(scope, &elements, &receipt, span);
+                }
+                if let Some(receipt) = self.inputs.owned.conditional_alias_cleanup(scope).cloned() {
+                    return self.lower_conditional_alias(scope, &elements, &receipt, span);
+                }
+                if let Some(receipt) = self.inputs.owned.nested_callable_cleanup(scope).cloned() {
+                    return self.lower_nested_callable(scope, &elements, &receipt, span);
+                }
+                if let Some(receipt) = self
+                    .inputs
+                    .owned
+                    .owned_conditional_alias_cleanup(scope)
+                    .cloned()
+                {
+                    return self.lower_owned_alias(scope, &elements, &receipt, span);
+                }
+                if let Some(receipt) = self.inputs.owned.replacement_choice_cleanup(scope).cloned()
+                {
+                    return self.lower_replacement_choice(scope, &elements, &receipt, span);
+                }
+                if super::super::common_backing_preflight::outer_scope(self.inputs) == Some(scope)
+                    && self.inputs.owned.common_backing_cleanup(scope).is_some()
+                {
+                    let plan = super::super::common_backing_preflight::inspect(self.inputs)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    return self.lower_common_backing(scope, &elements, plan, span);
+                }
                 let mut last = Lowered::Unit;
                 let mut elements = elements.into_iter();
                 while let Some(element) = elements.next() {
+                    if self.nested_borrowed_rebind.take_terminal(
+                        scope,
+                        UnitStatementId::new(self.inputs.source_unit, element),
+                    ) {
+                        continue;
+                    }
                     last = self.statement(element)?;
                     if last == Lowered::Diverged {
                         for skipped in elements {

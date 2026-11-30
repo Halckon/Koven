@@ -463,6 +463,7 @@ impl DropPlanner<'_, '_> {
             // Expression-bodied functions use their result expression as the transfer point.
             _ => self.checker.unit_expression(expression),
         };
+        self.seal_nested_return(returned, expression, state);
         let Some(index) = state
             .borrow_forward_transports
             .iter()

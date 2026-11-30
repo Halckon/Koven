@@ -168,12 +168,14 @@ pub struct TypeTable {
 }
 
 impl TypeTable {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self {
             canonical: CanonicalTypeTable::new(),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn intern(&mut self, kind: TypeKind) -> TypeId {
         self.canonical.intern(kind)
     }

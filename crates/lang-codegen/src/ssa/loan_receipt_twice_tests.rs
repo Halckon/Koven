@@ -709,8 +709,8 @@ fn two_receiver_route_work_scales_by_indexed_facts_and_callers() {
                 drops: callers,
                 probes: 4 * callers,
                 receiver_rows: 2 * callers,
-                // One exact lookup per call in route admission and one in the builder.
-                receiver_probes: 4 * callers,
+                // One lookup per call at body checking, route admission and building.
+                receiver_probes: 6 * callers,
             }
         );
     }

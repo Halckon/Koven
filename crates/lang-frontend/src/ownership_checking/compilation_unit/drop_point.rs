@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Phase 4 可消费的 source-qualified 析构边界。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnitDropPoint {
     /// 最后一次读取或 replacement RHS 完成后。
     AfterExpression(UnitExpressionId),

@@ -43,6 +43,10 @@ impl DropPlanner<'_, '_> {
                 state
                     .pending_borrow_results
                     .retain(|pending| *pending != binding);
+                if continues {
+                    self.take_selected_nested_local_binding(binding, initializer, state);
+                    super::nested_range_binding::bind(self, binding, initializer, state);
+                }
                 self.commit_borrow_call_handoff(binding, continues, state);
                 if continues {
                     state.borrow_bindings.push(binding);
@@ -54,6 +58,7 @@ impl DropPlanner<'_, '_> {
             }
             return Ok(true);
         }
+        self.begin_alias_binding(id);
         let closure = self.closure_origin(initializer, state)?;
         let closure_asap = self.closure_value_asap(initializer, state)?;
         let result =
@@ -81,15 +86,28 @@ impl DropPlanner<'_, '_> {
                 declaration: marker_span(name),
                 scope_depth: self.scope_depth,
             });
+            if let Some(active) = &mut self.mixed_break_active {
+                active.bound(id, symbol, state);
+            }
+            if let Some(active) = &mut self.mixed_owned_wrapper {
+                active.bound(id, initializer, symbol, state);
+            }
             self.bind_replace_consumer(result.replace_consumer, initializer, symbol, state);
             self.bind_normal_header(initializer, symbol, state);
+            if kind == crate::parser::VariableKind::Val {
+                self.record_selected_nested_local_birth(symbol, initializer, state);
+            }
             self.inserted_owner(symbol, initializer);
+            self.observe_alias_insert(id, symbol, state);
             if let Some(closure) = closure {
                 state.closures.insert(symbol, closure);
                 state
                     .closure_asap
                     .insert(symbol, closure_asap == Some(true));
             }
+            inherited_shared_site::record_binding(state, initializer, symbol);
+            self.alias_cleanup.previous_pick.insert(id, symbol, state);
+            self.comma_when.binding_installed(id, symbol, state);
             if !self.liveness.statement_after[id.index()].contains(&symbol) {
                 self.drop_named_asap(PlannerDropPoint::AfterStatement(id), symbol, state);
             }

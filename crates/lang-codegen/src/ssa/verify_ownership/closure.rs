@@ -56,7 +56,7 @@ impl ClosureLoans {
         function: &Function,
         capture_types: &crate::ssa::verify::TypeCaptures,
         aliases: &AliasRoots,
-        trusted_view_fields: Option<&BTreeSet<usize>>,
+        trusted_entry_fields: Option<&crate::ssa::verify::closure_content::EntryFields>,
     ) -> Self {
         let mut by_owner = BTreeMap::<ValueId, BTreeSet<LoanId>>::new();
         let mut owner_moves = Vec::new();
@@ -154,7 +154,7 @@ impl ClosureLoans {
                 function,
                 capture_types,
                 aliases,
-                trusted_view_fields,
+                trusted_entry_fields,
             ),
         }
     }

@@ -20,6 +20,7 @@ mod canonical_kernel;
 mod canonical_kernel_kani;
 #[cfg(test)]
 mod canonical_kernel_tests;
+#[cfg(test)]
 mod checker;
 mod compilation_unit;
 mod constant;
@@ -61,10 +62,14 @@ mod flow_effects_kernel_kani;
 #[cfg(test)]
 mod flow_effects_kernel_tests;
 #[cfg(test)]
+pub(crate) use final_admission::complete_file_types;
+#[cfg(test)]
 mod short_circuit_cost_tests;
+#[cfg(test)]
+mod single_flow_parity_tests;
 pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,
-    FinalTypedFile, complete_compilation_unit_types, complete_file_types,
+    complete_compilation_unit_types,
 };
 mod extension_binding_kernel;
 #[cfg(kani)]
@@ -112,13 +117,12 @@ mod text_primitive;
 pub use text_extension::{TextExtensionBinding, TextExtensionKind};
 pub use text_primitive::TextPrimitiveKind;
 
-use std::thread;
+use crate::name_resolution::NameEnvironment;
 
-use crate::{
-    name_resolution::{NameEnvironment, NameResolution},
-    parser::ParsedFile,
-    source::SourceMap,
-};
+#[cfg(test)]
+use crate::{name_resolution::NameResolution, parser::ParsedFile, source::SourceMap};
+#[cfg(test)]
+use std::thread;
 
 pub(crate) use expression_use::{ExpressionUse, collect_expression_uses};
 
@@ -313,8 +317,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     (names, types)
 }
 
-/// 对已完成名称解析的单文件执行当前 Phase 2 类型检查流水线。
-pub fn check_types(
+/// Historical file-local Phase 2 oracle, never a production stage entry.
+#[cfg(test)]
+pub(crate) fn check_types(
     sources: &SourceMap,
     parsed: &ParsedFile,
     names: &NameResolution,

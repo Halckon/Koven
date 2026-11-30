@@ -242,17 +242,29 @@ pub(crate) mod borrow_string_tests {
         let directory = TestDirectory::create();
         let object = directory.join("borrow-string.o");
         let executable = directory.join("borrow-string");
-        emit_native_unit_object(
-            &analysis.sources,
-            &analysis.inputs(),
-            &analysis.names,
-            &analysis.environment,
-            &analysis.typed,
-            &analysis.owned,
-            analysis.declaration("q", "entry"),
-            &object,
-        )
-        .expect("Borrow String operations emit a native object");
+        let (result, routes) = crate::ssa::observe_routing(|| {
+            emit_native_unit_object(
+                &analysis.sources,
+                &analysis.inputs(),
+                &analysis.names,
+                &analysis.environment,
+                &analysis.typed,
+                &analysis.owned,
+                analysis.declaration("q", "entry"),
+                &object,
+            )
+        });
+        result.expect("Borrow String operations emit a native object");
+        for migrated in [".same.d", ".different.d", ".decorated.d", ".prefix.d"] {
+            assert!(
+                routes.iter().any(|name| name.contains(migrated)),
+                "{migrated}: {routes:?}"
+            );
+        }
+        assert!(
+            !routes.iter().any(|name| name.contains(".mixed.d")),
+            "{routes:?}"
+        );
         crate::test_support::assert_native_object(&fs::read(&object).unwrap());
         let linked = Command::new(crate::test_support::clang())
             .arg(&object)

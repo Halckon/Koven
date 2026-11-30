@@ -3,6 +3,7 @@
 use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
+    ownership_checking::OwnershipBindingKind,
     parser::{AssignmentOperator, Expression},
 };
 
@@ -46,9 +47,15 @@ impl Checker<'_> {
         let usage = ExpressionUse::Consume {
             parameter_span: None,
         };
-        // A stored environment belongs to the container, not the local capture scope.
-        // Check escaping control tails before their branch locals disappear.
+        // A stored environment in an element or caller-owned Inout root
+        // outlives this capture scope. Inspect escaping control tails while
+        // their branch-local bindings are still available.
         let element_assignment = self.element_place_descriptor(target)?.is_some();
+        let caller_storage = root.is_some_and(|root| {
+            self.bindings
+                .get(&root)
+                .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Exclusive)
+        });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
             let mut flows = self.check_element_expression(
@@ -62,6 +69,8 @@ impl Checker<'_> {
                 flows.merge(self.check_escaping_expression(value, next, usage)?);
             }
             flows
+        } else if caller_storage {
+            self.check_escaping_expression(value, state, usage)?
         } else {
             // Only mutable field storage escapes here. Preserve the existing
             // immutable-target diagnostic and ordinary local assignment paths.
@@ -88,10 +97,7 @@ impl Checker<'_> {
             }
         };
         if root.is_some() {
-            for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues]
-                .into_iter()
-                .flatten()
-            {
+            for state in flows.states_mut() {
                 state.replacements.pop();
             }
         }
@@ -172,12 +178,12 @@ impl Checker<'_> {
                 self.access_place(&place, AccessKind::Read, target_span, None, state)?;
             }
             let accepted = if place.is_root()
+                && let Some(capture) = state.immutable_captures.get(&place.root()).copied()
+                && capture.exclusive_assignment.is_some()
                 && self
                     .typed
                     .assignment(self.unit_expression(assignment))
                     .is_some()
-                && let Some(capture) = state.immutable_captures.get(&place.root()).copied()
-                && capture.exclusive_assignment.is_some()
             {
                 if capture.write_allowed {
                     // The environment owns this permission. Preserve the
@@ -198,6 +204,15 @@ impl Checker<'_> {
                 let root = place.root();
                 if place.is_root() {
                     // Explicit replacement commits even inside an enclosing RHS for this root.
+                    let assignment = self.unit_expression(assignment);
+                    if let Some(arm) = &mut self.range_join_arm {
+                        arm.commit(assignment, root, state);
+                    }
+                    if let Some(site) = &mut self.alias_range_replacement {
+                        site.commit(assignment, root);
+                    }
+                    self.replacement_choice
+                        .before_commit(assignment, root, &closure, state);
                     self.release_closure_except(root, &closure, state);
                     if let Some(source) = source {
                         state.closures.remove(&source);
@@ -205,6 +220,8 @@ impl Checker<'_> {
                     if !closure.is_empty() {
                         state.closures.insert(root, closure);
                     }
+                    self.replacement_choice
+                        .after_commit(assignment, root, state);
                 }
                 self.bind_callable_symbol(root, state);
                 state.moved.remove(&root);
@@ -267,14 +284,12 @@ impl Checker<'_> {
         self.receiver_activations.truncate(lengths.9);
         // A consumer cannot outlive the source loan removed by this transaction.
         self.borrow_results.call_uses.truncate(lengths.10);
-        self.borrow_results.range_uses.truncate(lengths.11);
+        self.rollback_range_uses(lengths.11);
     }
 
     fn restore_flow_states(mut flows: Flows, entry: &State) -> Flows {
-        for state in [&mut flows.next, &mut flows.breaks, &mut flows.continues] {
-            if state.is_some() {
-                *state = Some(entry.clone());
-            }
+        for state in flows.states_mut() {
+            *state = entry.clone();
         }
         flows
     }

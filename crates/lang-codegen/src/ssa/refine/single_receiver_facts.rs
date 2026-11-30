@@ -2,25 +2,146 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        UnitDropPoint, UnitDropTarget, UnitLoweringFacts, UnitOwnershipBindingDescriptor,
-        UnitReceiverCallReturnEndFact, UnitReceiverOwnershipFact,
+        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget,
+        UnitLoweringFacts, UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact,
+        UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
     },
-    type_checking::UnitExpressionId,
+    type_checking::{UnitCallReceiverOrigin, UnitExpressionId},
 };
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
 };
 
+type SharedCallOperands = HashSet<(UnitExpressionId, UnitExpressionId)>;
+
+#[derive(Default)]
+struct ScalarReturnReceiverRows {
+    receiver: HashMap<UnitExpressionId, Option<usize>>,
+    prefix: HashMap<UnitExpressionId, Option<usize>>,
+    normal: HashMap<UnitExpressionId, Option<usize>>,
+}
+
+fn unique_rows(
+    keys: impl Iterator<Item = UnitExpressionId>,
+) -> HashMap<UnitExpressionId, Option<usize>> {
+    let mut index = HashMap::new();
+    for (ordinal, key) in keys.enumerate() {
+        index
+            .entry(key)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(ordinal));
+    }
+    index
+}
+
+#[derive(Default)]
+struct NormalMemberTransports {
+    calls: HashMap<UnitExpressionId, Option<usize>>,
+    entry_roots: HashSet<UnitSymbolId>,
+    entry_calls: HashSet<UnitExpressionId>,
+}
+
 #[derive(Default)]
 pub(in crate::ssa) struct SingleReceiverFacts {
+    normal_member_transports: OnceCell<NormalMemberTransports>,
+    scalar_returns: OnceCell<ScalarReturnReceiverRows>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
+    conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
     ends: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
+    shared_call_operands: OnceCell<SharedCallOperands>,
     named_drops: OnceCell<HashSet<(UnitExpressionId, UnitSymbolId)>>,
 }
 
 impl SingleReceiverFacts {
+    pub(super) fn normal_member_transport<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> Option<&'a lang_frontend::ownership_checking::UnitBorrowCallTransportFact> {
+        let rows = owned.normal_member_borrow_transports();
+        if rows.is_empty() {
+            return None;
+        }
+        let index = self.normal_member_index(owned);
+        rows.get((*index.calls.get(&call)?)?)
+    }
+
+    fn normal_member_index(&self, owned: &dyn UnitLoweringFacts) -> &NormalMemberTransports {
+        self.normal_member_transports.get_or_init(|| {
+            let mut index = NormalMemberTransports::default();
+            for (ordinal, row) in owned.normal_member_borrow_transports().iter().enumerate() {
+                if let Some(receiver) = row.member_receiver() {
+                    index
+                        .calls
+                        .entry(receiver.call())
+                        .and_modify(|prior| *prior = None)
+                        .or_insert(Some(ordinal));
+                    if let Some(lang_frontend::ownership_checking::UnitLoanTarget::Place(place)) =
+                        row.member_scalar().map(|scalar| scalar.target())
+                    {
+                        index.entry_roots.insert(place.root());
+                        index.entry_calls.insert(receiver.call());
+                    }
+                }
+            }
+            index
+        })
+    }
+
+    pub(super) fn has_entry_scalar_call(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> bool {
+        !owned.normal_member_borrow_transports().is_empty()
+            && self.normal_member_index(owned).entry_calls.contains(&call)
+    }
+
+    pub(in crate::ssa) fn requires_member_entry_scalar(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        parameters: &[UnitSymbolId],
+    ) -> bool {
+        !owned.normal_member_borrow_transports().is_empty()
+            && parameters
+                .iter()
+                .any(|p| self.normal_member_index(owned).entry_roots.contains(p))
+    }
+
+    pub(super) fn scalar_return_receiver<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+        returned: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverOwnershipFact> {
+        let early = owned.receiver_call_prefix_ends();
+        if early.is_empty() {
+            return None;
+        }
+        let normal = owned.receiver_call_return_ends();
+        let receivers = owned.receiver_facts();
+        let index = self
+            .scalar_returns
+            .get_or_init(|| ScalarReturnReceiverRows {
+                receiver: unique_rows(receivers.iter().map(UnitReceiverOwnershipFact::call)),
+                prefix: unique_rows(early.iter().map(|row| row.receiver().call())),
+                normal: unique_rows(normal.iter().map(|row| row.receiver().call())),
+            });
+        let receiver = receivers.get((*index.receiver.get(&call)?)?)?;
+        let early = early.get((*index.prefix.get(&call)?)?)?;
+        let normal = normal.get((*index.normal.get(&call)?)?)?;
+        (receiver == early.receiver()
+            && receiver == normal.receiver()
+            && early.point() == UnitDropPoint::ControlTransfer(returned)
+            && normal.point() == UnitDropPoint::CallReturn(call)
+            && early.preceding_drops() == 0
+            && early.preceding_call_loan_ends() == 0
+            && early.preceding_receiver_loan_ends() == 0)
+            .then_some(receiver)
+    }
+
     pub(super) fn binding<'a>(
         &self,
         owned: &'a dyn UnitLoweringFacts,
@@ -57,6 +178,67 @@ impl SingleReceiverFacts {
             .get(&call)
             .and_then(|&slot| owned.receiver_facts().get(slot))?;
         (fact.call() == call).then_some(fact)
+    }
+
+    pub(super) fn conditional_delivery(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+    ) -> Option<UnitConditionalReceiverDeliveryFact> {
+        let facts = owned.conditional_receiver_deliveries();
+        if facts.is_empty() {
+            return None;
+        }
+        let index = self.conditional_deliveries.get_or_init(|| {
+            first_slots(facts.iter().map(|fact| {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_rows += 1);
+                fact.call()
+            }))
+        });
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_probes += 1);
+        let fact = *index.get(&call).and_then(|&slot| facts.get(slot))?;
+        if fact.call() != call {
+            return None;
+        }
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.conditional_receiver_hits += 1);
+        Some(fact)
+    }
+
+    /// Existence, not the first receiver row: preserve every shared operand witness.
+    pub(super) fn has_shared_call_operand(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        ungrouped: UnitExpressionId,
+    ) -> bool {
+        let index = self.shared_call_operands.get_or_init(|| {
+            let mut keys = HashSet::new();
+            for loan in owned.loans() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.shared_operand_rows += 1);
+                if loan.kind() == LoanKind::Shared {
+                    keys.insert((loan.call(), loan.argument()));
+                }
+            }
+            for fact in owned.receiver_facts() {
+                #[cfg(test)]
+                super::receiver_receipt::work_count::visit(|c| c.shared_operand_rows += 1);
+                if fact.kind() == UnitReceiverOwnershipKind::SharedLoan
+                    && let UnitCallReceiverOrigin::Expression(argument) = fact.source()
+                {
+                    keys.insert((fact.call(), argument));
+                }
+            }
+            keys
+        });
+        #[cfg(test)]
+        super::receiver_receipt::work_count::visit(|c| c.shared_operand_queries += 1);
+        index.contains(&(call, argument))
+            || (ungrouped != argument && index.contains(&(call, ungrouped)))
     }
 
     pub(super) fn has_end(

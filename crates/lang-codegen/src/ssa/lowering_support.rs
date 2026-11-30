@@ -128,6 +128,10 @@ pub(in crate::ssa) mod callable_instances {
             Some(token)
         }
 
+        pub(in crate::ssa) fn existing_source(&self, key: &K) -> Option<SourceToken> {
+            self.sources.get(key).copied()
+        }
+
         pub(in crate::ssa) fn source(&self, token: SourceToken) -> Option<&K> {
             match self.records.get(token.0)? {
                 Record::Source(key) => Some(key),

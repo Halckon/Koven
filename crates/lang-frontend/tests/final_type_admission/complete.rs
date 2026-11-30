@@ -4,9 +4,7 @@ use lang_frontend::{
     analysis::analyze_basic_unit_ownership,
     diagnostic::Diagnostic,
     ownership_checking::check_compilation_unit_constant_ownership,
-    type_checking::{
-        FinalTypeAdmissionError, complete_compilation_unit_types, complete_file_types,
-    },
+    type_checking::{FinalTypeAdmissionError, complete_compilation_unit_types},
 };
 
 // A real strict consumer: final qualification precedes either actual ownership producer.
@@ -71,7 +69,8 @@ fn diagnostics(result: Result<(), FinalTypeAdmissionError>) -> Vec<Diagnostic> {
     }
 }
 
-fn complete_both(
+// Same-source final diagnostics through both production Unit source layouts.
+fn complete_unit_layouts(
     text: &str,
     compare_fresh_analyses: bool,
 ) -> (
@@ -79,55 +78,13 @@ fn complete_both(
     Result<(), FinalTypeAdmissionError>,
     Result<(), FinalTypeAdmissionError>,
 ) {
-    let mut sources = SourceMap::new();
-    // Holding an unselected bad file must not poison this input's final qualification.
-    sources.add_source("unselected.ko", FROZEN[3].0).unwrap();
-    let (source, file) = parsed(&mut sources, "main.ko", text);
-    let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let typed = check_types(&sources, &file, &names, &types).unwrap();
-    let raw_diagnostics = typed.diagnostics().to_vec();
-    let single = complete_file_types(&sources, &file, &names, &types, &typed).map(|complete| {
-        assert!(std::ptr::eq(complete.types(), &typed));
-        assert!(complete.is_same_analysis(&typed));
-        if compare_fresh_analyses {
-            let again = check_types(&sources, &file, &names, &types).unwrap();
-            assert!(
-                !complete.is_same_analysis(&again),
-                "same source is not the same analysis"
-            );
-        }
-    });
-    assert_eq!(typed.diagnostics(), raw_diagnostics);
-    let inputs = [SourceUnitInput::new("root", "main.ko", source, &file)];
-    let index = index_compilation_unit(&sources, &inputs).unwrap();
-    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
-        .unwrap()
-        .validate()
-        .unwrap();
-    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
-    let raw_diagnostics = typed.diagnostics().to_vec();
-    let unit = complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed).map(
-        |complete| {
-            assert!(std::ptr::eq(complete.types(), &typed));
-            assert!(complete.is_same_analysis(&typed));
-            if compare_fresh_analyses {
-                let again =
-                    check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
-                assert!(!complete.is_same_analysis(&again));
-            }
-        },
-    );
-    assert_eq!(typed.diagnostics(), raw_diagnostics);
-    (sources, single, unit)
+    observe_and_complete_unit_layouts(text, compare_fresh_analyses, |_, _, _, _| {})
 }
 
-// Same-source final diagnostics through both production Unit source layouts.
-// Keep complete_both for the independent Single analysis identity and L0167 difference witnesses.
-fn complete_unit_layouts(
+fn observe_and_complete_unit_layouts(
     text: &str,
     compare_fresh_analyses: bool,
+    inspect: impl Fn(&SourceMap, &ParsedFile, &CompilationUnitTypes, SourceUnitId),
 ) -> (
     SourceMap,
     Result<(), FinalTypeAdmissionError>,
@@ -149,6 +106,7 @@ fn complete_unit_layouts(
             .validate()
             .unwrap();
         let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        inspect(&sources, &file, &typed, index.source_units()[0].id());
         let raw_diagnostics = typed.diagnostics().to_vec();
         let result = complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed)
             .map(|complete| {
@@ -240,16 +198,16 @@ fn frozen_roots_reject_with_exact_source_diagnostics() {
 
 #[test]
 fn resolved_roles_acquire_only_their_original_analysis_qualification() {
-    let (_, single, unit) = complete_both(VALID_ROLES, true);
-    single.expect("resolved single value obligations");
-    unit.expect("resolved unit value obligations");
+    let (_, memory, rooted) = complete_unit_layouts(VALID_ROLES, true);
+    memory.expect("resolved MemoryDocument value obligations");
+    rooted.expect("resolved rooted Unit value obligations");
     for text in [
         "fun iterate(xs: List<Int>): Int { var sum = 0; for (_ in xs) {}; for (n in xs) { sum = sum + n }; return sum }",
         "value class Pair(val n: Int, val flag: Boolean)\nfun inspect(xs: List<Pair>): Unit { for ((_, flag) in xs) {} }",
     ] {
-        let (_, single, unit) = complete_both(text, false);
-        single.expect("ordinary iteration/discard single qualification");
-        unit.expect("ordinary iteration/discard unit qualification");
+        let (_, memory, rooted) = complete_unit_layouts(text, false);
+        memory.expect("ordinary iteration/discard MemoryDocument qualification");
+        rooted.expect("ordinary iteration/discard rooted Unit qualification");
     }
 }
 
@@ -321,25 +279,19 @@ fn outer_call_recovery_preserves_illegal_argument_subtrees() {
         let text = format!("fun take(n: Int): Int = n\nfun inspect(nullable: Int?): Int = {call}");
         // Raw Unit leaves the outer call unresolved. Final admission must
         // still diagnose the unused invalid local inside the argument.
-        with_types(&text, |sources, file, single, unit, source| {
-            assert!(
-                single.diagnostics().is_empty(),
-                "{:?}",
-                single.diagnostics()
-            );
-            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-            let id = expression(sources, file, &call);
-            assert!(single.call(id).is_some(), "selected outer single call");
-            let id = UnitExpressionId::new(source, id);
-            assert!(unit.call(id).is_none());
-            assert!(matches!(
-                unit.expression_type(id).and_then(|ty| unit.types().get(ty)),
-                Some(UnitTypeKind::Deferred(DeferredReason::Call))
-            ));
-        });
+        let (sources, document, unit) =
+            observe_and_complete_unit_layouts(&text, false, |sources, file, unit, source| {
+                assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+                let id = expression(sources, file, &call);
+                let id = UnitExpressionId::new(source, id);
+                assert!(unit.call(id).is_none());
+                assert!(matches!(
+                    unit.expression_type(id).and_then(|ty| unit.types().get(ty)),
+                    Some(UnitTypeKind::Deferred(DeferredReason::Call))
+                ));
+            });
         let start = text.find(marker).unwrap();
         let token = if code == "L0085" { "?" } else { marker };
-        let (sources, document, unit) = complete_unit_layouts(&text, false);
         let expected = [(code, start, start + token.len(), token)];
         assert_exact(&sources, "main.ko", document, &expected);
         assert_exact(&sources, "main.ko", unit, &expected);
@@ -475,15 +427,13 @@ fn early_call_diagnostics_preserve_unvisited_type_arguments() {
     ];
     let mut results = Vec::new();
     for (text, member) in cases {
-        with_types(text, |_, _, single, unit, _| {
-            for diagnostics in [single.diagnostics(), unit.diagnostics()] {
+        let (sources, document, unit) =
+            observe_and_complete_unit_layouts(text, false, |_, _, unit, _| {
+                let diagnostics = unit.diagnostics();
                 assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
                 assert_eq!(diagnostics[0].code().to_string(), "L0091");
-            }
-            assert!(single.calls().is_empty());
-            assert!(unit.calls().is_empty());
-        });
-        let (sources, document, unit) = complete_unit_layouts(text, false);
+                assert!(unit.calls().is_empty());
+            });
         eprintln!("early {member} source error: document={document:?}; unit={unit:?}");
         results.push((text, member, sources, document, unit));
     }
@@ -524,50 +474,36 @@ fn initializer_order_does_not_complete_forward_types_or_cycles() {
         "val first = second\nval second = 1",
         "val first = second\nval second = first",
     ];
-    let mut results = Vec::new();
     for prefix in cases {
         let text = format!("{prefix}\nfun separate(): Int {{ val n = 1; return n.fooBar() }}");
-        with_types(&text, |sources, file, single, unit, source| {
-            // The legacy single-file checker is production-unreachable since PR #120 and does
-            // not implement the Guide v0.46 L0167 rule; the unit pipeline does.
-            assert!(single.diagnostics().is_empty());
-            assert_eq!(
-                unit.diagnostics()
-                    .iter()
-                    .map(|diagnostic| diagnostic.code().to_string())
-                    .collect::<Vec<_>>(),
-                ["L0167", "L0167"]
-            );
-            assert!(unit.clone().validate().is_err());
-            let forward = expression(sources, file, "second");
-            assert_eq!(
-                single
-                    .expression_type(forward)
-                    .and_then(|ty| single.types().get(ty)),
-                Some(&TypeKind::Deferred(DeferredReason::ForwardValueType)),
-            );
-            assert_eq!(
-                unit.expression_type(UnitExpressionId::new(source, forward))
-                    .and_then(|ty| unit.types().get(ty)),
-                Some(&UnitTypeKind::Deferred(DeferredReason::ForwardValueType)),
-            );
-        });
-        let (sources, single, unit) = complete_both(&text, false);
-        eprintln!("initializer boundary {prefix:?}: single={single:?}; unit={unit:?}");
-        results.push((text, sources, single, unit));
-    }
-    for (text, sources, single, unit) in results {
+        let (sources, memory, rooted) =
+            observe_and_complete_unit_layouts(&text, false, |sources, file, unit, source| {
+                assert_eq!(
+                    unit.diagnostics()
+                        .iter()
+                        .map(|d| d.code().to_string())
+                        .collect::<Vec<_>>(),
+                    ["L0167", "L0167"]
+                );
+                assert!(unit.clone().validate().is_err());
+                let forward = expression(sources, file, "second");
+                assert_eq!(
+                    unit.expression_type(UnitExpressionId::new(source, forward))
+                        .and_then(|ty| unit.types().get(ty)),
+                    Some(&UnitTypeKind::Deferred(DeferredReason::ForwardValueType)),
+                );
+            });
         let forward = text.find("second").unwrap();
         let independent = text.find("fooBar").unwrap();
+        let second = text.find("val second").unwrap();
         let expected = [
+            ("L0167", 0, 3, "val"),
+            ("L0167", second, second + 3, "val"),
             ("L0165", forward, forward + 6, "second"),
             ("L0080", independent, independent + 6, "fooBar"),
         ];
-        assert_exact(&sources, "main.ko", single, &expected);
-        let second = text.find("val second").unwrap();
-        let mut unit_expected = vec![("L0167", 0, 3, "val"), ("L0167", second, second + 3, "val")];
-        unit_expected.extend(expected);
-        assert_exact_unordered(&sources, "main.ko", unit, &unit_expected);
+        assert_exact_unordered(&sources, "main.ko", memory, &expected);
+        assert_exact_unordered(&sources, "main.ko", rooted, &expected);
     }
 }
 

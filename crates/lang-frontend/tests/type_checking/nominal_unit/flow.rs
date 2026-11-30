@@ -122,9 +122,7 @@ fn generic_enum_case_tests_substitute_root_arguments_for_payloads() {
 }
 
 #[test]
-fn nullable_enum_monotonic_narrowing_and_null_comparisons_pass_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn nullable_enum_monotonic_narrowing_and_null_comparisons_pass_in_both_unit_entries() {
     let text = "enum class Maybe<T> { Some(item: T), None }
                 fun andNonNullThenIs(m: Maybe<Int>?): Int {
                     if (m != null && m is Maybe.Some<Int>) { return m.item }
@@ -161,36 +159,21 @@ fn nullable_enum_monotonic_narrowing_and_null_comparisons_pass_in_unit_and_singl
                     }
                     else -> 0
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn conflicting_enum_case_narrowings_clear_payload_access_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn conflicting_enum_case_narrowings_clear_payload_access_in_both_unit_entries() {
     let text = "enum class Maybe<T> { Some(item: T), None }
                 fun impossible(m: Maybe<Int>?): Int {
                     if (m != null && m is Maybe.Some<Int> && m is Maybe.None<Int>) { return m.item }
                     return 0
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(
             typed
@@ -201,17 +184,6 @@ fn conflicting_enum_case_narrowings_clear_payload_access_in_unit_and_single() {
             ["L0113"]
         );
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(
-        single
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| diagnostic.code().to_string())
-            .collect::<Vec<_>>(),
-        ["L0113"]
-    );
 }
 
 #[test]
@@ -257,9 +229,7 @@ fn cross_package_nullable_enum_monotonic_narrowing_passes_in_unit() {
 }
 
 #[test]
-fn elvis_diverging_fallback_narrows_stable_left_operand_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn elvis_diverging_fallback_narrows_stable_left_operand_in_both_unit_entries() {
     let text = "fun fail(): Nothing = fail()
                 fun earlyReturn(x: Int?): Int {
                     val y = x ?: return 0
@@ -277,30 +247,15 @@ fn elvis_diverging_fallback_narrows_stable_left_operand_in_unit_and_single() {
                     val y = x ?: if (x == null) { return 0 } else { 1 }
                     return x + y
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_both_unit_entries() {
     let text = "fun completingFallback(x: Int?): Int {
                     val y = x ?: 0
                     return x
@@ -311,20 +266,14 @@ fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_unit_and_si
                     x = null
                     return x
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0084", "L0084"]);
 }
 
 #[test]
-fn ordinary_loop_and_diverging_condition_completion_match_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn ordinary_loop_and_diverging_condition_completion_match_in_both_unit_entries() {
     let text = "fun spinNothing(): Nothing { loop {} }
                 fun spinContinue(): Int { loop { continue } }
                 fun deadBreakAfterReturn(): Int {
@@ -339,30 +288,15 @@ fn ordinary_loop_and_diverging_condition_completion_match_in_unit_and_single() {
                 fun divergingWhileCondition(): Int {
                     while (return 1) { break }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_both_unit_entries() {
     let text = "fun loopWithBreak(flag: Boolean): Int {
                     loop {
                         if (flag) { break }
@@ -372,20 +306,14 @@ fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_un
                 fun whileTrueDoesNotFold(): Int {
                     while (true) {}
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
 
 #[test]
-fn diverging_call_operands_and_type_test_propagate_completion_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn diverging_call_operands_and_type_test_propagate_completion_in_both_unit_entries() {
     let text = "class Node { fun read(): Int = 1 }
                 enum class Shape { Circle(radius: Int), Point }
                 fun makeList(x: Int): List<Int> = listOf(x)
@@ -413,48 +341,27 @@ fn diverging_call_operands_and_type_test_propagate_completion_in_unit_and_single
                 fun divergingTypeTest(): Int {
                     if (makeShape(return 5) is Shape.Circle) { val ignored = 0 }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn completing_call_still_reports_missing_return_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn completing_call_still_reports_missing_return_in_both_unit_entries() {
     let text = "fun sink(a: Int): Int = a
                 fun missing(): Int {
                     val v = sink(1)
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
 }
 
 #[test]
-fn when_diverging_subject_selector_and_unreachable_else_match_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn when_diverging_subject_selector_and_unreachable_else_match_in_both_unit_entries() {
     let text = "fun pred(x: Int): Boolean = x > 0
                 fun divergingSubject(): Int {
                     when (return 1) {
@@ -480,51 +387,30 @@ fn when_diverging_subject_selector_and_unreachable_else_match_in_unit_and_single
                         true, pred(return 7) -> return 2
                     }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn when_with_reachable_completing_branch_still_reports_missing_return_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn when_with_reachable_completing_branch_still_reports_missing_return_in_both_unit_entries() {
     let text = "fun completingArm(flag: Boolean): Int {
                     when (flag) {
                         true -> return 1
                         false -> 2
                     }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
 }
 
 #[test]
-fn string_interpolation_destructuring_and_container_assignment_propagate_completion_in_unit_and_single()
+fn string_interpolation_destructuring_and_container_assignment_propagate_completion_in_both_unit_entries()
  {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
     let text = "value class Pair(val first: Int, val second: Int)
                 fun id(x: Int): Int = x
                 fun makePair(x: Int): Pair = Pair(x, x)
@@ -552,30 +438,15 @@ fn string_interpolation_destructuring_and_container_assignment_propagate_complet
                         arr[return 3] = break
                     }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn completing_interpolation_and_destructuring_still_report_missing_return_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn completing_interpolation_and_destructuring_still_report_missing_return_in_both_unit_entries() {
     let text = "value class Pair(val first: Int, val second: Int)
                 fun missingAfterInterpolation(x: Int): Int {
                     val s = \"value=${x}\"
@@ -583,14 +454,10 @@ fn completing_interpolation_and_destructuring_still_report_missing_return_in_uni
                 fun missingAfterDestructuring(p: Pair): Int {
                     val (first, second) = p
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
 
 fn map_environments() -> (
@@ -668,13 +535,13 @@ fn map_environments() -> (
 }
 
 #[test]
-fn map_and_mutable_list_methods_isolate_dead_breaks_after_diverging_operands_in_unit_and_single() {
+fn map_and_mutable_list_methods_isolate_dead_breaks_after_diverging_operands_in_unit() {
     use lang_frontend::{
         name_resolution::{
-            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
         },
         source::SourceMap,
-        type_checking::{check_compilation_unit_types, check_types},
+        type_checking::check_compilation_unit_types,
     };
 
     let text = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
@@ -727,29 +594,16 @@ fn map_and_mutable_list_methods_isolate_dead_breaks_after_diverging_operands_in_
         unit_typed.diagnostics()
     );
     assert!(unit_typed.validate().is_ok());
-
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit_and_single() {
+fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit() {
     use lang_frontend::{
         name_resolution::{
-            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
         },
         source::SourceMap,
-        type_checking::{check_compilation_unit_types, check_types},
+        type_checking::check_compilation_unit_types,
     };
 
     let text = "fun reachableBreakInMapPut(m: MutableMap<Int, Int>): Int {
@@ -775,16 +629,10 @@ fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit
     let unit_typed =
         check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
     assert_eq!(crate::codes(unit_typed.diagnostics()), ["L0088", "L0088"]);
-
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
 
 #[test]
-fn pr515_when_alternatives_overload_preselection_and_boolean_edges_match_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn pr515_when_alternatives_overload_preselection_and_boolean_edges_match_in_both_unit_entries() {
     let text = "fun id(x: Int): Int = x
                 fun pred(x: Int): Boolean = x > 0
                 fun sink(a: Int, b: Int): Int = a + b
@@ -816,30 +664,15 @@ fn pr515_when_alternatives_overload_preselection_and_boolean_edges_match_in_unit
                         break
                     }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]
-fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_both_unit_entries() {
     let text = "fun ifAndReachableElseBreak(flag: Boolean): Int {
                     loop {
                         if (flag && ((return 7) == 0)) { 0 } else { break }
@@ -851,39 +684,27 @@ fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_unit_and_
                         break
                     }
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
 
 #[test]
-fn pr515_box_rc_empty_branch_reports_mismatch_without_panicking_in_unit_and_single() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn pr515_box_rc_empty_branch_reports_mismatch_without_panicking_in_both_unit_entries() {
     let text = "value class Boxed(val v: Int)
                 fun boxEmptyIf(flag: Boolean): Box<Boxed> =
                     Box(if (flag) {} else { Boxed(1) })
                 fun rcEmptyIf(flag: Boolean): Rc<Int> =
                     Rc(if (flag) {} else { 1 })";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert_eq!(crate::codes(single.diagnostics()), ["L0084", "L0084"]);
 }
 
 #[test]
-fn pr515_generic_construction_nested_short_circuit_when_boolean_and_if_narrowing_match() {
-    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
-
+fn pr515_generic_construction_nested_short_circuit_when_boolean_and_if_narrowing_match_in_unit() {
     let text = "class P<T>(val tag: T, val a: Int, val b: Int)
                 fun id(x: Int): Int = x
                 fun pred(x: Int): Boolean = x > 0
@@ -918,24 +739,11 @@ fn pr515_generic_construction_nested_short_circuit_when_boolean_and_if_narrowing
                     }
                     return x
                 }";
-    let (sources, parsed, entries) = checked_entries(text);
+    let (_, _, entries) = checked_entries(text);
     for (_, _, typed) in entries {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
         assert!(typed.validate().is_ok());
     }
-    let (name_env, type_env) = super::super::environments();
-    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
-    assert!(
-        resolution.diagnostics().is_empty(),
-        "{:?}",
-        resolution.diagnostics()
-    );
-    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
-    assert!(
-        single.diagnostics().is_empty(),
-        "{:?}",
-        single.diagnostics()
-    );
 }
 
 #[test]

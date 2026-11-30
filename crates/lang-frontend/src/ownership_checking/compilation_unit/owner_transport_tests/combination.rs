@@ -59,7 +59,7 @@ if (flag) {{ val left = "sibling left" }} else {{ val right = "sibling right" }}
 #[test]
 fn branch_capture_rejects_at_formation_and_resets_for_sibling_functions() {
     for (body, rejected_text) in MIXED_BODIES {
-        let text = mixed_source(body);
+        let text = super::read_only_capture::clone_capture_return(&mixed_source(body));
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
@@ -76,7 +76,10 @@ fn branch_capture_rejects_at_formation_and_resets_for_sibling_functions() {
             UnitOwnerObservationStatus::Unsupported {
                 point: UnitDropPoint::AfterExpression(UnitExpressionId::new(
                     fixture.source(0),
-                    fixture.expression(0, rejected_text)
+                    fixture.expression(
+                        0,
+                        &rejected_text.replace("move { text }", "move { text.clone() }")
+                    )
                 )),
                 reason: UnitOwnerUnsupportedReason::Syntax,
             }
@@ -106,9 +109,14 @@ fn branch_capture_rejects_at_formation_and_resets_for_sibling_functions() {
 
 #[test]
 fn validator_rejects_an_entire_capture_sequence_moved_inside_an_if_edge() {
-    let text = mixed_source(MIXED_BODIES[0].0);
+    let text = super::read_only_capture::clone_capture_return(&mixed_source(MIXED_BODIES[0].0));
     let fixture = Fixture::new(&[("root.ko", &text)]);
     let owned = fixture.shared();
+    assert!(
+        owned.clone().validate().is_ok(),
+        "{:?}",
+        owned.diagnostics()
+    );
     let mut capture = owned
         .owner_observations()
         .iter()
@@ -266,7 +274,7 @@ if (flag) { val left = callback } else { val right = callback }
 #[test]
 fn top_level_capture_and_if_sequences_preserve_environment_identity() {
     for (body, _) in SEQUENTIAL_BODIES {
-        let text = mixed_source(body);
+        let text = super::read_only_capture::clone_capture_return(&mixed_source(body));
         let fixture = Fixture::new(&[("root.ko", &text)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
@@ -319,7 +327,8 @@ fn top_level_capture_and_if_sequences_preserve_environment_identity() {
 
 #[test]
 fn both_branches_release_a_top_level_capture_environment() {
-    let fixture = Fixture::new(&[("root.ko", BRANCH_RELEASE)]);
+    let text = super::read_only_capture::clone_capture_return(BRANCH_RELEASE);
+    let fixture = Fixture::new(&[("root.ko", &text)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = owned

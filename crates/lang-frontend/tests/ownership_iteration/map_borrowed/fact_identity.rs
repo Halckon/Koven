@@ -1,6 +1,4 @@
-//! 只读公共 Map typed/ownership identity oracle；保留原八观察，追加四份 MemoryDocument。
-#[path = "fact_identity_single.rs"]
-mod single;
+//! Read-only Map identity and cleanup queries against both Unit input layouts.
 #[path = "fact_identity_unit.rs"]
 mod unit;
 
@@ -89,69 +87,34 @@ fn body_exit(fixture: &Fixture, sites: &Sites) -> QueryResult<BodyExit> {
 }
 
 fn query(case: &Case, observation: &Observation<'_>, report: &mut Report) -> QueryResult {
-    match observation
+    let Inspection {
+        fixture,
+        names,
+        typed,
+        owned,
+    } = observation
         .inspect()
-        .map_err(|_| "original observation is BLOCKED; no facts fabricated")?
-    {
-        Inspection::Single {
-            fixture,
-            names,
-            typed,
-            owned,
-        } => {
+        .map_err(|_| "original observation is BLOCKED; no facts fabricated")?;
+    report.note(
+        "actual public typed Map descriptors",
+        typed.map_iterations(),
+    );
+    let owned = owned.ok_or("original ownership was not reached")?;
+    report.note(
+        "actual public Map ownership plans including exits",
+        owned.map_iterations(),
+    );
+    for plan in owned.map_iterations() {
+        for exit in plan.exits() {
             report.note(
-                "actual public typed Map descriptors",
-                typed.map_iterations(),
+                "actual complete unit cleanup at point",
+                (exit.point(), owned.iteration_cleanup_at(exit.point())),
             );
-            let owned = owned.ok_or("original ownership was not reached")?;
-            // 在任何新硬判据之前保留完整真实表；某条 query 失败不截断诊断。
-            report.note(
-                "actual public Map ownership plans including exits",
-                owned.map_iterations(),
-            );
-            report.note("actual complete cleanup steps", owned.cleanup_steps());
-            let sites = sites(fixture, case).map_err(|_| "retained AST site extraction failed")?;
-            let validation = lang_frontend::ownership_checking::validate_iteration_facts(
-                &fixture.file,
-                names,
-                typed,
-                owned,
-            );
-            report.record(
-                "single complete public iteration validator",
-                validation.is_ok(),
-                validation,
-            );
-            single::query(case, fixture, &sites, names, typed, owned)
-        }
-        Inspection::Unit {
-            fixture,
-            names,
-            typed,
-            owned,
-        } => {
-            report.note(
-                "actual public typed Map descriptors",
-                typed.map_iterations(),
-            );
-            let owned = owned.ok_or("original ownership was not reached")?;
-            report.note(
-                "actual public Map ownership plans including exits",
-                owned.map_iterations(),
-            );
-            for plan in owned.map_iterations() {
-                for exit in plan.exits() {
-                    report.note(
-                        "actual complete unit cleanup at point",
-                        (exit.point(), owned.iteration_cleanup_at(exit.point())),
-                    );
-                }
-            }
-            // unit 的原 pipeline 已 consume/validate/into_ownership 同一产物；不复制或伪造资格。
-            let sites = sites(fixture, case).map_err(|_| "retained AST site extraction failed")?;
-            unit::query(case, fixture, &sites, names, typed, owned)
         }
     }
+    // unit 的原 pipeline 已 consume/validate/into_ownership 同一产物；不复制或伪造资格。
+    let sites = sites(fixture, case).map_err(|_| "retained AST site extraction failed")?;
+    unit::query(case, fixture, &sites, names, typed, owned)
 }
 
 #[test]
@@ -159,11 +122,10 @@ fn public_map_facts_preserve_exact_identity_and_cleanup_in_both_entries() {
     let observations = CASES[..4]
         .iter()
         .flat_map(|case| {
-            [Entry::Single, Entry::Unit, Entry::MemoryUnit]
-                .map(|entry| (case, entry, observe(case, entry)))
+            [Entry::Unit, Entry::MemoryUnit].map(|entry| (case, entry, observe(case, entry)))
         })
         .collect::<Vec<_>>();
-    // 先保活十二份观察。原八份不删除，新增 MemoryDocument 复用同一 query。
+    // Retain all eight original Unit products before checking exact identity.
     let original = observations
         .iter()
         .map(|(_, _, item)| item.assess())
@@ -192,12 +154,12 @@ fn public_map_facts_preserve_exact_identity_and_cleanup_in_both_entries() {
     for ((_, original), (_, query)) in original.iter().zip(&queries) {
         println!("{original}\n{query}");
     }
-    assert_eq!(observations.len(), 12);
-    assert_eq!(original.len(), 12);
-    assert_eq!(queries.len(), 12);
+    assert_eq!(observations.len(), 8);
+    assert_eq!(original.len(), 8);
+    assert_eq!(queries.len(), 8);
     assert!(
         original.iter().all(|(passed, _)| *passed) && queries.iter().all(|(passed, _)| *passed),
-        "SPEC-0331 public Map query failed after all twelve original and query observations were retained.\n{}",
+        "SPEC-0331 public Map query failed after all eight Unit stage and query observations were retained.\n{}",
         original
             .iter()
             .zip(&queries)

@@ -8,7 +8,14 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(crate) mod arm_loop_receipt;
 mod body;
 pub(in crate::ssa) mod build;
+mod named_rotation_entry;
+pub(in crate::ssa) use named_rotation_entry::{
+    NamedRotationInputs, NamedRotationThunkRole, emit_named_rotation, emit_named_rotation_thunk,
+};
+mod callable_rebinding;
 mod child_cycle_receipt;
+mod common_backing_preflight;
+mod conditional_alias;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
@@ -24,12 +31,14 @@ pub(crate) mod branch_receipt;
 pub(crate) mod child_receipt;
 mod display;
 mod element_swap;
+mod elvis;
 mod emit;
 mod field_operand;
 pub(crate) mod forward_receipt;
 pub(crate) mod fresh_loop_receipt;
 #[cfg(feature = "d10-catalog-experiment")]
 pub(crate) mod identity_return;
+mod inline_range;
 mod inout_field;
 pub(crate) mod loan_receipt;
 pub(crate) mod loop_receipt;
@@ -39,7 +48,10 @@ pub(crate) mod multi_receipt;
 #[deny(dead_code)]
 pub(crate) mod nested_receipt;
 mod nullable_when;
+mod paired_range_retirement;
 mod receiver_field_replace;
+mod receiver_scalar_return;
+mod unit_argument;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;
 #[deny(dead_code)]
@@ -66,7 +78,7 @@ use lang_frontend::{
 
 use super::{
     lowering_support::{LoweringError, callable_instances::SourceToken},
-    model::{BlockId, EntityId, Function, FunctionId, SsaTypeId},
+    model::{BlockId, EntityId, EntityType, Function, FunctionId, SsaTypeId},
     unit_plan::{UnitCallablePlan, UnitFunctionInstanceKey},
 };
 
@@ -83,7 +95,11 @@ pub(in crate::ssa) enum RefineBody {
 pub(in crate::ssa) struct RefineThunkCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
     pub(in crate::ssa) ty: UnitTypeId,
+    pub(in crate::ssa) target: SsaTypeId,
+    pub(in crate::ssa) captured_view: bool,
     pub(in crate::ssa) storage: SsaTypeId,
+    /// A separately formed view of a checked concrete pointer slot.
+    pub(in crate::ssa) callable_view: Option<SsaTypeId>,
     pub(in crate::ssa) mode: lang_frontend::ownership_checking::ClosureCaptureMode,
     pub(in crate::ssa) span: Span,
 }
@@ -91,6 +107,7 @@ pub(in crate::ssa) struct RefineThunkCapture {
 /// A lambda thunk instance lowered by the refinement layer (ADR-0034 §1).
 #[derive(Clone, Debug)]
 pub(in crate::ssa) struct RefineThunk {
+    pub(in crate::ssa) enclosing: Option<UnitExpressionId>,
     pub(in crate::ssa) expression: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) body: StatementId,
     pub(in crate::ssa) result: Option<ExpressionId>,
@@ -115,6 +132,8 @@ pub(in crate::ssa) struct RefineCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
     /// The captured binding's SSA type.
     pub(in crate::ssa) ty: SsaTypeId,
+    pub(in crate::ssa) checked_callable_layout: bool,
+    pub(in crate::ssa) captured_view: Option<SsaTypeId>,
     pub(in crate::ssa) mode: lang_frontend::ownership_checking::ClosureCaptureMode,
     pub(in crate::ssa) effect: lang_frontend::ownership_checking::ClosureCaptureEffect,
 }
@@ -126,6 +145,19 @@ pub(in crate::ssa) struct RefineCallable {
     pub(in crate::ssa) callable: SsaTypeId,
     pub(in crate::ssa) thunk: FunctionId,
     pub(in crate::ssa) captures: Vec<RefineCapture>,
+}
+
+/// Physical wrapper choices local to a source-qualified terminal loop.
+#[derive(Clone, Debug)]
+pub(in crate::ssa) struct RefineGuardedCapture {
+    pub(in crate::ssa) evidence: lang_frontend::ownership_checking::UnitGuardedCaptureLayout,
+    pub(in crate::ssa) wrappers: [GuardedWrapper; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ssa) struct GuardedWrapper {
+    pub(in crate::ssa) callable: SsaTypeId,
+    pub(in crate::ssa) thunk: FunctionId,
 }
 
 /// Source-local lexical while facts, built at most once when an iteration route needs them.
@@ -145,7 +177,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) owned: &'a dyn UnitLoweringFacts,
     pub(in crate::ssa) owned_receiver_sequence_facts: Option<&'a OwnedReceiverSequenceFacts>,
     pub(in crate::ssa) single_receiver_receipts: Option<&'a SingleReceiverReceiptIndex>,
-    pub(in crate::ssa) subset_drop_index: Option<&'a SubsetDropIndex>,
+    pub(in crate::ssa) drop_index: Option<&'a RefineDropIndex>,
     pub(in crate::ssa) single_receiver_facts: Option<&'a SingleReceiverFacts>,
     /// Present for the constant capability; const uses stay on the existing path.
     pub(in crate::ssa) constant_owned: Option<&'a ConstEnabledOwnedUnit>,
@@ -170,6 +202,25 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     /// This instance's lambdas, by lambda expression (ADR-0034).
     pub(in crate::ssa) callables:
         &'a BTreeMap<lang_frontend::type_checking::UnitExpressionId, RefineCallable>,
+    pub(in crate::ssa) rotating: Option<&'a crate::ssa::unit_lower::closure::rotating_outer::Plan>,
+    pub(in crate::ssa) mixed_owned_break:
+        Option<&'a crate::ssa::unit_lower::closure::mixed_owned_wrapper::BreakPair>,
+    pub(in crate::ssa) mixed_owned_wrapper:
+        Option<&'a crate::ssa::unit_lower::closure::mixed_owned_wrapper::Pair>,
+    pub(in crate::ssa) alternative_owned:
+        Option<&'a crate::ssa::unit_lower::closure::alternative_owned::OuterPair>,
+    pub(in crate::ssa) previous_choices: Option<
+        &'a BTreeMap<
+            lang_frontend::type_checking::UnitStatementId,
+            crate::ssa::unit_lower::closure::previous_choice_preflight::Caller,
+        >,
+    >,
+    pub(in crate::ssa) guarded_captures: Option<
+        &'a std::collections::BTreeMap<
+            lang_frontend::type_checking::UnitStatementId,
+            RefineGuardedCapture,
+        >,
+    >,
     /// Callable view targets of Borrow function types, by concrete function type.
     pub(in crate::ssa) views: &'a BTreeMap<UnitTypeId, SsaTypeId>,
     /// Concrete callable return types of planned functions that return a callable.
@@ -184,23 +235,29 @@ pub(in crate::ssa) struct RefineInputs<'a> {
 }
 
 impl RefineInputs<'_> {
-    fn direct_unit_argument(
+    fn synchronous_borrow_use(
         &self,
-        call: &lang_frontend::type_checking::UnitCallDescriptor,
+        call: UnitExpressionId,
         argument: UnitExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.typed.types().get(parameter) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-            && self
-                .typed
-                .expression_type(argument)
-                .and_then(|ty| self.concrete(ty))
-                == Some(parameter)
-            && matches!(
-                call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
-            && self.owned.call_argument_completed(argument)
+    ) -> Option<&drop_index::SynchronousBorrowUse> {
+        let facts = self.owned.borrow_results().call_uses();
+        if let Some(index) = self.drop_index {
+            index.synchronous_borrow_use(facts, (call, argument))
+        } else {
+            facts
+                .iter()
+                .find(|fact| fact.call() == call && fact.argument() == argument)
+        }
+    }
+
+    /// A capture's origin span may be the nested reference that caused it
+    /// to be captured. The owning closure, not the nested thunk, drops it.
+    fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {
+        matches!(
+            (&self.body, target),
+            (RefineBody::Lambda(thunk), UnitDropTarget::Captured { closure, .. })
+                if thunk.enclosing == Some(closure)
+        )
     }
 
     fn is_nullable_string(&self, ty: UnitTypeId) -> bool {
@@ -619,49 +676,11 @@ impl RefineInputs<'_> {
     }
 }
 
-/// Deterministic subset precheck; reads typed facts and AST construct kinds only.
-pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
-    subset::accepts(inputs)
-}
-
-pub(in crate::ssa) enum CallableRoute {
-    Refine,
-    Compatibility,
-    #[cfg(test)]
-    ForcedPerFamily,
-}
-
-/// Qualify the current callable before choosing a lowering path. The compatibility path
-/// supports mixed bodies whose validated facts do not fit the complete refine subset.
-pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
-    if !accepts(inputs) {
-        return CallableRoute::Compatibility;
-    }
-    #[cfg(test)]
-    if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
-        return CallableRoute::ForcedPerFamily;
-    }
-    CallableRoute::Refine
-}
-
+mod route;
+pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNestedSite;
 #[cfg(test)]
-thread_local! {
-    static PER_FAMILY_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Test-only: pin the per-family path to observe or fault-inject its private guards.
-#[cfg(test)]
-pub(crate) fn with_per_family_lowering<T>(lower: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            PER_FAMILY_OVERRIDE.with(|state| state.set(self.0));
-        }
-    }
-    let previous = PER_FAMILY_OVERRIDE.with(|state| state.replace(true));
-    let _reset = Reset(previous);
-    lower()
-}
+pub(crate) use route::with_per_family_lowering;
+pub(in crate::ssa) use route::{CallableRoute, route};
 
 impl RefineInputs<'_> {
     /// No member operation follows a receiver whose verified evaluation never continues.
@@ -750,6 +769,7 @@ pub(in crate::ssa) struct RefineTypes<'t> {
     pub(in crate::ssa) nullable_maps: &'t BTreeMap<SsaTypeId, SsaTypeId>,
     /// Frozen module SSA type table.
     pub(in crate::ssa) ssa_types: &'t [super::model::SsaTypeKind],
+    pub(in crate::ssa) scoped_owner_type: Option<SsaTypeId>,
 }
 
 /// Lowers an accepted function body into `function`, whose `entry` block holds
@@ -761,6 +781,30 @@ pub(in crate::ssa) fn lower(
     parameters: &[EntityId],
     types: &RefineTypes<'_>,
 ) -> Result<(), LoweringError> {
+    lower_routed(inputs, function, entry, parameters, types, None)
+}
+
+pub(in crate::ssa) fn lower_routed(
+    inputs: &RefineInputs<'_>,
+    function: &mut Function,
+    entry: BlockId,
+    parameters: &[EntityId],
+    types: &RefineTypes<'_>,
+    selected_list: Option<OwnedNestedSite>,
+) -> Result<(), LoweringError> {
+    if inputs.function_item.is_some_and(|item| {
+        inputs
+            .owned
+            .requires_named_owned_body(lang_frontend::type_checking::UnitItemId::new(
+                inputs.source_unit,
+                item,
+            ))
+    }) {
+        return Err(crate::ssa::lowering_support::error(
+            crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            inputs.span,
+        ));
+    }
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::identity_return::expect(inputs);
     #[cfg(feature = "d10-catalog-experiment")]
@@ -787,7 +831,63 @@ pub(in crate::ssa) fn lower(
     crate::ssa::d10_project_audit::later_aux_consumption::expect(inputs, types);
     #[cfg(feature = "d10-catalog-experiment")]
     crate::ssa::d10_project_audit::interleaved_aux_consumption::expect(inputs, types);
-    let body = build::build(inputs, parameters, types)?;
+    let pending_owned_formal = if let Some(key) = inputs.source_plan.source(inputs.source_token)
+        && inputs.source_plan.is_pending_owned_instance(key)
+    {
+        let missing = || {
+            crate::ssa::lowering_support::error(
+                crate::ssa::lowering_support::LoweringErrorKind::MissingFact,
+                inputs.span,
+            )
+        };
+        let [owner, _] = inputs.parameters.as_slice() else {
+            return Err(missing());
+        };
+        let [first @ EntityId::Value(_), EntityId::Loan(_)] = parameters else {
+            return Err(missing());
+        };
+        let [(0, token)] = key.callable_arguments() else {
+            return Err(missing());
+        };
+        if !matches!(
+            inputs.source_plan.callable(*token),
+            Some(crate::ssa::lowering_support::callable_instances::CallableKey::Lambda { .. })
+        ) || inputs.function_ids.get(key) != Some(&function.id())
+            || inputs.modes
+                != [
+                    lang_frontend::type_checking::ParameterMode::Value,
+                    lang_frontend::type_checking::ParameterMode::Borrow,
+                ]
+            || inputs.receiver.is_some()
+            || function
+                .block(entry)
+                .is_none_or(|block| block.parameters.as_slice() != parameters)
+        {
+            return Err(missing());
+        }
+        let Some(EntityType::Value(concrete)) = function.entity(*first).map(|value| value.ty)
+        else {
+            return Err(missing());
+        };
+        if !matches!(types.ssa_types.get(concrete.index()),
+            Some(super::model::SsaTypeKind::ConcreteClosure { captures, .. })
+            if matches!(captures.as_slice(), [capture]
+                if capture.mode == super::model::ClosureCaptureMode::Owned))
+        {
+            return Err(missing());
+        }
+        Some((*owner, concrete))
+    } else {
+        None
+    };
+    let body = build::build(
+        inputs,
+        parameters,
+        types,
+        selected_list,
+        pending_owned_formal.as_slice(),
+        None,
+    )?;
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);
     emit::emit(&body, function, entry, parameters, inputs.span)?;
@@ -822,101 +922,18 @@ pub(crate) fn observe_routing<T>(lower: impl FnOnce() -> T) -> (T, Vec<String>) 
 }
 
 #[cfg(test)]
-type OwnerDropWitness = (UnitDropTarget, usize, usize, Option<(usize, usize, usize)>);
+mod owner_drop_observation;
 #[cfg(test)]
-thread_local! {
-    static OWNER_DROPS: std::cell::RefCell<Option<Vec<OwnerDropWitness>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Observe only Drop operations already emitted by the production emitter.
+pub(crate) use owner_drop_observation::observe_owner_drops;
 #[cfg(test)]
-pub(crate) fn observe_owner_drops<T>(lower: impl FnOnce() -> T) -> (T, Vec<OwnerDropWitness>) {
-    OWNER_DROPS.with(|events| *events.borrow_mut() = Some(Vec::new()));
-    let result = lower();
-    let events = OWNER_DROPS.with(|events| events.borrow_mut().take().unwrap_or_default());
-    (result, events)
-}
+use owner_drop_observation::record_owner_drop;
 
 #[cfg(test)]
-fn record_owner_drop(
-    target: UnitDropTarget,
-    index: usize,
-    slot: usize,
-    receipt: Option<(usize, usize, usize)>,
-) {
-    OWNER_DROPS.with(|events| {
-        if let Some(events) = events.borrow_mut().as_mut() {
-            events.push((target, index, slot, receipt));
-        }
-    });
-}
-
+mod owner_call_observation;
 #[cfg(test)]
-type OwnerCallWitness = (
-    lang_frontend::type_checking::UnitExpressionId,
-    crate::ssa::model::FunctionId,
-    Vec<usize>,
-    Option<usize>,
-);
+pub(crate) use owner_call_observation::{observe_owner_calls, observe_owner_returns};
 #[cfg(test)]
-thread_local! {
-    static OWNER_CALLS: std::cell::RefCell<Option<Vec<OwnerCallWitness>>> = const { std::cell::RefCell::new(None) };
-}
-#[cfg(test)]
-pub(crate) fn observe_owner_calls<T>(lower: impl FnOnce() -> T) -> (T, Vec<OwnerCallWitness>) {
-    OWNER_CALLS.with(|events| *events.borrow_mut() = Some(Vec::new()));
-    let result = lower();
-    let events = OWNER_CALLS.with(|events| events.borrow_mut().take().unwrap_or_default());
-    (result, events)
-}
-#[cfg(test)]
-fn record_owner_call(
-    call: lang_frontend::type_checking::UnitExpressionId,
-    callee: crate::ssa::model::FunctionId,
-    arguments: &[body::Slot],
-    receipt: Option<usize>,
-) {
-    OWNER_CALLS.with(|events| {
-        if let Some(events) = events.borrow_mut().as_mut() {
-            events.push((
-                call,
-                callee,
-                arguments.iter().map(|s| s.0).collect(),
-                receipt,
-            ));
-        }
-    });
-}
-
-#[cfg(test)]
-type OwnerReturnWitness = (
-    lang_frontend::type_checking::UnitExpressionId,
-    Option<usize>,
-    Option<usize>,
-);
-#[cfg(test)]
-thread_local! {
-    static OWNER_RETURNS: std::cell::RefCell<Option<Vec<OwnerReturnWitness>>> = const { std::cell::RefCell::new(None) };
-}
-#[cfg(test)]
-pub(crate) fn observe_owner_returns<T>(lower: impl FnOnce() -> T) -> (T, Vec<OwnerReturnWitness>) {
-    OWNER_RETURNS.with(|events| *events.borrow_mut() = Some(Vec::new()));
-    let result = lower();
-    let events = OWNER_RETURNS.with(|events| events.borrow_mut().take().unwrap_or_default());
-    (result, events)
-}
-#[cfg(test)]
-fn record_owner_return(
-    expression: lang_frontend::type_checking::UnitExpressionId,
-    payload: Option<usize>,
-    receipt: Option<usize>,
-) {
-    OWNER_RETURNS.with(|events| {
-        if let Some(events) = events.borrow_mut().as_mut() {
-            events.push((expression, payload, receipt));
-        }
-    });
-}
+use owner_call_observation::{record_owner_call, record_owner_return};
 
 pub(crate) mod named_receipt;
 
@@ -955,5 +972,13 @@ pub(in crate::ssa) use single_receiver_receipt_index::SingleReceiverReceiptIndex
 mod single_receiver_facts;
 pub(in crate::ssa) use single_receiver_facts::SingleReceiverFacts;
 
-mod subset_drop_index;
-pub(in crate::ssa) use subset_drop_index::SubsetDropIndex;
+mod drop_index;
+pub(in crate::ssa) use drop_index::RefineDropIndex;
+
+mod conditional_range_custody;
+
+pub(in crate::ssa) use named_rotation_entry::emit_conditional_break;
+
+mod scoped_nested;
+mod scoped_worker;
+pub(in crate::ssa) use scoped_worker::lower_scoped_worker;

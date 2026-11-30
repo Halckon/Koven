@@ -101,7 +101,7 @@ fn default_and_move_lambdas_publish_borrow_copy_and_move_facts() {
                     }\n\
                     val owned: move () -> Unit = move {\n\
                         val first = number\n\
-                        val second = resource\n\
+                        val second = inspect(resource)\n\
                     }\n\
                     val empty: () -> Unit = {}\n\
                 }";

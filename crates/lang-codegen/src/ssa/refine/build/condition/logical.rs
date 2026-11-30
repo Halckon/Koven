@@ -10,7 +10,10 @@ use lang_frontend::{
     type_checking::UnitExpressionId,
 };
 
-use super::super::{Builder, Lowered, View, expression::ConditionValue, when::PredecessorBranch};
+use super::super::{
+    Builder, Lowered, View, expression::ConditionValue, short_range_index::ShortRanges,
+    when::PredecessorBranch,
+};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId, SsaTypeKind},
@@ -155,7 +158,7 @@ struct LogicalRhs {
     skip: BlockRef,
     rhs_point: UnitDropPoint,
     outer_loans: Vec<Slot>,
-    outer_ranges: BTreeMap<UnitExpressionId, (Slot, Slot, Vec<Slot>)>,
+    outer_ranges: ShortRanges,
     skip_state: Option<SkippedState>,
     skip_bridge: Option<BlockRef>,
     inherited: Vec<Slot>,

@@ -101,7 +101,7 @@ fun main(): Unit {{
         };
         assert_eq!(witness.loop_exit, UnitDropPoint::LoopExit(loop_stmt));
         let receipt = owned
-            .named_range_loop_reuse_controls()
+            .named_range_loop_reuse_receipts()
             .get(&binding.binding())
             .copied()
             .expect("pre-checked named Range loop reuse receipt");
@@ -115,7 +115,7 @@ fun main(): Unit {{
             .retain(|plan| plan.descriptor().statement() != loop_stmt);
         assert!(
             missing_provider
-                .named_range_loop_reuse_controls()
+                .named_range_loop_reuse_receipts()
                 .is_empty()
         );
         let mut duplicate = owned.clone();
@@ -123,14 +123,14 @@ fun main(): Unit {{
             .borrow_results
             .named_range_loop_reuses
             .push(*witness);
-        assert!(duplicate.named_range_loop_reuse_controls().is_empty());
+        assert!(duplicate.named_range_loop_reuse_receipts().is_empty());
         let mut missing_observer_loan = owned.clone();
         missing_observer_loan
             .loans
             .retain(|loan| loan.call() != witness.observer);
         assert!(
             missing_observer_loan
-                .named_range_loop_reuse_controls()
+                .named_range_loop_reuse_receipts()
                 .is_empty()
         );
         assert_eq!(witness.source, plan.descriptor().source());
@@ -178,7 +178,7 @@ fun main(): Unit {{
             let f = Fixture::range_receiver_source("wrong-range-reuse.ko", &blocked, rooted);
             let rejected = f.shared();
             assert!(rejected.borrow_results().named_range_loop_reuses.is_empty());
-            assert!(rejected.named_range_loop_reuse_controls().is_empty());
+            assert!(rejected.named_range_loop_reuse_receipts().is_empty());
             assert!(
                 rejected
                     .diagnostics()

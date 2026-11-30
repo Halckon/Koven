@@ -61,6 +61,7 @@ pub(super) struct CaptureRestriction {
     pub(super) origin: Span,
     pub(super) exclusive_assignment: Option<Span>,
     pub(super) write_allowed: bool,
+    pub(super) owned_environment: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,6 +75,8 @@ pub(super) struct State {
     pub(super) moved: BTreeMap<UnitSymbolId, Span>,
     pub(super) this_moved: Option<Span>,
     pub(super) loans: Vec<ActiveLoan>,
+    pub(super) selected_range_transport:
+        Option<super::inline_range_custody::nested_range_binding::Transport>,
     pub(super) closures: BTreeMap<UnitSymbolId, BTreeSet<UnitExpressionId>>,
     pub(super) closure_results: BTreeMap<UnitExpressionId, BTreeSet<UnitExpressionId>>,
     /// Freeze captured environments at formation; later source rebinding cannot change them.
@@ -114,8 +117,10 @@ impl State {
 #[derive(Default)]
 pub(super) struct Flows {
     pub(super) next: Option<State>,
-    pub(super) breaks: Option<State>,
-    pub(super) continues: Option<State>,
+    // Most expressions only fall through. Store actual abrupt states out of
+    // line so every recursive frame does not reserve two unused full states.
+    pub(super) breaks: Option<Box<State>>,
+    pub(super) continues: Option<Box<State>>,
 }
 
 impl Flows {
@@ -128,8 +133,31 @@ impl Flows {
 
     pub(super) fn merge(&mut self, other: Self) {
         merge_optional_state(&mut self.next, other.next);
-        merge_optional_state(&mut self.breaks, other.breaks);
-        merge_optional_state(&mut self.continues, other.continues);
+        merge_jump_state(&mut self.breaks, other.breaks);
+        merge_jump_state(&mut self.continues, other.continues);
+    }
+
+    pub(super) fn tagged_states_mut(&mut self) -> [(Option<&mut State>, bool); 3] {
+        [
+            (self.next.as_mut(), true),
+            (self.breaks.as_deref_mut(), false),
+            (self.continues.as_deref_mut(), false),
+        ]
+    }
+
+    pub(super) fn states_mut(&mut self) -> impl Iterator<Item = &mut State> {
+        self.tagged_states_mut()
+            .into_iter()
+            .filter_map(|(state, _)| state)
+    }
+}
+
+fn merge_jump_state(target: &mut Option<Box<State>>, source: Option<Box<State>>) {
+    let Some(source) = source else { return };
+    if let Some(target) = target {
+        merge_state(target, *source);
+    } else {
+        *target = Some(source);
     }
 }
 
@@ -145,6 +173,9 @@ pub(super) fn merge_optional_state(target: &mut Option<State>, source: Option<St
 }
 
 pub(super) fn merge_state(target: &mut State, source: State) {
+    if target.selected_range_transport != source.selected_range_transport {
+        target.selected_range_transport = None;
+    }
     target.origins.merge(&source.origins);
     target.escape_witnesses.merge(source.escape_witnesses);
     target.loop_escape_shadow.merge(source.loop_escape_shadow);
@@ -225,4 +256,21 @@ pub(super) enum AccessKind {
     Mutation,
     SharedLoan,
     ExclusiveLoan,
+}
+
+#[derive(Default)]
+pub(super) struct CheckerTestState {
+    pub(super) named_direct_requested: bool,
+    pub(super) direct_plan: Option<(
+        Box<super::drop_planner::direct_replacement::Receipt>,
+        super::Diagnostic,
+    )>,
+    pub(super) rotation: Option<Box<super::rotation_candidate::Retention>>,
+    #[cfg(test)]
+    pub(super) last_use_binding_visits: std::cell::Cell<usize>,
+    pub(super) conditional_break_requested: bool,
+    pub(super) conditional_break_pending: Option<Box<super::conditional_break::Pending>>,
+    pub(super) finite_mode: Option<super::finite_mode::CheckerMode>,
+    pub(super) selected_owned_loop:
+        Option<Box<super::drop_planner::finite_selected_loop_plan::Collector>>,
 }

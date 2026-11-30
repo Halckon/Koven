@@ -31,14 +31,18 @@ impl Checker<'_> {
                 let Some((kind, source)) = self.value_delivery(contract, state)? else {
                     return Ok(());
                 };
-                self.value_deliveries.push(UnitValueDeliveryFact::new(
+                let delivery = UnitValueDeliveryFact::new(
                     contract.call(),
                     contract.argument(),
                     source,
                     kind,
                     contract.argument_span(),
                     contract.parameter_span(),
-                ));
+                );
+                if let Some(scope) = self.active_same_backing_scope() {
+                    scope.checked_delivery(&delivery);
+                }
+                self.value_deliveries.push(delivery);
                 self.record_nullable_when_delivery(contract, state)?;
             }
             UnitCallArgumentOwnershipKind::SharedLoan
@@ -89,6 +93,16 @@ impl Checker<'_> {
                             .filter(|_| !copied_borrow)
                             .map(|fact| fact.origin().clone())
                             .or_else(|| {
+                                self.inline_range
+                                    .as_ref()
+                                    .filter(|scope| {
+                                        scope.carrier == contract.call().expression()
+                                            && scope.producer == contract.argument().expression()
+                                    })
+                                    .and_then(|scope| scope.loan.as_ref())
+                                    .map(|loan| loan.target.clone())
+                            })
+                            .or_else(|| {
                                 crate::ownership_checking::borrow_result::borrow_result_call(
                                     self.parsed,
                                     contract.argument().expression(),
@@ -99,6 +113,22 @@ impl Checker<'_> {
                             })
                     })
                     .flatten();
+                let range_root = range_root.or_else(|| {
+                    (kind == LoanKind::Shared)
+                        .then(|| {
+                            super::inline_range_custody::nested_range_binding::transport_root(
+                                self,
+                                state,
+                                contract.call(),
+                                contract.argument(),
+                            )
+                        })
+                        .flatten()
+                });
+                let range_root = range_root.or_else(|| {
+                    self.member_entry_scalar_place(contract, state)
+                        .map(UnitLoanTarget::Place)
+                });
                 let target = if let Some(target) = range_root {
                     if let UnitLoanTarget::Place(place) = &target {
                         if !self.access_place(

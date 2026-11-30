@@ -254,51 +254,9 @@ fn lower_source(
     .map(|(program, _)| program)
 }
 
-fn lowering_error(sources: &SourceMap, error: super::LoweringError) -> String {
-    let origin = error
-        .span
-        .map(|span| (sources.source_name(span.source_id()), sources.slice(span)));
-    format!("{error:?}; real source origin={origin:?}")
-}
-
-fn observe(text: &str, unit: bool, stages: &mut Vec<String>) -> Result<Produced, String> {
-    let mut sources = SourceMap::new();
-    let source = step("source", sources.add_source("consume.ko", text), stages)?;
-    let lexed = step("lex", lex(&sources, source), stages)?;
-    let parsed = step("parse", parse_file(&sources, &lexed), stages)?;
-    gate(
-        "parse diagnostics",
-        parsed.diagnostics().is_empty(),
-        parsed.diagnostics(),
-        stages,
-    )?;
-    let program = lower_source(&sources, &parsed, unit, stages)?;
-    step(
-        "verify SSA",
-        super::verify::verify_program(&program),
-        stages,
-    )?;
-    // Read only the real program. Do not infer or manufacture owner identities.
-    stages.push(format!("actual SSA:\n{}", super::render_program(&program)));
-    let llvm = step(
-        "in-memory LLVM",
-        crate::llvm::render_verified_program(&program),
-        stages,
-    )?;
-    let headers: Vec<_> = llvm
-        .lines()
-        .filter(|line| line.starts_with("%koven.map.t"))
-        .collect();
-    stages.push(format!(
-        "actual LLVM Map headers: {headers:?}; bytes={}",
-        llvm.len()
-    ));
-    Ok(Produced {
-        program,
-        llvm,
-        sources,
-    })
-}
+#[path = "map_consume_lowering_tests/observation.rs"]
+mod observation;
+use observation::{lowering_error, observe};
 
 #[test]
 fn map_consume_owned_locals_reach_verified_llvm() {
@@ -841,20 +799,58 @@ pub(in crate::ssa) mod unit_lower_straight_line_tests {
     }
 
     fn producer(function: &Function, mut value: ValueId) -> &Operation {
-        // Follow finite Copy chains so assertions express source dataflow, not copy counts.
-        for _ in 0..=function.instructions.len() {
-            let instruction = function
+        // Follow actual Copy and single-predecessor deliveries on the straight-line
+        // success chain. Refine may pass the checked result through a block value.
+        for _ in 0..=function.instructions.len() + function.blocks.len() {
+            if let Some(instruction) = function
                 .instructions
                 .iter()
                 .find(|instruction| instruction.results.contains(&EntityId::Value(value)))
-                .expect("value has an instruction producer");
-            if let Operation::Copy { source } = instruction.operation {
-                value = source;
-            } else {
+            {
+                if let Operation::Copy { source } = instruction.operation {
+                    value = source;
+                    continue;
+                }
                 return &instruction.operation;
             }
+            let (block, col) = function
+                .blocks
+                .iter()
+                .find_map(|block| {
+                    block
+                        .parameters
+                        .iter()
+                        .position(|entity| *entity == EntityId::Value(value))
+                        .map(|column| (block.id, column))
+                })
+                .expect("value is delivered at one real block parameter");
+            let incoming = function
+                .blocks
+                .iter()
+                .flat_map(|predecessor| {
+                    let term = &predecessor.terminator.as_ref().unwrap().kind;
+                    let edges = match term {
+                        TerminatorKind::Branch(edge) => [Some(edge), None],
+                        TerminatorKind::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => [Some(when_true), Some(when_false)],
+                        _ => [None, None],
+                    };
+                    edges.into_iter().flatten()
+                })
+                .filter(|edge| edge.target == block)
+                .collect::<Vec<_>>();
+            let [edge] = incoming.as_slice() else {
+                panic!("the original straight-line source has one actual incoming success edge");
+            };
+            let EntityId::Value(source) = edge.arguments[col] else {
+                panic!("scalar transport cannot change storage kind");
+            };
+            value = source;
         }
-        panic!("cyclic Copy chain");
+        panic!("cyclic straight-line value transport");
     }
 
     fn assert_compute(function: &Function, entry_loan: EntityId) {
@@ -866,7 +862,7 @@ pub(in crate::ssa) mod unit_lower_straight_line_tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(checked.len(), 2);
-        let mut current_loan = entry_loan;
+        let mut current_loan = Some(entry_loan);
         let mut current_block = function.blocks[0].id;
         for instruction in &checked {
             assert!(matches!(
@@ -880,7 +876,8 @@ pub(in crate::ssa) mod unit_lower_straight_line_tests {
                 instruction.block, current_block,
                 "ordered straight-line success chain"
             );
-            let [EntityId::Value(_), EntityId::Value(failure)] = instruction.results.as_slice()
+            let [EntityId::Value(result), EntityId::Value(failure)] =
+                instruction.results.as_slice()
             else {
                 panic!("checked add produces its result and failure flag");
             };
@@ -896,19 +893,24 @@ pub(in crate::ssa) mod unit_lower_straight_line_tests {
             };
             assert_eq!(condition, failure);
             assert_ne!(when_true.target, when_false.target);
-            // The second add carries the first success block's rebound loan, not entry IDs.
-            assert_eq!(when_true.arguments, [current_loan]);
-            assert_eq!(when_false.arguments, [current_loan]);
+            // Either keep carrying the original loan or deliver this actual Add's
+            // value. The arithmetic and return checks below resolve these aliases.
             for edge in [when_true, when_false] {
+                let [actual] = edge.arguments.as_slice() else {
+                    panic!("one effective straight-line delivery: {edge:?}");
+                };
+                assert!(
+                    Some(*actual) == current_loan || *actual == EntityId::Value(*result),
+                    "only the original loan or this exact scalar result: {edge:?}"
+                );
                 let target = function.block(edge.target).expect("target");
                 assert_eq!(target.parameters.len(), 1);
-                assert!(matches!(target.parameters[0], EntityId::Loan(_)));
                 assert_eq!(
                     function
                         .entity(target.parameters[0])
-                        .expect("target loan")
+                        .expect("target parameter")
                         .ty,
-                    function.entity(current_loan).expect("current loan").ty
+                    function.entity(*actual).expect("current delivery").ty
                 );
             }
             let abort = function
@@ -923,10 +925,11 @@ pub(in crate::ssa) mod unit_lower_straight_line_tests {
                 "exact checked source Abort"
             );
             current_block = when_false.target;
-            current_loan = function
+            let delivered = function
                 .block(current_block)
                 .expect("success block")
                 .parameters[0];
+            current_loan = matches!(delivered, EntityId::Loan(_)).then_some(delivered);
         }
         let Operation::CheckedArithmetic { left, right, .. } = checked[0].operation else {
             unreachable!()

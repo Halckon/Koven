@@ -9,15 +9,18 @@ mod borrow_last_use_kernel_kani;
 mod borrow_last_use_kernel_tests;
 mod borrow_result;
 mod callable_provenance;
+#[cfg(test)]
 mod capture;
 mod capture_rules;
 mod capture_rules_kernel;
 #[cfg(kani)]
 mod capture_rules_kernel_kani;
 mod checked_file;
+#[cfg(test)]
 mod checker;
 mod cleanup_condition;
 mod compilation_unit;
+pub use compilation_unit::UnitDirectSharedDeclaration;
 mod const_handoff;
 mod constant;
 mod construction;
@@ -67,6 +70,7 @@ pub(crate) use compilation_unit::check_compilation_unit_ownership_recovering;
 mod rc;
 mod string;
 
+#[cfg(test)]
 use crate::{
     name_resolution::NameResolution, parser::ParsedFile, source::SourceMap,
     type_checking::TypedFile,
@@ -74,8 +78,8 @@ use crate::{
 
 pub use borrow_result::{
     BorrowBindingEndFact, BorrowBindingFact, BorrowBindingStorage, BorrowCallUseFact,
-    BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan, RangeReturnOriginFact,
-    RangeUseFact, RangeUseSite,
+    BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan, NamedRangeLoopTransfer,
+    RangeReturnOriginFact, RangeUseFact, RangeUseSite,
 };
 pub use callable_provenance::{
     CallableOrigin, CallableOriginFact, PointerCallableReturnOrigin, PointerCallableReturnSummary,
@@ -89,18 +93,19 @@ pub use cleanup_condition::{
     CleanupOwnerValue, CleanupOwnerValueId, CleanupSelection, CleanupSelector, CleanupSelectorCopy,
     CleanupSelectorId, CleanupSelectorSource,
 };
+pub use compilation_unit::PairedRangeRetirement;
 pub use compilation_unit::loop_no_carry::{
     UnitLoopBreakBranchNoCarryFact, UnitLoopBreakPrefixFact, UnitLoopCounterBranchNoCarryFact,
     UnitLoopCounterBreakBranchNoCarryFact, UnitLoopNoCarryExitKind, UnitLoopPrefixCounterBreakFact,
 };
 pub use compilation_unit::{
     CompilationUnitConstantOwnership, CompilationUnitOwnership, ConstEnabledOwnedUnit,
-    UnitAuxiliarySourceState, UnitBindingUseReturn, UnitBorrowAuxiliaryBindingRegion,
-    UnitBorrowAuxiliarySequenceRegion, UnitBorrowBindingRegion, UnitBorrowBindingTransportFact,
-    UnitBorrowBranchForwardPath, UnitBorrowBranchForwardRegion, UnitBorrowBranchForwardTopology,
-    UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact, UnitBorrowCallTransportFact,
-    UnitBorrowChildRegion, UnitBorrowDistinctAuxiliaryBindingRegion, UnitBorrowForwardRegion,
-    UnitBorrowForwardTransportFact, UnitBorrowInterleavedAuxiliaryRegion,
+    ReturnBorrowRetirement, UnitAuxiliarySourceState, UnitBindingUseReturn,
+    UnitBorrowAuxiliaryBindingRegion, UnitBorrowAuxiliarySequenceRegion, UnitBorrowBindingRegion,
+    UnitBorrowBindingTransportFact, UnitBorrowBranchForwardPath, UnitBorrowBranchForwardRegion,
+    UnitBorrowBranchForwardTopology, UnitBorrowCallHandoffFact, UnitBorrowCallPrefixEndFact,
+    UnitBorrowCallTransportFact, UnitBorrowChildRegion, UnitBorrowDistinctAuxiliaryBindingRegion,
+    UnitBorrowForwardRegion, UnitBorrowForwardTransportFact, UnitBorrowInterleavedAuxiliaryRegion,
     UnitBorrowLaterAuxiliaryBindingRegion, UnitBorrowMultiBindingRegion,
     UnitBorrowNestedForwardCascadeContinuation, UnitBorrowNestedForwardContinuation,
     UnitBorrowNestedForwardFlagLayout, UnitBorrowNestedForwardRegion,
@@ -160,6 +165,13 @@ pub use compilation_unit::{
     UnitValueDeliverySource, ValidatedCompilationUnitOwnership,
     check_compilation_unit_constant_ownership, check_compilation_unit_ownership,
 };
+pub use compilation_unit::{
+    UnitCallbackCleanup, UnitCallbackTerminal, UnitCommonBackingCleanup, UnitComputedCalleeArm,
+    UnitComputedCalleeCleanup, UnitConditionalAliasCleanup, UnitGuardedCaptureLayout,
+    UnitNamedCallableArm, UnitNamedCallableCleanup, UnitNestedCallableCleanup,
+    UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup, UnitPreviousPickCleanup,
+    UnitReplacementChoiceCleanup,
+};
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{
     ConstantMaterializationKind, ConstantMaterializationPlan, ValidatedConstantMaterializations,
@@ -199,8 +211,9 @@ pub use nullable_when::{
 pub use rc::{RcOwnershipEffect, RcOwnershipEffectKind};
 pub use string::{StringOwnershipEffect, UnitStringCloneLoanEndFact, UnitStringOwnershipEffect};
 
-/// 对同一源码的名称、类型产物执行变量所有权检查。
-pub fn check_ownership(
+/// Historical file-local ownership oracle, never a production stage entry.
+#[cfg(test)]
+pub(crate) fn check_ownership(
     sources: &SourceMap,
     parsed: &ParsedFile,
     names: &NameResolution,
@@ -232,10 +245,11 @@ pub use ownership_primitive::{
 };
 
 #[cfg(feature = "loan-observation-test-support")]
-#[doc(hidden)]
 pub use compilation_unit::loan_observation_test_support::{
     legacy_ownership_eq, with_loan_observation,
 };
+#[doc(hidden)]
+pub use compilation_unit::{AlternativeOwnedTerminalPlan, ConditionalBreakInputs};
 
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_borrow_frame;
@@ -278,9 +292,40 @@ pub mod two_source_experiment {
     };
 }
 
+pub use compilation_unit::SameBackingRangeRetirement;
+
 mod lowering_facts;
 pub use lowering_facts::UnitLoweringFacts;
 mod preflight;
 #[cfg(feature = "d10-catalog-experiment")]
 pub use compilation_unit::d10_catalog_experiment;
-pub use preflight::{NamedRangeLoopReuseControl, UnitPreflightFacts};
+pub use preflight::ContinuingRangePair;
+pub use preflight::{ClosedRangeJoinControl, NamedRangeLoopReuseControl, UnitPreflightFacts};
+pub use preflight::{DerivedNamedRangeReturn, NamedRangeLoopContinuation};
+
+#[cfg(test)]
+mod legacy_map_replacement_tests;
+
+mod mixed_owned_break;
+#[doc(hidden)]
+pub use compilation_unit::{UnitSelectedOwnedLoop, UnitSelectedOwnedLoopRole};
+pub use mixed_owned_break::UnitMixedOwnedBreak;
+mod mixed_owned_wrapper;
+pub use mixed_owned_wrapper::UnitMixedOwnedWrapper;
+mod comma_when_cleanup;
+pub use comma_when_cleanup::{UnitCommaWhenCleanup, UnitCommaWhenPath};
+
+#[doc(hidden)]
+pub use compilation_unit::{ConditionalRangeCustody, NestedRangeBinding};
+
+pub use compilation_unit::{
+    UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
+};
+
+#[doc(hidden)]
+pub use compilation_unit::ScopedNestedCallableReceipt;
+
+#[doc(hidden)]
+pub use compilation_unit::SealedNullableLoop;
+
+pub use compilation_unit::UnitPendingOwnedCallable;

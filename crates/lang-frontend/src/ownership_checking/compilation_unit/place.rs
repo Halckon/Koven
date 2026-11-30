@@ -80,3 +80,46 @@ impl UnitOwnershipPlace {
         )
     }
 }
+
+#[test]
+fn sequential_projections_compare_actual_known_and_dynamic_index_paths() {
+    use crate::{
+        analysis::{UnitSourceDescriptor, analyze_unit_names, analyze_unit_recovery},
+        ownership_checking::UnitLoanTarget,
+        source::SourceMap,
+        type_checking::standard_environments,
+    };
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source(
+            "projection.ko",
+            "fun run(own xs: List<List<List<Int>>>, i: Int) { for (_ in xs[0]) {}\nfor (_ in xs[0][0]) {}\nfor (_ in xs[0][1]) {}\nfor (_ in xs[i][0]) {} }",
+        )
+        .unwrap();
+    let (environment, types) = standard_environments();
+    let names = analyze_unit_names(
+        sources,
+        vec![UnitSourceDescriptor::memory_document(source)],
+        environment,
+    )
+    .unwrap();
+    assert!(names.names().diagnostics().is_empty());
+    let (typed, owned) = analyze_unit_recovery(&names, &types).unwrap();
+    assert!(typed.diagnostics().is_empty());
+    assert!(owned.diagnostics().is_empty());
+    let places = owned
+        .iterations()
+        .iter()
+        .map(|plan| match plan.source() {
+            Some(UnitLoanTarget::Place(place)) => place,
+            _ => panic!("actual named provider"),
+        })
+        .collect::<Vec<_>>();
+    let [prefix, exact, sibling, dynamic] = places.as_slice() else {
+        panic!("actual projection paths");
+    };
+    assert!(prefix.overlaps(exact));
+    assert!(!exact.overlaps(sibling));
+    assert!(exact.overlaps(dynamic));
+    assert!(owned.validate().is_ok());
+}

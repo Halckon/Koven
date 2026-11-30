@@ -20,19 +20,20 @@ pub(crate) struct StraightLineBorrowUses<S> {
 
 impl<S: Copy + Ord> StraightLineBorrowUses<S> {
     /// Opaque control flow/capture makes the entire sequence conservative.
+    #[cfg(test)]
     pub(crate) fn build(
         parsed: &ParsedFile,
         elements: &[StatementId],
         root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
-        Self::build_with_named_range_loop(parsed, elements, root, None)
+        Self::build_with_closed_control(parsed, elements, root, None)
     }
 
-    pub(crate) fn build_with_named_range_loop(
+    pub(crate) fn build_with_closed_control(
         parsed: &ParsedFile,
         elements: &[StatementId],
         mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
-        named_loop: Option<(StatementId, ExpressionId, StatementId)>,
+        closed_control: Option<(StatementId, ExpressionId, &[StatementId])>,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
         let mut declares_borrow = false;
         for &statement in elements {
@@ -67,20 +68,25 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
                     *initializer
                 }
                 Statement::For { source, .. }
-                    if named_loop.is_some_and(|(loop_statement, operand, _)| {
-                        loop_statement == statement && operand == *source
+                    if closed_control.is_some_and(|(control, source_operand, _)| {
+                        control == statement && source_operand == *source
                     }) =>
                 {
                     *source
                 }
                 _ => return Ok(None),
             };
-            if should_record_after_statement(
-                named_loop.map(|(_, _, last_read)| last_read),
-                statement,
-            ) {
+            if closed_control.is_none_or(|(_, _, last_reads)| {
+                last_reads
+                    .iter()
+                    .any(|&last_read| should_record_after_statement(Some(last_read), statement))
+            }) {
                 after.insert(statement.index(), future.clone());
             }
+            let expression = match closed_control {
+                Some((choice, condition, _)) if choice == statement => condition,
+                _ => expression,
+            };
             let Some(uses) = expression_uses(parsed, expression, &mut root)? else {
                 return Ok(None);
             };

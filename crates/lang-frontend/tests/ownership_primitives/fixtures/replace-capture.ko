@@ -1,0 +1,6 @@
+fun run(): Unit {
+var a = "old"
+val old = replace(&a, "new")
+val callback = move { a + old }
+callback()
+}

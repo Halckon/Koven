@@ -595,3 +595,18 @@ fn single_nullable_wrappers_keep_map_recovery_separate_from_checked_facts() {
         }
     }
 }
+
+#[test]
+fn map_size_is_not_an_assignment_place() {
+    for container in ["Map", "MutableMap"] {
+        let text = format!("fun run(m: {container}<String, Int>): Unit {{ (m.size) = 2 }}");
+        let (sources, entries) = checked_entries(&text);
+        for typed in entries {
+            let [diagnostic] = typed.diagnostics() else {
+                panic!("one read-only size diagnostic: {:?}", typed.diagnostics());
+            };
+            assert_eq!(diagnostic.code().to_string(), "L0129");
+            assert_eq!(sources.slice(diagnostic.primary_span()), Ok("="));
+        }
+    }
+}

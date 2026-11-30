@@ -19,6 +19,21 @@ impl Builder<'_, '_> {
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        if descriptor.receiver().is_none() {
+            self.require_linked_borrow_return(call, arguments, span)?;
+        }
+        if let Some(receipt) = self.inputs.owned.pending_owned_callable_at(call).cloned() {
+            return self.lower_pending_owned_prefix(expression, &receipt, span);
+        }
+        if let Some(receipt) = self.inputs.owned.callback_cleanup(call).cloned() {
+            return self.lower_callback_prefix(expression, &receipt, span);
+        }
+        if let Some(receipt) = self.inputs.owned.named_callable_cleanup(call).cloned() {
+            return self.lower_named_callable(expression, &receipt, span);
+        }
+        if let Some(receipt) = self.inputs.owned.computed_callee_cleanup(call).cloned() {
+            return self.lower_computed_callee(expression, &receipt, span);
+        }
         if let Some(receiver) =
             crate::ssa::lowering_support::non_completing_call_receiver(self.inputs.typed, call)
         {
@@ -126,6 +141,11 @@ impl Builder<'_, '_> {
                 argument.parameter_type(),
             ));
         }
+        let scoped_site = self
+            .inputs
+            .source_plan
+            .scoped_site(self.inputs.source_token, call);
+        let mut scoped_payloads = [None; 2];
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
@@ -204,6 +224,33 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
+                && let Some(loan) = self.lower_member_entry_scalar_argument(
+                    call,
+                    value_expression,
+                    parameter_type,
+                    call_arg_span,
+                )?
+            {
+                loans.push(loan);
+                self.pending_call_loans.push(loan);
+                lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
+                && let Some((loan, mut created)) = self.lower_conditional_list_argument(
+                    call,
+                    value_expression,
+                    parameter_type,
+                    call_arg_span,
+                )?
+            {
+                created.push(loan);
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
                 && let Some((loan, created)) = self.lower_nested_borrow_argument(
                     call,
                     value_expression,
@@ -229,6 +276,21 @@ impl Builder<'_, '_> {
                 loans.extend(created.iter().copied());
                 self.pending_call_loans.extend(created);
                 lowered_slots[param_slot] = Some(loan);
+                continue;
+            }
+            if mode == ParameterMode::Borrow
+                && let Some((loan, created, read_expr)) = self
+                    .lower_exact_conditional_range_argument(
+                        call,
+                        value_expression,
+                        self.c(parameter_type),
+                        call_arg_span,
+                    )?
+            {
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                lowered_slots[param_slot] = Some(loan);
+                view_reads.extend(read_expr);
                 continue;
             }
             if mode == ParameterMode::Borrow
@@ -427,6 +489,30 @@ impl Builder<'_, '_> {
                     }
                     let mut value = self.adapt(value, value_expression, parameter)?;
                     value = self.snapshot_binding_if_name(value_expression, value)?;
+                    if scoped_site.is_some_and(|site| site.at(param_slot).is_some()) {
+                        let fail = || error(LoweringErrorKind::UnsupportedNode, call_arg_span);
+                        let (root, callable) = self
+                            .inputs
+                            .scoped_owned_delivery(
+                                &descriptor,
+                                self.unit(value_expression),
+                                param_slot,
+                            )
+                            .ok_or_else(fail)?;
+                        if self.bindings.get(&root) != Some(&value)
+                            || self.body.slots.get(value.0) != Some(&EntityType::Value(callable))
+                            || prefix_only
+                        {
+                            return Err(fail());
+                        }
+                        let carrier = self.types.scoped_owner_type.ok_or_else(fail)?;
+                        if scoped_payloads[param_slot]
+                            .replace((value, carrier))
+                            .is_some()
+                        {
+                            return Err(fail());
+                        }
+                    }
                     // Delivered at the call: a later argument's jump still drops it.
                     self.repoint_temporary(value_expression, value);
                     delivered.push(value_expression);
@@ -535,6 +621,58 @@ impl Builder<'_, '_> {
                 None => (None, Vec::new()),
             };
             receiver_loans = r_loans;
+            let lowered = if let Some(site) = scoped_site {
+                let mut lowered = lowered;
+                let owners = site.owners();
+                let rhs = site.argument_ordinal(0) == Some(1);
+                let shape_matches = if rhs {
+                    owners == 1
+                        && matches!(lowered.as_slice(), [list, _, _] if matches!(self.body.slots[list.0], EntityType::Value(_)))
+                } else {
+                    matches!((owners, lowered.len()), (1, 1 | 2) | (2, 3))
+                };
+                let flags = lowered.get(if rhs { 2 } else { owners });
+                if !shape_matches
+                    || flags.is_some_and(|slot| {
+                        !matches!(
+                            self.body.slots[slot.0],
+                            EntityType::Loan {
+                                kind: crate::ssa::model::LoanKind::Shared,
+                                ..
+                            }
+                        )
+                    })
+                    || receiver.is_some()
+                    || !self.is_unit(return_type)
+                    || !receiver_loans.is_empty()
+                    || !writebacks.is_empty()
+                    || key.is_specialized()
+                {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                }
+                for logical in 0..owners {
+                    let fail = || error(LoweringErrorKind::UnsupportedNode, span);
+                    let index = site.argument_ordinal(logical).ok_or_else(fail)?;
+                    let Some((payload, carrier)) = scoped_payloads
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .filter(|(payload, _)| lowered.get(index) == Some(payload))
+                    else {
+                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    };
+                    // All argument evaluation and lexical delivery precede this
+                    // adjacent pack run. No user operation may split it.
+                    lowered[index] = self.value(
+                        ROp::PackScopedOwningCallable { payload },
+                        EntityType::Value(carrier),
+                        span,
+                    )?;
+                }
+                lowered
+            } else {
+                lowered
+            };
             let op = ROp::DirectCall {
                 callee,
                 receiver,

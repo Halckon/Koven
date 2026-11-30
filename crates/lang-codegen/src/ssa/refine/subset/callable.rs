@@ -1,36 +1,35 @@
 //! Subset rules for the closure family (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! Borrow function parameters are callable views, local callable bindings hold concrete
 //! function pointers or closures, and lambda bodies lower as thunks.
+mod argument_storage;
+mod capture;
+mod conditional_target;
+mod direct_unwind;
 mod joins;
-mod unwind;
 
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, LoanKind},
     parser::Expression,
-    source::Span,
     type_checking::{
         Copyability, ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitCallDescriptor, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
 use super::{Checker, receiver::Owner};
-use crate::ssa::{
-    refine::{RefineBody, RefineCapture, RefineThunk},
-    unit_lower::strictly_contains,
-};
+use crate::ssa::refine::{RefineBody, RefineThunk};
 
 impl Checker<'_, '_> {
     /// A lambda thunk body and its captured environment bindings.
     pub(super) fn thunk_body(&mut self, thunk: &RefineThunk) -> bool {
         self.migrated = true;
-        thunk
-            .captures
-            .iter()
-            .all(|capture| self.storage_type(capture.ty))
-            && self.statement(thunk.body)
+        thunk.captures.iter().all(|capture| {
+            capture.captured_view
+                || capture.callable_view.is_some()
+                || self.storage_type(capture.ty)
+        }) && self.statement(thunk.body)
     }
 
     /// A concrete function type whose callable view target is interned.
@@ -70,9 +69,19 @@ impl Checker<'_, '_> {
         {
             Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
                 self.known.contains(&symbol)
-                    && (self.view_parameter(symbol) || self.callables.contains(&symbol))
+                    && (self.view_parameter(symbol)
+                        || self.callables.contains(&symbol)
+                        || values.is_empty()
+                            && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+                            if thunk.captures.iter().any(|capture| capture.symbol == symbol
+                                && (capture.captured_view || capture.callable_view.is_some()))))
             }),
             Ok(Expression::Lambda { .. }) => self.callable_value_expr(callee),
+            Ok(Expression::If {
+                condition,
+                else_branch: Some(_),
+                ..
+            }) => self.conditional_callable_target(id, callee, *condition, values),
             // Other temporary callees lack the frontend cleanup facts a call needs.
             _ => false,
         };
@@ -208,11 +217,25 @@ impl Checker<'_, '_> {
         &mut self,
         symbol: UnitSymbolId,
         initializer: ExpressionId,
+        immutable: bool,
     ) -> bool {
         let supported = self.callable_value_expr(initializer);
         self.migrated |= supported;
         if let Some(ssa_ty) = self.callable_ssa_type(initializer) {
             self.callable_ssa_types.insert(symbol, ssa_ty);
+        }
+        let lambda = self.id(self.ungrouped(initializer));
+        if immutable
+            && supported
+            && self.inputs.callables.get(&lambda).is_some_and(|lambda| {
+                !lambda.captures.is_empty()
+                    && lambda.captures.iter().all(|capture| {
+                        capture.mode == ClosureCaptureMode::Shared
+                            && capture.effect == ClosureCaptureEffect::Borrow
+                    })
+            })
+        {
+            self.shared_capture_bindings.insert(symbol, lambda);
         }
         self.callables.insert(symbol);
         self.known.insert(symbol);
@@ -349,21 +372,28 @@ impl Checker<'_, '_> {
                 value_param,
             )
         };
-        let loans_match = self.inputs.owned.loans().iter().any(|loan| {
-            loan.call() == self.id(call)
-                && (loan.argument() == self.id(value) || loan.argument() == id)
-                && loan.kind() == LoanKind::Shared
-        }) || self.inputs.owned.receiver_facts().iter().any(|fact| {
-            fact.call() == self.id(call)
-                && matches!(
-                    fact.source(),
-                    lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
-                        if expr == self.id(value) || expr == id
-                )
-                && fact.kind()
-                    == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
-        });
-        let ok = field_ok && loans_match;
+        let owned = self.inputs.owned;
+        let call = self.id(call);
+        let argument = self.id(value);
+        let ok = field_ok && self.inputs.single_receiver_facts.map_or_else(
+            || {
+                owned.loans().iter().any(|loan| {
+                    loan.call() == call
+                        && (loan.argument() == argument || loan.argument() == id)
+                        && loan.kind() == LoanKind::Shared
+                }) || owned.receiver_facts().iter().any(|fact| {
+                    fact.call() == call
+                        && matches!(
+                            fact.source(),
+                            lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expr)
+                                if expr == argument || expr == id
+                        )
+                        && fact.kind()
+                            == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::SharedLoan
+                })
+            },
+            |index| index.has_shared_call_operand(owned, call, argument, id),
+        );
         if ok && is_migrated_field {
             self.migrated = true;
         }
@@ -556,53 +586,6 @@ impl Checker<'_, '_> {
             .then_some(field_ty)
     }
 
-    /// Shared captures borrow a known binding; owned captures copy a Copyable one or move
-    /// an owned one.
-    fn capture_supported(&self, capture: &RefineCapture) -> bool {
-        let symbol = capture.symbol;
-        let Some(ty) = self.symbol_type(symbol) else {
-            return false;
-        };
-        if !self.known.contains(&symbol) || !self.storage_type(ty) {
-            return false;
-        }
-        let mode = self.parameter_mode(symbol);
-        match (capture.mode, capture.effect) {
-            (ClosureCaptureMode::Shared, _) => mode != Some(ParameterMode::Inout),
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
-                self.copyability_of(ty) == Copyability::Copyable
-                    && mode != Some(ParameterMode::Inout)
-            }
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
-                matches!(mode, None | Some(ParameterMode::Value))
-            }
-            _ => false,
-        }
-    }
-
-    /// Facts inside a nested lambda body belong to its thunk, not to this body.
-    pub(super) fn inside_lambda(&self, origin: Span) -> bool {
-        let current = match &self.inputs.body {
-            RefineBody::Lambda(thunk) => Some(thunk.expression),
-            _ => None,
-        };
-        let scope = self.inputs.scope_span();
-        self.inputs.callables.keys().any(|lambda| {
-            Some(*lambda) != current
-                && self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(lambda.expression())
-                    .is_ok_and(|node| {
-                        let span = node.span();
-                        scope.is_none_or(|outer| strictly_contains(outer, span))
-                            && strictly_contains(span, origin)
-                    })
-        })
-    }
-
     /// Returns true if the call expression tree contains a field replacement (`replace(&h.field, ...)`).
     ///
     /// Capability contract:
@@ -633,32 +616,6 @@ impl Checker<'_, '_> {
             })
     }
 
-    pub(super) fn is_extension_call(
-        &self,
-        descriptor: &lang_frontend::type_checking::UnitCallDescriptor,
-    ) -> bool {
-        match descriptor.target() {
-            UnitCallTarget::Declaration(id) => self
-                .inputs
-                .typed
-                .signatures()
-                .declaration(id)
-                .and_then(|signature| signature.callable())
-                .is_some_and(|callable| {
-                    callable.range_extension().is_some() || callable.text_extension().is_some()
-                }),
-            _ => false,
-        }
-    }
-
-    pub(super) fn named_nothing_call(&self, call: &UnitCallDescriptor) -> bool {
-        matches!(
-            call.target(),
-            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-        ) && !call.aborts()
-            && self.nothing(self.c(call.return_type()))
-    }
-
     pub(super) fn call(&mut self, expression: ExpressionId, values: &[ExpressionId]) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.call(id) else {
@@ -676,36 +633,73 @@ impl Checker<'_, '_> {
         let borrow_prefix =
             descriptor.borrow_return().is_some() && self.inputs.abandoned_borrow_result_call(id);
         let is_extension = self.is_extension_call(descriptor);
-        let simple =
-            (descriptor.receiver().is_none() || is_extension || self.receiver_call(expression))
-                && descriptor.range_construction().is_none()
-                && (borrow_prefix || descriptor.borrow_return().is_none())
-                && descriptor
-                    .arguments()
-                    .iter()
-                    .filter(|argument| {
-                        !prefix_only
-                            || values.get(argument.argument_index()).is_some_and(|&value| {
-                                self.inputs.owned.call_argument_completed(self.id(value))
-                            })
-                    })
-                    .all(|argument| {
-                        let parameter = self.c(argument.parameter_type());
-                        self.storage_type(parameter)
-                            || (argument.mode() == ParameterMode::Borrow
-                                && self.view_function(parameter))
-                            || (unit_site
-                                && argument.mode() != ParameterMode::Inout
-                                && values.get(argument.argument_index()).is_some_and(|&value| {
-                                    let supported = self.inputs.direct_unit_argument(
-                                        descriptor,
-                                        self.id(value),
-                                        parameter,
-                                    );
-                                    unit_prefix |= supported && prefix_only;
-                                    supported
-                                }))
-                    });
+        let sealed_receiver = self
+            .inputs
+            .receiver_scalar_return(id)
+            .or_else(|| self.inputs.receiver_normal_member_borrow(id))
+            .is_some();
+        if !sealed_receiver && self.inputs.requires_exact_member_entry_scalar(id) {
+            return false;
+        }
+        let scoped = self
+            .inputs
+            .source_plan
+            .scoped_site(self.inputs.source_token, id);
+        if let Some(scoped) = scoped {
+            for logical in 0..scoped.owners() {
+                let Some(ordinal) = scoped.argument_ordinal(logical) else {
+                    return false;
+                };
+                let Some(&value) = values.get(ordinal) else {
+                    return false;
+                };
+                let Some((symbol, layout)) =
+                    self.inputs
+                        .scoped_owned_delivery(descriptor, self.id(value), ordinal)
+                else {
+                    return false;
+                };
+                if self.reference(value) != Some(symbol)
+                    || !self.known.contains(&symbol)
+                    || self.callable_ssa_types.get(&symbol) != Some(&layout)
+                {
+                    return false;
+                }
+            }
+        }
+        let simple = (descriptor.receiver().is_none()
+            || is_extension
+            || self.receiver_call(expression)
+            || sealed_receiver)
+            && descriptor.range_construction().is_none()
+            && (borrow_prefix || descriptor.borrow_return().is_none())
+            && descriptor
+                .arguments()
+                .iter()
+                .filter(|argument| {
+                    !prefix_only
+                        || values.get(argument.argument_index()).is_some_and(|&value| {
+                            self.inputs.owned.call_argument_completed(self.id(value))
+                        })
+                })
+                .all(|argument| {
+                    let parameter = self.c(argument.parameter_type());
+                    scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
+                        || self.storage_type(parameter)
+                        || (argument.mode() == ParameterMode::Borrow
+                            && self.view_function(parameter))
+                        || (unit_site
+                            && argument.mode() != ParameterMode::Inout
+                            && values.get(argument.argument_index()).is_some_and(|&value| {
+                                let supported = self.inputs.direct_unit_argument(
+                                    descriptor,
+                                    self.id(value),
+                                    parameter,
+                                );
+                                unit_prefix |= supported && prefix_only;
+                                supported
+                            }))
+                });
         // A call through a function value is further restricted to view parameters.
         let target = descriptor.prints_line()
             || descriptor.aborts()
@@ -738,46 +732,14 @@ impl Checker<'_, '_> {
             }));
         let ok = simple && target;
         self.migrated |= ok
-            && (borrow_prefix
+            && (scoped.is_some()
+                || borrow_prefix
                 || unit_prefix
                 || is_extension
+                || sealed_receiver
                 || descriptor.text_primitive().is_some()
                 || self.named_nothing_call(descriptor));
         ok
-    }
-
-    /// Completed operands can require storage even if there is no callee instance.
-    pub(super) fn demand_prefix_nullable_arguments(
-        &self,
-        id: UnitExpressionId,
-        expression: &Expression,
-        demands: &mut Vec<UnitTypeId>,
-    ) {
-        if self.inputs.owned.call_may_dispatch(id) != Some(false) {
-            return;
-        }
-        let (Some(call), Expression::Call { arguments, .. }) =
-            (self.inputs.typed.call(id), expression)
-        else {
-            return;
-        };
-        for argument in call.arguments() {
-            if arguments
-                .get(argument.argument_index())
-                .is_some_and(|operand| {
-                    self.inputs
-                        .owned
-                        .call_argument_completed(self.id(operand.value))
-                })
-            {
-                let parameter = self.c(argument.parameter_type());
-                if matches!(self.kind(parameter), Some(UnitTypeKind::Nullable(_)))
-                    || (argument.mode() == ParameterMode::Borrow && self.unit(parameter))
-                {
-                    demands.push(parameter);
-                }
-            }
-        }
     }
 
     pub(super) fn wraps_string_borrow_argument(
@@ -792,6 +754,27 @@ impl Checker<'_, '_> {
     /// Arguments are plain expressions, except that a Borrow argument may be a MoveOnly
     /// non-null name read through its proof view.
     pub(super) fn arguments(&mut self, call: ExpressionId, values: &[ExpressionId]) -> bool {
+        self.arguments_at(call, values, None)
+    }
+
+    pub(super) fn arguments_at(
+        &mut self,
+        call: ExpressionId,
+        values: &[ExpressionId],
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+    ) -> bool {
+        self.arguments_with_nested_range(call, values, iteration, &[])
+    }
+
+    pub(super) fn arguments_with_nested_range(
+        &mut self,
+        call: ExpressionId,
+        values: &[ExpressionId],
+        iteration: Option<&lang_frontend::ownership_checking::UnitIterationOwnershipPlan>,
+        nested: &[lang_frontend::ownership_checking::BorrowSourceLoan<
+            lang_frontend::type_checking::UnitExpressionId,
+        >],
+    ) -> bool {
         let Some(descriptor) = self.inputs.typed.call(self.id(call)) else {
             return false;
         };
@@ -826,6 +809,14 @@ impl Checker<'_, '_> {
             let Some(value) = index.map_or(extension_rec, |i| values.get(i).copied()) else {
                 return false;
             };
+            if let Some((source, rest)) = nested.split_first()
+                && index == Some(0)
+            {
+                return mode == ParameterMode::Borrow
+                    && self.id(value) == source.call()
+                    && self.expression_type(value) == Some(parameter)
+                    && self.result_call_with_sources(value, *source, rest);
+            }
             if descriptor.prints_line()
                 && mode == ParameterMode::Borrow
                 && self.string(parameter)
@@ -863,6 +854,28 @@ impl Checker<'_, '_> {
                 }
                 self.migrated |= ok;
                 return ok;
+            }
+            if mode == ParameterMode::Borrow
+                && iteration.is_none()
+                && let Some(carrier) = self
+                    .inputs
+                    .selected_continuing_range(self.id(call), self.id(value))
+            {
+                return self.check_scoped_conditional_carrier(call, value, carrier, parameter);
+            }
+            if mode == ParameterMode::Borrow
+                && index == Some(1)
+                && iteration.is_none()
+                && let Some((_, _, list, source)) = self
+                    .inputs
+                    .selected_continuing_list(self.id(call), self.id(value))
+            {
+                return self.check_conditional_list_argument(value, list, source, parameter);
+            }
+            if let Some(admitted) =
+                self.inline_range_operand(call, value, mode, parameter, iteration)
+            {
+                return admitted;
             }
             if mode == ParameterMode::Borrow
                 && (self.nested_borrow_argument(call, value, parameter)

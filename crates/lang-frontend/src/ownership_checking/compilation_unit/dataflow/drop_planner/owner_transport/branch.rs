@@ -11,7 +11,12 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         self.scalar_entry_boundary(id, 0, true, state);
-        let branch_usage = self.control_result_usage(id);
+        let branch_usage = if self.reselected_assignment == Some(id) {
+            // Keep the selected name live until the enclosing assignment commits it.
+            DropExpressionUse::Place
+        } else {
+            self.control_result_usage(id)
+        };
         self.observe_branch_condition(id, condition, state, false);
         self.observe_nested_condition(id, condition, state, false);
         self.observe_bounded_condition(id, condition, state, false);
@@ -40,6 +45,14 @@ impl DropPlanner<'_, '_> {
         self.conditional_break_split_enter(id, condition, outcomes, state);
         self.conditional_return_split_enter(id, condition, outcomes, state);
         self.owner_branch_depth += 1;
+        super::super::action_source::lexical_owned_sibling::start_if(
+            self,
+            id,
+            condition,
+            (then_branch, else_branch),
+            outcomes,
+            state,
+        );
         let result = self.owner_if_edges(
             id,
             (then_branch, else_branch),
@@ -89,18 +102,42 @@ impl DropPlanner<'_, '_> {
             self.enter_forward_arm(id, true, &mut then_state);
             self.enter_nested_forward_arm(id, true, &mut then_state);
             self.enter_bounded_arm(id, true, &mut then_state);
+            self.start_nested_choice_arm(id, 0);
             self.drop_branch_entry(id, 0, &[], &mut then_state);
             self.begin_owner_loop_arm(id, 0, then_branch, &then_state);
             self.conditional_break_arm_enter(id, then_branch, &then_state);
             self.conditional_return_arm_enter(id, then_branch, &then_state);
             self.enter_root_branch_arm(id, 0);
             self.scalar_entry_boundary(id, 2, true, &then_state);
+            let computed = self.computed_callee_arm_start(id, 0, &then_state);
+            let named = self.named_callable_arm_input(id, 0, &then_state);
+            let callback = self.start_callback_cleanup_arm(id, 0);
+            let alias = self.start_alias_arm(id, 0);
+            let pick = self.checker.unit_expression(id);
+            self.alias_cleanup
+                .previous_pick
+                .arm(pick, 0, self.facts.len(), &then_state);
+            self.lexical_replacement
+                .start_arm(0, &self.iteration_actions);
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
             then_terminated = !then_result.continues;
             if then_result.continues {
                 self.drop_branch_exit(id, 0, &mut then_state);
+                self.pending_owned_abort
+                    .edge(self.checker, id, 0, then_tail, &then_state);
+                self.observe_selected_arm(id, 0, then_tail, &then_state);
+                if let Some(active) = &mut self.mixed_owned_wrapper {
+                    active.arm(id, 0, then_tail, &then_state, self.checker.parsed);
+                }
+                self.computed_callee_arm_finish(id, 0, then_tail, computed);
+                self.finish_named_callable_arm(id, 0, then_tail, &then_state, named);
+                self.finish_callback_cleanup_arm(id, 0, callback);
+                self.finish_alias_arm(id, 0, alias);
+                self.alias_cleanup
+                    .previous_pick
+                    .edge(pick, 0, &self.facts, &then_state);
             }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_branch(
@@ -111,6 +148,11 @@ impl DropPlanner<'_, '_> {
             self.finish_owner_loop_arm(id, 0, then_tail, &then_result, &then_state);
             self.conditional_break_arm_finish(id, then_tail, &then_result, &then_state);
             self.conditional_return_arm_finish(id, then_tail, &then_result, &then_state);
+            self.lexical_replacement.end_arm(
+                then_result.continues,
+                &then_state,
+                &self.iteration_actions,
+            );
             if then_result.continues {
                 branch_states.push(then_state);
             }
@@ -132,10 +174,21 @@ impl DropPlanner<'_, '_> {
                 self.enter_forward_arm(id, false, &mut else_state);
                 self.enter_nested_forward_arm(id, false, &mut else_state);
                 self.enter_bounded_arm(id, false, &mut else_state);
+                self.start_nested_choice_arm(id, 1);
                 self.drop_branch_entry(id, 1, &[], &mut else_state);
                 self.begin_owner_loop_arm(id, 1, else_branch, &else_state);
                 self.enter_root_branch_arm(id, 1);
                 self.scalar_entry_boundary(id, 5, true, &else_state);
+                let computed = self.computed_callee_arm_start(id, 1, &else_state);
+                let named = self.named_callable_arm_input(id, 1, &else_state);
+                let callback = self.start_callback_cleanup_arm(id, 1);
+                let alias = self.start_alias_arm(id, 1);
+                let pick = self.checker.unit_expression(id);
+                self.alias_cleanup
+                    .previous_pick
+                    .arm(pick, 1, self.facts.len(), &else_state);
+                self.lexical_replacement
+                    .start_arm(1, &self.iteration_actions);
                 let evaluated =
                     self.evaluate_control_body(else_branch, branch_usage, &mut else_state);
                 self.leave_root_branch_arm(id, 1);
@@ -143,6 +196,19 @@ impl DropPlanner<'_, '_> {
                 else_terminated = !else_result.continues;
                 if else_result.continues {
                     self.drop_branch_exit(id, 1, &mut else_state);
+                    self.pending_owned_abort
+                        .edge(self.checker, id, 1, else_tail, &else_state);
+                    self.observe_selected_arm(id, 1, else_tail, &else_state);
+                    if let Some(active) = &mut self.mixed_owned_wrapper {
+                        active.arm(id, 1, else_tail, &else_state, self.checker.parsed);
+                    }
+                    self.computed_callee_arm_finish(id, 1, else_tail, computed);
+                    self.finish_named_callable_arm(id, 1, else_tail, &else_state, named);
+                    self.finish_callback_cleanup_arm(id, 1, callback);
+                    self.finish_alias_arm(id, 1, alias);
+                    self.alias_cleanup
+                        .previous_pick
+                        .edge(pick, 1, &self.facts, &else_state);
                 }
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 self.origin_branch(
@@ -151,6 +217,11 @@ impl DropPlanner<'_, '_> {
                 );
                 self.scalar_entry_boundary(id, 7, else_result.continues, &else_state);
                 self.finish_owner_loop_arm(id, 1, else_tail, &else_result, &else_state);
+                self.lexical_replacement.end_arm(
+                    else_result.continues,
+                    &else_state,
+                    &self.iteration_actions,
+                );
                 if else_result.continues {
                     branch_states.push(else_state);
                 }
@@ -199,9 +270,17 @@ impl DropPlanner<'_, '_> {
                 }
                 self.conditional_break_implicit(id, false, &implicit);
                 self.conditional_return_implicit(id, false, &implicit);
+                let skipped = self
+                    .skipped_direct
+                    .as_ref()
+                    .filter(|watch| watch.control.expression() == id)
+                    .map(|_| self.iteration_actions.finite_cleanup_checkpoint());
                 self.drop_branch_entry(id, 1, &[], &mut implicit);
                 self.drop_branch_exit(id, 1, &mut implicit);
                 self.conditional_break_implicit(id, true, &implicit);
+                if let Some(start) = skipped {
+                    self.observe_skipped_direct(start, &implicit);
+                }
                 self.conditional_return_implicit(id, true, &implicit);
                 self.observe_single_hole(&implicit);
                 self.observe_multi_hole(&implicit);
@@ -305,6 +384,24 @@ impl DropPlanner<'_, '_> {
             &branch_states,
             state,
         );
+        self.begin_guarded_teardown(id, &branch_states);
+        #[cfg(test)]
+        super::super::selected_capture_replay::select(id, &mut branch_states);
+        if reaches_then
+            && reaches_else
+            && !then_terminated
+            && !else_terminated
+            && let Some(site) = self.alternative_site
+            && site.is_split(id)
+        {
+            self.plan_alternative_terminal_tail(site, &branch_states);
+        }
+        self.comma_when.gate_edges(
+            self.checker.unit_expression(id),
+            &branch_states,
+            reaches_then && reaches_else && !then_terminated && !else_terminated,
+            &self.facts,
+        );
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);
@@ -360,6 +457,9 @@ impl DropPlanner<'_, '_> {
         } else {
             None
         };
+        if value.is_none() {
+            self.observe_named_callable_transfer(id);
+        }
         self.observe_branch_return(state, false);
         self.observe_nested_return(id, state, false);
         self.observe_bounded_return(id, state, false);

@@ -3,15 +3,13 @@ use super::*;
 use lang_frontend::{
     diagnostic::Diagnostic,
     name_resolution::{
-        NameResolution, Namespace, ReferenceTarget, SymbolKind, UnitSymbolId,
-        ValidatedCompilationUnitNames,
+        Namespace, ReferenceTarget, SymbolKind, UnitSymbolId, ValidatedCompilationUnitNames,
     },
     parser::Expression,
     source::Span,
     type_checking::{
-        CallableTarget, FinalTypeAdmissionError, IntrinsicTypeConstructor, IterationProvider,
-        ParameterMode, SequentialContainerKind, SequentialIterationBinding,
-        UnitSequentialIterationBinding, complete_compilation_unit_types, complete_file_types,
+        FinalTypeAdmissionError, IntrinsicTypeConstructor, IterationProvider, ParameterMode,
+        SequentialContainerKind, UnitSequentialIterationBinding, complete_compilation_unit_types,
     },
 };
 
@@ -28,8 +26,7 @@ fn rejected(result: Result<(), FinalTypeAdmissionError>) -> Vec<Diagnostic> {
     }
 }
 
-// Use one SourceMap and ParsedFile for all three entries so complete diagnostics,
-// including labels and source identity, can be compared without normalization.
+// Use one SourceMap and ParsedFile so both Unit layouts share exact diagnostic spans.
 fn observe(text: &str, raw_code: Option<&str>, selected: bool) -> (SourceMap, Vec<Diagnostic>) {
     observe_with_member(text, raw_code, selected, None)
 }
@@ -46,65 +43,7 @@ fn observe_with_member(
         .unwrap();
     let (source, file) = parsed(&mut sources, "iteration.ko", text);
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).unwrap();
-    assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
-    let single = check_types(&sources, &file, &names, &types).unwrap();
-    assert_raw(single.diagnostics(), raw_code);
-    assert_eq!(single.sequential_iterations().len(), usize::from(selected));
-    if raw_code.is_some() || selected {
-        assert_single_trial(&file, &names, &single, selected);
-    }
-    let expression_types = || {
-        file.ast()
-            .expressions()
-            .iter()
-            .map(|(id, _)| single.expression_type(id))
-            .collect::<Vec<_>>()
-    };
-    let before = expression_types();
-    let calls = single.calls().to_vec();
-    let plans = single.sequential_iterations().to_vec();
-    let result = complete_file_types(&sources, &file, &names, &types, &single).map(|complete| {
-        assert!(std::ptr::eq(complete.types(), &single));
-        assert!(complete.is_same_analysis(&single));
-    });
-    assert_eq!(expression_types(), before);
-    assert_eq!(single.calls(), calls);
-    assert_eq!(single.sequential_iterations(), plans);
-    if raw_code.is_some() || selected {
-        assert_single_trial(&file, &names, &single, selected);
-    }
-    let expected = if selected {
-        result.expect("selected iteration completes");
-        Vec::new()
-    } else {
-        rejected(result)
-    };
-    if raw_code.is_some() {
-        assert_eq!(
-            &expected[..1],
-            single.diagnostics(),
-            "keep the original full diagnostic"
-        );
-        if let Some(member) = final_member {
-            assert_eq!(expected.len(), 2, "{expected:?}");
-            assert_eq!(expected[1].code().to_string(), "L0080");
-            assert_eq!(sources.slice(expected[1].primary_span()), Ok(member));
-        } else {
-            assert_eq!(expected.len(), 1, "{expected:?}");
-        }
-    }
-    if selected {
-        let plan = &single.sequential_iterations()[0];
-        assert_eq!(
-            single
-                .calls()
-                .iter()
-                .filter(|call| call.expression() == plan.source())
-                .count(),
-            1
-        );
-    }
+    let mut expected = None;
     for input in [
         SourceUnitInput::new("root", "iteration.ko", source, &file),
         SourceUnitInput::memory_document(source, &file),
@@ -118,7 +57,6 @@ fn observe_with_member(
         let unit_source = names.names().index().source_units()[0].id();
         let unit = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
         assert_raw(unit.diagnostics(), raw_code);
-        assert_eq!(unit.diagnostics(), single.diagnostics());
         assert_eq!(unit.sequential_iterations().len(), usize::from(selected));
         if raw_code.is_some() || selected {
             assert_unit_trial(&file, &names, &unit, unit_source, selected);
@@ -147,14 +85,28 @@ fn observe_with_member(
                 1
             );
         } else {
-            assert_eq!(
-                rejected(result),
-                expected,
-                "full Single/rooted/MemoryDocument diagnostics"
-            );
+            let diagnostics = rejected(result);
+            if raw_code.is_some() {
+                assert_eq!(&diagnostics[..1], unit.diagnostics());
+                if let Some(member) = final_member {
+                    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+                    assert_eq!(diagnostics[1].code().to_string(), "L0080");
+                    assert_eq!(sources.slice(diagnostics[1].primary_span()), Ok(member));
+                } else {
+                    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+                }
+            }
+            if let Some(expected) = &expected {
+                assert_eq!(
+                    &diagnostics, expected,
+                    "full diagnostics agree across layouts"
+                );
+            } else {
+                expected = Some(diagnostics);
+            }
         }
     }
-    (sources, expected)
+    (sources, expected.unwrap_or_default())
 }
 
 fn assert_raw(diagnostics: &[Diagnostic], code: Option<&str>) {
@@ -232,138 +184,6 @@ fn trial_lambda(file: &ParsedFile) -> (ExpressionId, Span) {
         .collect::<Vec<_>>();
     assert_eq!(lambdas.len(), 1, "one actual contextual lambda");
     lambdas[0]
-}
-
-fn assert_single_trial(
-    file: &ParsedFile,
-    names: &NameResolution,
-    typed: &TypedFile,
-    selected: bool,
-) {
-    let (lambda, span) = trial_lambda(file);
-    let parameters = names
-        .symbols()
-        .iter()
-        .filter(|symbol| {
-            symbol.kind() == SymbolKind::LambdaParameter && within(span, symbol.span())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(parameters.len(), 1, "real implicit it binding");
-    let parameter = parameters[0].id();
-    if !selected {
-        assert_eq!(
-            typed.parameter_mode(parameter),
-            None,
-            "trial mode rolled back"
-        );
-        assert_eq!(
-            typed
-                .symbol_type(parameter)
-                .and_then(|ty| typed.types().get(ty)),
-            Some(&TypeKind::Error),
-            "trial parameter type rolled back"
-        );
-        assert_eq!(
-            typed
-                .expression_type(lambda)
-                .and_then(|ty| typed.types().get(ty)),
-            Some(&TypeKind::Error)
-        );
-        let nested_calls = file
-            .ast()
-            .expressions()
-            .iter()
-            .filter(|(_, node)| {
-                within(span, node.span()) && matches!(node.payload(), Expression::Call { .. })
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            !nested_calls.is_empty(),
-            "fixture contains the nested iteration source() call"
-        );
-        for (id, node) in nested_calls {
-            let Expression::Call { arguments, .. } = node.payload() else {
-                unreachable!()
-            };
-            for argument in arguments {
-                assert_eq!(
-                    typed
-                        .expression_type(argument.value)
-                        .and_then(|ty| typed.types().get(ty)),
-                    Some(&TypeKind::Error),
-                    "nested argument type rolled back"
-                );
-            }
-            assert!(
-                typed.call(id).is_none(),
-                "nested call/argument mapping must roll back"
-            );
-            assert_eq!(
-                typed
-                    .expression_type(id)
-                    .and_then(|ty| typed.types().get(ty)),
-                Some(&TypeKind::Error)
-            );
-        }
-        assert!(typed.calls().iter().all(|call| {
-            !within(
-                span,
-                file.ast()
-                    .expressions()
-                    .get(call.expression())
-                    .unwrap()
-                    .span(),
-            )
-        }));
-        return;
-    }
-    let int = typed.types().builtin(BuiltinType::Int).unwrap();
-    assert_eq!(typed.symbol_type(parameter), Some(int));
-    assert_eq!(typed.parameter_mode(parameter), Some(ParameterMode::Borrow));
-    let TypeKind::Function {
-        parameters,
-        return_type,
-        ..
-    } = typed
-        .types()
-        .get(typed.expression_type(lambda).unwrap())
-        .unwrap()
-    else {
-        panic!("committed lambda type")
-    };
-    assert_eq!(parameters.len(), 1);
-    assert_eq!(parameters[0].ty, int);
-    assert_eq!(parameters[0].mode, ParameterMode::Borrow);
-    assert_eq!(*return_type, int);
-    let plan = &typed.sequential_iterations()[0];
-    assert_eq!(
-        plan.provider(),
-        IterationProvider::Sequential(SequentialContainerKind::List)
-    );
-    assert_eq!(plan.delivery(), ParameterMode::Borrow);
-    assert_eq!(plan.element_type(), int);
-    assert!(
-        matches!(typed.types().get(plan.source_type()), Some(TypeKind::Intrinsic { constructor: IntrinsicTypeConstructor::List, arguments }) if arguments.as_slice() == [int])
-    );
-    let SequentialIterationBinding::Name(binding) = plan.binding() else {
-        panic!("loop name binding")
-    };
-    assert_eq!(names.symbols()[binding.index()].name(), "n");
-    assert_eq!(typed.symbol_type(*binding), Some(int));
-    for (id, node) in file.ast().expressions().iter().filter(|(_, node)| {
-        within(span, node.span()) && matches!(node.payload(), Expression::Call { .. })
-    }) {
-        let call = typed.call(id).expect("committed nested call");
-        let Expression::Call { arguments, .. } = node.payload() else {
-            unreachable!()
-        };
-        assert_eq!(call.arguments().len(), arguments.len());
-        for (mapped, argument) in call.arguments().iter().zip(arguments) {
-            assert_eq!(mapped.parameter_type(), int);
-            assert_eq!(mapped.mode(), ParameterMode::Borrow);
-            assert_eq!(typed.expression_type(argument.value), Some(int));
-        }
-    }
 }
 
 fn assert_unit_trial(
@@ -585,22 +405,32 @@ fun choose(callback: (Int) -> Int): Int = 1
 fun choose(callback: (String) -> String): String = \"text\"
 fun run() { val choose = ::identity; choose(::identity, ::identity) }";
     let mut probe_sources = SourceMap::new();
-    let (_, file) = parsed(&mut probe_sources, "local-callee.ko", text);
+    let (source, file) = parsed(&mut probe_sources, "local-callee.ko", text);
     let (environment, _) = standard_environments();
-    let names = resolve_names(&probe_sources, &file, &environment).unwrap();
-    assert!(names.diagnostics().is_empty());
     let callee = expression(&probe_sources, &file, "choose");
     let span = file.ast().expressions().get(callee).unwrap().span();
-    let target = names
-        .references()
-        .iter()
-        .find(|reference| reference.span() == span && reference.namespace() == Namespace::Value)
-        .unwrap()
-        .target();
-    let ReferenceTarget::Symbol(symbol) = target else {
-        panic!("local callee must shadow the overload set")
-    };
-    assert_eq!(names.symbols()[symbol.index()].kind(), SymbolKind::Variable);
+    for input in [
+        SourceUnitInput::new("root", "local-callee.ko", source, &file),
+        SourceUnitInput::memory_document(source, &file),
+    ] {
+        let inputs = [input];
+        let index = index_compilation_unit(&probe_sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&probe_sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let local = names.names().source_units()[0].resolution();
+        let target = local
+            .references()
+            .iter()
+            .find(|reference| reference.span() == span && reference.namespace() == Namespace::Value)
+            .unwrap()
+            .target();
+        let ReferenceTarget::Symbol(symbol) = target else {
+            panic!("local callee must shadow the overload set")
+        };
+        assert_eq!(local.symbols()[symbol.index()].kind(), SymbolKind::Variable);
+    }
     let (sources, diagnostics) = observe(text, None, false);
     let spans = text
         .match_indices("::identity")
@@ -638,29 +468,13 @@ fun run(choose: (Int) -> Int): Int = choose(if (true) { val n = 1; val bad = n.f
     let mut sources = SourceMap::new();
     let (source, file) = parsed(&mut sources, "function-value.ko", text);
     let (environment, types) = standard_environments();
-    let names = resolve_names(&sources, &file, &environment).unwrap();
-    assert!(names.diagnostics().is_empty());
     let call = expression(
         &sources,
         &file,
         "choose(if (true) { val n = 1; val bad = n.fooBar(); 1 } else { 1 })",
     );
     let callee = expression(&sources, &file, "choose");
-    let typed = check_types(&sources, &file, &names, &types).unwrap();
-    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
-    assert_eq!(
-        typed.call(call).unwrap().target(),
-        CallableTarget::FunctionValue
-    );
-    assert!(matches!(
-        typed.types().get(typed.expression_type(callee).unwrap()),
-        Some(TypeKind::Function { .. })
-    ));
-    let expected =
-        rejected(complete_file_types(&sources, &file, &names, &types, &typed).map(|_| ()));
-    assert_eq!(expected.len(), 1, "{expected:?}");
-    assert_eq!(expected[0].code().to_string(), "L0080");
-    assert_eq!(sources.slice(expected[0].primary_span()), Ok("fooBar"));
+    let mut expected = None;
     for input in [
         SourceUnitInput::new("root", "function-value.ko", source, &file),
         SourceUnitInput::memory_document(source, &file),
@@ -688,12 +502,16 @@ fun run(choose: (Int) -> Int): Int = choose(if (true) { val n = 1; val bad = n.f
                 .get(typed.expression_type(unit_id(callee)).unwrap()),
             Some(UnitTypeKind::Function { .. })
         ));
-        assert_eq!(
-            rejected(
-                complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed)
-                    .map(|_| ())
-            ),
-            expected
+        let diagnostics = rejected(
+            complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed).map(|_| ()),
         );
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code().to_string(), "L0080");
+        assert_eq!(sources.slice(diagnostics[0].primary_span()), Ok("fooBar"));
+        if let Some(expected) = &expected {
+            assert_eq!(&diagnostics, expected);
+        } else {
+            expected = Some(diagnostics);
+        }
     }
 }

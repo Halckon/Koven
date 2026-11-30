@@ -1,7 +1,7 @@
 //! Intrinsic `Rc<T>` (SPEC-0359), `RangeView` reads, and member-call receivers in the refined CFG.
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::{RangeUseSite, UnitDropPoint},
+    ownership_checking::UnitDropPoint,
     parser::Expression,
     source::Span,
     type_checking::{
@@ -44,10 +44,48 @@ pub(in crate::ssa::refine::build) mod receiver {
             let Some(receiver) = descriptor.receiver() else {
                 return Ok(None);
             };
+            if let Some(proof) = self
+                .inputs
+                .receiver_scalar_return(call)
+                .or_else(|| self.inputs.receiver_normal_member_borrow(call))
+            {
+                let parent = self
+                    .borrowed
+                    .get(&proof.root)
+                    .copied()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let target = self.ssa_type(self.c(receiver.ty()), span)?;
+                let shared = EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                };
+                if self.body.slots[parent.0] != shared {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
+                let receiver = proof.receiver;
+                self.body
+                    .receiver_plans
+                    .enter(call, Some(receiver), &self.bindings, span)?;
+                let child = self.value(
+                    ROp::SharedReborrow { source: parent },
+                    shared,
+                    receiver.begin_span(),
+                )?;
+                return Ok(Some(Receiver::Ready {
+                    operand: child,
+                    loans: vec![child],
+                }));
+            }
+            if self.inputs.requires_exact_member_entry_scalar(call) {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
             if self
                 .inputs
-                .owned
-                .conditional_receiver_delivery(call)
+                .single_receiver_facts
+                .map_or_else(
+                    || self.inputs.owned.conditional_receiver_delivery(call),
+                    |index| index.conditional_delivery(self.inputs.owned, call),
+                )
                 .is_some()
             {
                 let receiver_ty = self.c(receiver.ty());
@@ -241,21 +279,20 @@ pub(in crate::ssa::refine::build) mod receiver {
 impl Builder<'_, '_> {
     pub(super) fn range_iteration_loan(
         &mut self,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
         source: ExpressionId,
         ty: SsaTypeId,
         span: Span,
     ) -> Result<Option<Slot>, LoweringError> {
         let actual = self.ungrouped_expr(source)?;
         let id = self.unit(actual);
-        if self
-            .inputs
-            .owned
-            .borrow_results()
-            .range_uses()
-            .iter()
-            .any(|fact| fact.expression() == id && fact.site() == RangeUseSite::Iteration)
-        {
-            let Some((view, protecting, continued)) = self.lower_range_call(actual, span)? else {
+        if self.inputs.has_range_use(
+            id,
+            crate::ssa::refine::drop_index::RangeRole::IterationSource,
+        ) {
+            let Some((view, protecting, continued)) =
+                self.lower_range_call_at(actual, Some(plan), span)?
+            else {
                 return Ok(None);
             };
             let loan =

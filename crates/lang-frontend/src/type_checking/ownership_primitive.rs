@@ -23,6 +23,7 @@ pub struct OwnershipPrimitiveDescriptor {
 }
 
 impl OwnershipPrimitiveDescriptor {
+    #[cfg(test)]
     pub(crate) const fn new(
         expression: ExpressionId,
         kind: OwnershipPrimitiveKind,

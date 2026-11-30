@@ -99,7 +99,8 @@ fn real_edges_release_the_same_environment_and_slot_once_per_path() {
         (NESTED_RELEASE, 3),
         (ASYMMETRIC_RELEASE, 2),
     ] {
-        let fixture = Fixture::new(&[("root.ko", text)]);
+        let source = super::read_only_capture::clone_capture_return(text);
+        let fixture = Fixture::new(&[("root.ko", &source)]);
         let owned = fixture.shared();
         assert!(owned.clone().validate().is_ok());
         let observation = function(&owned);
@@ -132,7 +133,8 @@ fn real_edges_release_the_same_environment_and_slot_once_per_path() {
 
 #[test]
 fn release_replay_rejects_wrong_edge_missing_and_repeated_slot_release() {
-    let fixture = Fixture::new(&[("root.ko", BRANCH_RELEASE)]);
+    let source = super::read_only_capture::clone_capture_return(BRANCH_RELEASE);
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);
@@ -183,7 +185,8 @@ if (flag) { val first = callback; return } else { val second = callback; return 
 
 #[test]
 fn capture_release_admits_one_bare_return_without_changing_owned_slots() {
-    let fixture = Fixture::new(&[("root.ko", RETURN_RELEASE)]);
+    let source = super::read_only_capture::clone_capture_return(RETURN_RELEASE);
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     assert_eq!(owned, fixture.shared());
@@ -208,7 +211,10 @@ fn capture_release_admits_one_bare_return_without_changing_owned_slots() {
     };
     assert_eq!(
         *expression,
-        UnitExpressionId::new(fixture.source(0), fixture.expression(0, "move { text }"))
+        UnitExpressionId::new(
+            fixture.source(0),
+            fixture.expression(0, "move { text.clone() }")
+        )
     );
     assert_eq!(
         observation
@@ -303,7 +309,8 @@ fn capture_release_admits_one_bare_return_without_changing_owned_slots() {
 
 #[test]
 fn implicit_release_on_the_unused_edge_keeps_its_real_branch_exit_identity() {
-    let fixture = Fixture::new(&[("root.ko", ASYMMETRIC_RELEASE)]);
+    let source = super::read_only_capture::clone_capture_return(ASYMMETRIC_RELEASE);
+    let fixture = Fixture::new(&[("root.ko", &source)]);
     let owned = fixture.shared();
     assert!(owned.clone().validate().is_ok());
     let observation = function(&owned);

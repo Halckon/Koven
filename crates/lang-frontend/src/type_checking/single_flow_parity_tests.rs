@@ -1,0 +1,184 @@
+//! Crate-internal Single-oracle parity checks for control-flow and contextual construction fixes.
+
+use crate::{
+    lexer::lex,
+    name_resolution::resolve_names,
+    parser::parse_file,
+    source::SourceMap,
+    type_checking::{check_types, standard_environments},
+};
+
+fn single_diagnostic_codes(text: &str) -> Vec<String> {
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("single_parity.ko", text)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, type_env) = standard_environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    typed
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.code().to_string())
+        .collect()
+}
+
+#[test]
+fn box_rc_empty_branch_reports_mismatch_without_panicking() {
+    let text = "value class Boxed(val v: Int)
+                fun boxEmptyIf(flag: Boolean): Box<Boxed> =
+                    Box(if (flag) {} else { Boxed(1) })
+                fun rcEmptyIf(flag: Boolean): Rc<Int> =
+                    Rc(if (flag) {} else { 1 })";
+    assert_eq!(single_diagnostic_codes(text), ["L0084", "L0084"]);
+}
+
+#[test]
+fn when_diverging_alternative_and_boolean_subject_edges_suppress_dead_breaks() {
+    let text = "fun pred(x: Int): Boolean = x > 0
+                fun whenDivergingAlt(flag: Boolean): Int {
+                    when (flag) {
+                        pred(return 7), true -> 3
+                    }
+                }
+                fun whenBooleanSubjectDeadBreak(flag: Boolean): Int {
+                    loop {
+                        when (flag && pred(return 1)) {
+                            true -> break
+                            false -> return 2
+                        }
+                    }
+                }";
+    assert!(single_diagnostic_codes(text).is_empty());
+}
+
+#[test]
+fn overload_generic_call_and_construction_isolate_dead_breaks() {
+    let text = "class P<T>(val tag: T, val a: Int, val b: Int)
+                fun id(x: Int): Int = x
+                fun sink(a: Int, b: Int): Int = a + b
+                fun sink(a: Int, b: String): Int = a
+                fun <T> wrap(tag: T, a: Int, b: Int): Int = a
+                fun overloadDeadBreak(): Int {
+                    loop {
+                        val x = sink(return 1, id(break))
+                    }
+                }
+                fun genericCallDeadBreak(): Int {
+                    loop {
+                        val x = wrap(1, return 1, id(break))
+                    }
+                }
+                fun genericConstructionDeadBreak(): Int {
+                    loop {
+                        val p = P(1, return 1, id(break))
+                    }
+                }";
+    assert!(single_diagnostic_codes(text).is_empty());
+}
+
+#[test]
+fn if_while_nested_short_circuit_and_unreachable_assignment_narrowing_match() {
+    let text = "fun pred(x: Int): Boolean = x > 0
+                fun ifAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { break }
+                    }
+                }
+                fun whileOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) {}
+                        break
+                    }
+                }
+                fun nestedShortCircuitAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag && pred(return 1)) && pred(break)
+                    }
+                }
+                fun nestedShortCircuitOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag || pred(return 1)) || pred(break)
+                    }
+                }
+                fun unreachableIfAssignKeepsNarrowing(input: Int?, flag: Boolean): Int {
+                    var x = input
+                    val y = x ?: return 0
+                    if (flag && pred(return 1)) {
+                        x = null
+                    }
+                    return x
+                }";
+    assert!(single_diagnostic_codes(text).is_empty());
+}
+
+#[test]
+fn reachable_breaks_and_completing_branches_still_report_missing_return() {
+    let text = "fun ifAndReachableElseBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { 0 } else { break }
+                    }
+                }
+                fun whileOrReachableBodyBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) { break }
+                        break
+                    }
+                }
+                fun completingWhenArm(flag: Boolean): Int {
+                    when (flag) {
+                        true -> return 1
+                        false -> 2
+                    }
+                }";
+    assert_eq!(single_diagnostic_codes(text), ["L0088", "L0088", "L0088"]);
+}
+
+#[test]
+fn elvis_and_container_method_control_flow_parity() {
+    let ok = "fun fail(): Nothing = fail()
+              fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+              fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+              fun earlyReturn(x: Int?): Int {
+                  val y = x ?: return 0
+                  return x + y
+              }
+              fun nothingFallback(x: Int?): Int {
+                  val y = x ?: fail()
+                  return x + y
+              }
+              fun deadBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                  loop { m.put(return 1, break) }
+              }
+              fun deadBreakInMapReceiverGet(): Int {
+                  loop { val v = makeMap(return 2).get(break) }
+              }
+              fun deadBreakInListReceiverAdd(): Int {
+                  loop { makeList(return 3).add(break) }
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let bad = "fun completingFallback(x: Int?): Int {
+                   val y = x ?: 0
+                   return x
+               }
+               fun reachableBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                   loop { m.put(1, break) }
+               }
+               fun reachableBreakInListInsertAt(xs: MutableList<Int>): Int {
+                   loop { xs.insertAt(0, break) }
+               }";
+    assert_eq!(single_diagnostic_codes(bad), ["L0084", "L0088", "L0088"]);
+}

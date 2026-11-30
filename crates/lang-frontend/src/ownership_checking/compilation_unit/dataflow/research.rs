@@ -172,8 +172,8 @@ impl Checker<'_> {
         }
         let edges = [
             flows.next.as_ref(),
-            flows.continues.as_ref(),
-            flows.breaks.as_ref(),
+            flows.continues.as_deref(),
+            flows.breaks.as_deref(),
         ]
         .map(|state| state.map(|state| self.resource_snapshot(state)));
         loops::finish(

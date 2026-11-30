@@ -4,7 +4,7 @@ use crate::{
     ast::{ExpressionId, TypeRefId},
     diagnostic::codes,
     name_resolution::SourceUnitId,
-    parser::{AssignmentOperator, CallArgument, Expression},
+    parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
         BuiltinType, CompilationUnitTypeError, ExpressionCategory, IntrinsicTypeConstructor,
@@ -19,70 +19,7 @@ use crate::{
 
 use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
-type PreparedMutableListCall = (ExpressionId, UnitTypeId, UnitTypeId, bool, bool);
-
 impl BodyChecker<'_> {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn check_container_assignment(
-        &mut self,
-        source: SourceUnitId,
-        target: ExpressionId,
-        operator: AssignmentOperator,
-        operator_span: Span,
-        value: ExpressionId,
-        return_type: UnitTypeId,
-    ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
-        let target_result = self.check_expression(source, target, None, None, return_type)?;
-        let target_exits = self.has_pending_expression_exit(source, target, target_result)?;
-        if let Some((container, element)) = self.sequential_element_contract(source, target) {
-            let mut valid = container.elements_are_mutable();
-            if !valid {
-                self.emit(
-                    codes::IMMUTABLE_CONTAINER_PLACE,
-                    "List element place is read-only",
-                    operator_span,
-                )?;
-            }
-            let value_result =
-                self.check_loop_paths(target_result.falls_through, target_exits, |checker| {
-                    checker.check_expression(source, value, Some(element), None, return_type)
-                })?;
-            valid &= !self.is_error(value_result.ty) && !self.is_deferred(value_result.ty);
-            if operator != AssignmentOperator::Assign && !self.is_numeric(element) {
-                self.emit(
-                    codes::INVALID_OPERAND_TYPES,
-                    "compound element assignment requires a numeric element type",
-                    operator_span,
-                )?;
-                valid = false;
-            }
-            return Ok(Some(ExpressionCheck {
-                ty: if valid {
-                    self.builtin(BuiltinType::Unit)
-                } else {
-                    self.error_type()
-                },
-                falls_through: target_result.falls_through && value_result.falls_through,
-            }));
-        }
-        if self.is_read_only_container_size(source, target)? {
-            let value_result =
-                self.check_loop_paths(target_result.falls_through, target_exits, |checker| {
-                    checker.check_expression(source, value, None, None, return_type)
-                })?;
-            self.emit(
-                codes::IMMUTABLE_CONTAINER_PLACE,
-                "sequential container size is read-only",
-                operator_span,
-            )?;
-            return Ok(Some(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: target_result.falls_through && value_result.falls_through,
-            }));
-        }
-        Ok(None)
-    }
-
     pub(super) fn container_member_type(
         &mut self,
         expression: UnitExpressionId,
@@ -238,7 +175,9 @@ impl BodyChecker<'_> {
             || matches!(
                 self.signatures.types().get(receiver_type),
                 Some(UnitTypeKind::Intrinsic {
-                    constructor: IntrinsicTypeConstructor::View,
+                    constructor: IntrinsicTypeConstructor::View
+                        | IntrinsicTypeConstructor::Map
+                        | IntrinsicTypeConstructor::MutableMap,
                     ..
                 })
             ))
@@ -285,7 +224,8 @@ impl BodyChecker<'_> {
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
         return_type: UnitTypeId,
-    ) -> Result<Option<PreparedMutableListCall>, CompilationUnitTypeError> {
+    ) -> Result<Option<(ExpressionId, UnitTypeId, UnitTypeId, bool)>, CompilationUnitTypeError>
+    {
         let Expression::Member {
             receiver,
             name_span,
@@ -316,8 +256,6 @@ impl BodyChecker<'_> {
         let Some((container, element_type)) = self.container_parts(receiver_result.ty) else {
             return Ok(None);
         };
-        let receiver_pending =
-            self.has_pending_expression_exit(source, receiver, receiver_result)?;
         let rejection = if container != SequentialContainerKind::MutableList {
             Some((
                 codes::INVALID_CONTAINER_MEMBER,
@@ -335,20 +273,13 @@ impl BodyChecker<'_> {
             self.emit(code, &message, name_span)?;
             self.check_call_arguments_without_expected(source, arguments, return_type)?;
             let err = self.error_type();
-            return Ok(Some((
-                receiver,
-                err,
-                err,
-                receiver_result.falls_through,
-                receiver_pending,
-            )));
+            return Ok(Some((receiver, err, err, receiver_result.falls_through)));
         }
         Ok(Some((
             receiver,
             receiver_result.ty,
             element_type,
             receiver_result.falls_through,
-            receiver_pending,
         )))
     }
 
@@ -364,15 +295,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
+        let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
-            source,
-            callee,
-            "add",
-            type_arguments,
-            arguments,
-            return_type,
-        )?
+                source,
+                callee,
+                "add",
+                type_arguments,
+                arguments,
+                return_type,
+            )?
         else {
             return Ok(None);
         };
@@ -401,8 +332,16 @@ impl BodyChecker<'_> {
                 }));
             }
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let element_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let element_result = flow.check(
             self,
             source,
@@ -437,6 +376,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
@@ -472,7 +412,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: unit_type,
-            falls_through: falls_through && element_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 
@@ -488,7 +428,7 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through, _)) = self
+        let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
                 callee,
@@ -561,15 +501,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
+        let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
-            source,
-            callee,
-            "removeAt",
-            type_arguments,
-            arguments,
-            return_type,
-        )?
+                source,
+                callee,
+                "removeAt",
+                type_arguments,
+                arguments,
+                return_type,
+            )?
         else {
             return Ok(None);
         };
@@ -599,8 +539,16 @@ impl BodyChecker<'_> {
                 }));
             }
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let index_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let index_result = flow.check(
             self,
             source,
@@ -632,6 +580,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
             parameters: vec![UnitFunctionParameterType::new(
@@ -666,7 +615,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: element_type,
-            falls_through: falls_through && index_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 
@@ -682,7 +631,7 @@ impl BodyChecker<'_> {
         expected_name: &'static str,
     ) -> Result<Option<(ExpressionId, UnitTypeId, UnitTypeId, bool)>, CompilationUnitTypeError>
     {
-        let Some((receiver, receiver_type, element_type, falls_through, _)) = self
+        let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
                 source,
                 callee,
@@ -840,15 +789,15 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
         let deferred = self.deferred_facts.len();
-        let Some((receiver, receiver_type, element_type, falls_through, receiver_pending)) = self
+        let Some((receiver, receiver_type, element_type, falls_through)) = self
             .prepare_mutable_list_method_call(
-            source,
-            callee,
-            "insertAt",
-            type_arguments,
-            arguments,
-            return_type,
-        )?
+                source,
+                callee,
+                "insertAt",
+                type_arguments,
+                arguments,
+                return_type,
+            )?
         else {
             return Ok(None);
         };
@@ -886,8 +835,16 @@ impl BodyChecker<'_> {
                 }));
             }
         }
+        let mut flow = CallOperandFlow::after_receiver(
+            self,
+            source,
+            receiver,
+            ExpressionCheck {
+                ty: receiver_type,
+                falls_through,
+            },
+        )?;
         let index_arg = &arguments[0];
-        let mut flow = CallOperandFlow::after(falls_through, receiver_pending, true);
         let index_result = flow.check(
             self,
             source,
@@ -954,6 +911,7 @@ impl BodyChecker<'_> {
                 ),
             )?;
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
@@ -990,9 +948,7 @@ impl BodyChecker<'_> {
         }
         Ok(Some(ExpressionCheck {
             ty: unit_type,
-            falls_through: falls_through
-                && index_result.falls_through
-                && element_result.falls_through,
+            falls_through: flow.falls_through(),
         }))
     }
 }

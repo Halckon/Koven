@@ -16,6 +16,20 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+struct IterationSeed {
+    prefix: Flows,
+    statement: UnitStatementId,
+    symbols: Vec<UnitSymbolId>,
+    span: Span,
+    errors: usize,
+}
+
+enum IterationPrefix {
+    Complete(Flows),
+    Recovery { prefix: Flows, errors: usize },
+    Ready(IterationSeed),
+}
+
 impl Checker<'_> {
     pub(super) fn check_iteration(
         &mut self,
@@ -23,7 +37,59 @@ impl Checker<'_> {
         source: ExpressionId,
         body: StatementId,
         state: State,
+        witness: super::escape_witness::IterationWitness,
     ) -> Result<Flows, OwnershipCheckingError> {
+        #[cfg(test)]
+        super::tests::record_iteration_entry(UnitStatementId::new(self.source_unit, statement));
+        let mut seed = match self.prepare_iteration(statement, source, body, state)? {
+            IterationPrefix::Complete(prefix) => return Ok(prefix),
+            IterationPrefix::Recovery { mut prefix, errors } => {
+                let Some(base) = prefix.next.as_mut() else {
+                    return Ok(prefix);
+                };
+                base.origins.attach(&self.callable_sources.arena);
+                let headers = base.origins.begin_loop();
+                return self
+                    .check_maybe_loop(prefix, body, body, errors, &headers, true)
+                    .map(|(flows, _)| flows);
+            }
+            IterationPrefix::Ready(seed) => seed,
+        };
+        let Some(mut next) = seed.prefix.next.take() else {
+            return Ok(seed.prefix);
+        };
+        let statement = seed.statement;
+        next.origins.attach(&self.callable_sources.arena);
+        let headers = next.origins.begin_loop();
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.provider(statement))
+        {
+            chosen.state(
+                super::drop_planner::finite_selected_loop_plan::Stage::Entry,
+                &next,
+            );
+        }
+        let fresh = super::fresh_list_body::begin(self, statement, body, &next);
+        self.fresh_list_body.enter(fresh);
+        let body_flows = self.check_statement(body, next.clone());
+        super::fresh_list_body::finish(self, fresh, &next, &body_flows);
+        let body_flows = body_flows?;
+        self.finish_iteration(seed, body, next, &headers, body_flows, witness)
+    }
+
+    // Descriptor resolution and registration do not recurse into the iteration
+    // body. Keep their debug-build temporaries off the recursive frame.
+    #[inline(never)]
+    fn prepare_iteration(
+        &mut self,
+        statement: StatementId,
+        source: ExpressionId,
+        body: StatementId,
+        state: State,
+    ) -> Result<IterationPrefix, OwnershipCheckingError> {
         let statement_id = UnitStatementId::new(self.source_unit, statement);
         if self
             .typed
@@ -31,15 +97,8 @@ impl Checker<'_> {
             || self.typed.diagnostic_iteration_source_pending(statement_id)
         {
             let errors = self.diagnostics.len();
-            let mut prefix = self.check_expression(source, state, ExpressionUse::Read)?;
-            let Some(base) = prefix.next.as_mut() else {
-                return Ok(prefix);
-            };
-            base.origins.attach(&self.callable_sources.arena);
-            let headers = base.origins.begin_loop();
-            return self
-                .check_maybe_loop(prefix, body, body, errors, &headers, true)
-                .map(|(flows, _)| flows);
+            let prefix = self.check_expression(source, state, ExpressionUse::Read)?;
+            return Ok(IterationPrefix::Recovery { prefix, errors });
         }
         if !crate::type_checking::map_iteration_validation::validate_unit_map_iteration_facts(
             self.parsed,
@@ -69,6 +128,10 @@ impl Checker<'_> {
         if let Some(actual) = range {
             self.allowed_borrow_call = Some(actual);
         }
+        let previous_inline = range
+            .and_then(|carrier| self.inline_range_iteration_scope(statement, source, carrier, body))
+            .map(|scope| self.inline_range.replace(scope));
+        let loan_start = self.loans.len();
         let checked = if map_descriptor.is_some() {
             self.check_map_iteration_source(source, state)
         } else {
@@ -85,27 +148,28 @@ impl Checker<'_> {
             )
         };
         self.allowed_borrow_call = previous;
-        let mut prefix = checked?;
-        if let Some(actual) = range
+        let mut checked = checked;
+        if let Ok(prefix) = &mut checked
+            && let Some(actual) = range
             && prefix.next.is_some()
             && self.diagnostics.len() == errors
-        {
-            self.record_range_use(actual, crate::ownership_checking::RangeUseSite::Iteration);
-            self.continue_range_source(
+            && let Some(handoff) = self.record_range_use(
                 actual,
-                ActiveLoanOwner::IterationSource(UnitStatementId::new(self.source_unit, statement)),
-                &mut prefix,
-            );
+                crate::ownership_checking::RangeUseSite::Iteration,
+                loan_start,
+            )
+        {
+            handoff.continue_to(ActiveLoanOwner::IterationSource(statement_id), prefix);
         }
+        if let Some(previous) = previous_inline {
+            self.inline_range = previous;
+        }
+        let mut prefix = checked?;
         let Some(base) = prefix.next.as_mut() else {
-            return Ok(prefix);
+            return Ok(IterationPrefix::Complete(prefix));
         };
         if map_descriptor.is_some() && self.diagnostics.len() != errors {
-            base.origins.attach(&self.callable_sources.arena);
-            let headers = base.origins.begin_loop();
-            return self
-                .check_maybe_loop(prefix, body, body, errors, &headers, true)
-                .map(|(flows, _)| flows);
+            return Ok(IterationPrefix::Recovery { prefix, errors });
         }
         let statement = UnitStatementId::new(self.source_unit, statement);
         let descriptor = self
@@ -138,7 +202,11 @@ impl Checker<'_> {
                 } else {
                     place
                 };
-                if self.access_place(&place, AccessKind::SharedLoan, span, None, base)? {
+                // Source evaluation already diagnosed invalid access; there is no
+                // provider loan to acquire from that rejected value.
+                if self.diagnostics.len() == errors
+                    && self.access_place(&place, AccessKind::SharedLoan, span, None, base)?
+                {
                     base.loans.push(ActiveLoan {
                         owner: ActiveLoanOwner::IterationSource(statement),
                         target: ActiveLoanTarget::Place(place.clone()),
@@ -215,26 +283,25 @@ impl Checker<'_> {
             let symbol = binding.symbol();
             base.moved.remove(&symbol);
             if !numeric {
-                base.non_owning.insert(symbol, binding.declaration_span());
-                base.loans.push(ActiveLoan {
-                    owner: if map_descriptor.is_some() {
-                        ActiveLoanOwner::MapIterationBinding {
-                            statement,
-                            source: self.unit_expression(source),
-                            component: if index == 0 {
-                                crate::ownership_checking::MapIterationComponent::Key
-                            } else {
-                                crate::ownership_checking::MapIterationComponent::Value
-                            },
-                        }
-                    } else {
-                        ActiveLoanOwner::IterationElement(statement)
-                    },
-                    target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(symbol, Vec::new())),
-                    kind: LoanKind::Shared,
-                    reserved: false,
-                    origin: binding.declaration_span(),
-                });
+                let owner = if map_descriptor.is_some() {
+                    ActiveLoanOwner::MapIterationBinding {
+                        statement,
+                        source: self.unit_expression(source),
+                        component: if index == 0 {
+                            crate::ownership_checking::MapIterationComponent::Key
+                        } else {
+                            crate::ownership_checking::MapIterationComponent::Value
+                        },
+                    }
+                } else {
+                    ActiveLoanOwner::IterationElement(statement)
+                };
+                Self::register_shared_iteration_binding(
+                    base,
+                    symbol,
+                    binding.declaration_span(),
+                    owner,
+                );
             }
         }
         if let Some(descriptor) = map_descriptor {
@@ -284,6 +351,7 @@ impl Checker<'_> {
                 statement,
                 UnitIterationOwnershipPlan {
                     descriptor,
+                    fresh_local_borrow: None,
                     range_source_call: range
                         .filter(|actual| self.range_use(*actual).is_some())
                         .map(|actual| self.unit_expression(actual)),
@@ -301,16 +369,57 @@ impl Checker<'_> {
                 },
             );
         }
-        let Some(mut next) = prefix.next.take() else {
-            return Ok(prefix);
-        };
-        next.origins.attach(&self.callable_sources.arena);
-        let headers = next.origins.begin_loop();
-        let body_flows = self.check_statement(body, next.clone())?;
+        Ok(IterationPrefix::Ready(IterationSeed {
+            prefix,
+            statement,
+            symbols,
+            span,
+            errors,
+        }))
+    }
+
+    // Commit/exhaustion bookkeeping is only live after recursion returns.
+    #[inline(never)]
+    fn finish_iteration(
+        &mut self,
+        seed: IterationSeed,
+        body: StatementId,
+        mut next: State,
+        headers: &[(
+            UnitSymbolId,
+            crate::ownership_checking::callable_provenance::graph::NodeId,
+        )],
+        body_flows: Flows,
+        witness: super::escape_witness::IterationWitness,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let IterationSeed {
+            mut prefix,
+            statement,
+            symbols,
+            span,
+            errors,
+        } = seed;
+        if let Some(chosen) = self
+            .test_state
+            .selected_owned_loop
+            .as_deref_mut()
+            .filter(|c| c.provider(statement))
+        {
+            chosen.flow(
+                super::drop_planner::finite_selected_loop_plan::Stage::Completed,
+                &body_flows,
+            );
+        }
+        self.observe_idle_owned_provider(statement.statement(), &body_flows);
         if self.diagnostics.len() == errors {
             self.check_loop_backedge(body, body, &body_flows)?;
+            if let Some(retention) = &mut self.test_state.rotation
+                && let Some(plan) = self.iterations.get(&statement)
+            {
+                retention.observe_provider(plan, &next, &body_flows);
+            }
             self.check_loop_capture_transport(statement.statement(), body, &next, &body_flows)?;
-            for state in [&body_flows.next, &body_flows.continues]
+            for state in [body_flows.next.as_ref(), body_flows.continues.as_deref()]
                 .into_iter()
                 .flatten()
             {
@@ -331,16 +440,42 @@ impl Checker<'_> {
             }
         }
         let origins = next.origins.loop_exit(
-            &headers,
+            headers,
             body_flows.next.as_ref().map(|state| &state.origins),
             body_flows.continues.as_ref().map(|state| &state.origins),
             body_flows.breaks.as_ref().map(|state| &state.origins),
         );
-        for state in [body_flows.next, body_flows.breaks, body_flows.continues]
-            .into_iter()
-            .flatten()
-        {
+        let body_edges = [
+            body_flows.next,
+            body_flows.breaks.map(|state| *state),
+            body_flows.continues.map(|state| *state),
+        ];
+        use super::escape_witness::IterationWitness;
+        let from_body = || body_edges.iter().flatten().map(State::mutable_for_exit);
+        let selected_witnesses = match witness {
+            // Only select diagnostic facts; all ordinary flow still merges.
+            IterationWitness::Count(Some(0)) => Some(next.mutable_for_exit()),
+            IterationWitness::Count(Some(1)) => Some(
+                from_body()
+                    .reduce(|mut a, b| {
+                        a.merge(b);
+                        a
+                    })
+                    .unwrap_or_default(),
+            ),
+            IterationWitness::Conditional(skipped) => {
+                Some(from_body().fold(*skipped, |mut a, b| {
+                    a.merge(b);
+                    a
+                }))
+            }
+            _ => None,
+        };
+        for state in body_edges.into_iter().flatten() {
             merge_state(&mut next, state);
+        }
+        if let Some(witnesses) = selected_witnesses {
+            next.select_mutable_for_exit(witnesses);
         }
         next.origins = origins;
         next.loans.retain(|loan| {
@@ -354,6 +489,24 @@ impl Checker<'_> {
         }
         prefix.next = Some(next);
         Ok(prefix)
+    }
+
+    /// Register an already resolved non-consuming provider binding in this state.
+    /// Its source-qualified owner describes the static role, not a new runtime occurrence.
+    fn register_shared_iteration_binding(
+        state: &mut State,
+        symbol: UnitSymbolId,
+        origin: Span,
+        owner: ActiveLoanOwner,
+    ) {
+        state.non_owning.insert(symbol, origin);
+        state.loans.push(ActiveLoan {
+            owner,
+            target: ActiveLoanTarget::Place(UnitOwnershipPlace::new(symbol, Vec::new())),
+            kind: LoanKind::Shared,
+            reserved: false,
+            origin,
+        });
     }
 
     fn reject_surviving_iteration_capture(

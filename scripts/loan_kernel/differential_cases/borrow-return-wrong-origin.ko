@@ -1,0 +1,3 @@
+class Holder(val name: String)
+
+fun nameOf(borrow source: Holder, borrow second: Holder): borrow String from source = second.name

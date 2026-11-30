@@ -133,10 +133,10 @@ fn case(id: usize) -> Case {
 
 fn check(id: usize) {
     let case = case(id);
-    let observation = observe(&case, true);
+    let observations = [false, true].map(|rooted| observe(&case, rooted));
     assert!(
-        matches!(observation, Ok(true)),
-        "scope escape case {id}: {observation:#?}"
+        observations.iter().all(|result| matches!(result, Ok(true))),
+        "scope escape case {id}, memory/rooted Unit: {observations:#?}"
     );
 }
 

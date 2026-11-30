@@ -29,11 +29,27 @@ use crate::ssa::{
     },
 };
 
+/// Materialize an already-authorized Copy capture. Borrowed sources need a
+/// read; an existing Value slot is used without consuming its binding.
+pub(super) fn copy_capture_operand(
+    borrowed: Option<Slot>,
+    bound: Option<Slot>,
+    ty: SsaTypeId,
+    span: Span,
+    read: impl FnOnce(ROp, EntityType, Span) -> Result<Slot, LoweringError>,
+) -> Result<Slot, LoweringError> {
+    match borrowed {
+        Some(loan) => read(ROp::ReadLoan { loan }, EntityType::Value(ty), span),
+        None => bound.ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
+    }
+}
+
 pub(super) type LentArgument = (Slot, Vec<Slot>, Option<ExpressionId>);
 pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 
 pub(super) enum PreparedCallee {
     View(Slot),
+    OpenedCapture(Slot),
     Value {
         callable: Slot,
         consumed_callee: Option<ExpressionId>,
@@ -67,14 +83,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
         let argument_id = self.unit(argument);
-        let Some(fact) = self
-            .inputs
-            .owned
-            .borrow_results()
-            .call_uses()
-            .iter()
-            .find(|fact| fact.call() == call && fact.argument() == argument_id)
-        else {
+        let Some(fact) = self.inputs.synchronous_borrow_use(call, argument_id) else {
             return Ok(None);
         };
         let actual = self.ungrouped_expr(argument)?;
@@ -86,10 +95,21 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         if !copies {
+            let controls =
+                self.proved_early_consumer_return(source, call, argument_id, fact.origin(), span)?;
+            let controls = controls.or_else(|| {
+                self.inputs.scoped_between_operand_left_controls(
+                    call,
+                    argument_id,
+                    source,
+                    fact.origin(),
+                )
+            });
+
             self.body
                 .loan_plans
                 .enter(call, argument_id, source, &self.bindings, span)?;
-            return self.lower_result_call(actual, source, span, None, None);
+            return self.lower_result_call(actual, source, span, None, None, controls.as_ref());
         }
 
         let payload = self.expression_type(argument)?;
@@ -106,7 +126,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let Some((loan, source_loans)) =
-            self.lower_result_call(actual, source, span, None, None)?
+            self.lower_result_call(actual, source, span, None, None, None)?
         else {
             return Ok(None);
         };
@@ -267,7 +287,7 @@ impl Builder<'_, '_> {
                 )?;
                 self.capture_loans.push(parent);
                 if capture.mode == ClosureCaptureMode::Shared {
-                    let target = self.ssa_type(capture.ty, capture.span)?;
+                    let target = capture.target;
                     let child = self.value(
                         ROp::SharedReferenceFollow { source: parent },
                         EntityType::Loan {
@@ -285,7 +305,7 @@ impl Builder<'_, '_> {
         } else if thunk.environment.is_some() {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         }
-        self.bind_parameters(parameter_entities)?;
+        self.bind_parameters(parameter_entities, &[])?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
     }
 
@@ -536,6 +556,23 @@ impl Builder<'_, '_> {
             };
             (owner, callable, Some(value))
         };
+        let (lent, loan) = self.lend_callable_owner(owner, callable, view, root_span, span)?;
+        Ok((lent, vec![loan, lent], read_arg))
+    }
+
+    /// Borrow the already-formed concrete environment without recreating or transferring it.
+    pub(super) fn lend_callable_owner(
+        &mut self,
+        owner: Slot,
+        callable: SsaTypeId,
+        view: SsaTypeId,
+        root_span: Span,
+        span: Span,
+    ) -> Result<(Slot, Slot), LoweringError> {
+        let view_loan = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: view,
+        };
         let place = self.value(
             ROp::RootPlace { owner },
             EntityType::Place(callable),
@@ -553,7 +590,7 @@ impl Builder<'_, '_> {
             root_span,
         )?;
         let lent = self.value(ROp::CallableViewOf { source: loan }, view_loan, span)?;
-        Ok((lent, vec![loan, lent], read_arg))
+        Ok((lent, loan))
     }
 
     pub(super) fn form_known_function(
@@ -620,10 +657,23 @@ impl Builder<'_, '_> {
             )?
         } else {
             let mut captures = Vec::with_capacity(callable.captures.len());
+            let mut parent = None;
             for capture in &callable.captures {
-                captures.push(self.capture_operand(capture, span)?);
+                if let Some(view) = capture.captured_view {
+                    if callable.captures.len() != 1 || self.shared_wrapper_parent.is_some() {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    }
+                    let (source, drop) =
+                        self.shared_wrapper_binding(lambda, capture.symbol, span)?;
+                    let (view, loan) =
+                        self.lend_callable_owner(source, capture.ty, view, span, span)?;
+                    parent = Some((loan, drop));
+                    captures.push(view);
+                } else {
+                    captures.push(self.capture_operand(capture, span)?);
+                }
             }
-            self.value(
+            let wrapper = self.value(
                 ROp::ClosureConstruct {
                     closure: callable.callable,
                     thunk: callable.thunk,
@@ -631,7 +681,11 @@ impl Builder<'_, '_> {
                 },
                 ty,
                 span,
-            )?
+            )?;
+            if let Some((loan, drop)) = parent {
+                self.shared_wrapper_parent = Some((loan, drop));
+            }
+            wrapper
         };
         self.temporaries.insert(self.unit(lambda), slot);
         Ok(slot)
@@ -670,15 +724,13 @@ impl Builder<'_, '_> {
                     span,
                 )
             }
-            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
-                if let Some(loan) = self.borrowed.get(&symbol).copied() {
-                    return self.value(ROp::ReadLoan { loan }, EntityType::Value(capture.ty), span);
-                }
-                self.bindings
-                    .get(&symbol)
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-            }
+            (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => copy_capture_operand(
+                self.borrowed.get(&symbol).copied(),
+                self.bindings.get(&symbol).copied(),
+                capture.ty,
+                span,
+                |op, ty, span| self.value(op, ty, span),
+            ),
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                 self.sync_dead();
                 self.dead.insert(symbol);

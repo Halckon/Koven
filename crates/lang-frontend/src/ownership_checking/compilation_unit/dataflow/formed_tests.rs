@@ -199,7 +199,7 @@ fn with_checker_phase<T>(
             checker.check_item(root, State::default()).unwrap();
         }
     }
-    assert!(checker.primitive_deferred.is_empty());
+    assert!(checker.checker_deferred.is_empty());
     inspect(&mut checker)
 }
 

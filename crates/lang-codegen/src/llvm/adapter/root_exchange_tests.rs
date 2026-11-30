@@ -415,21 +415,15 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             .declare_functions()
             .expect("function declarations");
         let function = &module.functions[0];
-        let llvm_function = module_lowerer.functions[&function.id];
+        let declaration = &module_lowerer.functions[&function.id];
         let dependencies = FunctionDependencies {
             type_map: &module_lowerer.type_map,
             runtime: &module_lowerer.runtime,
             functions: &module_lowerer.functions,
             debug: None,
         };
-        let mut lowerer = FunctionLowerer::new(
-            &context,
-            &llvm,
-            module,
-            function,
-            llvm_function,
-            dependencies,
-        );
+        let mut lowerer =
+            FunctionLowerer::new(&context, &llvm, module, function, declaration, dependencies);
         lowerer.create_blocks_and_parameters().expect("blocks");
         lowerer
             .builder
@@ -738,3 +732,5 @@ fn field_exchange_moves_all_native_storage_without_drop_or_runtime_calls() {
         }
     }
 }
+
+mod native_abi;

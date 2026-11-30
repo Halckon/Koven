@@ -23,7 +23,9 @@ pub use snapshot::{
 pub struct CleanupConditionId(usize);
 
 impl CleanupConditionId {
+    #[cfg(test)]
     pub(crate) const ALWAYS: Self = Self(0);
+    #[cfg(test)]
     pub(crate) const NEVER: Self = Self(1);
 
     /// 返回条件表中的索引；身份只在所属产物中有效。
@@ -183,6 +185,7 @@ impl Default for CleanupConditions {
 
 impl CleanupConditions {
     /// 相同根与捕获位置路径复用一个稳定地址身份。
+    #[cfg(test)]
     pub(crate) fn register_instance_address(
         &mut self,
         root: CleanupOwnerValueId,
@@ -262,6 +265,7 @@ impl CleanupConditions {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn register_capture_slot(
         &mut self,
         environment: CleanupOwnerValueId,
@@ -283,6 +287,7 @@ impl CleanupConditions {
         slot
     }
 
+    #[cfg(test)]
     pub(crate) fn register_phi_capture_slot(
         &mut self,
         environment: CleanupOwnerValueId,
@@ -330,6 +335,7 @@ impl CleanupConditions {
     }
 
     /// 分配独立选择，不能按 AST 去重，否则旧 owner 与新 RHS 会互相覆盖。
+    #[cfg(test)]
     fn allocate_selector(&mut self, layout: CleanupSelector) -> CleanupSelectorId {
         let selector = CleanupSelectorId(self.selectors.len());
         self.selectors.push(layout);
@@ -338,6 +344,7 @@ impl CleanupConditions {
 
     /// Typed control 提供分支布局；公式须带可达前提，不能单独查询未执行子分支。
     /// 相同身份的源码范围和分支数量必须一致。
+    #[cfg(test)]
     pub(crate) fn branch(
         &mut self,
         control: ExpressionId,
@@ -348,6 +355,7 @@ impl CleanupConditions {
         self.control_selection(control, origin, count, selected, CleanupSelection::Branch)
     }
 
+    #[cfg(test)]
     pub(crate) fn when_alternative(
         &mut self,
         control: ExpressionId,
@@ -366,6 +374,7 @@ impl CleanupConditions {
     }
 
     /// 对静态来源槽分配独立的运行时存在标记；分配不代表任何入边已初始化。
+    #[cfg(test)]
     pub(crate) fn iteration_presence(
         &mut self,
         statement: StatementId,
@@ -395,6 +404,7 @@ impl CleanupConditions {
     }
 
     /// 每次释放独立分配查询位；由同点 TestLastCaptureLoan 动作在所有 loan end 后写入。
+    #[cfg(test)]
     pub(crate) fn last_capture_loan(
         &mut self,
         owner: CleanupOwnerValueId,
@@ -412,6 +422,7 @@ impl CleanupConditions {
         (selector, condition)
     }
 
+    #[cfg(test)]
     fn control_selection(
         &mut self,
         control: ExpressionId,
@@ -442,6 +453,7 @@ impl CleanupConditions {
         self.selector_branch(selector, selected)
     }
 
+    #[cfg(test)]
     fn selector_branch(
         &mut self,
         selector: CleanupSelectorId,
@@ -456,6 +468,7 @@ impl CleanupConditions {
         Some(self.choice(selector, branches))
     }
 
+    #[cfg(test)]
     pub(crate) fn and(
         &mut self,
         left: CleanupConditionId,
@@ -464,6 +477,7 @@ impl CleanupConditions {
         self.combine(left, right, true)
     }
 
+    #[cfg(test)]
     pub(crate) fn or(
         &mut self,
         left: CleanupConditionId,
@@ -472,6 +486,7 @@ impl CleanupConditions {
         self.combine(left, right, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn not(&mut self, condition: CleanupConditionId) -> CleanupConditionId {
         match self.nodes[condition.index()].clone() {
             CleanupCondition::Always => CleanupConditionId::NEVER,
@@ -486,6 +501,7 @@ impl CleanupConditions {
         }
     }
 
+    #[cfg(test)]
     fn choice(
         &mut self,
         selector: CleanupSelectorId,
@@ -506,6 +522,7 @@ impl CleanupConditions {
         id
     }
 
+    #[cfg(test)]
     fn combine(
         &mut self,
         left: CleanupConditionId,

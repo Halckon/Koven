@@ -2,6 +2,7 @@
 
 use crate::{
     ast::ExpressionId,
+    diagnostic::codes,
     name_resolution::{Namespace, SourceUnitId, SymbolKind, UnitReferenceTarget},
     parser::{AssignmentOperator, Expression},
     source::Span,
@@ -22,6 +23,98 @@ pub(super) struct AssignmentExpression {
 }
 
 impl BodyChecker<'_> {
+    fn check_container_assignment(
+        &mut self,
+        source: SourceUnitId,
+        assignment: &AssignmentExpression,
+        return_type: UnitTypeId,
+    ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
+        let &AssignmentExpression {
+            target,
+            operator,
+            operator_span,
+            ..
+        } = assignment;
+        let target_result = self.check_expression(source, target, None, None, return_type)?;
+        if let Some((container, element)) = self.sequential_element_contract(source, target) {
+            let mut valid = container.elements_are_mutable();
+            if !valid {
+                self.emit(
+                    codes::IMMUTABLE_CONTAINER_PLACE,
+                    "List element place is read-only",
+                    operator_span,
+                )?;
+            }
+            let value_result = self.check_container_assignment_value(
+                source,
+                assignment,
+                target_result,
+                Some(element),
+                return_type,
+            )?;
+            valid &= !self.is_error(value_result.ty) && !self.is_deferred(value_result.ty);
+            if operator != AssignmentOperator::Assign && !self.is_numeric(element) {
+                self.emit(
+                    codes::INVALID_OPERAND_TYPES,
+                    "compound element assignment requires a numeric element type",
+                    operator_span,
+                )?;
+                valid = false;
+            }
+            return Ok(Some(ExpressionCheck {
+                ty: if valid {
+                    self.builtin(BuiltinType::Unit)
+                } else {
+                    self.error_type()
+                },
+                falls_through: value_result.falls_through,
+            }));
+        }
+        if self.is_read_only_container_size(source, target)? {
+            let value_result = self.check_container_assignment_value(
+                source,
+                assignment,
+                target_result,
+                None,
+                return_type,
+            )?;
+            self.emit(
+                codes::IMMUTABLE_CONTAINER_PLACE,
+                "container size is read-only",
+                operator_span,
+            )?;
+            return Ok(Some(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: value_result.falls_through,
+            }));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn check_container_assignment_value(
+        &mut self,
+        source: SourceUnitId,
+        assignment: &AssignmentExpression,
+        target_result: ExpressionCheck,
+        expected: Option<UnitTypeId>,
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let target_completes =
+            self.has_pending_expression_exit(source, assignment.target, target_result)?;
+        let mut value =
+            self.check_loop_paths(target_result.falls_through, target_completes, |checker| {
+                checker.check_expression(source, assignment.value, expected, None, return_type)
+            })?;
+        let completes = target_completes
+            && self.has_pending_expression_exit(source, assignment.value, value)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, assignment.expression)),
+            completes,
+        );
+        value.falls_through &= target_result.falls_through;
+        Ok(value)
+    }
+
     pub(super) fn check_assignment(
         &mut self,
         source: SourceUnitId,
@@ -32,12 +125,10 @@ impl BodyChecker<'_> {
             expression,
             target,
             operator,
-            operator_span,
             value,
+            ..
         } = assignment;
-        if let Some(result) =
-            self.check_map_assignment(source, target, operator, operator_span, value, return_type)?
-        {
+        if let Some(result) = self.check_map_assignment(source, &assignment, return_type)? {
             if !self.is_error(result.ty)
                 && self
                     .parts
@@ -52,14 +143,7 @@ impl BodyChecker<'_> {
             }
             return Ok(result);
         }
-        if let Some(result) = self.check_container_assignment(
-            source,
-            target,
-            operator,
-            operator_span,
-            value,
-            return_type,
-        )? {
+        if let Some(result) = self.check_container_assignment(source, &assignment, return_type)? {
             return Ok(result);
         }
         let target_result = self.check_expression(source, target, None, None, return_type)?;
@@ -109,7 +193,23 @@ impl BodyChecker<'_> {
                 falls_through,
             });
         };
-        let target_pending = self.storage_value_is_pending(UnitExpressionId::new(source, target));
+        let target_id = UnitExpressionId::new(source, target);
+        let mut target_pending = self.storage_value_is_pending(target_id);
+        if target_pending
+            && operator == AssignmentOperator::Assign
+            && !self.contains_unresolved_call_type(target_type)
+            && self.is_root_assignment_name(source, target)?
+            && self
+                .pending_flow_key(source, target)
+                .is_some_and(|key| self.flow_versions.tracks_mutable(key))
+        {
+            // A plain replacement checks the storage location, not its old value.
+            self.parts
+                .storage_recovery
+                .pending_values
+                .remove(&target_id);
+            target_pending = false;
+        }
         let value_id = UnitExpressionId::new(source, value);
         let replacement_pending =
             self.replacement_value_pending(value_id, value_result.ty, deferred);
@@ -120,12 +220,16 @@ impl BodyChecker<'_> {
             && checks_storage
             && let Some(key) = self.pending_flow_key(source, target)
         {
-            self.flow_versions.replace_pending(
-                key,
-                replacement_pending
-                    || self.contains_unresolved_call_type(target_type)
-                    || operator != AssignmentOperator::Assign && target_pending,
-            );
+            let unresolved_target = self.contains_unresolved_call_type(target_type);
+            let pending = replacement_pending
+                || unresolved_target
+                || operator != AssignmentOperator::Assign && target_pending;
+            self.flow_versions.replace_pending(key, pending);
+            if pending {
+                let origin = (operator == AssignmentOperator::Assign && !unresolved_target)
+                    .then_some(value_id);
+                self.note_pending_mutable_origin(key, origin);
+            }
         }
         if (operator != AssignmentOperator::Assign && !integer_statement)
             || self.is_deferred(target_result.ty)

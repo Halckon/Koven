@@ -2,6 +2,8 @@
 //! ownership facts plus AST construct kinds; it never runs lowering. Anything outside
 //! the subset keeps the existing per-family path.
 mod callable;
+mod callback_prefix;
+mod conditional_alias;
 mod container;
 #[cfg(test)]
 mod drop_scan_scope_probe;
@@ -13,11 +15,13 @@ mod map;
 pub(super) mod named_route;
 mod nullable_when;
 mod owned_receiver_sequence_route;
+mod pending_callback_exit;
 mod range_borrow;
 #[cfg(test)]
 mod reference_scaling_probe;
 mod scalar_text;
 mod when_control;
+mod while_route;
 mod whole_nominal_exit;
 use control::LoopRoute;
 pub(super) use control::accepts;
@@ -49,8 +53,15 @@ struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     /// Parameters and locals declared so far, with whether they are `var`.
     known: BTreeSet<UnitSymbolId>,
+    storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
+    shared_capture_bindings: BTreeMap<UnitSymbolId, UnitExpressionId>,
+    callback_transfer_drops: BTreeMap<
+        (UnitExpressionId, UnitExpressionId),
+        lang_frontend::ownership_checking::UnitDropFact,
+    >,
+    named_callable_backings: BTreeMap<UnitExpressionId, [UnitSymbolId; 2]>,
     /// Concrete SSA type of each local callable binding.
     callable_ssa_types: BTreeMap<UnitSymbolId, crate::ssa::model::SsaTypeId>,
     /// Expressions lowered in branch form, whose own drop points are never emitted.
@@ -71,7 +82,7 @@ struct Checker<'i, 'a> {
     /// A validated local destructuring in this callable requires refinement.
     has_local_destructuring: bool,
     /// A temporary sequential source can refine only in an already migrated scope.
-    has_temporary_sequential_for: bool,
+    has_temporary_for_requiring_anchor: bool,
     /// A reached When that cannot be lowered on the ordinary route.
     has_refine_only_when: bool,
     /// A validated function-value call needs the refinement callable ABI.
@@ -101,7 +112,11 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     let mut checker = Checker {
         inputs,
         known,
+        storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
+        shared_capture_bindings: BTreeMap::new(),
+        callback_transfer_drops: BTreeMap::new(),
+        named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
         temporary_field_parents: BTreeSet::new(),
@@ -112,7 +127,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         loops: 0,
         migrated: false,
         has_local_destructuring: false,
-        has_temporary_sequential_for: false,
+        has_temporary_for_requiring_anchor: false,
         has_refine_only_when: false,
         has_function_value_call: false,
         loop_route,
@@ -124,6 +139,61 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         view_symbols: BTreeSet::new(),
         string_when_reads: BTreeSet::new(),
     };
+    if let RefineBody::Lambda(parent) = &inputs.body
+        && parent.environment.is_some()
+        && let [field] = parent.captures.as_slice()
+        && field.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Owned
+        && field.storage == field.target
+        && field.callable_view.is_some()
+        && inputs.callables.len() == 1
+        && let Some(child) = inputs.callables.values().next()
+        && let [borrow] = child.captures.as_slice()
+        && borrow.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+        && borrow.effect == lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+        && borrow.checked_callable_layout
+        && borrow.captured_view.is_none()
+        && borrow.symbol == field.symbol
+        && borrow.ty == field.target
+    {
+        checker
+            .callable_ssa_types
+            .insert(field.symbol, field.target);
+    }
+    if let RefineBody::Lambda(parent) = &inputs.body
+        && parent.environment.is_some()
+        && let [first, second] = parent.captures.as_slice()
+        && first.symbol != second.symbol
+        && inputs.callables.len() == 1
+        && let Some(child) = inputs.callables.values().next()
+        && child.captures.len() == 2
+        && parent.captures.iter().all(|field| {
+            field.mode == lang_frontend::ownership_checking::ClosureCaptureMode::Owned
+                && field.storage == field.target
+                && field.callable_view.is_some()
+                && child
+                    .captures
+                    .iter()
+                    .filter(|borrow| {
+                        borrow.symbol == field.symbol
+                            && borrow.ty == field.target
+                            && borrow.mode
+                                == lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                            && borrow.effect
+                                == lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+                            && borrow.checked_callable_layout
+                            && borrow.captured_view.is_none()
+                    })
+                    .count()
+                    == 1
+        })
+    {
+        checker.callable_ssa_types.extend(
+            parent
+                .captures
+                .iter()
+                .map(|field| (field.symbol, field.target)),
+        );
+    }
     let mut signature_types: Vec<_> = inputs
         .parameters
         .iter()
@@ -160,6 +230,23 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     }) {
         checker.migrated = true;
     }
+    let pending_owned_parameter = inputs
+        .source_plan
+        .source(inputs.source_token)
+        .filter(|key| inputs.source_plan.is_pending_owned_instance(key))
+        .and_then(
+            |_| match (inputs.parameters.as_slice(), inputs.modes.as_slice()) {
+                ([owner, _], [ParameterMode::Value, ParameterMode::Borrow])
+                    if inputs.receiver.is_none() =>
+                {
+                    Some(*owner)
+                }
+                _ => None,
+            },
+        );
+    if let Some(owner) = pending_owned_parameter {
+        checker.callables.insert(owner);
+    }
     // Copyable Borrow parameters are read by copy, except String when subjects read the
     // loan. An Inout parameter's storage is accessed through the caller's exclusive loan.
     let signature = inputs.parameters.len() == inputs.modes.len()
@@ -171,6 +258,15 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 checker.symbol_type(*symbol).is_some_and(|ty| {
                     // ADR-0034: a Borrow function parameter is a callable view.
                     (checker.unit(ty) && *mode != ParameterMode::Inout)
+                        || (pending_owned_parameter == Some(*symbol)
+                            && *mode == ParameterMode::Value
+                            && matches!(
+                                checker.kind(ty),
+                                Some(UnitTypeKind::Function {
+                                    move_only: true,
+                                    ..
+                                })
+                            ))
                         || (*mode == ParameterMode::Borrow && checker.view_function(ty))
                         || checker.storage_type(ty)
                             && match mode {
@@ -249,7 +345,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         && (loop_route == LoopRoute::Existing
             || checker.loop_route == LoopRoute::Verified
                 && (checker.has_local_destructuring || checker.has_refine_only_when))
-        && (!checker.has_temporary_sequential_for
+        && (!checker.has_temporary_for_requiring_anchor
             || checker.has_local_destructuring
             || checker.has_refine_only_when
             || checker.has_function_value_call
@@ -262,8 +358,12 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || checker.imported_receiver_route().is_some()
             || checker.owned_receiver_sequence_route().is_some()
             || checker.bounded_named_call().is_some()
+            || checker.bounded_named_class_call().is_some()
             || checker.bounded_temporary_call().is_some()
-            || checker.linear_scalar_body());
+            || checker.linear_scalar_body()
+            || checker.direct_owned_parameter_identity()
+            || checker.empty_owned_class_sink()
+            || checker.closed_string_binary_return());
     (accepted, signature && checker.loop_route_retry)
 }
 
@@ -299,7 +399,11 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker {
         inputs,
         known: BTreeSet::new(),
+        storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
+        shared_capture_bindings: BTreeMap::new(),
+        callback_transfer_drops: BTreeMap::new(),
+        named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
         temporary_field_parents: BTreeSet::new(),
@@ -310,7 +414,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         loops: 0,
         migrated: false,
         has_local_destructuring: false,
-        has_temporary_sequential_for: false,
+        has_temporary_for_requiring_anchor: false,
         has_refine_only_when: false,
         has_function_value_call: false,
         loop_route: LoopRoute::Existing,
@@ -544,7 +648,7 @@ impl Checker<'_, '_> {
             && typed.string_operation(id).is_none()
             && typed.rc_operation(id).is_none()
             && typed.range_size(id).is_none()
-            && typed.nullable_when(id).is_none()
+            && self.inputs.nullable_when_descriptor(id).is_none()
             && !self.has_container_fact(expression)
     }
 
@@ -591,6 +695,73 @@ impl Checker<'_, '_> {
             Statement::Block { elements }
             | Statement::ControlBody { elements }
             | Statement::LambdaBody { elements } => {
+                let scope = lang_frontend::type_checking::UnitStatementId::new(
+                    self.inputs.source_unit,
+                    statement,
+                );
+                if let Some(receipt) = self
+                    .inputs
+                    .previous_choices
+                    .and_then(|plans| plans.get(&scope))
+                    .cloned()
+                {
+                    return self.previous_choice_scope(scope, &elements, &receipt);
+                }
+                if let Some(proof) = self.inputs.owned.comma_when_cleanup(scope) {
+                    use crate::ssa::refine::conditional_alias::alias_if;
+                    let [first, gate] = proof.selectors();
+                    let gate_condition = self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(gate.expression())
+                        .ok()
+                        .and_then(|node| alias_if(node.payload()))
+                        .map(|(selected, _)| selected);
+                    let ok = scope == proof.scope()
+                        && elements.iter().copied().eq(proof
+                            .statements()
+                            .map(lang_frontend::type_checking::UnitStatementId::statement))
+                        && self.expression(first.expression())
+                        && gate_condition.is_some_and(|id| self.expression(id))
+                        && proof
+                            .paths()
+                            .iter()
+                            .all(|path| self.callable_value_expr(path.formation().expression()));
+                    self.migrated |= ok;
+                    return ok;
+                }
+                if self.inputs.owned.previous_pick_cleanup(scope).is_some() {
+                    return self.previous_pick_scope(scope, &elements);
+                }
+                if self.inputs.owned.conditional_alias_cleanup(scope).is_some() {
+                    return self.conditional_alias_scope(scope, &elements);
+                }
+                if self.inputs.owned.nested_callable_cleanup(scope).is_some() {
+                    return self.nested_callable_scope(scope, &elements);
+                }
+                if self
+                    .inputs
+                    .owned
+                    .owned_conditional_alias_cleanup(scope)
+                    .is_some()
+                {
+                    return self.owned_conditional_alias_scope(scope, &elements);
+                }
+                if self
+                    .inputs
+                    .owned
+                    .replacement_choice_cleanup(scope)
+                    .is_some()
+                {
+                    return self.replacement_choice_scope(scope, &elements);
+                }
+                if super::common_backing_preflight::outer_scope(self.inputs) == Some(scope)
+                    && self.inputs.owned.common_backing_cleanup(scope).is_some()
+                {
+                    return self.common_backing_replacement_scope(scope, &elements);
+                }
                 let mut iter = elements.into_iter();
                 while let Some(element) = iter.next() {
                     if !self.statement(element) {
