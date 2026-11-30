@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cleanup;
+pub mod field_values;
 pub mod graph;
 pub mod input;
 mod loan;
