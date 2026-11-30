@@ -1,15 +1,8 @@
 //! 同源、直线正常返回流中的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
 use super::Proof;
 use crate::Failure;
+pub use crate::input::ValueParameter;
 use crate::input::{Argument, Mode, Span, TypeClass};
-
-#[derive(Clone, Copy, Debug)]
-pub struct ValueParameter {
-    pub ty: usize,
-    pub mode: Mode,
-    /// 已选消费调用的整个形参声明。
-    pub span: Span,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
