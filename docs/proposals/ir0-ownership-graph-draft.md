@@ -153,6 +153,8 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 独立 L0 另用[直接构造的图](../../scripts/tests/test_ir1_reborrow.py)验证单层整值重借。父独占 loan 在所有可达前驱都须有效，才可授予同根的子 Shared 或 Exclusive 权限。子借用的冲突检查仅跳过授予它权限的父 loan，仍检查活跃兄弟。父先结束或父子根不同归错图。`Inout` 重借的返回延续与真实类型化 Unit 的重借输入另行验收。
 
+共享父借用可继续授予同根的单层 Shared。即使调用者的原槽为 `var`，从 Shared 父借用请求 Exclusive 仍报 `LOAN_IMMUTABLE`。[原生对照语料](../../scripts/loan_kernel/differential_cases/shared-parent-reborrow.ko)从同一父借用读取两次，两个固定编译器均输出两次 `original`，接着输出 `done` 和析构的 `original`。把第一次读取改成 `edit(&held)`，两者均在 `&` 报 L0134，两个标签分别指向 `held` 的声明和选中的 `inout` 形参。再将父形参及调用实参改为独占，替换成功，输出顺序为 `original → replacement → done → replacement`。运行 `python3 -m scripts.tests.test_ir1_reborrow --compiler <kovenc>` 可重放三例。多层或带投影的普通重借仍在此切片范围外。
+
 [整值接收者探针](../../scripts/loan_kernel/ir1_receiver_calls.py)对照固定 `kovenc` 与独立图。接收者先取得独占准入并保留权限，实参期间结束的临时共享读允许激活，持续到激活的共享实参和求值期间的整值移动均被拒绝。三例判定一致，两条拒绝均核对冲突实参与接收者的字节区间。另有固定编译器对照和图测试确认，保留前已存在的同根共享 loan 会在创建保留时阻止接收者取得权限。探针限整值可变接收者和普通返回。
 
 [单来源借用返回探针](../../scripts/loan_kernel/ir1_borrow_returns.py)把声明来源、实际返回 Place 与已解析的形参到 loan 映射分别给图。被调方逐条检查可达正常返回。调用方在唯一正常边延续已选实参、建立子 loan 并结束无关实参，最后使用后依次结束子 loan 与来源 loan。固定 `kovenc` 与图在五例中判定一致，三条拒绝同时核对主次锚点。错绑子 loan、漏列参数、延迟结束无关实参或过早结束结果均归错图。当前范围是直接 `Borrow` 参数或其一层字段，以及每臂直接返回的分支。中立语料提供已解析的调用和形参身份，真实类型化 Unit、包装转发和 `Inout` 来源另行取证；旧析构验证和挂起帧布局显式拒绝此类图。
