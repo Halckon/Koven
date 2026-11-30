@@ -30,6 +30,7 @@ fn checked(blocks: Vec<Block>) -> Checked {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true
             };
             2

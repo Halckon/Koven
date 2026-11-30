@@ -25,6 +25,7 @@ fn input(blocks: Vec<Block>) -> Input {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true
             };
             3
