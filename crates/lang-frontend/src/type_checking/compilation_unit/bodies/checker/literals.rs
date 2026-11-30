@@ -104,15 +104,21 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
         negative: bool,
     ) -> Result<UnitTypeId, CompilationUnitTypeError> {
+        let expected_builtin = expected.and_then(|ty| {
+            let inner = match self.signatures.types().get(ty) {
+                Some(UnitTypeKind::Nullable(inner)) => *inner,
+                _ => ty,
+            };
+            self.builtin_kind(inner)
+        });
         let selected = match literal {
             LiteralKind::Integer(kind) => {
                 let text = self.sources.slice(span).map_err(TypeCheckingError::from)?;
                 let magnitude = crate::type_checking::integer_literal_magnitude(text, kind);
                 let selected = match kind {
                     IntegerLiteralKind::Unsuffixed => {
-                        let expected = expected
-                            .and_then(|ty| self.builtin_kind(ty))
-                            .filter(|builtin| is_signed_integer(*builtin));
+                        let expected =
+                            expected_builtin.filter(|builtin| is_signed_integer(*builtin));
                         if let Some(expected) = expected {
                             magnitude
                                 .filter(|value| fits_signed_integer(*value, expected, negative))
@@ -136,9 +142,8 @@ impl BodyChecker<'_> {
                         .filter(|value| fits_signed_integer(*value, BuiltinType::Long, negative))
                         .map(|_| BuiltinType::Long),
                     IntegerLiteralKind::Unsigned => {
-                        let expected = expected
-                            .and_then(|ty| self.builtin_kind(ty))
-                            .filter(|builtin| is_unsigned_integer(*builtin));
+                        let expected =
+                            expected_builtin.filter(|builtin| is_unsigned_integer(*builtin));
                         if negative {
                             None
                         } else if let Some(expected) = expected {

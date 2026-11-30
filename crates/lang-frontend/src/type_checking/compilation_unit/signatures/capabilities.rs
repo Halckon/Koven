@@ -25,10 +25,41 @@ enum CapabilityState {
     Error,
 }
 
-#[derive(Clone)]
-struct InlineTarget {
+struct CapabilityFrame<'a> {
+    parent: Option<&'a CapabilityFrame<'a>>,
     declaration: DeclarationId,
-    substitutions: BTreeMap<UnitSymbolId, UnitTypeId>,
+    bindings: BTreeMap<UnitSymbolId, UnitTypeId>,
+}
+
+impl<'a> CapabilityFrame<'a> {
+    fn contains(mut frame: Option<&'a Self>, declaration: DeclarationId) -> bool {
+        while let Some(node) = frame {
+            if node.declaration == declaration {
+                return true;
+            }
+            frame = node.parent;
+        }
+        false
+    }
+
+    fn lookup(
+        mut frame: Option<&'a Self>,
+        symbol: UnitSymbolId,
+    ) -> Option<(UnitTypeId, Option<&'a Self>)> {
+        while let Some(node) = frame {
+            if let Some(&actual) = node.bindings.get(&symbol) {
+                return Some((actual, node.parent));
+            }
+            frame = node.parent;
+        }
+        None
+    }
+}
+
+struct InlineTarget<'a> {
+    declaration: DeclarationId,
+    parent: Option<&'a CapabilityFrame<'a>>,
+    bindings: BTreeMap<UnitSymbolId, UnitTypeId>,
 }
 
 #[derive(Clone, Copy)]
@@ -206,14 +237,12 @@ impl SignatureCollector<'_> {
             if invalid.contains(&root) {
                 continue;
             }
-            let substitutions = self.identity_substitutions(root)?;
-            match self.walk_inline_layout(
-                root,
-                &substitutions,
-                &mut Vec::new(),
-                &mut Vec::new(),
-                &invalid,
-            )? {
+            let frame = CapabilityFrame {
+                parent: None,
+                declaration: root,
+                bindings: BTreeMap::new(),
+            };
+            match self.walk_inline_layout(&frame, &mut Vec::new(), &mut Vec::new(), &invalid)? {
                 LayoutWalk::Finite => {}
                 LayoutWalk::ReachesInvalid => {
                     invalid.insert(root);
@@ -227,45 +256,28 @@ impl SignatureCollector<'_> {
         Ok(invalid)
     }
 
-    fn identity_substitutions(
-        &self,
-        nominal: DeclarationId,
-    ) -> Result<BTreeMap<UnitSymbolId, UnitTypeId>, CompilationUnitTypeError> {
-        self.nominals[&nominal]
-            .type_parameters()
-            .iter()
-            .map(|parameter| {
-                self.symbol_types
-                    .get(parameter)
-                    .copied()
-                    .map(|ty| (*parameter, ty))
-                    .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)
-            })
-            .collect()
-    }
-
     fn walk_inline_layout(
         &self,
-        nominal: DeclarationId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        frame: &CapabilityFrame<'_>,
         path: &mut Vec<DeclarationId>,
         edges: &mut Vec<InlineEdge>,
         invalid: &BTreeSet<DeclarationId>,
     ) -> Result<LayoutWalk, CompilationUnitTypeError> {
-        path.push(nominal);
-        for (component, span) in self.inline_components(nominal)? {
-            let Some(target) = self.inline_target(component, substitutions) else {
+        path.push(frame.declaration);
+        for (component, span) in self.inline_components(frame.declaration)? {
+            let Some(target) = self.inline_target(component, Some(frame)) else {
                 continue;
             };
             let edge = InlineEdge {
-                from: nominal,
+                from: frame.declaration,
                 to: target.declaration,
                 span,
             };
-            if let Some(position) = path
-                .iter()
-                .position(|candidate| *candidate == target.declaration)
-            {
+            if CapabilityFrame::contains(target.parent, target.declaration) {
+                let position = path
+                    .iter()
+                    .rposition(|candidate| *candidate == target.declaration)
+                    .unwrap_or(0);
                 let mut cycle_edges = edges[position..].to_vec();
                 cycle_edges.push(edge);
                 let affected = path.clone();
@@ -280,13 +292,12 @@ impl SignatureCollector<'_> {
                 return Ok(LayoutWalk::ReachesInvalid);
             }
             edges.push(edge);
-            let result = self.walk_inline_layout(
-                target.declaration,
-                &target.substitutions,
-                path,
-                edges,
-                invalid,
-            )?;
+            let next = CapabilityFrame {
+                parent: target.parent,
+                declaration: target.declaration,
+                bindings: target.bindings,
+            };
+            let result = self.walk_inline_layout(&next, path, edges, invalid)?;
             edges.pop();
             if !matches!(result, LayoutWalk::Finite) {
                 path.pop();
@@ -347,20 +358,17 @@ impl SignatureCollector<'_> {
         Ok(components)
     }
 
-    fn inline_target(
+    fn inline_target<'a>(
         &self,
         mut ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-    ) -> Option<InlineTarget> {
-        let mut seen_parameters = BTreeSet::new();
+        mut frame: Option<&'a CapabilityFrame<'a>>,
+    ) -> Option<InlineTarget<'a>> {
         loop {
             match self.types.get(ty)? {
                 UnitTypeKind::TypeParameter(symbol) => {
-                    let actual = substitutions.get(symbol).copied()?;
-                    if actual == ty || !seen_parameters.insert(*symbol) {
-                        return None;
-                    }
+                    let (actual, parent) = CapabilityFrame::lookup(frame, *symbol)?;
                     ty = actual;
+                    frame = parent;
                 }
                 UnitTypeKind::Nullable(inner) => ty = *inner,
                 UnitTypeKind::Nominal {
@@ -374,17 +382,15 @@ impl SignatureCollector<'_> {
                     ) {
                         return None;
                     }
-                    let mut child = substitutions.clone();
-                    child.extend(
-                        descriptor
+                    return Some(InlineTarget {
+                        declaration: *declaration,
+                        parent: frame,
+                        bindings: descriptor
                             .type_parameters()
                             .iter()
                             .copied()
-                            .zip(arguments.iter().copied()),
-                    );
-                    return Some(InlineTarget {
-                        declaration: *declaration,
-                        substitutions: child,
+                            .zip(arguments.iter().copied())
+                            .collect(),
                     });
                 }
                 _ => return None,
@@ -456,20 +462,12 @@ impl SignatureCollector<'_> {
                 {
                     let bound = self.type_parameters[&parameter].bound();
                     let state = match bound {
-                        UnitTypeParameterBound::Capability(Capability::Copyable) => self
-                            .copyability(
-                                argument,
-                                &BTreeMap::new(),
-                                &mut BTreeSet::new(),
-                                invalid_inline,
-                            ),
-                        UnitTypeParameterBound::Capability(Capability::Transferable) => self
-                            .transferability(
-                                argument,
-                                &BTreeMap::new(),
-                                &mut BTreeSet::new(),
-                                invalid_inline,
-                            ),
+                        UnitTypeParameterBound::Capability(Capability::Copyable) => {
+                            self.copyability(argument, None, invalid_inline)
+                        }
+                        UnitTypeParameterBound::Capability(Capability::Transferable) => {
+                            self.transferability(argument, None, invalid_inline)
+                        }
                         UnitTypeParameterBound::Capability(Capability::Hashable) => {
                             if self.has_unbound_external_head(argument) {
                                 CapabilityState::Unknown
@@ -526,8 +524,7 @@ impl SignatureCollector<'_> {
     fn copyability(
         &self,
         ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
         invalid_inline: &BTreeSet<DeclarationId>,
     ) -> CapabilityState {
         match self.types.get(ty) {
@@ -552,28 +549,17 @@ impl SignatureCollector<'_> {
             Some(UnitTypeKind::Builtin(BuiltinType::String | BuiltinType::Any))
             | Some(UnitTypeKind::Function { .. })
             | Some(UnitTypeKind::Intrinsic { .. }) => CapabilityState::No,
-            Some(UnitTypeKind::Nullable(inner)) => {
-                self.copyability(*inner, substitutions, active, invalid_inline)
-            }
+            Some(UnitTypeKind::Nullable(inner)) => self.copyability(*inner, frame, invalid_inline),
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) => self.nominal_capability(
-                *declaration,
-                arguments,
-                substitutions,
-                active,
-                invalid_inline,
-                false,
-            ),
+            }) => self.nominal_capability(*declaration, arguments, frame, invalid_inline, false),
             Some(UnitTypeKind::EnumCase { root, .. }) => {
-                self.copyability(*root, substitutions, active, invalid_inline)
+                self.copyability(*root, frame, invalid_inline)
             }
             Some(UnitTypeKind::TypeParameter(symbol)) => {
-                if let Some(actual) = substitutions.get(symbol).copied()
-                    && actual != ty
-                {
-                    return self.copyability(actual, substitutions, active, invalid_inline);
+                if let Some((actual, parent)) = CapabilityFrame::lookup(frame, *symbol) {
+                    return self.copyability(actual, parent, invalid_inline);
                 }
                 match self
                     .type_parameters
@@ -598,8 +584,7 @@ impl SignatureCollector<'_> {
     fn transferability(
         &self,
         ty: UnitTypeId,
-        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
         invalid_inline: &BTreeSet<DeclarationId>,
     ) -> CapabilityState {
         match self.types.get(ty) {
@@ -626,7 +611,7 @@ impl SignatureCollector<'_> {
                 CapabilityState::No
             }
             Some(UnitTypeKind::Nullable(inner)) => {
-                self.transferability(*inner, substitutions, active, invalid_inline)
+                self.transferability(*inner, frame, invalid_inline)
             }
             Some(UnitTypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::Rc | IntrinsicTypeConstructor::View,
@@ -638,29 +623,20 @@ impl SignatureCollector<'_> {
                     .fold(CapabilityState::Yes, |state, argument| {
                         combine(
                             state,
-                            self.transferability(*argument, substitutions, active, invalid_inline),
+                            self.transferability(*argument, frame, invalid_inline),
                         )
                     })
             }
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) => self.nominal_capability(
-                *declaration,
-                arguments,
-                substitutions,
-                active,
-                invalid_inline,
-                true,
-            ),
+            }) => self.nominal_capability(*declaration, arguments, frame, invalid_inline, true),
             Some(UnitTypeKind::EnumCase { root, .. }) => {
-                self.transferability(*root, substitutions, active, invalid_inline)
+                self.transferability(*root, frame, invalid_inline)
             }
             Some(UnitTypeKind::TypeParameter(symbol)) => {
-                if let Some(actual) = substitutions.get(symbol).copied()
-                    && actual != ty
-                {
-                    return self.transferability(actual, substitutions, active, invalid_inline);
+                if let Some((actual, parent)) = CapabilityFrame::lookup(frame, *symbol) {
+                    return self.transferability(actual, parent, invalid_inline);
                 }
                 match self
                     .type_parameters
@@ -682,20 +658,18 @@ impl SignatureCollector<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn nominal_capability(
         &self,
         nominal: DeclarationId,
         arguments: &[UnitTypeId],
-        outer: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        active: &mut BTreeSet<DeclarationId>,
+        frame: Option<&CapabilityFrame<'_>>,
         invalid_inline: &BTreeSet<DeclarationId>,
         transferable: bool,
     ) -> CapabilityState {
         if invalid_inline.contains(&nominal) {
             return CapabilityState::Error;
         }
-        if !active.insert(nominal) {
+        if CapabilityFrame::contains(frame, nominal) {
             return if transferable {
                 CapabilityState::Yes
             } else {
@@ -703,19 +677,21 @@ impl SignatureCollector<'_> {
             };
         }
         let descriptor = &self.nominals[&nominal];
-        let result = match descriptor.kind() {
+        match descriptor.kind() {
             NominalKind::Class if !transferable => CapabilityState::No,
             NominalKind::Object => CapabilityState::No,
             NominalKind::Interface => CapabilityState::Error,
             NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass => {
-                let mut substitutions = outer.clone();
-                substitutions.extend(
-                    descriptor
+                let next = CapabilityFrame {
+                    parent: frame,
+                    declaration: nominal,
+                    bindings: descriptor
                         .type_parameters()
                         .iter()
                         .copied()
-                        .zip(arguments.iter().copied()),
-                );
+                        .zip(arguments.iter().copied())
+                        .collect(),
+                };
                 let components = if descriptor.kind() == NominalKind::EnumClass {
                     descriptor
                         .enum_cases()
@@ -735,21 +711,14 @@ impl SignatureCollector<'_> {
                         combine(
                             state,
                             if transferable {
-                                self.transferability(
-                                    component,
-                                    &substitutions,
-                                    active,
-                                    invalid_inline,
-                                )
+                                self.transferability(component, Some(&next), invalid_inline)
                             } else {
-                                self.copyability(component, &substitutions, active, invalid_inline)
+                                self.copyability(component, Some(&next), invalid_inline)
                             },
                         )
                     })
             }
-        };
-        active.remove(&nominal);
-        result
+        }
     }
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {

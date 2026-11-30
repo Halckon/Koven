@@ -735,7 +735,7 @@ impl Checker<'_> {
             } else {
                 &left_false
             };
-            self.flow_facts = extend_facts(&baseline, right_entry);
+            self.flow_facts = extend_facts(&self.types, &baseline, right_entry);
             let rhs_required = logical_rhs_is_required(self.ast(), left, operator)?;
             let mut baseline_versions = self.flow_versions.clone();
             if let Some((facts, versions)) = before

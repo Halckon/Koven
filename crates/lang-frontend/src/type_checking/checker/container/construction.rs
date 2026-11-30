@@ -48,7 +48,11 @@ impl Checker<'_> {
             .map(|type_ref| self.resolve_type_ref(type_ref))
             .transpose()?;
         let contextual = expected.and_then(|ty| {
-            self.container_parts(ty)
+            let inner = match self.kind(ty) {
+                TypeKind::Nullable(inner) => *inner,
+                _ => ty,
+            };
+            self.container_parts(inner)
                 .filter(|(expected_kind, _)| *expected_kind == kind)
                 .map(|(_, element)| element)
         });
