@@ -345,6 +345,36 @@ class KernelDifferential(unittest.TestCase):
             wrong_byte_end = {**location, "byte_end": 18}
             self.assertFalse(differential.matches_v1_location(wrong_byte_end, source, 2, token, b"move "))
 
+    def test_koven_lone_cr_in_a_block_comment_stays_on_the_same_source_line(self):
+        fixture = differential.CORPUS / "field-move-read-after-consume.ko"
+        raw = fixture.read_bytes().replace(b"number(pair.second)", "/*甲\r乙*/ number(pair.second)".encode())
+        for eol, start in ((b"\n", 246), (b"\r\n", 252)):
+            with self.subTest(eol=eol), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / fixture.name
+                source.write_bytes(raw.replace(b"\n", eol))
+                location = {"source": source.name, "start": {"line": 7, "column": 25},
+                            "end": {"line": 7, "column": 31}, "byte_start": start, "byte_end": start + 6}
+                self.assertTrue(differential.matches_v1_location(location, source, 7, b"second", b"pair."))
+                # 把注释中的 CR 当换行会伪造第 8 行的诊断，即使字节范围仍然正确。
+                wrong = {**location, "start": {"line": 8, "column": 17}, "end": {"line": 8, "column": 23}}
+                self.assertFalse(differential.matches_v1_location(wrong, source, 8, b"second", b"pair."))
+
+    def test_cr_only_reference_input_keeps_its_diagnostic_line_and_raw_graph_offset(self):
+        case = "use-after-move"
+        location = {"source": f"{case}.ko", "start": {"line": 6, "column": 12},
+                    "end": {"line": 6, "column": 20}, "byte_start": 123, "byte_end": 131}
+        v1 = {"verdict": "REJECT", "diagnostics": [{"severity": "error", "code": "L0131", "primary": location}]}
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Path(directory)
+            (corpus / location["source"]).write_bytes((differential.CORPUS / location["source"]).read_bytes())
+            raw = (differential.CORPUS / f"{case}.lk").read_bytes().replace(b"\n", b"\r")
+            (corpus / f"{case}.lk").write_bytes(raw)
+            with patch.object(differential, "CORPUS", corpus), patch.object(differential, "v1_check", return_value=v1):
+                report = differential.compare_case(case, Path("unused-kovenc"))
+        self.assertTrue(report["matched"], report["comparison_status"])
+        self.assertEqual(6, report["prototype"]["diagnostics"][0]["line"])
+        self.assertEqual(raw.rindex(b"move original"), report["graph"]["diagnostics"][0]["byte_start"])
+
     def test_disagreeing_verdicts_are_distinct_from_agreement_against_the_expectation(self):
         accepted = {"verdict": "ACCEPT", "diagnostics": []}
         with (

@@ -163,7 +163,9 @@ def graph_check(source):
 
 def source_span(source, line, token, prefix=b""):
     """Return the one-based scalar column and half-open UTF-8 byte range."""
-    lines = source.read_bytes().splitlines(keepends=True)
+    # The .lk reference checker reads universal newlines; kovenc starts a line at LF only.
+    with source.open("rb") as stream:
+        lines = stream.read().splitlines(keepends=True) if source.suffix == ".lk" else stream.readlines()
     anchor = prefix + token
     if not 1 <= line <= len(lines) or lines[line - 1].count(anchor) != 1:
         return None
