@@ -81,12 +81,26 @@ impl Checker<'_> {
         }
         if let Target::Box = target {
             return self
-                .check_box_construction(expression, call_span, callee, type_arguments, arguments)
+                .check_box_construction(
+                    expression,
+                    call_span,
+                    callee,
+                    type_arguments,
+                    arguments,
+                    expected,
+                )
                 .map(Some);
         }
         if let Target::Rc = target {
             return self
-                .check_rc_construction(expression, call_span, callee, type_arguments, arguments)
+                .check_rc_construction(
+                    expression,
+                    call_span,
+                    callee,
+                    type_arguments,
+                    arguments,
+                    expected,
+                )
                 .map(Some);
         }
 
@@ -542,6 +556,33 @@ impl Checker<'_> {
         })
     }
 
+    fn expected_intrinsic_payload(
+        &self,
+        expected: Option<TypeId>,
+        constructor: IntrinsicTypeConstructor,
+    ) -> Option<TypeId> {
+        if self.candidate_local_expected {
+            return None;
+        }
+        let expected = expected.map(|ty| match self.kind(ty) {
+            TypeKind::Nullable(inner) => *inner,
+            _ => ty,
+        })?;
+        let TypeKind::Intrinsic {
+            constructor: expected_constructor,
+            arguments,
+        } = self.kind(expected)
+        else {
+            return None;
+        };
+        if *expected_constructor != constructor || arguments.len() != 1 {
+            return None;
+        }
+        let payload = arguments[0];
+        self.is_complete_construction_expected(payload)
+            .then_some(payload)
+    }
+
     fn check_box_construction(
         &mut self,
         expression: ExpressionId,
@@ -549,6 +590,7 @@ impl Checker<'_> {
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
+        expected: Option<TypeId>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let placeholder = Parameter {
             symbol: None,
@@ -566,7 +608,15 @@ impl Checker<'_> {
             }
         };
         let element = match type_arguments {
-            [] => self.check_expression(arguments[0].value, None, None)?.ty,
+            [] => {
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, IntrinsicTypeConstructor::Box)
+                {
+                    expected_payload
+                } else {
+                    self.check_expression(arguments[0].value, None, None)?.ty
+                }
+            }
             [type_ref] => self.resolve_type_ref(*type_ref)?,
             _ => {
                 self.emit(
@@ -614,6 +664,7 @@ impl Checker<'_> {
         callee: ExpressionId,
         type_arguments: &[TypeRefId],
         arguments: &[CallArgument],
+        expected: Option<TypeId>,
     ) -> Result<ExprCheck, TypeCheckingError> {
         let placeholder = Parameter {
             symbol: None,
@@ -631,7 +682,15 @@ impl Checker<'_> {
             }
         };
         let payload = match type_arguments {
-            [] => self.check_expression(arguments[0].value, None, None)?.ty,
+            [] => {
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, IntrinsicTypeConstructor::Rc)
+                {
+                    expected_payload
+                } else {
+                    self.check_expression(arguments[0].value, None, None)?.ty
+                }
+            }
             [type_ref] => self.resolve_type_ref(*type_ref)?,
             _ => {
                 self.emit(

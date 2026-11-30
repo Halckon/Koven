@@ -17048,3 +17048,23 @@ PR #506 复审指出两个问题：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 113 + 68 + 169 = 670 passed、0 failed；
 - `kovenc check --project` 实测 7 项正例全部通过、5 项负对照均按预期报 `L0115`/`L0141`/`L0116`；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 792 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 600. 内建 `Box(...)` 与 `Rc(...)` 构造优先从外层期望类型提取载荷类型（`SPEC-0392` E5）
+
+在 `bff0be0e` 上实测 `kovenc check --project` 时发现：在已有外层期望类型的上下文中无显式类型实参构造 `Box(...)` 或 `Rc(...)` 时，若实参本身依赖期望类型推断（裸 enum 变体、空容器、`null` 或上下文 `Byte` 字面量），均报错失败：
+- `fun f(): Box<Maybe<Int>> = Box(Maybe.None)` / `Box<Maybe<Int>>? = Box(Maybe.None)` -> `L0144`；
+- `fun f(): Rc<List<Int>> = Rc(listOf())` -> `L0126`；
+- `fun f(): Rc<Int?> = Rc(null)` -> `L0083`；
+- `fun f(): Rc<Byte> = Rc(1)` / `Rc<Byte>? = Rc(1)` -> `L0084`。
+
+根因：Unit（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/construction/intrinsic.rs`）与
+Single（`crates/lang-frontend/src/type_checking/checker/construction.rs`）在 `type_arguments` 为空时直接以 `expected = None`
+检查唯一实参，未利用外层期望类型（含单层 `Nullable(inner)` 解包）。
+
+修复与回归：
+- 在 Unit 与 Single 两处新增 `expected_intrinsic_payload`：非重载试算（`!candidate_local_expected`）下解包单层 `Nullable(inner)`，若外层期望为同构造器 `Box<T>` / `Rc<T>` 且载荷 `T` 完整（`complete_construction_expected`），直接以 `T` 作为载荷类型交由 `finish_*_construction` 按 `Some(T)` 校验实参；原有 `Box` 可装箱校验（`L0117`）、`Rc` 存储校验（`L0125`）及错类型/越界负对照保持不变；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/constructions.rs` 新增 2 项 Unit + Single 回归，覆盖 `Box(Maybe.None)`、`Box<Maybe<Int>>?`、`Box(Holder(1))`、`Rc(listOf())`、`Rc(null)`、`Rc(1)`、`Rc<Byte>?` 以及 `Rc("hi")` (`L0084`) / `Rc(128)` (`L0090`) 负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 115 + 68 + 169 = 672 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（全部 ≤ 805 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

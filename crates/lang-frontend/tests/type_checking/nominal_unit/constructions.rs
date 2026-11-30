@@ -259,3 +259,56 @@ fn nested_same_nominal_generics_still_reject_invalid_bounds_and_cycles_in_unit_a
         ["L0116", "L0115", "L0141", "L0141"]
     );
 }
+
+#[test]
+fn expected_type_seeds_intrinsic_box_and_rc_constructions_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                fun boxNone(): Box<Maybe<Int>> = Box(Maybe.None)
+                fun nullableBoxNone(): Box<Maybe<Int>>? = Box(Maybe.None)
+                fun boxHolderByte(): Box<Holder<Byte>> = Box(Holder(1))
+                fun rcEmptyList(): Rc<List<Int>> = Rc(listOf())
+                fun rcNull(): Rc<Int?> = Rc(null)
+                fun rcByte(): Rc<Byte> = Rc(1)
+                fun nullableRcByte(): Rc<Byte>? = Rc(1)";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 10);
+        assert_eq!(typed.container_constructions().len(), 1);
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+    assert_eq!(single.constructions().len(), 10);
+    assert_eq!(single.container_constructions().len(), 1);
+}
+
+#[test]
+fn expected_type_seeded_intrinsic_rc_rejects_bad_arguments_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun wrongType(): Rc<Int> = Rc(\"hi\")
+                fun overflowByte(): Rc<Byte> = Rc(128)";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0084", "L0090"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(codes(single.diagnostics()), ["L0084", "L0090"]);
+}
