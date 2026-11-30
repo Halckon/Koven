@@ -519,3 +519,76 @@ fn when_with_reachable_completing_branch_still_reports_missing_return_in_unit_an
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088"]);
 }
+
+#[test]
+fn string_interpolation_destructuring_and_container_assignment_propagate_completion_in_unit_and_single()
+ {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "value class Pair(val first: Int, val second: Int)
+                fun id(x: Int): Int = x
+                fun makePair(x: Int): Pair = Pair(x, x)
+                fun divergingInterpolation(): Int {
+                    val s = \"head-${return 1}-tail\"
+                }
+                fun deadBreakInInterpolation(): Int {
+                    loop {
+                        val s = \"${return 1}-${break}\"
+                    }
+                }
+                fun deadBreakInBinary(): Int {
+                    loop {
+                        val n = id(return 1) + id(break)
+                    }
+                }
+                fun divergingDestructuring(): Int {
+                    val (first, second) = makePair(return 2)
+                }
+                fun divergingIndexAssignment(arr: Array<Int>): Int {
+                    arr[return 3] = 4
+                }
+                fun deadBreakInIndexAssignment(arr: Array<Int>): Int {
+                    loop {
+                        arr[return 3] = break
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn completing_interpolation_and_destructuring_still_report_missing_return_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "value class Pair(val first: Int, val second: Int)
+                fun missingAfterInterpolation(x: Int): Int {
+                    val s = \"value=${x}\"
+                }
+                fun missingAfterDestructuring(p: Pair): Int {
+                    val (first, second) = p
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
+}

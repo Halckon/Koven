@@ -30,7 +30,8 @@ impl BodyChecker<'_> {
         value: ExpressionId,
         return_type: UnitTypeId,
     ) -> Result<Option<ExpressionCheck>, CompilationUnitTypeError> {
-        self.check_expression(source, target, None, None, return_type)?;
+        let target_result = self.check_expression(source, target, None, None, return_type)?;
+        let target_exits = self.has_pending_expression_exit(source, target, target_result)?;
         if let Some((container, element)) = self.sequential_element_contract(source, target) {
             let mut valid = container.elements_are_mutable();
             if !valid {
@@ -41,7 +42,9 @@ impl BodyChecker<'_> {
                 )?;
             }
             let value_result =
-                self.check_expression(source, value, Some(element), None, return_type)?;
+                self.check_loop_paths(target_result.falls_through, target_exits, |checker| {
+                    checker.check_expression(source, value, Some(element), None, return_type)
+                })?;
             valid &= !self.is_error(value_result.ty) && !self.is_deferred(value_result.ty);
             if operator != AssignmentOperator::Assign && !self.is_numeric(element) {
                 self.emit(
@@ -57,11 +60,14 @@ impl BodyChecker<'_> {
                 } else {
                     self.error_type()
                 },
-                falls_through: value_result.falls_through,
+                falls_through: target_result.falls_through && value_result.falls_through,
             }));
         }
         if self.is_read_only_container_size(source, target)? {
-            let value_result = self.check_expression(source, value, None, None, return_type)?;
+            let value_result =
+                self.check_loop_paths(target_result.falls_through, target_exits, |checker| {
+                    checker.check_expression(source, value, None, None, return_type)
+                })?;
             self.emit(
                 codes::IMMUTABLE_CONTAINER_PLACE,
                 "sequential container size is read-only",
@@ -69,7 +75,7 @@ impl BodyChecker<'_> {
             )?;
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: value_result.falls_through,
+                falls_through: target_result.falls_through && value_result.falls_through,
             }));
         }
         Ok(None)

@@ -17136,3 +17136,13 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 修复在 `WhenConditionCheck` 增加 `falls_through` 并在 `check_when` 跟踪 `subject_completes`、`selector_stops_miss` 与 `body_has_entry`：条件与分支体统一通过 `check_loop_paths` 隔离普通控制流与待定写回；发散 selector 截断后续 `missed` 域并保留前序已匹配臂；`falls_through` 统一为 `!exits.is_empty()`；`nullable_whens` 仅在 `subject_completes` 时发布；并在 `value_use && exhaustive && subject_completes && selector_stops_miss && !falls_through` 时返回 `Nothing`。
 
 在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖发散 subject、循环内死 `break`、穷尽 Boolean 后的不可达 `else`、发散 selector 截断 miss 路径及普通可完成分支 `L0088` 负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（125）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 682 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`when.rs` 969 行、`flow.rs` 521 行（均 ≤ 1000 行）。
+
+## 606. E5 双入口容器下标赋值与单文件插值/解构/普通赋值完成语义对齐
+
+沿 E5 前端控制流完成语义复审定位两类缺口：
+1. **Unit + Single 共同缺口**：多文件 `container_operations.rs::check_container_assignment` 与单文件 `container.rs::check_container_assignment` 均丢弃 `target` 的 `falls_through`，且未对右值使用 `check_loop_paths` 隔离死路径，导致 `arr[return 3] = 4` 与 `loop { arr[return 3] = break }` 在双入口均误报 `L0088`。
+2. **Single 缺口**：`pending_operands.rs::check_string_operands` 恒返 `falls_through: true` 且 `check_eager_binary_operands` / `check_pending_operand` 仅隔离待定恢复未隔离 `ordinary_break`；`destructuring.rs::check_local_destructuring` 丢弃初始化器 `falls_through`；`assignment.rs::check_assignment_expression` 回退路径恒返 `falls_through: true` 且未隔离死右值。
+
+修复在单文件 `pending_operands.rs` 引入 `ordinary_checked_exit` 与 `check_operand_flow`（统一经 `check_loop_paths` 隔离普通控制流与待定写回），同步更新 `check_string_operands`、`check_eager_binary_operands`、`check_pending_receiver_operand`、`destructuring.rs`、`assignment.rs` 与 `container.rs`，并同步修复多文件 `container_operations.rs::check_container_assignment`。
+
+在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖发散字符串插值、插值/二元/下标赋值内的死 `break`、发散解构初始化器及正常可完成插值/解构的 `L0088` 负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（127）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 684 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`pending_operands.rs` 170 行、`destructuring.rs` 157 行、`assignment.rs` 147 行、`container.rs` 456 行、`container_operations.rs` 980 行、`flow.rs` 594 行（均 ≤ 1000 行）。

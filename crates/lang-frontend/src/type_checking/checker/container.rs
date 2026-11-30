@@ -183,13 +183,15 @@ impl Checker<'_> {
         if let Some(res) = self.check_map_index(expression, receiver, receiver_result, index)? {
             return Ok(res);
         }
+        let mut ordinary = receiver_result.falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_result.falls_through);
-        let index_result = self.check_pending_operand(index, None, None, &mut reachable)?;
+        let index_result =
+            self.check_operand_flow(index, None, None, &mut ordinary, &mut reachable)?;
         self.note_pending_exit(expression, reachable);
         let Some((container, element)) = self.container_parts(receiver_result.ty) else {
             return Ok(ExprCheck {
                 ty: self.deferred(DeferredReason::Index),
-                falls_through: receiver_result.falls_through,
+                falls_through: ordinary,
             });
         };
         let int = self.builtin(BuiltinType::Int);
@@ -238,7 +240,7 @@ impl Checker<'_> {
         if let Some(res) = self.check_map_assignment(target, operator, operator_span, value)? {
             return Ok(Some(res));
         }
-        self.check_expression(target, None, None)?;
+        let target_result = self.check_expression(target, None, None)?;
         if let Some(place) = self.element_place_for_expression(target) {
             let mut valid = place.is_mutable();
             if !valid {
@@ -265,12 +267,14 @@ impl Checker<'_> {
                 } else {
                     self.error_type()
                 },
-                falls_through: value_result.falls_through,
+                falls_through: target_result.falls_through && value_result.falls_through,
             }));
         }
         if self.is_read_only_container_size(target)? {
+            let mut ordinary = target_result.falls_through;
             let mut reachable = self.pending_checked_exit(target);
-            self.check_pending_operand(value, None, None, &mut reachable)?;
+            let value_result =
+                self.check_operand_flow(value, None, None, &mut ordinary, &mut reachable)?;
             self.emit(
                 self.immutable_container_place_code,
                 "sequential container size is read-only",
@@ -278,7 +282,7 @@ impl Checker<'_> {
             )?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: target_result.falls_through && value_result.falls_through,
             }));
         }
         Ok(None)
