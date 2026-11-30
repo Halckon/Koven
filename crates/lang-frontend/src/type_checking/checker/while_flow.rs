@@ -8,7 +8,14 @@ use crate::type_checking::flow_effects::{
 #[derive(Clone, Default)]
 pub(super) struct PendingLoopExits {
     breaks: Option<BTreeSet<SymbolId>>,
+    ordinary_break: bool,
+    suppress_ordinary_break: bool,
     continues: BTreeSet<SymbolId>,
+}
+
+pub(super) struct LoopCompletion {
+    pub(super) pending_exit: bool,
+    pub(super) falls_through: bool,
 }
 
 impl Checker<'_> {
@@ -54,6 +61,26 @@ impl Checker<'_> {
         Ok(self.pending_expression_exit(expression, true))
     }
 
+    pub(super) fn check_loop_paths<T>(
+        &mut self,
+        ordinary: bool,
+        pending: bool,
+        check: impl FnOnce(&mut Self) -> Result<T, TypeCheckingError>,
+    ) -> Result<T, TypeCheckingError> {
+        let previous = self.iteration_recovery.loop_exits.last_mut().map(|frame| {
+            let previous = frame.suppress_ordinary_break;
+            frame.suppress_ordinary_break |= !ordinary;
+            previous
+        });
+        let result = self.check_pending_path(pending, check);
+        if let (Some(previous), Some(frame)) =
+            (previous, self.iteration_recovery.loop_exits.last_mut())
+        {
+            frame.suppress_ordinary_break = previous;
+        }
+        result
+    }
+
     /// Still check unreachable syntax for diagnostics, while isolating its writebacks and jumps.
     pub(super) fn check_pending_path<T>(
         &mut self,
@@ -74,6 +101,12 @@ impl Checker<'_> {
     }
 
     pub(super) fn note_pending_loop_jump(&mut self, expression: ExpressionId, breaks: bool) {
+        if let Some(exits) = self.iteration_recovery.loop_exits.last_mut()
+            && breaks
+            && !exits.suppress_ordinary_break
+        {
+            exits.ordinary_break = true;
+        }
         if self.iteration_recovery.suppressed {
             self.iteration_recovery
                 .unreachable_loop_jumps
@@ -143,7 +176,7 @@ impl Checker<'_> {
         condition: Option<ExpressionId>,
         body: StatementId,
         can_exhaust: bool,
-    ) -> Result<bool, TypeCheckingError> {
+    ) -> Result<LoopCompletion, TypeCheckingError> {
         let targets =
             collect_repeating_mutation_targets(self.syntactic_boolean_outcomes, condition, body)?;
         let mut pending_writes = BTreeSet::new();
@@ -168,10 +201,14 @@ impl Checker<'_> {
             .then(|| self.trial_state());
         loop {
             let mut enters = true;
+            let mut ordinary_enters = true;
+            let mut ordinary_exhausts = can_exhaust;
             let mut exhaustion = can_exhaust.then(|| self.iteration_recovery.bindings.clone());
             if let Some(condition) = condition {
                 let boolean = self.builtin(BuiltinType::Boolean);
                 let result = self.check_expression(condition, Some(boolean), None)?;
+                ordinary_enters = result.falls_through;
+                ordinary_exhausts = result.falls_through;
                 let edges = self.pending_boolean_edges(condition, result.falls_through)?;
                 enters = edges.yes.is_some();
                 exhaustion = edges.no;
@@ -182,7 +219,9 @@ impl Checker<'_> {
             self.iteration_recovery
                 .loop_exits
                 .push(PendingLoopExits::default());
-            let result = self.check_pending_path(enters, |checker| checker.check_loop_body(body));
+            let result = self.check_loop_paths(ordinary_enters, enters, |checker| {
+                checker.check_loop_body(body)
+            });
             let mut exits = self
                 .iteration_recovery
                 .loop_exits
@@ -213,7 +252,10 @@ impl Checker<'_> {
             exit_pending.extend(exits.breaks.into_iter().flatten());
             self.iteration_recovery.bindings = exit_pending;
             self.flow_facts = head;
-            return Ok(has_exit);
+            return Ok(LoopCompletion {
+                pending_exit: has_exit,
+                falls_through: ordinary_exhausts || exits.ordinary_break,
+            });
         }
     }
 }

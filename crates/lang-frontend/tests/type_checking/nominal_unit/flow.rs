@@ -320,3 +320,64 @@ fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_unit_and_si
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0084", "L0084"]);
 }
+
+#[test]
+fn ordinary_loop_and_diverging_condition_completion_match_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun spinNothing(): Nothing { loop {} }
+                fun spinContinue(): Int { loop { continue } }
+                fun deadBreakAfterReturn(): Int {
+                    loop {
+                        return 1
+                        break
+                    }
+                }
+                fun divergingIfCondition(): Int {
+                    if (return 1) { val ignored = 0 }
+                }
+                fun divergingWhileCondition(): Int {
+                    while (return 1) { break }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun loopWithBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag) { break }
+                        return 1
+                    }
+                }
+                fun whileTrueDoesNotFold(): Int {
+                    while (true) {}
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
+}

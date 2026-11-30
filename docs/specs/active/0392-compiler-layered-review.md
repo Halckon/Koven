@@ -17083,3 +17083,18 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 本机 Apple Silicon macOS（LLVM 21.1.8）验收：
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 117 + 68 + 169 = 674 passed、0 failed；
 - `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（897 / 611 / 322 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 602. Single 检查器普通 `loop` / `while` / `if` 完成性与 Unit 对齐（收口 §135 留项，`SPEC-0392` E5）
+
+在 §135 中 Unit 已修正无 `break` 的 `loop {}` / `loop { continue }` 普通完成性，但 §135 明确登记*"旧 Single 检查器的普通循环完成性仍需随真实消费者复审"*。在 `0fa3f9f7` 上实测 Single 检查器时，`fun spinNothing(): Nothing { loop {} }`、`fun spinContinue(): Int { loop { continue } }`、`fun deadBreakAfterReturn(): Int { loop { return 1; break } }`、`fun divergingIfCondition(): Int { if (return 1) { ... } }` 与 `fun divergingWhileCondition(): Int { while (return 1) { break } }` 均在 Unit 通过但在 Single 误报 `L0088`。
+
+根因：Single 检查器（`crates/lang-frontend/src/type_checking/checker/while_flow.rs`、`item.rs`、`flow.rs`、`iteration.rs`）对 `Statement::Loop`、`Statement::While`、缺 `else` 的 `if` 以及发散条件的 `if` / `for` 固定返回 `falls_through: true`，且 `PendingLoopExits` 未与待定写回路径隔离地追踪普通可达 `ordinary_break`。
+
+修复与回归：
+- 在 Single 的 `PendingLoopExits` 中新增 `ordinary_break` 与 `suppress_ordinary_break`，通过 `check_loop_paths` 在普通不可达路径（如 `return 1; break`）上抑制 `ordinary_break` 而不折叠字面量布尔条件（`while (true) {}` 仍报 `L0088`，与 Unit §135 一致）；
+- `check_repeating_flow` 返回 `LoopCompletion { pending_exit, falls_through }`，`Statement::Loop` / `Statement::While` / `Statement::For` 与 `check_if`（含无 `else` 与有 `else` 两种形态）统一传播 `falls_through`；
+- 在 `crates/lang-frontend/tests/type_checking/nominal_unit/flow.rs` 新增 2 项 Unit + Single 对等回归，覆盖 `loop {}`、`loop { continue }`、`loop { return 1; break }`、发散 `if`/`while` 条件正例，以及含可达 `break` 的 `loop` 与不折叠的 `while (true)` 的 `L0088` 负对照。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 119 + 68 + 169 = 676 passed、0 failed；
+- `cargo fmt --all -- --check`、`cargo clippy --locked --offline -p lang-frontend --lib -- -D warnings`、改动 Rust 文件行数检查（261 / 713 / 616 / 340 / 383 行，全部 ≤ 1000）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

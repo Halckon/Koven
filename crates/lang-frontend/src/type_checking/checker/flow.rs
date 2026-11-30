@@ -50,9 +50,10 @@ impl Checker<'_> {
         };
         let reaches_right = entry.is_some();
         self.iteration_recovery.bindings = entry.unwrap_or_default();
-        let result = self.check_pending_path(reaches_right, |checker| {
-            checker.check_expression(right, None, None)
-        })?;
+        let result =
+            self.check_loop_paths(left_result.falls_through, reaches_right, |checker| {
+                checker.check_expression(right, None, None)
+            })?;
         let mut exits = bypass;
         if reaches_right {
             exits.merge(self.pending_boolean_edges(right, result.falls_through)?);
@@ -171,9 +172,10 @@ impl Checker<'_> {
         } else {
             PendingBooleanEdges::default()
         };
-        let right_result = self.check_pending_path(left_completes, |checker| {
-            checker.check_expression(right, right_expected.or(expected), expected_span)
-        })?;
+        let right_result =
+            self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                checker.check_expression(right, right_expected.or(expected), expected_span)
+            })?;
         let right_completes = self.pending_expression_exit(right, right_result.falls_through);
         if left_completes {
             pending_exits.merge(self.pending_boolean_edges(right, right_completes)?);
@@ -335,9 +337,10 @@ impl Checker<'_> {
         } else {
             expected
         };
-        let then_result = self.check_pending_path(reaches_then, |checker| {
-            checker.check_value_body(then_branch, then_expected, expected_span)
-        })?;
+        let then_result =
+            self.check_loop_paths(checked.falls_through, reaches_then, |checker| {
+                checker.check_value_body(then_branch, then_expected, expected_span)
+            })?;
         let then_exits =
             reaches_then && self.pending_statement_exit(then_branch, then_result.falls_through)?;
         let mut pending_exits = PendingBooleanEdges::default();
@@ -363,16 +366,17 @@ impl Checker<'_> {
             };
             return Ok(ExprCheck {
                 ty: self.builtin(BuiltinType::Unit),
-                falls_through: true,
+                falls_through: checked.falls_through,
             });
         };
         self.flow_facts = false_path;
         self.flow_versions = false_versions;
         self.iteration_recovery.bindings = edges.no.unwrap_or_default();
         let else_expected = self.control_branch_expected(else_branch, expected)?;
-        let else_result = self.check_pending_path(reaches_else, |checker| {
-            checker.check_value_body(else_branch, else_expected, expected_span)
-        })?;
+        let else_result =
+            self.check_loop_paths(checked.falls_through, reaches_else, |checker| {
+                checker.check_value_body(else_branch, else_expected, expected_span)
+            })?;
         let else_exits =
             reaches_else && self.pending_statement_exit(else_branch, else_result.falls_through)?;
         if else_exits {
@@ -409,7 +413,8 @@ impl Checker<'_> {
         };
         Ok(ExprCheck {
             ty,
-            falls_through: then_result.falls_through || else_result.falls_through,
+            falls_through: checked.falls_through
+                && (then_result.falls_through || else_result.falls_through),
         })
     }
 

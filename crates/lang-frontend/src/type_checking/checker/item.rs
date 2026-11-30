@@ -563,12 +563,13 @@ impl Checker<'_> {
             Statement::While {
                 condition, body, ..
             } => {
-                if !self.check_repeating_flow(Some(condition), body, true)? {
+                let completion = self.check_repeating_flow(Some(condition), body, true)?;
+                if !completion.pending_exit {
                     self.iteration_recovery.abrupt_statements.insert(id.index());
                 }
                 Ok(StatementCheck {
                     ty: unit,
-                    falls_through: true,
+                    falls_through: completion.falls_through,
                 })
             }
             Statement::For {
@@ -577,19 +578,20 @@ impl Checker<'_> {
                 body,
                 ..
             } => {
-                self.check_sequential_iteration(id, &binding, source, body)?;
+                let falls_through = self.check_sequential_iteration(id, &binding, source, body)?;
                 Ok(StatementCheck {
                     ty: unit,
-                    falls_through: true,
+                    falls_through,
                 })
             }
             Statement::Loop { body, .. } => {
-                if !self.check_repeating_flow(None, body, false)? {
+                let completion = self.check_repeating_flow(None, body, false)?;
+                if !completion.pending_exit {
                     self.iteration_recovery.abrupt_statements.insert(id.index());
                 }
                 Ok(StatementCheck {
                     ty: unit,
-                    falls_through: true,
+                    falls_through: completion.falls_through,
                 })
             }
             Statement::Expression { expression } => {
@@ -641,8 +643,9 @@ impl Checker<'_> {
         let mut falls_through = true;
         let mut pending_exit = true;
         for &element in elements {
-            let result =
-                self.check_pending_path(pending_exit, |checker| checker.check_statement(element))?;
+            let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
+                checker.check_statement(element)
+            })?;
             falls_through &= result.falls_through;
             pending_exit &= self.pending_statement_exit(element, result.falls_through)?;
         }
@@ -671,7 +674,7 @@ impl Checker<'_> {
         };
         let (mut falls_through, pending_exit) = self.check_elements(prefix)?;
         let last_payload = self.ast().statements().get(last)?.payload().clone();
-        let result = self.check_pending_path(pending_exit, |checker| {
+        let result = self.check_loop_paths(falls_through, pending_exit, |checker| {
             if let Statement::Expression { expression } = last_payload {
                 let expression = checker.check_expression(expression, expected, expected_span)?;
                 Ok(StatementCheck {
