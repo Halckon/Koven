@@ -11,7 +11,8 @@
 
     python3 -m scripts.loan_kernel.kernel_differential --compiler <kovenc 路径>
 
-报告记录所提供二进制的 SHA-256。编译器构建来源由调用方核实。
+报告记录所提供二进制的 SHA-256。使用其他已核实的构建时，通过
+`--compiler-revision` 传入编译器源码的完整 Git 提交。
 """
 
 import argparse
@@ -20,6 +21,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 
@@ -284,8 +286,11 @@ def compare_case(case_id, compiler):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("--compiler-revision", default=V1_REVISION, help="完整的编译器源码 Git 提交 SHA")
     parser.add_argument("--case", choices=CASES)
     args = parser.parse_args(argv)
+    if re.fullmatch(r"[0-9a-f]{40}", args.compiler_revision) is None:
+        parser.error("--compiler-revision requires a full 40-character Git commit SHA")
     try:
         compiler = args.compiler.resolve(strict=True)
         compiler_sha256 = sha256(compiler)
@@ -302,7 +307,7 @@ def main(argv=None):
         "schema_version": 4,
         "profile": "V1_COMPAT",
         "d2_scope": {"prototype": {"compared_fields": ["rule", "line"], "cause_verified": False}},
-        "v1": {"target_source_revision": V1_REVISION, "executable_sha256": compiler_sha256},
+        "v1": {"target_source_revision": args.compiler_revision, "executable_sha256": compiler_sha256},
         "prototype": {"revision": V1_REVISION, "model_sha256": MODEL_DIGESTS, "python": platform.python_version()},
         "graph_prototype": {"scope": "offline-whole-value-ownership-and-loans", "source_sha256": graph_digests},
         "v2": {"status": "not_implemented"},

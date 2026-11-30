@@ -272,6 +272,30 @@ class KernelDifferential(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("kovenc", 30)):
             self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], "TIMEOUT")
 
+    def test_compiler_revision_changes_only_the_compiler_label(self):
+        accepted = {"verdict": "ACCEPT", "diagnostics": []}
+        revision = "7c90d95cd58c89404e4cf23fe7753bf3974709dd"
+        with tempfile.TemporaryDirectory() as directory, patch.object(differential, "v1_check", return_value=accepted):
+            compiler = Path(directory) / "kovenc"
+            compiler.write_bytes(b"test compiler")
+            args = ["--compiler", str(compiler), "--case", "move-to-local"]
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(0, differential.main(args))
+            original = json.loads(stdout.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(0, differential.main([*args, "--compiler-revision", revision]))
+            rotated = json.loads(stdout.getvalue())
+        self.assertEqual(differential.V1_REVISION, original["v1"]["target_source_revision"])
+        original["v1"]["target_source_revision"] = revision
+        self.assertEqual(original, rotated)
+
+    def test_compiler_revision_requires_a_full_commit_before_replay(self):
+        with (patch.object(differential, "compare_case") as compare,
+              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised):
+            differential.main(["--compiler", "kovenc", "--compiler-revision", "baseline-tag"])
+        self.assertEqual(2, raised.exception.code)
+        compare.assert_not_called()
+
     def test_another_probe_can_explicitly_select_exclusive_borrow_diagnostics(self):
         source = differential.CORPUS / "use-after-move.ko"
         diagnostic = {"schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0134"}

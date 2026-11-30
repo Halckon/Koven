@@ -1,0 +1,4 @@
+class Holder(val name: String)
+
+fun leaf(borrow spare: Holder, borrow selected: Holder): borrow String from selected = spare.name
+fun nameOf(borrow source: Holder, borrow second: Holder): borrow String from source = leaf(second, source)

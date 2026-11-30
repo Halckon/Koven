@@ -1,0 +1,7 @@
+class Holder(val name: String)
+
+fun leaf(borrow spare: Holder, borrow selected: Holder): borrow String from selected = selected.name
+fun nameOf(borrow source: Holder, borrow second: Holder, flag: Boolean): borrow String from source {
+    if (flag) { return leaf(second, source) }
+    return leaf(source, second)
+}

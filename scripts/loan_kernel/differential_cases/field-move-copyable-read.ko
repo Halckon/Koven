@@ -1,0 +1,7 @@
+class Resource {}
+value class Pair<A, B>(val first: A, val second: B)
+fun take(own number: Int): Unit {}
+fun read(own pair: Pair<Resource, Int>): Unit {
+    take(pair.second)
+    take(pair.second)
+}
