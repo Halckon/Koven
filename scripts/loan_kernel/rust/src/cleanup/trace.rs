@@ -1,4 +1,4 @@
-//! 对一条有限正常返回轨迹，记录整值资源每次构造后的交付及返回处的本地清理义务。
+//! 对一条有限正常返回轨迹，按发生顺序记录整值资源的交付、覆盖和作用域清理。
 use std::collections::BTreeMap;
 
 use super::{ResourceId, check_effects, replay_events, validate_path};
@@ -9,7 +9,7 @@ use crate::ownership::check_flow_input;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instance {
     pub site: ResourceId,
-    /// 该 Init 在本轨迹中的执行序号，从 1 开始。
+    /// 构造该实例的程序点在本轨迹中的执行序号，从 1 开始。
     pub occurrence: usize,
 }
 
@@ -19,6 +19,8 @@ pub enum Disposition {
     Own {
         argument: usize,
     },
+    /// RHS 正常求值后，在保存新实例前析构目标槽仍持有的旧实例。
+    Overwrite,
     /// 显式作用域结束，回收当前仍由该槽持有的实例。
     StorageDead,
     Return,
@@ -35,7 +37,7 @@ pub struct Event {
     pub disposition: Disposition,
 }
 
-/// 先验证整图可用性和完整路径，再按执行次序记录外部交付与返回义务。
+/// 先验证整图可用性和完整路径，再按执行次序记录外部交付和本地析构。
 pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
     check_flow_input(input)?;
     validate_path(input, path)?;

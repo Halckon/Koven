@@ -51,7 +51,7 @@ impl FlowState {
         let open = |id: LocalId| self.storage[id] == Availability::Present;
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
-            Op::StorageDead(id) | Op::Init(id) | Op::Move(id) => open(*id),
+            Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
             Op::Transfer { from, to } => open(*from) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
@@ -122,7 +122,7 @@ fn transfer_block(
                 slots,
                 &mut reject,
             ),
-            Op::Init(to) => slots[*to] = Availability::Present,
+            Op::Init(to) | Op::ReplaceFresh(to) => slots[*to] = Availability::Present,
             Op::Move(from) => slots[*from] = Availability::Empty,
             Op::Transfer { from, to } => {
                 slots[*to] = slots[*from];
