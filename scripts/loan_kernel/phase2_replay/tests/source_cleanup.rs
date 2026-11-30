@@ -1,4 +1,6 @@
 //! 真实条件消费及重初始化源码通过 Phase 2 后，独立内核决定出口动作。
+#[path = "source_cleanup/call_targets.rs"]
+mod call_targets;
 mod cleanup_input;
 mod host;
 #[path = "../../rust/tests/support/python_replay.rs"]
@@ -273,6 +275,3 @@ fn the_ir2_checker_requires_the_reinitialized_owner_at_the_common_return() {
         "LEAK_ON_RETURN: 3 返回时 MoveOnly 局部 0 未消费也未析构"
     );
 }
-
-#[path = "source_cleanup/call_targets.rs"]
-mod call_targets;
