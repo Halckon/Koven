@@ -44,24 +44,39 @@ class Result:
     cleanup: ir1_cleanup.CleanupResult | None = None
 
 
+def _token_span(span: graph.Span) -> bool:
+    return 0 <= span.start < span.end
+
+
 def analyze(owner: Owner, copyable: dict[str, bool], uses: list[ValueUse]) -> Result:
     """输入仅含直线 Value 用途。先核对投影和能力，再按用途顺序检查 owner 是否可用。"""
-    if not owner.name or not owner.ty or not owner.span.is_valid():
+    if not owner.name or not owner.ty or not _token_span(owner.span):
         return Result("invalid-input", "INVALID_OWNER", owner.span)
+    for field in owner.fields.values():
+        if not _token_span(field.span):
+            return Result("invalid-input", "INVALID_FIELD_SPAN", field.span)
+
+    # 源码操作数按求值顺序交付；先校验整份输入，避免将错序的消费与读取解释为合法程序。
+    previous_end = 0
+    for use in uses:
+        if use.place.root != owner.name or not _token_span(use.span):
+            return Result("invalid-input", "INVALID_PLACE", use.span)
+        if use.span.start < previous_end:
+            return Result("invalid-input", "INVALID_USE_ORDER", use.span)
+        previous_end = use.span.end
+        if not _token_span(use.parameter):
+            return Result("invalid-input", "INVALID_PARAMETER_SPAN", use.parameter)
+
     if copyable.get(owner.ty) is not False:
         return Result("unsupported", "REQUIRES_MOVE_ONLY_OWNER", owner.span)
     for use in uses:
         path = use.place.projections
-        if use.place.root != owner.name or not use.span.is_valid() or not use.parameter.is_valid():
-            return Result("invalid-input", "INVALID_PLACE", use.span)
         if len(path) > 1:
             return Result("unsupported", "NESTED_PROJECTION", use.span)
         if path and path[0] not in owner.fields:
             return Result("invalid-input", "UNKNOWN_FIELD", use.span)
         if path:
             field = owner.fields[path[0]]
-            if not field.span.is_valid():
-                return Result("invalid-input", "INVALID_FIELD_SPAN", use.span)
             if type(copyable.get(field.ty)) is not bool:
                 return Result("unsupported", "UNKNOWN_FIELD_CAPABILITY", use.span)
 
