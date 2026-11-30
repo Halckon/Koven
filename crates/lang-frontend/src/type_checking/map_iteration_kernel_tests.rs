@@ -8,6 +8,22 @@ use super::{
 
 #[test]
 fn map_iteration_constructor_roundtrip_and_non_map_rejection() {
+    assert_eq!(
+        map_iteration_kind_from_constructor(IntrinsicTypeConstructor::Map),
+        Some(MapIterationKind::Map)
+    );
+    assert_eq!(
+        map_iteration_kind_from_constructor(IntrinsicTypeConstructor::MutableMap),
+        Some(MapIterationKind::MutableMap)
+    );
+    assert_eq!(
+        map_iteration_kind_to_constructor(MapIterationKind::Map),
+        IntrinsicTypeConstructor::Map
+    );
+    assert_eq!(
+        map_iteration_kind_to_constructor(MapIterationKind::MutableMap),
+        IntrinsicTypeConstructor::MutableMap
+    );
     for kind in [MapIterationKind::Map, MapIterationKind::MutableMap] {
         let ctor = map_iteration_kind_to_constructor(kind);
         assert_eq!(map_iteration_kind_from_constructor(ctor), Some(kind));

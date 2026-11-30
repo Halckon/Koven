@@ -30,7 +30,7 @@
 
 - **Kani（`declaration_index_kernel_kani.rs`，3 个零堆分配 harness）**：
   - `verify_resolve_signature_end_short_circuit_full_usize`：全 `usize` 符号域验证三分支偏移解析精确性及非块体绝不调用 `block_start`。
-  - `verify_signature_end_source_implicit_absent`：验证 `ImplicitUnitAbsent` 投影为 `Absent`。
+  - `verify_signature_end_source_all_function_forms`：用全部真实 `FunctionForm`（`ImplicitUnitAbsent`、`ImplicitUnitBlock` 及 `Explicit` 下的 `Absent`/`Block`/`Expression`）验证 `signature_end_source` 投影。
   - `verify_should_export_ordinary_function_exhaustive`：全布尔域验证顶层普通函数导出门禁。
 - **Rust 单元测试（`declaration_index_kernel_tests.rs`）**：以 `panic!` 回调验证非块体短路与门禁真值表。
 

@@ -1,11 +1,13 @@
 //! Kani 有界模型检验 harness：验证 `declaration_index_kernel` 的签名终点短路解析、函数形态投影与导出门禁。
 
 use crate::{
+    ast::{ExpressionId, StatementId, TypeRefId},
     declaration_index_kernel::{
         SignatureEndSource, resolve_signature_end_by, should_export_ordinary_function,
         signature_end_source,
     },
-    parser::FunctionForm,
+    parser::{FunctionBody, FunctionForm},
+    source::Span,
 };
 
 #[kani::proof]
@@ -45,10 +47,53 @@ fn verify_resolve_signature_end_short_circuit_full_usize() {
 }
 
 #[kani::proof]
-fn verify_signature_end_source_implicit_absent() {
+fn verify_signature_end_source_all_function_forms() {
+    let block_id = StatementId::from_raw_for_verification(kani::any());
+    let expr_id = ExpressionId::from_raw_for_verification(kani::any());
+    let type_ref = TypeRefId::from_raw_for_verification(kani::any());
+    let colon_span = Span::synthetic_for_verification();
+    let eq_start: usize = kani::any();
+    let eq_end: usize = kani::any();
+    kani::assume(eq_start <= eq_end);
+    let equals_span = Span::synthetic_range_for_verification(eq_start, eq_end);
+
     assert_eq!(
         signature_end_source(&FunctionForm::ImplicitUnitAbsent),
         SignatureEndSource::Absent
+    );
+    assert_eq!(
+        signature_end_source(&FunctionForm::ImplicitUnitBlock(block_id)),
+        SignatureEndSource::Block(block_id)
+    );
+    assert_eq!(
+        signature_end_source(&FunctionForm::Explicit {
+            colon_span,
+            type_ref,
+            result_source: None,
+            body: FunctionBody::Absent,
+        }),
+        SignatureEndSource::Absent
+    );
+    assert_eq!(
+        signature_end_source(&FunctionForm::Explicit {
+            colon_span,
+            type_ref,
+            result_source: None,
+            body: FunctionBody::Block(block_id),
+        }),
+        SignatureEndSource::Block(block_id)
+    );
+    assert_eq!(
+        signature_end_source(&FunctionForm::Explicit {
+            colon_span,
+            type_ref,
+            result_source: None,
+            body: FunctionBody::Expression {
+                equals_span,
+                expression: expr_id,
+            },
+        }),
+        SignatureEndSource::EqualsStart(eq_start)
     );
 }
 

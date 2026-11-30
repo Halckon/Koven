@@ -11,23 +11,67 @@ fn verify_reduce_combine_terminal_algebra_full_usize() {
     let conj: bool = kani::any();
     let a = CleanupConditionId::from_raw_for_verification(kani::any());
     let b = CleanupConditionId::from_raw_for_verification(kani::any());
-    let (id, abs) = combine_bounds(conj);
 
-    // Commutativity
+    // Independent specification of identity and absorber for conjunction & disjunction
+    assert_eq!(
+        combine_bounds(true),
+        (CleanupConditionId::ALWAYS, CleanupConditionId::NEVER)
+    );
+    assert_eq!(
+        combine_bounds(false),
+        (CleanupConditionId::NEVER, CleanupConditionId::ALWAYS)
+    );
+
+    // Commutativity & idempotence
     assert_eq!(
         reduce_combine_terminal(a, b, conj),
         reduce_combine_terminal(b, a, conj)
     );
-    // Idempotence
     assert_eq!(reduce_combine_terminal(a, a, conj), Some(a));
-    // Absorbing element
-    assert_eq!(reduce_combine_terminal(abs, a, conj), Some(abs));
-    assert_eq!(reduce_combine_terminal(a, abs, conj), Some(abs));
-    // Identity element
-    assert_eq!(reduce_combine_terminal(id, a, conj), Some(a));
-    assert_eq!(reduce_combine_terminal(a, id, conj), Some(a));
+
+    // Conjunction (AND): absorber = NEVER, identity = ALWAYS
+    assert_eq!(
+        reduce_combine_terminal(CleanupConditionId::NEVER, a, true),
+        Some(CleanupConditionId::NEVER)
+    );
+    assert_eq!(
+        reduce_combine_terminal(a, CleanupConditionId::NEVER, true),
+        Some(CleanupConditionId::NEVER)
+    );
+    assert_eq!(
+        reduce_combine_terminal(CleanupConditionId::ALWAYS, a, true),
+        Some(a)
+    );
+    assert_eq!(
+        reduce_combine_terminal(a, CleanupConditionId::ALWAYS, true),
+        Some(a)
+    );
+
+    // Disjunction (OR): absorber = ALWAYS, identity = NEVER
+    assert_eq!(
+        reduce_combine_terminal(CleanupConditionId::ALWAYS, a, false),
+        Some(CleanupConditionId::ALWAYS)
+    );
+    assert_eq!(
+        reduce_combine_terminal(a, CleanupConditionId::ALWAYS, false),
+        Some(CleanupConditionId::ALWAYS)
+    );
+    assert_eq!(
+        reduce_combine_terminal(CleanupConditionId::NEVER, a, false),
+        Some(a)
+    );
+    assert_eq!(
+        reduce_combine_terminal(a, CleanupConditionId::NEVER, false),
+        Some(a)
+    );
+
     // Non-terminal distinct choices return None
-    if a != abs && b != abs && a != id && b != id && a != b {
+    if a != CleanupConditionId::ALWAYS
+        && b != CleanupConditionId::ALWAYS
+        && a != CleanupConditionId::NEVER
+        && b != CleanupConditionId::NEVER
+        && a != b
+    {
         assert_eq!(reduce_combine_terminal(a, b, conj), None);
     }
 }

@@ -34,10 +34,24 @@ fn verify_origin_value_lattice_laws_full_u32() {
     assert_eq!(OriginValue::Bottom.join(a), a);
     assert_eq!(OriginValue::Unknown.join(a), OriginValue::Unknown);
 
-    // Monotonic rank bounded by height 2 ("Each value rises at most twice")
+    // Distinct Known values join to Unknown (flat lattice, no conflicting origin kept)
+    match (a, b) {
+        (OriginValue::Known(x), OriginValue::Known(y)) if x != y => {
+            assert_eq!(a.join(b), OriginValue::Unknown);
+        }
+        _ => {}
+    }
+
+    // Monotonic rank bounded by height 2, strictly increasing whenever the value changes
     let ab = a.join(b);
     assert!(lattice_rank(a) <= lattice_rank(ab));
     assert!(lattice_rank(b) <= lattice_rank(ab));
+    if ab != a {
+        assert!(lattice_rank(a) < lattice_rank(ab));
+    }
+    if ab != b {
+        assert!(lattice_rank(b) < lattice_rank(ab));
+    }
     assert!(lattice_rank(ab) <= 2);
 }
 

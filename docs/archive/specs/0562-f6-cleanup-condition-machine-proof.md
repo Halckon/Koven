@@ -13,7 +13,7 @@
 
 ## 1. Goal
 
-将 `crates/lang-frontend/src/ownership_checking/cleanup_condition.rs` 中多路决策 DAG 的布尔终端化简（吸收律、单位律、幂等律、交换律）、均匀分支折叠及分支选择边界校验抽离至零分配共享纯内核 `crates/lang-frontend/src/ownership_checking/cleanup_condition_kernel.rs`，由生产代码与 Kani harness 直接共享（累计 **60 片 / 366 条 Lean 4 定理 / 173 个 Kani harness**）。不改变任何清理条件构建行为或公开 Rust API。
+将 `crates/lang-frontend/src/ownership_checking/cleanup_condition.rs` 中多路决策 DAG 的布尔终端化简（吸收律、单位律、幂等律、交换律）、均匀分支折叠及分支选择边界校验抽离至零分配共享纯内核 `crates/lang-frontend/src/ownership_checking/cleanup_condition_kernel.rs`，由单文件所有权测试路径（`#[cfg(test)]`）与 Kani harness（`#[cfg(kani)]`）直接共享（累计 **60 片 / 366 条 Lean 4 定理 / 173 个 Kani harness**）。该内核仅在 `test` / `kani` 构建中编译，常规前端生产构建不执行该路径；不改变任何清理条件构建行为或公开 Rust API。
 
 ### 1.1 证明对象与源码对应
 
@@ -49,4 +49,4 @@
 
 ### 2.2 诚实边界声明
 
-本片证明覆盖 `cleanup_condition_kernel.rs` 的纯代数化简、均匀折叠与边界门禁内核（Lean 4 证明 5 条无界定理与 1 条有限域定理，Kani 验证生产 Rust 函数）；`CleanupConditions` 的 `BTreeMap` 去重表与递归 `combine` 遍历由原有 Rust 测试覆盖，不声称容器操作零分配或全树端到端 G4 证明。
+本片证明覆盖 `cleanup_condition_kernel.rs` 的纯代数化简、均匀折叠与边界门禁内核（Lean 4 证明 5 条无界定理与 1 条有限域定理，Kani 验证测试/验证共用 Rust 内核函数）；`cleanup_condition_kernel` 仅在 `#[cfg(any(test, kani))]` 下编译，`cleanup_condition.rs` 中的接入点仅在 `#[cfg(test)]` 下启用，常规前端生产构建不执行该路径，因此本片验收范围限定为测试路径与 Kani 证明路径，不计入生产调用路径覆盖。`CleanupConditions` 的 `BTreeMap` 去重表与递归 `combine` 遍历由原有 Rust 测试覆盖，不声称容器操作零分配或全树端到端 G4 证明。

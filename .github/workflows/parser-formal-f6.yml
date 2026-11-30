@@ -4583,5 +4583,5 @@ jobs:
             --harness verify_map_iteration_source_access_consistent_exhaustive \
             --harness verify_map_iteration_component_entry_valid_short_circuit_exhaustive \
             --harness verify_resolve_signature_end_short_circuit_full_usize \
-            --harness verify_signature_end_source_implicit_absent \
+            --harness verify_signature_end_source_all_function_forms \
             --harness verify_should_export_ordinary_function_exhaustive

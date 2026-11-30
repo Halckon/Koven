@@ -1,5 +1,4 @@
 //! Koven 源码前端的公共 crate 边界。
-#![allow(unexpected_cfgs)]
 
 // Shared lexer/parser assertions can serve both integration and crate tests.
 #[cfg(test)]

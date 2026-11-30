@@ -23,6 +23,24 @@ fn any_intrinsic_constructor() -> IntrinsicTypeConstructor {
 
 #[kani::proof]
 fn verify_map_iteration_constructor_bijection_exhaustive() {
+    // Exact forward and reverse mappings for each Map constructor individually
+    assert_eq!(
+        map_iteration_kind_from_constructor(IntrinsicTypeConstructor::Map),
+        Some(MapIterationKind::Map)
+    );
+    assert_eq!(
+        map_iteration_kind_from_constructor(IntrinsicTypeConstructor::MutableMap),
+        Some(MapIterationKind::MutableMap)
+    );
+    assert_eq!(
+        map_iteration_kind_to_constructor(MapIterationKind::Map),
+        IntrinsicTypeConstructor::Map
+    );
+    assert_eq!(
+        map_iteration_kind_to_constructor(MapIterationKind::MutableMap),
+        IntrinsicTypeConstructor::MutableMap
+    );
+
     let ctor = any_intrinsic_constructor();
     match map_iteration_kind_from_constructor(ctor) {
         Some(kind) => {
