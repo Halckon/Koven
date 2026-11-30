@@ -178,11 +178,7 @@ impl Checker<'_> {
                     });
                     let (mut matched, mut missed) = if checked.falls_through {
                         split_domain(
-                            if subject.is_none() {
-                                &remaining_domain
-                            } else {
-                                &input_domain
-                            },
+                            &remaining_domain,
                             &checked.coverage,
                             checked.non_null,
                             checked.valid,
@@ -260,24 +256,14 @@ impl Checker<'_> {
                         body_domain = union_domain(body_domain, matched.clone());
                     }
                     body_has_entry |= !matched.is_empty()
-                        || (!checked.valid && checked.falls_through && !input_domain.is_empty());
-                    let subjectless_miss = subject.is_none().then(|| missed.clone());
+                        || (!checked.valid
+                            && checked.falls_through
+                            && !remaining_domain.is_empty());
                     alternative_plans.push(NullableWhenAlternativeDescriptor {
                         span: condition_span,
-                        match_domain: matched,
-                        fallthrough_domain: missed,
+                        match_domain: matched.clone(),
+                        fallthrough_domain: missed.clone(),
                     });
-                    let (pending_match, pending_miss) = if checked.falls_through {
-                        split_domain(
-                            &remaining_domain,
-                            &checked.coverage,
-                            checked.non_null,
-                            checked.valid,
-                        )
-                    } else {
-                        (WhenDomain::Empty, WhenDomain::Empty)
-                    };
-                    let pending_miss = subjectless_miss.unwrap_or(pending_miss);
                     if reaches_remaining {
                         let operand = match condition {
                             WhenCondition::Expression(expression)
@@ -317,16 +303,16 @@ impl Checker<'_> {
                             PendingBooleanEdges::default()
                         };
                         // A deferred condition has no coverage evidence; it can still match.
-                        if let Some(matched) = edges.yes
-                            && (!checked.valid || !pending_match.is_empty())
+                        if let Some(edge) = edges.yes
+                            && (!checked.valid || !matched.is_empty())
                         {
                             reaches_body = true;
-                            entry_pending.extend(matched);
+                            entry_pending.extend(edge);
                         }
-                        reaches_remaining = edges.no.is_some() && !pending_miss.is_empty();
+                        reaches_remaining = edges.no.is_some() && !missed.is_empty();
                         self.iteration_recovery.bindings = edges.no.unwrap_or_default();
                     }
-                    remaining_domain = pending_miss;
+                    remaining_domain = missed;
                     if !remaining_domain.is_empty()
                         && let Some((facts, versions, [_, no])) = split
                     {

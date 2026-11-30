@@ -780,3 +780,83 @@ fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
+
+#[test]
+fn pr515_when_alternatives_overload_preselection_and_boolean_edges_match_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun id(x: Int): Int = x
+                fun pred(x: Int): Boolean = x > 0
+                fun sink(a: Int, b: Int): Int = a + b
+                fun sink(a: Int, b: String): Int = a
+                fun <T> wrap(tag: T, a: Int, b: Int): Int = a
+                fun whenDivergingAlt(flag: Boolean): Int {
+                    when (flag) {
+                        pred(return 7), true -> 3
+                    }
+                }
+                fun overloadDeadBreak(): Int {
+                    loop {
+                        val x = sink(return 1, id(break))
+                    }
+                }
+                fun genericDeadBreak(): Int {
+                    loop {
+                        val x = wrap(1, return 1, id(break))
+                    }
+                }
+                fun ifAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { break }
+                    }
+                }
+                fun whileOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) {}
+                        break
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_unit_and_single() {
+    use lang_frontend::{name_resolution::resolve_names, type_checking::check_types};
+
+    let text = "fun ifAndReachableElseBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { 0 } else { break }
+                    }
+                }
+                fun whileOrReachableBodyBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) { break }
+                        break
+                    }
+                }";
+    let (sources, parsed, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+    let (name_env, type_env) = super::super::environments();
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
+}

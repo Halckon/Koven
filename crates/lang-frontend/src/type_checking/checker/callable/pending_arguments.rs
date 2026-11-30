@@ -134,9 +134,10 @@ impl Checker<'_> {
         callee: ExpressionId,
         arguments: &[CallArgument],
     ) -> Result<(), TypeCheckingError> {
+        let mut ordinary = self.ordinary_call_receiver_exit(callee)?;
         let mut reachable = self.pending_call_receiver_exit(callee)?;
         for argument in arguments {
-            self.check_pending_operand(argument.value, None, None, &mut reachable)?;
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
         Ok(())
     }
@@ -186,15 +187,13 @@ impl Checker<'_> {
         for (argument_index, argument) in arguments.iter().enumerate() {
             let parameter = &candidate.parameters[mapping[argument_index]];
             let was_checked = self.expression_types[argument.value.index()].is_some();
-            let result = self.check_loop_paths(ordinary_falls_through, true, |checker| {
-                checker.check_pending_operand(
-                    argument.value,
-                    Some(parameter.ty),
-                    parameter.span,
-                    &mut reaches_argument,
-                )
-            })?;
-            ordinary_falls_through &= result.falls_through;
+            let result = self.check_operand_flow(
+                argument.value,
+                Some(parameter.ty),
+                parameter.span,
+                &mut ordinary_falls_through,
+                &mut reaches_argument,
+            )?;
             let recovery = self.call_operand_recovery(argument.value, result.ty);
             valid &= !self.is_error(result.ty);
             deferred |= recovery.is_some() && !self.is_error(result.ty);

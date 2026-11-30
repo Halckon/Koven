@@ -332,15 +332,15 @@ impl Checker<'_> {
             );
             restore_bypassed_writes(&mut false_path, &mut false_versions, &facts, &versions, &no);
         }
+        let (ordinary_then, ordinary_else) = self.ordinary_boolean_outcomes(condition);
         let then_expected = if else_branch.is_some() {
             self.control_branch_expected(then_branch, expected)?
         } else {
             expected
         };
-        let then_result =
-            self.check_loop_paths(checked.falls_through, reaches_then, |checker| {
-                checker.check_value_body(then_branch, then_expected, expected_span)
-            })?;
+        let then_result = self.check_loop_paths(ordinary_then, reaches_then, |checker| {
+            checker.check_value_body(then_branch, then_expected, expected_span)
+        })?;
         let then_exits =
             reaches_then && self.pending_statement_exit(then_branch, then_result.falls_through)?;
         let mut pending_exits = PendingBooleanEdges::default();
@@ -366,17 +366,16 @@ impl Checker<'_> {
             };
             return Ok(ExprCheck {
                 ty: self.builtin(BuiltinType::Unit),
-                falls_through: checked.falls_through,
+                falls_through: ordinary_else || (ordinary_then && then_result.falls_through),
             });
         };
         self.flow_facts = false_path;
         self.flow_versions = false_versions;
         self.iteration_recovery.bindings = edges.no.unwrap_or_default();
         let else_expected = self.control_branch_expected(else_branch, expected)?;
-        let else_result =
-            self.check_loop_paths(checked.falls_through, reaches_else, |checker| {
-                checker.check_value_body(else_branch, else_expected, expected_span)
-            })?;
+        let else_result = self.check_loop_paths(ordinary_else, reaches_else, |checker| {
+            checker.check_value_body(else_branch, else_expected, expected_span)
+        })?;
         let else_exits =
             reaches_else && self.pending_statement_exit(else_branch, else_result.falls_through)?;
         if else_exits {
@@ -413,9 +412,23 @@ impl Checker<'_> {
         };
         Ok(ExprCheck {
             ty,
-            falls_through: checked.falls_through
-                && (then_result.falls_through || else_result.falls_through),
+            falls_through: (ordinary_then && then_result.falls_through)
+                || (ordinary_else && else_result.falls_through),
         })
+    }
+
+    pub(super) fn ordinary_boolean_outcomes(&self, id: ExpressionId) -> (bool, bool) {
+        if !self.ordinary_checked_exit(id) {
+            return (false, false);
+        }
+        self.ast()
+            .expressions()
+            .get(id)
+            .map_or((true, true), |node| {
+                crate::type_checking::flow_effects::structural_outcomes(node.payload(), |operand| {
+                    self.ordinary_boolean_outcomes(operand)
+                })
+            })
     }
 
     pub(super) fn condition_facts(

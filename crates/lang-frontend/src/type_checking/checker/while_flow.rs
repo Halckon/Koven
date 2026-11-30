@@ -207,8 +207,7 @@ impl Checker<'_> {
             if let Some(condition) = condition {
                 let boolean = self.builtin(BuiltinType::Boolean);
                 let result = self.check_expression(condition, Some(boolean), None)?;
-                ordinary_enters = result.falls_through;
-                ordinary_exhausts = result.falls_through;
+                (ordinary_enters, ordinary_exhausts) = self.ordinary_boolean_outcomes(condition);
                 let edges = self.pending_boolean_edges(condition, result.falls_through)?;
                 enters = edges.yes.is_some();
                 exhaustion = edges.no;

@@ -238,10 +238,16 @@ impl Checker<'_> {
 
         let mut argument_types = Vec::with_capacity(arguments.len());
         let mut recovery = None;
+        let mut ordinary = self.ordinary_call_receiver_exit(callee)?;
         let mut reaches_argument = self.pending_call_receiver_exit(callee)?;
         for argument in arguments {
-            let result =
-                self.check_pending_operand(argument.value, None, None, &mut reaches_argument)?;
+            let result = self.check_operand_flow(
+                argument.value,
+                None,
+                None,
+                &mut ordinary,
+                &mut reaches_argument,
+            )?;
             recovery = recovery.max(self.call_operand_recovery(argument.value, result.ty));
             argument_types.push(result.ty);
         }
@@ -311,14 +317,20 @@ impl Checker<'_> {
     ) -> Result<ExprCheck, TypeCheckingError> {
         let mut argument_types = vec![None; arguments.len()];
         let mut recovery = None;
+        let mut ordinary = self.ordinary_call_receiver_exit(callee)?;
         let mut reaches_argument = self.pending_call_receiver_exit(callee)?;
         for (index, argument) in arguments.iter().enumerate() {
             if lambda_arguments[index] {
                 self.note_deferred_argument_entry(argument.value);
                 continue;
             }
-            let result =
-                self.check_pending_operand(argument.value, None, None, &mut reaches_argument)?;
+            let result = self.check_operand_flow(
+                argument.value,
+                None,
+                None,
+                &mut ordinary,
+                &mut reaches_argument,
+            )?;
             recovery = recovery.max(self.call_operand_recovery(argument.value, result.ty));
             argument_types[index] = Some(result.ty);
         }
