@@ -117,7 +117,11 @@ pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
 
 /// 核对所有可达操作的整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
-    crate::graph::validate_input(&input)?;
+    check_flow_input(&input)
+}
+
+pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
+    crate::graph::validate_input(input)?;
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
     let mut pending = VecDeque::from([input.entry]);
@@ -127,7 +131,7 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
         queued[id] = false;
         let mut slots = incoming[id].clone().expect("只有已收到入口状态的块才入队");
         let block = &input.blocks[id];
-        transfer_block(&input, block, &mut slots, None)?;
+        transfer_block(input, block, &mut slots, None)?;
         for successor in block.edge.successors() {
             if merge(&mut incoming[successor], &slots) && !queued[successor] {
                 queued[successor] = true;
@@ -139,7 +143,7 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     let mut first = None;
     for (id, slots) in incoming.into_iter().enumerate() {
         if let Some(mut slots) = slots {
-            transfer_block(&input, &input.blocks[id], &mut slots, Some(&mut first))?;
+            transfer_block(input, &input.blocks[id], &mut slots, Some(&mut first))?;
         }
     }
     verdict(first)
