@@ -205,7 +205,7 @@ fn each_live_replacement_drops_the_previous_instance_exactly_once() {
     assert_eq!(plan.overwrites.len(), 2);
     assert!(plan.overwrites.values().all(|slot| slot.always_owned));
     assert_eq!(python_replay::verify_flags(input, &plan), "accept");
-    for rhs in ["original", "factory()", "passing(original)"] {
+    for rhs in ["factory()", "passing(original)"] {
         let source = REINITIALIZED
             .replace("        consume(original)\n", "")
             .replace(
@@ -347,3 +347,6 @@ fn replacing_after_the_join_drops_only_the_path_still_holding_the_old_value() {
         "DOUBLE_DROP: 3 对状态为 Moved 的 0 执行重复析构"
     );
 }
+
+#[path = "source_cleanup/slot_assignment.rs"]
+mod slot_assignment;

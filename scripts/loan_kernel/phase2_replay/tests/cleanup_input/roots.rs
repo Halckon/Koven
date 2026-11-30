@@ -139,9 +139,26 @@ impl Source<'_> {
             || assignment.operator() != AssignmentOperator::Assign
             || !assignment.falls_through()
             || assignment.target_type() != ty
-            || self.constructor(value)? != ty
         {
             return Err("requires a direct same-type replacement on a root slot".into());
+        }
+        if matches!(self.expression(value)?.payload(), Expression::Name) {
+            let (source, rhs_type) = self.local(value, slots)?;
+            if rhs_type != ty
+                || self.typed.expression_category(self.id(value)) != Some(ExpressionCategory::Place)
+            {
+                return Err("requires a root place of the target resource type".into());
+            }
+            return Ok(Op::ReplaceFrom {
+                source: Argument {
+                    local: source,
+                    span: bytes(self.expression(value)?.span()),
+                },
+                to: local,
+            });
+        }
+        if self.constructor(value)? != ty {
+            return Err("requires a constructor of the target resource type".into());
         }
         Ok(Op::ReplaceFresh(local))
     }
