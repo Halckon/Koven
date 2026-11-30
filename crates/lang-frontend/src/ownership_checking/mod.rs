@@ -17,6 +17,11 @@ mod capture_rules_kernel_kani;
 mod checked_file;
 mod checker;
 mod cleanup_condition;
+mod cleanup_condition_kernel;
+#[cfg(kani)]
+mod cleanup_condition_kernel_kani;
+#[cfg(test)]
+mod cleanup_condition_kernel_tests;
 mod compilation_unit;
 mod const_handoff;
 mod constant;
