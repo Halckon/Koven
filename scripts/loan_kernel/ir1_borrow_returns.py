@@ -62,24 +62,26 @@ def build_callee(source: Path, fixture: Fixture) -> graph.OwnershipGraph:
     return graph.OwnershipGraph("nameOf", "Ok", locals_by_name, "entry", blocks, contract)
 
 
-def build_caller(source: Path, fixture: Fixture, callee: graph.OwnershipGraph) -> graph.OwnershipGraph:
+def build_caller(source: Path, fixture: Fixture, callee: graph.OwnershipGraph, *,
+                 actuals: tuple[str, str] = ("source", "other")) -> graph.OwnershipGraph:
     """给已通过来源检查的直接返回重定位，保留选中的实参 loan。"""
     returned = callee.blocks[callee.entry].terminator.return_place
-    call = _span(source, 9, b"nameOf(source, other)")
+    first, second = actuals
+    call = _span(source, 9, f"nameOf({first}, {second})".encode())
     close = graph.Span(call.end - 1, call.end)
-    source_arg = _span(source, 9, b"source", b"nameOf(")
-    other_arg = _span(source, 9, b"other", b"source, ")
-    source_place, other = graph.Place("source"), graph.Place("other")
-    args = {"source": ("source_arg", source_place), "second": ("other_arg", other)}
+    first_arg = _span(source, 9, first.encode(), b"nameOf(")
+    second_arg = _span(source, 9, second.encode(), f"nameOf({first}, ".encode())
+    # loan 身份由形参位置决定；实参即使绑定同一局部也有两份调用期 loan。
+    args = {"source": ("source_arg", graph.Place(first)), "second": ("other_arg", graph.Place(second))}
     source_loan, root = args[callee.borrow_return.source]
     (unrelated_loan,) = set(loan for loan, _ in args.values()) - {source_loan}
     result = graph.CallBorrow("result", callee.borrow_return.source,
                               tuple((param, loan) for param, (loan, _) in args.items()), returned.projections)
     entry = graph.BasicBlock("entry", (
-        graph.GraphStmt("Init", _span(source, 7, b'Holder("borrowed")'), place=source_place),
-        graph.GraphStmt("Init", _span(source, 8, b'Holder("other")'), place=other),
-        graph.GraphStmt("LoanBegin", source_arg, place=source_place, loan="source_arg", loan_kind="Shared"),
-        graph.GraphStmt("LoanBegin", other_arg, place=other, loan="other_arg", loan_kind="Shared"),
+        graph.GraphStmt("Init", _span(source, 7, b'Holder("borrowed")'), place=graph.Place("source")),
+        graph.GraphStmt("Init", _span(source, 8, b'Holder("other")'), place=graph.Place("other")),
+        graph.GraphStmt("LoanBegin", first_arg, place=args["source"][1], loan="source_arg", loan_kind="Shared"),
+        graph.GraphStmt("LoanBegin", second_arg, place=args["second"][1], loan="other_arg", loan_kind="Shared"),
     ), graph.GraphTerminator("Call", call, normal_bb="normal", borrow_result=result))
     after = [
         graph.GraphStmt("LoanBegin", close, place=graph.Place(root.root, returned.projections),
