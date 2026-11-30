@@ -1,6 +1,6 @@
 use koven_offline_kernel::Failure;
 use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, replay, verify};
+use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, Replay, replay, verify};
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
@@ -99,7 +99,9 @@ fn loop_input() -> Input {
 fn finite_loops_keep_per_site_identity_across_the_backedge() {
     use Disposition::{Move, Return};
     let cfg = loop_input();
-    for rounds in 0..=2 {
+    let prepared = Replay::new(&cfg).unwrap();
+    // 同一份整图资格按不同次序重放，第二次两轮仍从第一次 Init 计数。
+    for rounds in [2, 0, 1, 2] {
         let mut path = vec![0, 1];
         let mut expected = vec![];
         let mut carried = instance(0, 0, 1);
@@ -115,20 +117,22 @@ fn finite_loops_keep_per_site_identity_across_the_backedge() {
             event(exit, 0, 0, carried, Return),
         ]);
         assert_eq!(replay(&cfg, &path), Ok(expected.clone()));
+        assert_eq!(prepared.replay(&path).unwrap(), expected);
         assert_eq!(verify(&cfg, &path, &expected), Ok(()));
+        assert_eq!(prepared.verify(&path, &expected), Ok(()));
     }
 }
 
 #[test]
 fn verification_rejects_wrong_iteration_owner_location_multiplicity_and_order() {
     let cfg = loop_input();
+    let prepared = Replay::new(&cfg).unwrap();
     let path = [0, 1, 2, 1, 2, 1, 3];
     let good = replay(&cfg, &path).unwrap();
     let invalid = |candidate: &[Event]| {
-        assert!(matches!(
-            verify(&cfg, &path, candidate),
-            Err(Failure::Invalid(_))
-        ))
+        let result = verify(&cfg, &path, candidate);
+        assert!(matches!(result, Err(Failure::Invalid(_))));
+        assert_eq!(prepared.verify(&path, candidate), result);
     };
     let mut changed = good.clone();
     changed[3].instance.occurrence = 1;
@@ -185,6 +189,7 @@ fn whole_graph_flow_rejects_an_unselected_bad_arm() {
         span: SITE,
         conflict: None,
     };
+    assert_eq!(Replay::new(&cfg).err(), Some(error.clone()));
     for path in [&[0, 1][..], &[]] {
         assert_eq!(replay(&cfg, path), Err(error.clone()));
         assert_eq!(verify(&cfg, path, &[]), Err(error.clone()));
@@ -199,17 +204,17 @@ fn complete_path_validation_precedes_selected_inout() {
         block([], Edge::Return),
         block([], Edge::Return),
     ]);
+    let prepared = Replay::new(&cfg).unwrap();
     let expected = [event(1, 0, 0, instance(0, 0, 1), Disposition::Return)];
     assert_eq!(replay(&cfg, &[0, 2]), Ok(expected.to_vec()));
     assert_eq!(verify(&cfg, &[0, 2], &expected), Ok(()));
-    assert!(matches!(
-        replay(&cfg, &[0, 1, 3]),
-        Err(Failure::Unsupported(_))
-    ));
-    assert!(matches!(
-        verify(&cfg, &[0, 1, 3], &[]),
-        Err(Failure::Unsupported(_))
-    ));
+    let opaque = [0, 1, 3];
+    let result = replay(&cfg, &opaque);
+    assert!(matches!(result, Err(Failure::Unsupported(_))));
+    assert_eq!(prepared.replay(&opaque), result);
+    let result = verify(&cfg, &opaque, &[]);
+    assert!(matches!(result, Err(Failure::Unsupported(_))));
+    assert_eq!(prepared.verify(&opaque, &[]), result);
     for path in [
         &[][..],
         &[1, 3],
@@ -218,13 +223,14 @@ fn complete_path_validation_precedes_selected_inout() {
         &[0, 1, 3, 2],
         &[0, 1, usize::MAX],
     ] {
-        assert!(
-            matches!(replay(&cfg, path), Err(Failure::Invalid(_))),
-            "{path:?}"
-        );
-        assert!(
-            matches!(verify(&cfg, path, &[]), Err(Failure::Invalid(_))),
-            "{path:?}"
-        );
+        let result = replay(&cfg, path);
+        assert!(matches!(result, Err(Failure::Invalid(_))), "{path:?}");
+        assert_eq!(prepared.replay(path), result, "{path:?}");
+        let result = verify(&cfg, path, &[]);
+        assert!(matches!(result, Err(Failure::Invalid(_))), "{path:?}");
+        assert_eq!(prepared.verify(path, &[]), result, "{path:?}");
     }
+    // 失败查询后继续选择安全臂；另一个分支的不透明效果不影响这条路径。
+    assert_eq!(prepared.replay(&[0, 2]), Ok(expected.to_vec()));
+    assert_eq!(prepared.verify(&[0, 2], &expected), Ok(()));
 }
