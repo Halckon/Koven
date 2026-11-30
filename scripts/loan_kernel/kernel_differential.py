@@ -1,6 +1,7 @@
 """对照固定兼容基线与 Python 原型的局部整值移动语料。
 
-比较直线整值移动的接受或拒绝，以及拒绝时的源位置。规则映射只适用于此语料。
+比较固定编译器、参考检查器和独立所有权图对整值移动的判定与主诊断位置。
+规则映射只适用于这里的直线、分支合流及循环回边语料。
 
 使用以下命令从 V1_REVISION 的干净源码树构建对照编译器。
 
@@ -34,7 +35,12 @@ RULE_REFS = [
     "docs/guide/10-ownership-borrowing-drop.md#诊断产物与阶段边界",
     "docs/guide/11-copyability-layout-construction.md#封闭的-copyable-判定",
 ]
-CASES = ("move-to-local", "use-after-move")
+CASES = (
+    "move-to-local", "use-after-move", "move-other-owner-before-join", "use-after-conditional-move",
+    "fresh-owner-on-loop-backedge", "use-after-loop-backedge",
+)
+REJECT_LINES = {"use-after-move": 6, "use-after-conditional-move": 9, "use-after-loop-backedge": 8}
+GRAPH_FILES = ("ir0_graph.py", "ir1_straight_line.py", "ir1_ownership.py")
 
 
 def sha256(path):
@@ -109,31 +115,74 @@ def prototype_check(source):
     return {"verdict": "REJECT" if records else "ACCEPT", "diagnostics": diagnostics}
 
 
-def matches_diagnostic(v1, prototype, source, expected):
+def graph_check(source):
+    from . import ir1_ownership, ir1_straight_line
+
+    try:
+        graph_build = ir1_straight_line.build_graphs(source.read_bytes().decode("utf-8"))
+        if graph_build.unsupported:
+            return {
+                "verdict": "OUT_OF_SCOPE", "reason": "fixture contains unsupported functions",
+                "unsupported_functions": graph_build.unsupported,
+            }
+        if len(graph_build.graphs) != 1:
+            return {"verdict": "ERROR", "reason": "expected one function graph for the pilot fixture"}
+        result = ir1_ownership.analyze(next(iter(graph_build.graphs.values())))
+    except Exception as error:
+        return {"verdict": "ERROR", "reason": f"{type(error).__name__}: {error}"}
+
+    if result.verdict == "unsupported":
+        return {"verdict": "OUT_OF_SCOPE", "reason": result.detail}
+    if result.verdict not in ("accept", "reject"):
+        return {"verdict": "ERROR", "reason": result.detail}
+    return {
+        "verdict": result.verdict.upper(),
+        "diagnostics": [
+            {"code": diagnostic.code, "local": diagnostic.local,
+             "byte_start": diagnostic.span.start, "byte_end": diagnostic.span.end}
+            for diagnostic in result.diagnostics
+        ],
+    }
+
+
+def source_span(source, line, token):
+    lines = source.read_bytes().splitlines(keepends=True)
+    if line > len(lines) or lines[line - 1].count(token) != 1:
+        return None
+    offset = lines[line - 1].index(token)
+    start = sum(map(len, lines[:line - 1])) + offset
+    return offset + 1, start, start + len(token)
+
+
+def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, expected):
     v1_errors = [record for record in v1["diagnostics"] if record["severity"] == "error"]
     model_errors = prototype["diagnostics"]
-    if len(v1_errors) != 1 or len(model_errors) != 1:
+    graph_errors = graph["diagnostics"]
+    if (len(v1_errors), len(model_errors), len(graph_errors)) != (1, 1, 1):
         return False
     primary = v1_errors[0].get("primary")
     if not isinstance(primary, dict):
         return False
     line = expected["source_line"]
     token = expected["source_token"].encode("ascii")
-    source_lines = source.read_bytes().splitlines(keepends=True)
-    if len(source_lines) < line:
+    v1_span = source_span(koven_source, line, token)
+    graph_span = source_span(prototype_source, line, b"move " + token)
+    if v1_span is None or graph_span is None:
         return False
-    operand_start = source_lines[line - 1].find(token)
-    if operand_start == -1:
-        return False
-    byte_start = sum(map(len, source_lines[:line - 1])) + operand_start
+    column, byte_start, byte_end = v1_span
+    _, graph_start, graph_end = graph_span
     return (
         v1_errors[0]["code"] == expected["v1_code"]
-        and primary.get("source") == source.name
-        and primary.get("start") == {"line": line, "column": operand_start + 1}
-        and primary.get("end") == {"line": line, "column": operand_start + len(token) + 1}
-        and (primary.get("byte_start"), primary.get("byte_end")) == (byte_start, byte_start + len(token))
+        and primary.get("source") == koven_source.name
+        and primary.get("start") == {"line": line, "column": column}
+        and primary.get("end") == {"line": line, "column": column + len(token)}
+        and (primary.get("byte_start"), primary.get("byte_end")) == (byte_start, byte_end)
         and model_errors[0]["rule"] == expected["prototype_rule"]
         and model_errors[0]["line"] == line
+        and graph_errors[0] == {
+            "code": expected["graph_code"], "local": expected["source_token"],
+            "byte_start": graph_start, "byte_end": graph_end,
+        }
     )
 
 
@@ -142,23 +191,27 @@ def compare_case(case_id, compiler):
     prototype = CORPUS / f"{case_id}.lk"
     v1 = v1_check(compiler, koven)
     model = prototype_check(prototype)
+    graph = graph_check(prototype)
     expected = {"verdict": "ACCEPT"}
-    if case_id == "use-after-move":
+    if case_id in REJECT_LINES:
         expected = {
             "verdict": "REJECT", "diagnostic_class": "use-after-move",
-            "v1_code": "L0131", "prototype_rule": "K8", "source_line": 6, "source_token": "original",
+            "v1_code": "L0131", "prototype_rule": "K8", "graph_code": "MOVE_UNAVAILABLE",
+            "source_line": REJECT_LINES[case_id], "source_token": "original",
         }
-    compared = all(result["verdict"] in ("ACCEPT", "REJECT") for result in (v1, model))
-    d1_match = all(result["verdict"] == expected["verdict"] for result in (v1, model))
+    compared = all(result["verdict"] in ("ACCEPT", "REJECT") for result in (v1, model, graph))
+    d1_match = all(result["verdict"] == expected["verdict"] for result in (v1, model, graph))
     d2_match = None
     if expected["verdict"] == "REJECT" and d1_match:
-        d2_match = matches_diagnostic(v1, model, koven, expected)
+        d2_match = matches_diagnostic(v1, model, graph, koven, prototype, expected)
+    prototype_hash = sha256(prototype)
     return {
         "case_id": case_id,
         "rules": RULE_REFS,
         "expected": expected,
         "v1": {**v1, "input_sha256": sha256(koven)},
-        "prototype": {**model, "input_sha256": sha256(prototype)},
+        "prototype": {**model, "input_sha256": prototype_hash},
+        "graph": {**graph, "input_sha256": prototype_hash},
         "d1_compared": compared,
         "d1_match": d1_match,
         "d2_match": d2_match,
@@ -178,15 +231,17 @@ def main(argv=None):
             if sha256(MODEL_ROOT / name) != digest:
                 print(f"prototype source differs from {V1_REVISION}: {name}", file=sys.stderr)
                 return 2
+        graph_digests = {name: sha256(MODEL_ROOT / name) for name in GRAPH_FILES}
         cases = [compare_case(case_id, compiler) for case_id in ((args.case,) if args.case else CASES)]
     except OSError as error:
         print(str(error), file=sys.stderr)
         return 2
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "profile": "V1_COMPAT",
         "v1": {"target_source_revision": V1_REVISION, "executable_sha256": compiler_sha256},
         "prototype": {"revision": V1_REVISION, "model_sha256": MODEL_DIGESTS, "python": platform.python_version()},
+        "graph_prototype": {"scope": "offline-whole-value-ownership", "source_sha256": graph_digests},
         "v2": {"status": "not_implemented"},
         "host": {"system": platform.system(), "machine": platform.machine()},
         "summary": {

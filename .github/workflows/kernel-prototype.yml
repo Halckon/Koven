@@ -66,6 +66,8 @@ jobs:
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
             scripts.tests.test_ir1_ir2_lowering \
+            scripts.tests.test_ir1_ownership \
+            scripts.tests.test_ir1_straight_line \
             scripts.tests.test_ir5_suspend_frame_transform \
             scripts.tests.test_iterable_slice_view_model \
             scripts.tests.test_kb9_const_eval_model \

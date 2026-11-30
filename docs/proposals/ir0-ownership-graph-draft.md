@@ -133,6 +133,12 @@ projection = ".field(", FieldId, ")"       (* class / value class 字段投影 *
 
 2026-11-30 本地在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 从 `5d979638` 重建 `kovenc`。两例接受／拒绝均与 Guide 预期相符，移动后使用的主诊断一例也匹配。`kovenc` 以 `L0131` 指向 `.ko` 第 6 行的 `original`，原型在对应 `.lk` 行报告 `K8`。二进制 SHA-256 为 `4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`。
 
+A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接消费共享 Parser 的语法产物。切片覆盖无参数同步函数中的 `.lk` 整值移动、`if (*)` 分支与合流、无 `break` 的 `while (*)` 回边以及移动返回，并保留操作的 UTF-8 字节区间。[整值所有权分析](../../scripts/loan_kernel/ir1_ownership.py) 从图上的 `Init` 和 `Move` 独立计算可用性。所有可达前驱都须保有被移动的值，包含不动点收敛后的循环回边。作用域标记用于校验局部存储状态，借用、析构规划与真实类型化 Unit 接入另行验收。
+
+差分运行器同时记录固定 `kovenc check`、参考 checker 和独立图分析的结果。分支和循环语料将 `.ko` 的布尔参数与 `.lk` 的不定条件对应。分支对照搬走无关 owner 与只在一臂搬走返回值，循环对照每轮建立新 owner 与反复移动外层 owner。负例按语料显式映射 `L0131`、`K8` 与图上的 `MOVE_UNAVAILABLE`。运行器核对三个结果与规则预期，并验证主诊断锚点分别落在合流后的移动和循环体内的移动。生产 E2/E3/E5 的 Unit 迁移、Refine 与分层复审范围见 [v1 路线图](../roadmap/by-stage.md#p1-结构)。
+
+同一编译器基线上，加入图分析及控制流语料后的本地对照共执行六组正反例，三方判定 6/6，拒绝锚点 3/3。本轮文件与已核对的 E2、E3 分支及 E5 PR #515 无交集。
+
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 
 按[演进总纲之十三](evolution-13-implementation-roadmap.md) §6（2026-11-11 用户决定：v1 之后每个阶段各用一份路线图文件，在该阶段入口条件满足时建立），现行 `scripts/gen_roadmap.py` 只读取单一 `docs/roadmap/v1.json`。未来立 Spec 扩展该脚本时固定以下约束：
