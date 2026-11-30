@@ -318,6 +318,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     let plan = cleanup::plan(&checked).unwrap();
     let mut actions = Vec::new();
     for (path, drops) in &plan {
+        assert_eq!(cleanup::plan_path(&checked, path).unwrap(), *drops);
         let path = path
             .iter()
             .map(usize::to_string)

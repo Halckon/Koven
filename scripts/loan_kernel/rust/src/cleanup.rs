@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::Failure;
-use crate::input::{BlockId, LocalId, Mode, Op};
+use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,16 +38,55 @@ fn check_profile(checked: &Checked) -> Result<(), Failure> {
             "cleanup exceeds the 4096 reachable path-prefix budget",
         ))?;
         let block = &input.blocks[id];
-        for stmt in &block.statements {
-            if let Op::CallUnit { callee, .. } = &stmt.op
-                && input.callees[*callee].iter().any(|p| p.mode == Mode::Inout)
-            {
-                return Err(Failure::Unsupported("opaque inout may replace a resource"));
-            }
-        }
+        check_effects(input, block)?;
         for successor in block.edge.successors() {
             // 每个前驱均已扣费，汇入单块的总数不会超过原始预算。
             paths[successor] += count;
+        }
+    }
+    Ok(())
+}
+
+fn check_effects(input: &Input, block: &Block) -> Result<(), Failure> {
+    for stmt in &block.statements {
+        if let Op::CallUnit { callee, .. } = &stmt.op
+            && input.callees[*callee].iter().any(|p| p.mode == Mode::Inout)
+        {
+            return Err(Failure::Unsupported("opaque inout may replace a resource"));
+        }
+    }
+    Ok(())
+}
+
+fn replay_block(input: &Input, id: BlockId, owners: &mut Owners) -> Result<(), Failure> {
+    let block = &input.blocks[id];
+    for (init_index, stmt) in block.statements.iter().enumerate() {
+        match &stmt.op {
+            Op::Init(local) => {
+                owners.insert(
+                    *local,
+                    ResourceId {
+                        block: id,
+                        init_index,
+                    },
+                );
+            }
+            Op::Move(local) => {
+                owners.remove(local);
+            }
+            Op::Transfer { from, to } => {
+                let resource = owners
+                    .remove(from)
+                    .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
+                owners.insert(*to, resource);
+            }
+            Op::CallUnit { callee, arguments } => {
+                for (param, arg) in input.callees[*callee].iter().zip(arguments) {
+                    if param.mode == Mode::Own {
+                        owners.remove(&arg.local);
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -65,35 +104,7 @@ fn visit_returns(
         loop {
             path.push(id);
             let block = &input.blocks[id];
-            for (init_index, stmt) in block.statements.iter().enumerate() {
-                match &stmt.op {
-                    Op::Init(local) => {
-                        owners.insert(
-                            *local,
-                            ResourceId {
-                                block: id,
-                                init_index,
-                            },
-                        );
-                    }
-                    Op::Move(local) => {
-                        owners.remove(local);
-                    }
-                    Op::Transfer { from, to } => {
-                        let resource = owners
-                            .remove(from)
-                            .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
-                        owners.insert(*to, resource);
-                    }
-                    Op::CallUnit { callee, arguments } => {
-                        for (param, arg) in input.callees[*callee].iter().zip(arguments) {
-                            if param.mode == Mode::Own {
-                                owners.remove(&arg.local);
-                            }
-                        }
-                    }
-                }
-            }
+            replay_block(input, id, &mut owners)?;
             let mut successors = block.edge.successors();
             let Some(next) = successors.next() else {
                 at_return(&path, &owners)?;
@@ -108,15 +119,45 @@ fn visit_returns(
     Ok(())
 }
 
+fn return_actions(owners: &Owners) -> Vec<Action> {
+    owners
+        .iter()
+        .rev()
+        .map(|(&owner, &resource)| Action { owner, resource })
+        .collect()
+}
+
+/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
+/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
+pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
+    let input = checked.graph().input();
+    let mut current = input.entry;
+    if path.first() != Some(&current) {
+        return Err(Failure::Invalid("path must start at the entry"));
+    }
+    // 先验证整条路径。后继均由 Validated 保证存在，只有通过边检查后才使用其索引。
+    for &next in &path[1..] {
+        if !input.blocks[current].edge.successors().any(|id| id == next) {
+            return Err(Failure::Invalid("path does not follow a CFG edge"));
+        }
+        current = next;
+    }
+    if !matches!(input.blocks[current].edge, Edge::Return) {
+        return Err(Failure::Invalid("path must end at a return"));
+    }
+
+    let mut owners = Owners::new();
+    for &id in path {
+        check_effects(input, &input.blocks[id])?;
+        replay_block(input, id, &mut owners)?;
+    }
+    Ok(return_actions(&owners))
+}
+
 pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
     let mut plan = Plan::new();
     visit_returns(checked, |path, owners| {
-        let actions = owners
-            .iter()
-            .rev()
-            .map(|(&owner, &resource)| Action { owner, resource })
-            .collect();
-        plan.insert(path.to_vec(), actions);
+        plan.insert(path.to_vec(), return_actions(owners));
         Ok(())
     })?;
     Ok(plan)
