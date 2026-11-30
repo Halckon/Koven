@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
 impl BodyChecker<'_> {
     /// 若类型是 `Map<K, V>` 或 `MutableMap<K, V>`，返回 `(constructor, key_type, value_type)`。
@@ -350,8 +350,8 @@ impl BodyChecker<'_> {
         }
 
         let arg = &arguments[0];
-        let arg_result =
-            self.check_expression(source, arg.value, Some(key_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let arg_result = flow.check(self, source, arg.value, Some(key_type), None, return_type)?;
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
             && !self.assignable(arg_result.ty, key_type)
@@ -463,8 +463,8 @@ impl BodyChecker<'_> {
         }
 
         let arg = &arguments[0];
-        let arg_result =
-            self.check_expression(source, arg.value, Some(key_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let arg_result = flow.check(self, source, arg.value, Some(key_type), None, return_type)?;
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
             && !self.assignable(arg_result.ty, key_type)
@@ -525,10 +525,23 @@ impl BodyChecker<'_> {
 
         let key_arg = &arguments[0];
         let val_arg = &arguments[1];
-        let key_result =
-            self.check_expression(source, key_arg.value, Some(key_type), None, return_type)?;
-        let val_result =
-            self.check_expression(source, val_arg.value, Some(value_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let key_result = flow.check(
+            self,
+            source,
+            key_arg.value,
+            Some(key_type),
+            None,
+            return_type,
+        )?;
+        let val_result = flow.check(
+            self,
+            source,
+            val_arg.value,
+            Some(value_type),
+            None,
+            return_type,
+        )?;
 
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
@@ -616,8 +629,15 @@ impl BodyChecker<'_> {
         }
 
         let key_arg = &arguments[0];
-        let key_result =
-            self.check_expression(source, key_arg.value, Some(key_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(receiver_falls_through, receiver_falls_through, true);
+        let key_result = flow.check(
+            self,
+            source,
+            key_arg.value,
+            Some(key_type),
+            None,
+            return_type,
+        )?;
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
             && !self.assignable(key_result.ty, key_type)
@@ -677,8 +697,11 @@ impl BodyChecker<'_> {
             return Ok(None);
         };
 
-        let index_result =
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
+        let receiver_pending =
+            self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        let mut flow =
+            CallOperandFlow::after(receiver_result.falls_through, receiver_pending, true);
+        let index_result = flow.check(self, source, index, Some(key_type), None, return_type)?;
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
@@ -819,21 +842,25 @@ impl BodyChecker<'_> {
             key_type,
             value_type,
         );
+        let receiver_pending =
+            self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        let mut flow =
+            CallOperandFlow::after(receiver_result.falls_through, receiver_pending, true);
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
                 codes::IMMUTABLE_CONTAINER_PLACE,
                 "cannot mutate read-only Map; use MutableMap",
                 operator_span,
             )?;
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
-            self.check_expression(source, value, Some(value_type), None, return_type)?;
+            flow.check(self, source, index, Some(key_type), None, return_type)?;
+            flow.check(self, source, value, Some(value_type), None, return_type)?;
             self.parts
                 .storage_recovery
                 .unpublished_map_writes
                 .insert(target, put);
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             }));
         }
 
@@ -845,8 +872,7 @@ impl BodyChecker<'_> {
             )?;
         }
 
-        let index_result =
-            self.check_expression(source, index, Some(key_type), None, return_type)?;
+        let index_result = flow.check(self, source, index, Some(key_type), None, return_type)?;
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
@@ -863,8 +889,7 @@ impl BodyChecker<'_> {
             )?;
         }
 
-        let val_result =
-            self.check_expression(source, value, Some(value_type), None, return_type)?;
+        let val_result = flow.check(self, source, value, Some(value_type), None, return_type)?;
         if !self.assignable(val_result.ty, value_type)
             && !self.is_error(val_result.ty)
             && !self.is_deferred(val_result.ty)

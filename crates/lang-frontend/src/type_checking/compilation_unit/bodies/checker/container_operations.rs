@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck};
+use super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -401,7 +401,9 @@ impl BodyChecker<'_> {
             }
         }
         let element_arg = &arguments[0];
-        let element_result = self.check_expression(
+        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let element_result = flow.check(
+            self,
             source,
             element_arg.value,
             Some(element_type),
@@ -597,8 +599,15 @@ impl BodyChecker<'_> {
             }
         }
         let index_arg = &arguments[0];
-        let index_result =
-            self.check_expression(source, index_arg.value, Some(int_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let index_result = flow.check(
+            self,
+            source,
+            index_arg.value,
+            Some(int_type),
+            None,
+            return_type,
+        )?;
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -877,8 +886,15 @@ impl BodyChecker<'_> {
             }
         }
         let index_arg = &arguments[0];
-        let index_result =
-            self.check_expression(source, index_arg.value, Some(int_type), None, return_type)?;
+        let mut flow = CallOperandFlow::after(falls_through, falls_through, true);
+        let index_result = flow.check(
+            self,
+            source,
+            index_arg.value,
+            Some(int_type),
+            None,
+            return_type,
+        )?;
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -903,7 +919,8 @@ impl BodyChecker<'_> {
             )?;
         }
         let element_arg = &arguments[1];
-        let element_result = self.check_expression(
+        let element_result = flow.check(
+            self,
             source,
             element_arg.value,
             Some(element_type),

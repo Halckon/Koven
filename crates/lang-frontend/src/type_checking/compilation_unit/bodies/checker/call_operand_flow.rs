@@ -19,6 +19,14 @@ impl CallOperandFlow {
         }
     }
 
+    pub(super) fn after(ordinary: bool, pending: bool, track_pending: bool) -> Self {
+        Self {
+            ordinary,
+            pending,
+            track_pending,
+        }
+    }
+
     pub(super) fn falls_through(&self) -> bool {
         self.ordinary
     }

@@ -17146,3 +17146,13 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 修复在单文件 `pending_operands.rs` 引入 `ordinary_checked_exit` 与 `check_operand_flow`（统一经 `check_loop_paths` 隔离普通控制流与待定写回），同步更新 `check_string_operands`、`check_eager_binary_operands`、`check_pending_receiver_operand`、`destructuring.rs`、`assignment.rs` 与 `container.rs`，并同步修复多文件 `container_operations.rs::check_container_assignment`。
 
 在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖发散字符串插值、插值/二元/下标赋值内的死 `break`、发散解构初始化器及正常可完成插值/解构的 `L0088` 负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（127）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 684 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`pending_operands.rs` 170 行、`destructuring.rs` 157 行、`assignment.rs` 147 行、`container.rs` 456 行、`container_operations.rs` 980 行、`flow.rs` 594 行（均 ≤ 1000 行）。
+
+## 607. E5 双入口 Map 与 MutableList 专用方法的死操作数隔离
+
+沿 E5 复审定位双入口共享缺口：
+1. **Unit**：`container_operations.rs`（`MutableList.add`、`removeAt`、`insertAt`）与 `map.rs`（`get`、`contains`、`put`、`remove`、`[]`、`[] =`）均直接顺序调用 `check_expression`，未使用 `CallOperandFlow` 隔离前序接收者或实参发散后的死操作数，且只读 `Map[k] = v` 恒返 `falls_through: true`。由此导致 `loop { m.put(return 1, break) }`、`loop { m[return 2] = break }`、`loop { makeMap(return 3)[break] }`、`loop { makeMap(return 4).get(break) }`、`loop { xs.insertAt(return 5, break) }` 与 `loop { makeList(return 6).add(break) }` 均向所在循环泄漏 `ordinary_break` 并误报 `L0088`。
+2. **Single**：`map.rs`（`put`、`[]`、`[] =`）与 `container/mutation.rs`（`insertAt`）仍使用每次重置 `ordinary = true` 的 `check_pending_operand`，且只读 `Map[k] = v` 恒返 `falls_through: true`，复现同样的 `L0088` 泄漏。
+
+修复为多文件 `CallOperandFlow` 增加 `after(ordinary, pending, track_pending)` 接续接收者状态，并统一接入多文件 `container_operations.rs` / `map.rs` 与单文件 `container/mutation.rs` / `map.rs`（经 `check_operand_flow`），同时修复只读 `Map` 下标赋值分支的 `falls_through` 传播。
+
+在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖 6 种死 `break` 隔离场景及 2 种可达 `break` 仍报 `L0088` 的负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（129）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 686 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`call_operand_flow.rs` 58 行、`container_operations.rs` 997 行、`map.rs`（Unit）975 行、`container/mutation.rs` 498 行、`map.rs`（Single）852 行、`flow.rs` 782 行（均 ≤ 1000 行）。

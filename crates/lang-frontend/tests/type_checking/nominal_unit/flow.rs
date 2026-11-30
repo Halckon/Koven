@@ -592,3 +592,191 @@ fn completing_interpolation_and_destructuring_still_report_missing_return_in_uni
     let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
     assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
 }
+
+fn map_environments() -> (
+    lang_frontend::name_resolution::NameEnvironment,
+    lang_frontend::type_checking::TypeEnvironment,
+) {
+    use lang_frontend::{
+        name_resolution::NameEnvironment,
+        type_checking::{
+            BuiltinType, Capability, IntrinsicCallable, IntrinsicTypeConstructor, TypeEnvironment,
+        },
+    };
+    let mut names = NameEnvironment::new();
+    let builtins = [
+        BuiltinType::Int,
+        BuiltinType::Boolean,
+        BuiltinType::Unit,
+        BuiltinType::Nothing,
+    ]
+    .map(|builtin| {
+        (
+            names.declare_type(builtin.name()).expect("builtin"),
+            builtin,
+        )
+    });
+    let hashable = names.declare_type("Hashable").expect("Hashable");
+    let intrinsics = [
+        (
+            names.declare_type("MutableList").expect("MutableList"),
+            IntrinsicTypeConstructor::MutableList,
+        ),
+        (
+            names.declare_type("Map").expect("Map"),
+            IntrinsicTypeConstructor::Map,
+        ),
+        (
+            names.declare_type("MutableMap").expect("MutableMap"),
+            IntrinsicTypeConstructor::MutableMap,
+        ),
+    ];
+    let callables = [
+        (
+            names
+                .declare_function("mutableListOf")
+                .expect("mutableListOf"),
+            IntrinsicCallable::MutableListOf,
+        ),
+        (
+            names.declare_function("mapOf").expect("mapOf"),
+            IntrinsicCallable::MapOf,
+        ),
+        (
+            names
+                .declare_function("mutableMapOf")
+                .expect("mutableMapOf"),
+            IntrinsicCallable::MutableMapOf,
+        ),
+    ];
+    let mut types = TypeEnvironment::new(&names);
+    for (symbol, builtin) in builtins {
+        types.bind_builtin(symbol, builtin).expect("builtin");
+    }
+    types
+        .bind_capability(hashable, Capability::Hashable)
+        .expect("Hashable");
+    for (symbol, intrinsic) in intrinsics {
+        types.bind_intrinsic(symbol, intrinsic).expect("intrinsic");
+    }
+    for (symbol, callable) in callables {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("callable");
+    }
+    (names, types)
+}
+
+#[test]
+fn map_and_mutable_list_methods_isolate_dead_breaks_after_diverging_operands_in_unit_and_single() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        },
+        source::SourceMap,
+        type_checking::{check_compilation_unit_types, check_types},
+    };
+
+    let text = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                fun deadBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m.put(return 1, break)
+                    }
+                }
+                fun deadBreakInMapIndexAssign(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m[return 2] = break
+                    }
+                }
+                fun deadBreakInMapReceiverIndex(): Int {
+                    loop {
+                        val v = makeMap(return 3)[break]
+                    }
+                }
+                fun deadBreakInMapReceiverGet(): Int {
+                    loop {
+                        val v = makeMap(return 4).get(break)
+                    }
+                }
+                fun deadBreakInListInsertAt(xs: MutableList<Int>): Int {
+                    loop {
+                        xs.insertAt(return 5, break)
+                    }
+                }
+                fun deadBreakInListReceiverAdd(): Int {
+                    loop {
+                        makeList(return 6).add(break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("flow_map.ko", text).expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_map");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert!(
+        unit_typed.diagnostics().is_empty(),
+        "{:?}",
+        unit_typed.diagnostics()
+    );
+    assert!(unit_typed.validate().is_ok());
+
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert!(
+        single.diagnostics().is_empty(),
+        "{:?}",
+        single.diagnostics()
+    );
+}
+
+#[test]
+fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit_and_single() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names, resolve_names,
+        },
+        source::SourceMap,
+        type_checking::{check_compilation_unit_types, check_types},
+    };
+
+    let text = "fun reachableBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m.put(1, break)
+                    }
+                }
+                fun reachableBreakInListInsertAt(xs: MutableList<Int>): Int {
+                    loop {
+                        xs.insertAt(0, break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("flow_map_neg.ko", text).expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_map_neg");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert_eq!(crate::codes(unit_typed.diagnostics()), ["L0088", "L0088"]);
+
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("single names");
+    let single = check_types(&sources, &parsed, &resolution, &type_env).expect("single types");
+    assert_eq!(crate::codes(single.diagnostics()), ["L0088", "L0088"]);
+}
