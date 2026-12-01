@@ -347,8 +347,15 @@ def _transfer(
             continue
         if stmt.kind == "Transfer":
             destination = stmt.destination.root
-            unavailable.discard(destination)
-            available.add(destination)
+            # 目标只在源确实持值的路径上接收资源，错误恢复也保留合流处的两种可能。
+            if name in unavailable:
+                unavailable.add(destination)
+            else:
+                unavailable.discard(destination)
+            if name in available:
+                available.add(destination)
+            else:
+                available.discard(destination)
         elif stmt.kind == "StorageLive":
             live.add(name)
             dead.discard(name)
