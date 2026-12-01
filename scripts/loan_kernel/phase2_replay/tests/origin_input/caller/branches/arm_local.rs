@@ -93,9 +93,9 @@ pub(crate) fn arm_local_paths(
             let (prefix, rest) = body.split_at(split);
             let (&branch, join) = rest.split_first().ok_or("missing caller branch")?;
             let [then_arm, else_arm] = facts
-                .guarded_arms(branch, guard)?
+                .guarded_arms(branch, guard, false)?
                 .ok_or("expected a direct if/else after owner initialization")?;
-            let owners = facts.caller_owners(prefix, &mut origin, &mut types)?;
+            let owners = facts.caller_owners(prefix, &mut origin.types, &mut types)?;
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
             let starts_with_local = |arm: &[StatementId]| -> Result<bool, String> {
@@ -114,7 +114,8 @@ pub(crate) fn arm_local_paths(
             if binding.index != 0 {
                 return Err("the first arm statement must initialize the borrow".into());
             }
-            let (mut input, order) = facts.caller_input(wrapper, &binding, borrowed[0], &owners)?;
+            let actuals = facts.resolved_binding_arguments(wrapper, &binding)?;
+            let (mut input, order) = facts.caller_input(actuals, &binding, borrowed[0], &owners)?;
             for &s in borrowed[1..].iter().chain(join) {
                 let event =
                     facts.caller_event(s, Some(binding.symbol), &owners, &mut input.parameters)?;

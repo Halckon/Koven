@@ -1,12 +1,12 @@
 //! 按项目文件和函数名称选定声明，再由该声明的 source unit 取得语法树。
-use super::{Callee, Source, assemble, message};
+use super::{Callee, Source, assemble, caller::CallerBody, message};
 use crate::host::with_snapshot;
 use koven_offline_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, caller};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration},
     source::SourceMap,
-    type_checking::{CompilationUnitTypes, UnitTypeId},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitTypeId},
 };
 use std::{ffi::OsStr, path::Path};
 
@@ -139,21 +139,47 @@ pub(crate) fn from_project(
     })
 }
 
-pub(crate) fn project_caller_outcome(
+enum ProjectCaller {
+    StraightLine,
+    Branch,
+}
+
+fn with_project_caller<T>(
     files: [(&str, &str); 2],
     leaf: (&str, &str),
     wrapper: (&str, &str),
     caller_name: &str,
     binding: &str,
-) -> Result<caller::Outcome, String> {
+    caller_kind: ProjectCaller,
+    project: impl FnOnce(
+        &Source<'_>,
+        &Callee<'_>,
+        &return_origin::Proof<'_, UnitLengths>,
+        CallerBody<'_>,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     with_project_origin(
         files,
         leaf,
         wrapper,
         |facts, callee, mut origin, mut types| {
             let declaration = function_in(facts.names, facts.unit, wrapper.0, caller_name)?;
+            let guard = match caller_kind {
+                ProjectCaller::StraightLine => {
+                    let signature = facts.caller_signature(declaration)?;
+                    if !signature.parameters().is_empty()
+                        || !signature.type_parameters().is_empty()
+                        || facts.typed.types().builtin(BuiltinType::Unit)
+                            != Some(signature.return_type())
+                    {
+                        return Err("requires a parameterless concrete Unit caller".into());
+                    }
+                    None
+                }
+                ProjectCaller::Branch => facts.caller_guard(declaration)?,
+            };
             let prefix =
-                facts.caller_prefix(declaration, binding, &mut types, &mut origin.types)?;
+                facts.caller_prefix(declaration, binding, guard, &mut types, &mut origin.types)?;
             let proof =
                 return_origin::prove_units(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
             // 出现第三形参时，assemble 已确认它是双出口 wrapper 的 Boolean 条件。
@@ -161,8 +187,54 @@ pub(crate) fn project_caller_outcome(
                 project_proof: Some(&proof),
                 ..*callee
             };
-            let (input, order) = prefix.caller_input(facts, &binding_callee)?;
-            caller::check_in_wrapper(&proof, &input, order).map_err(|e| format!("caller: {e:?}"))
+            let actuals = facts.binding_arguments(&binding_callee, &prefix.binding)?;
+            project(facts, callee, &proof, prefix.into_body(facts, actuals)?)
+        },
+    )
+}
+
+pub(crate) fn project_caller_outcome(
+    files: [(&str, &str); 2],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+    caller_name: &str,
+    binding: &str,
+) -> Result<caller::Outcome, String> {
+    with_project_caller(
+        files,
+        leaf,
+        wrapper,
+        caller_name,
+        binding,
+        ProjectCaller::StraightLine,
+        |facts, _, proof, body| {
+            let (input, order) = body.straight_line(facts)?;
+            caller::check_in_wrapper(proof, &input, order).map_err(|e| format!("caller: {e:?}"))
+        },
+    )
+}
+
+pub(crate) fn project_branch_outcomes(
+    files: [(&str, &str); 2],
+    leaf: (&str, &str),
+    wrapper: (&str, &str),
+    caller_name: &str,
+    binding: &str,
+) -> Result<[caller::Outcome; 2], String> {
+    with_project_caller(
+        files,
+        leaf,
+        wrapper,
+        caller_name,
+        binding,
+        ProjectCaller::Branch,
+        |facts, callee, proof, body| {
+            if callee.signature.parameters().len() != 3 {
+                return Err("project branch requires a guarded two-exit wrapper".into());
+            }
+            body.branch_paths(facts, true, |input, order, scope| {
+                caller::check_in_wrapper_at_scope_exit(proof, input, order, scope)
+            })
         },
     )
 }
