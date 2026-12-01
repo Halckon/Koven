@@ -311,6 +311,40 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 在 Python 既有工作列表上计数，带词法资源的循环样例求值 3 个块，#518 的回边拒绝样例求值 7 次、合流状态增长 3 次。循环前串联 1、4、8 个菱形分别求值 6、15、27 次；这些图的最大工作队列均为 2。有限轨迹只证明对应运行。一般循环清理、跨 Unit 包装、生产阶段接入，以及提交生产 ADR 的准入条件留待后续阶段。
 
+### 跨文件 Shared 返回的 v1 静态基线
+
+[双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)将 `Holder` 和 `leaf` 放在 `lib` 包，`app.nameOf` 显式导入两者。从项目副本的根目录运行 `"$KOVENC" --message-format=json check --project project.toml`。每个反例从干净副本只改表中一处。区间均为所在文件内的半开字节区间。
+
+| 输入 | 退出码 | 主诊断 | 声明来源标签 |
+|---|---:|---|---|
+| 原样，两个分支均返回 `leaf(second, source)` | 0 | 无输出 | — |
+| 仅将包装函数最后一行的调用改为 `leaf(source, second)` | 1 | L0162，`src/app/Wrap.ko` 204..224 | 同文件 64..70，即 `source` |
+| 仅将叶函数体的 `selected.name` 改为 `spare.name` | 1 | L0162，`src/lib/Leaf.ko` 131..141 | 同文件 82..90，即 `selected` |
+
+再把两个源文件分别改名为 `src/app/Same.ko` 和 `src/lib/Same.ko`，在各自干净副本重放三例。负例各产生一条诊断，主位置和标签均指向对应包内的完整相对路径，字节区间与表中一致。使用 P0 记录的三份编译器工件（SHA-256 前缀依次为 `4b907093`、`f277132a`、`f581b8de`），每份六次，共 18 次项目静态检查。
+
+离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。 双文件调用方可用 `prove_units` 取得绑定到同一份已校验输入的证明，再用 `caller::check_in_wrapper` 验证与 wrapper 同文件的调用方事件及消费形参。叶函数字段位置属于 leaf，调用方的位置均以 wrapper 长度为界。原 `check_units` 继续提供仅判定的入口。
+
+在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test cross_unit_origins`。测试手工提供双文件项目的类型与绑定事实，核对上述正反例、两文件中的相同数字区间，以及在另一文件长度内有效的越界区间。从真实双文件源码产生同一查询的命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_`。离线宿主读取调用方传入的 `src/` 下两份 `.ko` 字节文本和项目相对路径，在同一份名称与基础类型快照中选择函数。按每个声明的源码单元读取 AST、已解析的调用目标和形参与实参绑定，并将诊断中的文件角色映射回完整相对路径。该切片要求字段与叶函数在同一文件。清单读取和文件系统发现由提供输入的一侧完成。
+
+在上述三种语义输入上，分别变化文件名布局、是否改名并加入中文注释、是否用反序具名实参，共得到 24 个项目。三份 P0 编译器各运行 24 次静态检查。每次用相同源码按两种文件顺序投影，144 次对照的判定、文件路径、主区间与声明区间均一致。
+
+固定宿主提交 `2d04b0aecdaf6d57ae87b2a974a6625b1d30d09e`，用上述 `replay_phase2_baseline.sh` 分别载入前端提交 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `5332497758fc8837760ee8a96ae14bc1574d9d99`。两次均通过字段 9 项、来源 18 项，零跳过。
+
+### 跨文件返回借用在调用方的最后使用
+
+在双文件项目的临时副本用 [Caller.ko](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/Caller.ko) 替换 `src/app/Wrap.ko`，运行 `"$KOVENC" --message-format=json check --project project.toml`。叶函数与字段在 `lib`，表达式体包装函数、零参调用方和 Own 消费函数在 `app`。基线在最后一次 `println(view)` 前移动无关对象，随后移动实际来源，静态检查接受。只交换两次 `consume` 的实参就得到 L0135，主位置指向过早的移动，两个标签分别指向初始化调用的实际来源和所选 Own 形参。
+
+离线宿主从同一快照取得这些绑定和全部直线语句，将双文件来源证明交给调用方查询。逆序具名实参仍按所选形参决定来源。消费函数必须在 wrapper 文件内；其他文件的形参区间不能当作本文件位置。仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test origins project_caller_cases`。
+
+在两个包都使用 `Same.ko` 的布局下，更换来源对象、实参顺序写法以及用途（正常最后使用、提前移动、未使用、重复读取），共 16 个项目。三份固定编译器各接受 12 例、拒绝 4 例。宿主按两种文件顺序重放，96 次的接受或拒绝均与 v1 一致。12 次 v1 拒绝均核对三个区间的完整文件路径与字节坐标。成功例的结束位置另外对照源码中的最后一次读取语句末端，未读取时对照初始化语句末端。 三份编译器另执行了全部 36 个接受项目。未使用时 stdout 为空，使用一次或两次时分别输出一行或两行所选对象的字段值，全部退出 0，stderr 为空。
+
+### 双出口包装函数的调用方借用
+
+用同一项目中 `src/app/Wrap.ko` 的双出口 `nameOf` 替换 `Caller.ko` 中的表达式体版本，在调用处传入字面量 `true` 或 `false`。宿主先验证两个返回出口均借用约定的来源，再按 Phase 2 选中的形参绑定调用方对象。未选出口返回另一对象仍会使来源证明失败。调用表达式（例如有打印副作用的 `decide()`）超出本切片。运行上一节的 `project_caller_cases` 命令可复验这些边界。
+
+交换两个来源对象，组合位置调用和六种具名顺序、两个布尔值、最后使用前后两种移动时机，共 56 个项目。三份固定 `kovenc` 各接受 28 例、以 L0135 拒绝 28 例。宿主把同名源文件按正逆两种顺序载入，336 次重放均与 v1 静态判定一致。拒例逐一核对移动、借用来源和所选形参的文件路径及字节区间，正例的结束位置另与源码最后一次读取核对。条件包装函数的原生运行缺口和 #519 的条件析构各自保留原记录。
+
 ### 一层 Shared 包装的原生对照
 
 以 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko) 为输入，两份 P0 固定编译器都接受静态检查。原样运行均退出 2，stdout 为空，报 `frontend lowering failed with UnsupportedNode`。保留同样的 owner 构造、两次消费和字段打印，即使去掉借用返回函数、将 `println(view)` 改为直接读取字段，仍可观察到相同的工具错误。仅凭这条错误不能定位失败的 lowering 节点。

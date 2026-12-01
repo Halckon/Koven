@@ -1,0 +1,9 @@
+package app
+import lib.Holder
+import lib.leaf
+fun nameOf(borrow source: Holder, borrow second: Holder, flag: Boolean): borrow String from source {
+    if (flag) { return leaf(second, source) }
+    return leaf(second, source)
+}
+
+fun main(): Unit { println("entry") }

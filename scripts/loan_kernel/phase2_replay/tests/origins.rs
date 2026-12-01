@@ -240,3 +240,166 @@ fn a_proved_three_argument_wrapper_is_outside_the_two_operand_initializer_query(
 mod branch_cases;
 
 mod arm_local_cases;
+const LIB: &str = "src/lib/Leaf.ko";
+const APP: &str = "src/app/Wrap.ko";
+const LEAF: &str = include_str!("../../differential_cases/wrapper-origin-project/src/lib/Leaf.ko");
+const WRAPPER: &str =
+    include_str!("../../differential_cases/wrapper-origin-project/src/app/Wrap.ko");
+
+#[test]
+fn project_origins_keep_file_identity_and_offsets_in_both_input_orders() {
+    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    let wrong_leaf = LEAF.replace("selected.name", "spare.name");
+    let wrong_wrapper = WRAPPER.replace(
+        "    return leaf(second, source)",
+        "    return leaf(source, second)",
+    );
+    for (lib, app) in [(LIB, APP), ("src/lib/Same.ko", "src/app/Same.ko")] {
+        for (leaf, wrapper, expected) in [
+            (LEAF, WRAPPER, None),
+            (
+                &wrong_leaf,
+                WRAPPER,
+                Some((lib, 0, at(131, "spare.name"), at(82, "selected"))),
+            ),
+            (
+                LEAF,
+                &wrong_wrapper,
+                Some((app, 1, at(204, "leaf(source, second)"), at(64, "source"))),
+            ),
+        ] {
+            for files in [[(lib, leaf), (app, wrapper)], [(app, wrapper), (lib, leaf)]] {
+                let project =
+                    origin_input::from_project(files, (lib, "leaf"), (app, "nameOf")).unwrap();
+                assert_eq!(project.path(OriginUnit::Leaf), lib);
+                assert_eq!(project.path(OriginUnit::Wrapper), app);
+                assert_eq!(
+                    (
+                        project.input.source_len.leaf,
+                        project.input.source_len.wrapper
+                    ),
+                    (leaf.len(), wrapper.len())
+                );
+                assert_eq!(
+                    project.input.fields[project.input.returned.field].span,
+                    at(29, "name")
+                );
+                assert_eq!(
+                    project
+                        .input
+                        .exits
+                        .iter()
+                        .map(|exit| exit.span)
+                        .collect::<Vec<_>>(),
+                    [
+                        at(170, "leaf(second, source)"),
+                        at(204, "leaf(second, source)")
+                    ]
+                );
+                let actual = match check_units(&project.input) {
+                    Ok(()) => None,
+                    Err(UnitFailure::Mismatch {
+                        unit,
+                        local,
+                        span,
+                        declared,
+                    }) => Some((project.path(unit), local, span, declared)),
+                    Err(other) => panic!("unexpected project result {other:?}"),
+                };
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_project_selector_requires_its_function_in_the_designated_file() {
+    let files = [(LIB, LEAF), (APP, WRAPPER)];
+    for (leaf, wrapper) in [
+        ((APP, "leaf"), (LIB, "nameOf")), // 交换路径；全局按函数名搜索会错误接受。
+        (("Leaf.ko", "leaf"), (APP, "nameOf")),
+    ] {
+        assert!(origin_input::from_project(files, leaf, wrapper).is_err());
+    }
+    let both = format!(
+        "{LEAF}\nfun nameOf(borrow x: Holder, borrow y: Holder): borrow String from x = leaf(y, x)\n"
+    );
+    let files = [(LIB, both.as_str()), (APP, WRAPPER)];
+    // 两个声明都存在且可单文件投影，跨文件入口要求它们属于不同文件。
+    assert!(from_source(&both, "leaf", "nameOf").is_ok());
+    let control = origin_input::from_project(files, (LIB, "leaf"), (APP, "nameOf")).unwrap();
+    assert!(koven_offline_kernel::return_origin::check_units(&control.input).is_ok());
+    assert!(origin_input::from_project(files, (LIB, "leaf"), (LIB, "nameOf")).is_err());
+}
+
+#[test]
+fn project_calls_and_field_owners_must_resolve_to_the_selected_declarations() {
+    let lib = format!(
+        "{LEAF}\nfun other(borrow spare: Holder, borrow selected: Holder): borrow String from selected = selected.name\n"
+    );
+    let app = WRAPPER
+        .replace("import lib.leaf", "import lib.other")
+        .replace("return leaf(", "return other(");
+    let files = [(LIB, lib.as_str()), (APP, app.as_str())];
+    let control = origin_input::from_project(files, (LIB, "other"), (APP, "nameOf")).unwrap();
+    assert!(koven_offline_kernel::return_origin::check_units(&control.input).is_ok());
+    let err = origin_input::from_project(files, (LIB, "leaf"), (APP, "nameOf"))
+        .err()
+        .unwrap();
+    assert!(err.contains("selected borrow-return function"), "{err}");
+
+    let class = "class Holder(val name: String)";
+    let lib = LEAF.replace(class, "import app.Holder");
+    let app = WRAPPER
+        .replace("import lib.Holder\n", "")
+        .replace("fun nameOf(", &format!("{class}\nfun nameOf("));
+    let err =
+        origin_input::from_project([(LIB, &lib), (APP, &app)], (LIB, "leaf"), (APP, "nameOf"))
+            .err()
+            .unwrap();
+    assert!(err.contains("field owner"), "{err}");
+}
+
+#[test]
+fn project_replay_requires_a_koven_source_filename() {
+    for path in ["src/lib/Leaf.txt", "src/lib/.ko", "src/lib/Leaf.KO"] {
+        assert!(
+            origin_input::from_project(
+                [(path, LEAF), (APP, WRAPPER)],
+                (path, "leaf"),
+                (APP, "nameOf")
+            )
+            .is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn project_named_arguments_keep_the_formal_origin_and_original_utf8_offsets() {
+    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    let leaf = format!("// 声明\n{LEAF}");
+    let bad = "leaf(selected = second, spare = source)";
+    let wrapper = format!("// 转发\n{WRAPPER}").replace(
+        "\n    return leaf(second, source)",
+        &format!("\n    return {bad}"),
+    );
+    let project = origin_input::from_project(
+        [(APP, &wrapper), (LIB, &leaf)],
+        (LIB, "leaf"),
+        (APP, "nameOf"),
+    )
+    .unwrap();
+    assert_eq!(project.path(OriginUnit::Wrapper), APP);
+    assert_eq!(
+        check_units(&project.input),
+        Err(UnitFailure::Mismatch {
+            unit: OriginUnit::Wrapper,
+            local: 1,
+            span: at(wrapper.find(bad).unwrap(), bad),
+            declared: at(wrapper.find("source: Holder").unwrap(), "source"),
+        })
+    );
+}
+
+mod project_caller_cases;
