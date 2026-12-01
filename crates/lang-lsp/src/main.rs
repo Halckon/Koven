@@ -4,10 +4,25 @@ mod analysis;
 mod code_actions;
 mod completion;
 mod definition;
+mod definition_kernel;
+#[cfg(kani)]
+mod definition_kernel_kani;
+#[cfg(test)]
+mod definition_kernel_tests;
 mod diagnostic_adapter;
 mod formatting;
 mod ide_features;
+mod ide_features_kernel;
+#[cfg(kani)]
+mod ide_features_kernel_kani;
+#[cfg(test)]
+mod ide_features_kernel_tests;
 mod navigation_extras;
+mod navigation_extras_kernel;
+#[cfg(kani)]
+mod navigation_extras_kernel_kani;
+#[cfg(test)]
+mod navigation_extras_kernel_tests;
 mod position_adapter;
 mod rename;
 mod scope_query;

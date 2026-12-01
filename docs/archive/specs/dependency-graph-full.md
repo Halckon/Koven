@@ -555,6 +555,9 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0577["S0577<br/>F6 lang-lsp/definition 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明"]
+  S0578["S0578<br/>F6 lang-lsp/navigation_extras 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明"]
+  S0579["S0579<br/>F6 lang-lsp/ide_features 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1689,6 +1692,9 @@ S0562 --> S0563
 S0563 --> S0564
 S0564 --> S0565
 S0565 --> S0566
+S0566 --> S0577
+S0577 --> S0578
+S0578 --> S0579
 ```
 
 ## 节点链接
@@ -2239,6 +2245,9 @@ S0565 --> S0566
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
+| SPEC-0577 | active | [0577-f6-lsp-definition-machine-proof.md](../../specs/active/0577-f6-lsp-definition-machine-proof.md) |
+| SPEC-0578 | active | [0578-f6-lsp-navigation-extras-machine-proof.md](../../specs/active/0578-f6-lsp-navigation-extras-machine-proof.md) |
+| SPEC-0579 | active | [0579-f6-lsp-ide-features-machine-proof.md](../../specs/active/0579-f6-lsp-ide-features-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
