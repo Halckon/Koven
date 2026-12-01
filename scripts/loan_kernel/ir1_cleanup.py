@@ -32,7 +32,7 @@ class CleanupResult:
 
 
 def _reachable_dag(
-    graph: ir0_graph.OwnershipGraph,
+    graph: ir0_graph.OwnershipGraph, max_path_prefixes: int | None,
 ) -> dict[str, ir0_graph.BasicBlock] | CleanupResult:
     ownership = ir1_ownership.analyze(graph)
     if ownership.verdict != "accept":
@@ -64,6 +64,25 @@ def _reachable_dag(
         sorter.prepare()
     except CycleError:
         return CleanupResult("unsupported", code="CYCLIC_GRAPH", detail="回边需要区分各轮 Init 的动态身份")
+    if max_path_prefixes is not None:
+        # 每个前驱传递到此块的前缀数，按入口到出口的拓扑顺序扣费。
+        remaining = max_path_prefixes
+        counts = {graph.entry: 1}
+        while sorter.is_active():
+            ready = sorter.get_ready()
+            for name in ready:
+                prefixes = counts.pop(name)
+                remaining -= prefixes
+                if remaining < 0:
+                    # 普通所有权和 DAG 切片已通过，只需补查逐路径重放本会发现的 Init 覆盖。
+                    strict = ir1_ownership.analyze(graph, require_empty_init=True)
+                    if strict.verdict == "invalid-graph":
+                        return CleanupResult("invalid-graph", code="INIT_OVERWRITE", detail=strict.detail)
+                    return CleanupResult("unsupported", code="PATH_PREFIX_BUDGET",
+                                         detail=f"可达路径前缀超过 {max_path_prefixes}")
+                for successor in dict.fromkeys(blocks[name].terminator.successors()):
+                    counts[successor] = counts.get(successor, 0) + prefixes
+            sorter.done(*ready)
     return blocks
 
 
@@ -94,8 +113,10 @@ def _at_boundary(
     return None
 
 
-def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | None) -> CleanupResult:
-    blocks = _reachable_dag(graph)
+def _walk(
+    graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | None, *, max_path_prefixes: int | None = None,
+) -> CleanupResult:
+    blocks = _reachable_dag(graph, max_path_prefixes)
     if isinstance(blocks, CleanupResult):
         return blocks
     candidate = None
@@ -147,9 +168,9 @@ def _walk(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...] | 
     return CleanupResult("accept", tuple(plan if actions is None else actions))
 
 
-def plan_cleanup(graph: ir0_graph.OwnershipGraph) -> CleanupResult:
+def plan_cleanup(graph: ir0_graph.OwnershipGraph, *, max_path_prefixes: int | None = None) -> CleanupResult:
     """枚举路径上的 StorageDead/Return 清理义务，动作顺序只用于确定性展示。"""
-    return _walk(graph, actions=None)
+    return _walk(graph, actions=None, max_path_prefixes=max_path_prefixes)
 
 
 def verify_cleanup(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...]) -> CleanupResult:
