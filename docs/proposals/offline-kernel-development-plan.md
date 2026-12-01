@@ -280,7 +280,7 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 
 Rust 中立输入用 `Local.scoped` 区分根槽和显式寿命槽。根槽从函数入口开放，显式槽从关闭状态开始。整图工作列表独立合并存储开闭和值的可用性。每个操作数都要求存储已开放，显式槽在正常返回前必须关闭。这样即使一条分支上的槽开放但仍为空，而另一条上从未开放，也能在合流后的访问处发现错图。仅某一臂初始化时，两个分支都可以关闭已开放的存储，只有实际持值的分支产生析构义务。
 
-有限路径重放按输入中的 `StorageDead` 顺序记录持有槽、动态实例及具体语句位置。它信任中立输入给出的词法边界次序；从源码导出或独立核对嵌套作用域的关闭顺序仍待验证。旧 DAG 返回清理接口遇到可达的显式边界会报告 `Unsupported`，避免遗漏中途析构。此处只验证具名整值资源和正常控制流。
+有限路径重放按输入中的 `StorageDead` 顺序记录持有槽、动态实例及具体语句位置。它按中立输入给出的词法边界次序重放。单个 Boolean 提前返回分支的嵌套词法边界已由下文的 Phase 2 宿主从源码导出。旧 DAG 返回清理接口遇到可达的显式边界会报告 `Unsupported`，避免遗漏中途析构。此处只验证具名整值资源和正常控制流。
 
 复用[循环内转移原生样例](../../scripts/loan_kernel/differential_cases/loop-resource-transfer.ko)和[Python 轨迹用例](../../scripts/tests/test_ir1_loop_resources.py)。在 0、1、2 轮中，Rust 在每次转移目标关闭时各记录一次本轮资源的析构，转移源关闭时没有重复事件。两份固定编译器运行同一源码均退出 0，两者的 15 行输出与 Python 预期及 Rust 示例逐字节一致。在独立 Rust package 目录执行以下命令即可重放。
 
@@ -299,7 +299,7 @@ cargo run --quiet --locked --offline --example trace_scoped_loop |
 
 入口与返回都计入 4096 个路径前缀的预算。十个串联菱形中，每个左臂构造并在离域时清理一个资源，同时一个根资源活到出口。实测得到 1024 条路径、21504 个路径键块编号和 6144 条事件。第十一个菱形在枚举前报告超限。前缀预算限制控制流展开规模，每块的语句数和实际输出事件量另计。运行 `cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test all_return_traces` 可重放这些边界。 [定向回归](../../scripts/loan_kernel/rust/tests/all_return_traces.rs)
 
-对固定的嵌套词法作用域样例，手写图自动枚举出提前返回与正常返回两条路径。依照源码调用次序，将事件对齐到打印位置，两份固定编译器的 15 行原生输出均逐字节吻合。调换提前返回臂的两个关闭点后，输出顺序对照失败。此例以宿主已提供的存储边界为输入。 [中立图与打印位置](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/rust/tests/nested_exits.rs) · [原生源码](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)
+对固定的嵌套词法作用域样例，手写图自动枚举出提前返回与正常返回两条路径。依照源码调用次序，将事件对齐到打印位置，两份固定编译器的 15 行原生输出均逐字节吻合。调换提前返回臂的两个关闭点后，输出顺序对照失败。此例以宿主已提供的存储边界为输入。从真实源码推导同一组边界的验证见下节。 [中立图与打印位置](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/rust/tests/nested_exits.rs) · [原生源码](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)
 
 在包含本入口的临时检出中，以下命令取出固定样例的测试和预期。它保留原测试的资源、打印位置及关闭顺序变异，将两条手工指定的单路径查询换成一次全图查询，再按源码调用顺序读取结果。固定样例提交需在本地 Git 对象库中可读。
 
@@ -318,4 +318,19 @@ source = source.replace(loop, "    let mut traces = trace::all_returns(cfg).unwr
 test.write_text(source.replace(single, "traces.remove(path).unwrap()"))
 PYTHON
 cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test nested_exits
+```
+
+## 从源码推导嵌套作用域的析构顺序
+
+[Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped.rs)从已解析的 Boolean 形参、名义资源构造和局部声明生成无环图。每个嵌套声明进入当前词法作用域。正常离域时按声明逆序关闭本层槽，提前返回时由内向外关闭当时已开放的槽。根资源由返回处清理。切片接受单个无 else 的提前返回分支以及直接打印字符串常量的内建调用。
+
+[回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。宿主核对资源事件，普通打印与析构的完整交错另由原生执行观察。
+
+以[固定源码](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)分别交换外层 `a/b` 和内层 `c/d` 的声明顺序，包含原例共四份。另两份分别让内层声明遮蔽外层同名槽、在提前臂增加资源。三份固定编译器分别执行这六份源码的 `check` 与 `run`。18 次原生运行的 stdout 均逐字节符合预期，前五份各 15 行，分支局部资源一份 16 行，stderr 均为空。将宿主的关闭顺序改为声明正序时，原例及声明交换回归都失败。[原例预期](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)
+
+在含 [#546 轮换脚本](https://github.com/Halckon/Koven/blob/6c54720616bfd6d5936f198bc7d61dd856d9f0b8/scripts/loan_kernel/replay_phase2_baseline.sh)的检出中，以下两行固定同一份宿主，分别选择较早前端与本次主干前端。两次独立构建各通过 9 项字段测试和 14 项源码清理测试。
+
+```sh
+scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a bff0be0eef54f5d18b2581f1d2ee5301ee609570
+scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a 6c54720616bfd6d5936f198bc7d61dd856d9f0b8
 ```
