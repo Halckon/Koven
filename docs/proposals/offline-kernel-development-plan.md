@@ -239,7 +239,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ## Rust 回边上的整值可用性
 
-`ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。全图返回清理继续通过无环的 `graph::validate → ownership::analyze → Checked` 入口；有限路径重放使用后文单独说明的入口。
+`ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。`plan`、`plan_path` 和 `uniform_returns` 通过无环入口 `graph::validate → ownership::analyze → Checked` 取得清理资格。含回边的有限轨迹使用下节的独立入口。
 
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
@@ -250,6 +250,43 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 | `flow-loop-restored.ko`，消费后重新初始化外层槽 | 接受 | 退出 2，报告 `ownership analysis contains deferred codegen facts`。保留为工具错误，v1 接受性未验收。 |
 
 独立复审用三槽具体占用状态逐步探索 120,000 张小图，覆盖 84,044 张含可达环的图及 35,956 张 DAG。合法、错图、拒绝与冲突位置均与 Rust 判定一致。上述三份源码仅验证静态 `check`；0/1/2 轮的原生析构轨迹属于单独的 P2 循环实验。
+
+### 回边与声明槽宽的 Rust 测量
+
+[measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 构造一条到 Return 的链。入口初始化槽 0，块 1 消费它并立即重新初始化，出口消费最后的值。循环版本在倒数第二个块额外添加一条回到块 1 的边。两种图的全部块均可达，执行语句只用一个槽；扩大声明槽数时保持 CFG 和语句不变。
+
+`loop-flow` 和 `dag-flow` 分别在循环图和无环图上调用 `ownership::check_flow`；`dag-analyze` 在同一无环图上依次调用 `graph::validate` 与 `ownership::analyze`。计时含结构校验、所有权分析及释放输入和阶段产物，排除构图与打印。RSS 是独立进程从启动到退出的峰值，包含输入、分配器及运行时。
+
+| 可达块 | 声明槽 | 循环 check_flow（ms / MiB） | DAG check_flow（ms / MiB） | DAG validate + analyze（ms / MiB） |
+|---:|---:|---:|---:|---:|
+| 2,048 | 2,048 | 0.976 / 9.88 | 1.041 / 9.88 | 0.219 / 2.02 |
+| 4,096 | 4,096 | 4.162 / 34.23 | 4.203 / 34.23 | 0.642 / 2.41 |
+| 8,192 | 1 | 0.836 / 2.73 | 0.868 / 2.75 | 0.539 / 3.03 |
+| 8,192 | 8,192 | 16.818 / 131.11 | 21.255 / 131.11 | 3.400 / 3.19 |
+
+在 macOS 26.6.2 arm64、Rust 1.96.0 release 上，每格耗时和峰值各取七个独立进程的中位数。以上数据使用 `ca3150dcd347300719af97569c7c0fa8ad80a340` 的所有权实现，全部声明均为根作用域槽。该实现为每个可达块保存两组入口状态，分别表示值可用性与存储是否开放。8,192 块、8,192 槽的两条 `check_flow` 路径峰值均为 131.11 MiB。加入显式存储寿命前，`b56d3e16dd13e7c7344a0b389c90baac0524b83f` 上的同形宽槽循环实测为 66.66 MiB。这组数据可供后续改动状态存储时复测；块数乘槽数表示逻辑状态格数，实际内存证据来自进程采样。
+
+从 `scripts/loan_kernel/rust/` 运行以下命令可重放宽槽循环一行。替换 `case` 中的入口、块数及槽数即可重放表内其他组合。示例逐次输出入口、块数、槽数和纳秒数，下面的 macOS 采样同时读取子进程峰值 RSS 并汇总。
+
+```sh
+cargo build --release --locked --offline --target-dir target --example measure_flow
+python3 - <<'PYTHON'
+import os, statistics, subprocess
+
+case = ["loop-flow", "8192", "8192"]
+times, peaks = [], []
+for _ in range(7):
+    with subprocess.Popen(["target/release/examples/measure_flow", *case],
+                          stdout=subprocess.PIPE, text=True) as child:
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode:
+            raise SystemExit(child.returncode)
+        times.append(int(child.stdout.read().split()[-1]) / 1_000_000)
+        peaks.append(usage.ru_maxrss / 1_048_576)
+print(statistics.median(times), "ms", statistics.median(peaks), "MiB")
+PYTHON
+```
 
 ## 有限循环轨迹的动态资源身份
 
