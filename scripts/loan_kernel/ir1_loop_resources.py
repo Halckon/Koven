@@ -45,8 +45,6 @@ def replay(graph: G.OwnershipGraph, path: tuple[str, ...], candidate: tuple[Drop
     occurrence = []
     for step, name in enumerate(path):
         block = graph.blocks[name]
-        if block.block_id != name:
-            return Replay("invalid-graph", detail=f"{name}: 块自报身份不匹配")
         term = block.terminator
         if term.kind not in ("Branch", "Goto", "Return") or any(
             stmt.kind not in ("StorageLive", "Init", "Transfer", "StorageDead") for stmt in block.stmts
