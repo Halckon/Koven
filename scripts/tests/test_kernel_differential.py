@@ -268,11 +268,38 @@ class KernelDifferential(unittest.TestCase):
         ]
         for status, stderr, expected in outcomes:
             with self.subTest(status=status, stderr=stderr), patch.object(
-                subprocess, "run", return_value=subprocess.CompletedProcess([], status, "", stderr),
+                subprocess, "run", return_value=subprocess.CompletedProcess([], status, b"", stderr.encode("utf-8")),
             ):
                 self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], expected)
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("kovenc", 30)):
             self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], "TIMEOUT")
+
+    def test_json_lines_preserves_unicode_separators_inside_diagnostic_filenames(self):
+        source = Path("owner\u0085\u2028\u2029.ko")
+        error = {
+            "schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0131",
+            "primary": {"source": source.name},
+        }
+        warning = {**error, "severity": "warning", "code": "L0206"}
+        records = [warning, error]
+        lines = [json.dumps(record, ensure_ascii=False) for record in records]
+        for stderr in ("\n".join(lines), "\r\n".join(lines) + "\r\n"):
+            with self.subTest(stderr=stderr), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", stderr.encode("utf-8")),
+            ):
+                self.assertEqual({"verdict": "REJECT", "diagnostics": records},
+                                 differential.v1_check(Path("kovenc"), source))
+        frames = [line.encode("utf-8") for line in lines]
+        for separator in (b"\n\n", b"\r", "\u2028".encode("utf-8")):
+            with self.subTest(separator=separator), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", separator.join(frames)),
+            ):
+                self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), source)["verdict"])
+
+    def test_invalid_utf8_inside_a_json_string_is_a_protocol_error(self):
+        record = b'{"schema":"koven.diagnostic","version":1,"severity":"error","code":"L0131","message":"bad\xff"}'
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", record)):
+            self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), Path("owner.ko"))["verdict"])
 
     def test_compiler_revision_changes_only_the_compiler_label(self):
         accepted = {"verdict": "ACCEPT", "diagnostics": []}
@@ -302,7 +329,7 @@ class KernelDifferential(unittest.TestCase):
         source = differential.CORPUS / "use-after-move.ko"
         diagnostic = {"schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0134"}
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 1, "", json.dumps(diagnostic),
+            [], 1, b"", json.dumps(diagnostic).encode("utf-8"),
         )):
             self.assertEqual("OUT_OF_SCOPE", differential.v1_check(Path("kovenc"), source)["verdict"])
             result = differential.v1_check(Path("kovenc"), source, ownership_codes=("L0134", "L0135"))
