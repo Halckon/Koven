@@ -371,3 +371,58 @@ fn failed_calls_constructions_and_map_factory_recovery_parity() {
         ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
     );
 }
+
+#[test]
+fn box_rc_map_method_and_container_construction_recovery_parity() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun boxDeadBreak(): Int {
+                         loop { val b = Box(return 1, break) }
+                     }
+                     fun rcBadTypeArgs(): Int {
+                         val r = Rc<Int, Int>(return 2)
+                     }
+                     fun mapDeadGetArity(): Int {
+                         loop { val v = makeMap(return 3).get(break, 2) }
+                     }
+                     fun mapDeadReadOnlyPut(): Int {
+                         loop { makeRo(return 4).put(break, 1) }
+                     }
+                     fun mapDeadTypeArgs(): Int {
+                         loop { val v = makeMap(return 5).get<Int>(break) }
+                     }
+                     fun mapDeadRequireArity(): Int {
+                         loop { val v = makeMap(return 6).requireValue(break, 1) }
+                     }
+                     fun mapDeadWithArity(): Int {
+                         loop { val ok = makeMap(return 7).withValue(break) }
+                     }
+                     fun listDeadBreak(): Int {
+                         loop { val xs = listOf<Int, Int>(return 8, break) }
+                     }
+                     fun mutableListDeadBreak(): Int {
+                         loop { val xs = MutableList<Int>(return 9, break) }
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging recovery must not cascade L0088: {diag_codes:?}"
+    );
+    assert_eq!(diag_codes.len(), 9, "{diag_codes:?}");
+
+    let completing = "fun boxBadArityCompleting(): Int {
+                          val b = Box(1, 2)
+                      }
+                      fun mapReachableGetArityBreak(m: Map<Int, Int>): Int {
+                          loop { val v = m.get(1, break) }
+                      }
+                      fun mutableListReachableBreak(): Int {
+                          loop { val xs = MutableList<Int>(1, break) }
+                      }";
+    let comp_codes = single_diagnostic_codes(completing);
+    assert_eq!(
+        comp_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        3,
+        "{comp_codes:?}"
+    );
+}

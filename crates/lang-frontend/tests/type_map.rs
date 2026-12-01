@@ -645,3 +645,65 @@ fn map_factory_recovery_propagates_completion_and_isolates_dead_breaks() {
         assert_eq!(codes, ["L0121", "L0088", "L0121", "L0088"]);
     }
 }
+
+#[test]
+fn map_method_recovery_isolates_dead_operands_and_propagates_completion() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun deadGetArity(): Int {
+                         loop { val v = makeMap(return 1).get(break, 2) }
+                     }
+                     fun deadReadOnlyPut(): Int {
+                         loop { makeRo(return 2).put(break, 1) }
+                     }
+                     fun deadTypeArgs(): Int {
+                         loop { val v = makeMap(return 3).get<Int>(break) }
+                     }
+                     fun deadRequireArity(): Int {
+                         loop { val v = makeMap(return 4).requireValue(break, 1) }
+                     }
+                     fun deadWithArity(): Int {
+                         loop { val ok = makeMap(return 5).withValue(break) }
+                     }
+                     fun divergingGetArityArg(m: Map<Int, Int>): Int {
+                         val v = m.get(return 6, 2)
+                     }";
+    let (_, entries) = checked_entries(diverging);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert!(
+            !codes.iter().any(|c| c == "L0088"),
+            "diverging map method recovery must not cascade L0088: {codes:?}"
+        );
+        assert_eq!(
+            codes,
+            ["L0121", "L0130", "L0091", "L0121", "L0121", "L0121"]
+        );
+    }
+
+    let completing = "fun reachableGetArityBreak(m: Map<Int, Int>): Int {
+                          loop { val v = m.get(1, break) }
+                      }
+                      fun completingGetArity(m: Map<Int, Int>): Int {
+                          val v = m.get(1, 2)
+                      }
+                      fun reachableReadOnlyPutBreak(m: Map<Int, Int>): Int {
+                          loop { m.put(1, break) }
+                      }";
+    let (_, entries) = checked_entries(completing);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(
+            codes,
+            ["L0121", "L0088", "L0121", "L0088", "L0130", "L0088"]
+        );
+    }
+}

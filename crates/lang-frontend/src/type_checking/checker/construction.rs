@@ -628,8 +628,7 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let element = match type_arguments {
@@ -649,8 +648,7 @@ impl Checker<'_> {
                     "Box constructor accepts exactly one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let valid = matches!(self.kind(element), TypeKind::Nominal { nominal, .. }
@@ -708,8 +706,7 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         let payload = match type_arguments {
@@ -729,8 +726,7 @@ impl Checker<'_> {
                     "Rc constructor accepts at most one type argument",
                     self.ast().expressions().get(callee)?.span(),
                 )?;
-                self.check_construction_operands(arguments)?;
-                return Ok(self.failed_construction());
+                return self.failed_construction_with_operands(expression, arguments);
             }
         };
         if !self.is_error(payload) && !self.is_structurally_storable_type(payload) {
@@ -787,11 +783,21 @@ impl Checker<'_> {
         Ok(ordinary)
     }
 
-    fn failed_construction(&mut self) -> ExprCheck {
-        ExprCheck {
-            ty: self.error_type(),
-            falls_through: true,
+    fn failed_construction_with_operands(
+        &mut self,
+        expression: ExpressionId,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
+        })
     }
 
     /// 无 payload enum case 是值表达式，不经过普通 call 分派。

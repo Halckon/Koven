@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::super::while_flow::PendingControlSite;
+use super::super::{call_operand_flow::CallOperandFlow, while_flow::PendingControlSite};
 use super::{BodyChecker, ExpressionCheck, Target};
 
 impl BodyChecker<'_> {
@@ -64,13 +64,13 @@ impl BodyChecker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_rejected_construction_operands(
+                return self.failed_intrinsic_construction(
                     source,
+                    expression,
                     type_arguments,
                     arguments,
                     return_type,
-                )?;
-                return Ok(self.failed_construction());
+                );
             }
         };
         let operand = arguments[0].value;
@@ -97,8 +97,13 @@ impl BodyChecker<'_> {
                     "Rc constructor accepts at most one type argument"
                 };
                 self.emit(codes::TYPE_ARGUMENT_ARITY, message, callee_span)?;
-                self.check_construction_operands(source, arguments, return_type)?;
-                return Ok(self.failed_construction());
+                return self.failed_intrinsic_construction(
+                    source,
+                    expression,
+                    type_arguments,
+                    arguments,
+                    return_type,
+                );
             }
         };
         let expression_id = UnitExpressionId::new(source, expression);
@@ -274,6 +279,28 @@ impl BodyChecker<'_> {
         Ok(ExpressionCheck {
             ty: result_type,
             falls_through: checked.falls_through,
+        })
+    }
+
+    fn failed_intrinsic_construction(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        type_arguments: &[TypeRefId],
+        arguments: &[CallArgument],
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        for &type_ref in type_arguments {
+            self.resolve_body_type_ref(source, type_ref)?;
+        }
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+        for argument in arguments {
+            flow.check(self, source, argument.value, None, None, return_type)?;
+        }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
+        Ok(ExpressionCheck {
+            ty: self.error_type(),
+            falls_through: flow.falls_through(),
         })
     }
 

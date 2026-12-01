@@ -17225,3 +17225,26 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map`：71 + 169 + 320 + 137 + 21 = 718 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_map -- -D warnings`、`rustfmt --edition 2024 --check`（13 个改动 `.rs` 文件最大 993 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 624. E5 双入口 `Box`/`Rc` 实参映射与类型实参数量错误恢复的控制流传播
+
+沿 E5 复审定位双端内置 `Box`/`Rc` 构造在 `map_arguments` 失败与类型实参数量错误（`type_arguments.len() > 1`）分支中的完成性缺口：Unit `compilation_unit/bodies/checker/construction/intrinsic.rs` 与 Single `checker/construction.rs` 均在报错后返回硬编码 `falls_through: true` 的 `failed_construction()` 且未记录表达式 pending 退出，导致 `Box(return 1, 2)`、`Rc<Int, Int>(return 2)` 与 `loop { val b = Box(return 3, break) }` 级联误报 `L0088`。
+
+修复在 Unit 抽取 `failed_intrinsic_construction` 经 `CallOperandFlow` + `record_completion` 顺序检查并透传 `falls_through`；在 Single 抽取 `failed_construction_with_operands` 经 `check_operand_flow` + `note_pending_exit` 透传 `ordinary` 与 pending 退出。
+
+## 625. E5 双入口 `Map` 方法错误恢复的接收者死实参隔离与完成性传播
+
+沿 E5 复审定位双端 `Map`/`MutableMap` 方法 9 处错误恢复路径（额外类型实参、只读 `Map` 调用 `put`/`remove`，以及 `get`/`contains`/`put`/`remove`/`requireValue`/`withValue` 的实参数量错误）：Unit（`compilation_unit/bodies/checker/map.rs`、`map_require.rs`、`map_with.rs`）与 Single（`checker/map.rs`、`map_require.rs`、`map_with.rs`）均直接调用 `check_construction_operands` 并仅返回 `receiver_result.falls_through`，既未按发散接收者隔离后续死实参（如 `loop { makeMap(return 1).get(break, 2) }` 泄漏死 `break` 误报 `L0088`），也未在正常接收者加发散恢复实参（如 `m.get(return 6, 2)`）时透传 `falls_through: false` 与 pending 退出。
+
+修复在 Unit `CallOperandFlow` 增加 `check_rejected_after_receiver`（并将 `map.rs` 末尾辅助函数移至 `map_require.rs` 以保持千行门禁），在 Single `checker/map.rs` 增加 `check_rejected_map_method_operands`，统一接管双端全部 9 处错误恢复分支。
+
+## 626. E5 双入口顺序容器构造错误恢复的完成性传播与待定退出对齐
+
+沿 E5 复审定位双端顺序容器构造（`listOf`/`arrayOf`/`mutableListOf` 与 `Array<T>`/`List<T>`/`MutableList<T>`）在类型实参数量错误与具名构造值实参数量错误路径的完成性缺口：Unit `compilation_unit/bodies/checker/container.rs` 与 Single `checker/container/construction.rs` 均在类型实参数量错误处硬编码 `falls_through: true`，在具名构造实参数量错误处绕过 `CallOperandFlow` / `falls_through` 更新，导致 `listOf<Int, Int>(return 4)`、`Array<Int>(return 6)` 与 `loop { val xs = MutableList<Int>(return 8, break) }` 级联误报 `L0088`；同时补齐 Single 顺序容器正常路径的 `note_pending_exit`。
+
+修复在 Unit 增加 `failed_container_construction` 并在实参数量错误处接入 `flow.check`，在 Single 让 `check_call_operands` 经 `check_operand_flow` + `note_pending_exit` 返回 `ordinary` 并透传。在 `tests/type_checking/nominal_unit/constructions.rs`、`tests/type_map.rs` 与 `single_flow_parity_tests.rs` 新增 §624–§626 双端正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§624–§626 合并，分支 `fix/spec-0392-batch-618`）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：11 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map`：71 + 169 + 320 + 138 + 22 = 720 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_map -- -D warnings`、`rustfmt --edition 2024 --check`（15 个改动 `.rs` 文件最大 984 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

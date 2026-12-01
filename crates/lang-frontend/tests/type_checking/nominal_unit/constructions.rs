@@ -364,3 +364,66 @@ fn failed_calls_constructions_and_map_factory_propagate_completion_in_both_unit_
         );
     }
 }
+
+#[test]
+fn intrinsic_and_container_construction_arity_recovery_propagates_completion_in_both_unit_entries()
+{
+    let diverging = "fun boxBadArity(): Int {
+                         val b = Box(return 1, 2)
+                     }
+                     fun rcBadTypeArgs(): Int {
+                         val r = Rc<Int, Int>(return 2)
+                     }
+                     fun boxDeadBreak(): Int {
+                         loop { val b = Box(return 3, break) }
+                     }
+                     fun listBadTypeArgs(): Int {
+                         val xs = listOf<Int, Int>(return 4)
+                     }
+                     fun arrayBadTypeArgs(): Int {
+                         val xs = Array<Int, Int>(return 5)
+                     }
+                     fun arrayBadArity(): Int {
+                         val xs = Array<Int>(return 6)
+                     }
+                     fun listDeadBreak(): Int {
+                         loop { val xs = listOf<Int, Int>(return 7, break) }
+                     }
+                     fun mutableListDeadBreak(): Int {
+                         loop { val xs = MutableList<Int>(return 8, break) }
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging construction recovery must not cascade L0088: {diag_codes:?}"
+        );
+        assert_eq!(diag_codes.len(), 8, "{diag_codes:?}");
+    }
+
+    let completing = "fun boxBadArityCompleting(): Int {
+                          val b = Box(1, 2)
+                      }
+                      fun rcBadTypeArgsCompleting(): Int {
+                          val r = Rc<Int, Int>(1)
+                      }
+                      fun listBadTypeArgsCompleting(): Int {
+                          val xs = listOf<Int, Int>(1)
+                      }
+                      fun arrayBadArityCompleting(): Int {
+                          val xs = Array<Int>(1)
+                      }
+                      fun mutableListReachableBreak(): Int {
+                          loop { val xs = MutableList<Int>(1, break) }
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(
+            diag_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+            5,
+            "{diag_codes:?}"
+        );
+    }
+}
