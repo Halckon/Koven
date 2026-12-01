@@ -68,6 +68,7 @@ jobs:
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
             scripts.tests.test_ir1_borrow_returns \
+            scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
             scripts.tests.test_ir1_field_moves \

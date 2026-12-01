@@ -276,6 +276,8 @@ output=$(mktemp)
 "$KOVENC" check "$control.ko" && "$KOVENC" run "$control.ko" > "$output" && cmp "$control.stdout" "$output"
 ```
 
+轮换 v1 工件时，可在仓库根目录运行 `python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler "$KOVENC"`，用同一编译器分别检查并执行原例和提前返回正控。报告包含编译器、样例、预期输出的 SHA-256 和四条命令的实际结果。正控输出须逐字节匹配上述九行。原例的两条命令都报告各自已知的 deferred 错误时记为 `KNOWN_DEFERRED`，两条命令都成功且输出次序与正控一致时记为 `RECOVERED`。这两种结果的命令退出码均为 0，调用方通过 JSON 的 `status` 区分。部分恢复、错误原因改变或输出内容不同均报 `FAILED` 并以非零退出。
+
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
