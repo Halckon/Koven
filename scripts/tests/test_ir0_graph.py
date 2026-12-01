@@ -16,6 +16,84 @@ S = IR0.Span(0, 10)
 P = IR0.Place
 
 
+def _receiver_access(kind, root="worker"):
+    policy = "Immediate" if kind == "Drop" else ""
+    return IR0.GraphStmt(kind, S, place=P(root), drop_policy=policy)
+
+
+def _begin(loan, kind, root="worker", *, parent=None):
+    origin = "TwoPhaseReceiver" if kind == "Reserved" else "Direct"
+    return IR0.GraphStmt("LoanBegin", S, origin, place=P(root), loan=loan, loan_kind=kind, parent_loan=parent)
+
+
+def _activate(loan):
+    return IR0.GraphStmt("LoanActivate", S, "TwoPhaseReceiver", loan=loan)
+
+
+def _end(loan):
+    return IR0.GraphStmt("LoanEnd", S, loan=loan)
+
+
+class Ir2ReceiverReservationTests(unittest.TestCase):
+    def verify(self, *operations):
+        # 两个已初始化的可变槽均无清理义务，以独立观测每次操作的借用冲突。
+        locals_by_name = {name: IR0.LocalDecl(name, "Cell", mutability="Var", move_only=False)
+                          for name in ("worker", "other")}
+        stmts = (_receiver_access("Init"), _receiver_access("Init", "other"), *operations)
+        block = IR0.BasicBlock("entry", stmts, IR0.GraphTerminator("Return", S))
+        graph = IR0.OwnershipGraph("receiver", "Ok", locals_by_name, "entry", {"entry": block})
+        self.assertEqual([], IR0.verify_structure(graph))
+        return [error.partition(":")[0] for error in IR0.verify_ir2_invariants(graph)]
+
+    def test_reservation_protects_only_its_receiver_from_writes_moves_and_drops(self):
+        for operation, code in (("Init", "INIT_WHILE_BORROWED"), ("Assign", "ASSIGN_WHILE_BORROWED"),
+                                ("Move", "MOVE_WHILE_BORROWED"), ("Drop", "DROP_WHILE_BORROWED")):
+            for root in ("worker", "other"):
+                with self.subTest(operation=operation, root=root):
+                    self.assertEqual([code] if root == "worker" else [], self.verify(
+                        _begin("receiver", "Reserved"), _receiver_access(operation, root),
+                        _activate("receiver"), _end("receiver"),
+                    ))
+
+    def test_new_exclusive_access_conflicts_before_either_call_activates(self):
+        for kind in ("Exclusive", "Reserved"):
+            for root in ("worker", "other"):
+                with self.subTest(kind=kind, root=root):
+                    activation = (_activate("argument"),) if kind == "Reserved" else ()
+                    errors = self.verify(
+                        _begin("receiver", "Reserved"), _begin("argument", kind, root), *activation,
+                        _end("argument"), _activate("receiver"), _end("receiver"),
+                    )
+                    if root == "worker":
+                        self.assertIn("LOAN_CONFLICT", errors)
+                    else:
+                        self.assertEqual([], errors)
+
+    def test_receiver_allows_reads_only_between_reservation_and_activation(self):
+        reserve, shared = _begin("a_receiver", "Reserved"), _begin("z_read", "Shared")
+        activate, end = _activate("a_receiver"), _end("a_receiver")
+        copy = _receiver_access("Copy")
+        self.assertEqual([], self.verify(reserve, copy, shared, _end("z_read"), activate, end))
+        self.assertEqual(["LOAN_CONFLICT"], self.verify(shared, reserve, _end("z_read"), activate, end))
+        self.assertEqual(["TWO_PHASE_ACTIVATE_CONFLICT"], self.verify(reserve, shared, activate, _end("z_read"), end))
+        self.assertEqual(["COPY_WHILE_EXCL_BORROWED", "LOAN_CONFLICT"],
+                         self.verify(reserve, activate, copy, shared, _end("z_read"), end))
+
+    def test_exclusive_child_cannot_gain_write_permission_from_a_readonly_parent(self):
+        child = _begin("child", "Exclusive", parent="parent")
+        for kind, expected in (("Exclusive", []), ("Shared", ["LOAN_CONFLICT"]), ("Reserved", ["LOAN_CONFLICT"])):
+            with self.subTest(parent=kind):
+                activation = (_activate("parent"),) if kind == "Reserved" else ()
+                self.assertEqual(expected, self.verify(
+                    _begin("parent", kind), child, _end("child"), *activation, _end("parent"),
+                ))
+
+    def test_activation_requires_a_still_reserved_receiver(self):
+        for opening in ((_begin("loan", "Shared"),), (_begin("loan", "Reserved"), _activate("loan"))):
+            with self.subTest(opening=opening):
+                self.assertEqual(["LOAN_ACTIVATE_KIND"], self.verify(*opening, _activate("loan"), _end("loan")))
+
+
 class Ir0GraphTests(unittest.TestCase):
     def test_layer1_rejects_poisoned_and_structural_faults(self):
         """IR0 §2.5 #1 + #3：拒绝 Poisoned 图、悬空块/局部/loan、非法 Span/Origin 与带后继的 FatalAbort。"""
