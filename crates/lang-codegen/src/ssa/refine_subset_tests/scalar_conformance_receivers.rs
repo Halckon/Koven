@@ -1,5 +1,4 @@
 //! Conformance receivers coverage, using the parent module fixtures.
-use super::*;
 
 #[test]
 fn conformance_shared_class_static_string_methods_keep_the_imported_loan() {

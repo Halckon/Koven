@@ -18,6 +18,7 @@ pub(super) struct PreparedResourceReinit {
     pub(super) replacement: Span,
 }
 
+/// A second verified owner and transfer in the prepared resource contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreparedResourceColumn {
     pub(crate) root: UnitSymbolId,
@@ -31,15 +32,19 @@ pub struct PreparedResourceColumn {
 }
 
 impl PreparedResourceColumn {
+    /// Owner binding whose lifetime is tracked.
     pub fn root(&self) -> UnitSymbolId {
         self.root
     }
+    /// Type of the tracked resource.
     pub fn resource(&self) -> UnitTypeId {
         self.resource
     }
+    /// Actual call that takes ownership on the consuming arm.
     pub fn call(&self) -> UnitExpressionId {
         self.call
     }
+    /// Resolved consuming declaration.
     pub fn callee(&self) -> DeclarationId {
         self.callee
     }
@@ -47,11 +52,13 @@ impl PreparedResourceColumn {
     pub fn separate_split(&self) -> Option<(UnitExpressionId, usize)> {
         self.split.map(|(marker, arm)| (marker.expression(), arm))
     }
+    /// Position in the original lexical cleanup order.
     pub fn rank(&self) -> usize {
         self.rank
     }
 }
 
+/// Receipt for a conditionally retained owner at a verified normal exit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPartialResource {
     pub(super) callable: UnitItemId,
@@ -73,24 +80,31 @@ pub struct PreparedPartialResource {
 }
 
 impl PreparedPartialResource {
+    /// Branch control where the owner paths join.
     pub fn control(&self) -> UnitExpressionId {
         self.control
     }
+    /// Exact normal return consuming the prepared cleanup.
     pub fn returned(&self) -> UnitExpressionId {
         self.returned
     }
+    /// Index of the arm where the original owner is absent.
     pub fn absent_arm(&self) -> usize {
         self.absent_arm
     }
+    /// Owner binding whose lifetime is tracked.
     pub fn root(&self) -> UnitSymbolId {
         self.root
     }
+    /// Type of the tracked resource.
     pub fn resource(&self) -> UnitTypeId {
         self.resource
     }
+    /// Actual call that takes ownership on the consuming arm.
     pub fn call(&self) -> UnitExpressionId {
         self.call
     }
+    /// Resolved consuming declaration.
     pub fn callee(&self) -> DeclarationId {
         self.callee
     }
@@ -115,9 +129,11 @@ impl PreparedPartialResource {
             .iter()
             .chain(self.early.iter().map(|(_, row)| row))
     }
+    /// Second independently authenticated resource, when present.
     pub fn additional_column(&self) -> Option<PreparedResourceColumn> {
         self.additional
     }
+    /// First ordinary drop row in the checked exit order.
     pub fn ordinary(&self) -> UnitDropFact {
         self.ordinary[0]
     }

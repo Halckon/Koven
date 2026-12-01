@@ -28,6 +28,7 @@ pub(super) fn is_runtime_guard_shape(parsed: &ParsedFile, mut id: ExpressionId) 
     }
 }
 
+/// Receipt for one fresh resource closed on a normal loop body edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedLoopResource {
     pub(super) callable: UnitItemId,
@@ -48,45 +49,59 @@ pub struct PreparedLoopResource {
 }
 
 impl PreparedLoopResource {
+    /// Containing callable of the checked loop.
     pub fn callable(&self) -> UnitItemId {
         self.callable
     }
+    /// Source-qualified while statement.
     pub fn loop_statement(&self) -> UnitStatementId {
         self.loop_statement
     }
+    /// Loop body owning the fresh resource.
     pub fn body(&self) -> UnitStatementId {
         self.body
     }
+    /// Exact normal body completion point, before the backedge.
     pub fn cleanup(&self) -> UnitDropPoint {
         self.cleanup
     }
+    /// Source-qualified runtime while guard.
     pub fn condition(&self) -> UnitExpressionId {
         self.condition
     }
+    /// Inner conditional that can transfer the resource.
     pub fn control(&self) -> UnitExpressionId {
         self.control
     }
+    /// Actual expression that constructs the iteration-local resource.
     pub fn formed(&self) -> UnitExpressionId {
         self.formed
     }
+    /// Source span of the original local resource definition.
     pub fn original(&self) -> Span {
         self.original
     }
+    /// Type of the iteration-local resource.
     pub fn resource(&self) -> UnitTypeId {
         self.resource
     }
+    /// Binding of the iteration-local resource.
     pub fn root(&self) -> UnitSymbolId {
         self.root
     }
+    /// Actual call that takes ownership on one arm.
     pub fn call(&self) -> UnitExpressionId {
         self.call
     }
+    /// Actual argument transferred to the consuming call.
     pub fn argument(&self) -> UnitExpressionId {
         self.argument
     }
+    /// Resolved consuming declaration.
     pub fn callee(&self) -> DeclarationId {
         self.callee
     }
+    /// Index of the arm where ownership was transferred, not retained.
     pub fn absent_arm(&self) -> usize {
         self.absent_arm
     }

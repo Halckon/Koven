@@ -1,5 +1,4 @@
 //! Block checks coverage, using the parent module fixtures.
-use super::*;
 
 pub(super) fn continuing_exhaustion(
     scan: &crate::ssa::model::Function,

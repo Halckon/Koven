@@ -2,7 +2,6 @@
 use super::*;
 use crate::{
     parser::{AssignmentOperator, BinaryOperator, LiteralKind, PrefixOperator, VariableKind},
-    source::Span,
     type_checking::{UnitStatementId, UnitTypeId},
 };
 
