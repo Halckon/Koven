@@ -27,6 +27,9 @@ subgraph Gactive["现行 active"]
   S0571["S0571<br/>F6 第六十九片 lang-lsp/signature_help 反向定界符扫描、未闭合括号恢复计数与调用前缀判定双轨证明"]
   S0572["S0572<br/>F6 第七十片 lang-lsp/workspace_manifest 十六进制解码、TOML 注释裁剪与 URI 字节分类双轨证明"]
   S0573["S0573<br/>F6 第七十一片 lang-lsp/source_set ADR-0021 头部元数据优先级、路径段校验与逻辑路径结构守卫双轨证明"]
+  S0574["S0574<br/>F6 第七十二片 lang-lsp/symbols 声明命名空间去重、外层成员 Span 偏序与符号种类双射双轨证明"]
+  S0575["S0575<br/>F6 第七十三片 lang-lsp/scope_query 表达式最佳候选严格偏序、边界守卫与尖括号反向步进双轨证明"]
+  S0576["S0576<br/>F6 第七十四片 lang-lsp/code_actions 区间重叠代数、头部导入插入偏移与未使用导入整行删除边界双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -46,6 +49,9 @@ S0569 --> S0570
 S0570 --> S0571
 S0571 --> S0572
 S0572 --> S0573
+S0573 --> S0574
+S0574 --> S0575
+S0575 --> S0576
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -80,6 +86,9 @@ ARCH --> S0567
 | SPEC-0571 | active | [0571-f6-lsp-signature-help-machine-proof.md](active/0571-f6-lsp-signature-help-machine-proof.md) |
 | SPEC-0572 | active | [0572-f6-lsp-workspace-manifest-machine-proof.md](active/0572-f6-lsp-workspace-manifest-machine-proof.md) |
 | SPEC-0573 | active | [0573-f6-lsp-source-set-machine-proof.md](active/0573-f6-lsp-source-set-machine-proof.md) |
+| SPEC-0574 | active | [0574-f6-lsp-symbols-machine-proof.md](active/0574-f6-lsp-symbols-machine-proof.md) |
+| SPEC-0575 | active | [0575-f6-lsp-scope-query-machine-proof.md](active/0575-f6-lsp-scope-query-machine-proof.md) |
+| SPEC-0576 | active | [0576-f6-lsp-code-actions-machine-proof.md](active/0576-f6-lsp-code-actions-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

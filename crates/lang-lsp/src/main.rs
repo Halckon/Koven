@@ -2,6 +2,11 @@
 
 mod analysis;
 mod code_actions;
+mod code_actions_kernel;
+#[cfg(kani)]
+mod code_actions_kernel_kani;
+#[cfg(test)]
+mod code_actions_kernel_tests;
 mod completion;
 mod definition;
 mod diagnostic_adapter;
@@ -26,6 +31,11 @@ mod rename_kernel_kani;
 #[cfg(test)]
 mod rename_kernel_tests;
 mod scope_query;
+mod scope_query_kernel;
+#[cfg(kani)]
+mod scope_query_kernel_kani;
+#[cfg(test)]
+mod scope_query_kernel_tests;
 mod semantic_tokens;
 mod semantic_tokens_kernel;
 #[cfg(kani)]
@@ -46,6 +56,11 @@ mod source_set_kernel_kani;
 #[cfg(test)]
 mod source_set_kernel_tests;
 mod symbols;
+mod symbols_kernel;
+#[cfg(kani)]
+mod symbols_kernel_kani;
+#[cfg(test)]
+mod symbols_kernel_tests;
 mod unit_analysis_snapshot;
 mod unit_session;
 mod workspace_manifest;
