@@ -6,7 +6,7 @@ use koven_offline_kernel::input::{Block, Edge, Input, Local, Op, Span, Statement
 use koven_offline_kernel::{graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
-const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze> <blocks >= 3> <slots >= 1>";
+const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage> <blocks> <slots>";
 
 fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
     let mut blocks: Vec<_> = (0..block_count)
@@ -43,14 +43,34 @@ fn chain(block_count: usize, slot_count: usize, back_edge: bool) -> Input {
     }
 }
 
+// 每个循环体块都改变出口状态，偶数个体块恰好恢复回边入口状态。
+fn fill_body(input: &mut Input, scoped: bool) {
+    let exit = input.blocks.len() - 1;
+    if scoped {
+        input.locals[1].scoped = true;
+    }
+    for (index, block) in input.blocks[1..exit].iter_mut().enumerate() {
+        let ops = match (index % 2, scoped) {
+            (0, false) => vec![Op::Move(0)],
+            (_, false) => vec![Op::Init(0)],
+            (0, true) => vec![Op::Move(0), Op::StorageLive(1), Op::Init(1)],
+            (_, true) => vec![Op::StorageDead(1), Op::Init(0)],
+        };
+        block.statements = ops
+            .into_iter()
+            .map(|op| Statement { op, span: SITE })
+            .collect();
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [mode, blocks, slots] = args.as_slice() else {
         return Err(USAGE.into());
     };
     let back_edge = match mode.as_str() {
-        "loop-flow" => true,
-        "dag-flow" | "dag-analyze" => false,
+        "loop-flow" | "loop-values" | "loop-storage" => true,
+        "dag-flow" | "dag-analyze" | "dag-values-analyze" => false,
         _ => return Err(USAGE.into()),
     };
     let block_count: usize = blocks.parse()?;
@@ -58,9 +78,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     if block_count < 3 || slot_count == 0 {
         return Err(USAGE.into());
     }
-    let input = chain(block_count, slot_count, back_edge);
+    let dense = matches!(
+        mode.as_str(),
+        "loop-values" | "loop-storage" | "dag-values-analyze"
+    );
+    if dense && !block_count.is_multiple_of(2) {
+        return Err("密集输入需要偶数个块，保证回边恢复入口状态".into());
+    }
+    if mode == "loop-storage" && slot_count < 2 {
+        return Err("显式存储输入需要至少两个槽".into());
+    }
+    let mut input = chain(block_count, slot_count, back_edge);
+    if dense {
+        fill_body(&mut input, mode == "loop-storage");
+    }
     let start = Instant::now();
-    let result = if mode == "dag-analyze" {
+    let result = if matches!(mode.as_str(), "dag-analyze" | "dag-values-analyze") {
         graph::validate(input)
             .and_then(ownership::analyze)
             .map(drop)
@@ -80,6 +113,26 @@ fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use koven_offline_kernel::Failure;
+
+    #[test]
+    fn dense_back_edge_needs_the_second_body_block_to_restore_the_root_slot() {
+        for scoped in [false, true] {
+            let mut cycle = chain(4, 2, true);
+            fill_body(&mut cycle, scoped);
+            assert_eq!(ownership::check_flow(cycle.clone()), Ok(()));
+            assert!(matches!(
+                cycle.blocks[2].statements.pop().unwrap().op,
+                Op::Init(0)
+            ));
+            assert!(matches!(
+                ownership::check_flow(cycle),
+                Err(Failure::Reject {
+                    code: "MOVE_UNAVAILABLE",
+                    ..
+                })
+            ));
+        }
+    }
 
     #[test]
     fn back_edge_reenters_with_a_live_slot_and_skips_the_initialization() {
