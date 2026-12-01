@@ -27,6 +27,7 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) invariant_loop_queries: usize,
     pub(in crate::ssa::refine) exact_call_loan_index_rows: usize,
     pub(in crate::ssa::refine) exact_call_loan_queries: usize,
+    pub(in crate::ssa::refine) temporary_shared_call_loan_queries: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -244,6 +245,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 shared_operand_queries: 0,
                 exact_call_loan_index_rows: 0,
                 exact_call_loan_queries: 0,
+                temporary_shared_call_loan_queries: 0,
                 route_bindings: callers,
                 route_ends: callers,
                 route_drops: callers,
@@ -379,7 +381,10 @@ fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
 
 #[test]
 fn repeated_imported_receiver_route_indexes_unit_rows_once_at_8_and_16_callers() {
-    assert_imported_receiver_index_growth(2, "node.touch(); node.touch()");
+    assert_imported_receiver_index_growth(
+        4,
+        "node.touch(); node.touch(); node.touch(); node.touch()",
+    );
 }
 
 // This checks lookup work only, not wall-clock time or full compiler work.

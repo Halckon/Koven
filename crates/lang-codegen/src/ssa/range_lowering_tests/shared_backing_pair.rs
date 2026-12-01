@@ -956,3 +956,54 @@ mod early_same_backing;
 
 #[path = "shared_backing_pair/early_mixed_single_backing.rs"]
 mod early_mixed_single_backing;
+
+fn assert_unsealed_pair_guard(
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    sources: &lang_frontend::source::SourceMap,
+    app: &lang_frontend::parser::ParsedFile,
+    unit: lang_frontend::name_resolution::SourceUnitId,
+    variant: &str,
+) {
+    use lang_frontend::{ownership_checking::UnitPreflightFacts, type_checking::UnitExpressionId};
+    let producers = app
+        .ast()
+        .expressions()
+        .iter()
+        .filter_map(|(id, node)| {
+            (sources.slice(node.span()) == Ok("id(xs)"))
+                .then_some((UnitExpressionId::new(unit, id), node.span()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(producers.len(), 2, "{variant}");
+    let outer = app
+        .ast()
+        .expressions()
+        .iter()
+        .find_map(|(id, node)| {
+            sources
+                .slice(node.span())
+                .is_ok_and(|text| text.starts_with("paired("))
+                .then_some(UnitExpressionId::new(unit, id))
+        })
+        .expect("authored paired consumer");
+    assert!(owned.paired_range_retirement(outer).is_none(), "{variant}");
+    assert!(
+        owned.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code().to_string() == "L0164"
+                && producers
+                    .iter()
+                    .any(|(_, span)| *span == diagnostic.primary_span())
+        }),
+        "{variant}: {:?}",
+        owned.diagnostics()
+    );
+    assert!(owned.borrow_results().range_uses().is_empty(), "{variant}");
+    assert!(owned.borrow_results().call_uses().is_empty(), "{variant}");
+    assert!(owned.borrow_call_transports().is_empty(), "{variant}");
+    for (producer, _) in producers {
+        assert!(
+            owned.return_borrow_retirements_at(producer).is_empty(),
+            "{variant}"
+        );
+    }
+}

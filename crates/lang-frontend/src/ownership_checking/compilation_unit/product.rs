@@ -2,6 +2,12 @@
 use super::*;
 
 impl CompilationUnitOwnership {
+    /// Root proved readable at this indexed Copy field site, with exact cleanup.
+    #[must_use]
+    pub fn indexed_copy_field_owner(&self, member: UnitExpressionId) -> Option<UnitSymbolId> {
+        self.indexed_copy_reads.get(&member).copied()
+    }
+
     /// Whole-callable narrow owner transport observations; Unsupported is not a language error.
     #[must_use]
     pub fn owner_observations(&self) -> &[UnitOwnerObservation] {
@@ -191,7 +197,30 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        // Keep the public rejection boundary even though covered administrative
+        // markers no longer suppress unrelated planner products.
+        let covered_resource_markers = dataflow
+            .prepared_partial_resources
+            .values()
+            .flat_map(|row| row.markers())
+            .collect::<Vec<_>>();
+        let prepared_partial_resources = if successful {
+            dataflow
+                .prepared_partial_resources
+                .into_iter()
+                .filter(|(control, row)| row.validates(*control, typed))
+                .collect()
+        } else {
+            Default::default()
+        };
+        let prepared_loop_resources = if successful {
+            dataflow.prepared_loop_resources
+        } else {
+            Default::default()
+        };
         Self {
+            prepared_partial_resources,
+            prepared_loop_resources,
             held_rotation: dataflow.rotation,
             named_direct: dataflow.named_direct,
 
@@ -523,11 +552,16 @@ impl CompilationUnitOwnership {
             rc_effects: dataflow.rc_effects,
             construction_plans: dataflow.construction_plans,
             drops: dataflow.drops,
+            indexed_copy_reads: dataflow.indexed_copy_reads,
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
             captures,
             closures: capture.closures,
             transferabilities: capture.transferabilities,
-            deferred: dataflow.deferred,
+            deferred: {
+                let mut deferred = dataflow.deferred;
+                deferred.extend(covered_resource_markers);
+                deferred
+            },
         }
     }
 
@@ -983,16 +1017,119 @@ impl CompilationUnitOwnership {
     }
 
     pub(super) fn has_valid_ownership_model(&self) -> bool {
+        self.deferred.is_empty()
+            && self.prepared_partial_resources.is_empty()
+            && self.prepared_loop_resources.is_empty()
+            && self.has_ordinary_ownership_core()
+    }
+
+    fn has_ordinary_ownership_core(&self) -> bool {
         let has_error = self
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.severity() == Severity::Error);
         self.provenance.typed_basic_is_valid
             && !has_error
-            && self.deferred.is_empty()
             && !self.provenance.requires_constant_capability
             && self.ownership_primitives_are_valid()
             && self.field_replacements_are_valid()
             && self.iterations_are_valid()
+    }
+
+    pub(in crate::ownership_checking) fn checked_partial_resource_callers(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> Option<std::collections::BTreeMap<UnitItemId, &PreparedPartialResource>> {
+        if !self.is_compatible_with(typed)
+            || !self.has_ordinary_ownership_core()
+            || self.prepared_partial_resources.is_empty()
+            || !self.prepared_loop_resources.is_empty()
+            // The ordinary Display re-elaboration intentionally never consumes
+            // deferred ownership. Do not lower a provisionally typed method here.
+            || self.interpolation_evaluations().iter().any(|evaluation|
+                evaluation.completes() && evaluation.requirement().is_some())
+        {
+            return None;
+        }
+        let mut controls = std::collections::BTreeMap::new();
+        let mut callers = std::collections::BTreeMap::new();
+        let mut ordered = std::collections::HashMap::new();
+        for (&key, proof) in &self.prepared_partial_resources {
+            if !proof.validates(key, typed.types())
+                || !proof
+                    .markers()
+                    .all(|marker| controls.insert(marker.expression(), marker).is_none())
+                || callers.insert(proof.callable, proof).is_some()
+                || !proof
+                    .exit_rows()
+                    .all(|row| ordered.insert(row.point(), (row, false)).is_none())
+            {
+                return None;
+            }
+        }
+        if controls.len() != self.deferred.len()
+            || self
+                .deferred
+                .iter()
+                .any(|marker| controls.remove(&marker.expression()) != Some(*marker))
+        {
+            return None;
+        }
+        for drop in &self.drops {
+            if let Some((expected, seen)) = ordered.get_mut(&drop.point()) {
+                if *seen || *expected != drop {
+                    return None;
+                }
+                *seen = true;
+            }
+        }
+        ordered.values().all(|(_, seen)| *seen).then_some(callers)
+    }
+    pub(in crate::ownership_checking) fn checked_loop_resource_callers(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+        inputs: &[crate::name_resolution::SourceUnitInput<'_>],
+    ) -> Option<std::collections::BTreeMap<UnitItemId, &PreparedLoopResource>> {
+        if !self.is_compatible_with(typed)
+            || !self.has_ordinary_ownership_core()
+            || self.prepared_loop_resources.is_empty()
+            || !self.prepared_partial_resources.is_empty()
+            || self
+                .interpolation_evaluations()
+                .iter()
+                .any(|evaluation| evaluation.completes() && evaluation.requirement().is_some())
+        {
+            return None;
+        }
+        let mut controls = std::collections::BTreeMap::new();
+        let mut callers = std::collections::BTreeMap::new();
+        let mut zero = std::collections::HashSet::new();
+        let mut roots = std::collections::BTreeSet::new();
+        for (&key, row) in &self.prepared_loop_resources {
+            let source = inputs
+                .iter()
+                .find(|input| input.source_id() == row.original.source_id())?;
+            if !row.validates(key, typed.types(), source.parsed())
+                || callers.insert(row.callable, row).is_some()
+                || controls.insert(key, row.marker).is_some()
+                || !zero.insert(row.cleanup)
+                || !roots.insert(row.root)
+            {
+                return None;
+            }
+        }
+        if controls.len() != self.deferred.len()
+            || self
+                .deferred
+                .iter()
+                .any(|marker| controls.remove(&marker.expression()) != Some(*marker))
+            || self.drops.iter().any(|drop| {
+                zero.contains(&drop.point())
+                    || matches!(drop.target(), UnitDropTarget::Named(root) if roots.contains(&root))
+            })
+        {
+            return None;
+        }
+        Some(callers)
     }
 }

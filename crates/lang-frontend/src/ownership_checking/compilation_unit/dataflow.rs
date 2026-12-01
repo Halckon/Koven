@@ -14,6 +14,7 @@ mod construction;
 mod loan_producers;
 mod loop_spans;
 mod nested_borrow_return;
+mod neutral_guard;
 pub(super) mod replacement_choice;
 #[cfg(test)]
 use construction::collect_construction_descriptors;
@@ -22,6 +23,7 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
 mod elvis;
 mod escape_witness;
@@ -225,6 +227,9 @@ pub(super) fn analyze(
     let mut iteration_required_exits = Vec::new();
     let mut conditional_receiver_drops = Vec::new();
     let mut deferred = Vec::new();
+    let mut indexed_copy_reads = BTreeMap::new();
+    let mut prepared_partial_resources = BTreeMap::new();
+    let mut prepared_loop_resources = BTreeMap::new();
     #[cfg(feature = "d10-catalog-experiment")]
     let analysis_owner = std::sync::Arc::new(());
     #[cfg(feature = "d10-catalog-experiment")]
@@ -420,6 +425,31 @@ pub(super) fn analyze(
         exclusive_call_prefix_ends.extend(drop_analysis.exclusive_call_prefix_ends);
         receiver_call_prefix_ends.extend(drop_analysis.receiver_call_prefix_ends);
         receiver_call_return_ends.extend(drop_analysis.receiver_call_return_ends);
+        if !checker.indexed_copy_reads.is_empty() {
+            let mut unique_named_drops = BTreeMap::new();
+            for fact in &drop_analysis.drops {
+                if let super::UnitDropTarget::Named(root) = fact.target() {
+                    let exact = (!fact.is_conditional_temporary()).then_some(fact.point());
+                    unique_named_drops
+                        .entry(root)
+                        .and_modify(|previous| *previous = None)
+                        .or_insert(exact);
+                }
+            }
+            for (&member, &root) in &checker.indexed_copy_reads {
+                if unique_named_drops.get(&root)
+                    == Some(&Some(super::UnitDropPoint::AfterExpression(member)))
+                    && !indexed_copy_reads.contains_key(&member)
+                {
+                    indexed_copy_reads.insert(member, root);
+                } else {
+                    deferred.push(super::UnitOwnershipDeferredFact::new(
+                        member,
+                        crate::ownership_checking::OwnershipDeferredReason::IndexPlace,
+                    ));
+                }
+            }
+        }
         drops.extend(drop_analysis.drops);
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
@@ -429,6 +459,8 @@ pub(super) fn analyze(
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
+        prepared_partial_resources.extend(drop_analysis.prepared_partial_resources);
+        prepared_loop_resources.extend(drop_analysis.prepared_loop_resources);
         deferred.extend(checker.checker_deferred);
         ownership_primitives.extend(checker.ownership_primitives);
         field_replacements.extend(checker.field_replacements);
@@ -478,6 +510,9 @@ pub(super) fn analyze(
             .collect();
     if !deferred.is_empty() {
         conditional_receiver_deliveries.clear();
+    }
+    if !deferred.is_empty() || !diagnostics.is_empty() || !typed.has_valid_type_facts() {
+        indexed_copy_reads.clear();
     }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
     field_replacements.dedup_by_key(|plan| plan.descriptor().expression());
@@ -560,6 +595,9 @@ pub(super) fn analyze(
         .range_uses
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
+        indexed_copy_reads,
+        prepared_partial_resources,
+        prepared_loop_resources,
         conditional_break_pending,
         named_direct,
         rotation,
@@ -669,8 +707,11 @@ struct Checker<'a> {
     guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
     nested_shared: Option<drop_planner::nested_shared::Request>,
     nullable_recurrence: std::cell::RefCell<Option<Box<drop_planner::nullable_recurrence::Watch>>>,
+    active_indexed_copy_use: Option<ExpressionId>,
+    indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
     test_state: flow::CheckerTestState,
     same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
+    paired_guard_receipts: BTreeMap<UnitExpressionId, UnitExpressionId>,
     active_same_backing_item: Option<crate::type_checking::UnitItemId>,
     borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
     conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
@@ -709,6 +750,7 @@ struct Checker<'a> {
     completed_arguments: std::collections::BTreeSet<UnitExpressionId>,
     visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
     constant_control: bool,
+    exact_guard_scope: Option<neutral_guard::ExactGuardScope>,
     short_circuits: BTreeMap<UnitExpressionId, super::constant::UnitShortCircuitPlan>,
     constant_materializations:
         BTreeMap<UnitExpressionId, super::constant::UnitConstantMaterializationPlan>,
@@ -742,6 +784,7 @@ struct Checker<'a> {
     range_use_slots: BTreeMap<UnitExpressionId, usize>,
     range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
     normal_member_receivers: borrow_call_use::normal_member::Receivers,
+    member_return_guards: BTreeMap<(UnitExpressionId, UnitExpressionId), UnitExpressionId>,
     range_join_arm: Option<traversal::RangeJoinArm>,
     alias_range_replacement: Option<traversal::alias_range_replacement::Site>,
     independent_range_arm: Option<traversal::IndependentRangeArm>,
@@ -890,6 +933,7 @@ impl<'a> Checker<'a> {
             #[cfg(feature = "d10-catalog-experiment")]
             analysis_owner: std::sync::Arc::new(()),
             constant_control: false,
+            exact_guard_scope: None,
             short_circuits: BTreeMap::new(),
             constant_materializations: BTreeMap::new(),
             sources,
@@ -921,8 +965,11 @@ impl<'a> Checker<'a> {
             borrow_results: Default::default(),
             nested_shared: None,
             nullable_recurrence: Default::default(),
+            active_indexed_copy_use: None,
+            indexed_copy_reads: BTreeMap::new(),
             test_state: Default::default(),
             same_backing_ranges: BTreeMap::new(),
+            paired_guard_receipts: BTreeMap::new(),
             active_same_backing_item: None,
             range_use_slots: BTreeMap::new(),
             conditional_alias: Default::default(),
@@ -947,6 +994,7 @@ impl<'a> Checker<'a> {
             loop_spans: loop_spans::LoopSpans::default(),
             range_producers: Default::default(),
             normal_member_receivers: Default::default(),
+            member_return_guards: Default::default(),
             range_join_arm: None,
             alias_range_replacement: None,
             independent_range_arm: None,

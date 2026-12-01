@@ -4,7 +4,8 @@ use std::{error::Error, fmt, path::Path};
 
 use lang_codegen::{
     NativeObjectError, NativeUnitEntry, emit_native_const_owned_unit_object,
-    emit_native_owned_unit_object,
+    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
+    emit_native_prepared_resource_unit_object,
 };
 use lang_frontend::{
     analysis::{
@@ -20,9 +21,10 @@ use lang_frontend::{
         ValidatedCompilationUnitNames, ordered_unit_diagnostics,
     },
     ownership_checking::{
-        ConstEnabledOwnedUnit, OwnershipCheckingError, ValidatedCompilationUnitOwnership,
-        check_compilation_unit_constant_ownership, const_owned_compilation_unit_view,
-        owned_compilation_unit_view,
+        CompilationUnitOwnership, ConstEnabledOwnedUnit, OwnershipCheckingError,
+        ValidatedCompilationUnitOwnership, check_compilation_unit_constant_ownership,
+        const_owned_compilation_unit_view, owned_compilation_unit_view,
+        prepared_loop_resource_refine_view, prepared_resource_refine_view,
     },
     parser::{FunctionBody, FunctionForm, Item, ParserInternalError},
     source::{SourceError, SourceId, SourceMap},
@@ -74,7 +76,10 @@ pub(crate) enum SingleEntrySelection<'a> {
 /// 两种实际宿主只在 entry 选择上保留各自合同。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum UnitEntrySelection<'a> {
-    Project(&'a [String]),
+    Project {
+        selector: &'a [String],
+        user_pair: Option<[SourceId; 2]>,
+    },
     Single {
         source: SourceId,
         selection: SingleEntrySelection<'a>,
@@ -202,6 +207,15 @@ enum CheckedProducts {
         typed: ValidatedCompilationUnitTypes,
         owned: ValidatedCompilationUnitOwnership,
     },
+    // Exact native Refine retry. Not ordinary validated ownership.
+    PreparedResource {
+        typed: ValidatedCompilationUnitTypes,
+        owned: Box<CompilationUnitOwnership>,
+    },
+    PreparedLoopResource {
+        typed: ValidatedCompilationUnitTypes,
+        owned: Box<CompilationUnitOwnership>,
+    },
     Constant {
         typed: ConstEnabledTypedUnit,
         owned: ConstEnabledOwnedUnit,
@@ -213,6 +227,38 @@ enum CheckedProducts {
 pub(crate) fn check_unit_frontend<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Disabled)
+}
+
+/// Source admission for both single-file check and native commands. The sealed
+/// refinement facts permit frontend completion, not native entry or SSA success.
+pub(crate) fn check_single_unit_frontend<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Single)
+}
+
+pub(crate) fn check_project_unit_frontend<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    user_pair: Option<[SourceId; 2]>,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    if let Some(pair) = user_pair {
+        check_unit_frontend_for(snapshot, type_environment, ResourceIntake::CrossFile(pair))
+    } else {
+        check_unit_frontend(snapshot, type_environment)
+    }
+}
+
+mod resource_intake;
+use resource_intake::ResourceIntake;
+
+fn check_unit_frontend_for<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    intake: ResourceIntake,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
@@ -236,16 +282,20 @@ pub(crate) fn check_unit_frontend<'a>(
     };
     let typed = check_compilation_unit_types(sources, &inputs, names, type_environment)
         .map_err(UnitBuildError::Type)?;
-    let checked = check_typed_unit(snapshot, names, type_environment, typed)?;
+    let checked = check_typed_unit(snapshot, names, type_environment, typed, intake)?;
     let (typed, owned) = match &checked.products {
         CheckedProducts::Basic { typed, owned } => (typed.types(), owned.ownership()),
         CheckedProducts::Constant { typed, owned } => (typed.types(), owned.ownership()),
+        // The sealed intakes reject implicit Display work that could
+        // otherwise be lost behind the ordinary deferred gate.
+        CheckedProducts::PreparedResource { .. }
+        | CheckedProducts::PreparedLoopResource { .. } => return Ok(checked),
     };
     if let Some(completed) =
         complete_unit_display_types(sources, &inputs, names, type_environment, typed, owned)
             .map_err(UnitBuildError::Type)?
     {
-        return check_typed_unit(snapshot, names, type_environment, completed);
+        return check_typed_unit(snapshot, names, type_environment, completed, intake);
     }
     Ok(checked)
 }
@@ -255,6 +305,7 @@ fn check_typed_unit<'a>(
     names: &'a ValidatedCompilationUnitNames,
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
+    intake: ResourceIntake,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
@@ -280,7 +331,7 @@ fn check_typed_unit<'a>(
     }
     let outcome = analyze_basic_unit_ownership(sources, &inputs, names, type_environment, typed)
         .map_err(UnitBuildError::Ownership)?;
-    finish_checked_unit(sources, &inputs, names, type_environment, outcome)
+    finish_checked_unit(sources, &inputs, names, type_environment, outcome, intake)
 }
 
 // Keep the mutually exclusive validation and product construction out of
@@ -292,6 +343,7 @@ fn finish_checked_unit<'a>(
     names: &'a ValidatedCompilationUnitNames,
     type_environment: &TypeEnvironment,
     outcome: BasicOwnershipOutcome,
+    intake: ResourceIntake,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let (typed, owned) = match outcome.into_result() {
         Ok(products) => products,
@@ -308,7 +360,41 @@ fn finish_checked_unit<'a>(
     }
     let owned = match owned.validate() {
         Ok(owned) => owned,
-        Err(_) => return Err(UnitBuildError::IncompleteOwnership),
+        Err(owned) => {
+            if !matches!(intake, ResourceIntake::Disabled)
+                && prepared_resource_refine_view(
+                    sources,
+                    inputs,
+                    names,
+                    type_environment,
+                    &typed,
+                    &owned,
+                )
+                .is_ok_and(|view| view.is_some_and(|view| intake.allows(&view)))
+            {
+                return Ok(CheckedUnit {
+                    names,
+                    products: CheckedProducts::PreparedResource { typed, owned },
+                });
+            }
+            if matches!(intake, ResourceIntake::Single)
+                && prepared_loop_resource_refine_view(
+                    sources,
+                    inputs,
+                    names,
+                    type_environment,
+                    &typed,
+                    &owned,
+                )
+                .is_ok_and(|view| view.is_some())
+            {
+                return Ok(CheckedUnit {
+                    names,
+                    products: CheckedProducts::PreparedLoopResource { typed, owned },
+                });
+            }
+            return Err(UnitBuildError::IncompleteOwnership);
+        }
     };
     Ok(CheckedUnit {
         names,
@@ -362,7 +448,12 @@ pub(crate) fn emit_unit_object(
     selection: UnitEntrySelection<'_>,
     object: &Path,
 ) -> Result<(), UnitBuildError> {
-    let checked = check_unit_frontend(snapshot, type_environment)?;
+    let checked = match selection {
+        UnitEntrySelection::Single { .. } => check_single_unit_frontend(snapshot, type_environment),
+        UnitEntrySelection::Project { user_pair, .. } => {
+            check_project_unit_frontend(snapshot, type_environment, user_pair)
+        }
+    }?;
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
@@ -381,6 +472,34 @@ pub(crate) fn emit_unit_object(
             .map_err(|error| codegen_error(sources, source_units, error.into()))?;
             emit_native_const_owned_unit_object(&unit, entry, object)
                 .map_err(|error| codegen_error(sources, source_units, error))
+        }
+        CheckedProducts::PreparedResource { typed, owned } => {
+            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
+            emit_native_prepared_resource_unit_object(
+                sources,
+                &inputs,
+                names,
+                type_environment,
+                typed,
+                owned,
+                entry,
+                object,
+            )
+            .map_err(|error| codegen_error(sources, source_units, error))
+        }
+        CheckedProducts::PreparedLoopResource { typed, owned } => {
+            let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
+            emit_native_prepared_loop_resource_unit_object(
+                sources,
+                &inputs,
+                names,
+                type_environment,
+                typed,
+                owned,
+                entry,
+                object,
+            )
+            .map_err(|error| codegen_error(sources, source_units, error))
         }
         CheckedProducts::Basic { typed, owned } => {
             let entry = select_unit_entry(selection, &inputs, names, typed.types())?;
@@ -406,7 +525,7 @@ fn select_unit_entry(
     typed: &CompilationUnitTypes,
 ) -> Result<NativeUnitEntry, UnitBuildError> {
     match selection {
-        UnitEntrySelection::Project(selector) => {
+        UnitEntrySelection::Project { selector, .. } => {
             select_project_entry(selector, inputs, names, typed)
         }
         UnitEntrySelection::Single { source, selection } => {

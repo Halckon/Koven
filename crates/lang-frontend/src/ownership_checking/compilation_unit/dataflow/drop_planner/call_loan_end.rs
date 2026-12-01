@@ -38,6 +38,175 @@ impl DropPlanner<'_, '_> {
         })
     }
 
+    /// Both explicitly supported String inputs use exactly the existing trusted
+    /// unary normal print contract. This is not general external-call authority.
+    fn trusted_string_print(
+        &self,
+        loan: &UnitLoanFact,
+    ) -> Option<crate::type_checking::UnitTypeId> {
+        let call = loan.call();
+        let argument = loan.argument();
+        if call.source_unit() != self.checker.source_unit
+            || argument.source_unit() != self.checker.source_unit
+            || loan.kind() != LoanKind::Shared
+            || self.checker.call_dispatch.get(&call) != Some(&true)
+            || !self.checker.entered_calls.contains(&call)
+            || !self.checker.completed_arguments.contains(&argument)
+        {
+            return None;
+        }
+        let typed = self.checker.typed;
+        let consumer = typed.call(call)?;
+        let string = typed.types().builtin(BuiltinType::String)?;
+        let unit = typed.types().builtin(BuiltinType::Unit)?;
+        let [parameter] = consumer.arguments() else {
+            return None;
+        };
+        let [contract] = self.checker.contracts_by_call.get(&call)?.as_slice() else {
+            return None;
+        };
+        (consumer.expression() == call
+            && matches!(consumer.target(), UnitCallTarget::External(_))
+            && consumer.prints_line()
+            && !consumer.aborts()
+            && consumer.receiver().is_none()
+            && consumer.return_type() == unit
+            && consumer.result_source() == CallableResultSource::Owned
+            && parameter.argument_index() == 0
+            && parameter.parameter_index() == 0
+            && parameter.mode() == ParameterMode::Borrow
+            && parameter.parameter_type() == string
+            && contract.call() == call
+            && contract.argument() == argument
+            && contract.parameter_index() == 0
+            && contract.parameter_type() == string
+            && contract.kind() == super::UnitCallArgumentOwnershipKind::SharedLoan
+            && !contract.crosses_thread()
+            && typed.expression_type(argument) == Some(string))
+        .then_some(string)
+    }
+
+    fn observes_owned_string_print_return(&self, loan: &UnitLoanFact) -> bool {
+        let Some(string) = self.trusted_string_print(loan) else {
+            return false;
+        };
+        let argument = loan.argument();
+        loan.target() == &UnitLoanTarget::Temporary(argument)
+            && self.checker.call_dispatch.get(&argument) == Some(&true)
+            && self.checker.entered_calls.contains(&argument)
+            && self.is_move_only_temporary(argument.expression())
+            && self.checker.typed.call(argument).is_some_and(|producer| {
+                producer.expression() == argument
+                    && matches!(
+                        producer.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    )
+                    && (producer.receiver().is_none()
+                        || self.iteration_actions.string_receiver_retired(argument))
+                    && !producer.aborts()
+                    && producer.result_source() == CallableResultSource::Owned
+                    && producer.return_type() == string
+            })
+    }
+
+    fn named_string_print_root(
+        &self,
+        loan: &UnitLoanFact,
+    ) -> Option<crate::name_resolution::UnitSymbolId> {
+        let string = self.trusted_string_print(loan)?;
+        let argument = loan.argument();
+        let UnitLoanTarget::Place(target) = loan.target() else {
+            return None;
+        };
+        let node = self
+            .checker
+            .parsed
+            .ast()
+            .expressions()
+            .get(argument.expression())
+            .ok()?;
+        let exact = self.checker.place(argument.expression()).ok()??;
+        let root = target.root();
+        (matches!(node.payload(), Expression::Name)
+            && exact == *target
+            && target.is_root()
+            && self.checker.symbol_kind(root) == Some(SymbolKind::Variable)
+            && self.checker.typed.symbol_type(root) == Some(string)
+            && self.checker.typed.expression_category(argument) == Some(ExpressionCategory::Place)
+            && self.is_observable_owned_loan_root(root))
+        .then_some(root)
+    }
+
+    /// A one-field projection of an imported shared class borrow. The
+    /// registered call token names the child, not the inherited parameter loan.
+    fn observes_imported_string_field_print(&self, loan: &UnitLoanFact) -> bool {
+        let Some(string) = self.trusted_string_print(loan) else {
+            return false;
+        };
+        let argument = loan.argument();
+        let UnitLoanTarget::Place(target) = loan.target() else {
+            return false;
+        };
+        let typed = self.checker.typed;
+        let Some(projection) = typed.aggregate_projection(argument) else {
+            return false;
+        };
+        let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
+            projection.receiver()
+        else {
+            return false;
+        };
+        let root = target.root();
+        let ast = self.checker.parsed.ast();
+        if receiver.source_unit() != self.checker.source_unit
+            || root.source_unit() != self.checker.source_unit
+            || !ast
+                .expressions()
+                .get(receiver.expression())
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+            || self.checker.symbol_kind(root) != Some(SymbolKind::ValueParameter)
+            || !self.checker.bindings.get(&root).is_some_and(|binding| {
+                binding.kind() == crate::ownership_checking::OwnershipBindingKind::Shared
+            })
+            || typed.expression_category(argument) != Some(ExpressionCategory::Place)
+            || projection.ty() != string
+            || target.as_field_path() != Some(&[projection.field()][..])
+            || !self
+                .checker
+                .place(argument.expression())
+                .is_ok_and(|actual| actual.as_ref() == Some(target))
+            || !self
+                .checker
+                .place(receiver.expression())
+                .is_ok_and(|actual| {
+                    actual.is_some_and(|place| place.is_root() && place.root() == root)
+                })
+        {
+            return false;
+        }
+        let Some(owner) = typed.symbol_type(root) else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = typed.types().get(owner)
+        else {
+            return false;
+        };
+        arguments.is_empty()
+            && typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| {
+                    nominal.kind() == NominalKind::Class
+                        && nominal.fields().iter().any(|field| {
+                            field.symbol() == projection.field() && field.ty() == string
+                        })
+                })
+    }
+
     // Shared also admits proven temporary owners and field parents. Exclusive
     // remains root-only; both reuse registered tokens and the existing unwind traversal.
     fn observes_call_loan(
@@ -46,6 +215,15 @@ impl DropPlanner<'_, '_> {
         kind: LoanKind,
         control_transfer: bool,
     ) -> bool {
+        if !control_transfer
+            && kind == LoanKind::Shared
+            && loan.kind() == LoanKind::Shared
+            && (self.observes_owned_string_print_return(loan)
+                || self.named_string_print_root(loan).is_some()
+                || self.observes_imported_string_field_print(loan))
+        {
+            return true;
+        }
         if self
             .direct_call_for_loan(loan, kind)
             .is_none_or(|call| call.receiver().is_some())
@@ -189,6 +367,13 @@ impl DropPlanner<'_, '_> {
             };
             if loan.call() != self.checker.unit_expression(call)
                 || !self.observes_call_loan(loan, LoanKind::Shared, false)
+            {
+                continue;
+            }
+            if let Some(root) = self.named_string_print_root(loan)
+                && (state.position(root).is_none()
+                    || !self.is_asap_owner(root, state)
+                    || self.liveness.expression_after[call.index()].contains(&root))
             {
                 continue;
             }

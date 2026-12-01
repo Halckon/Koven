@@ -6,9 +6,9 @@ use lang_frontend::{
         resolve_compilation_unit_names,
     },
     ownership_checking::{
-        BorrowBindingStorage, LoanKind, UnitDropPoint, UnitDropTarget,
+        BorrowBindingStorage, LoanKind, NamedRangeLoopTransfer, UnitDropPoint, UnitDropTarget,
         UnitIterationCleanupAction as Action, UnitIterationExitKind as Exit,
-        UnitIterationSourceAccess, UnitLoanTarget, UnitValueDeliveryKind,
+        UnitIterationSourceAccess, UnitLoanTarget, UnitPreflightFacts, UnitValueDeliveryKind,
         check_compilation_unit_ownership, owned_compilation_unit_view,
     },
     parser::{Expression, Statement},
@@ -62,7 +62,18 @@ fn assert_exact_derived_loop(transfer: &str) {
     let returned = transfer == "return";
     let source = APP.replace("if(stop){break}", &format!("if(stop){{{transfer}}}"));
     let std = include_str!("../../../../lang-std/koven/algorithms/ranges.ko");
-    for variant in ["wrong-move", "extra-arm-effect", "exact"] {
+    let mut variants = vec![
+        "wrong-move",
+        "extra-arm-effect",
+        "exact",
+        "exact-comparison",
+        "wrong-comparison",
+    ];
+    if returned {
+        variants.extend(["block-direct", "block-comparison", "block-wrong-comparison"]);
+    }
+    for variant in variants {
+        let comparison = matches!(variant, "exact-comparison" | "block-comparison");
         for reverse in [false, true] {
             let source = if variant == "wrong-move" {
                 source
@@ -76,6 +87,16 @@ fn assert_exact_derived_loop(transfer: &str) {
                     &format!("if(stop){{{transfer}}}"),
                     &format!(r#"if(stop){{println("extra");{transfer}}}"#),
                 )
+            } else if variant == "block-direct" {
+                source.replace("if(stop){return}", "if(stop){block { return }}")
+            } else if variant == "block-comparison" {
+                source.replace("if(stop){return}", "if(stop == true){block { return }}")
+            } else if variant == "block-wrong-comparison" {
+                source.replace("if(stop){return}", "if(stop != true){block { return }}")
+            } else if comparison {
+                source.replace("if(stop)", "if(stop == true)")
+            } else if variant == "wrong-comparison" {
+                source.replace("if(stop)", "if(stop != true)")
             } else {
                 source.clone()
             };
@@ -133,23 +154,44 @@ fn assert_exact_derived_loop(transfer: &str) {
                     "first boundary strict ordinary ownership: {diagnostic_spans:?}, reversed={reverse}"
                 );
             };
-            if variant == "extra-arm-effect" {
+            if matches!(
+                variant,
+                "extra-arm-effect" | "wrong-comparison" | "block-wrong-comparison"
+            ) {
                 let view =
                     owned_compilation_unit_view(&sources, &inputs, &names, &types, &typed, &owned)
                         .unwrap();
                 let entry = declaration(&names, "app", "main");
                 let Err(error) = crate::ssa::unit_lower::lower_owned_unit_with_entry(&view, entry)
                 else {
-                    panic!("extra-effect control exceeded the exact derived loop shape");
+                    panic!("{variant} exceeded the exact derived loop shape");
                 };
                 assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
                 let whole = format!(r#"if(stop){{println("extra");{transfer}}}"#);
+                if variant == "block-wrong-comparison" {
+                    let span = error.span.expect("the exact unsupported guard");
+                    assert_eq!(span.source_id(), app_id);
+                    assert_eq!(sources.slice(span), Ok("stop != true"));
+                    assert_eq!(
+                        usize::try_from(span.start()).unwrap(),
+                        source.find("if(stop != true){block { return }}").unwrap() + "if(".len()
+                    );
+                    continue;
+                }
+                if variant == "wrong-comparison" {
+                    continue;
+                }
                 assert_eq!(
                     error.span.and_then(|span| sources.slice(span).ok()),
                     Some(if returned { "return" } else { whole.as_str() })
                 );
                 continue;
             }
+            let control_text = if variant == "block-comparison" {
+                "if(stop == true){block { return }}".to_owned()
+            } else {
+                format!("if(stop == true){{{transfer}}}")
+            };
             let expr = |text| {
                 let mut matches = app
                     .ast()
@@ -303,6 +345,60 @@ fn assert_exact_derived_loop(transfer: &str) {
                 assert_eq!(row.actions(), actions, "{kind:?}");
             };
             let jump = expr(transfer);
+            if comparison {
+                let control = expr(control_text.as_str());
+                let guard = expr("stop == true");
+                if returned {
+                    let rows = owned.ownership().derived_named_range_returns();
+                    let receipt = rows.get(&loop_id).expect("checked named Range Return");
+                    assert!(receipt.exact_return_guard(control, guard, jump));
+                    assert!(!receipt.exact_return_guard(control, jump, jump));
+                    assert!(!receipt.exact_return_guard(guard, guard, jump));
+                    assert!(
+                        !owned
+                            .ownership()
+                            .named_range_observer_continuations()
+                            .contains_key(&loop_id),
+                        "lexical Return must not share a Break or Continue receipt"
+                    );
+                } else {
+                    let rows = owned.ownership().named_range_observer_continuations();
+                    let receipt = rows
+                        .get(&loop_id)
+                        .expect("checked named Range continuation");
+                    let (actual, wrong_kind) = if transfer == "break" {
+                        (
+                            NamedRangeLoopTransfer::Break(jump),
+                            NamedRangeLoopTransfer::Continue(jump),
+                        )
+                    } else {
+                        (
+                            NamedRangeLoopTransfer::Continue(jump),
+                            NamedRangeLoopTransfer::Break(jump),
+                        )
+                    };
+                    assert!(receipt.exact_transfer_guard(control, guard, actual));
+                    assert!(!receipt.exact_transfer_guard(control, guard, wrong_kind));
+                    assert!(!receipt.exact_transfer_guard(control, jump, actual));
+                }
+            }
+            if variant == "block-direct" {
+                // No computed guard or FE change: the actual existing Return
+                // seal authorizes the same two bindings and same owner.
+                let receipts = owned.ownership().derived_named_range_returns();
+                let receipt = receipts.get(&loop_id).expect("actual lexical Return seal");
+                assert_eq!(
+                    receipt.retirement(),
+                    (
+                        loop_id,
+                        [child.binding(), parent.binding()],
+                        owner.root(),
+                        element.symbol()
+                    ),
+                );
+                let control = expr("if(stop){block { return }}");
+                assert!(!receipt.exact_return_guard(control, expr("stop"), jump));
+            }
             let early = UnitDropPoint::ControlTransfer(jump);
             let drops = owned
                 .ownership()
@@ -403,6 +499,48 @@ fn assert_exact_derived_loop(transfer: &str) {
                 exp_span(jump),
                 transfer,
             );
+            if comparison {
+                use crate::ssa::model::{
+                    ComparisonOperator, EntityId, Operation, ScalarConstant, TerminatorKind,
+                };
+                let module = program.module(entry.module()).unwrap();
+                let main = module.function(entry).unwrap();
+                let functions: Vec<_> = main
+                    .instructions
+                    .iter()
+                    .filter_map(|inst| {
+                        let Operation::DirectCall { callee, .. } = inst.operation else {
+                            return None;
+                        };
+                        let body = module.function(callee)?;
+                        body.instructions
+                            .iter()
+                            .any(|inst| {
+                                inst.origin.span() == exp_span(expr("drop(parent,1)"))
+                                    && matches!(inst.operation, Operation::RangeCall { .. })
+                            })
+                            .then_some(callee)
+                    })
+                    .collect();
+                let [first, second] = functions.as_slice() else {
+                    panic!("actual derived route for both entries");
+                };
+                assert_eq!(first, second);
+                let run = module.function(*first).unwrap();
+                let compares: Vec<_> = run.instructions.iter().filter(|inst| {
+                    matches!(inst.operation, Operation::Compare { operator: ComparisonOperator::Equal, right, .. }
+                        if run.instructions.iter().any(|value| value.results.as_slice() == [EntityId::Value(right)]
+                            && value.operation == Operation::Constant(ScalarConstant::Boolean(true))))
+                }).collect();
+                let [compare] = compares.as_slice() else {
+                    panic!("one actual Boolean equality");
+                };
+                let [EntityId::Value(condition)] = compare.results.as_slice() else {
+                    panic!("guard result");
+                };
+                assert!(run.blocks.iter().filter_map(|block| block.terminator.as_ref()).any(|term|
+                    matches!(term.kind, TerminatorKind::Conditional { condition: actual, .. } if actual == *condition)));
+            }
             let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
             use crate::native_tests::boxed_enum_tests::{
                 assert_success, run_counted_allocations_in_order,

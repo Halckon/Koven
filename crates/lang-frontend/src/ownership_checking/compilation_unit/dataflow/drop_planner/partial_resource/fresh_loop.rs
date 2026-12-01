@@ -1,0 +1,299 @@
+//! A fresh owner closed on the normal body edge; no executable authority yet.
+use super::*;
+use crate::{
+    parser::{AssignmentOperator, BinaryOperator, LiteralKind, PrefixOperator, VariableKind},
+    source::Span,
+    type_checking::{UnitStatementId, UnitTypeId},
+};
+
+use crate::ownership_checking::PreparedLoopResource;
+
+pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
+    callable: UnitItemId,
+    statement: StatementId,
+    body: StatementId,
+    condition: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit::dataflow) control: UnitExpressionId,
+    formed: UnitExpressionId,
+    root: UnitSymbolId,
+    resource: UnitTypeId,
+    frame: usize,
+    tail: Vec<ExpressionId>,
+    edge: Option<PartialResourceEdges>,
+}
+
+impl Watch {
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn begin(
+        checker: &Checker<'_>,
+        statement: StatementId,
+        condition: ExpressionId,
+        body: StatementId,
+        enclosing_depth: usize,
+        entry: &ValueState,
+    ) -> Option<Self> {
+        if checker.constant_control
+            || !checker.diagnostics.is_empty()
+            || !entry.values.is_empty()
+            || !settled(entry)
+            || checker.ordinary_condition_outcomes(condition) != (true, true)
+            || !crate::ownership_checking::compilation_unit::prepared_loop_resource::is_runtime_guard_shape(
+                checker.parsed,
+                condition,
+            )
+        {
+            return None;
+        }
+        let ast = checker.parsed.ast();
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [declaration, split, tail @ ..] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::LocalVariable { declaration } =
+            ast.statements().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name,
+            initializer,
+            ..
+        } = ast.items().get(*declaration).ok()?.payload()
+        else {
+            return None;
+        };
+        let root = *checker.marker_symbol(*name)?;
+        let formed = checker.unit_expression(*initializer);
+        let resource = checker.typed.construction(formed)?.result_type();
+        if checker.typed.is_resource_type(resource) != Some(true)
+            || checker.typed.symbol_type(root) != Some(resource)
+        {
+            return None;
+        }
+        let expression = |statement| {
+            let Statement::Expression { expression } =
+                ast.statements().get(statement).ok()?.payload()
+            else {
+                return None;
+            };
+            Some(*expression)
+        };
+        let control = checker.unit_expression(expression(*split)?);
+        let Expression::If {
+            condition: selected,
+            else_branch: Some(_),
+            ..
+        } = ast.expressions().get(control.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        if checker
+            .typed
+            .expression_type(checker.unit_expression(*selected))
+            != checker.typed.types().builtin(BuiltinType::Boolean)
+            || !scalar(checker, *selected, root)
+        {
+            return None;
+        }
+        // This slice has no lambda, method, or inner-loop authority.
+        let mut enclosing = checker.parsed.roots().iter().copied().filter(|&item| {
+            let Ok(node) = ast.items().get(item) else { return false; };
+            let Item::Function { form: FunctionForm::Explicit { body: FunctionBody::Block(block), .. },
+                extension_receiver: None, type_parameters, .. } = node.payload()
+            else { return false; };
+            type_parameters.is_empty() && ast.statements().get(*block).is_ok_and(|row| {
+                matches!(row.payload(), Statement::Block { elements } if elements.contains(&statement))
+            })
+        });
+        let callable = UnitItemId::new(checker.source_unit, enclosing.next()?);
+        if enclosing.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            callable,
+            statement,
+            body,
+            condition: checker.unit_expression(condition),
+            control,
+            formed,
+            root,
+            resource,
+            frame: enclosing_depth + 1,
+            tail: tail
+                .iter()
+                .copied()
+                .map(expression)
+                .collect::<Option<_>>()?,
+            edge: None,
+        })
+    }
+
+    pub(super) fn observe_split(
+        &mut self,
+        checker: &Checker<'_>,
+        arms: [StatementId; 2],
+        incoming: &ValueState,
+        states: &[ValueState],
+    ) {
+        let [owned] = incoming.values.as_slice() else {
+            return;
+        };
+        let [then, otherwise] = states else {
+            return;
+        };
+        if self.edge.is_some() || owned.symbol != self.root || owned.scope_depth != self.frame {
+            return;
+        }
+        let moving_arm = match (then.position(self.root), otherwise.position(self.root)) {
+            (None, Some(_)) => 0,
+            (Some(_), None) => 1,
+            _ => return,
+        };
+        let Some(call) = arm_expression(checker, arms[moving_arm]) else {
+            return;
+        };
+        if !arm_expression(checker, arms[1 - moving_arm])
+            .and_then(|output| static_output(checker, output.expression()))
+            .is_some()
+        {
+            return;
+        }
+        self.edge = partial_edges(
+            checker,
+            self.control,
+            arms,
+            incoming,
+            states,
+            call,
+            self.root,
+            None,
+        );
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn seal(
+        self,
+        checker: &Checker<'_>,
+        backedge: &ValueState,
+        body_facts: &[PlannerDropFact],
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<PreparedLoopResource> {
+        let edge = self.edge?;
+        let cleanup = PlannerDropPoint::AfterStatement(self.body);
+        if !settled(backedge)
+            || backedge.values != edge.unaffected
+            || !backedge.values.is_empty()
+            || body_facts.iter().any(|drop| {
+                drop.point() == cleanup
+                    || drop.target() == PlannerDropTarget::Named(self.root)
+                    || matches!(drop.point(), PlannerDropPoint::ControlTransfer(_))
+            })
+            || !deferred.contains(&UnitOwnershipDeferredFact::new(
+                self.control,
+                OwnershipDeferredReason::ResourceLifetime,
+            ))
+            || !self.tail.iter().copied().all(|expr| {
+                static_output(checker, expr).is_some() || scalar_write(checker, expr, self.root)
+            })
+        {
+            return None;
+        }
+        let qualify = |id| UnitStatementId::new(checker.source_unit, id);
+        Some(PreparedLoopResource {
+            callable: self.callable,
+            marker: UnitOwnershipDeferredFact::new(
+                self.control,
+                OwnershipDeferredReason::ResourceLifetime,
+            ),
+            loop_statement: qualify(self.statement),
+            body: qualify(self.body),
+            cleanup: cleanup.into_unit(checker.source_unit),
+            condition: self.condition,
+            control: self.control,
+            formed: self.formed,
+            original: edge.retained.origin,
+            resource: self.resource,
+            root: self.root,
+            call: edge.transferred.call,
+            argument: edge.transferred.argument,
+            callee: edge.transferred.declaration,
+            absent_arm: edge.absent_arm,
+        })
+    }
+}
+
+fn scalar_type(checker: &Checker<'_>, ty: UnitTypeId) -> bool {
+    use crate::type_checking::UnitTypeKind;
+    matches!(
+        checker.typed.types().get(ty),
+        Some(UnitTypeKind::Builtin(
+            BuiltinType::Int | BuiltinType::Boolean
+        ))
+    )
+}
+
+fn scalar(checker: &Checker<'_>, expression: ExpressionId, root: UnitSymbolId) -> bool {
+    let id = checker.unit_expression(expression);
+    if !checker
+        .typed
+        .expression_type(id)
+        .is_some_and(|ty| scalar_type(checker, ty))
+    {
+        return false;
+    }
+    let Ok(node) = checker.parsed.ast().expressions().get(expression) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Name => checker
+            .place(expression)
+            .ok()
+            .flatten()
+            .is_some_and(|place| place.is_root() && place.root() != root),
+        Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_)) => true,
+        Expression::Group { expression } => scalar(checker, *expression, root),
+        Expression::Prefix {
+            operator: PrefixOperator::Not,
+            operand,
+            ..
+        } => scalar(checker, *operand, root),
+        Expression::Binary {
+            operator: BinaryOperator::Add | BinaryOperator::Subtract,
+            left,
+            right,
+            ..
+        } => scalar(checker, *left, root) && scalar(checker, *right, root),
+        _ => false,
+    }
+}
+
+fn scalar_write(checker: &Checker<'_>, expression: ExpressionId, root: UnitSymbolId) -> bool {
+    let Ok(node) = checker.parsed.ast().expressions().get(expression) else {
+        return false;
+    };
+    let Expression::Assignment {
+        target,
+        operator: AssignmentOperator::Assign,
+        value,
+        ..
+    } = node.payload()
+    else {
+        return false;
+    };
+    checker
+        .typed
+        .assignment(checker.unit_expression(expression))
+        .is_some_and(|row| {
+            row.falls_through()
+                && scalar_type(checker, row.target_type())
+                && row.value() == checker.unit_expression(*value)
+        })
+        && checker.place(*target).ok().flatten().is_some_and(|place| {
+            place.is_root()
+                && place.root() != root
+                && checker.symbol_kind(place.root())
+                    == Some(crate::name_resolution::SymbolKind::Variable)
+        })
+        && scalar(checker, *value, root)
+}

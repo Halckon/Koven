@@ -155,6 +155,8 @@ impl Checker<'_> {
                 name,
                 parameters,
                 form,
+                type_parameters,
+                extension_receiver,
                 ..
             } => {
                 let receiver_symbol = self
@@ -184,7 +186,22 @@ impl Checker<'_> {
                 let previous_return = self.enter_callable(name);
                 #[cfg(feature = "d10-catalog-experiment")]
                 let previous_producer = self.loan_producers.enter_item(self.source_unit, id, false);
+                let member = match &form {
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Block(body),
+                        ..
+                    } if self.current_receiver.is_none()
+                        && !self.constant_control
+                        && type_parameters.is_empty()
+                        && extension_receiver.is_none() =>
+                    {
+                        self.indexed_copy_use(*body)?
+                    }
+                    _ => None,
+                };
+                let prior = std::mem::replace(&mut self.active_indexed_copy_use, member);
                 let result = self.check_function(form, function_state);
+                self.active_indexed_copy_use = prior;
                 #[cfg(feature = "d10-catalog-experiment")]
                 self.loan_producers.restore(previous_producer);
                 self.leave_callable(previous_return);
@@ -441,6 +458,21 @@ impl Checker<'_> {
             .cloned()
             .unwrap_or_default();
         let receiver_contract = self.receiver_contracts_by_call.get(&call).copied();
+        let guarded = arguments
+            .first()
+            .and_then(|arg| self.imported_member_guard(id, arg.value));
+        let rewind = guarded.map(|_| {
+            (
+                self.loans.len(),
+                self.receiver_facts.len(),
+                self.value_deliveries.len(),
+            )
+        });
+        let mut staged_use = None;
+        let mut staged_receiver = None;
+        let mut observed_guard = None;
+        let mut pending_pair = super::range_construction::PendingDirectRangePair::begin(self, call);
+        let mut pending_mixed = super::range_construction::PendingMixedRangePair::begin(self, call);
         if !contracts.is_empty() && contracts.len() != arguments.len() {
             return Err(OwnershipCheckingError::InvalidUnitCall {
                 source_unit: self.source_unit.index(),
@@ -632,19 +664,68 @@ impl Checker<'_> {
                     flows.merge(self.check_escaping_expression(argument.value, next, usage)?);
                 }
             } else {
-                flows = self.chain_expression(flows, argument.value, usage)?;
+                let member_guard =
+                    guarded
+                        .filter(|guard| guard.control == argument.value)
+                        .map(|guard| {
+                            (
+                                self.unit_expression(guard.control),
+                                self.unit_expression(guard.condition),
+                            )
+                        });
+                let pair_guard = pending_pair
+                    .as_ref()
+                    .and_then(|pair| pair.guard_for(argument.value));
+                let mixed_guard = pending_mixed
+                    .as_ref()
+                    .and_then(|mixed| mixed.guard_for(argument.value));
+                if let Some((control, condition)) = member_guard.or(pair_guard).or(mixed_guard) {
+                    let actual = self.with_exact_guard(control, condition, |checker| {
+                        checker.chain_expression(flows, argument.value, usage)
+                    });
+                    self.allowed_borrow_call = previous;
+                    let (next, proof) = actual?;
+                    flows = next;
+                    if member_guard.is_some() {
+                        observed_guard = proof
+                            .filter(|proof| proof.proves(condition))
+                            .map(|_| condition);
+                    } else if let Some(pair) = pending_pair.as_mut() {
+                        pair.proof = proof;
+                    } else if let Some(mixed) = pending_mixed.as_mut() {
+                        mixed.proof = proof;
+                    }
+                } else {
+                    flows = self.chain_expression(flows, argument.value, usage)?;
+                }
             }
             self.allowed_borrow_call = previous;
+            let mut pending_range_member = None;
             if let Some(actual) = range
                 && self.diagnostics.len() == diagnostic_count
                 && flows.next.is_some()
-                && let Some(handoff) = self.record_range_use(
-                    actual,
-                    crate::ownership_checking::RangeUseSite::Call(call),
-                    loan_start,
-                )
             {
-                handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
+                let site = crate::ownership_checking::RangeUseSite::Call(call);
+                if self.requires_private_range_member(call, index, actual)
+                    || pending_mixed
+                        .as_ref()
+                        .is_some_and(|mixed| mixed.stage_right(self, index, actual))
+                {
+                    if let Some((row, handoff)) = self.stage_range_use(actual, site, loan_start) {
+                        handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
+                        pending_range_member = Some(
+                            super::range_construction::PendingRangeMember::new(row, loan_start),
+                        );
+                    } else {
+                        self.emit_borrow_binding_diagnostic(
+                            crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                            "paired Range argument has no exact current source use",
+                            argument.span,
+                        )?;
+                    }
+                } else if let Some(handoff) = self.record_range_use(actual, site, loan_start) {
+                    handoff.continue_to(super::ActiveLoanOwner::Call(call), &mut flows);
+                }
             }
             if let Some(previous) = previous_inline {
                 self.inline_range = previous;
@@ -655,14 +736,25 @@ impl Checker<'_> {
             if self.diagnostics.len() == diagnostic_count
                 && let Some((expression, copies)) = borrow_call
             {
-                self.record_borrow_call_use(
-                    id,
-                    argument.value,
-                    expression,
-                    copies,
-                    loan_start,
-                    &mut flows,
-                )?;
+                if (guarded.is_some() || pending_mixed.is_some()) && index == 0 {
+                    staged_use = self.stage_borrow_call_use(
+                        id,
+                        argument.value,
+                        expression,
+                        copies,
+                        loan_start,
+                        &mut flows,
+                    )?;
+                } else {
+                    self.record_borrow_call_use(
+                        id,
+                        argument.value,
+                        expression,
+                        copies,
+                        loan_start,
+                        &mut flows,
+                    )?;
+                }
             }
             let operand = self.unit_expression(argument.value);
             if self.is_nothing_expression(operand) {
@@ -686,7 +778,26 @@ impl Checker<'_> {
                 if self.diagnostics.len() == diagnostic_count {
                     #[cfg(any(test, feature = "loan-observation-test-support"))]
                     let acquired = self.research_body_acquiring(id, argument.value, next);
-                    self.apply_contract(contract, copy_to_nullable, next)?;
+                    if let Some(member) = pending_range_member {
+                        self.acquire_pending_range_member(
+                            contract,
+                            copy_to_nullable,
+                            next,
+                            member,
+                            pending_pair.as_mut(),
+                            pending_mixed.as_mut(),
+                            index,
+                        )?;
+                    } else if let Some(staged) = staged_use.as_ref().filter(|_| index == 0) {
+                        self.apply_contract_with_member_child(
+                            contract,
+                            copy_to_nullable,
+                            next,
+                            Some(staged),
+                        )?;
+                    } else {
+                        self.apply_contract(contract, copy_to_nullable, next)?;
+                    }
                     if self.diagnostics.len() == diagnostic_count {
                         self.capture_conditional_left(call, loan_start, index);
                     }
@@ -710,6 +821,8 @@ impl Checker<'_> {
                                 "member argument return prefix has no exact live transport",
                                 contract.argument_span(),
                             )?;
+                        } else if guarded.is_some() && index == 0 {
+                            staged_receiver = Some(receiver);
                         } else {
                             self.normal_member_receivers
                                 .entry((call, operand))
@@ -808,8 +921,72 @@ impl Checker<'_> {
         self.finish_call_closures(call, &mut flows, computed.as_ref());
         #[cfg(test)]
         super::tests::selected_capture_probe::call_return(call, before, &flows);
-        // The callee may itself return Nothing. Only the operand prefix controls entry.
-        *self.call_dispatch.entry(call).or_default() |= flows.next.is_some();
+        let mut guard_rejected = false;
+        if let Some(mixed) = pending_mixed {
+            guard_rejected |= !mixed.settle(
+                self,
+                staged_use.take(),
+                arguments,
+                flows.next.is_some(),
+                diagnostic_count,
+            )?;
+        }
+        if let Some((loan_start, receiver_start, delivery_start)) = rewind {
+            let first = self.unit_expression(arguments[0].value);
+            if self.diagnostics.len() == diagnostic_count
+                && flows.next.is_some()
+                && let (Some(staged), Some(receiver), Some(condition)) =
+                    (staged_use, staged_receiver, observed_guard)
+                && !self.normal_member_receivers.contains_key(&(call, first))
+                && !self.return_borrow_candidates.contains_key(&(call, first))
+                && !self.member_return_guards.contains_key(&(call, first))
+            {
+                staged.publish(self);
+                self.normal_member_receivers
+                    .insert((call, first), Some(receiver));
+                self.member_return_guards.insert((call, first), condition);
+            } else {
+                guard_rejected = true;
+                // This exact frame has only the member call and the immediately
+                // nested producer; no unrelated callback or sibling is replayed.
+                self.entered_calls.remove(&call);
+                self.entered_calls.remove(&first);
+                self.call_dispatch.remove(&first);
+                for argument in arguments {
+                    self.completed_arguments
+                        .remove(&self.unit_expression(argument.value));
+                }
+                if let Some(source) = self.borrowed_call_source(first.expression()) {
+                    self.completed_arguments
+                        .remove(&self.unit_expression(source));
+                }
+                self.loans.truncate(loan_start);
+                #[cfg(feature = "d10-catalog-experiment")]
+                self.loan_producers.rollback(loan_start);
+                self.receiver_facts.truncate(receiver_start);
+                self.value_deliveries.truncate(delivery_start);
+                if self.diagnostics.len() == diagnostic_count {
+                    let span = self
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(first.expression())?
+                        .span();
+                    self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "member guard custody is not proven on both exits",
+                        span,
+                    )?;
+                }
+            }
+        }
+        if let Some(pair) = pending_pair {
+            guard_rejected |=
+                !pair.settle(self, arguments, flows.next.is_some(), diagnostic_count)?;
+        }
+        if !guard_rejected {
+            *self.call_dispatch.entry(call).or_default() |= flows.next.is_some();
+        }
         if self.is_nothing_expression(call) {
             flows.next = None;
         }

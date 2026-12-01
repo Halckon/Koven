@@ -237,7 +237,8 @@ impl RefineInputs<'_> {
                     || fact.kind() != LoanKind::Exclusive
                     || fact.end_span() != span
                     || !matches!(fact.target(), UnitLoanTarget::Place(place)
-                        if place.root() == owner && place.fields().is_empty() && place.element().is_some())
+                        if place.root() == owner
+                            && place.as_terminal_element_path().is_some_and(|(fields, _)| fields.is_empty()))
                 {
                     return None;
                 }

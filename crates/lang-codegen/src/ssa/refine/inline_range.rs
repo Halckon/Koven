@@ -424,12 +424,11 @@ impl RefineInputs<'_> {
                             _ => None,
                         };
                     let tail = expression(*second)?;
-                    let (choice, prefix_continue) =
-                        match ast.expressions().get(tail).ok()?.payload() {
-                            Expression::If { .. } => (tail, false),
-                            Expression::Call { .. } => (expression(*first)?, true),
-                            _ => return None,
-                        };
+                    let (choice, prefix_jump) = match ast.expressions().get(tail).ok()?.payload() {
+                        Expression::If { .. } => (tail, false),
+                        Expression::Call { .. } => (expression(*first)?, true),
+                        _ => return None,
+                    };
                     let Expression::If {
                         then_branch,
                         else_branch,
@@ -439,7 +438,7 @@ impl RefineInputs<'_> {
                         return None;
                     };
                     let jump_arm = if let Some(other) = else_branch {
-                        if prefix_continue
+                        if prefix_jump
                             || !matches!(ast.statements().get(*then_branch).ok()?.payload(),
                             Statement::ControlBody { elements } if elements.is_empty())
                         {
@@ -463,7 +462,16 @@ impl RefineInputs<'_> {
                         return None;
                     };
                     let jump = UnitExpressionId::new(statement.source_unit(), *expression);
-                    let kind = match ast.expressions().get(*expression).ok()?.payload() {
+                    let payload = ast.expressions().get(*expression).ok()?.payload();
+                    if prefix_jump
+                        && !matches!(
+                            payload,
+                            Expression::Continue { .. } | Expression::Return { value: None, .. }
+                        )
+                    {
+                        return None;
+                    }
+                    let kind = match payload {
                         Expression::Break { .. } => Exit::Break(jump),
                         Expression::Continue { .. } => Exit::Continue(jump),
                         Expression::Return { value: None, .. } => Exit::Return(jump),
@@ -505,9 +513,6 @@ impl RefineInputs<'_> {
                         }
                         _ => return None,
                     };
-                    if prefix_continue && !matches!(kind, Exit::Continue(_)) {
-                        return None;
-                    }
                     Some((jump, kind))
                 }
                 _ => return None,

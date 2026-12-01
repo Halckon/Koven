@@ -43,25 +43,43 @@ fn independently_anchored_three_shared_calls_forward_the_same_entry_loan() {
 }
 
 #[test]
-fn repeated_borrowed_receiver_with_scalar_arguments_keeps_the_current_route() {
-    let text = "class Node { fun touch(own x: Int): Int = x }\nfun run(node: Node): Unit { node.touch(7); node.touch(9) }";
-    let expected = &[("touch", "7"), ("touch", "9")];
-    verify_borrowed_receiver(text, expected, false);
-    let anchored = text.replace(
-        "{ node.touch(7);",
-        "{ val anchor: Int? = null; node.touch(7);",
+fn repeated_borrowed_receiver_with_scalar_arguments_forwards_one_entry_loan() {
+    let text = r#"class Node { fun touch(own x: Int): Int { if (x == 7) { println("first") }; if (x == 9) { println("second") }; return x } }
+fun run(node: Node): Unit { node.touch(7); node.touch(9) }"#;
+    verify_borrowed_receiver_with_output(
+        text,
+        &[("touch", "7"), ("touch", "9")],
+        true,
+        b"first\nsecond\n",
     );
-    assert_ne!(anchored, text);
-    verify_borrowed_receiver(&anchored, expected, true);
+
+    let three = text.replace("node.touch(9) }", "node.touch(9); node.touch(7) }");
+    assert_ne!(three, text);
+    verify_borrowed_receiver_with_output(
+        &three,
+        &[("touch", "7"), ("touch", "9"), ("touch", "7")],
+        true,
+        b"first\nsecond\nfirst\n",
+    );
 }
 
 #[test]
-fn three_unanchored_borrowed_receiver_calls_keep_compatibility() {
+fn three_unanchored_borrowed_receiver_calls_forward_one_entry_loan() {
     let triple = SOURCE.replace(
         "{ node.touch() }",
         "{ node.touch(); node.touch(); node.touch() }",
     );
-    verify_borrowed_receiver(&triple, &[("touch", ""); 3], false);
+    // Preserve the exact source route control before making call order observable.
+    verify_borrowed_receiver(&triple, &[("touch", ""); 3], true);
+
+    let observable = r#"class Node { fun touch(): Int { println("touch"); return 1 }; fun other(): Int { println("other"); return 2 } }
+fun run(node: Node): Unit { node.touch(); node.other(); node.touch() }"#;
+    verify_borrowed_receiver_with_output(
+        observable,
+        &[("touch", ""), ("other", ""), ("touch", "")],
+        true,
+        b"touch\nother\ntouch\n",
+    );
 }
 
 const DISTINCT_IMPORTED_METHODS: &str = "class Node { fun touch(): Int = 1; fun other(): Int = 2 }
@@ -107,6 +125,18 @@ fun run(node: Node): Unit { node.touch(); node.other() }"#;
         &[("other", ""), ("touch", "")],
         true,
         b"other\ntouch\n",
+    );
+}
+
+#[test]
+fn ordinary_shared_unit_member_forwards_the_entry_loan_without_a_result_slot() {
+    let source = r#"class Node { fun record(): Unit { println("record") }; fun count(): Int { println("count"); return 2 } }
+fun run(node: Node): Unit { node.record(); node.count(); node.record() }"#;
+    verify_borrowed_receiver_with_output(
+        source,
+        &[("record", ""), ("count", ""), ("record", "")],
+        true,
+        b"record\ncount\nrecord\n",
     );
 }
 
@@ -213,7 +243,7 @@ fn verify_borrowed_receiver_with_output(
         assert!(receipts.iter().all(|receipt| receipt.caller != *callee));
         assert_eq!(
             sources.slice(run.origin.span()).unwrap(),
-            source_text.split_once('\n').unwrap().1
+            source_text.rsplit_once('\n').unwrap().1
         );
         let [run_block] = run.blocks.as_slice() else {
             panic!("straight-line borrowed caller");
@@ -236,13 +266,33 @@ fn verify_borrowed_receiver_with_output(
                 | Operation::BorrowEnd { .. }
                 | Operation::Drop { .. }
         )));
+        assert_eq!(
+            run.instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    instruction.operation,
+                    Operation::DirectCall { receiver: None, .. }
+                ))
+                .count(),
+            expected_calls
+                .iter()
+                .filter(|(_, argument)| argument.ends_with("()"))
+                .count(),
+            "one direct scalar producer per expected operand, and no extra calls"
+        );
         let forwards = run_block
             .instructions
             .iter()
             .enumerate()
             .map(|(index, id)| (index, run.instruction(*id).unwrap()))
             .filter(|(_, instruction)| {
-                matches!(instruction.operation, Operation::DirectCall { .. })
+                matches!(
+                    instruction.operation,
+                    Operation::DirectCall {
+                        receiver: Some(_),
+                        ..
+                    }
+                )
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -277,10 +327,35 @@ fn verify_borrowed_receiver_with_output(
                     .find(|(_, instruction)| instruction.results.as_slice() == [*argument])
                     .expect("actual call operand definition");
                 assert!(definition_index < call_index);
-                assert_eq!(
-                    definition.operation,
-                    Operation::Constant(ScalarConstant::Integer(expected.parse().unwrap()))
-                );
+                let value = expected
+                    .split_once(" = ")
+                    .map_or(expected, |(_, value)| value);
+                if let Some(producer) = value.strip_suffix("()") {
+                    let Operation::DirectCall {
+                        callee,
+                        receiver: None,
+                        arguments,
+                    } = &definition.operation
+                    else {
+                        panic!("actual argument must come from the direct scalar producer");
+                    };
+                    assert!(arguments.is_empty());
+                    assert_eq!(sources.slice(definition.origin.span()).unwrap(), value);
+                    assert!(
+                        sources
+                            .slice(module.function(*callee).unwrap().origin.span())
+                            .unwrap()
+                            .starts_with(&format!("fun {producer}("))
+                    );
+                    if let Some((_, _, prior_end)) = previous {
+                        assert!(prior_end <= definition.origin.span().start());
+                    }
+                } else {
+                    assert_eq!(
+                        definition.operation,
+                        Operation::Constant(ScalarConstant::Integer(value.parse().unwrap()))
+                    );
+                }
             }
             let span = forward.origin.span();
             assert_eq!(
@@ -301,6 +376,14 @@ fn verify_borrowed_receiver_with_output(
                 ));
             }
             let source_name = format!("fun {name}(");
+            let definition = sources.slice(method.origin.span()).unwrap();
+            if definition.contains("): Unit {") {
+                assert!(
+                    method.return_types.is_empty(),
+                    "Unit target has no result ABI"
+                );
+                assert!(forward.results.is_empty(), "Unit call transports no value");
+            }
             assert!(
                 sources
                     .slice(method.origin.span())
@@ -656,331 +739,8 @@ fn ordinary_backend_consumes_same_normal_member_joint_retirement() {
     }));
 }
 
-#[test]
-fn ordinary_backend_consumes_member_argument_return_joint_receipt() {
-    check_member_argument_return_joint_receipt(false);
-}
-
-#[test]
-fn ordinary_member_argument_return_retires_borrowed_scalar_only_on_continuation() {
-    check_member_argument_return_joint_receipt(true);
-}
-
-fn check_member_argument_return_joint_receipt(shared_scalar: bool) {
-    use crate::native_tests::boxed_enum_tests::{
-        assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
-    };
-    use crate::ssa::{
-        model::{EntityId, Operation, TerminatorKind},
-        verify::verify_program,
-    };
-    use lang_frontend::name_resolution::SymbolKind;
-
-    let text = r#"class Reader(val tag: Int) {
-        fun observe(items: List<Int>, own n: Int): Unit {
-            if (items.size == 2 && n == 1 && this.tag == 9) { println("observed") }
-        }
-        fun present(): Int = this.tag
-    }
-    fun id(input: List<Int>): borrow List<Int> from input = input
-    fun consume(own value: List<Int>): Unit { println("moved") }
-    fun run(reader: Reader, stop: Boolean): Unit {
-        val xs = listOf(7, 9)
-        reader.observe(id(xs), if (stop) { return } else 1)
-        consume(xs)
-    }
-    fun entry(): Unit {
-        val reader = Reader(9)
-        run(reader, true)
-        run(reader, false)
-        if (reader.present() == 9) { println("reader live") }
-    }"#;
-    let text = if shared_scalar {
-        text.replace("own n: Int", "n: Int")
-    } else {
-        text.to_owned()
-    };
-    let unit = UnitSource::analyze("early-reader-member.ko", &text)
-        .expect("ordinary analysis uses actual same normal and early products");
-    let [normal] = unit.ownership().borrow_call_transports() else {
-        panic!("one real normal joint row");
-    };
-    let [_, source] = normal.ended_loans();
-    let [early] = unit.ownership().return_borrow_retirements_at(source.call()) else {
-        panic!("one real early joint row");
-    };
-    assert_eq!(early.member_receiver(), normal.member_receiver());
-    assert!(early.member_receiver().is_some());
-    if shared_scalar {
-        use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
-        let scalar = normal
-            .member_scalar()
-            .expect("actual normal-only scalar token");
-        assert_eq!(scalar.call(), early.member_receiver().unwrap().call());
-        assert_eq!(scalar.argument(), early.control());
-        assert_eq!(scalar.kind(), LoanKind::Shared);
-        assert_eq!(scalar.target(), &UnitLoanTarget::Temporary(early.control()));
-    } else {
-        assert!(normal.member_scalar().is_none());
-    }
-    let (program, entry) = unit
-        .lower_entry(unit.declaration("entry", SymbolKind::Function))
-        .expect("ordinary backend consumes the same actual pair of full records");
-    verify_program(&program).expect("actual verified SSA");
-    let module = program.module(entry.module()).unwrap();
-    let run = module
-        .functions
-        .iter()
-        .find(|f| f.name.contains("run"))
-        .unwrap();
-    let split = &run.blocks[0];
-    let EntityId::Loan(parent) = split.parameters[0] else {
-        panic!("real imported Reader formal");
-    };
-    let receiver_child = run
-        .instructions
-        .iter()
-        .find_map(|inst| {
-            if matches!(inst.operation, Operation::SharedReborrow { source } if source == parent)
-                && let [EntityId::Loan(child)] = inst.results.as_slice()
-            {
-                Some(*child)
-            } else {
-                None
-            }
-        })
-        .expect("actual SharedReborrow child");
-    let (list_child, list_root_loan) = run
-        .instructions
-        .iter()
-        .find_map(|inst| {
-            if let Operation::BorrowCall { source, .. } = inst.operation
-                && let [EntityId::Loan(child)] = inst.results.as_slice()
-            {
-                Some((*child, source))
-            } else {
-                None
-            }
-        })
-        .expect("actual List BorrowCall and source");
-    let origin = run
-        .instructions
-        .iter()
-        .find_map(|inst| {
-            if new_entity(inst, EntityId::Loan(list_root_loan))
-                && let Operation::BorrowBegin { place, .. } = inst.operation
-            {
-                Some(place)
-            } else {
-                None
-            }
-        })
-        .expect("real local List borrowed place");
-    let backing = run
-        .instructions
-        .iter()
-        .find_map(|inst| {
-            if new_entity(inst, EntityId::Place(origin))
-                && let Operation::RootPlace { owner } = inst.operation
-            {
-                Some(owner)
-            } else {
-                None
-            }
-        })
-        .expect("real List root owner");
-    let Some(TerminatorKind::Conditional {
-        when_true,
-        when_false,
-        ..
-    }) = split.terminator.as_ref().map(|term| &term.kind)
-    else {
-        panic!("real condition from the argument: {run:?}");
-    };
-    let scalar_loan = if shared_scalar {
-        let operand = run
-            .instructions
-            .iter()
-            .find_map(|inst| {
-                if let Operation::DirectCall {
-                    callee, arguments, ..
-                } = &inst.operation
-                    && module.function(*callee).unwrap().name.contains("observe")
-                    && let [_, EntityId::Loan(scalar)] = arguments.as_slice()
-                {
-                    Some(*scalar)
-                } else {
-                    None
-                }
-            })
-            .expect("actual second argument passed as a borrowed scalar");
-        Some(operand)
-    } else {
-        None
-    };
-    for (mut edge, continuing) in [(when_true, false), (when_false, true)] {
-        let mut roots = [
-            EntityId::Loan(parent),
-            EntityId::Loan(receiver_child),
-            EntityId::Loan(list_child),
-            EntityId::Loan(list_root_loan),
-            EntityId::Value(backing),
-        ];
-        let mut events = Vec::new();
-        let mut closed = false;
-        for _ in 0..run.blocks.len() {
-            let block = run.block(edge.target).unwrap();
-            for root in &mut roots {
-                let previous = *root;
-                let mut same = edge
-                    .arguments
-                    .iter()
-                    .zip(&block.parameters)
-                    .filter_map(|(actual, next)| (*actual == previous).then_some(*next));
-                if let Some(next) = same.next() {
-                    *root = next;
-                }
-                assert!(same.next().is_none());
-            }
-            for &id in &block.instructions {
-                let inst = run
-                    .instructions
-                    .iter()
-                    .find(|instruction| instruction.id == id)
-                    .unwrap();
-                match &inst.operation {
-                    Operation::BorrowBegin { .. }
-                        if scalar_loan
-                            .is_some_and(|loan| inst.results.contains(&EntityId::Loan(loan))) =>
-                    {
-                        events.push("scalar begin");
-                    }
-                    Operation::BorrowEnd { loan } => {
-                        if Some(*loan) == scalar_loan {
-                            events.push("scalar end");
-                        }
-                        let loan = EntityId::Loan(*loan);
-                        assert_ne!(loan, roots[0], "never end inherited Reader");
-                        if let Some(event) = [
-                            (roots[1], "reader"),
-                            (roots[2], "child"),
-                            (roots[3], "source"),
-                        ]
-                        .into_iter()
-                        .find_map(|(root, event)| (root == loan).then_some(event))
-                        {
-                            events.push(event);
-                        }
-                    }
-                    Operation::Drop { owner } if EntityId::Value(*owner) == roots[4] => {
-                        events.push("drop")
-                    }
-                    Operation::DirectCall {
-                        callee,
-                        receiver,
-                        arguments,
-                    } if module.function(*callee).unwrap().name.contains("observe") => {
-                        assert_eq!(*receiver, Some(roots[1]));
-                        assert_eq!(arguments.first().copied(), Some(roots[2]));
-                        events.push("observe");
-                    }
-                    Operation::DirectCall {
-                        callee, arguments, ..
-                    } if module.function(*callee).unwrap().name.contains("consume") => {
-                        assert_eq!(arguments.as_slice(), &[roots[4]]);
-                        events.push("move");
-                    }
-                    _ => {}
-                }
-            }
-            match block.terminator.as_ref().map(|term| &term.kind) {
-                Some(TerminatorKind::Branch(next)) => edge = next,
-                Some(TerminatorKind::Return { .. }) => {
-                    closed = true;
-                    break;
-                }
-                _ => panic!("bounded path does not return: {run:?}"),
-            }
-        }
-        assert!(closed);
-        if continuing && shared_scalar {
-            assert_eq!(
-                events,
-                [
-                    "scalar begin",
-                    "observe",
-                    "scalar end",
-                    "child",
-                    "source",
-                    "reader",
-                    "move"
-                ]
-            );
-        } else if continuing {
-            assert_eq!(events, ["observe", "child", "source", "reader", "move"]);
-        } else {
-            assert_eq!(events, ["child", "source", "reader", "drop"]);
-        }
-    }
-    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    let output = run_counted_allocations_in_order(&llvm, &[1, 2, 0]);
-    assert_success(&output, b"observed\nmoved\nreader live\n");
-
-    if shared_scalar {
-        let computed = text.replace(
-            "if (stop) { return } else 1",
-            "if (stop) { return } else 1 + 0",
-        );
-        let rejected = UnitSource::analyze("outside-member-return-scalar.ko", &computed)
-            .err()
-            .expect("no arbitrary value-producing branch");
-        assert!(rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
-            diagnostic.code().to_string() == "L0164"
-                && rejected.sources.slice(diagnostic.primary_span()) == Ok("id(xs)")
-        }));
-        return;
-    }
-
-    let extra = text
-        .replace("own n: Int): Unit", "own n: Int, own extra: Int): Unit")
-        .replace(
-            "if (stop) { return } else 1)",
-            "if (stop) { return } else 1, 2)",
-        );
-    let resource = text.replace(
-        "class Reader(val tag: Int) {",
-        r#"class Reader(val tag: Int) { deinit() { println("drop reader") }"#,
-    );
-    let different_source = text
-        .replace(
-            "fun run(reader: Reader, stop: Boolean)",
-            "fun run(reader: Reader, stop: Boolean, other: List<Int>)",
-        )
-        .replace("reader.observe(id(xs),", "reader.observe(id(other),")
-        .replace("run(reader, true)", "run(reader, true, listOf(8))")
-        .replace("run(reader, false)", "run(reader, false, listOf(8))");
-    for (candidate, operand) in [
-        (extra, "id(xs)"),
-        (resource, "id(xs)"),
-        (different_source, "id(other)"),
-    ] {
-        let rejected = UnitSource::analyze("outside-member-return.ko", &candidate)
-            .err()
-            .expect("ordinary early member is not general admission");
-        assert!(
-            rejected.report.diagnostics.iter().any(|(_, diagnostic)| {
-                diagnostic.code().to_string() == "L0164"
-                    && rejected.sources.slice(diagnostic.primary_span()) == Ok(operand)
-            }),
-            "{:?}",
-            rejected.report.diagnostics
-        );
-    }
-
-    fn new_entity(instruction: &crate::ssa::model::Instruction, entity: EntityId) -> bool {
-        instruction.results.contains(&entity)
-    }
-}
+#[path = "loan_receipt_borrowed_tests/member_argument_return.rs"]
+mod member_argument_return;
 
 #[path = "loan_receipt_borrowed_tests/cross_source_methods.rs"]
 mod cross_source_methods;
@@ -990,3 +750,12 @@ mod entry_scalar_frontier;
 
 #[path = "loan_receipt_borrowed_tests/imported_value_argument.rs"]
 mod imported_value_argument;
+
+#[path = "loan_receipt_borrowed_tests/two_imported_roots.rs"]
+mod two_imported_roots;
+
+#[path = "loan_receipt_borrowed_tests/reversed_named_operands.rs"]
+mod reversed_named_operands;
+
+#[path = "loan_receipt_borrowed_tests/mapped_operand_cleanup.rs"]
+mod mapped_operand_cleanup;

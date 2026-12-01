@@ -599,6 +599,27 @@ impl DropPlanner<'_, '_> {
         {
             return None;
         }
+        let member_guard = self
+            .checker
+            .member_return_guards
+            .get(&(consumer.call(), consumer.argument()))
+            .copied();
+        if let Some(guard) = member_guard {
+            let crate::parser::Expression::If { condition, .. } = self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(control)
+                .ok()?
+                .payload()
+            else {
+                return None;
+            };
+            if member_early_end.is_none() || guard != self.checker.unit_expression(*condition) {
+                return None;
+            }
+        }
         Some(ReturnBorrowRetirement {
             control: self.checker.unit_expression(control),
             exit,
@@ -606,6 +627,7 @@ impl DropPlanner<'_, '_> {
             consumer: consumer.clone(),
             source: source.clone(),
             member_receiver: member_early_end.map(|(_, actual)| actual.clone()),
+            member_guard,
             owner_drop,
             peer: None,
         })

@@ -67,6 +67,10 @@ impl CompilationUnitConstantOwnership {
     /// 仅在主分析已原子发布完整物化与短路事实时验证；不会取得基础 native capability。
     pub fn validate(self) -> Result<ConstEnabledOwnedUnit, Box<Self>> {
         if self.0.provenance.typed_const_is_valid
+            && self.0.deferred.is_empty()
+            // Prepared resource joins are not a constant lowering capability.
+            && self.0.prepared_partial_resources.is_empty()
+            && self.0.prepared_loop_resources.is_empty()
             && self.0.constant_materializations.is_some()
             && self.0.short_circuits.is_some()
             && self.0.ownership_primitives_are_valid()
@@ -280,6 +284,41 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn prepared_resource_is_not_a_constant_capability_even_without_raw_marker() {
+        let owned = analyze(
+            r#"
+package a
+const val N = 1
+class Guard() { deinit() { println("drop") } }
+fun sink(own item: Guard): Unit { println("move") }
+fun run(flag: Boolean): Unit {
+    val original = Guard()
+    val unrelated = Guard()
+    if (flag) { sink(original) } else { println("retain") }
+    println("join")
+    return
+}
+fun read(): Int = N
+"#,
+        );
+        assert_eq!(owned.prepared_partial_resources.len(), 1);
+        assert!(owned.constant_materializations.is_some());
+        assert!(owned.short_circuits.is_some());
+        assert!(
+            CompilationUnitConstantOwnership(owned.clone())
+                .validate()
+                .is_err()
+        );
+        let mut without_marker = owned;
+        without_marker.deferred.clear();
+        assert!(
+            CompilationUnitConstantOwnership(without_marker)
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 use super::{UnitDropFact, UnitDropPoint, UnitLoanTarget, UnitOwnershipBindingDescriptor};
 use crate::{
     name_resolution::UnitSymbolId,
+    ownership_checking::NamedRangeLoopTransfer,
     type_checking::{UnitExpressionId, UnitSequentialIterationDescriptor, UnitStatementId},
 };
 
@@ -138,6 +139,14 @@ pub(super) struct FreshLocalTerminal {
     pub(super) tail: UnitExpressionId,
 }
 
+/// One checked, source-qualified Boolean expression on the actual loop transfer edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NamedRangeTransferGuard {
+    pub(super) control: UnitExpressionId,
+    pub(super) condition: UnitExpressionId,
+    pub(super) transfer: NamedRangeLoopTransfer<UnitExpressionId>,
+}
+
 /// 前端验证的provider生命周期；字段不可由消费者构造或修改。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitIterationOwnershipPlan {
@@ -146,11 +155,23 @@ pub struct UnitIterationOwnershipPlan {
     // Same-round producer identity behind transparent source groups; never a public guess.
     pub(super) range_source_call: Option<UnitExpressionId>,
     pub(super) fresh_local_borrow: Option<FreshLocalBorrow>,
+    pub(super) named_range_transfer_guard: Option<NamedRangeTransferGuard>,
     pub(super) source_access: UnitIterationSourceAccess,
     pub(super) bindings: Vec<UnitOwnershipBindingDescriptor>,
     pub(super) exits: Vec<UnitIterationExitPlan>,
 }
 impl UnitIterationOwnershipPlan {
+    pub(in crate::ownership_checking) fn named_range_transfer_guard(
+        &self,
+    ) -> Option<(
+        UnitExpressionId,
+        UnitExpressionId,
+        NamedRangeLoopTransfer<UnitExpressionId>,
+    )> {
+        self.named_range_transfer_guard
+            .map(|guard| (guard.control, guard.condition, guard.transfer))
+    }
+
     pub(in crate::ownership_checking) fn fresh_local_binding(&self) -> Option<UnitSymbolId> {
         self.fresh_local_borrow.map(|fact| fact.binding)
     }

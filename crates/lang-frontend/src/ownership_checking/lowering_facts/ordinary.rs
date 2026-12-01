@@ -2,6 +2,13 @@
 use super::*;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
+    fn indexed_copy_field_owner(
+        &self,
+        member: UnitExpressionId,
+    ) -> Option<crate::name_resolution::UnitSymbolId> {
+        CompilationUnitOwnership::indexed_copy_field_owner(self, member)
+    }
+
     fn nested_range_binding(
         &self,
         binding: crate::name_resolution::UnitSymbolId,
