@@ -237,6 +237,32 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
             )]),
             "reject MOVE_UNAVAILABLE 0 9..11 none",
         ),
+        (
+            "two failed transfers into the same empty slot are source errors",
+            fixture(vec![block(
+                &[(transfer.clone(), 9), (transfer.clone(), 21)],
+                Return,
+            )]),
+            "reject MOVE_UNAVAILABLE 0 9..11 none",
+        ),
+        (
+            "a maybe-empty source leaves the target maybe-empty",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 39), (Move(1), 21)],
+            ),
+            "reject MOVE_UNAVAILABLE 1 21..23 none",
+        ),
+        (
+            "the successful transfer path prevents reusing an occupied target",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 19), (transfer.clone(), 29)],
+            ),
+            "invalid-graph",
+        ),
         ("copyable local", copyable, "unsupported"),
     ] {
         assert_eq!(

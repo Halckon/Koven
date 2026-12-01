@@ -212,6 +212,8 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
         if bb is None:
             errors.append(f"STRUCT_BLOCK: 悬空基本块引用 {bb_id}")
             continue
+        if bb.block_id != bb_id:
+            errors.append(f"STRUCT_BLOCK_ID: CFG 块 {bb_id} 自报 ID {bb.block_id}")
         for idx, stmt in enumerate(bb.stmts):
             if stmt.kind not in STMT_KINDS:
                 errors.append(f"STRUCT_STMT: {bb_id}[{idx}] 未知语句 {stmt.kind}")
@@ -315,12 +317,12 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
         loans_map: Dict[str, Tuple[str, Place, Optional[str]]],
         target: Place,
         need_excl: bool,
-        skip_loan: Optional[str] = None,
+        through_parent: Optional[str] = None,
+        activating: Optional[str] = None,
     ) -> Optional[str]:
         for lid, (lkind, lplace, _) in sorted(loans_map.items()):
-            if lid == skip_loan:
-                continue
-            if lkind == "Reserved":
+            # 激活排除自身；重借只能沿父 loan 已具备的权限访问。
+            if lid == activating or (lid == through_parent and (not need_excl or lkind == "Exclusive")):
                 continue
             if not places_overlap(target, lplace):
                 continue
@@ -345,6 +347,9 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
         for stmt in bb.stmts:
             if stmt.kind == "Init" and stmt.place is not None:
                 root = stmt.place.root
+                conflict = active_conflicts(loans, stmt.place, need_excl=True)
+                if conflict is not None:
+                    violations.append(f"INIT_WHILE_BORROWED: {bb_id} Init {root} 与活跃 loan {conflict} 冲突")
                 if own.get(root) == "Live" and graph.locals[root].move_only:
                     violations.append(f"OVERWRITE_WITHOUT_DROP: {bb_id} Init 覆盖仍存活的 {root}")
                 own[root] = "Live"
@@ -372,8 +377,8 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                 if conflict is not None:
                     violations.append(f"COPY_WHILE_EXCL_BORROWED: {bb_id} Copy {root} 与独占 loan {conflict} 冲突")
             elif stmt.kind == "LoanBegin" and stmt.place is not None:
-                need_excl = stmt.loan_kind == "Exclusive"
-                conflict = active_conflicts(loans, stmt.place, need_excl=need_excl, skip_loan=stmt.parent_loan)
+                need_excl = stmt.loan_kind in ("Exclusive", "Reserved")
+                conflict = active_conflicts(loans, stmt.place, need_excl=need_excl, through_parent=stmt.parent_loan)
                 if conflict is not None:
                     violations.append(f"LOAN_CONFLICT: {bb_id} {stmt.loan}({stmt.loan_kind}) 与活跃 loan {conflict} 冲突")
                 loans[stmt.loan] = (stmt.loan_kind, stmt.place, stmt.parent_loan)
@@ -382,8 +387,11 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                     violations.append(f"LOAN_ACTIVATE_MISSING: {bb_id} 激活不存在的 loan {stmt.loan}")
                 else:
                     lkind, lplace, parent = loans[stmt.loan]
-                    conflict = active_conflicts(loans, lplace, need_excl=True, skip_loan=parent)
-                    if conflict is not None and conflict != stmt.loan:
+                    if lkind != "Reserved":
+                        violations.append(f"LOAN_ACTIVATE_KIND: {bb_id} 激活 {stmt.loan} 时状态为 {lkind}")
+                        continue
+                    conflict = active_conflicts(loans, lplace, need_excl=True, through_parent=parent, activating=stmt.loan)
+                    if conflict is not None:
                         violations.append(
                             f"TWO_PHASE_ACTIVATE_CONFLICT: {bb_id} 激活 {stmt.loan} 与存活 loan {conflict} 冲突"
                         )

@@ -90,6 +90,18 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 扩展各有一例接受、三例拒绝。caller 在 `0234e3636a628f3e5fae3b174c1587608307eff3` 运行 `ir1_caller_branches --rust-replay`，字段重借在 `169f1dd7eb508dc395c893b0435cfa40b3aa4053` 运行 `ir1_projected_reborrow`。命令以 `python3 -m scripts.loan_kernel.<模块>` 启动并传入 `--compiler <工件路径>`。两个固定工件对条件析构主例的 `check` 和 `run` 均退出 2，原因为 `ownership analysis contains deferred codegen facts`。该项单独记录。[caller 重放源码](https://github.com/Halckon/Koven/tree/0234e3636a628f3e5fae3b174c1587608307eff3/scripts/loan_kernel) · [字段重借源码](https://github.com/Halckon/Koven/tree/169f1dd7eb508dc395c893b0435cfa40b3aa4053/scripts/loan_kernel)
 
+### 在同一宿主上轮换 v1 前端
+
+运行 `scripts/loan_kernel/replay_phase2_baseline.sh <宿主修订> <v1前端修订>`。两个参数接受本地 Git 可解析的提交或 tag，命令打印各自的完整提交 SHA。第一次选择已验证的宿主，之后只改第二个参数即可比较前端版本。
+
+```sh
+scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56c008ac bff0be0eef54f5d18b2581f1d2ee5301ee609570
+```
+
+宿主提交提供整个 `scripts/loan_kernel/`（含独立 Cargo 锁文件）及树外的 `partial-move.ko` 字段语料。其他文件来自前端提交，包含根 Cargo 配置、Rust 工具链声明和编译时引用的标准库。命令在临时目录运行宿主的 `cargo test --locked --offline`，需要本机已有相应工具链和依赖。依赖或源码接口不兼容时，保留 Cargo 的失败状态。完整编译器的诊断与原生执行由各自的固定工件另行重放。 [轮换命令](../../scripts/loan_kernel/replay_phase2_baseline.sh)
+
+固定示例中的宿主，历史前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 #533 合入点 `2ff17b9e2c3dcf15f3ff0430eb044db180f8db14` 各通过 25 项。另取仅含字段测试的宿主 `c99b2143e6c6f818998e55e9fdc2400531872d15`，搭配自带三个测试入口的前端修订 `ae8453ba57f8523d1551524a8516118db8c847de`，Cargo 只发现预期的 `fields.rs`，9 项通过。
+
 ## P1 首片输入和交接
 
 首片手写输入描述一个正常返回 `Unit` 的函数。局部编号等于声明次序，每个具名 Own 局部只属于函数根作用域。语句和终结点用同一输入源的半开字节区间定位。类型身份引用调用方交付的类型表。本片只接受按词法作用域清理的 MoveOnly 资源；纯内存 MoveOnly、Copyable 和未决能力各自保留身份，遇到使用这些类型的局部时报告范围外。当前适配层用手工事实模拟 Phase 2 交付。
@@ -105,6 +117,14 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 - 同步调用限于已解析的直接函数、按位置传递的具名整值局部、正常返回 `Unit`。实参按源码顺序建立 Shared/Inout 或交付 Own，拒绝保留访问和冲突来源的字节区间。当前层的借用在这次调用返回时结束。
 - 清理器在每条返回路径记录当前 owner 和最初的 `Init` 身份。候选漏掉空路径、错绑资源、遗漏、重复或逆序错误均可复现。遇到可达的 `Inout` 调用，所有权检查仍可通过；精确身份清理返回范围外，因为被调方可替换槽内资源。
 - [同图对照](../../scripts/loan_kernel/rust/tests/replay.rs)把同一输入交给两套分析，再逐项检查手写预期。覆盖整值和分支、同步调用及冲突锚点、单一合流出口的清理身份，以及重复初始化在 Python 两个入口下的区别。复审发现的空源转移和同锚点诊断择序均已加入回归。
+
+### 从本地持有的普通 class 借用可写字段
+
+离线 IR1 接受由具名 Own 根及已解析的一级普通 class 字段组成的独占 Place。局部绑定可以是 `val` 或 `var`，写权限取决于所选字段的声明。按求值顺序建立的共享和独占借用可同时访问不同字段；同字段或整值与字段重叠时，后一次访问与先前借用冲突。临时、缺少字段声明、嵌套投影和 Reserved 投影仍在此切片之外。[图级回归](../../scripts/tests/test_ir1_reborrow.py)
+
+本轮取本节上方基线表中的三个编译器工件，分别检查同一批 128 个源码与手工中立图。变化项为根绑定、两个字段各自的可写性、两个形参各自的模式、是否同字段，以及位置调用或倒序具名调用。三份工件逐例与图的首判定相符，均有 52 例接受、52 例首报 L0134、24 例首报 L0135。拒绝均核对主位置，冲突另核对先前实参的来源位置。
+
+从仓库根目录执行 `python3 -m scripts.tests.test_ir1_reborrow --compiler /path/to/kovenc`。[原生对照](../../scripts/loan_kernel/differential_cases/owned-field-writeback.ko)在两个本地对象上分别按位置和倒序具名传递参数。三个工件均静态接受并原生退出 0，stderr 为空。两次调用依次输出 `left-one / left-one / new` 与 `left-two / left-two / new`（每项一行），分别观测到 callee 的读值、caller 保留的兄弟字段和写回的字段。经已有 `inout held` 再转借 `&held.right` 的对照在三个工件上仍于 lowering 退出 2，原生写回继续留待验证。
 
 ### 方法接收者在实参求值期间的借用
 
@@ -214,6 +234,14 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 [真实来源与字节锚点对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)在标准 last-use 样例中核对 `view` 使用后的语句结束位置 460，此后可移动来源。活跃期间移动来源命中 L0135，主区间 `436..442`，来源实参 `409..415`，消费形参 `43..56`。两份固定编译器都接受去掉唯一使用的变体。将来源改为第二个形参并让两个实参引用同一 owner，编译器均将冲突关联到第二处 `417..423`。在成功样例最后再消费一次来源则均命中 L0131，主区间 `493..499`，此前移动 `473..479`，消费形参 `43..56`。这些是静态 `check` 证据。通用 CFG 活性推导与前述原生 lowering 缺口分别保留。
 
+### 一级字段重借的 Rust 首诊断
+
+在提交 `4603f47d26655c64818857c8496dfa6942dd72f5` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_reborrow`。独立的 [field_reborrow 检查器](../../scripts/loan_kernel/rust/src/field_reborrow.rs)接收同一个活跃整值父借用、两个按位置传递的一级字段、字段声明可写性和形参模式。普通 class 身份、父权限在调用期间活跃及直接同步 Unit 调用由宿主证明。六项测试覆盖同字段与不同字段、读写顺序、首个错误、非法来源区间，以及同一字段在不同实例化类型中的身份。
+
+固定较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 的编译器（SHA-256 `f581b8de85ea2625a665600a150e4b1ab44623ffb6b26b58dde0a1cdd9277b72`）与 #526 合入点 `387614cdd27b201846d351a65388621b8ff8ee3f` 的编译器（`4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`）。用两份工件分别检查 64 份 `String` 字段源码，变化项为父借用模式、两个字段的可写性、两个形参各自的模式和第二个实参选中的字段。另以源码锚点向 Rust 检查器交付相应的声明与调用输入。每份编译器均有 21 例接受、37 例首报 L0134、6 例首报 L0135，首条错误码及主位置、来源、所选形参三个区间与 Rust 逐例一致。较早实参为 Inout 时，L0135 的来源只覆盖其 `&`；为 Shared 时覆盖完整字段表达式。
+
+11 例在完整编译器中另有第二条 L0134。Rust 接口只交付首条拒绝。本片验收限于静态判定和来源位置；字段写入及条件析构的原生效果分别保留原有验证缺口。
+
 ## P2 扩展证据与迁移边界
 
 三个扩展先用现有 Python 分析入口和固定编译器取证，保持与 Rust 切片的独立性。下列命令从仓库根目录运行，末尾均追加 `--compiler <kovenc 路径>`。使用的两份工件见 P0 首轮验证表。扩展用例单独计数。
@@ -221,7 +249,7 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 | 切片 | 重放入口 | 可观察结果 |
 |---|---|---|
 | 一层具名包装的 Shared 来源 | `python3 -m scripts.loan_kernel.ir1_wrapper_origins` | 手写 leaf 函数体和包装函数各正常返回的实参绑定。正确转发允许移动无关实参、最后使用后移动来源。错 leaf 和错包装分支命中 L0162，提前移动来源命中 L0135。两份编译器各 4/4，三个负例核对主、关联区间。 |
-| 循环词法资源 | `python3 -m scripts.tests.test_ir1_loop_resources` | 先用原 CFG 检查所有权，再展开给定路径，按初始化语句和当轮出现序号区分实例。带真实 `deinit` 的 0、1、2 轮共 15 行输出在两份编译器上与原生逐行相符。遗漏、重复、错轮、错 owner 均有反例。 |
+| 循环词法资源 | `python3 -m scripts.tests.test_ir1_loop_resources` | 先用原 CFG 检查所有权，再核对完整路径并沿原块追踪 owner，按初始化语句和当轮出现序号区分实例。带真实 `deinit` 的 0、1、2 轮共 15 行输出在两份编译器上与原生逐行相符。遗漏、重复、错轮、错 owner 均有反例。 |
 | 普通字段的值用途 | `python3 -m scripts.loan_kernel.ir1_field_moves` | 普通非 Copyable 字段移出按 Guide v0.47 拒绝 L0132。复制字段保留整个 owner，消费整值后本函数的清理义务为零，此后再读字段命中 L0131。两份编译器各 4/4，两个拒绝均核对主位置和两个关联标签。析构义务在图上核验。 |
 
 Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 owner、字段和所选形参的声明身份检查单个已初始化参数的直线值用途。宿主只传入整值或一级投影，嵌套投影的识别留在宿主。两个声明即使同为 Copyable，其类型索引也须匹配。字段复制保留整个 owner，整值作为 Own 参数传递后记为已交付。此切片只报告这两种去向。四个真实样例中的 `Resource` 都没有声明 deinit，纯 MoveOnly 的具体 ASAP 清理位置需要另行分析。
@@ -229,6 +257,8 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 [四份源码的 Rust 对照](../../scripts/loan_kernel/rust/tests/field_values.rs)直接引用已有语料，手工提供声明身份并核对源码字节。两份固定编译器各有两个接受和两个拒绝。L0132 的主区间、字段声明、所选形参分别为 `182..187`、`45..50`、`79..97`。L0131 的主区间、此前整值移动和当前形参分别为 `234..240`、`212..216`、`130..144`。基线迁移协议中的独立宿主另用真实 Phase 2 声明身份重放这四例。
 
 字段探针要求声明和操作数的源码区间非空，直线用途按源码顺序排列。将上例 `212..216` 的整值移动与 `234..240` 的字段读取对调，Python 返回 `invalid-input`，Rust 返回 `Failure::Invalid`；二者均在检查移动语义前发现输入错序。相邻用途允许首尾相接，各声明的位置独立核对。Python 的手写输入只提供区间，Rust 会另外核对输入源长度。 [输入回归](../../scripts/tests/test_ir1_field_moves.py)
+
+指定轨迹的 Python 重放只做一次整图所有权检查。路径校验通过后，在每个槽上保留当前实例，关闭仍有资源的槽时记录析构事件。在 macOS arm64 的 Python 3.15.2 上重放同一循环样例，输入图和路径在启动 `tracemalloc` 前构造，各跑三次取峰值中位数。2048 轮（4098 步）的 Python 分配峰值从 34.70 MiB 降至 0.50 MiB，全部 2048 个事件逐项相同。8192 轮产生 8192 个事件，峰值为 2.14 MiB。
 
 在 Python 既有工作列表上计数，带词法资源的循环样例求值 3 个块，#518 的回边拒绝样例求值 7 次、合流状态增长 3 次。循环前串联 1、4、8 个菱形分别求值 6、15、27 次；这些图的最大工作队列均为 2。有限轨迹只证明对应运行。一般循环清理、跨 Unit 包装、生产阶段接入，以及提交生产 ADR 的准入条件留待后续阶段。
 
@@ -247,9 +277,23 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 本轮本地验收在 macOS arm64 上通过 Rust 25 项单元测试、5 项宿主集成测试、rustfmt 和全 target Clippy。专用工作流列出的 Python 39 组测试在 3.9.6 和 3.12.13 上各通过 360 项，均无跳过。以上为本地结果。
 
+## 普通可变资源槽的覆盖赋值对照
+
+[原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)区分三个正常执行路径。覆盖活槽时，右值工厂先打印 `evaluate fresh`，旧实例随后在 `join` 前析构。跳过赋值时，旧实例保留到共同出口，在后声明的 `sibling` 之后析构。第三条路径的右值把目标旧实例交给 Own 参数，旧实例在 `consume` 与 `handoff finished` 之间析构一次，出口只回收 sibling 和替代实例。[Guide 的赋值与析构规则](../guide/10-ownership-borrowing-drop.md)
+
+上文 P0 记录的两份 macOS arm64 编译器均按二进制 SHA-256 核实。两者执行 `kovenc check` 均静默退出 0，执行 `kovenc run` 均退出 0，stderr 为空，stdout 逐字节匹配[17 行预期](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.stdout)。在临时目录复制样例后可用以下命令重放，其中 `kovenc` 指向对应的固定工件。
+
+```sh
+kovenc check cleanup-live-replacement.ko &&
+  kovenc run cleanup-live-replacement.ko > actual.stdout &&
+  diff -u cleanup-live-replacement.stdout actual.stdout
+```
+
+这组记录独立于 #518 的十例分母。它验证上述具体函数的正常返回；原始条件消费样例的原生缺口仍见 #519。
+
 ## Rust 回边上的整值可用性
 
-`ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。全图返回清理继续通过无环的 `graph::validate → ownership::analyze → Checked` 入口；有限路径重放使用后文单独说明的入口。
+`ownership::check_flow(Input)` 复用结构与类型能力校验，在允许回边的 CFG 上检查整值操作和直接同步调用。工作列表区分尚不可达的块与入口的全空状态。前驱状态在槽上有分歧时记为“可能持有”，直到所有可达入口稳定后，再检查覆盖、不可用访问及借用冲突。没有可达 Return 的循环也检查其可达操作。成功结果只证明本档位的可用性，循环析构仍需动态资源身份证据。`plan`、`plan_path` 和 `uniform_returns` 通过无环入口 `graph::validate → ownership::analyze → Checked` 取得清理资格。含回边的有限轨迹使用下节的独立入口。
 
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
@@ -261,7 +305,63 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 独立复审用三槽具体占用状态逐步探索 120,000 张小图，覆盖 84,044 张含可达环的图及 35,956 张 DAG。合法、错图、拒绝与冲突位置均与 Rust 判定一致。上述三份源码仅验证静态 `check`；0/1/2 轮的原生析构轨迹属于单独的 P2 循环实验。
 
+### 回边与声明槽宽的 Rust 测量
+
+[measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 构造一条到 Return 的链。入口初始化槽 0，块 1 消费它并立即重新初始化，出口消费最后的值。循环版本在倒数第二个块额外添加一条回到块 1 的边。两种图的全部块均可达，执行语句只用一个槽；扩大声明槽数时保持 CFG 和语句不变。
+
+`loop-flow` 和 `dag-flow` 分别在循环图和无环图上调用 `ownership::check_flow`；`dag-analyze` 在同一无环图上依次调用 `graph::validate` 与 `ownership::analyze`。计时含结构校验、所有权分析及释放输入和阶段产物，排除构图与打印。RSS 是独立进程从启动到退出的峰值，包含输入、分配器及运行时。
+
+| 可达块 | 声明槽 | 循环 check_flow（ms / MiB） | DAG check_flow（ms / MiB） | DAG validate + analyze（ms / MiB） |
+|---:|---:|---:|---:|---:|
+| 2,048 | 2,048 | 0.976 / 9.88 | 1.041 / 9.88 | 0.219 / 2.02 |
+| 4,096 | 4,096 | 4.162 / 34.23 | 4.203 / 34.23 | 0.642 / 2.41 |
+| 8,192 | 1 | 0.836 / 2.73 | 0.868 / 2.75 | 0.539 / 3.03 |
+| 8,192 | 8,192 | 16.818 / 131.11 | 21.255 / 131.11 | 3.400 / 3.19 |
+
+在 macOS 26.6.2 arm64、Rust 1.96.0 release 上，每格耗时和峰值各取七个独立进程的中位数。以上数据使用 `ca3150dcd347300719af97569c7c0fa8ad80a340` 的所有权实现，全部声明均为根作用域槽。该实现为每个可达块保存两组入口状态，分别表示值可用性与存储是否开放。8,192 块、8,192 槽的两条 `check_flow` 路径峰值均为 131.11 MiB。加入显式存储寿命前，`b56d3e16dd13e7c7344a0b389c90baac0524b83f` 上的同形宽槽循环实测为 66.66 MiB。这组数据可供后续改动状态存储时复测；块数乘槽数表示逻辑状态格数，实际内存证据来自进程采样。
+
+在提交 `b3a409f1895ddd476eb78eeb0fa2bf45eea972f1` 的独立检出中，从 `scripts/loan_kernel/rust/` 运行以下命令可重放上表的宽槽循环。该提交同时包含本表使用的所有权实现和测量程序。替换 `case` 中的入口、块数及槽数即可重放表内其他组合。示例逐次输出入口、块数、槽数和纳秒数，下面的 macOS 采样同时读取子进程峰值 RSS 并汇总。
+
+```sh
+cargo build --release --locked --offline --target-dir target --example measure_flow
+python3 - <<'PYTHON'
+import os, statistics, subprocess
+
+case = ["loop-flow", "8192", "8192"]
+times, peaks = [], []
+for _ in range(7):
+    with subprocess.Popen(["target/release/examples/measure_flow", *case],
+                          stdout=subprocess.PIPE, text=True) as child:
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode:
+            raise SystemExit(child.returncode)
+        times.append(int(child.stdout.read().split()[-1]) / 1_000_000)
+        peaks.append(usage.ru_maxrss / 1_048_576)
+print(statistics.median(times), "ms", statistics.median(peaks), "MiB")
+PYTHON
+```
+
+### 共享入口状态的适用范围
+
+每个可达块仍保存独立的逻辑入口状态。值可用性和存储开闭分别使用引用计数向量；同一组事实可由多个块共同读取。写入新值或合流使该槽首次变成“可能”时才复制对应向量。最终诊断遍历仍检查所有可达操作和正常出口的存储寿命。
+
+以下 A/B 在同一台 macOS arm64 主机、Rust 1.96.0 release 上完成。基线为上节可直接重放的 `b3a409f1895ddd476eb78eeb0fa2bf45eea972f1`，每格取七个独立进程的中位数。复测新增的密集场景时，将本版 `examples/measure_flow.rs` 放到该基线的独立检出，两版本用同一个驱动、编译参数和上一节的 RSS 采样命令。将 `case` 的入口及尺寸替换为表中各行。
+
+| 入口与声明槽数（均为 8,192 块） | 基线时间 / 峰值 RSS | 共享后时间 / 峰值 RSS |
+|---|---:|---:|
+| `loop-flow`，8,192 槽，循环体大部分块为空 | 15.554 ms / 131.125 MiB | 0.151 ms / 2.375 MiB |
+| `loop-values`，8,192 槽，每块改变值状态 | 15.482 ms / 131.531 MiB | 6.466 ms / 67.391 MiB |
+| `loop-storage`，8,192 槽，每块改变值和存储状态 | 15.776 ms / 132.188 MiB | 15.544 ms / 132.672 MiB |
+| `loop-storage`，2 槽，每块改变值和存储状态 | 1.204 ms / 3.812 MiB | 1.313 ms / 4.297 MiB |
+
+每块都改变两组事实时仍需保留两组独立快照，小槽表的引用计数和分配开销在该输入上使耗时、峰值均有增加。相同机器上，原有 `dag-analyze` 宽槽对照从 2.286 ms / 3.172 MiB 变为 0.226 ms / 3.156 MiB。逐块改变值的同形 DAG（`dag-values-analyze`）从 2.508 ms / 3.578 MiB 变为 0.375 ms / 3.562 MiB。此处只测离线所有权入口，覆盖比例和生产预算另需真实工作负载。
+
 ## 有限循环轨迹的动态资源身份
+
+在同一输入上重放多条有限轨迹，可先用 `cleanup::trace::Replay::new(&input)` 检查整图。返回值借用这份输入；每次 `replay(path)` 或 `verify(path, candidate)` 都重新检查完整路径、处理所选调用效果并从头计数动态实例。一次性入口继续自行校验整图。
+
+以下历史测量固定在引入显式存储寿命之前的提交 `dbccf492ff57b27cbf60e8b3fdf0ae2c158d3b7b`。以本节 `trace_handoffs` 的 0、1、2 轮三条路径为一组，每组的复用计时包含一次整图检查。macOS arm64 release 构建的七个独立进程交替测试两种入口，先核对完整事件，再计时。原 4 块图每组的中位耗时由 3.906 µs 降至 1.904 µs（每进程 30,000 组）；加入 513 个可达且这三条路径均未经过的块后，由 164.826 µs 降至 57.357 µs（每进程 500 组）。每次具体重放仍分配自己的块访问计数表。
 
 `cleanup::trace::replay` 先验证整个 CFG 的所有权，再核对选定的有限入口至 Return 块序列。每个实例以初始化块、语句序号和该处在轨迹上第几次执行标识。Transfer 保留实例并更新持有槽；Move 和 Own 记录对外交付，Own 还保留实参序号。返回处为仍持有的实例按 owner 逆声明序记录本地清理义务。`trace::verify` 核对候选事件的次数、实例、持有槽、轨迹步、语句、实参和顺序。所经 Inout 的替换效果继续单独报告范围外。
 
@@ -275,6 +375,19 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 ```
 
 [故障测试](../../scripts/loan_kernel/rust/tests/finite_trace.rs)覆盖跨轮转移、错轮身份、错 owner、遗漏、重复、同次调用的多个 Own 实参和空路径错误优先级。独立解释器另核对了 511 条分支轨迹和 8,705 个动态实例。指定轨迹的结论只覆盖本次执行路径。
+
+### 有限轨迹核验的峰值内存
+
+`verify` 按执行次序将实际事件与候选逐条比较。候选失配后继续检查所选路径，因此路径后段遇到不透明 Inout 时仍报告该操作超出范围。调用者持有候选和路径，每次核验还保存块访问次数与当前持有的实例。`replay` 仍返回完整的事件序列。
+
+[测量样例](../../scripts/loan_kernel/rust/examples/measure_trace_verify.rs)使用三个块、一个根，每轮构造并移交一次。样例按轮次独立构造候选事件。用提交 `e15a4283f31f65132e789b293f51cd0c55bd6938` 的同一份样例分别链接旧内核 `38fe8c6777b50ef1fd0dc6169819e17f5f546e5b` 和该提交的内核。在 macOS 26.6.2 arm64、Rust 1.96.0 release 上，每格取七个独立进程的中位数。计时只覆盖已准备的 `Replay::verify`，峰值 RSS 包含整个进程及候选、路径。
+
+| 轮次 / 事件数 | 旧核验耗时 | 逐事件核验耗时 | 旧峰值 RSS | 逐事件峰值 RSS |
+|---:|---:|---:|---:|---:|
+| 100,000 | 7.70 ms | 5.01 ms | 16.67 MiB | 8.44 MiB |
+| 1,000,000 | 82.53 ms | 49.20 ms | 133.42 MiB | 70.25 MiB |
+
+从独立 Rust package 目录运行 `cargo build --release --locked --offline --example measure_trace_verify`，再运行 `/usr/bin/time -l target/release/examples/measure_trace_verify 1000000`。旧基线需从上述样例提交复制这一个示例文件，再用同一构建命令。此组数值只覆盖成功返回的单根循环。
 
 ## 循环体内的显式存储寿命
 
@@ -319,3 +432,14 @@ test.write_text(source.replace(single, "traces.remove(path).unwrap()"))
 PYTHON
 cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test nested_exits
 ```
+
+## 嵌套作用域的正常离域与提前返回
+
+[原生样例](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)在函数根声明 root，外层声明 a、b，内层声明 c、d。正常路径离开内层后才声明 tail。提前返回路径直接从内层退出函数。两份固定编译器分别执行同一源码，都以 0 退出且标准错误为空，[15 行标准输出](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)逐字节一致。
+
+| 路径 | 观测到的输出顺序 |
+|---|---|
+| 正常离域 | fallthrough → d → c → after-inner → tail → b → a → after-outer → root |
+| 提前返回 | early → d → c → b → a → root |
+
+[Rust 测试](../../scripts/loan_kernel/rust/tests/nested_exits.rs)按手写中立图上的事件定位构造点、持有槽和析构位置，两条路径均与原生观测逐行相符。交换提前返回时两个内层槽的关闭顺序，存储仍合法，原生对照能检出错误。[Python 对照](../../scripts/tests/test_ir1_loop_resources.py)从[独立的声明与嵌套输入](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.dp)推导两条路径的析构次序。该证据覆盖固定样例的两条路径；从一般 Koven 源码导出 Rust 存储边界仍待验证。

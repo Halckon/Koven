@@ -227,3 +227,642 @@ fn cross_package_nullable_enum_monotonic_narrowing_passes_in_unit() {
     assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     assert!(typed.validate().is_ok());
 }
+
+#[test]
+fn elvis_diverging_fallback_narrows_stable_left_operand_in_both_unit_entries() {
+    let text = "fun fail(): Nothing = fail()
+                fun earlyReturn(x: Int?): Int {
+                    val y = x ?: return 0
+                    return x + y
+                }
+                fun groupedReturn(x: Int?): Int {
+                    val y = (x) ?: return 0
+                    return x + y
+                }
+                fun nothingCallFallback(x: Int?): Int {
+                    val y = x ?: fail()
+                    return x + y
+                }
+                fun bothNarrow(x: Int?): Int {
+                    val y = x ?: if (x == null) { return 0 } else { 1 }
+                    return x + y
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn elvis_completing_fallback_or_reassignment_does_not_narrow_left_in_both_unit_entries() {
+    let text = "fun completingFallback(x: Int?): Int {
+                    val y = x ?: 0
+                    return x
+                }
+                fun reassignedAfterElvis(input: Int?): Int {
+                    var x = input
+                    val y = x ?: return 0
+                    x = null
+                    return x
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
+    }
+}
+
+#[test]
+fn ordinary_loop_and_diverging_condition_completion_match_in_both_unit_entries() {
+    let text = "fun spinNothing(): Nothing { loop {} }
+                fun spinContinue(): Int { loop { continue } }
+                fun deadBreakAfterReturn(): Int {
+                    loop {
+                        return 1
+                        break
+                    }
+                }
+                fun divergingIfCondition(): Int {
+                    if (return 1) { val ignored = 0 }
+                }
+                fun divergingWhileCondition(): Int {
+                    while (return 1) { break }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn ordinary_loop_with_reachable_break_or_while_true_reports_missing_return_in_both_unit_entries() {
+    let text = "fun loopWithBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag) { break }
+                        return 1
+                    }
+                }
+                fun whileTrueDoesNotFold(): Int {
+                    while (true) {}
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+}
+
+#[test]
+fn diverging_call_operands_and_type_test_propagate_completion_in_both_unit_entries() {
+    let text = "class Node { fun read(): Int = 1 }
+                enum class Shape { Circle(radius: Int), Point }
+                fun makeList(x: Int): List<Int> = listOf(x)
+                fun makeNode(x: Int): Node = Node()
+                fun makeFn(x: Int): (Int) -> Int = { y -> y }
+                fun sink(a: Int, b: Int): Int = a + b
+                fun divergingCallArg(): Int {
+                    val v = sink(1, return 0)
+                }
+                fun divergingForCallSource(): Int {
+                    for (item in makeList(return 1)) { val ignored = item }
+                }
+                fun divergingReceiver(): Int {
+                    val v = makeNode(return 2).read()
+                }
+                fun divergingCallee(): Int {
+                    val v = makeFn(return 3)(1)
+                }
+                fun deadBreakInCall(): Int {
+                    loop {
+                        val v = sink(return 4, break)
+                    }
+                }
+                fun makeShape(x: Int): Shape = Shape.Point
+                fun divergingTypeTest(): Int {
+                    if (makeShape(return 5) is Shape.Circle) { val ignored = 0 }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn completing_call_still_reports_missing_return_in_both_unit_entries() {
+    let text = "fun sink(a: Int): Int = a
+                fun missing(): Int {
+                    val v = sink(1)
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
+    }
+}
+
+#[test]
+fn when_diverging_subject_selector_and_unreachable_else_match_in_both_unit_entries() {
+    let text = "fun pred(x: Int): Boolean = x > 0
+                fun divergingSubject(): Int {
+                    when (return 1) {
+                        else -> 2
+                    }
+                }
+                fun deadBreakUnderDivergingSubject(): Int {
+                    loop {
+                        when (return 1) {
+                            else -> break
+                        }
+                    }
+                }
+                fun unreachableElseAfterBoolean(flag: Boolean): Int {
+                    when (flag) {
+                        true -> return 1
+                        false -> return 2
+                        else -> 3
+                    }
+                }
+                fun divergingSelectorStopsMiss(flag: Boolean): Int {
+                    when (flag) {
+                        true, pred(return 7) -> return 2
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn when_with_reachable_completing_branch_still_reports_missing_return_in_both_unit_entries() {
+    let text = "fun completingArm(flag: Boolean): Int {
+                    when (flag) {
+                        true -> return 1
+                        false -> 2
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088"]);
+    }
+}
+
+#[test]
+fn string_interpolation_destructuring_and_container_assignment_propagate_completion_in_both_unit_entries()
+ {
+    let text = "value class Pair(val first: Int, val second: Int)
+                fun id(x: Int): Int = x
+                fun makePair(x: Int): Pair = Pair(x, x)
+                fun divergingInterpolation(): Int {
+                    val s = \"head-${return 1}-tail\"
+                }
+                fun deadBreakInInterpolation(): Int {
+                    loop {
+                        val s = \"${return 1}-${break}\"
+                    }
+                }
+                fun deadBreakInBinary(): Int {
+                    loop {
+                        val n = id(return 1) + id(break)
+                    }
+                }
+                fun divergingDestructuring(): Int {
+                    val (first, second) = makePair(return 2)
+                }
+                fun divergingIndexAssignment(arr: Array<Int>): Int {
+                    arr[return 3] = 4
+                }
+                fun deadBreakInIndexAssignment(arr: Array<Int>): Int {
+                    loop {
+                        arr[return 3] = break
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn completing_interpolation_and_destructuring_still_report_missing_return_in_both_unit_entries() {
+    let text = "value class Pair(val first: Int, val second: Int)
+                fun missingAfterInterpolation(x: Int): Int {
+                    val s = \"value=${x}\"
+                }
+                fun missingAfterDestructuring(p: Pair): Int {
+                    val (first, second) = p
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+}
+
+fn map_environments() -> (
+    lang_frontend::name_resolution::NameEnvironment,
+    lang_frontend::type_checking::TypeEnvironment,
+) {
+    use lang_frontend::{
+        name_resolution::NameEnvironment,
+        type_checking::{
+            BuiltinType, Capability, IntrinsicCallable, IntrinsicTypeConstructor, TypeEnvironment,
+        },
+    };
+    let mut names = NameEnvironment::new();
+    let builtins = [
+        BuiltinType::Int,
+        BuiltinType::Boolean,
+        BuiltinType::Unit,
+        BuiltinType::Nothing,
+    ]
+    .map(|builtin| {
+        (
+            names.declare_type(builtin.name()).expect("builtin"),
+            builtin,
+        )
+    });
+    let hashable = names.declare_type("Hashable").expect("Hashable");
+    let intrinsics = [
+        (
+            names.declare_type("MutableList").expect("MutableList"),
+            IntrinsicTypeConstructor::MutableList,
+        ),
+        (
+            names.declare_type("Map").expect("Map"),
+            IntrinsicTypeConstructor::Map,
+        ),
+        (
+            names.declare_type("MutableMap").expect("MutableMap"),
+            IntrinsicTypeConstructor::MutableMap,
+        ),
+    ];
+    let callables = [
+        (
+            names
+                .declare_function("mutableListOf")
+                .expect("mutableListOf"),
+            IntrinsicCallable::MutableListOf,
+        ),
+        (
+            names.declare_function("mapOf").expect("mapOf"),
+            IntrinsicCallable::MapOf,
+        ),
+        (
+            names
+                .declare_function("mutableMapOf")
+                .expect("mutableMapOf"),
+            IntrinsicCallable::MutableMapOf,
+        ),
+    ];
+    let mut types = TypeEnvironment::new(&names);
+    for (symbol, builtin) in builtins {
+        types.bind_builtin(symbol, builtin).expect("builtin");
+    }
+    types
+        .bind_capability(hashable, Capability::Hashable)
+        .expect("Hashable");
+    for (symbol, intrinsic) in intrinsics {
+        types.bind_intrinsic(symbol, intrinsic).expect("intrinsic");
+    }
+    for (symbol, callable) in callables {
+        types
+            .bind_intrinsic_callable(symbol, callable)
+            .expect("callable");
+    }
+    (names, types)
+}
+
+#[test]
+fn map_and_mutable_list_methods_isolate_dead_breaks_after_diverging_operands_in_unit() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let text = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                fun deadBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m.put(return 1, break)
+                    }
+                }
+                fun deadBreakInMapIndexAssign(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m[return 2] = break
+                    }
+                }
+                fun deadBreakInMapReceiverIndex(): Int {
+                    loop {
+                        val v = makeMap(return 3)[break]
+                    }
+                }
+                fun deadBreakInMapReceiverGet(): Int {
+                    loop {
+                        val v = makeMap(return 4).get(break)
+                    }
+                }
+                fun deadBreakInListInsertAt(xs: MutableList<Int>): Int {
+                    loop {
+                        xs.insertAt(return 5, break)
+                    }
+                }
+                fun deadBreakInListReceiverAdd(): Int {
+                    loop {
+                        makeList(return 6).add(break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("flow_map.ko", text).expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_map");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert!(
+        unit_typed.diagnostics().is_empty(),
+        "{:?}",
+        unit_typed.diagnostics()
+    );
+    assert!(unit_typed.validate().is_ok());
+}
+
+#[test]
+fn map_and_mutable_list_with_reachable_break_still_report_missing_return_in_unit() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let text = "fun reachableBreakInMapPut(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        m.put(1, break)
+                    }
+                }
+                fun reachableBreakInListInsertAt(xs: MutableList<Int>): Int {
+                    loop {
+                        xs.insertAt(0, break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("flow_map_neg.ko", text).expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_map_neg");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert_eq!(crate::codes(unit_typed.diagnostics()), ["L0088", "L0088"]);
+}
+
+#[test]
+fn pr515_when_alternatives_overload_preselection_and_boolean_edges_match_in_both_unit_entries() {
+    let text = "fun id(x: Int): Int = x
+                fun pred(x: Int): Boolean = x > 0
+                fun sink(a: Int, b: Int): Int = a + b
+                fun sink(a: Int, b: String): Int = a
+                fun <T> wrap(tag: T, a: Int, b: Int): Int = a
+                fun whenDivergingAlt(flag: Boolean): Int {
+                    when (flag) {
+                        pred(return 7), true -> 3
+                    }
+                }
+                fun overloadDeadBreak(): Int {
+                    loop {
+                        val x = sink(return 1, id(break))
+                    }
+                }
+                fun genericDeadBreak(): Int {
+                    loop {
+                        val x = wrap(1, return 1, id(break))
+                    }
+                }
+                fun ifAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { break }
+                    }
+                }
+                fun whileOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) {}
+                        break
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn pr515_reachable_else_or_while_break_still_reports_missing_return_in_both_unit_entries() {
+    let text = "fun ifAndReachableElseBreak(flag: Boolean): Int {
+                    loop {
+                        if (flag && ((return 7) == 0)) { 0 } else { break }
+                    }
+                }
+                fun whileOrReachableBodyBreak(flag: Boolean): Int {
+                    loop {
+                        while (flag || ((return 7) == 0)) { break }
+                        break
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+}
+
+#[test]
+fn pr515_box_rc_empty_branch_reports_mismatch_without_panicking_in_both_unit_entries() {
+    let text = "value class Boxed(val v: Int)
+                fun boxEmptyIf(flag: Boolean): Box<Boxed> =
+                    Box(if (flag) {} else { Boxed(1) })
+                fun rcEmptyIf(flag: Boolean): Rc<Int> =
+                    Rc(if (flag) {} else { 1 })";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0084"]);
+    }
+}
+
+#[test]
+fn pr515_generic_construction_nested_short_circuit_when_boolean_and_if_narrowing_match_in_unit() {
+    let text = "class P<T>(val tag: T, val a: Int, val b: Int)
+                fun id(x: Int): Int = x
+                fun pred(x: Int): Boolean = x > 0
+                fun genericConstructionDeadBreak(): Int {
+                    loop {
+                        val p = P(1, return 1, id(break))
+                    }
+                }
+                fun nestedShortCircuitAndDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag && pred(return 1)) && pred(break)
+                    }
+                }
+                fun nestedShortCircuitOrDeadBreak(flag: Boolean): Int {
+                    loop {
+                        val b = (flag || pred(return 1)) || pred(break)
+                    }
+                }
+                fun whenBooleanSubjectDeadBreak(flag: Boolean): Int {
+                    loop {
+                        when (flag && pred(return 1)) {
+                            true -> break
+                            false -> return 2
+                        }
+                    }
+                }
+                fun unreachableIfAssignKeepsNarrowing(input: Int?, flag: Boolean): Int {
+                    var x = input
+                    val y = x ?: return 0
+                    if (flag && pred(return 1)) {
+                        x = null
+                    }
+                    return x
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn pr515_unit_container_pending_exits_do_not_record_dead_break_in_loop_recovery() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let text = "fun mapPendingDeadBreak(m: MutableMap<Int, Int>): Int {
+                    loop {
+                        val v = (if (true) { return 1 } else { m }).get(break)
+                    }
+                }
+                fun listPendingDeadBreak(xs: MutableList<Int>): Int {
+                    loop {
+                        (if (true) { return 1 } else { xs }).add(break)
+                    }
+                }
+                fun listConstructionPendingDeadBreak(): Int {
+                    loop {
+                        val ys = mutableListOf(if (true) { return 1 } else { 0 }, break)
+                    }
+                }";
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("flow_pending_container.ko", text)
+        .expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_pending_container");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("unit names")
+        .validate()
+        .expect("valid unit names");
+    let unit_typed =
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit");
+    assert_eq!(
+        crate::codes(unit_typed.diagnostics()),
+        ["L0088", "L0088", "L0088"]
+    );
+}
+
+#[test]
+fn pr515_map_require_and_with_value_isolate_dead_breaks() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let ok = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+              fun makeHandler(x: Int): (borrow Int) -> Unit = { v -> }
+              fun requireDeadBreak(): Int {
+                  loop {
+                      val v = makeMap(return 1).requireValue(break)
+                  }
+              }
+              fun withValueReceiverDeadBreak(): Int {
+                  loop {
+                      val ok = makeMap(return 2).withValue(break, { v -> })
+                  }
+              }
+              fun withValueKeyDeadBreak(m: Map<Int, Int>): Int {
+                  loop {
+                      val ok = m.withValue(return 3, makeHandler(break))
+                  }
+              }";
+    let bad = "fun requireReachableBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val v = m.requireValue(break)
+                   }
+               }
+               fun requireReachableElseReceiverBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val v = (if (true) { return 4 } else { m }).requireValue(break)
+                   }
+               }
+               fun withValueReachableKeyBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val ok = m.withValue(break, { v -> })
+                   }
+               }
+               fun withValueReachableLambda(m: Map<Int, Int>): Int {
+                   loop {
+                       val ok = m.withValue(1, { v -> })
+                       break
+                   }
+               }";
+    let check_map = |name, text| {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source(name, text).expect("source");
+        let parsed = super::super::parse_file_twice(&sources, source, name);
+        let (name_env, type_env) = map_environments();
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+            .expect("unit names")
+            .validate()
+            .expect("valid unit names");
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit")
+    };
+    let ok_typed = check_map("flow_map_req_with_ok.ko", ok);
+    assert!(
+        ok_typed.diagnostics().is_empty(),
+        "{:?}",
+        ok_typed.diagnostics()
+    );
+    assert!(ok_typed.validate().is_ok());
+
+    let bad_typed = check_map("flow_map_req_with_bad.ko", bad);
+    assert_eq!(
+        crate::codes(bad_typed.diagnostics()),
+        ["L0088", "L0088", "L0088", "L0088"]
+    );
+}
