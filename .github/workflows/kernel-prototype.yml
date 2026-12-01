@@ -120,6 +120,9 @@ jobs:
       - name: Replay 192 named field calls against the positional reference
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --named --rust-only
+      - name: Replay 128 locally owned field calls against the positional reference
+        working-directory: .
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --owned --rust-only
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
