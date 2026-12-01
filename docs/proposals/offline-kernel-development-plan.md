@@ -118,7 +118,13 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 | `worker.link(worker)` | 激活时仍持有同根共享借用。L0135 主区间为 `296..302`，接收者区间为 `284..290`。 |
 | `worker.update(consume(worker))` | 实参求值时移动已预留的根。L0135 主区间为 `306..312`，接收者区间为 `284..290`。 |
 
-重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。原生证据限于 `check`。跨块预留、投影接收者和真实 Phase 2 输入需要另外取证。
+重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。这两条命令用手工给定的效果与字节位置校验同根调用。
+
+[Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/receiver_input/mod.rs)从零参调用者的局部声明、普通类构造、已选中的方法或函数以及实参交付模式恢复两阶段接收者输入。根按局部符号区分，所选方法体决定内层只读调用能否在激活前结束。切片只接受单 Int 存储字段、无析构的直接构造、已知无额外副作用的调用，以及最后归还一个可用根。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test receiver` 可核对两个冲突区间和内外调用的右括号；注释里的括号及多字节文本也在[回归](../../scripts/loan_kernel/phase2_replay/tests/receiver.rs)中。
+
+从上述三份源码分别选择同根或异根实参，并重放原名及改名加中文注释两种写法，共 12 例。异根 Own 传参后改为归还仍持有的接收者。离线宿主接受 8 例，另 4 例的诊断主区间和接收者区间与三份固定编译器逐项相同。固定编译器对 move 例另有 Own 形参标签，当前内核只返回前两个区间。为 8 个接受实例加入读取返回对象字段的入口，三份编译器共执行 24 次，退出码均为 0、stderr 为空，stdout 给出相应返回根的字段值。跨块预留、字段接收者及不透明方法体仍待验证。
+
+固定宿主 `2d983a8a26f1eb5f49b7ca84c76b3f0206030429` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `3ade40a35266b790d56b90112f50001049a35e5d` 运行上述基线轮换脚本，各通过 9 项字段、5 项接收者和 9 项源码清理测试，零跳过。
 
 ## P2 控制流测量
 
