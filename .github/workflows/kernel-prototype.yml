@@ -68,6 +68,7 @@ jobs:
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
             scripts.tests.test_ir1_borrow_returns \
+            scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
             scripts.tests.test_ir1_field_moves \
@@ -88,6 +89,7 @@ jobs:
             scripts.tests.test_kb9_const_eval_model \
             scripts.tests.test_kernel_differential \
             scripts.tests.test_od3_cancel_surface_model \
+            scripts.tests.test_phase2_baseline_replay \
             scripts.tests.test_static_state_model \
             scripts.tests.test_u0_al8_backend_attrs \
             scripts.tests.test_u0_memory_model \
@@ -123,3 +125,9 @@ jobs:
           set -euo pipefail
           cargo run --quiet --locked --offline --example trace_handoffs |
             diff -u ../differential_cases/loop-resource-handoffs.stdout -
+      - name: Replay scoped loop drops against the native observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked --offline --example trace_scoped_loop |
+            diff -u ../differential_cases/loop-resource-transfer.stdout -

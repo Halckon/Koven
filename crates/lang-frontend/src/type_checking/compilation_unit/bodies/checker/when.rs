@@ -97,10 +97,33 @@ impl BodyChecker<'_> {
         let mut remaining_versions = baseline_versions.clone();
         let mut remaining_pending =
             subject_reaches_arms.then(|| baseline_versions.pending_keys().collect::<BTreeSet<_>>());
-        let mut remaining_domain = domain
-            .clone()
-            .map(WhenFlowDomain::Finite)
-            .unwrap_or(WhenFlowDomain::Nullable);
+        let mut remaining_domain = if let Some(subject) = subject
+            && subject_type.is_some_and(|ty| self.is_builtin(ty, BuiltinType::Boolean))
+        {
+            let (yes, no) =
+                self.parts
+                    .structural_boolean_outcomes_at(source, self.file(source), subject);
+            if (yes, no) != (true, true) {
+                let mut atoms = Vec::new();
+                if no {
+                    atoms.push(CoverageAtom::Boolean(false));
+                }
+                if yes {
+                    atoms.push(CoverageAtom::Boolean(true));
+                }
+                WhenFlowDomain::Finite(atoms)
+            } else {
+                domain
+                    .clone()
+                    .map(WhenFlowDomain::Finite)
+                    .unwrap_or(WhenFlowDomain::Nullable)
+            }
+        } else {
+            domain
+                .clone()
+                .map(WhenFlowDomain::Finite)
+                .unwrap_or(WhenFlowDomain::Nullable)
+        };
         let mut covered = BTreeMap::<CoverageAtom, Span>::new();
         let mut first_else = None;
         let mut has_else = false;

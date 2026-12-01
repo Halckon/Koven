@@ -18,6 +18,7 @@
 import argparse
 from collections import Counter
 import hashlib
+import io
 import json
 from pathlib import Path
 import platform
@@ -59,15 +60,28 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def load_unique_json(line: bytes):
+    """解码一个 UTF-8 JSON 值，每个对象内的字段名必须唯一。"""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON field: {key!r}")
+            result[key] = value
+        return result
+
+    return json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
+
+
 def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
     try:
         result = subprocess.run(
             [str(compiler), "--message-format=json", "check", source.name],
-            cwd=source.parent, capture_output=True, encoding="utf-8", timeout=30,
+            cwd=source.parent, capture_output=True, timeout=30,
         )
     except subprocess.TimeoutExpired:
         return {"verdict": "TIMEOUT", "reason": "kovenc exceeded 30 seconds"}
-    except (OSError, UnicodeError) as error:
+    except OSError as error:
         return {"verdict": "ERROR", "reason": str(error)}
 
     if result.returncode == 0 and not result.stdout and not result.stderr:
@@ -76,7 +90,8 @@ def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
         return {"verdict": "ERROR", "reason": f"unexpected kovenc exit/protocol ({result.returncode})"}
 
     try:
-        records = [json.loads(line) for line in result.stderr.splitlines()]
+        # JSON Lines 以 LF 分隔，诊断中的文件名和消息可含 Unicode 行分隔符。
+        records = [load_unique_json(line) for line in io.BytesIO(result.stderr)]
     except ValueError:
         return {"verdict": "ERROR", "reason": "invalid kovenc diagnostic JSON Lines"}
     if any(
@@ -163,7 +178,9 @@ def graph_check(source):
 
 def source_span(source, line, token, prefix=b""):
     """Return the one-based scalar column and half-open UTF-8 byte range."""
-    lines = source.read_bytes().splitlines(keepends=True)
+    # The .lk reference checker reads universal newlines; kovenc starts a line at LF only.
+    with source.open("rb") as stream:
+        lines = stream.read().splitlines(keepends=True) if source.suffix == ".lk" else stream.readlines()
     anchor = prefix + token
     if not 1 <= line <= len(lines) or lines[line - 1].count(anchor) != 1:
         return None
