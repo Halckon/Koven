@@ -20,6 +20,7 @@ pub(super) struct IterationRecovery {
     pub(super) suppressed: bool,
     pub(super) discovered_loops: BTreeSet<usize>,
     pub(super) abrupt_expressions: BTreeSet<usize>,
+    pub(super) ordinary_abrupt_expressions: BTreeSet<usize>,
     pub(super) abrupt_statements: BTreeSet<usize>,
     pub(super) unreachable_loop_jumps: BTreeSet<usize>,
     pub(super) boolean_edges: BTreeMap<usize, super::pending_boolean::PendingBooleanEdges>,
@@ -53,7 +54,7 @@ impl Checker<'_> {
         binding: &ForBinding,
         source: ExpressionId,
         body: StatementId,
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         let diagnostic_start = self.diagnostics.len();
         let checked = self.check_expression(source, None, None)?;
         let source_type = checked.ty;
@@ -75,7 +76,7 @@ impl Checker<'_> {
             }
         }
         if let Some((constructor, key, value)) = self.map_parts(source_type) {
-            return self.check_map_iteration(
+            self.check_map_iteration(
                 statement,
                 binding,
                 source,
@@ -85,7 +86,8 @@ impl Checker<'_> {
                 key,
                 value,
                 diagnostic_start,
-            );
+            )?;
+            return Ok(checked.falls_through);
         }
         let provider = match self.kind(source_type) {
             TypeKind::Builtin(BuiltinType::IntRange) => Some((
@@ -158,7 +160,7 @@ impl Checker<'_> {
                 binding,
             });
         }
-        Ok(())
+        Ok(checked.falls_through)
     }
 
     pub(super) fn check_iteration_body(

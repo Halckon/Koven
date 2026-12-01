@@ -1,0 +1,43 @@
+class Resource(val name: String) {
+    deinit() { println(this.name) }
+}
+
+fun fresh(): Resource {
+    println("evaluate fresh")
+    return Resource("fresh result")
+}
+
+fun consume(own previous: Resource): Unit {
+    println("consume")
+}
+
+fun afterHandoff(own previous: Resource): Resource {
+    consume(previous)
+    println("handoff finished")
+    return Resource("handoff result")
+}
+
+fun replaceIf(flag: Boolean): Unit {
+    var original = Resource("old")
+    val sibling = Resource("sibling")
+    if (flag) {
+        original = fresh()
+    }
+    println("join")
+}
+
+fun replaceByHandoff(): Unit {
+    var original = Resource("handed off")
+    val sibling = Resource("sibling")
+    original = afterHandoff(original)
+    println("join")
+}
+
+fun main(): Unit {
+    println("overwrite")
+    replaceIf(true)
+    println("retain")
+    replaceIf(false)
+    println("handoff during rhs")
+    replaceByHandoff()
+}
