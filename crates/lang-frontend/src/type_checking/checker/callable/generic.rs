@@ -77,6 +77,7 @@ impl Checker<'_> {
         callee: ExpressionId,
         arguments: &[CallArgument],
     ) -> Result<Vec<Option<TypeId>>, TypeCheckingError> {
+        let mut ordinary = self.ordinary_call_receiver_exit(callee)?;
         let mut reachable = self.pending_call_receiver_exit(callee)?;
         arguments
             .iter()
@@ -85,8 +86,14 @@ impl Checker<'_> {
                     self.note_deferred_argument_entry(argument.value);
                     Ok(None)
                 } else {
-                    self.check_pending_operand(argument.value, None, None, &mut reachable)
-                        .map(|result| Some(result.ty))
+                    self.check_operand_flow(
+                        argument.value,
+                        None,
+                        None,
+                        &mut ordinary,
+                        &mut reachable,
+                    )
+                    .map(|result| Some(result.ty))
                 }
             })
             .collect()
