@@ -127,7 +127,11 @@ fn census_conformance_ordinary_unit() {
         }
     }
     assert!(
-        totals.get(&("probes", "ssa-verified")).copied().unwrap_or(0) > 0,
+        totals
+            .get(&("probes", "ssa-verified"))
+            .copied()
+            .unwrap_or(0)
+            > 0,
         "the corpus must include successfully lowered probes"
     );
     for ((family, name), total) in totals {

@@ -55,35 +55,74 @@ pub(super) fn places_overlap<T: Eq>(
     true
 }
 
-/// Ordered logical projections; a field symbol remains source-qualified in Unit.
+/// Ordered logical projections, including explicit exhaustion.
 #[derive(PartialEq, Eq)]
-pub(super) enum ProjectionStep<'a, T> {
+#[repr(u8)]
+enum ProjectionStep<'a, T> {
+    End,
     Field(&'a T),
     Element(ElementIndexIdentity),
+}
+
+/// Allocation-free view of the split field-then-element projection list.
+pub(super) struct LegacyProjectionSteps<'a, T> {
+    fields: core::slice::Iter<'a, T>,
+    elements: core::slice::Iter<'a, ElementIndexIdentity>,
+}
+
+impl<'a, T> LegacyProjectionSteps<'a, T> {
+    fn next_step(&mut self) -> ProjectionStep<'a, T> {
+        // An explicit end tag avoids a wide enum niche in Option<ProjectionStep>,
+        // which the pinned Kani backend cannot encode.
+        if let Some(field) = self.fields.next() {
+            ProjectionStep::Field(field)
+        } else if let Some(element) = self.elements.next() {
+            ProjectionStep::Element(*element)
+        } else {
+            ProjectionStep::End
+        }
+    }
 }
 
 /// Adapt existing split storage without changing its ordering or allocating.
 pub(super) fn legacy_projection_steps<'a, T>(
     fields: &'a [T],
     elements: &'a [ElementIndexIdentity],
-) -> impl Iterator<Item = ProjectionStep<'a, T>> {
-    fields
-        .iter()
-        .map(ProjectionStep::Field)
-        .chain(elements.iter().copied().map(ProjectionStep::Element))
+) -> LegacyProjectionSteps<'a, T> {
+    LegacyProjectionSteps {
+        fields: fields.iter(),
+        elements: elements.iter(),
+    }
 }
 
-pub(super) fn ordered_places_overlap<'a, T: Eq + 'a>(
+#[cfg(any(test, kani))]
+pub(super) fn same_ordered_projection<'a, T: Eq>(
+    mut left: LegacyProjectionSteps<'a, T>,
+    mut right: LegacyProjectionSteps<'a, T>,
+) -> bool {
+    loop {
+        let a = left.next_step();
+        let b = right.next_step();
+        if a != b {
+            return false;
+        }
+        if matches!(a, ProjectionStep::End) {
+            return true;
+        }
+    }
+}
+
+pub(super) fn ordered_places_overlap<'a, T: Eq>(
     left_root: &T,
-    left_steps: impl Iterator<Item = ProjectionStep<'a, T>>,
+    mut left_steps: LegacyProjectionSteps<'a, T>,
     right_root: &T,
-    right_steps: impl Iterator<Item = ProjectionStep<'a, T>>,
+    mut right_steps: LegacyProjectionSteps<'a, T>,
 ) -> bool {
     if left_root != right_root {
         return false;
     }
-    for (left, right) in left_steps.zip(right_steps) {
-        match (left, right) {
+    loop {
+        match (left_steps.next_step(), right_steps.next_step()) {
             (ProjectionStep::Field(left), ProjectionStep::Field(right)) => {
                 if left != right {
                     return false;
@@ -94,12 +133,9 @@ pub(super) fn ordered_places_overlap<'a, T: Eq + 'a>(
                     return false;
                 }
             }
-            // Different projection domains do not provide a disjointness
-            // proof. For split paths, this is exactly the strict field-prefix
-            // case where the shorter field path already entered its elements.
+            // Equal paths and strict prefixes overlap. Different projection
+            // domains also do not supply a proof of disjointness.
             _ => return true,
         }
     }
-    // Equal paths and a strict prefix both permit aliasing.
-    true
 }

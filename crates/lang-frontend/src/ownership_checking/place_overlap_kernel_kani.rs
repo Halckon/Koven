@@ -1,7 +1,7 @@
 use super::ElementIndexIdentity;
 use super::place_overlap_kernel::{
     can_push_field, element_index_may_alias, legacy_projection_steps, ordered_places_overlap,
-    places_overlap,
+    places_overlap, same_ordered_projection,
 };
 
 fn any_element_index() -> ElementIndexIdentity {
@@ -80,7 +80,7 @@ fn verify_places_overlap_refl_symm_and_root_disjoint_len_4() {
             lr
         );
         assert_eq!(
-            r1 == r2 && left_steps().eq(right_steps()),
+            r1 == r2 && same_ordered_projection(left_steps(), right_steps()),
             r1 == r2 && f1 == f2 && e1 == e2
         );
     }

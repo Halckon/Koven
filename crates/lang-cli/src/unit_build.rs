@@ -288,8 +288,9 @@ fn check_unit_frontend_for<'a>(
         CheckedProducts::Constant { typed, owned } => (typed.types(), owned.ownership()),
         // The sealed intakes reject implicit Display work that could
         // otherwise be lost behind the ordinary deferred gate.
-        CheckedProducts::PreparedResource { .. }
-        | CheckedProducts::PreparedLoopResource { .. } => return Ok(checked),
+        CheckedProducts::PreparedResource { .. } | CheckedProducts::PreparedLoopResource { .. } => {
+            return Ok(checked);
+        }
     };
     if let Some(completed) =
         complete_unit_display_types(sources, &inputs, names, type_environment, typed, owned)

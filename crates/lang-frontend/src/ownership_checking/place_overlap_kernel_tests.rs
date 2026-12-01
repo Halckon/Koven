@@ -1,7 +1,7 @@
 use super::ElementIndexIdentity;
 use super::place_overlap_kernel::{
     can_push_field, element_index_may_alias, legacy_projection_steps, ordered_places_overlap,
-    places_overlap,
+    places_overlap, same_ordered_projection,
 };
 
 #[test]
@@ -90,7 +90,7 @@ fn ordered_unit_path_matches_legacy_overlap_and_exact_identity() {
                 "roots and paths {left_root}:{left_fields:?}/{left_elements:?}                  vs {right_root}:{right_fields:?}/{right_elements:?}"
             );
             assert_eq!(
-                left_root == right_root && left_steps().eq(right_steps()),
+                left_root == right_root && same_ordered_projection(left_steps(), right_steps()),
                 left_root == right_root
                     && left_fields == right_fields
                     && left_elements == right_elements,
