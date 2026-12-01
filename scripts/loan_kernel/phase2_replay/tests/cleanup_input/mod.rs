@@ -3,7 +3,7 @@ mod resource;
 mod roots;
 mod scoped;
 
-pub(super) use scoped::scoped_from_source;
+pub(super) use scoped::{scoped_from_source, scoped_output_literals};
 
 use crate::host::{bytes, function, message, with_source};
 use koven_offline_kernel::input::{
@@ -232,11 +232,12 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn literal_text(&self, expr: ExpressionId) -> Result<(), String> {
-        if matches!(self.expression(expr)?.payload(), Expression::String { parts }
+    fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
+        let node = self.expression(expr)?;
+        if matches!(node.payload(), Expression::String { parts }
             if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
         {
-            Ok(())
+            Ok(bytes(node.span()))
         } else {
             Err("expected a plain string literal".into())
         }
@@ -265,11 +266,11 @@ fn at_end(span: Span) -> Span {
     }
 }
 
-fn with_guarded_body(
+fn with_guarded_body<T>(
     source: &str,
     target: &str,
-    project: impl FnOnce(&Source<'_>, UnitSymbolId, StatementId) -> Result<Input, String>,
-) -> Result<Input, String> {
+    project: impl FnOnce(&Source<'_>, UnitSymbolId, StatementId) -> Result<T, String>,
+) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, target)?;
         let facts = Source {
