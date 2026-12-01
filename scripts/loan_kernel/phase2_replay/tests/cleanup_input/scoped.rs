@@ -8,7 +8,9 @@ use lang_frontend::{
 };
 use std::collections::BTreeMap;
 
+mod entry;
 mod output;
+pub(in super::super) use entry::scoped_main_output_literals;
 use output::Outputs;
 
 pub(in super::super) fn scoped_from_source(source: &str, target: &str) -> Result<Input, String> {
@@ -24,24 +26,33 @@ pub(in super::super) fn scoped_output_literals(
 }
 
 fn project(source: &str, target: &str) -> Result<(Input, Outputs), String> {
-    with_guarded_body(source, target, |facts, guard, body| {
-        let mut graph = ScopedGraph {
-            guard,
-            slots: Slots::default(),
-            outputs: Outputs::default(),
-            active: Vec::new(),
-            steps: Vec::new(),
-            blocks: Vec::new(),
-        };
-        if graph.scope(facts, body, true)? || graph.blocks.is_empty() {
-            return Err("requires one guarded early return and a normal fallthrough".into());
-        }
-        graph.finish(Edge::Return, at_end(bytes(facts.statement(body)?.span())));
-        Ok((
-            graph.slots.into_input(source.len(), graph.blocks),
-            graph.outputs,
-        ))
+    with_guarded_body(source, target, |facts, _, guard, body| {
+        project_body(facts, guard, body, source.len())
     })
+}
+
+fn project_body(
+    facts: &Source<'_>,
+    guard: UnitSymbolId,
+    body: StatementId,
+    source_len: usize,
+) -> Result<(Input, Outputs), String> {
+    let mut graph = ScopedGraph {
+        guard,
+        slots: Slots::default(),
+        outputs: Outputs::default(),
+        active: Vec::new(),
+        steps: Vec::new(),
+        blocks: Vec::new(),
+    };
+    if graph.scope(facts, body, true)? || graph.blocks.is_empty() {
+        return Err("requires one guarded early return and a normal fallthrough".into());
+    }
+    graph.finish(Edge::Return, at_end(bytes(facts.statement(body)?.span())));
+    Ok((
+        graph.slots.into_input(source_len, graph.blocks),
+        graph.outputs,
+    ))
 }
 
 struct ScopedGraph {

@@ -3,7 +3,7 @@ mod resource;
 mod roots;
 mod scoped;
 
-pub(super) use scoped::{scoped_from_source, scoped_output_literals};
+pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 
 use crate::host::{bytes, function, message, with_source};
 use koven_offline_kernel::input::{
@@ -220,16 +220,21 @@ impl<'a> Source<'a> {
 
     fn print_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
         let (call, value) = self.unary_call(expr)?;
-        let arg = call.arguments()[0];
-        if matches!(call.target(), UnitCallTarget::External(_))
-            && call.prints_line()
-            && arg.mode() == ParameterMode::Borrow
-            && arg.parameter_type() == self.builtin(BuiltinType::String)?
-        {
+        if self.is_string_print(call)? {
             Ok(value)
         } else {
             Err("expected the compiler-bound String println".into())
         }
+    }
+
+    fn is_string_print(&self, call: &UnitCallDescriptor) -> Result<bool, String> {
+        let [arg] = call.arguments() else {
+            return Ok(false);
+        };
+        Ok(matches!(call.target(), UnitCallTarget::External(_))
+            && call.prints_line()
+            && arg.mode() == ParameterMode::Borrow
+            && arg.parameter_type() == self.builtin(BuiltinType::String)?)
     }
 
     fn literal_text(&self, expr: ExpressionId) -> Result<Span, String> {
@@ -269,7 +274,7 @@ fn at_end(span: Span) -> Span {
 fn with_guarded_body<T>(
     source: &str,
     target: &str,
-    project: impl FnOnce(&Source<'_>, UnitSymbolId, StatementId) -> Result<T, String>,
+    project: impl FnOnce(&Source<'_>, DeclarationId, UnitSymbolId, StatementId) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, target)?;
@@ -281,12 +286,12 @@ fn with_guarded_body<T>(
         };
         let boolean = facts.builtin(BuiltinType::Boolean)?;
         let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
-        project(&facts, guard, body)
+        project(&facts, decl.id(), guard, body)
     })
 }
 
 pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
-    with_guarded_body(source, target, |facts, guard, body| {
+    with_guarded_body(source, target, |facts, _, guard, body| {
         let mut slots = Slots::default();
         let mut before = Vec::new();
         let mut after = Vec::new();
