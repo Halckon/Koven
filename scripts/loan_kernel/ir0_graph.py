@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 DESUGAR_ORIGINS = frozenset({
@@ -154,6 +154,9 @@ class OwnershipGraph:
     blocks: Dict[str, BasicBlock]
     borrow_return: Optional[BorrowReturn] = None
 
+    # 宿主按已解析普通 class 类型交付字段身份及声明可变性。
+    ordinary_fields: Dict[str, Dict[str, str]] = field(default_factory=dict)
+
     def has_borrow_return_flow(self) -> bool:
         return self.borrow_return is not None or any(
             (block.terminator is not None and block.terminator.borrow_result is not None)
@@ -183,6 +186,14 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
     if graph.borrow_return is not None:
         if graph.borrow_return.source not in graph.locals or not graph.borrow_return.source_span.is_valid():
             errors.append("STRUCT_RETURN_ORIGIN: 借用返回声明的来源局部或 Span 无效")
+
+    if not isinstance(graph.ordinary_fields, dict) or any(
+        not isinstance(owner, str) or not owner or not isinstance(fields, dict)
+        or any(not isinstance(name, str) or not name or mode not in ("Val", "Var")
+               for name, mode in fields.items())
+        for owner, fields in graph.ordinary_fields.items()
+    ):
+        errors.append("STRUCT_FIELD: 普通 class 字段身份或声明可变性无效")
 
     declared_loans: Set[str] = set()
     for bb in graph.blocks.values():
@@ -225,6 +236,12 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
             if stmt.kind == "Drop" and stmt.drop_policy not in DROP_POLICIES:
                 errors.append(f"STRUCT_DROP_POLICY: {bb_id}[{idx}] 非法析构策略 {stmt.drop_policy}")
             if stmt.kind == "LoanBegin":
+                if stmt.place is not None:
+                    path = stmt.place.projections
+                    if not isinstance(path, tuple) or not all(isinstance(name, str) and name for name in path):
+                        errors.append(f"STRUCT_FIELD: {bb_id}[{idx}] LoanBegin 字段路径形状无效")
+                    elif path and stmt.place.root in graph.locals and not isinstance(graph.locals[stmt.place.root].ty, str):
+                        errors.append(f"STRUCT_FIELD: {bb_id}[{idx}] 字段根类型身份无效")
                 if not stmt.loan:
                     errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] LoanBegin 缺少 loan ID")
                 if stmt.parent_loan is not None:

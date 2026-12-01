@@ -1,0 +1,4 @@
+class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { target = "new" }
+fun relay(inout held: Holder): Unit { visit(held.left, &held.right) }
+fun main(): Unit { var h = Holder("a", "b"); relay(&h) }
