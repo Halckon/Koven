@@ -15,8 +15,10 @@ SCOPED_COUNTS = {
     "fresh-owner-on-loop-backedge": 2, "use-after-loop-backedge": 2,
 }
 
+PRIOR_LINES = {"use-after-move": 5, "use-after-conditional-move": 7, "use-after-loop-backedge": 8}
+
 # 直接在 Rust 接收端检查每个实际局部和作用域事件，独立于下面的 Python 导出逻辑。
-RUST_PRELUDE = """use koven_offline_kernel::{Failure, cleanup::trace::Replay, input::*, ownership::check_flow};
+RUST_PRELUDE = """use koven_offline_kernel::{Failure, cleanup::trace::Replay, input::*, ownership::{check_flow, unique_prior_move}};
 
 fn check_fixture_shape(input: &Input, scoped_count: usize) {
     let local_count = 2 + scoped_count;
@@ -104,8 +106,11 @@ def case_test(name):
     graph, = built.graphs.values()
     result = ir1_ownership.analyze(graph)
     expected = "Ok(())"
+    prior = "None"
     if name in baseline.REJECT_LINES:
         _, start, end = baseline.source_span(path, baseline.REJECT_LINES[name], b"move original")
+        _, prior_start, prior_end = baseline.source_span(path, PRIOR_LINES[name], b"move original")
+        prior = f"Some(Span {{ start: {prior_start}, end: {prior_end} }})"
         diagnostic, = result.diagnostics
         if (result.verdict, diagnostic.code, diagnostic.local, diagnostic.span.start, diagnostic.span.end,
                 diagnostic.conflict_span) != ("reject", "MOVE_UNAVAILABLE", "original", start, end, None):
@@ -118,6 +123,7 @@ def case_test(name):
     return (f"#[test]\nfn {name.replace('-', '_')}() {{\n"
             f"    let input = {rust_input(graph, source)};\n"
             f"    check_fixture_shape(&input, {SCOPED_COUNTS[name]});\n"
+            f"    assert_eq!(unique_prior_move(&input), Ok({prior}));\n"
             f"    assert_eq!(check_flow(input), {expected});\n}}\n")
 
 
