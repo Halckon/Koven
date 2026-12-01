@@ -133,3 +133,227 @@ fn the_same_slot_in_two_inputs_keeps_each_proofs_own_declaration() {
     assert!(std::ptr::eq(r.field_declaration(), &right.fields[0]));
     assert_ne!(l.field_declaration().span, r.field_declaration().span);
 }
+
+mod caller_evidence {
+    use super::*;
+    use koven_offline_kernel::input::Argument;
+    use koven_offline_kernel::return_origin::caller::{self, Event, Outcome, ValueParameter};
+
+    fn binding(source: &str, second: &str, second_local: usize) -> caller::Input {
+        let call_text = format!("nameOf(source, {second})");
+        caller::Input {
+            owners: vec![0, 0],
+            parameters: vec![ValueParameter {
+                ty: 0,
+                mode: Mode::Own,
+                span: anchor(source, "fun consume(", "own h: Holder"),
+            }],
+            initializer: anchor(source, "", &format!("borrow val view = {call_text}")),
+            call: anchor(source, "", &call_text),
+            arguments: [
+                Argument {
+                    local: 0,
+                    span: anchor(source, "nameOf(", "source"),
+                },
+                Argument {
+                    local: second_local,
+                    span: anchor(source, "nameOf(source, ", second),
+                },
+            ],
+            events: Vec::new(),
+        }
+    }
+
+    fn consume(source: &str, name: &str, local: usize) -> Event {
+        Event::Consume {
+            argument: Argument {
+                local,
+                span: anchor(source, "consume(", name),
+            },
+            parameter: 0,
+            statement: anchor(source, "", &format!("consume({name})")),
+        }
+    }
+
+    fn last_use(source: &str) -> [Event; 2] {
+        let statement = anchor(source, "", "println(view)");
+        [
+            Event::Use {
+                operand: anchor(source, "println(", "view"),
+                statement,
+            },
+            Event::End { at: statement.end },
+        ]
+    }
+
+    #[test]
+    fn an_unrelated_move_then_the_final_view_use_releases_the_source() {
+        let cfg = fixture(LAST_USE, 1, &[("leaf(second, source)", [1, 0])]);
+        let proof = check(&cfg).unwrap();
+        let mut caller = binding(LAST_USE, "other", 1);
+        caller.events.push(consume(LAST_USE, "other", 1));
+        caller.events.extend(last_use(LAST_USE));
+        caller.events.push(consume(LAST_USE, "source", 0));
+        assert_eq!(
+            caller::check(&proof, &caller),
+            Ok(Outcome::Accepted {
+                source: 0,
+                field: 0,
+                end: 460
+            })
+        );
+    }
+
+    #[test]
+    fn consuming_the_live_source_reports_the_call_argument_and_own_parameter() {
+        let cfg = fixture(LIVE_SOURCE, 1, &[("leaf(second, source)", [1, 0])]);
+        let mut caller = binding(LIVE_SOURCE, "other", 1);
+        caller.events.push(consume(LIVE_SOURCE, "source", 0));
+        caller.events.extend(last_use(LIVE_SOURCE));
+        let result = caller::check(&check(&cfg).unwrap(), &caller);
+        assert_eq!(
+            result,
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 0,
+                primary: Span {
+                    start: 436,
+                    end: 442
+                },
+                origin: Span {
+                    start: 409,
+                    end: 415
+                },
+                parameter: Span { start: 43, end: 56 },
+            })
+        );
+    }
+
+    #[test]
+    fn repeated_actuals_preserve_the_proved_second_argument_anchor() {
+        let source = LIVE_SOURCE
+            .replace(
+                "nameOf(borrow source: Holder, borrow second: Holder)",
+                "nameOf(borrow second: Holder, borrow source: Holder)",
+            )
+            .replace("nameOf(source, other)", "nameOf(source, source)");
+        let mut cfg = fixture(&source, 1, &[("leaf(second, source)", [0, 1])]);
+        cfg.wrapper.parameters.swap(0, 1);
+        cfg.wrapper.from = 1;
+        let mut caller = binding(&source, "source", 0);
+        caller.events.push(consume(&source, "source", 0));
+        caller.events.extend(last_use(&source));
+        assert_eq!(
+            caller::check(&check(&cfg).unwrap(), &caller),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 0,
+                primary: Span {
+                    start: 437,
+                    end: 443
+                },
+                origin: Span {
+                    start: 417,
+                    end: 423
+                },
+                parameter: Span { start: 43, end: 56 },
+            })
+        );
+    }
+
+    #[test]
+    fn repeated_shared_uses_in_one_call_end_together() {
+        let source = LAST_USE.replace("println(view)", "see(view, view)")
+            + "\nfun see(borrow a: String, borrow b: String): Unit {}\n";
+        let cfg = fixture(&source, 1, &[("leaf(second, source)", [1, 0])]);
+        let mut caller = binding(&source, "other", 1);
+        let statement = anchor(&source, "", "see(view, view)");
+        caller.events = vec![
+            consume(&source, "other", 1),
+            Event::Use {
+                operand: anchor(&source, "see(", "view"),
+                statement,
+            },
+            Event::Use {
+                operand: anchor(&source, "see(view, ", "view"),
+                statement,
+            },
+            Event::End { at: statement.end },
+            consume(&source, "source", 0),
+        ];
+        assert_eq!(
+            caller::check(&check(&cfg).unwrap(), &caller),
+            Ok(Outcome::Accepted {
+                source: 0,
+                field: 0,
+                end: statement.end
+            })
+        );
+    }
+
+    #[test]
+    fn a_second_handoff_after_end_reports_the_first_move() {
+        let source = LAST_USE.replace(
+            "    consume(source)\n",
+            "    consume(source)\n    consume(source)\n",
+        );
+        let cfg = fixture(&source, 1, &[("leaf(second, source)", [1, 0])]);
+        let mut caller = binding(&source, "other", 1);
+        caller.events.push(consume(&source, "other", 1));
+        caller.events.extend(last_use(&source));
+        for (start, call) in source.match_indices("consume(source)") {
+            let operand = start + "consume(".len();
+            caller.events.push(Event::Consume {
+                argument: Argument {
+                    local: 0,
+                    span: Span {
+                        start: operand,
+                        end: operand + "source".len(),
+                    },
+                },
+                parameter: 0,
+                statement: Span {
+                    start,
+                    end: start + call.len(),
+                },
+            });
+        }
+        assert_eq!(
+            caller::check(&check(&cfg).unwrap(), &caller),
+            Ok(Outcome::Rejected {
+                code: "L0131",
+                local: 0,
+                primary: Span {
+                    start: 493,
+                    end: 499
+                },
+                origin: Span {
+                    start: 473,
+                    end: 479
+                },
+                parameter: Span { start: 43, end: 56 },
+            })
+        );
+    }
+
+    #[test]
+    fn an_unused_result_ends_at_the_initializing_statement() {
+        let source = LAST_USE.replace("    println(view)\n", "");
+        let cfg = fixture(&source, 1, &[("leaf(second, source)", [1, 0])]);
+        let mut caller = binding(&source, "other", 1);
+        let end = caller.initializer.end;
+        caller.events = vec![
+            Event::End { at: end },
+            consume(&source, "other", 1),
+            consume(&source, "source", 0),
+        ];
+        assert_eq!(
+            caller::check(&check(&cfg).unwrap(), &caller),
+            Ok(Outcome::Accepted {
+                source: 0,
+                field: 0,
+                end
+            })
+        );
+    }
+}
