@@ -283,3 +283,89 @@ fn value_classes_with_the_same_field_names_never_supply_an_ordinary_class_witnes
         assert!(reborrow_input::from_source(&text, "relay").is_err());
     }
 }
+
+#[test]
+fn initialized_local_field_calls_preserve_source_order_and_binding_identity() {
+    let text = r#"// 本地持有的普通 class
+class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { }
+fun main(): Unit { val h = Holder("a", "b"); visit(target = &h.right, seen = h.left) }
+"#;
+    for binding in ["val", "var"] {
+        let source = text.replace("val h =", &format!("{binding} h ="));
+        assert_eq!(replay(&source, "main"), Outcome::Accepted);
+        let readonly = source.replace("var right:", "val right:");
+        let root = readonly.find("h = Holder").unwrap();
+        assert_eq!(
+            replay(&readonly, "main"),
+            Outcome::Rejected {
+                code: "L0134",
+                primary: at(&readonly, "&"),
+                origin: s(root, root + 1),
+                parameter: at(&readonly, "inout target: String"),
+            }
+        );
+        let aliased = source.replace("&h.right", "&h.left");
+        let last = aliased.rfind("h.left").unwrap();
+        assert_eq!(
+            replay(&aliased, "main"),
+            Outcome::Rejected {
+                code: "L0135",
+                primary: s(last, last + "h.left".len()),
+                origin: at(&aliased, "&"),
+                parameter: at(&aliased, "borrow seen: String"),
+            }
+        );
+    }
+}
+
+#[test]
+fn unsupported_local_initializers_or_extra_operations_cannot_supply_a_fresh_owner() {
+    let text = r#"
+class Holder(var left: String, var right: String)
+fun visit(borrow seen: String, inout target: String): Unit { }
+fun label(): String = "a"
+fun make(): Holder = Holder("a", "b")
+fun main(): Unit { val item = Holder("a", "b"); visit(item.left, &item.right) }
+"#;
+    for source in [
+        text.replace("val item = Holder(\"a\", \"b\")", "val item = make()"),
+        text.replace("val item = Holder(\"a\",", "val item = Holder(label(),"),
+        text.replace(
+            "val item = Holder(\"a\",",
+            "val item = Holder(\"${label()}\",",
+        ),
+        text.replace("; visit(item", "; println(\"before\"); visit(item"),
+        text.replace(
+            "; visit(item",
+            "; val other = Holder(\"c\", \"d\"); visit(other",
+        ),
+        text.replace("visit(item.left", "visit(Holder(\"c\", \"d\").left"),
+        text.replace("class Holder", "value class Holder"),
+    ] {
+        host::with_source(&source, |_, _, _| Ok(())).unwrap();
+        assert!(
+            reborrow_input::from_source(&source, "main").is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn matrix_modes_cannot_substitute_the_other_root_even_if_the_caller_name_matches() {
+    let wrong_main = DISTINCT
+        .split("fun main")
+        .next()
+        .unwrap()
+        .replace("fun relay", "fun main");
+    let owned_relay = DISTINCT
+        .replace(
+            "fun relay(inout held: Holder): Unit {",
+            "fun relay(): Unit { val held = Holder(\"a\", \"b\");",
+        )
+        .replace("relay(&h)", "relay()");
+    reborrow_input::from_source(&wrong_main, "main").unwrap();
+    reborrow_input::from_source(&owned_relay, "relay").unwrap();
+    assert!(reborrow_input::matrix_input(&wrong_main, true).is_err());
+    assert!(reborrow_input::matrix_input(&owned_relay, false).is_err());
+}
