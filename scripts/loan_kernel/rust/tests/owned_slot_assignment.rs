@@ -328,6 +328,7 @@ fn exclusive_owners_keep_the_target_available_on_success_and_on_rhs_failure() {
         conflict: None,
     };
     let mut cfg = exclusive_owners_before_assignment();
+    assert_eq!(trace::all_returns(&cfg).unwrap_err(), expected);
     check_both(cfg.clone(), expected.clone());
     cfg.blocks[4].edge = Edge::Branch(1, 5);
     assert_eq!(ownership::check_flow(cfg), Err(expected));
