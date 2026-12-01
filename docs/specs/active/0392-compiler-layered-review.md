@@ -17173,3 +17173,27 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：8 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 135 + 71 + 169 = 695 passed、0 failed（总计 703 项全过）；
 - 全部修改 Rust 文件均 ≤ 1000 物理行（最大为 `map.rs` 998 行）。
+
+## 630. E5 Unit 一元与后缀包装的 pending-abrupt 传播对齐
+
+沿 E5 控制流传播复审定位 Unit 缺口：Single `pending_operands.rs::unconditional_operand` 会沿 `Group`、`Cast`、`TypeTest`、`Prefix`、`NonNullAssert`、`Member`、`Propagate` 与 `CallableReference` 传播操作数的 pending-abrupt 状态，而 Unit `compilation_unit/bodies/checker/while_flow.rs::expression_has_pending_abrupt_exit` 仅解包 `Group` 与 `Prefix`，导致包裹在 `as T`、`is T`、`.field`、`?` 或 `::m` 内的 pending-abrupt 表达式在 Unit 丢失终止状态。
+
+修复将 Unit `while_flow.rs::expression_has_pending_abrupt_exit`（439 行）改为逐层检查 `pending_abrupt_sites` 并完整解包上述 8 类一元/后缀节点，与 Single 对齐。在 `nominal_unit/flow.rs`（921 行）与 `single_flow_parity_tests.rs`（295 行）补齐正反回归验证。
+
+## 631. E5 双入口 `for` 发散迭代源与不可达循环体隔离
+
+沿 E5 复审定位双入口共享缺口：`for` 语句的 `iteration_source` 在类型检查后若发生控制流发散（`!checked.falls_through` 或类型为 `Nothing`，例如 `for (x in (return 1))`、`for (x in fail())`），Unit `compilation_unit/bodies/checker/iteration.rs`（429 行）与 Single `checker/iteration.rs`（350 行）均未豁免 `Nothing`/发散源而误报 `L0159`（`INVALID_ITERATION_SOURCE`）；同时 Unit 仅调用 `check_loop_reachable`、Single 仅调用 `check_pending_path`，未将 `checked.falls_through` 传给 `check_loop_paths` 隔离普通控制流。
+
+修复在双入口对 `!checked.falls_through || is_builtin(ty, Nothing)` 的迭代源跳过 `L0159`，并将顺序 `for` 循环体统一接入 `check_loop_paths(checked.falls_through, ...)`（Single 侧新增 `check_iteration_body_flow` 以保留 `check_iteration_body` 两参数签名，避免改动 `map_iteration.rs`）。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增 `for (x in (return 1))`、`for (x in fail())` 正例与可达 `for (x in 1..3) { ... }; break` 仍报 `L0088` 负控。
+
+## 632. E5 Single 结构不匹配 lambda 的 callable 边界与状态隔离
+
+沿 E5 复审定位 Single 缺口：`checker/expression/lambda.rs`（187 行）在 `!structure_matches` 分支直接调用 `check_value_body(body, None, None)` 而未压入 `CallableContext`，导致结构不匹配 lambda 内部的 `return` 误报 `L0141`，且内部 `break`/`continue` 漏报 `L0142` 并穿透到外层循环；同时 `check_lambda` 末尾使用 `self.iteration_recovery.bindings.extend(outer_pending)`，会把闭包体内的待定绑定泄漏到外层流状态（Unit `lambda.rs` 直接恢复 `previous_versions`）。
+
+修复在 Single `checker/expression/lambda.rs` 的 `!structure_matches` 分支压入并弹出 `CallableContext`（`loop_base: self.loop_depth`），并将 `check_lambda` 末尾恢复改为 `self.iteration_recovery.bindings = outer_pending`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 同步验证 `take({ x -> return 1 })` 仅报 `L0084` 与 `loop { take({ x -> break }) }` 报 `L0084 + L0142`。
+
+本批（`§630`–`§632`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `nominal_unit/flow.rs` 921 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：9 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 136 passed、0 failed）；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过。

@@ -104,17 +104,36 @@ impl BodyChecker<'_> {
         mut expression: ExpressionId,
     ) -> Result<bool, crate::ast::AstError> {
         let ast = self.file(source).ast();
-        while let Expression::Group { expression: inner }
-        | Expression::Prefix { operand: inner, .. } =
-            ast.expressions().get(expression)?.payload()
-        {
-            expression = *inner;
+        loop {
+            if self
+                .pending_abrupt_sites
+                .contains(&PendingControlSite::Expression(UnitExpressionId::new(
+                    source, expression,
+                )))
+            {
+                return Ok(true);
+            }
+            match ast.expressions().get(expression)?.payload() {
+                Expression::Group { expression: inner }
+                | Expression::Cast {
+                    expression: inner, ..
+                }
+                | Expression::TypeTest {
+                    expression: inner, ..
+                }
+                | Expression::Prefix { operand: inner, .. }
+                | Expression::NonNullAssert { operand: inner, .. }
+                | Expression::Member {
+                    receiver: inner, ..
+                }
+                | Expression::Propagate { value: inner, .. }
+                | Expression::CallableReference {
+                    receiver: Some(inner),
+                    ..
+                } => expression = *inner,
+                _ => return Ok(false),
+            }
         }
-        Ok(self
-            .pending_abrupt_sites
-            .contains(&PendingControlSite::Expression(UnitExpressionId::new(
-                source, expression,
-            ))))
     }
 
     pub(super) fn boolean_pending_edges(

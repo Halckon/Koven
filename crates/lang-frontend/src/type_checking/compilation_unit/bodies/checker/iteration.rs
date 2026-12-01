@@ -101,7 +101,7 @@ impl BodyChecker<'_> {
             if let Some((_, element)) = provider {
                 (resolved, header_type_status) =
                     self.iteration_binding(source, binding, element, source_pending)?;
-            } else {
+            } else if checked.falls_through && !self.is_builtin(checked.ty, BuiltinType::Nothing) {
                 let span = self
                     .file(source)
                     .ast()
@@ -134,7 +134,7 @@ impl BodyChecker<'_> {
                 .rejected_iteration_headers
                 .push(UnitStatementId::new(source, statement));
         }
-        self.check_loop_reachable(source_exits, |checker| {
+        self.check_loop_paths(checked.falls_through, source_exits, |checker| {
             checker.check_repeating_flow(source, None, body, return_type, return_span, true)
         })?;
         if header_is_valid

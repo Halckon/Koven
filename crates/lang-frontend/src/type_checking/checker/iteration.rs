@@ -119,7 +119,7 @@ impl Checker<'_> {
                 if !self.iteration_type_poisoned(element) {
                     plan_binding = self.iteration_binding(binding, element)?;
                 }
-            } else {
+            } else if checked.falls_through && !self.is_builtin(source_type, BuiltinType::Nothing) {
                 let span = self.ast().expressions().get(source)?.span();
                 self.emit_iteration_error(
                     self.invalid_iteration_source_code,
@@ -140,7 +140,7 @@ impl Checker<'_> {
                 }
             }
         }
-        self.check_iteration_body(statement, body)?;
+        self.check_iteration_body_flow(statement, checked.falls_through, body)?;
         let span = self.ast().statements().get(statement)?.span();
         let upstream_error = self
             .input_error_spans
@@ -168,11 +168,20 @@ impl Checker<'_> {
         statement: StatementId,
         body: StatementId,
     ) -> Result<(), TypeCheckingError> {
+        self.check_iteration_body_flow(statement, true, body)
+    }
+
+    fn check_iteration_body_flow(
+        &mut self,
+        statement: StatementId,
+        ordinary: bool,
+        body: StatementId,
+    ) -> Result<(), TypeCheckingError> {
         let reaches_body = !self
             .iteration_recovery
             .abrupt_statements
             .contains(&statement.index());
-        self.check_pending_path(reaches_body, |checker| {
+        self.check_loop_paths(ordinary, reaches_body, |checker| {
             checker.check_repeating_flow(None, body, true)
         })?;
         Ok(())

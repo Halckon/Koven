@@ -247,3 +247,49 @@ fn contextual_box_rc_loop_construction_and_assignment_parity() {
                 }";
     assert!(single_diagnostic_codes(text).is_empty());
 }
+
+#[test]
+fn for_nothing_source_and_mismatched_lambda_boundary_parity() {
+    let ok = "class Boxed(val v: Int)
+              fun fail(): Nothing = fail()
+              fun forReturnSource(): Int {
+                  for (x in (return 1)) { val y = x }
+              }
+              fun forNothingSource(): Int {
+                  for (x in fail()) { val y = x }
+              }
+              fun forDeadBreak(): Int {
+                  loop {
+                      for (x in (return 1)) { break }
+                      break
+                  }
+              }
+              fun pendingWrappedOperands(c: Boolean): Int {
+                  val a = (if (if (c) { true } else { return 1 }) { return 2 } else { Boxed(1) }).v
+                  val b = (if (if (c) { true } else { return 3 }) { return 4 } else { 1 }) as Int
+                  val d = (if (if (c) { true } else { return 5 }) { return 6 } else { Boxed(1) }) is Boxed
+                  return a + b + (if (d) { 1 } else { 0 })
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "fun take(f: () -> Int): Int = f()
+               fun badReturnInMismatchedLambda(): Int = take({ x -> return 1 })
+               fun badBreakInMismatchedLambda(): Int {
+                   loop {
+                       take({ x -> break })
+                   }
+                   return 0
+               }
+               fun reachableForBreak(): Int {
+                   loop {
+                       for (x in 1..3) {
+                           val y = x
+                       }
+                       break
+                   }
+               }";
+    assert_eq!(
+        single_diagnostic_codes(neg),
+        ["L0084", "L0084", "L0142", "L0088"]
+    );
+}

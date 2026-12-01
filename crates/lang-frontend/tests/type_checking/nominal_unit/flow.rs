@@ -866,3 +866,56 @@ fn pr515_map_require_and_with_value_isolate_dead_breaks() {
         ["L0088", "L0088", "L0088", "L0088"]
     );
 }
+
+#[test]
+fn pending_unary_postfix_for_nothing_and_mismatched_lambda_boundary_match_in_unit() {
+    let ok = "class Boxed(val v: Int)
+              fun fail(): Nothing = fail()
+              fun forReturnSource(): Int {
+                  for (x in (return 1)) { val y = x }
+              }
+              fun forNothingSource(): Int {
+                  for (x in fail()) { val y = x }
+              }
+              fun forDeadBreak(): Int {
+                  loop {
+                      for (x in (return 1)) { break }
+                      break
+                  }
+              }
+              fun pendingWrappedOperands(c: Boolean): Int {
+                  val a = (if (if (c) { true } else { return 1 }) { return 2 } else { Boxed(1) }).v
+                  val b = (if (if (c) { true } else { return 3 }) { return 4 } else { 1 }) as Int
+                  val d = (if (if (c) { true } else { return 5 }) { return 6 } else { Boxed(1) }) is Boxed
+                  return a + b + (if (d) { 1 } else { 0 })
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let neg = "fun take(f: () -> Int): Int = f()
+               fun badReturnInMismatchedLambda(): Int = take({ x -> return 1 })
+               fun badBreakInMismatchedLambda(): Int {
+                   loop {
+                       take({ x -> break })
+                   }
+                   return 0
+               }
+               fun reachableForBreak(): Int {
+                   loop {
+                       for (x in 1..3) {
+                           val y = x
+                       }
+                       break
+                   }
+               }";
+    let (_, _, entries) = checked_entries(neg);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            crate::codes(typed.diagnostics()),
+            ["L0084", "L0084", "L0142", "L0088"]
+        );
+    }
+}
