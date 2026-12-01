@@ -117,6 +117,9 @@ jobs:
       - name: Compare 64 field reborrow snapshots with the frozen v1 results
         working-directory: .
         run: python3 -m scripts.loan_kernel.field_reborrow_matrix --rust-only
+      - name: Replay 192 named field calls against the positional reference
+        working-directory: .
+        run: python3 -m scripts.loan_kernel.field_reborrow_matrix --named --rust-only
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
