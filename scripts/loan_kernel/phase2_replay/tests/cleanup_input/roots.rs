@@ -1,0 +1,239 @@
+//! 只投影已解析根槽的操作。是否占用、是否允许重初始化由内核判断。
+use super::{Mode, Op, Parameter, Source, Step};
+use crate::host::{bytes, message, type_class};
+use koven_offline_kernel::input::{Argument, Local, TypeClass};
+use lang_frontend::{
+    ast::{ExpressionId, ItemId, StatementId},
+    name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
+    parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
+    type_checking::{
+        BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitConstructionTarget,
+        UnitTypeId, UnitTypeKind, UnitTypeRefId,
+    },
+};
+
+#[derive(Default)]
+pub(super) struct Slots {
+    pub(super) types: Vec<(UnitTypeId, TypeClass)>,
+    pub(super) locals: Vec<(UnitSymbolId, Local)>,
+    pub(super) callees: Vec<(DeclarationId, Parameter)>,
+}
+
+/// 写入顺序也是内核使用的稳定编号。
+fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {
+    if let Some(index) = rows.iter().position(|(k, _)| *k == key) {
+        return index;
+    }
+    rows.push((key, value));
+    rows.len() - 1
+}
+
+impl Source<'_> {
+    fn constructor(&self, expr: ExpressionId) -> Result<UnitTypeId, String> {
+        let value = self.direct_operand(expr)?;
+        self.literal_text(value)?;
+        let ctor = self
+            .typed
+            .construction(self.id(expr))
+            .ok_or("expected a resolved constructor")?;
+        let UnitConstructionTarget::Nominal(owner) = ctor.target() else {
+            return Err("expected direct nominal construction".into());
+        };
+        let [arg] = ctor.arguments() else {
+            return Err("expected one constructor field argument".into());
+        };
+        let ty = ctor.result_type();
+        let string = self.builtin(BuiltinType::String)?;
+        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Nominal { declaration, arguments })
+            if *declaration == owner && arguments.is_empty())
+            || self.typed.expression_type(self.id(expr)) != Some(ty)
+            || arg.argument() != self.id(value)
+            || arg.parameter_index() != 0
+            || arg.evaluation_index() != 0
+            || self.typed.expression_type(self.id(value)) != Some(string)
+            || arg.parameter_type() != string
+            || arg.category() != ExpressionCategory::Temporary
+        {
+            return Err("constructor type or literal field mapping differs from the source".into());
+        }
+        super::resource::check(self, owner)?;
+        Ok(ty)
+    }
+
+    fn declare(&self, declaration: ItemId, slots: &mut Slots) -> Result<Op, String> {
+        let Item::Variable {
+            kind,
+            name: NameMarker::Present(name),
+            initializer,
+            type_ref,
+            ..
+        } = self
+            .ast
+            .items()
+            .get(declaration)
+            .map_err(message)?
+            .payload()
+        else {
+            return Err("requires a named root variable".into());
+        };
+        let mutable = match kind {
+            VariableKind::Var => true,
+            VariableKind::Val => false,
+            VariableKind::BorrowVal(_) => return Err("requires an owning root variable".into()),
+        };
+        let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
+        let ty = self.constructor(*initializer)?;
+        let class = type_class(self.typed, ty)?;
+        if class != TypeClass::LexicalResource
+            || self.typed.symbol_type(symbol) != Some(ty)
+            || type_ref.is_some_and(|r| {
+                self.typed.type_ref_type(UnitTypeRefId::new(self.unit, r)) != Some(ty)
+            })
+        {
+            return Err("requires a local of the exact constructed lexical resource type".into());
+        }
+        let ty = intern(&mut slots.types, ty, class);
+        let local = slots.locals.len();
+        slots.locals.push((
+            symbol,
+            Local {
+                ty,
+                mutable,
+                scoped: false,
+            },
+        ));
+        Ok(Op::Init(local))
+    }
+
+    fn local(&self, expr: ExpressionId, slots: &Slots) -> Result<(usize, UnitTypeId), String> {
+        let symbol = self.named_symbol(expr)?;
+        let index = slots
+            .locals
+            .iter()
+            .position(|(s, _)| *s == symbol)
+            .ok_or("operand must refer to a declared root slot")?;
+        let ty = slots.types[slots.locals[index].1.ty].0;
+        if self.typed.symbol_type(symbol) != Some(ty)
+            || self.typed.expression_type(self.id(expr)) != Some(ty)
+        {
+            return Err("root operand type differs from the declared slot".into());
+        }
+        Ok((index, ty))
+    }
+
+    fn assign(
+        &self,
+        expr: ExpressionId,
+        target: ExpressionId,
+        value: ExpressionId,
+        slots: &Slots,
+        prior: &[Step],
+    ) -> Result<Op, String> {
+        let assignment = self
+            .typed
+            .assignment(self.id(expr))
+            .ok_or("missing Phase 2 assignment")?;
+        let (local, ty) = self.local(target, slots)?;
+        if !slots.locals[local].1.mutable
+            || assignment.target() != self.id(target)
+            || assignment.value() != self.id(value)
+            || assignment.operator() != AssignmentOperator::Assign
+            || !assignment.falls_through()
+            || assignment.target_type() != ty
+            || self.constructor(value)? != ty
+        {
+            return Err("requires a direct same-type replacement on a root slot".into());
+        }
+        // Init 不能表示覆盖仍存活值时的旧值析构。只接受同块内该槽最后一次操作是 Own 移交的赋值。
+        let handed_off = prior.iter().rev().find_map(|step| match &step.op {
+            Op::Init(owner) if *owner == local => Some(false),
+            Op::CallUnit { callee, arguments }
+                if arguments.iter().any(|arg| arg.local == local) =>
+            {
+                Some(slots.callees[*callee].1.mode == Mode::Own)
+            }
+            _ => None,
+        });
+        if handed_off != Some(true) {
+            return Err(
+                "replacement requires a preceding Own handoff of this slot in the same block"
+                    .into(),
+            );
+        }
+        Ok(Op::Init(local))
+    }
+
+    fn call_step(&self, expr: ExpressionId, slots: &mut Slots) -> Result<Option<Op>, String> {
+        let (call, value) = self.unary_call(expr)?;
+        match call.target() {
+            UnitCallTarget::External(_) => {
+                self.literal_text(self.print_operand(expr)?)?;
+                Ok(None)
+            }
+            UnitCallTarget::Declaration(target) => {
+                let (local, ty) = self.local(value, slots)?;
+                let arg = call.arguments()[0];
+                if arg.mode() != ParameterMode::Value
+                    || arg.parameter_type() != ty
+                    || arg.category() != ExpressionCategory::Place
+                {
+                    return Err("requires a direct whole-root Own argument".into());
+                }
+                self.sink(target, ty)?;
+                let callee = intern(
+                    &mut slots.callees,
+                    target,
+                    Parameter {
+                        ty: slots.locals[local].1.ty,
+                        mode: Mode::Own,
+                    },
+                );
+                Ok(Some(Op::CallUnit {
+                    callee,
+                    arguments: vec![Argument {
+                        local,
+                        span: bytes(self.expression(value)?.span()),
+                    }],
+                }))
+            }
+            _ => Err("expected a selected source sink or the standard println".into()),
+        }
+    }
+
+    pub(super) fn project_statement(
+        &self,
+        id: StatementId,
+        root_scope: bool,
+        slots: &mut Slots,
+        steps: &mut Vec<Step>,
+    ) -> Result<(), String> {
+        let node = self.statement(id)?;
+        let op = match node.payload() {
+            Statement::LocalVariable { declaration } if root_scope => {
+                Some(self.declare(*declaration, slots)?)
+            }
+            Statement::Expression { expression } => match self.expression(*expression)?.payload() {
+                Expression::Assignment {
+                    target,
+                    operator: AssignmentOperator::Assign,
+                    value,
+                    ..
+                } => Some(self.assign(*expression, *target, *value, slots, steps)?),
+                Expression::Call { .. } => self.call_step(*expression, slots)?,
+                _ => return Err("unsupported expression in a normal cleanup path".into()),
+            },
+            _ => {
+                return Err(
+                    "only root declarations and direct cleanup operations are supported".into(),
+                );
+            }
+        };
+        if let Some(op) = op {
+            steps.push(Step {
+                op,
+                span: bytes(node.span()),
+            });
+        }
+        Ok(())
+    }
+}
