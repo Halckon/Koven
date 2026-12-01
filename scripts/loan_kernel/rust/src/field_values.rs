@@ -2,13 +2,7 @@
 use crate::Failure;
 use crate::input::{Mode, Span, TypeClass};
 
-#[derive(Clone, Copy)]
-pub struct Field {
-    /// 所属的实例化类型与字段实例化后的类型，均为 types 中的索引。
-    pub owner: usize,
-    pub ty: usize,
-    pub span: Span,
-}
+pub use crate::input::Field;
 
 #[derive(Clone, Copy)]
 pub struct ValueParameter {
