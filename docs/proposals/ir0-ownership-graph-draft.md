@@ -208,6 +208,8 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 - **备选路径及取舍。** 沿用全程现有事实管线能减少本轮接入工作，跨构造合流仍依赖现有交接表。读取旧计划可复用回归语料，产出的对照证据继承旧计划的筛选与决定。独立图需先验证身份、诊断和释放顺序，才能作为后续裁决输入。
 - **批准与回退边界。** 首切片评审固定语料分母、规则档位、工具链、二进制与原型哈希，登记每项允许差异的裁决、性能测量条件和双宿主结果。生产切片和旧路径退役须等现行准入、独立分析与析构证据和正式 ADR 裁决。出现未解释的安全差异、错图或证据缺报时，暂停该切片切换，由当前生产路径承担权威。
 
+有限轨迹候选核验已有单根循环的可重复测量，覆盖 10 万和 100 万个动态事件。样例、内核提交及整进程峰值见[有限轨迹核验的峰值内存](offline-kernel-development-plan.md#有限轨迹核验的峰值内存)。跨 Unit 分析与生产接入的成本仍需单独测量。
+
 在较早的主干 `16b6ca37b7da789a2bb8cb1a4c9ff1518547c4d1` 上，独立 Rust package 可重放下表。输入中的类型、局部、调用和控制流事实由宿主手工提供。
 
 | 要回答的问题 | 已验证的入口与范围 |
@@ -223,6 +225,8 @@ Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的�
 旧清理器遇到可能替换资源的不透明 `Inout` 调用时仍报告范围外。固定消费标记的包装变体可原生执行，原始 last-use 正例仍报 `UnsupportedNode`。共同出口的条件析构主例仍报 `ownership analysis contains deferred codegen facts`。在该提交上，字段和包装对照的声明身份由测试宿主给出；真实 Phase 2 输入及跨 Unit 包装仍待验证。生产接入仍需 J30 准入和独立 ADR。[包装原生对照](offline-kernel-development-plan.md#一层-shared-包装的原生对照) · [条件析构对照](#210-同一出口的条件析构验证)
 
 首批差分分母与条件析构的原生工具错误分别见 §2.9、§2.10。
+
+后续离线对照沿指定轨迹逐项核对离域清理。两份固定编译器实测了具名资源的循环转移和嵌套作用域的正常离域与提前返回。嵌套样例的两条路径分别由逐事件 Rust 重放和独立 Python 词法顺序推导核对。一般 Koven 源码的作用域边界仍由宿主提供。[嵌套离域与提前返回](offline-kernel-development-plan.md#嵌套作用域的正常离域与提前返回)
 
 ### 2.9 #518 首批离线切片验收基线
 
@@ -258,10 +262,21 @@ Rust 离线回归以 #527 合入点 `6d8c6ed6d25070d8312aa1b9767922661730921a` �
 | 将 `consume(original)` 改为 `println("keep")` | 0 / 0 | unrelated → original | unrelated → original |
 | 在 `else` 中也调用 `consume(original)` | 0 / 0 | original → unrelated | original → unrelated |
 | 将消费改为局部转移 `val moved = original` 后打印 `"transfer"` | 2 / 2 | 无原生执行 | 无原生执行 |
-| 在原消费后打印 `"join"` 并立即 `return` | 0 / 0 | original → unrelated | unrelated → original |
+| 在原消费后打印 `"join"` 并立即 `return`（[固定源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.ko)） | 0 / 0 | original → unrelated | unrelated → original |
 | 把 `original` 改为 `var`，在原消费后执行 `original = Resource("replacement")` | 0 / 0 | original → unrelated → replacement | unrelated → original |
 
 两行状态 2 均报告上述 deferred codegen facts。提前返回对照验证了两个独立出口上的次数与次序。重初始化对照验证了原生执行可以在同一出口析构不同初始化点的资源，此情形超出 Rust 单身份条件摘要的表示范围。
+
+提前返回一行另有[逐字节输出基线](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.stdout)。在开发计划登记的三份[固定编译器](offline-kernel-development-plan.md)上分别运行下面的命令，对照的 `check` 和 `run` 均退出 0，stderr 为空，九行 stdout 完全相同。同批复跑公共合流原例，六次命令均退出 2，stdout 为空，仍报上述诊断。
+
+```sh
+case_dir=scripts/loan_kernel/differential_cases
+control="$case_dir/cleanup-conditional-early-return-control"
+output=$(mktemp)
+"$KOVENC" check "$control.ko" && "$KOVENC" run "$control.ko" > "$output" && cmp "$control.stdout" "$output"
+```
+
+轮换 v1 工件时，可在仓库根目录运行 `python3 -m scripts.loan_kernel.cleanup_drift_replay --compiler "$KOVENC"`，用同一编译器分别检查并执行原例和提前返回正控。报告包含编译器、样例、预期输出的 SHA-256 和四条命令的实际结果。正控输出须逐字节匹配上述九行。原例的两条命令都报告各自已知的 deferred 错误时记为 `KNOWN_DEFERRED`，两条命令都成功且输出次序与正控一致时记为 `RECOVERED`。这两种结果的命令退出码均为 0，调用方通过 JSON 的 `status` 区分。部分恢复、错误原因改变或输出内容不同均报 `FAILED` 并以非零退出。
 
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 

@@ -14,13 +14,22 @@ impl Checker<'_> {
         right_paren_span: Option<Span>,
         initializer: ExpressionId,
     ) -> Result<StatementCheck, TypeCheckingError> {
-        let source = self.check_expression(initializer, None, None)?.ty;
+        let checked = self.check_expression(initializer, None, None)?;
+        if !self.pending_expression_exit(initializer, checked.falls_through) {
+            self.iteration_recovery
+                .abrupt_statements
+                .insert(statement.index());
+        }
+        let source = checked.ty;
         if self.iteration_recovery.is_pending(initializer) {
             for &binding in bindings {
                 self.note_pending_iteration_binding(binding);
             }
         }
-        let unit = self.builtin(BuiltinType::Unit);
+        let result = StatementCheck {
+            ty: self.builtin(BuiltinType::Unit),
+            falls_through: checked.falls_through,
+        };
         let TypeKind::Nominal { nominal, arguments } = self.kind(source).clone() else {
             let fallback = if self.is_error(source) {
                 self.error_type()
@@ -30,10 +39,7 @@ impl Checker<'_> {
             for &binding in bindings {
                 self.set_marker_symbol(binding, fallback);
             }
-            return Ok(StatementCheck {
-                ty: unit,
-                falls_through: true,
-            });
+            return Ok(result);
         };
         let descriptor = self
             .nominals
@@ -46,10 +52,7 @@ impl Checker<'_> {
             for &binding in bindings {
                 self.set_marker_symbol(binding, deferred);
             }
-            return Ok(StatementCheck {
-                ty: unit,
-                falls_through: true,
-            });
+            return Ok(result);
         }
 
         let substitutions = descriptor
@@ -149,9 +152,6 @@ impl Checker<'_> {
             }
         }
 
-        Ok(StatementCheck {
-            ty: unit,
-            falls_through: true,
-        })
+        Ok(result)
     }
 }

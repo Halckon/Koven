@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::input::{Argument, Local, LocalId, Mode, Parameter, Span};
-use crate::ownership::Availability;
+use crate::ownership::{Availability, Slots, set_slot};
 
 #[derive(Default)]
 struct ActiveLoans {
@@ -15,7 +15,7 @@ pub(super) fn check_call(
     parameters: &[Parameter],
     arguments: &[Argument],
     locals: &[Local],
-    slots: &mut [Availability],
+    slots: &mut Slots,
     reject: &mut impl FnMut(&'static str, LocalId, Span, Option<Span>),
 ) {
     let mut active: BTreeMap<LocalId, ActiveLoans> = BTreeMap::new();
@@ -46,7 +46,7 @@ pub(super) fn check_call(
         }
 
         match mode {
-            Mode::Own => slots[local] = Availability::Empty,
+            Mode::Own => set_slot(slots, local, Availability::Empty),
             Mode::Shared => {
                 loans.first_shared.get_or_insert(span);
             }
