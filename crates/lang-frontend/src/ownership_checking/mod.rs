@@ -19,6 +19,12 @@ mod checked_file;
 #[cfg(test)]
 mod checker;
 mod cleanup_condition;
+#[cfg(any(test, kani))]
+mod cleanup_condition_kernel;
+#[cfg(kani)]
+mod cleanup_condition_kernel_kani;
+#[cfg(test)]
+mod cleanup_condition_kernel_tests;
 mod compilation_unit;
 pub use compilation_unit::UnitDirectSharedDeclaration;
 mod const_handoff;

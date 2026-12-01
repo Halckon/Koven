@@ -121,6 +121,12 @@ macro_rules! define_typed_table {
             pub const fn index(self) -> usize {
                 self.0
             }
+
+            #[cfg(any(test, kani))]
+            #[allow(dead_code)]
+            pub(crate) const fn from_raw_for_verification(raw: usize) -> Self {
+                Self(raw)
+            }
         }
 
         #[doc = concat!("按插入顺序拥有", $category_name, "节点的 typed table。")]

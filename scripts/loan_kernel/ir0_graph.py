@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 DESUGAR_ORIGINS = frozenset({
@@ -61,7 +61,7 @@ class Span:
     end: int
 
     def is_valid(self) -> bool:
-        return self.start >= 0 and self.end >= self.start
+        return type(self.start) is int and type(self.end) is int and 0 <= self.start <= self.end
 
 
 @dataclass(frozen=True)
@@ -154,6 +154,9 @@ class OwnershipGraph:
     blocks: Dict[str, BasicBlock]
     borrow_return: Optional[BorrowReturn] = None
 
+    # 宿主按已解析普通 class 类型交付字段身份及声明可变性。
+    ordinary_fields: Dict[str, Dict[str, str]] = field(default_factory=dict)
+
     def has_borrow_return_flow(self) -> bool:
         return self.borrow_return is not None or any(
             (block.terminator is not None and block.terminator.borrow_result is not None)
@@ -184,6 +187,14 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
         if graph.borrow_return.source not in graph.locals or not graph.borrow_return.source_span.is_valid():
             errors.append("STRUCT_RETURN_ORIGIN: 借用返回声明的来源局部或 Span 无效")
 
+    if not isinstance(graph.ordinary_fields, dict) or any(
+        not isinstance(owner, str) or not owner or not isinstance(fields, dict)
+        or any(not isinstance(name, str) or not name or mode not in ("Val", "Var")
+               for name, mode in fields.items())
+        for owner, fields in graph.ordinary_fields.items()
+    ):
+        errors.append("STRUCT_FIELD: 普通 class 字段身份或声明可变性无效")
+
     declared_loans: Set[str] = set()
     for bb in graph.blocks.values():
         for stmt in bb.stmts:
@@ -201,6 +212,8 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
         if bb is None:
             errors.append(f"STRUCT_BLOCK: 悬空基本块引用 {bb_id}")
             continue
+        if bb.block_id != bb_id:
+            errors.append(f"STRUCT_BLOCK_ID: CFG 块 {bb_id} 自报 ID {bb.block_id}")
         for idx, stmt in enumerate(bb.stmts):
             if stmt.kind not in STMT_KINDS:
                 errors.append(f"STRUCT_STMT: {bb_id}[{idx}] 未知语句 {stmt.kind}")
@@ -225,6 +238,14 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
             if stmt.kind == "Drop" and stmt.drop_policy not in DROP_POLICIES:
                 errors.append(f"STRUCT_DROP_POLICY: {bb_id}[{idx}] 非法析构策略 {stmt.drop_policy}")
             if stmt.kind == "LoanBegin":
+                if stmt.place is None:
+                    errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] LoanBegin 缺少被借用的 place")
+                else:
+                    path = stmt.place.projections
+                    if not isinstance(path, tuple) or not all(isinstance(name, str) and name for name in path):
+                        errors.append(f"STRUCT_FIELD: {bb_id}[{idx}] LoanBegin 字段路径形状无效")
+                    elif path and stmt.place.root in graph.locals and not isinstance(graph.locals[stmt.place.root].ty, str):
+                        errors.append(f"STRUCT_FIELD: {bb_id}[{idx}] 字段根类型身份无效")
                 if not stmt.loan:
                     errors.append(f"STRUCT_LOAN: {bb_id}[{idx}] LoanBegin 缺少 loan ID")
                 if stmt.parent_loan is not None:
@@ -298,12 +319,12 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
         loans_map: Dict[str, Tuple[str, Place, Optional[str]]],
         target: Place,
         need_excl: bool,
-        skip_loan: Optional[str] = None,
+        through_parent: Optional[str] = None,
+        activating: Optional[str] = None,
     ) -> Optional[str]:
         for lid, (lkind, lplace, _) in sorted(loans_map.items()):
-            if lid == skip_loan:
-                continue
-            if lkind == "Reserved":
+            # 激活排除自身；重借只能沿父 loan 已具备的权限访问。
+            if lid == activating or (lid == through_parent and (not need_excl or lkind == "Exclusive")):
                 continue
             if not places_overlap(target, lplace):
                 continue
@@ -328,6 +349,9 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
         for stmt in bb.stmts:
             if stmt.kind == "Init" and stmt.place is not None:
                 root = stmt.place.root
+                conflict = active_conflicts(loans, stmt.place, need_excl=True)
+                if conflict is not None:
+                    violations.append(f"INIT_WHILE_BORROWED: {bb_id} Init {root} 与活跃 loan {conflict} 冲突")
                 if own.get(root) == "Live" and graph.locals[root].move_only:
                     violations.append(f"OVERWRITE_WITHOUT_DROP: {bb_id} Init 覆盖仍存活的 {root}")
                 own[root] = "Live"
@@ -355,8 +379,21 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                 if conflict is not None:
                     violations.append(f"COPY_WHILE_EXCL_BORROWED: {bb_id} Copy {root} 与独占 loan {conflict} 冲突")
             elif stmt.kind == "LoanBegin" and stmt.place is not None:
-                need_excl = stmt.loan_kind == "Exclusive"
-                conflict = active_conflicts(loans, stmt.place, need_excl=need_excl, skip_loan=stmt.parent_loan)
+                if stmt.loan in loans:
+                    violations.append(f"LOAN_BEGIN_ACTIVE: {bb_id} 重复开启活跃 loan {stmt.loan}")
+                    continue
+                if stmt.parent_loan is not None:
+                    parent = loans.get(stmt.parent_loan)
+                    if parent is None:
+                        violations.append(f"LOAN_PARENT_MISSING: {bb_id} 重借 {stmt.loan} 的父 loan {stmt.parent_loan} 未开启")
+                        continue
+                    parent_place = parent[1]
+                    if (not places_overlap(parent_place, stmt.place)
+                            or len(parent_place.projections) > len(stmt.place.projections)):
+                        violations.append(f"LOAN_PARENT_PLACE: {bb_id} 重借 {stmt.loan} 超出父 loan {stmt.parent_loan} 的位置")
+                        continue
+                need_excl = stmt.loan_kind in ("Exclusive", "Reserved")
+                conflict = active_conflicts(loans, stmt.place, need_excl=need_excl, through_parent=stmt.parent_loan)
                 if conflict is not None:
                     violations.append(f"LOAN_CONFLICT: {bb_id} {stmt.loan}({stmt.loan_kind}) 与活跃 loan {conflict} 冲突")
                 loans[stmt.loan] = (stmt.loan_kind, stmt.place, stmt.parent_loan)
@@ -365,14 +402,25 @@ def verify_ir2_invariants(graph: OwnershipGraph) -> List[str]:
                     violations.append(f"LOAN_ACTIVATE_MISSING: {bb_id} 激活不存在的 loan {stmt.loan}")
                 else:
                     lkind, lplace, parent = loans[stmt.loan]
-                    conflict = active_conflicts(loans, lplace, need_excl=True, skip_loan=parent)
-                    if conflict is not None and conflict != stmt.loan:
+                    if lkind != "Reserved":
+                        violations.append(f"LOAN_ACTIVATE_KIND: {bb_id} 激活 {stmt.loan} 时状态为 {lkind}")
+                        continue
+                    conflict = active_conflicts(loans, lplace, need_excl=True, through_parent=parent, activating=stmt.loan)
+                    if conflict is not None:
                         violations.append(
                             f"TWO_PHASE_ACTIVATE_CONFLICT: {bb_id} 激活 {stmt.loan} 与存活 loan {conflict} 冲突"
                         )
                     loans[stmt.loan] = ("Exclusive", lplace, parent)
             elif stmt.kind == "LoanEnd":
-                loans.pop(stmt.loan, None)
+                current = loans.get(stmt.loan)
+                if current is None:
+                    violations.append(f"LOAN_END_MISSING: {bb_id} 结束未开启的 loan {stmt.loan}")
+                elif current[0] == "Reserved":
+                    violations.append(f"LOAN_END_RESERVED: {bb_id} 在激活前结束预留 loan {stmt.loan}")
+                elif any(parent == stmt.loan for _, _, parent in loans.values()):
+                    violations.append(f"LOAN_END_WITH_CHILD: {bb_id} 结束 {stmt.loan} 时仍有活跃子 loan")
+                else:
+                    del loans[stmt.loan]
             elif stmt.kind == "SetFlag" and stmt.drop_flag is not None and stmt.flag_value is not None:
                 flags[stmt.drop_flag] = stmt.flag_value
             elif stmt.kind == "Drop" and stmt.place is not None:
@@ -427,6 +475,10 @@ class DiagnosticOutcome:
     codes: Tuple[str, ...] = ()
     primary_span: Optional[Span] = None
 
+    def has_required_diagnostic(self) -> bool:
+        return self.accepted or (bool(self.codes) and all(code.strip() for code in self.codes)
+                                 and self.primary_span is not None and self.primary_span.is_valid())
+
 
 @dataclass(frozen=True)
 class ShadowDiffReport:
@@ -467,7 +519,9 @@ def evaluate_shadow_diff(
     for cid in all_ids:
         p = prod.get(cid)
         g = graph.get(cid)
-        if p is None or g is None:
+        if not all(outcome is not None and outcome.case_id == cid
+                   and (expected_cases is None or outcome.has_required_diagnostic())
+                   for outcome in (p, g)):
             not_compared.append(cid)
             continue
         if p == g:

@@ -31,6 +31,8 @@ class Fixture:
     calls: tuple[tuple[str, str], ...] = (("second", "source"),)
     move_while_live: str = ""
     move_after_use: str = ""
+    # 按 wrapper 形参位置排列的 caller 局部身份。
+    actuals: tuple[str, str] = ("source", "other")
 
 
 FIXTURES = {
@@ -93,8 +95,10 @@ def analyze_fixture(source: Path, fixture: Fixture) -> ownership.OwnershipResult
         return result
     if branched:
         return ownership.OwnershipResult("unsupported", detail="caller 仅对照直线包装函数")
+    if len(fixture.actuals) != 2 or not set(fixture.actuals) <= {"source", "other"}:
+        return ownership.OwnershipResult("unsupported", detail="caller 需要两个已解析的局部实参")
     caller = direct.Fixture(wrapper.borrow_return.source, fixture.move_while_live, fixture.move_after_use)
-    return ownership.analyze(direct.build_caller(source, caller, wrapper))
+    return ownership.analyze(direct.build_caller(source, caller, wrapper, actuals=fixture.actuals))
 
 
 # 预期分类和主、关联锚点仅用于比较，分析器不读取。
