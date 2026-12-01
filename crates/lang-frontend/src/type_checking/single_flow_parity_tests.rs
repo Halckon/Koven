@@ -335,3 +335,56 @@ fn ownership_primitives_range_elvis_recovery_and_map_pending_parity() {
         .collect();
     assert_eq!(codes, ["L0088"]);
 }
+
+#[test]
+fn container_pending_failed_call_and_builtin_member_recovery_parity() {
+    let container_ok = "fun takeList(xs: List<Int>, n: Int): Int = n
+                        fun takeInt(a: Int, b: Int): Int = b
+                        fun deadBreakAfterListForm(): Int {
+                            loop { val n = takeList(listOf(return 1, 2), break) }
+                        }
+                        fun deadBreakAfterRemoveAt(xs: MutableList<Int>): Int {
+                            loop { val n = takeInt(xs.removeAt(return 1), break) }
+                        }
+                        fun deadBreakAfterRequireValue(m: Map<Int, Int>): Int {
+                            loop { val n = takeInt(m.requireValue(return 1), break) }
+                        }";
+    assert!(single_diagnostic_codes(container_ok).is_empty());
+
+    let container_bad = "fun takeList(xs: List<Int>, n: Int): Int = n
+                         fun reachableBreakAfterListForm(): Int {
+                             loop { val n = takeList(listOf(1, 2), break) }
+                         }";
+    assert_eq!(single_diagnostic_codes(container_bad), ["L0088"]);
+
+    let failed_call = "fun sink(a: Int, b: Int): Int = a + b
+                       fun badArgWithReturn(): Int {
+                           val n = sink(\"bad\", return 1)
+                       }
+                       fun badArgCompleting(): Int {
+                           val n = sink(\"bad\", 1)
+                       }";
+    assert_eq!(
+        single_diagnostic_codes(failed_call),
+        ["L0084", "L0084", "L0088"]
+    );
+
+    let builtin_recovery = "fun makeStr(x: Int): String = \"ok\"
+                            fun makeInt(x: Int): Int = x
+                            fun deadBreakStringClone(): Int {
+                                loop { val s = makeStr(return 1).clone(break) }
+                            }
+                            fun deadBreakIntToLong(): Int {
+                                loop { val n = makeInt(return 1).toLong(break) }
+                            }
+                            fun reachableStringCloneBreak(): Int {
+                                loop { val s = \"ok\".clone(break) }
+                            }
+                            fun reachableIntToLongBreak(): Int {
+                                loop { val n = 1.toLong(break) }
+                            }";
+    assert_eq!(
+        single_diagnostic_codes(builtin_recovery),
+        ["L0121", "L0121", "L0121", "L0088", "L0121", "L0088"]
+    );
+}

@@ -17202,3 +17202,28 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib`：1199 passed、0 failed、14 ignored（含 `single_flow_parity_tests` 9/9 passed）；
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_carrier --test type_range_construction`：71 + 169 + 320 + 136 + 20 + 22 + 7 + 10 = 755 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_ownership_primitives --test type_range_construction -- -D warnings`、`rustfmt --edition 2024 --check`（11 个改动 `.rs` 文件最大 920 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 612. E5 Single 顺序容器构造、变更方法与 `Map.requireValue` 待定完成性收口
+
+沿 E5 复审清除 Single 检查器中最后残留的 `check_pending_operand` 与缺失的 `note_pending_exit`：
+1. `crates/lang-frontend/src/type_checking/checker/container/construction.rs`：`check_list_form_construction` 与 `check_named_container_construction` 先前套用外层硬编码 `pending = true` 的 `check_loop_paths` 并调用重置 `ordinary` 的 `check_pending_operand`，且未记录 `note_pending_exit`，使 `listOf(return 1, 2)` 或 `Array<Int>(return 1, { i -> i })` 嵌套在外层表达式时丢失 pending 退出事实。
+2. `crates/lang-frontend/src/type_checking/checker/container/mutation.rs` 与 `checker/map_require.rs`：`add`、`clear`、`removeAt`、`removeLast`、`removeFirst`、`insertAt` 与 `Map.requireValue` 检查完操作数后均未调用 `note_pending_exit`。
+
+修复统一改用 `check_operand_flow` + `note_pending_exit`，移除已无调用方的 `check_pending_operand`（`checker/pending_operands.rs`），并在 `single_flow_parity_tests.rs` 新增外层调用死 `break` 隔离与可达 `break` 负控回归。
+
+## 613. E5 双入口失败唯一调用（`finish_candidate` / `finish_unique_call`）的完成性传播
+
+沿 E5 复审定位双端对称缺口：Unit `compilation_unit/bodies/checker/calls.rs::finish_candidate` 在 `!valid || has_argument_errors_since(argument_start)` 非 `uncommitted_context` 恢复路径、以及 Single `checker/callable/pending_arguments.rs::finish_unique_call` 在 `deferred || !valid` 恢复路径均硬编码 `falls_through: true` 且未发布 pending 退出，导致 `sink("bad", return 1)` 在报告 `L0084` 之余级联误报 `L0088`。
+
+修复在 Unit 侧透传 `call_operands_fall_through(source, callee, arguments)?` 并在 `track_arguments && !arguments_exit` 时记录 `note_pending_exit`；在 Single 侧记录 `note_pending_exit(expression, reaches_argument)` 并透传 `ordinary_falls_through`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增发散失败调用（仅 `L0084`）与可完成失败调用（`L0084` + `L0088`）双端对照回归。
+
+## 614. E5 双入口 `String.clone` 与整数内建操作错误恢复隔离及完成性发布
+
+沿 E5 复审定位双端共享缺口：Unit `compilation_unit/bodies/checker/string.rs` / `integer.rs` 与 Single `checker/string.rs` / `integer.rs` 在非法接收者类型、多余类型实参、多余值实参三个错误恢复分支中均直接检查 `arguments`，未使用 `check_loop_paths(receiver_result.falls_through, receiver_exits, ...)` 隔离死操作数，也未调用 `note_pending_exit`。由此导致 `loop { makeStr(return 1).clone(break) }` 与 `loop { makeInt(return 1).toLong(break) }` 在报告 `L0121` 之余向循环泄漏死 `break` 并级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`，对三个错误恢复分支均经 `check_loop_paths` 隔离多余实参，并补齐 `note_pending_exit`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增死 `break` 隔离、外层调用 pending 退出传播及可达 `break`（`L0121` + `L0088`）负控回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§612–§614 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 137 + 20 + 22 + 10 = 749 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`、`rustfmt --edition 2024`（12 个改动 `.rs` 文件最大 943 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

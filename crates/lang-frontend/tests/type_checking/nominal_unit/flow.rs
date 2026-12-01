@@ -889,3 +889,55 @@ fn non_nullable_elvis_recovery_isolates_dead_break_in_both_unit_entries() {
         assert_eq!(crate::codes(typed.diagnostics()), ["L0085", "L0088"]);
     }
 }
+
+#[test]
+fn failed_unique_call_and_builtin_member_recovery_preserve_completion_in_both_unit_entries() {
+    let failed_call_diverging = "fun sink(a: Int, b: Int): Int = a + b
+                                 fun badArgWithReturn(): Int {
+                                     val n = sink(\"bad\", return 1)
+                                 }";
+    let (_, _, entries) = checked_entries(failed_call_diverging);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084"]);
+    }
+
+    let failed_call_completing = "fun sink(a: Int, b: Int): Int = a + b
+                                  fun badArgCompleting(): Int {
+                                      val n = sink(\"bad\", 1)
+                                  }";
+    let (_, _, entries) = checked_entries(failed_call_completing);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0084", "L0088"]);
+    }
+
+    let builtin_dead = "fun makeStr(x: Int): String = \"ok\"
+                        fun makeInt(x: Int): Int = x
+                        fun takeStr(s: String, x: Int): Int = x
+                        fun deadBreakStringClone(): Int {
+                            loop { val s = makeStr(return 1).clone(break) }
+                        }
+                        fun deadBreakIntToLong(): Int {
+                            loop { val n = makeInt(return 1).toLong(break) }
+                        }
+                        fun deadBreakAfterClone(): Int {
+                            loop { val n = takeStr(makeStr(return 1).clone(), break) }
+                        }";
+    let (_, _, entries) = checked_entries(builtin_dead);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0121", "L0121"]);
+    }
+
+    let builtin_reachable = "fun reachableStringCloneBreak(): Int {
+                                 loop { val s = \"ok\".clone(break) }
+                             }
+                             fun reachableIntToLongBreak(): Int {
+                                 loop { val n = 1.toLong(break) }
+                             }";
+    let (_, _, entries) = checked_entries(builtin_reachable);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            crate::codes(typed.diagnostics()),
+            ["L0121", "L0088", "L0121", "L0088"]
+        );
+    }
+}

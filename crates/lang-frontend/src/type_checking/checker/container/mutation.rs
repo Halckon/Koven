@@ -97,8 +97,16 @@ impl Checker<'_> {
             }));
         }
         let element_arg = &arguments[0];
-        let element_result =
-            self.check_pending_receiver_operand(receiver, element_arg.value, element_type)?;
+        let mut ordinary = falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, falls_through);
+        let element_result = self.check_operand_flow(
+            element_arg.value,
+            Some(element_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        self.note_pending_exit(expression, reachable);
         if !self.is_error(element_result.ty)
             && !self.is_deferred(element_result.ty)
             && !self.assignable(element_result.ty, element_type)
@@ -165,6 +173,8 @@ impl Checker<'_> {
                 falls_through,
             }));
         }
+        let receiver_exits = self.pending_expression_exit(receiver, falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         let unit_type = self.builtin(BuiltinType::Unit);
         let function = self.types.intern(TypeKind::Function {
             move_only: false,
@@ -223,8 +233,16 @@ impl Checker<'_> {
             }));
         }
         let index_arg = &arguments[0];
-        let index_result =
-            self.check_pending_receiver_operand(receiver, index_arg.value, int_type)?;
+        let mut ordinary = falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, falls_through);
+        let index_result = self.check_operand_flow(
+            index_arg.value,
+            Some(int_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        self.note_pending_exit(expression, reachable);
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -324,6 +342,8 @@ impl Checker<'_> {
         else {
             return Ok(None);
         };
+        let receiver_exits = self.pending_expression_exit(receiver, falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         if element_type != self.error_type() {
             self.container_remove_lasts
                 .push(ContainerRemoveLastDescriptor::new(
@@ -360,6 +380,8 @@ impl Checker<'_> {
         else {
             return Ok(None);
         };
+        let receiver_exits = self.pending_expression_exit(receiver, falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         if element_type != self.error_type() {
             self.container_remove_firsts
                 .push(ContainerRemoveFirstDescriptor::new(
@@ -449,6 +471,7 @@ impl Checker<'_> {
             &mut ordinary,
             &mut reachable,
         )?;
+        self.note_pending_exit(expression, reachable);
         if !self.is_error(element_result.ty)
             && !self.is_deferred(element_result.ty)
             && !self.assignable(element_result.ty, element_type)
