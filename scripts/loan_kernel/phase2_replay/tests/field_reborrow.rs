@@ -3,7 +3,7 @@ mod host;
 mod reborrow_input;
 
 use koven_offline_kernel::{
-    field_reborrow::{Outcome, check_with_bindings},
+    field_reborrow::{Outcome, Root, check_with_bindings},
     input::{Mode, Span, TypeClass},
 };
 
@@ -41,8 +41,11 @@ fn all_four_snapshots_supply_the_original_permissions_and_diagnostic_locations()
         );
     }
     let (input, _) = reborrow_input::from_source(VAL, "relay").unwrap();
-    assert_eq!(input.parent.mode, Mode::Inout);
-    assert_eq!(input.parent.span, s(144, 148));
+    let Root::ParentLoan(parent) = input.root else {
+        panic!("expected parent loan")
+    };
+    assert_eq!(parent.mode, Mode::Inout);
+    assert_eq!(parent.span, s(144, 148));
     let [left, right] = input.arguments.map(|arg| input.fields[arg.field]);
     assert!(left.mutable && !right.mutable);
     assert_eq!((left.field.span, right.field.span), (s(17, 21), s(35, 40)));
@@ -217,9 +220,12 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
         .replace("held: Holder", "held: Holder<String>");
     let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
     assert_eq!(check_with_bindings(&input, bindings), Ok(Outcome::Accepted));
+    let Root::ParentLoan(parent) = input.root else {
+        panic!("expected parent loan")
+    };
     for (argument, formal) in input.arguments.iter().zip(input.parameters) {
         let field = input.fields[argument.field].field;
-        assert_eq!((field.owner, field.ty), (input.parent.ty, formal.ty));
+        assert_eq!((field.owner, field.ty), (parent.ty, formal.ty));
         assert_eq!(input.types[field.ty], TypeClass::PureMoveOnly);
     }
 }
@@ -228,7 +234,7 @@ fn a_concrete_generic_owner_supplies_the_instantiated_field_type() {
 fn implicit_borrow_keeps_the_read_only_parent_permission() {
     let text = SHARED.replace("borrow held:", "held:");
     let (input, bindings) = reborrow_input::from_source(&text, "relay").unwrap();
-    assert_eq!(input.parent.mode, Mode::Shared);
+    assert!(matches!(input.root, Root::ParentLoan(p) if p.mode == Mode::Shared));
     let name = text.find("held:").unwrap();
     assert_eq!(
         check_with_bindings(&input, bindings).unwrap(),

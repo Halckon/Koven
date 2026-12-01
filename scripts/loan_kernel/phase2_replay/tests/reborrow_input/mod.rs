@@ -1,7 +1,7 @@
 //! 将所选函数唯一一次直接调用的一级字段借用，投影为离线内核的输入。
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
-    field_reborrow::{Argument, FieldDecl, Input},
+    field_reborrow::{Argument, FieldDecl, Input, Root},
     field_values::{Field, ValueParameter},
     input::{Mode, Span},
 };
@@ -303,7 +303,7 @@ pub(super) fn from_source(source: &str, caller: &str) -> Result<(Input, [usize; 
             Input {
                 source_len: source.len(),
                 types: types.into_iter().map(|(_, class)| class).collect(),
-                parent,
+                root: Root::ParentLoan(parent),
                 fields: fields.into_iter().map(|(_, field)| field).collect(),
                 parameters: formals,
                 arguments: [first, second],
