@@ -276,6 +276,8 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 在上述三种语义输入上，分别变化文件名布局、是否改名并加入中文注释、是否用反序具名实参，共得到 24 个项目。三份 P0 编译器各运行 24 次静态检查。每次用相同源码按两种文件顺序投影，144 次对照的判定、文件路径、主区间与声明区间均一致。
 
+固定宿主提交 `2d04b0aecdaf6d57ae87b2a974a6625b1d30d09e`，用上述 `replay_phase2_baseline.sh` 分别载入前端提交 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `5332497758fc8837760ee8a96ae14bc1574d9d99`。两次均通过字段 9 项、来源 18 项，零跳过。
+
 ### 一层 Shared 包装的原生对照
 
 以 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko) 为输入，两份 P0 固定编译器都接受静态检查。原样运行均退出 2，stdout 为空，报 `frontend lowering failed with UnsupportedNode`。保留同样的 owner 构造、两次消费和字段打印，即使去掉借用返回函数、将 `println(view)` 改为直接读取字段，仍可观察到相同的工具错误。仅凭这条错误不能定位失败的 lowering 节点。
