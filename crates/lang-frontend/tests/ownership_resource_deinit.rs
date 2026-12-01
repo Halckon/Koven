@@ -248,7 +248,7 @@ fn unit_conditional_resource_move_is_deferred_instead_of_released_early_or_lost(
         "{HEADER}fun consume(own consumed: Guard): Unit {{}}\nfun run(flag: Boolean): Unit {{ val guard = Guard(); if (flag) {{ consume(guard) }}; tick() }}"
     );
     assert_eq!(
-        unit_plans::resource_lifetime_deferrals(&text, Some("if (flag) { consume(guard) }")),
+        unit_plans::resource_lifetime_deferrals(&text, Some("if (flag) { consume(guard) }"), &[]),
         [true, true]
     );
 }
@@ -277,13 +277,37 @@ fun main(): Unit {{
         )
     };
     // Vary the moved side to discriminate a join mismatch from a problem
-    // restricted to the then arm or to the implicit else path.
+    // restricted to the then arm or to the implicit else path. Drops for
+    // the consumed formal in its callee, print literals, and the unaffected
+    // owner remain valid; the asymmetric original must not publish a drop.
     for branch in [
         r#"if (flag) { consume(original) } else { println("retain") }"#,
         r#"if (flag) { println("retain") } else { consume(original) }"#,
     ] {
         assert_eq!(
-            unit_plans::resource_lifetime_deferrals(&program(branch), Some(branch)),
+            unit_plans::resource_lifetime_deferrals(
+                &program(branch),
+                Some(branch),
+                &[
+                    (
+                        "temporary-call-return",
+                        r#""consume""#,
+                        r#"println("consume")"#
+                    ),
+                    (
+                        "named-after-statement",
+                        "consumed",
+                        r#"{ println("consume") }"#
+                    ),
+                    (
+                        "temporary-call-return",
+                        r#""retain""#,
+                        r#"println("retain")"#
+                    ),
+                    ("temporary-call-return", r#""join""#, r#"println("join")"#),
+                    ("named-control-transfer", "unrelated", "return"),
+                ],
+            ),
             [true, true],
             "{branch}"
         );
@@ -318,7 +342,7 @@ fn loop_carried_resource_consumption_is_deferred_instead_of_dropped_twice() {
         "{HEADER}fun consume(own consumed: Guard): Unit {{}}\nfun run(flag: Boolean): Unit {{ val guard = Guard(); while (flag) {{ consume(guard); break }}; tick() }}"
     );
     assert_eq!(
-        unit_plans::resource_lifetime_deferrals(&text, None),
+        unit_plans::resource_lifetime_deferrals(&text, None, &[]),
         [true, true]
     );
 }
