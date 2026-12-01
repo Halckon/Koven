@@ -369,7 +369,26 @@ def compare_native(compiler):
             print(f"{parent} -> {child}: {verdict['verdict']}")
 
 
+def compare_owned_field_writeback(compiler):
+    """在静态接受后观测两个独立对象，读实参、兄弟字段和写回目标均须命中。"""
+    compiler = compiler.resolve(strict=True)
+    fixture = diff.CORPUS / "owned-field-writeback.ko"
+    expected = b"left-one\nleft-one\nnew\nleft-two\nleft-two\nnew\n"
+    with TemporaryDirectory() as directory:
+        source = Path(directory) / fixture.name
+        source.write_bytes(fixture.read_bytes())
+        verdict = diff.v1_check(compiler, source)
+        if verdict["verdict"] != "ACCEPT":
+            raise AssertionError(verdict)
+        ran = subprocess.run([str(compiler), "run", source.name], cwd=directory, capture_output=True, timeout=60)
+        if (ran.returncode, ran.stdout, ran.stderr) != (0, expected, b""):
+            raise AssertionError((ran.returncode, ran.stdout, ran.stderr))
+    print(f"{fixture.name}: {expected!r}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=compare_native.__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
-    compare_native(parser.parse_args().compiler)
+    compiler = parser.parse_args().compiler
+    compare_native(compiler)
+    compare_owned_field_writeback(compiler)
