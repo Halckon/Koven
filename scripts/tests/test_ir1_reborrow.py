@@ -1,13 +1,14 @@
 """离线图上单层整值重借的权限和生命周期。"""
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.loan_kernel import ir0_graph as G, ir1_ownership as own
-from scripts.loan_kernel import kernel_differential as diff
+from scripts.loan_kernel import ir1_projected_reborrow as projected, kernel_differential as diff
 
 
 def _span(start):
@@ -153,7 +154,75 @@ class Ir1ReborrowTests(unittest.TestCase):
                 self.assertIn(detail, result.detail)
                 self.assertFalse(result.diagnostics)
 
-    def test_multi_level_reserved_and_projected_reborrows_remain_outside_slice(self):
+    def test_reborrowed_fields_require_disjoint_storage_and_writable_authority(self):
+        for parent, right, access, same, expect in (
+            ("Exclusive", "Var", "Exclusive", False, "accept"),
+            ("Exclusive", "Var", "Exclusive", True, "LOAN_CONFLICT"),
+            ("Shared", "Var", "Exclusive", False, "LOAN_IMMUTABLE"),
+            ("Exclusive", "Val", "Exclusive", False, "LOAN_IMMUTABLE"),
+            ("Shared", "Val", "Shared", True, "accept"),
+        ):
+            with self.subTest(parent=parent, right=right, access=access, same=same):
+                first = G.Place("value", ("left",))
+                second = first if same else G.Place("value", ("right",))
+                graph = _graph(
+                    _block("entry", _access("Init", 1), _begin("parent", parent, 3),
+                           _begin("first", "Shared", 5, parent="parent", place=first),
+                           _begin("second", access, 7, parent="parent", place=second), kind="Call", normal_bb="ret"),
+                    _block("ret", _end("second", 9), _end("first", 11), _end("parent", 13), _access("Move", 15)))
+                graph = replace(graph, ordinary_fields={"Resource": {"left": "Var", "right": right}})
+                result = own.analyze(graph)
+                self.assertEqual("accept" if expect == "accept" else "reject", result.verdict)
+                self.assertEqual(() if expect == "accept" else (own.OwnershipDiagnostic(
+                    expect, "value", _span(7), _span(5) if expect == "LOAN_CONFLICT" else None),), result.diagnostics)
+
+    def test_projected_fixture_graphs_preserve_the_original_diagnostic_offsets(self):
+        for name, diagnostic in (
+            ("distinct-fields", None),
+            ("same-field", own.OwnershipDiagnostic("LOAN_CONFLICT", "held", G.Span(183, 184), G.Span(172, 181))),
+            ("shared-parent", own.OwnershipDiagnostic("LOAN_IMMUTABLE", "held", G.Span(184, 185))),
+            ("val-field", own.OwnershipDiagnostic("LOAN_IMMUTABLE", "held", G.Span(183, 184))),
+        ):
+            with self.subTest(name=name):
+                source = diff.CORPUS / f"projected-reborrow-{name}.ko"
+                result = own.analyze(projected.build_fixture(source, projected.FIXTURES[name]))
+                self.assertEqual(own.OwnershipResult("reject", (diagnostic,)) if diagnostic
+                                 else own.OwnershipResult("accept"), result)
+
+    def test_malformed_projection_cannot_hide_an_overlapping_field(self):
+        for path in (["left"], (["left"],), ("",)):
+            with self.subTest(path=path):
+                graph = _graph(_block("entry", _access("Init", 1), _begin("parent", "Exclusive", 3),
+                    _begin("first", "Shared", 5, parent="parent", place=G.Place("value", ("left",))),
+                    _begin("second", "Exclusive", 7, parent="parent", place=G.Place("value", path))))
+                result = own.analyze(replace(graph, ordinary_fields={"Resource": {"left": "Var"}}))
+                self.assertEqual("invalid-graph", result.verdict)
+
+    def test_projected_fixture_requires_a_class_receiver_and_both_parameter_modes(self):
+        source = diff.CORPUS / "projected-reborrow-distinct-fields.ko"
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / source.name
+            for old, new in (("class Holder", "value class Holder"), ("borrow seen:", "seen:"),
+                             ("inout target:", "borrow target:")):
+                with self.subTest(new=new), self.assertRaises(ValueError):
+                    path.write_text(source.read_text().replace(old, new))
+                    projected.build_fixture(path, projected.FIXTURES["distinct-fields"])
+
+    def test_foreign_missing_or_nested_fields_cannot_supply_a_reborrow(self):
+        for fields, path, expected in (
+            ({"Other": {"id²": "Var"}}, ("id²",), "unsupported"),
+            ({"Resource": {"other": "Var"}}, ("id²",), "unsupported"),
+            ({"Resource": {"id²": "Var"}}, ("id²", "nested"), "unsupported"),
+            ({"Resource": {"id²": "Var"}}, ("id²",), "accept"),
+            ({"Resource": {"id²": "Unknown"}}, ("id²",), "invalid-graph"),
+        ):
+            with self.subTest(fields=fields, path=path):
+                graph = _graph(_block("entry", _access("Init", 1), _begin("parent", "Exclusive", 3),
+                    _begin("child", "Shared", 5, parent="parent", place=G.Place("value", path)),
+                    _end("child", 7), _end("parent", 9)))
+                self.assertEqual(expected, own.analyze(replace(graph, ordinary_fields=fields)).verdict)
+
+    def test_multi_level_reserved_and_undeclared_field_reborrows_remain_outside_slice(self):
         init = _access("Init", 1)
         parent = _begin("parent", "Exclusive", 3)
         shared = _begin("parent", "Shared", 3)

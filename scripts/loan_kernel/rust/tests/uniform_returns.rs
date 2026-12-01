@@ -1,3 +1,5 @@
+mod return_resources;
+
 use std::collections::BTreeMap;
 
 use koven_offline_kernel::Failure;
@@ -37,6 +39,7 @@ fn checked_with_locals(blocks: Vec<Block>, locals: usize) -> Checked {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true
             };
             locals
@@ -95,6 +98,47 @@ fn conditional_consume_keeps_unrelated_cleanup_on_both_arms() {
     check_guarded(
         &graph,
         BTreeMap::from([(3, vec![Always(action(1, 0, 1)), IfOwned(action(0, 0, 0))])]),
+    );
+
+    // .lk 生成图含调用失败边。这里只对齐共同正常出口，owner 名称跨图稳定。
+    let names = ["original", "unrelated"];
+    let mut guards = vec!["guards"];
+    for guarded in &conditional_returns(&graph).unwrap()[&3] {
+        let (kind, action) = match guarded {
+            Always(action) => ("always", action),
+            IfOwned(action) => ("if_owned", action),
+        };
+        guards.extend([kind, names[action.owner]]);
+    }
+    let mut expected = vec![guards.join(" ")];
+    for (label, arm) in [("consume", 1), ("retain", 2)] {
+        let mut line = vec![label];
+        for action in koven_offline_kernel::cleanup::plan_path(&graph, &[0, arm, 3]).unwrap() {
+            line.push(names[action.owner]);
+        }
+        expected.push(line.join(" "));
+    }
+    let generated = std::process::Command::new("python3")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+        .env_remove("PYTHONOPTIMIZE")
+        .args([
+            "-B",
+            "-m",
+            "scripts.loan_kernel.rust.tests.generated_drop_oracle",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(generated.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        expected
     );
 }
 
@@ -315,5 +359,156 @@ fn thirty_independent_conditional_owners_share_one_return_summary() {
     assert_eq!(
         koven_offline_kernel::cleanup::plan_path(&graph, &path),
         Ok(retained)
+    );
+}
+
+type Slots = [Option<ResourceId>; 3];
+
+// 每行直接列出该臂结束时的资源身份，独立于清理器和逐路径计划共用的语句重放。
+fn arm_outcomes(block: BlockId) -> [(Vec<Op>, Slots); 8] {
+    let first = Some(ResourceId {
+        block: 0,
+        init_index: 0,
+    });
+    let second = Some(ResourceId {
+        block: 0,
+        init_index: 1,
+    });
+    let replacement = Some(ResourceId {
+        block,
+        init_index: 1,
+    });
+    [
+        (vec![], [first, second, None]),
+        (vec![Op::Move(0)], [None, second, None]),
+        (vec![Op::Move(1)], [first, None, None]),
+        (vec![Op::Move(0), Op::Move(1)], [None, None, None]),
+        (vec![Op::Move(0), Op::Init(0)], [replacement, second, None]),
+        (vec![Op::Move(1), Op::Init(1)], [first, replacement, None]),
+        (vec![Op::Transfer { from: 0, to: 2 }], [None, second, first]),
+        (vec![Op::Transfer { from: 1, to: 2 }], [first, None, second]),
+    ]
+}
+
+fn expected_join(arms: [&Slots; 3]) -> Option<Vec<GuardedAction>> {
+    let mut actions = vec![];
+    for owner in (0..3).rev() {
+        let slots = arms.map(|row| row[owner]);
+        let mut present = slots.into_iter().flatten();
+        if let Some(resource) = present.next() {
+            if present.any(|other| other != resource) {
+                return None;
+            }
+            let action = Action { owner, resource };
+            actions.push(if slots.contains(&None) {
+                IfOwned(action)
+            } else {
+                Always(action)
+            });
+        }
+    }
+    Some(actions)
+}
+
+#[test]
+fn three_predecessors_preserve_each_return_owners_initialization_identity() {
+    let mut supported = 0;
+    let mut ambiguous = 0;
+    let [left, middle, right] = [3, 4, 5].map(arm_outcomes);
+    for (a, end_a) in &left {
+        for (b, end_b) in &middle {
+            for (c, end_c) in &right {
+                let graph = checked_with_locals(
+                    vec![
+                        block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),
+                        block([], Edge::Branch(3, 4)),
+                        block([], Edge::Branch(5, 6)),
+                        block(a.iter().cloned(), Edge::Goto(7)),
+                        block(b.iter().cloned(), Edge::Goto(7)),
+                        block(c.iter().cloned(), Edge::Goto(7)),
+                        block([Op::Move(1)], Edge::Return),
+                        block([], Edge::Return),
+                    ],
+                    3,
+                );
+                let expected = match expected_join([end_a, end_b, end_c]) {
+                    Some(actions) => {
+                        supported += 1;
+                        Ok(BTreeMap::from([
+                            (6, vec![Always(action(0, 0, 0))]),
+                            (7, actions),
+                        ]))
+                    }
+                    None => {
+                        ambiguous += 1;
+                        Err(Failure::Unsupported(
+                            "return has multiple resource identities for an owner",
+                        ))
+                    }
+                };
+                assert_eq!(
+                    conditional_returns(&graph),
+                    expected,
+                    "前驱 {a:?} / {b:?} / {c:?}"
+                );
+            }
+        }
+    }
+    assert_eq!((supported, ambiguous), (240, 272));
+}
+
+#[test]
+fn reinitialization_keeps_the_owner_but_changes_the_native_drop_identity() {
+    use koven_offline_kernel::cleanup::{Plan, plan_path, verify};
+
+    let graph = checked(vec![
+        block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),
+        block([call(OWN, 0), Op::Init(0)], Edge::Goto(3)),
+        block([], Edge::Goto(3)),
+        block([], Edge::Return),
+    ]);
+    assert_eq!(
+        conditional_returns(&graph),
+        Err(Failure::Unsupported(
+            "return has multiple resource identities for an owner"
+        ))
+    );
+
+    let moved = vec![0, 1, 3];
+    let retained = vec![0, 2, 3];
+    let after_move = plan_path(&graph, &moved).unwrap();
+    let after_retain = plan_path(&graph, &retained).unwrap();
+    // consume 的形参在 join 之前析构。只有两个 join 后的序列来自当前函数的出口。
+    let native = include_str!("../../differential_cases/cleanup-reinitialized-after-join.stdout");
+    let (left, right) = native
+        .strip_prefix("moved\nconsume\noriginal\njoin\n")
+        .unwrap()
+        .split_once("retained\njoin\n")
+        .unwrap();
+    for (actions, output) in [(&after_move, left), (&after_retain, right)] {
+        let names: Vec<_> = actions
+            .iter()
+            .map(
+                |a| match (a.owner, a.resource.block, a.resource.init_index) {
+                    (0, 0, 0) => "original",
+                    (1, 0, 1) => "unrelated",
+                    (0, 1, 1) => "replacement",
+                    _ => panic!("unexpected cleanup action {a:?}"),
+                },
+            )
+            .collect();
+        assert_eq!(names, output.lines().collect::<Vec<_>>());
+    }
+
+    let valid = Plan::from([
+        (moved.clone(), after_move.clone()),
+        (retained.clone(), after_retain.clone()),
+    ]);
+    assert_eq!(verify(&graph, &valid), Ok(()));
+    // 两份候选只有槽 0 的 Init 身份不同，交换后 owner、次数与逆序仍相同。
+    let swapped = Plan::from([(moved, after_retain), (retained, after_move)]);
+    assert_eq!(
+        verify(&graph, &swapped),
+        Err(Failure::Invalid("incorrect resource or owner at return"))
     );
 }

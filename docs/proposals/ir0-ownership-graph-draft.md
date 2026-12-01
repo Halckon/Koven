@@ -153,11 +153,26 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 独立 L0 另用[直接构造的图](../../scripts/tests/test_ir1_reborrow.py)验证单层整值重借。父独占 loan 在所有可达前驱都须有效，才可授予同根的子 Shared 或 Exclusive 权限。子借用的冲突检查仅跳过授予它权限的父 loan，仍检查活跃兄弟。父先结束或父子根不同归错图。`Inout` 重借的返回延续与真实类型化 Unit 的重借输入另行验收。
 
-共享父借用可继续授予同根的单层 Shared。即使调用者的原槽为 `var`，从 Shared 父借用请求 Exclusive 仍报 `LOAN_IMMUTABLE`。[原生对照语料](../../scripts/loan_kernel/differential_cases/shared-parent-reborrow.ko)从同一父借用读取两次，两个固定编译器均输出两次 `original`，接着输出 `done` 和析构的 `original`。把第一次读取改成 `edit(&held)`，两者均在 `&` 报 L0134，两个标签分别指向 `held` 的声明和选中的 `inout` 形参。再将父形参及调用实参改为独占，替换成功，输出顺序为 `original → replacement → done → replacement`。运行 `python3 -m scripts.tests.test_ir1_reborrow --compiler <kovenc>` 可重放三例。多层或带投影的普通重借仍在此切片范围外。
+共享父借用可继续授予同根的单层 Shared。即使调用者的原槽为 `var`，从 Shared 父借用请求 Exclusive 仍报 `LOAN_IMMUTABLE`。[原生对照语料](../../scripts/loan_kernel/differential_cases/shared-parent-reborrow.ko)从同一父借用读取两次，两个固定编译器均输出两次 `original`，接着输出 `done` 和析构的 `original`。把第一次读取改成 `edit(&held)`，两者均在 `&` 报 L0134，两个标签分别指向 `held` 的声明和选中的 `inout` 形参。再将父形参及调用实参改为独占，替换成功，输出顺序为 `original → replacement → done → replacement`。运行 `python3 -m scripts.tests.test_ir1_reborrow --compiler <kovenc>` 可重放三例。该整值基线另有以下一级字段扩展。
+
+[普通字段重借差分](../../scripts/loan_kernel/ir1_projected_reborrow.py)固定于 `169f1dd7eb508dc395c893b0435cfa40b3aa4053`，运行 `python3 -m scripts.loan_kernel.ir1_projected_reborrow --compiler /path/to/kovenc`。宿主给出按普通 class 类型索引的字段声明，图在整值父 loan 的权限内比较子字段路径。两份固定 v1 工件各匹配四例。同次调用可借读 `left` 并借写 `right`；两次访问同一字段报 L0135，只读父借用或只读字段报 L0134。三个拒例均核对编译器主位置和两个标签。变换父权限、两个字段的可写性、两个子借用的权限及第二次借用的字段，64 份源码在每份编译器上均为 21 份接受、43 份拒绝，拒例首个错误码与图一致。类型与字段来自手工见证，多级重借与真实类型化 Unit 仍待验。
+
+两份固定工件对该正例分别执行 `kovenc run`，均退出 2，stdout 为空，原生 lowering 报 `UnsupportedNode`。目前只能重放静态借用结论。
 
 [整值接收者探针](../../scripts/loan_kernel/ir1_receiver_calls.py)对照固定 `kovenc` 与独立图。接收者先取得独占准入并保留权限，实参期间结束的临时共享读允许激活，持续到激活的共享实参和求值期间的整值移动均被拒绝。三例判定一致，两条拒绝均核对冲突实参与接收者的字节区间。另有固定编译器对照和图测试确认，保留前已存在的同根共享 loan 会在创建保留时阻止接收者取得权限。探针限整值可变接收者和普通返回。
 
 [单来源借用返回探针](../../scripts/loan_kernel/ir1_borrow_returns.py)把声明来源、实际返回 Place 与已解析的形参到 loan 映射分别给图。被调方逐条检查可达正常返回。调用方在唯一正常边延续已选实参、建立子 loan 并结束无关实参，最后使用后依次结束子 loan 与来源 loan。固定 `kovenc` 与图在五例中判定一致，三条拒绝同时核对主次锚点。错绑子 loan、漏列参数、延迟结束无关实参或过早结束结果均归错图。当前范围是直接 `Borrow` 参数或其一层字段，以及每臂直接返回的分支。中立语料提供已解析的调用和形参身份，真实类型化 Unit、包装转发和 `Inout` 来源另行取证；旧析构验证和挂起帧布局显式拒绝此类图。
+
+[caller 分支探针](../../scripts/loan_kernel/ir1_caller_branches.py)单独核对返回借用在两臂与合流处的用途。运行 `python3 -m scripts.loan_kernel.ir1_caller_branches --compiler <kovenc>`。中立图由宿主提供已选来源和显式结束点；固定的两份编译器各与图匹配四例。
+
+| caller 控制流 | 固定编译器的静态观测 |
+|---|---|
+| 在一臂建立并使用绑定，另一臂消费来源 | 接受 |
+| 分支前建立绑定，一臂使用，另一臂消费来源 | L0135，主区间 `505..511` |
+| 分支前建立绑定，两臂均使用，合流后消费来源 | L0135，主区间 `529..535` |
+| 一臂消费来源，合流后继续使用绑定 | L0135，主区间 `470..476` |
+
+三个拒例都核对选定实参 `423..429` 及消费形参 `43..56`。中间两例体现固定版本在缺少精细结束点时的保守行为。[回归](../../scripts/tests/test_ir1_borrow_returns.py)为两臂分别提供最后一次使用完成后的结束点时，图接受合流消费；若只在消费臂提前结束而合流处仍要读，图报 `invalid-graph`。原样运行通过静态检查的臂内绑定例时，两份编译器都报告原生 `UnsupportedNode`；仅将消费函数中的 `println(h.name)` 改为 `println("taken")`，两者均依次输出 `borrowed` 和 `taken`。
 
 ### 2.7 A02/A03 定向规则映射与 A07/A08 差分账本
 
@@ -165,7 +180,7 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 |---|---|---|
 | 调用期 loan 与合流 | 按实参源码顺序建立借用。同次调用后续实参移动被借用的根触发冲突，普通返回后可再次移动。图合流时，任一可达前驱上的活跃 loan 都参与冲突判断，公共 `LoanEnd` 在全部可达前驱上验证。见 [调用期 Loan](../guide/10-ownership-borrowing-drop.md#所有者参数绑定与调用期-loan)与[图上 loan 回归](../../scripts/tests/test_ir1_loans.py)。 | 当前 `.lk` 构图覆盖声明明确的直接同步调用及正常返回边。单来源借用返回已有中立图两方对照，真实类型化 Unit 的参数绑定仍待取证。 |
 | 存储生命周期 | CFG 在 `StorageDead` 前结束该存储上的全部 loan，正常返回无遗留活跃借用。缺失的结束标记归错图，用户移动冲突保留为语义拒绝。见 [L0 存储校验](../../scripts/loan_kernel/ir1_ownership.py)。 | 图上存储结束的形状证据和 IR2 的析构义务分开验证。当前结果仅覆盖可达块。 |
-| Place 重叠与类型能力 | `Place` 根与一层普通字段采用前缀重叠。共享字段与整根移动冲突，另一根的移动通过。字段身份及参数类型先由离线构图器查声明。语料中的普通 `class` 按 `MoveOnly` 对照。见 [Place 规则](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵)与 [Copyable 判定](../guide/11-copyability-layout-construction.md#封闭的-copyable-判定)。 | 生产 Place 需要已解析的稳定根和投影身份。索引、投影重借、多层字段、真实 Unit 类型资格和通用能力查询待验。 |
+| Place 重叠与类型能力 | `Place` 根与一层普通字段采用前缀重叠。共享字段与整根移动冲突，另一根的移动通过。字段身份及参数类型先由离线构图器查声明。语料中的普通 `class` 按 `MoveOnly` 对照。见 [Place 规则](../guide/10-ownership-borrowing-drop.md#place-重叠与冲突矩阵)与 [Copyable 判定](../guide/11-copyability-layout-construction.md#封闭的-copyable-判定)。 | 生产 Place 需要已解析的稳定根和投影身份。索引、超出一级普通字段的投影重借、多层字段、真实 Unit 类型资格和通用能力查询待验。 |
 | 输入资格与诊断位置 | 固定编译器使用公开 `kovenc check`，参考 checker 使用固定演算。图端从同一份演算语料独立建立借用事件并分析。两处主次字节锚点在固定编译器和图之间比较，参考 checker 对照规则与源码行。见 [差分运行器](../../scripts/loan_kernel/kernel_differential.py)。 | `.lk` 是有界离线语料。真实 Phase 2 产物接入后还要对照文件、调用身份及同码异因的分类。 |
 
 本节是现有 Loan 切片的 A02/A03 定向复审。Phase A 要求的全量规则矩阵及其他原型的独立深审另有验收范围。
@@ -192,7 +207,21 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 - **备选路径及取舍。** 沿用全程现有事实管线能减少本轮接入工作，跨构造合流仍依赖现有交接表。读取旧计划可复用回归语料，产出的对照证据继承旧计划的筛选与决定。独立图需先验证身份、诊断和释放顺序，才能作为后续裁决输入。
 - **批准与回退边界。** 首切片评审固定语料分母、规则档位、工具链、二进制与原型哈希，登记每项允许差异的裁决、性能测量条件和双宿主结果。生产切片和旧路径退役须等现行准入、独立分析与析构证据和正式 ADR 裁决。出现未解释的安全差异、错图或证据缺报时，暂停该切片切换，由当前生产路径承担权威。
 
-离线首片已在独立 Rust package 上验证结构图、整值所有权、直接同步调用和正常返回路径的清理交接。串联 10 个菱形时所有权仍按 31 个块合流，清理器则输出 1024 条返回路径。可达回边与可能替换资源的 Inout 各有显式范围结果。包装来源、普通字段移出与有限循环实例由 Python 实验和固定编译器分别取证。生产接入仍依赖 J30 和独立 ADR。 [离线切片与重放证据](offline-kernel-development-plan.md)
+在较早的主干 `16b6ca37b7da789a2bb8cb1a4c9ff1518547c4d1` 上，独立 Rust package 可重放下表。输入中的类型、局部、调用和控制流事实由宿主手工提供。
+
+| 要回答的问题 | 已验证的入口与范围 |
+|---|---|
+| 给定 CFG 上，使用或转移整值时是否必定持有资源？ | `ownership::check_flow` 对可达回边求不动点。成功交付可用性结论。无环入口 `graph::validate → ownership::analyze` 另交付可供清理分析使用的 `Checked`。 |
+| 正常返回需要清理哪些资源？ | 对同一无环图，`cleanup::plan` 和 `verify` 覆盖预算内的全部返回路径；`plan_path` 重放一条完整路径；`uniform_returns` 核对同一出口的所有路径均有相同动作。10 个串联菱形有 31 个块，完整计划含 1,024 条返回路径。 |
+| 循环重入后，清理或移交的是哪一次构造？ | `cleanup::trace::replay` 先检查整图可用性，再沿给定的有限返回轨迹区分同一初始化点的各次执行。轨迹验证覆盖该次执行的资源身份、交付和本地返回义务。任意轮数上的全部清理义务仍待验证。 |
+
+在主干 `98d7f37f2b4efa06d1818842674a1899bf143b60` 可重放结构图、整值所有权、直接同步调用和正常返回清理。[离线切片与重放命令](offline-kernel-development-plan.md)
+
+Rust 的 `field_values` 已按宿主提供的声明身份核对一级字段的复制、非 Copyable 字段移出被拒，以及整值交付后的字段访问被拒。一层 Shared 包装已核对被调方各正常返回的字段来源。带回边的整值可用性由工作列表验证，指定有限轨迹可按轮次区分动态资源，核对 Own 交付和显式存储关闭时的析构。两份固定编译器均重放了 0、1、2 轮的原生循环样例。[字段对照](../../scripts/loan_kernel/rust/tests/field_values.rs) · [包装来源](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs) · [循环重放](offline-kernel-development-plan.md#有限循环轨迹的动态资源身份)
+
+旧清理器遇到可能替换资源的不透明 `Inout` 调用时仍报告范围外。固定消费标记的包装变体可原生执行，原始 last-use 正例仍报 `UnsupportedNode`。共同出口的条件析构主例仍报 `ownership analysis contains deferred codegen facts`。在该提交上，字段和包装对照的声明身份由测试宿主给出；真实 Phase 2 输入及跨 Unit 包装仍待验证。生产接入仍需 J30 准入和独立 ADR。[包装原生对照](offline-kernel-development-plan.md#一层-shared-包装的原生对照) · [条件析构对照](#210-同一出口的条件析构验证)
+
+首批差分分母与条件析构的原生工具错误分别见 §2.9、§2.10。
 
 ### 2.9 #518 首批离线切片验收基线
 
@@ -214,7 +243,11 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 
 与 §2.9 的两个独立返回出口相比，本例有唯一的 `join → Return`。`original` 和 `unrelated` 都带 `deinit`，第一臂把 `original` 移交给拥有参数，另一臂保留。独立图仅在保留路径为 `original` 产生清理义务，对 `unrelated` 在两条路径都产生义务。手写候选在 `join` 按声明逆序放置析构动作，`original` 由自己的 `DropFlag` 控制。图级检查接受候选，对错用另一 owner 的标志、移出后未清空标志、漏析构、双析构均给出拒绝。旧 IR2 校验器只核对手写候选，独立路径义务生成在禁用它与旧 checker 时运行。单独的参考演算对照也给出先无条件析构 `unrelated`、再按 `if_owned` 析构 `original` 的计划。重放命令为 `python3 -m unittest scripts.tests.test_ir1_cleanup`。 [图级回归](../../scripts/tests/test_ir1_cleanup.py) · [参考演算语料](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.lk)
 
+Rust 离线回归以 #527 合入点 `6d8c6ed6d25070d8312aa1b9767922661730921a` 的 `cleanup::conditional_returns` 为基线。三个前驱各选八种保留、移出、重新初始化或转移操作，另设一个提前返回。预期直接取自每臂的槽位和资源身份表。512 张图中，240 张在两个出口都得到预期的清理动作与顺序；其余 272 张在合流出口的同一 owner 上可能持有不同初始化点的资源，均报告该身份歧义。该对照验证无环图摘要，原生主例的执行结果另列如下。 [Rust 回归](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
+
 从临时目录对同一 `.ko` 主例运行 `kovenc check` 和 `kovenc run`，§2.9 固定编译器和 `7c90d95cd58c89404e4cf23fe7753bf3974709dd` 重建的主干编译器均以状态 2 结束，报告 `ownership analysis contains deferred codegen facts`。主干对照在 macOS arm64 用 Rust 1.96.0、LLVM 21.1.8 和 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --offline --locked -p lang-cli --bin kovenc` 构建，二进制 SHA-256 为 `f277132aa201610435454bc37f9ee503b17549309c576a5f62e6697dacf0059f`。去掉分支移动、改成两臂都移动、去掉 `deinit` 的三个控制变体在两个编译器上均能原生执行。主例记录为工具错误，未计入 §2.9 的对照分母，析构次数和次序的原生等价尚未验收。本轮新增测试后，本地 Python 3.9 和 3.12 的原型矩阵各通过 337 项。 [Koven 源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko)
+
+将[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko)和[预期输出](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)复制到临时目录，运行 `<kovenc> check cleanup-reinitialized-after-join.ko`、`<kovenc> run cleanup-reinitialized-after-join.ko > actual.stdout`，再用 `cmp actual.stdout cleanup-reinitialized-after-join.stdout` 比对。两份固定编译器都通过这三步。消费臂在 `join` 前析构调用形参中的旧资源；共同出口两次都先析构 `unrelated`，随后分别析构分支中新建的 `replacement` 和入口创建的 `original`。Rust 的 `plan_path` 用各自的初始化点区分这两次清理；只把两条路径上的资源身份对调，`verify` 即拒绝。 [资源身份回归](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
 原生复验保留相同的 `main`，按 `moved` 和 `retained` 两次调用分别观察资源。下表每行都从原始 `.ko` 单独修改，两份固定编译器的 `check` / `run` 退出码一致。成功行仅列 `deinit` 打印的资源名，次序为实际执行次序。
 
@@ -228,6 +261,8 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 | 把 `original` 改为 `var`，在原消费后执行 `original = Resource("replacement")` | 0 / 0 | original → unrelated → replacement | unrelated → original |
 
 两行状态 2 均报告上述 deferred codegen facts。提前返回对照验证了两个独立出口上的次数与次序。重初始化对照验证了原生执行可以在同一出口析构不同初始化点的资源，此情形超出 Rust 单身份条件摘要的表示范围。
+
+在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 

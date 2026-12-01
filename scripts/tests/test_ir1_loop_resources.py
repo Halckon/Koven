@@ -129,6 +129,24 @@ class LoopResourceTests(TestCase):
         broken = replace(graph, blocks={**graph.blocks, "body": replace(body, stmts=stmts)})
         self.assertEqual("reject", loop.replay(broken, path(0)).verdict)
 
+    def test_reachable_block_identity_is_checked_even_on_the_zero_iteration_path(self):
+        graph = fixture()
+        body = replace(graph.blocks["body"], block_id="exit")
+        malformed = replace(graph, blocks={**graph.blocks, "body": body})
+        errors = G.verify_structure(malformed)
+        self.assertEqual(1, len(errors))
+        self.assertTrue(errors[0].startswith("STRUCT_BLOCK_ID:"), errors)
+        self.assertIn("body", errors[0])
+        self.assertIn("exit", errors[0])
+        self.assertEqual(errors, G.verify_ir2_invariants(malformed))
+        self.assertEqual("invalid-graph", ir1_ownership.analyze(malformed).verdict)
+        self.assertEqual("invalid-graph", loop.replay(malformed, path(0)).verdict)
+
+        # 同一错误只存在于不可达块时，原 CFG 和选定路径仍有效。
+        unreachable = replace(graph, blocks={**graph.blocks, "unused": body})
+        self.assertEqual([], G.verify_structure(unreachable))
+        self.assertEqual("accept", loop.replay(unreachable, path(0)).verdict)
+
     def test_path_must_follow_reachable_edges_all_the_way_to_return(self):
         for steps in ((), ("body", "head", "exit"), ("head", "gone"), ("head", "body", "exit"),
                       ("head", "body", "head"), ("head", "exit", "exit")):
@@ -178,6 +196,40 @@ class LoopResourceTests(TestCase):
                 self.assertEqual("accept", result)
                 self.assertEqual({block: 1 for block in blocks}, evaluations)
                 self.assertEqual((3 + 3 * diamonds, 2, 0, len(blocks)), (enqueued, peak, growth, checks))
+
+    def test_long_trace_validates_the_original_graph_once_and_keeps_each_instance(self):
+        graph = fixture()
+        with patch.object(ir1_ownership, "analyze", wraps=ir1_ownership.analyze) as analyze:
+            result = loop.replay(graph, path(128))
+        self.assertEqual("accept", result.verdict, result.detail)
+        self.assertEqual(tuple(range(1, 129)), tuple(drop.resource.occurrence for drop in result.drops))
+        self.assertEqual(1, analyze.call_count)
+        self.assertIs(graph, analyze.call_args.args[0])
+
+    def test_reinitializing_the_transfer_source_keeps_two_distinct_sites_each_round(self):
+        graph = fixture()
+        body = graph.blocks["body"]
+        body = replace(body, stmts=(*body.stmts[:4], body.stmts[1], *body.stmts[4:]))
+        graph = replace(graph, blocks={**graph.blocks, "body": body})
+        result = loop.replay(graph, path(2))
+        expected = tuple(
+            loop.Drop(step, index, owner, loop.Resource("body", site, visit))
+            for visit, step in ((1, 1), (2, 3))
+            for index, owner, site in ((5, "moved", 1), (6, "fresh", 4))
+        )
+        self.assertEqual(("accept", expected), (result.verdict, result.drops))
+
+    def test_overwrite_on_a_selected_iteration_requires_a_complete_path(self):
+        graph = fixture()
+        body = graph.blocks["body"]
+        # 再构造一次 fresh 会覆盖存活实例；零轮路径不会执行这条语句。
+        body = replace(body, stmts=(*body.stmts[:2], body.stmts[1], *body.stmts[2:]))
+        graph = replace(graph, blocks={**graph.blocks, "body": body})
+        self.assertEqual("accept", loop.replay(graph, path(0)).verdict)
+        self.assertEqual("invalid-path", loop.replay(graph, ("head", "body")).verdict)
+        result = loop.replay(graph, path(1))
+        self.assertEqual(("invalid-graph", ()), (result.verdict, result.drops))
+        self.assertIn("fresh", result.detail)
 
     def test_native_observation_includes_the_drop_before_entering_the_next_iteration(self):
         self.assertEqual(
