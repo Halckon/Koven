@@ -456,3 +456,59 @@ fn three_predecessors_preserve_each_return_owners_initialization_identity() {
     }
     assert_eq!((supported, ambiguous), (240, 272));
 }
+
+#[test]
+fn reinitialization_keeps_the_owner_but_changes_the_native_drop_identity() {
+    use koven_offline_kernel::cleanup::{Plan, plan_path, verify};
+
+    let graph = checked(vec![
+        block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),
+        block([call(OWN, 0), Op::Init(0)], Edge::Goto(3)),
+        block([], Edge::Goto(3)),
+        block([], Edge::Return),
+    ]);
+    assert_eq!(
+        conditional_returns(&graph),
+        Err(Failure::Unsupported(
+            "return has multiple resource identities for an owner"
+        ))
+    );
+
+    let moved = vec![0, 1, 3];
+    let retained = vec![0, 2, 3];
+    let after_move = plan_path(&graph, &moved).unwrap();
+    let after_retain = plan_path(&graph, &retained).unwrap();
+    // consume 的形参在 join 之前析构。只有两个 join 后的序列来自当前函数的出口。
+    let native = include_str!("../../differential_cases/cleanup-reinitialized-after-join.stdout");
+    let (left, right) = native
+        .strip_prefix("moved\nconsume\noriginal\njoin\n")
+        .unwrap()
+        .split_once("retained\njoin\n")
+        .unwrap();
+    for (actions, output) in [(&after_move, left), (&after_retain, right)] {
+        let names: Vec<_> = actions
+            .iter()
+            .map(
+                |a| match (a.owner, a.resource.block, a.resource.init_index) {
+                    (0, 0, 0) => "original",
+                    (1, 0, 1) => "unrelated",
+                    (0, 1, 1) => "replacement",
+                    _ => panic!("unexpected cleanup action {a:?}"),
+                },
+            )
+            .collect();
+        assert_eq!(names, output.lines().collect::<Vec<_>>());
+    }
+
+    let valid = Plan::from([
+        (moved.clone(), after_move.clone()),
+        (retained.clone(), after_retain.clone()),
+    ]);
+    assert_eq!(verify(&graph, &valid), Ok(()));
+    // 两份候选只有槽 0 的 Init 身份不同，交换后 owner、次数与逆序仍相同。
+    let swapped = Plan::from([(moved, after_retain), (retained, after_move)]);
+    assert_eq!(
+        verify(&graph, &swapped),
+        Err(Failure::Invalid("incorrect resource or owner at return"))
+    );
+}
