@@ -73,8 +73,8 @@ fn validate_call(
     Ok(())
 }
 
-/// 检查全部块的结构、引用、源码位置及当前支持的类型能力。
-pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
+/// 结构和位置检查覆盖所有块，包括不可达块。
+pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     if input.entry >= input.blocks.len() {
         return Err(Failure::Invalid("invalid entry block"));
     }
@@ -132,6 +132,12 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
             }
         }
     }
+    Ok(())
+}
+
+/// 清理查询只接受需要词法析构的资源槽。
+pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
+    validate_structure(input)?;
     if input
         .locals
         .iter()
