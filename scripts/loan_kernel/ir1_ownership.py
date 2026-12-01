@@ -256,7 +256,7 @@ def _transfer(
     incoming: _State,
     loans: dict[str, _Loan],
     children: dict[str, list[str]],
-    diagnostics: list[OwnershipDiagnostic] | None = None,
+    diagnostics: list[OwnershipDiagnostic] | None = None, *, require_empty_init: bool = False,
 ) -> _State:
     unavailable = set(incoming.unavailable)
     available = set(incoming.may_be_available)
@@ -303,6 +303,8 @@ def _transfer(
                 raise _InvalidGraph(f"{block.block_id}: StorageLive 可能重复开启局部 {name}")
             if stmt.kind != "StorageLive" and name in dead:
                 raise _InvalidGraph(f"{block.block_id}: {stmt.kind} 可能访问未开启的局部 {name}")
+            if require_empty_init and stmt.kind == "Init" and name in available:
+                raise _InvalidGraph(f"{block.block_id}: Init 可能覆盖 {name} 的现有资源")
             if stmt.kind == "LoanBegin" and (stmt.loan in active or stmt.loan in reserved):
                 raise _InvalidGraph(f"{block.block_id}: LoanBegin 可能重复开启借用 {stmt.loan}")
             if stmt.kind == "LoanBegin" and stmt.parent_loan in inactive:
@@ -347,7 +349,7 @@ def _transfer(
                   frozenset(active), frozenset(reserved), frozenset(inactive))
 
 
-def analyze(graph: ir0_graph.OwnershipGraph) -> OwnershipResult:
+def analyze(graph: ir0_graph.OwnershipGraph, *, require_empty_init: bool = False) -> OwnershipResult:
     """在收敛后的可达状态上检查整值存储、转移、移动和同步借用。"""
     errors = ir0_graph.verify_structure(graph)
     if errors:
@@ -392,7 +394,7 @@ def analyze(graph: ir0_graph.OwnershipGraph) -> OwnershipResult:
     diagnostics: list[OwnershipDiagnostic] = []
     try:
         for name, block in blocks.items():
-            outgoing = _transfer(block, incoming[name], loans, children, diagnostics)
+            outgoing = _transfer(block, incoming[name], loans, children, diagnostics, require_empty_init=require_empty_init)
             if block.terminator.kind == "Return":
                 remaining = outgoing.may_be_live & explicit
                 if remaining:
