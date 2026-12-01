@@ -22,3 +22,21 @@ pub mod run_control;
 mod run_control_kani;
 #[cfg(test)]
 mod run_control_tests;
+
+pub mod check_args;
+#[cfg(kani)]
+mod check_args_kani;
+#[cfg(test)]
+mod check_args_tests;
+
+pub mod format_args;
+#[cfg(kani)]
+mod format_args_kani;
+#[cfg(test)]
+mod format_args_tests;
+
+pub mod project_manifest;
+#[cfg(kani)]
+mod project_manifest_kani;
+#[cfg(test)]
+mod project_manifest_tests;
