@@ -71,6 +71,12 @@ def replay(graph: G.OwnershipGraph, path: tuple[str, ...], candidate: tuple[Drop
         resource = Resource(path[init_step], action.resource.init_index, occurrence[init_step])
         drops.append(Drop(int(action.path[-1]), action.statement_index, action.owner, resource))
     expected = tuple(drops)
-    if candidate is not None and candidate != expected:
-        return Replay("invalid-plan", detail=f"本路径需要 {expected!r}，收到 {candidate!r}")
+    if candidate is not None:
+        if candidate != expected:
+            return Replay("invalid-plan", detail=f"本路径需要 {expected!r}，收到 {candidate!r}")
+        # 相等的数值也必须具有事件位置及动态轮次规定的整数类型。
+        for drop in candidate:
+            coordinates = (drop.step, drop.statement_index, drop.resource.init_index, drop.resource.occurrence)
+            if any(type(value) is not int for value in coordinates):
+                return Replay("invalid-plan", detail="步骤、语句、初始化位置及轮次必须是整数")
     return Replay("accept", expected)

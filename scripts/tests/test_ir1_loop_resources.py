@@ -122,6 +122,20 @@ class LoopResourceTests(TestCase):
                 result = loop.replay(graph, steps, proposed)
                 self.assertEqual("invalid-plan", result.verdict, result.detail)
 
+    def test_event_coordinates_must_be_integers_even_when_their_values_compare_equal(self):
+        graph, steps = fixture(), path(1)
+        event, = loop.replay(graph, steps).drops
+        self.assertEqual("accept", loop.replay(graph, steps, (event,)).verdict)
+        for candidate in (
+            replace(event, step=True),
+            replace(event, step=1.0),
+            replace(event, statement_index=float(event.statement_index)),
+            replace(event, resource=replace(event.resource, init_index=True)),
+            replace(event, resource=replace(event.resource, occurrence=1.0)),
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertEqual("invalid-plan", loop.replay(graph, steps, (candidate,)).verdict)
+
     def test_whole_graph_rejected_before_even_the_zero_iteration_path(self):
         graph = fixture()
         body = graph.blocks["body"]
