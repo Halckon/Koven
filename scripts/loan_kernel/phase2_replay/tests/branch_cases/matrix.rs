@@ -68,14 +68,16 @@ fn every_outer_binding_path_reports_its_own_first_error_or_scope_exit() {
     let (_, main) = rest.split_once("}\nfun main").unwrap();
     for before in ACTIONS {
         for left in ACTIONS {
-            for right in ACTIONS {
+            for right in ACTIONS.map(Some).into_iter().chain([None]) {
                 for after in ACTIONS {
                     let mut source = prefix.to_owned();
                     let pre = append(&mut source, "    ", before);
                     source.push_str("    if (flag) {\n");
                     let then_move = append(&mut source, "        ", left);
-                    source.push_str("    } else {\n");
-                    let else_move = append(&mut source, "        ", right);
+                    let else_move = right.and_then(|action| {
+                        source.push_str("    } else {\n");
+                        append(&mut source, "        ", action)
+                    });
                     source.push_str("    }\n");
                     let join = append(&mut source, "    ", after);
                     source.push_str("}\nfun main");

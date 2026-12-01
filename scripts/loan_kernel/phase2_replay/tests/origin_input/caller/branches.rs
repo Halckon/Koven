@@ -33,11 +33,11 @@ impl Source<'_> {
         if self.symbol(*condition)? != guard {
             return Err("if must use the caller guard".into());
         }
-        let other = else_branch.ok_or("requires an explicit else arm")?;
-        Ok(Some([
-            self.arm_statements(*then_branch)?,
-            self.arm_statements(other)?,
-        ]))
+        let other = match else_branch {
+            Some(id) => self.arm_statements(*id)?,
+            None => &[],
+        };
+        Ok(Some([self.arm_statements(*then_branch)?, other]))
     }
 }
 
