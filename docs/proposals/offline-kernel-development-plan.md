@@ -258,6 +258,20 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 在 Python 既有工作列表上计数，带词法资源的循环样例求值 3 个块，#518 的回边拒绝样例求值 7 次、合流状态增长 3 次。循环前串联 1、4、8 个菱形分别求值 6、15、27 次；这些图的最大工作队列均为 2。有限轨迹只证明对应运行。一般循环清理、跨 Unit 包装、生产阶段接入，以及提交生产 ADR 的准入条件留待后续阶段。
 
+### 跨文件 Shared 返回的 v1 静态基线
+
+[双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)将 `Holder` 和 `leaf` 放在 `lib` 包，`app.nameOf` 显式导入两者。从项目副本的根目录运行 `"$KOVENC" --message-format=json check --project project.toml`。每个反例从干净副本只改表中一处。区间均为所在文件内的半开字节区间。
+
+| 输入 | 退出码 | 主诊断 | 声明来源标签 |
+|---|---:|---|---|
+| 原样，两个分支均返回 `leaf(second, source)` | 0 | 无输出 | — |
+| 仅将包装函数最后一行的调用改为 `leaf(source, second)` | 1 | L0162，`src/app/Wrap.ko` 204..224 | 同文件 64..70，即 `source` |
+| 仅将叶函数体的 `selected.name` 改为 `spare.name` | 1 | L0162，`src/lib/Leaf.ko` 131..141 | 同文件 82..90，即 `selected` |
+
+再把两个源文件分别改名为 `src/app/Same.ko` 和 `src/lib/Same.ko`，在各自干净副本重放三例。负例各产生一条诊断，主位置和标签均指向对应包内的完整相对路径，字节区间与表中一致。使用 P0 记录的三份编译器工件（SHA-256 前缀依次为 `4b907093`、`f277132a`、`f581b8de`），每份六次，共 18 次项目静态检查。
+
+离线 Rust 包装来源输入目前只保存单一源码长度。后续跨文件投影须同时核对主诊断与来源标签的文件身份和文件内区间，以上六例作为迁移对照。
+
 ### 一层 Shared 包装的原生对照
 
 以 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko) 为输入，两份 P0 固定编译器都接受静态检查。原样运行均退出 2，stdout 为空，报 `frontend lowering failed with UnsupportedNode`。保留同样的 owner 构造、两次消费和字段打印，即使去掉借用返回函数、将 `println(view)` 改为直接读取字段，仍可观察到相同的工具错误。仅凭这条错误不能定位失败的 lowering 节点。
