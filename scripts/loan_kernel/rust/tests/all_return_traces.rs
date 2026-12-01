@@ -97,7 +97,9 @@ fn each_complete_path_preserves_current_owners_and_event_order_including_the_emp
     ]);
     let actual = trace::all_returns(&cfg).unwrap();
     assert_eq!(actual, expected);
+    let prepared = trace::Replay::new(&cfg).unwrap();
     for (path, events) in actual {
+        assert_eq!(prepared.replay(&path).unwrap(), events);
         assert_eq!(trace::replay(&cfg, &path), Ok(events));
     }
     assert!(matches!(
