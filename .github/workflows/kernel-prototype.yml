@@ -77,6 +77,7 @@ jobs:
             scripts.tests.test_ir1_ownership \
             scripts.tests.test_field_matrix_host \
             scripts.tests.test_field_reborrow_matrix \
+            scripts.tests.test_owned_field_native \
             scripts.tests.test_ir1_reborrow \
             scripts.tests.test_ir1_receiver_calls \
             scripts.tests.test_ir1_straight_line \
