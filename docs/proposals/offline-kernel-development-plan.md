@@ -98,6 +98,20 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 - 清理器在每条返回路径记录当前 owner 和最初的 `Init` 身份。候选漏掉空路径、错绑资源、遗漏、重复或逆序错误均可复现。遇到可达的 `Inout` 调用，所有权检查仍可通过；精确身份清理返回范围外，因为被调方可替换槽内资源。
 - [同图对照](../../scripts/loan_kernel/rust/tests/replay.rs)把同一输入交给两套分析，再逐项检查手写预期。覆盖整值和分支、同步调用及冲突锚点、单一合流出口的清理身份，以及重复初始化在 Python 两个入口下的区别。复审发现的空源转移和同锚点诊断择序均已加入回归。
 
+### 方法接收者在实参求值期间的借用
+
+[Rust 接收者检查](../../scripts/loan_kernel/rust/src/receiver.rs)验证一次已解析的同步 `inout` 方法调用。宿主提供已初始化的整值 Own 根、接收者和实参的根身份，以及实参求值与调用激活的源码位置。入口假定涉及的根没有既有活跃借用，实参只产生一个效果。嵌套调用正常返回时结束的共享借用允许激活；交给外层方法的共享借用持续至该方法返回。同一根在预留期间被移动时立即产生冲突。此查询的成功结果只覆盖本次调用的借用关系。
+
+两份 P0 固定编译器分别运行三个现有 `.ko` 样例。结果与 [Rust 源码锚点测试](../../scripts/loan_kernel/rust/tests/receiver.rs)和 [Python 中立图](../../scripts/loan_kernel/ir1_receiver_calls.py)一致。
+
+| 方法调用 | 实测结果 |
+|---|---|
+| `worker.update(worker.read())` | 内层读取先返回，随后激活接收者，静态检查接受。 |
+| `worker.link(worker)` | 激活时仍持有同根共享借用。L0135 主区间为 `296..302`，接收者区间为 `284..290`。 |
+| `worker.update(consume(worker))` | 实参求值时移动已预留的根。L0135 主区间为 `306..312`，接收者区间为 `284..290`。 |
+
+重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test receiver` 和 `python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler <固定 kovenc>`。原生证据限于 `check`。跨块预留、投影接收者和真实 Phase 2 输入需要另外取证。
+
 ## P2 控制流测量
 
 [测量入口](../../scripts/loan_kernel/rust/examples/measure_cfg.rs)使用两槽、一个词法资源和串联菱形。每个左臂执行两次整值转移，右臂直接合流。在上述 manifest 上运行 `cargo run --release --locked --offline --example measure_cfg`。下表为 macOS arm64、Rust 1.96.0、七次独立进程的中位数。计时从手写输入构造完毕时开始，仅供这一组图重放比较。
@@ -142,6 +156,14 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 若某个槽只在部分路径持有资源，`cleanup::conditional_returns(&checked)` 可按返回块交付条件动作。每条持有路径须指向同一初始化点。调用方按当前 owner 的占用情况执行 `IfOwned`，始终持有的槽执行 `Always`，两类动作一起按逆声明序排列。若同一槽在出口可能持有两个不同的初始化身份，查询报告范围外。30 个槽各自经过一次独立条件消费时，91 块图有 2³⁰ 条返回路径，回归核对了一个出口的 30 个条件动作，以及选定路径实际保留的 15 个资源。运行时标志的生成和更新仍待验证。 [原生对照](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
 
+### 同一返回槽的多个初始化来源
+
+`cleanup::return_resources(&checked)` 按出口和 owner 汇总所有可能的初始化点，并报告到达该出口的每条路径是否都持有资源。合流取来源并集，整值转移保留来源，消费移除当前槽。只有查询来源时才保留完整集合。各槽独立汇总，要确定某条具体路径上实际持有的资源组合，可用 `plan_path` 重放。
+
+同一槽经过 30 次可选重初始化，有 2³⁰ 条路径和 31 个可能的初始化点。定向回归核对了这 31 个身份及全路径持有，完整路径计划则命中 4096 个路径前缀预算。重放命令为 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_resources::`。 [来源查询回归](../../scripts/loan_kernel/rust/tests/return_resources/mod.rs)
+
+在已有重初始化原生对照中，一臂消费原资源后构造替代资源，另一臂保留原资源。两份固定编译器的 `check` 和 `run` 均成功，10 行输出与冻结结果逐字节一致。共同出口先释放无关资源，随后分别释放替代资源或原资源。原始单臂消费主例的原生缺口继续记在 §2.10。 [重初始化样例与预期](https://github.com/Halckon/Koven/tree/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases) · [条件析构主例](ir0-ownership-graph-draft.md#210-同一出口的条件析构验证)
+
 ## 一层 Shared 包装的被调方来源
 
 Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核对该字段的实例化归属与结果类型，并对照 leaf 声明的来源形参。对 wrapper 的一或两个正常返回，按每个调用的实参位置映射这同一个字段。全部返回都符合各自的 `from` 声明时，才交付 wrapper 的来源证明。两个 Shared 实参可引用同一个 wrapper 形参。资料由宿主手工给定，包括稳定字段、借用形参身份和完整出口集。
@@ -153,6 +175,12 @@ Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核
 ```sh
 python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 ```
+
+### caller 的正常返回与最后使用
+
+`return_origin::caller::check` 消费前述被调方证明，宿主将调用关联到已验证的 wrapper，内核在正常返回边把所选形参映射到 caller 的具体实参和 owner。验证限于单个显式绑定及完整的直线使用序列，移动均为传给已解析 Own 形参的具名 MoveOnly 整值。输入提供每次使用所在的完整语句和显式终止边；零使用绑定的终止边位于 initializer 完成处。同一条只读调用中多次出现绑定时，各实参按源码顺序检查，借用持续到整条调用完成。无关 Shared 实参的调用期借用在正常返回后结束，两个实参指向同一 owner 时仍保留被选中位置的身份。
+
+[真实来源与字节锚点对照](../../scripts/loan_kernel/rust/tests/wrapper_origins.rs)在标准 last-use 样例中核对 `view` 使用后的语句结束位置 460，此后可移动来源。活跃期间移动来源命中 L0135，主区间 `436..442`，来源实参 `409..415`，消费形参 `43..56`。两份固定编译器都接受去掉唯一使用的变体。将来源改为第二个形参并让两个实参引用同一 owner，编译器均将冲突关联到第二处 `417..423`。在成功样例最后再消费一次来源则均命中 L0131，主区间 `493..499`，此前移动 `473..479`，消费形参 `43..56`。这些是静态 `check` 证据。通用 CFG 活性推导与前述原生 lowering 缺口分别保留。
 
 ## P2 扩展证据与迁移边界
 
@@ -232,6 +260,33 @@ cargo run --quiet --locked --offline --example trace_scoped_loop |
 [定向回归](../../scripts/loan_kernel/rust/tests/scoped_storage.rs)同时验证了混入上一轮身份会被拒绝、交给 Own 形参后关闭空槽不重复析构，以及条件初始化路径的清理差异。后两项属于中立输入测试。原生观测只覆盖上述固定样例。
 
 独立具体状态解释器比较 150,000 张小图，覆盖 467,272 个具体状态，其中 87,160 张图没有可达 Return。整图判定、69,922 条选定正常路径的结果及旧 DAG 入口的适用边界均与 Rust 一致。
+
+### 显式存储寿命的全部无环返回路径
+
+`cleanup::trace::all_returns(&input)` 将每条完整块路径映射到按执行顺序排列的事件。路径中途的整值交付和存储关闭都保留语句位置、当前 owner 和初始化点；返回时记录根槽的清理义务。没有事件的路径也有独立条目。结构校验覆盖不可达块。入口仅沿可达边检查环，对可达图完成所有权检查，再按全图路径预算和调用效果预检。可达的不透明 Inout 会使整个查询报告范围外。旧 `graph::validate → analyze → plan` 继续限定于只需要返回动作的输入。
+
+入口与返回都计入 4096 个路径前缀的预算。十个串联菱形中，每个左臂构造并在离域时清理一个资源，同时一个根资源活到出口。实测得到 1024 条路径、21504 个路径键块编号和 6144 条事件。第十一个菱形在枚举前报告超限。前缀预算限制控制流展开规模，每块的语句数和实际输出事件量另计。运行 `cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test all_return_traces` 可重放这些边界。 [定向回归](../../scripts/loan_kernel/rust/tests/all_return_traces.rs)
+
+对固定的嵌套词法作用域样例，手写图自动枚举出提前返回与正常返回两条路径。依照源码调用次序，将事件对齐到打印位置，两份固定编译器的 15 行原生输出均逐字节吻合。调换提前返回臂的两个关闭点后，输出顺序对照失败。此例以宿主已提供的存储边界为输入。 [中立图与打印位置](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/rust/tests/nested_exits.rs) · [原生源码](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)
+
+在包含本入口的临时检出中，以下命令取出固定样例的测试和预期。它保留原测试的资源、打印位置及关闭顺序变异，将两条手工指定的单路径查询换成一次全图查询，再按源码调用顺序读取结果。固定样例提交需在本地 Git 对象库中可读。
+
+```sh
+git restore --source=10e292bbe3f934c9af6302657b5d5572810f4a2f -- \
+  scripts/loan_kernel/rust/tests/nested_exits.rs \
+  scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout
+python3 - <<'PYTHON'
+from pathlib import Path
+test = Path("scripts/loan_kernel/rust/tests/nested_exits.rs")
+source = test.read_text()
+loop = "    for path in [&[0, 2, 3, 4][..], &[0, 1]] {"
+single = "trace::replay(cfg, path).unwrap()"
+assert source.count(loop) == source.count(single) == 1
+source = source.replace(loop, "    let mut traces = trace::all_returns(cfg).unwrap();\n    assert_eq!(traces.len(), 2);\n" + loop)
+test.write_text(source.replace(single, "traces.remove(path).unwrap()"))
+PYTHON
+cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test nested_exits
+```
 
 ## 嵌套作用域的正常离域与提前返回
 

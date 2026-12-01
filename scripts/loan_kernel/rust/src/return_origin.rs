@@ -1,5 +1,7 @@
 //! 一层具名包装的 Shared 返回来源。宿主给出已解析的形参、稳定字段和所有正常返回。
 //! 类型及字段按本份输入的表项编号；形参身份是其所在函数的借用形参下标。
+pub mod caller;
+
 use crate::Failure;
 use crate::input::{Mode, Span, TypeClass};
 

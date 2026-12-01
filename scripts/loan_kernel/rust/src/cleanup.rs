@@ -5,7 +5,7 @@ use crate::Failure;
 use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResourceId {
     pub block: BlockId,
     pub init_index: usize,
@@ -20,8 +20,10 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+mod origins;
 pub mod trace;
 mod uniform;
+pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
@@ -30,13 +32,11 @@ type Owners = BTreeMap<LocalId, ResourceId>;
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
 const MAX_PATH_PREFIXES: usize = 4096;
 
-fn check_profile(checked: &Checked) -> Result<(), Failure> {
-    let graph = checked.graph();
-    let input = graph.input();
+fn check_profile(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut paths = vec![0; input.blocks.len()];
     paths[input.entry] = 1;
     let mut budget = MAX_PATH_PREFIXES;
-    for &id in graph.order() {
+    for &id in order {
         let count = paths[id];
         budget = budget.checked_sub(count).ok_or(Failure::Unsupported(
             "cleanup exceeds the 4096 reachable path-prefix budget",
@@ -138,30 +138,45 @@ fn replay_events<T>(
 }
 
 /// 逐路径重放已检查的操作。在分支处分离持有状态，单后继直接沿用当前路径和状态。
-fn visit_returns(
-    checked: &Checked,
-    mut at_return: impl FnMut(&[BlockId], &Owners) -> Result<(), Failure>,
+fn visit_returns<S: Clone>(
+    input: &Input,
+    order: &[BlockId],
+    entry: S,
+    mut visit_block: impl FnMut(usize, BlockId, &mut S) -> Result<(), Failure>,
+    mut at_return: impl FnMut(Vec<BlockId>, S) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    check_profile(checked)?;
-    let input = checked.graph().input();
-    let mut pending = vec![(input.entry, Vec::new(), Owners::new())];
-    while let Some((mut id, mut path, mut owners)) = pending.pop() {
+    check_profile(input, order)?;
+    let mut pending = vec![(input.entry, Vec::new(), entry)];
+    while let Some((mut id, mut path, mut state)) = pending.pop() {
         loop {
+            visit_block(path.len(), id, &mut state)?;
             path.push(id);
-            let block = &input.blocks[id];
-            replay_block(input, id, &mut owners)?;
-            let mut successors = block.edge.successors();
+            let mut successors = input.blocks[id].edge.successors();
             let Some(next) = successors.next() else {
-                at_return(&path, &owners)?;
+                at_return(path, state)?;
                 break;
             };
             if let Some(other) = successors.next() {
-                pending.push((other, path.clone(), owners.clone()));
+                pending.push((other, path.clone(), state.clone()));
             }
             id = next;
         }
     }
     Ok(())
+}
+
+fn visit_return_owners(
+    checked: &Checked,
+    at_return: impl FnMut(Vec<BlockId>, Owners) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let graph = checked.graph();
+    visit_returns(
+        graph.input(),
+        graph.order(),
+        Owners::new(),
+        |_, id, owners| replay_block(graph.input(), id, owners),
+        at_return,
+    )
 }
 
 fn return_actions(owners: &Owners) -> Vec<Action> {
@@ -206,8 +221,8 @@ pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Fai
 
 pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
     let mut plan = Plan::new();
-    visit_returns(checked, |path, owners| {
-        plan.insert(path.to_vec(), return_actions(owners));
+    visit_return_owners(checked, |path, owners| {
+        plan.insert(path, return_actions(&owners));
         Ok(())
     })?;
     Ok(plan)
@@ -216,9 +231,9 @@ pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
 /// 从 Checked 重建每个出口的 owner 表，直接验证候选动作与该路径的义务。
 pub fn verify(checked: &Checked, candidate: &Plan) -> Result<(), Failure> {
     let mut verified_paths = 0;
-    visit_returns(checked, |path, owners| {
+    visit_return_owners(checked, |path, owners| {
         let actions = candidate
-            .get(path)
+            .get(&path)
             .ok_or(Failure::Invalid("missing return path"))?;
         if actions.len() != owners.len() {
             return Err(Failure::Invalid("incorrect cleanup count on return path"));

@@ -139,14 +139,18 @@ def _validate_slice(
                 if stmt.loan in loans:
                     return OwnershipResult("invalid-graph", detail=f"{name}: LoanBegin ID {stmt.loan} 重复声明")
                 fields = stmt.place.projections
-                if len(fields) > 1 or (fields and stmt.loan_kind != "Shared"):
+                projected_child = stmt.parent_loan is not None and stmt.loan_kind == "Exclusive"
+                if len(fields) > 1 or (fields and stmt.loan_kind != "Shared" and not projected_child):
                     unsupported = unsupported or f"{name}: LoanBegin 超出同步借用切片"
                 local = graph.locals[stmt.place.root]
                 if stmt.loan_kind in ("Exclusive", "Reserved") and local.mutability not in ("Val", "Var"):
                     return OwnershipResult("invalid-graph", detail=f"{name}: LoanBegin 可变性标记无效")
                 if stmt.loan_kind == "Reserved" and (local.mutability != "Var" or stmt.parent_loan is not None):
                     unsupported = unsupported or f"{name}: Reserved 仅支持无父借用的可变整值中立槽"
-                loans[stmt.loan] = _Loan(stmt.place, stmt.loan_kind, stmt.span, local.mutability == "Var", stmt.parent_loan)
+                mutable = local.mutability == "Var"
+                if fields:
+                    mutable = graph.ordinary_fields.get(local.ty, {}).get(fields[0]) == "Var"
+                loans[stmt.loan] = _Loan(stmt.place, stmt.loan_kind, stmt.span, mutable, stmt.parent_loan)
                 continue
             if stmt.kind in ("LoanEnd", "LoanActivate", "LoanUse"):
                 if (stmt.place is not None or stmt.local or not stmt.loan or stmt.loan_kind
@@ -196,8 +200,12 @@ def _validate_slice(
         if parent.place.root != loan.place.root:
             return OwnershipResult("invalid-graph", detail=f"LoanBegin {loan_id} 与父借用须为同根")
         if (parent.kind not in ("Shared", "Exclusive") or parent.parent is not None
-                or parent.place.projections or loan.place.projections):
-            unsupported = unsupported or f"LoanBegin {loan_id} 超出单层整值重借切片"
+                or parent.place.projections or len(loan.place.projections) > 1):
+            unsupported = unsupported or f"LoanBegin {loan_id} 超出单层重借切片"
+        elif loan.place.projections:
+            ty = graph.locals[loan.place.root].ty
+            if loan.place.projections[0] not in graph.ordinary_fields.get(ty, {}):
+                unsupported = unsupported or f"LoanBegin {loan_id} 缺少普通 class 的字段声明"
     for name, local in sorted(graph.locals.items()):
         if graph.borrow_return is not None:
             if local.mode != "Borrow" or local.scope or local.is_temp:
@@ -231,7 +239,10 @@ def _check_access(
 ) -> OwnershipDiagnostic | None:
     if stmt.kind == "LoanBegin" and stmt.loan_kind == "Exclusive":
         # 重借的权限来自直接父借用；即使调用者的槽可变，Shared 形参仍只能只读转借。
-        writable = loans[stmt.loan].mutable if stmt.parent_loan is None else loans[stmt.parent_loan].kind == "Exclusive"
+        loan = loans[stmt.loan]
+        writable = loan.mutable
+        if loan.parent is not None:
+            writable = loans[loan.parent].kind == "Exclusive" and (not loan.place.projections or loan.mutable)
         if not writable:
             return OwnershipDiagnostic("LOAN_IMMUTABLE", local, stmt.span)
     if stmt.kind in ("Move", "Transfer", "LoanBegin") and local in unavailable:
