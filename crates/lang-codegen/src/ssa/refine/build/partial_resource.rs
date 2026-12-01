@@ -570,9 +570,7 @@ impl Builder<'_, '_> {
         statement: lang_frontend::type_checking::UnitStatementId,
         condition: lang_frontend::type_checking::UnitExpressionId,
         body: lang_frontend::ast::StatementId,
-        header: BlockRef,
-        body_block: BlockRef,
-        exit: BlockRef,
+        [header, body_block, exit]: [BlockRef; 3],
         span: Span,
     ) -> Result<(), LoweringError> {
         let Some(proof) = self

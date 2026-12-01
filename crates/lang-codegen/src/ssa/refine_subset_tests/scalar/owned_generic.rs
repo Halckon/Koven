@@ -118,9 +118,8 @@ fn ordinary_concrete_owner_return_preserves_actual_input_after_an_independent_en
             let owners = main
                 .instructions
                 .iter()
-                .filter_map(|row| {
-                    matches!(row.operation, Operation::HeapAllocate { .. }).then(|| row.results[0])
-                })
+                .filter(|row| matches!(row.operation, Operation::HeapAllocate { .. }))
+                .map(|row| row.results[0])
                 .collect::<Vec<_>>();
             assert_eq!(owners.len(), block.parameters.len());
             let calls = main

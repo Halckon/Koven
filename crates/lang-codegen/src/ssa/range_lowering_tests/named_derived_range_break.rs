@@ -173,7 +173,7 @@ fn assert_exact_derived_loop(transfer: &str) {
                     assert_eq!(span.source_id(), app_id);
                     assert_eq!(sources.slice(span), Ok("stop != true"));
                     assert_eq!(
-                        usize::try_from(span.start()).unwrap(),
+                        span.start(),
                         source.find("if(stop != true){block { return }}").unwrap() + "if(".len()
                     );
                     continue;

@@ -105,9 +105,7 @@ impl Builder<'_, '_> {
                 statement,
                 self.unit(condition),
                 loop_body,
-                header,
-                body_block,
-                finished,
+                [header, body_block, finished],
                 span,
             )?;
             let reached = self.statement(loop_body)? != Lowered::Diverged;

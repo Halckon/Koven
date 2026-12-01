@@ -90,7 +90,7 @@ fun entry(): Unit {
 }
 "#;
 
-    let lower = |provider, reverse, loop_refined| {
+    let lower = |provider, reverse| {
         let (result, mut routes) = routes_with_sibling(caller, provider, reverse);
         let program = result.expect("cross-file resource writeback must lower");
         crate::ssa::verify::verify_program(&program).expect("ownership and SSA verification");
@@ -123,26 +123,19 @@ fun entry(): Unit {
         }
         assert!(routes.contains(&entry.name), "{routes:?}");
         assert!(routes.contains(&change.name), "{routes:?}");
-        assert_eq!(
-            routes.contains(&loop_messages.name),
-            loop_refined,
-            "{routes:?}"
-        );
+        assert!(routes.contains(&loop_messages.name), "{routes:?}");
         routes.sort();
         (render_program(&program), routes)
     };
-    assert_eq!(lower(provider, false, true), lower(provider, true, true));
-    // A real Break edge lacks the normal fallthrough/cleanup-only contract.
+    assert_eq!(lower(provider, false), lower(provider, true));
+    // A terminal Break uses its own checked provider exit rather than exhaustion.
     let break_provider = provider.replace("{ println(s) }", "{ println(s); break }");
     assert_ne!(break_provider, provider);
-    assert_eq!(
-        lower(&break_provider, false, false),
-        lower(&break_provider, true, false)
-    );
+    assert_eq!(lower(&break_provider, false), lower(&break_provider, true));
 }
 
 #[test]
-fn nullable_float_equality_uses_both_routes_and_guards_payload_reads() {
+fn nullable_float_equality_guards_payload_reads_with_and_without_break() {
     for (source, refined) in [
         ("fun f(a: Double?, b: Double): Boolean = a == b", Some(true)),
         (
@@ -160,7 +153,7 @@ fn nullable_float_equality_uses_both_routes_and_guards_payload_reads() {
         break
     }
 }"#,
-            Some(false),
+            Some(true),
         ),
     ] {
         let (program, routed) = route(source);

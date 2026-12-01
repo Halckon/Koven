@@ -326,8 +326,8 @@ fn admitted(
                 return None;
             }
             symbol(first.source, fact.binding())?;
-            if let Some(branch) = first.break_ {
-                if typed
+            if let Some(branch) = first.break_
+                && (typed
                     .expression_type(id(branch.condition))
                     .and_then(|ty| typed.types().get(ty))
                     != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
@@ -338,10 +338,9 @@ fn admitted(
                     || !matches!(
                         ast.expressions().get(branch.condition).ok()?.payload(),
                         Expression::Name
-                    )
-                {
-                    return None;
-                }
+                    ))
+            {
+                return None;
             }
             let element = evidence
                 .get(&stmt(first.iteration))?

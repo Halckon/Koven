@@ -1,5 +1,9 @@
 //! Literal Array mixed jumps and Unit returns close exact bindings and owners.
 
+#[path = "literal_array_exits/computed_factory.rs"]
+mod computed_factory;
+use computed_factory::assert_computed_factory_argument;
+
 #[test]
 fn literal_integer_array_mixed_jumps_publish_exact_cleanup_on_refine() {
     use crate::ssa::{
@@ -330,27 +334,28 @@ fun main(): Unit {
     f(false, false)
     println("done")
 }"#;
+    const OUTPUT: &[u8] =
+        b"make\none\ntwo\nbetween\nmake\none\ntail\ntwo\ntail\nthree\ntail\ndone\n";
+    let computed = format!(
+        "fun pick(): Boolean = true\n{}",
+        SOURCE.replace("make(true)", "make(pick())")
+    );
     for rooted in [false, true] {
         assert_array_unit_return(
             SOURCE,
             true,
             rooted,
-            Some(b"make\none\ntwo\nbetween\nmake\none\ntail\ntwo\ntail\nthree\ntail\ndone\n"),
+            Some(OUTPUT),
+            ArrayProducer::LiteralFactory,
+        );
+        assert_array_unit_return(
+            &computed,
             true,
+            rooted,
+            Some(OUTPUT),
+            ArrayProducer::ComputedFactory,
         );
     }
-    let computed = format!(
-        "fun pick(): Boolean = true\n{}",
-        SOURCE.replace("make(true)", "make(pick())")
-    );
-    let (result, refined) = super::route(&computed);
-    assert!(
-        !refined,
-        "the actual computed Value operand has no literal proof"
-    );
-    let program = result.expect("legal Compatibility control");
-    crate::ssa::verify::verify_program(&program).unwrap();
-    crate::llvm::render_verified_program(&program).unwrap();
 }
 
 fn assert_literal_array_unit_return(
@@ -359,7 +364,20 @@ fn assert_literal_array_unit_return(
     rooted: bool,
     stdout: Option<&[u8]>,
 ) {
-    assert_array_unit_return(source_text, mixed, rooted, stdout, false);
+    assert_array_unit_return(
+        source_text,
+        mixed,
+        rooted,
+        stdout,
+        ArrayProducer::LiteralArray,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum ArrayProducer {
+    LiteralArray,
+    LiteralFactory,
+    ComputedFactory,
 }
 
 fn assert_array_unit_return(
@@ -367,8 +385,9 @@ fn assert_array_unit_return(
     mixed: bool,
     rooted: bool,
     stdout: Option<&[u8]>,
-    factory: bool,
+    producer: ArrayProducer,
 ) {
+    let factory = !matches!(producer, ArrayProducer::LiteralArray);
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
@@ -564,10 +583,19 @@ fn assert_array_unit_return(
         };
         let before = instructions(function, call.block).unwrap();
         let dispatch_at = before.iter().position(|row| row.id == call.id).unwrap();
-        assert!(before[..dispatch_at].iter().any(|row| {
-            row.results.as_slice() == [*argument]
-                && row.operation == Operation::Constant(ScalarConstant::Boolean(true))
-        }));
+        match producer {
+            ArrayProducer::LiteralFactory => assert!(before[..dispatch_at].iter().any(|row| {
+                row.results.as_slice() == [*argument]
+                    && row.operation == Operation::Constant(ScalarConstant::Boolean(true))
+            })),
+            ArrayProducer::ComputedFactory => assert_computed_factory_argument(
+                &program,
+                function,
+                &before[..dispatch_at],
+                *argument,
+            ),
+            ArrayProducer::LiteralArray => unreachable!("not a factory"),
+        }
         let [owner @ EntityId::Value(_)] = call.results.as_slice() else {
             panic!("actual owned factory result");
         };

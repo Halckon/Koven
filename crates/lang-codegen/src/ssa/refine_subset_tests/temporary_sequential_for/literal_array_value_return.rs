@@ -47,9 +47,8 @@ fn factory_int_array_separates_argument_cleanup_from_element_value_return() {
 
     let named = worker.replace("make(7, 8)", "make(7, next = 8)");
     assert_ne!(named, worker);
-    let (lowered, routed) = super::route(&format!("{FACTORY}\n{named}"));
-    assert!(!routed, "a named argument is outside the positional proof");
-    verify_program(&lowered.expect("legal Compatibility control")).unwrap();
+    // The named operand must keep the same actual producer and early-exit cleanup.
+    assert_int_value_return(&format!("{FACTORY}\n{named}\n{DRIVER}"), true);
 }
 
 fn assert_int_value_return(source: &str, factory: bool) {

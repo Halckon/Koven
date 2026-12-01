@@ -754,7 +754,7 @@ fn nullable_heap_transport_drops_conditional_resource_at_actual_common_exit() {
     fn resource(module: &mut Module, name: &str, output: &str) -> (SsaTypeId, SsaTypeId) {
         let owner = module.declare_heap_owner(name).unwrap();
         let payload = module
-            .add_aggregate_type(&format!("{name}.fields"), vec![])
+            .add_aggregate_type(format!("{name}.fields"), vec![])
             .unwrap();
         module.define_heap_owner(owner, payload).unwrap();
         let receiver = EntityType::Loan {
@@ -762,7 +762,7 @@ fn nullable_heap_transport_drops_conditional_resource_at_actual_common_exit() {
             target: owner,
         };
         let deinit = module
-            .add_instance_function(&format!("{name}.deinit"), receiver, vec![], origin())
+            .add_instance_function(format!("{name}.deinit"), receiver, vec![], origin())
             .unwrap();
         let body = module.function_mut(deinit).unwrap();
         let entry = body.add_block(vec![receiver], origin()).unwrap();

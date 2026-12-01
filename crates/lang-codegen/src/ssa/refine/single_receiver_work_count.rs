@@ -867,13 +867,16 @@ fn invariant_loop_emission_admits_each_binding_row_once() {
 
 #[test]
 fn named_class_double_borrow_builds_one_exact_loan_index_and_rejects_duplicates() {
-    fn measure(n: usize) -> (usize, Counts) {
+    fn measure(n: usize, borrows: usize) -> (usize, Counts) {
         let mut text = String::from("class Node {}\nfun inspect(node: Node): Unit {}\n");
+        text.push_str("fun marker(): Unit {}\n");
         for i in 0..n.max(1) {
             let statements = if n == 0 {
-                "inspect(node); inspect(node); inspect(node)"
+                // The final operation is not a borrow of the same owner:
+                // this must not enroll the function in the bounded sequence.
+                "inspect(node); inspect(node); marker()".to_owned()
             } else {
-                "inspect(node); inspect(node)"
+                vec!["inspect(node)"; borrows].join("; ")
             };
             writeln!(text, "fun run{i}(own node: Node): Unit {{ {statements} }}").unwrap();
         }
@@ -931,19 +934,19 @@ fn named_class_double_borrow_builds_one_exact_loan_index_and_rejects_duplicates(
         (loans.len(), counts)
     }
 
-    let (_, none) = measure(0);
+    let (_, none) = measure(0, 0);
     assert_eq!(none.exact_call_loan_index_rows, 0);
     assert_eq!(none.exact_call_loan_queries, 0);
-    for n in [8, 16] {
-        let (loans, counts) = measure(n);
+    for (n, borrows) in [(8, 2), (16, 2), (8, 3)] {
+        let (loans, counts) = measure(n, borrows);
         assert_eq!(
             counts.exact_call_loan_index_rows, loans,
             "one Unit index build"
         );
         assert_eq!(
             counts.exact_call_loan_queries,
-            2 * n,
-            "two exact lookups per function"
+            borrows * n,
+            "one lookup per actual borrow"
         );
     }
 }
