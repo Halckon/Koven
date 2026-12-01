@@ -206,7 +206,15 @@ python3 -m scripts.loan_kernel.field_reborrow_matrix --compiler /path/to/kovenc
 
 128 份位置及倒序具名源码分别产生 52 例接受、52 例 L0134 和 24 例 L0135。P0 两份工件及较早的 `bff0be0e` 工件与 Rust 对全部用例的首诊断、主位置、来源、所选形参和额外错误数逐例吻合。三个工件各报告 12 条额外错误；Rust 仅交付首条。另用 [#562](https://github.com/Halckon/Koven/pull/562) 的 Python 中立图对同一批源文件核对判定、主位置和冲突来源，结果一致。原有 64 和 192 份父借用源码仍各自单独计数。
 
-固定上述工具，分别从 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `2c84731f66147e5201668ac6975da8e7181c12aa` 取前端源码，干净构建并执行宿主全套测试，各通过 31 项。CI 的 `--owned --rust-only` 检查冻结对照与 Rust 的首条结果。运行时字段写回沿用 #562 的独立原生程序；经父借用再写字段和 #519 条件析构仍保留各自的原生缺口。
+固定上述工具，分别从 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `2c84731f66147e5201668ac6975da8e7181c12aa` 取前端源码，干净构建并执行宿主全套测试，各通过 31 项。CI 的 `--owned --rust-only` 检查冻结对照与 Rust 的首条结果。[#562](https://github.com/Halckon/Koven/pull/562) 的独立原生程序另在调用方读取写回字段和兄弟字段。
+
+### 在同一份源码上观察字段写回
+
+检出工具提交 `8224f334ed86639a5b2d72d8d559e6ded80468f9`，从仓库根目录运行 `python3 -m scripts.loan_kernel.owned_field_native --compiler /path/to/kovenc`。每组八例覆盖 `val`／`var` 本地根、位置／倒序具名实参，以及读左写右／读右写左。Rust 宿主检查调用点；同一份源文件再由指定编译器执行 `check` 和 `run`。两组有序源码摘要和预期输出固定在[重放测试](../../scripts/tests/test_owned_field_native.py)。
+
+普通对象在被调函数内打印读取字段、写入前的目标字段、写入后的目标字段和再次读取的兄弟字段。第二组对象在作用域退出时由 `deinit` 追加打印 `drop`、`this.left` 和 `this.right`。读左写右的末三行是 `drop / left / written`，反向则是 `drop / written / right`。三个固定工件各 16/16，原生退出 0、stderr 为空，所有输出逐字节吻合。退出时的字段值和析构次数取自实际运行；这 48 次原生运行使用本机固定工件，原型 CI 对这个入口运行单元测试。
+
+这批源码只包含直线正常退出。在三个工件上另跑 #519 的原始 `cleanup-conditional-after-join.ko`，六次 `check`／`run` 都退出 2，仍报 `ownership analysis contains deferred codegen facts`。经 `inout` 父借用再写字段的原生缺口也继续单独记录。
 
 ## P2 扩展证据与迁移边界
 
