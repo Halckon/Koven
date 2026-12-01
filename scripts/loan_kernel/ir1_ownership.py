@@ -140,8 +140,7 @@ def _validate_slice(
                 if stmt.loan in loans:
                     return OwnershipResult("invalid-graph", detail=f"{name}: LoanBegin ID {stmt.loan} 重复声明")
                 fields = stmt.place.projections
-                projected_child = stmt.parent_loan is not None and stmt.loan_kind == "Exclusive"
-                if len(fields) > 1 or (fields and stmt.loan_kind != "Shared" and not projected_child):
+                if len(fields) > 1 or (fields and stmt.loan_kind == "Reserved"):
                     unsupported = unsupported or f"{name}: LoanBegin 超出同步借用切片"
                 local = graph.locals[stmt.place.root]
                 if stmt.loan_kind in ("Exclusive", "Reserved") and local.mutability not in ("Val", "Var"):
@@ -150,7 +149,17 @@ def _validate_slice(
                     unsupported = unsupported or f"{name}: Reserved 仅支持无父借用的可变整值中立槽"
                 mutable = local.mutability == "Var"
                 if fields:
-                    mutable = graph.ordinary_fields.get(local.ty, {}).get(fields[0]) == "Var"
+                    declared = graph.ordinary_fields.get(local.ty)
+                    field_mode = declared.get(fields[0]) if declared is not None else None
+                    if declared is not None and field_mode is None:
+                        unsupported = unsupported or f"{name}: LoanBegin 缺少所选字段的声明"
+                    if stmt.loan_kind == "Exclusive" and stmt.parent_loan is None:
+                        if not all(isinstance(key, str) and key for key in (stmt.place.root, local.name)):
+                            return OwnershipResult("invalid-graph", detail=f"{name}: 字段独占借用缺少根身份或绑定名")
+                        if local.mode != "Own" or local.is_temp or field_mode is None:
+                            unsupported = unsupported or f"{name}: 字段独占借用需要具名 owned 局部和普通 class 字段声明"
+                    # 普通 class 的字段可写性由字段声明决定，val 绑定仍可持有 var 字段。
+                    mutable = field_mode == "Var"
                 loans[stmt.loan] = _Loan(stmt.place, stmt.loan_kind, stmt.span, mutable, stmt.parent_loan)
                 continue
             if stmt.kind in ("LoanEnd", "LoanActivate", "LoanUse"):
