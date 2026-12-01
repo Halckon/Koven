@@ -34,11 +34,26 @@ mod semantic_tokens_kernel_kani;
 mod semantic_tokens_kernel_tests;
 mod server;
 mod signature_help;
+mod signature_help_kernel;
+#[cfg(kani)]
+mod signature_help_kernel_kani;
+#[cfg(test)]
+mod signature_help_kernel_tests;
 mod source_set;
+mod source_set_kernel;
+#[cfg(kani)]
+mod source_set_kernel_kani;
+#[cfg(test)]
+mod source_set_kernel_tests;
 mod symbols;
 mod unit_analysis_snapshot;
 mod unit_session;
 mod workspace_manifest;
+mod workspace_manifest_kernel;
+#[cfg(kani)]
+mod workspace_manifest_kernel_kani;
+#[cfg(test)]
+mod workspace_manifest_kernel_tests;
 
 use std::error::Error;
 
