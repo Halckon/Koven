@@ -258,10 +258,19 @@ Rust 离线回归以 #527 合入点 `6d8c6ed6d25070d8312aa1b9767922661730921a` �
 | 将 `consume(original)` 改为 `println("keep")` | 0 / 0 | unrelated → original | unrelated → original |
 | 在 `else` 中也调用 `consume(original)` | 0 / 0 | original → unrelated | original → unrelated |
 | 将消费改为局部转移 `val moved = original` 后打印 `"transfer"` | 2 / 2 | 无原生执行 | 无原生执行 |
-| 在原消费后打印 `"join"` 并立即 `return` | 0 / 0 | original → unrelated | unrelated → original |
+| 在原消费后打印 `"join"` 并立即 `return`（[固定源码](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.ko)） | 0 / 0 | original → unrelated | unrelated → original |
 | 把 `original` 改为 `var`，在原消费后执行 `original = Resource("replacement")` | 0 / 0 | original → unrelated → replacement | unrelated → original |
 
 两行状态 2 均报告上述 deferred codegen facts。提前返回对照验证了两个独立出口上的次数与次序。重初始化对照验证了原生执行可以在同一出口析构不同初始化点的资源，此情形超出 Rust 单身份条件摘要的表示范围。
+
+提前返回一行另有[逐字节输出基线](../../scripts/loan_kernel/differential_cases/cleanup-conditional-early-return-control.stdout)。在开发计划登记的三份[固定编译器](offline-kernel-development-plan.md)上分别运行下面的命令，对照的 `check` 和 `run` 均退出 0，stderr 为空，九行 stdout 完全相同。同批复跑公共合流原例，六次命令均退出 2，stdout 为空，仍报上述诊断。
+
+```sh
+case_dir=scripts/loan_kernel/differential_cases
+control="$case_dir/cleanup-conditional-early-return-control"
+output=$(mktemp)
+"$KOVENC" check "$control.ko" && "$KOVENC" run "$control.ko" > "$output" && cmp "$control.stdout" "$output"
+```
 
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
