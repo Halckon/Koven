@@ -61,7 +61,7 @@ class Span:
     end: int
 
     def is_valid(self) -> bool:
-        return self.start >= 0 and self.end >= self.start
+        return type(self.start) is int and type(self.end) is int and 0 <= self.start <= self.end
 
 
 @dataclass(frozen=True)
@@ -444,6 +444,10 @@ class DiagnosticOutcome:
     codes: Tuple[str, ...] = ()
     primary_span: Optional[Span] = None
 
+    def has_required_diagnostic(self) -> bool:
+        return self.accepted or (bool(self.codes) and all(code.strip() for code in self.codes)
+                                 and self.primary_span is not None and self.primary_span.is_valid())
+
 
 @dataclass(frozen=True)
 class ShadowDiffReport:
@@ -484,7 +488,9 @@ def evaluate_shadow_diff(
     for cid in all_ids:
         p = prod.get(cid)
         g = graph.get(cid)
-        if p is None or g is None:
+        if not all(outcome is not None and outcome.case_id == cid
+                   and (expected_cases is None or outcome.has_required_diagnostic())
+                   for outcome in (p, g)):
             not_compared.append(cid)
             continue
         if p == g:
