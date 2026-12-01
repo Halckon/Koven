@@ -1,0 +1,13 @@
+[package]
+name = "koven-offline-phase2-replay"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dev-dependencies]
+koven-offline-kernel = { path = "../rust" }
+lang-frontend = { path = "../../../crates/lang-frontend" }
+
+[workspace]
+resolver = "3"

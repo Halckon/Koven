@@ -111,6 +111,8 @@ jobs:
         with:
           toolchain: '1.96.0'
       - run: cargo test --locked --offline
+      - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
+        run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
