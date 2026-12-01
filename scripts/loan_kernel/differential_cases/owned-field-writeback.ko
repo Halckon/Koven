@@ -1,0 +1,18 @@
+class Holder(var left: String, var right: String)
+
+fun visit(borrow seen: String, inout target: String): Unit {
+    println(seen)
+    target = "new"
+}
+
+fun main(): Unit {
+    val first = Holder("left-one", "right-one")
+    visit(first.left, &first.right)
+    println(first.left)
+    println(first.right)
+
+    var second = Holder("left-two", "right-two")
+    visit(target = &second.right, seen = second.left)
+    println(second.left)
+    println(second.right)
+}

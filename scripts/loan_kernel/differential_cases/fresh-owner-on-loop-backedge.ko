@@ -1,0 +1,11 @@
+class Resource(val id: Int)
+
+fun transfer(flag: Boolean): Resource {
+    val original = Resource(1)
+    val output = Resource(3)
+    while (flag) {
+        val fresh = Resource(2)
+        val moved = fresh
+    }
+    return output
+}

@@ -36,20 +36,29 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn ordinary_checked_exit(&self, expression: ExpressionId) -> bool {
+        !self
+            .iteration_recovery
+            .ordinary_abrupt_expressions
+            .contains(&expression.index())
+            && self.expression_types[expression.index()]
+                .is_none_or(|ty| !self.is_builtin(ty, BuiltinType::Nothing))
+    }
+
     pub(super) fn pending_checked_exit(&self, expression: ExpressionId) -> bool {
-        let falls_through = self.expression_types[expression.index()]
-            .is_none_or(|ty| !self.is_builtin(ty, BuiltinType::Nothing));
+        let falls_through = self.ordinary_checked_exit(expression);
         self.pending_expression_exit(expression, falls_through)
     }
 
-    pub(super) fn check_pending_operand(
+    pub(super) fn check_operand_flow(
         &mut self,
         argument: ExpressionId,
         expected: Option<TypeId>,
         expected_span: Option<Span>,
+        ordinary: &mut bool,
         reachable: &mut bool,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        let result = self.check_pending_path(*reachable, |checker| {
+        let result = self.check_loop_paths(*ordinary, *reachable, |checker| {
             let recovery = &mut checker.iteration_recovery;
             let Some(entry) = recovery.deferred_argument_entries.remove(&argument.index()) else {
                 return checker.check_expression(argument, expected, expected_span);
@@ -66,8 +75,20 @@ impl Checker<'_> {
             );
             result
         })?;
+        *ordinary &= result.falls_through;
         *reachable &= self.pending_expression_exit(argument, result.falls_through);
         Ok(result)
+    }
+
+    pub(super) fn check_pending_operand(
+        &mut self,
+        argument: ExpressionId,
+        expected: Option<TypeId>,
+        expected_span: Option<Span>,
+        reachable: &mut bool,
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        self.check_operand_flow(argument, expected, expected_span, &mut ordinary, reachable)
     }
 
     pub(super) fn check_eager_binary_operands(
@@ -97,9 +118,11 @@ impl Checker<'_> {
             let expected = self.null_comparison_expected(left, left_result.ty);
             (left_result, self.check_expression(right, expected, None)?)
         } else {
+            let mut ordinary = true;
             let mut reachable = true;
-            let left = self.check_pending_operand(left, None, None, &mut reachable)?;
-            let right = self.check_pending_operand(right, None, None, &mut reachable)?;
+            let left = self.check_operand_flow(left, None, None, &mut ordinary, &mut reachable)?;
+            let right =
+                self.check_operand_flow(right, None, None, &mut ordinary, &mut reachable)?;
             (left, right)
         };
         // A literal null may be typed after the other operand to infer its context.
@@ -115,8 +138,9 @@ impl Checker<'_> {
         operand: ExpressionId,
         expected: TypeId,
     ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = self.ordinary_checked_exit(receiver);
         let mut reachable = self.pending_checked_exit(receiver);
-        self.check_pending_operand(operand, Some(expected), None, &mut reachable)
+        self.check_operand_flow(operand, Some(expected), None, &mut ordinary, &mut reachable)
     }
 
     pub(super) fn check_string_operands(
@@ -130,16 +154,17 @@ impl Checker<'_> {
         {
             self.diagnostics.push(diagnostic);
         }
+        let mut ordinary = true;
         let mut reachable = true;
         for part in parts {
             if let StringPart::Interpolation { expression, .. } = part {
-                self.check_pending_operand(*expression, None, None, &mut reachable)?;
+                self.check_operand_flow(*expression, None, None, &mut ordinary, &mut reachable)?;
             }
         }
         self.note_pending_exit(id, reachable);
         Ok(ExprCheck {
             ty: self.builtin(BuiltinType::String),
-            falls_through: true,
+            falls_through: ordinary,
         })
     }
 }

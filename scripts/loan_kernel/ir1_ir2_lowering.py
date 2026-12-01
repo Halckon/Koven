@@ -1,15 +1,16 @@
-"""P0-1：.lk / 借用检查器输出 → IR0 OwnershipGraph 构图、IR2 展开与真实影子差分原型。
+"""P0-1：将 .lk 检查器已生成的析构计划转成图并对照两套校验器。
 
 非规范、不被编译器引用。对齐 docs/proposals/ir0-ownership-graph-draft.md §2 与之八 §2.5（IR1–IR3）：
 - 将 checker.py 对受支持切片产出的显式析构程序（含 let/set/move/drop/if/loop/break/call/suspend 与失败清理清单）
   构图为标准 CFG 形态的 ir0_graph.OwnershipGraph；
-- 用 ir0_graph.verify_structure（第一层）与 ir0_graph.verify_ir2_invariants（第二层）独立检验每张图；
-- 与 checker.py / DP.Verifier 的接受判定在真实 cases/*.lk 语料上跑 ir0_graph.evaluate_shadow_diff，
-  检验声明支持切片内的 IR3 权威切换门槛（未归因差异必须为零）。
+- ir0_graph.verify_ir2_invariants 先校验图结构，再校验 IR2 不变量；
+- 与 DP.Verifier 对照同一份析构计划的校验结果。独立所有权分析与 IR3 准入需要另外验证。
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import importlib.util
+from os.path import commonpath
 from pathlib import Path
 import sys
 from typing import Dict, List, Optional, Set, Tuple
@@ -224,10 +225,14 @@ def lower_lk_to_ownership_graphs(
 ) -> Tuple[Dict[str, IR0.OwnershipGraph], List[str]]:
     """将 .lk 源码中所有被接受且位于整值切片内的函数构图为 IR0 OwnershipGraph。
 
-    返回 (graphs_by_fun, skipped_partial_field_funs)。
+    返回 (graphs_by_fun, skipped_unsupported_funs)。
     """
     lowered: Dict[str, tuple] = {}
     CHECKER.check(text, early_drop=early_drop, lowered=lowered)
+    return _graphs_from_lowered(lowered)
+
+
+def _graphs_from_lowered(lowered: Dict[str, tuple]) -> Tuple[Dict[str, IR0.OwnershipGraph], List[str]]:
     graphs: Dict[str, IR0.OwnershipGraph] = {}
     skipped: List[str] = []
     for fun_name, (dp_types, program, accepted) in sorted(lowered.items()):
@@ -241,37 +246,77 @@ def lower_lk_to_ownership_graphs(
     return graphs, skipped
 
 
+@dataclass(frozen=True)
+class CorpusDropComparison:
+    """原始拒绝诊断逐字相同才记录为 matching_rejections；没有跨校验器的诊断映射。"""
+
+    case_files: int
+    lowered_functions: int
+    filtered_functions: int
+    unsupported_functions: int
+    compared_functions: int
+    accepted_by_both: int
+    matching_rejections: Tuple[str, ...]
+    unexplained: Tuple[str, ...]
+    reference_drop_errors: Dict[str, Tuple[str, ...]]
+    structure_errors: Dict[str, Tuple[str, ...]]
+    graph_drop_errors: Dict[str, Tuple[str, ...]]
+
+
 def run_corpus_shadow_diff(
     case_paths: List[Path],
     early_drop: bool = False,
-) -> Tuple[IR0.ShadowDiffReport, int, int]:
-    """在真实 .lk 语料上对比 DP.Verifier（参考析构检查器）与 IR0 OwnershipGraph 第二层校验器。"""
-    prod_outcomes: Dict[str, IR0.DiagnosticOutcome] = {}
+) -> CorpusDropComparison:
+    """对照同一旧析构计划的校验结果，分母从 checker 记录的函数产物开始。"""
+    reference_outcomes: Dict[str, IR0.DiagnosticOutcome] = {}
     graph_outcomes: Dict[str, IR0.DiagnosticOutcome] = {}
-    total_graphs = 0
-    total_skipped = 0
+    reference_drop_errors: Dict[str, Tuple[str, ...]] = {}
+    structure_errors: Dict[str, Tuple[str, ...]] = {}
+    graph_drop_errors: Dict[str, Tuple[str, ...]] = {}
+    lowered_functions = 0
+    filtered_functions = 0
+    unsupported_functions = 0
 
-    for path in sorted(case_paths):
+    paths = sorted({path.resolve() for path in case_paths})
+    case_root = Path(commonpath([path.parent for path in paths])) if paths else Path()
+    for path in paths:
         text = path.read_text(encoding="utf-8")
         lowered: Dict[str, tuple] = {}
         CHECKER.check(text, early_drop=early_drop, lowered=lowered)
-        graphs, skipped = lower_lk_to_ownership_graphs(text, early_drop=early_drop)
-        total_skipped += len(skipped)
+        graphs, skipped = _graphs_from_lowered(lowered)
+        lowered_functions += len(lowered)
+        filtered_functions += len(lowered) - len(graphs) - len(skipped)
+        unsupported_functions += len(skipped)
+        case_file = path.relative_to(case_root).as_posix()
         for fun_name, graph in sorted(graphs.items()):
-            total_graphs += 1
-            cid = f"{path.stem}::{fun_name}"
+            cid = f"{case_file}::{fun_name}"
             dp_types, program, _ = lowered[fun_name]
-            dp_violations = CHECKER.DP.Verifier(dp_types).run_all(program)
-            ir2_violations = IR0.verify_ir2_invariants(graph)
-            prod_outcomes[cid] = IR0.DiagnosticOutcome(
-                cid,
-                accepted=not dp_violations,
-                codes=tuple(sorted(dp_violations.keys())),
-            )
-            graph_outcomes[cid] = IR0.DiagnosticOutcome(
-                cid,
-                accepted=not ir2_violations,
-                codes=tuple(ir2_violations),
-            )
+            dp_codes = tuple(sorted(CHECKER.DP.Verifier(dp_types).run_all(program)))
+            graph_codes = tuple(IR0.verify_ir2_invariants(graph))
+            reference_outcomes[cid] = IR0.DiagnosticOutcome(cid, accepted=not dp_codes, codes=dp_codes)
+            graph_outcomes[cid] = IR0.DiagnosticOutcome(cid, accepted=not graph_codes, codes=graph_codes)
+            if dp_codes:
+                reference_drop_errors[cid] = dp_codes
+            if graph_codes:
+                if graph_codes[0].startswith("STRUCT_"):
+                    structure_errors[cid] = graph_codes
+                else:
+                    graph_drop_errors[cid] = graph_codes
 
-    return IR0.evaluate_shadow_diff(prod_outcomes, graph_outcomes), total_graphs, total_skipped
+    diff = IR0.evaluate_shadow_diff(reference_outcomes, graph_outcomes)
+    matching_rejections = tuple(
+        cid for cid in reference_drop_errors if reference_outcomes[cid] == graph_outcomes[cid]
+    )
+    return CorpusDropComparison(
+        case_files=len(paths),
+        lowered_functions=lowered_functions,
+        filtered_functions=filtered_functions,
+        unsupported_functions=unsupported_functions,
+        compared_functions=diff.total,
+        accepted_by_both=diff.matched - len(matching_rejections),
+        matching_rejections=matching_rejections,
+        unexplained=diff.unexplained,
+        reference_drop_errors=reference_drop_errors,
+        structure_errors=structure_errors,
+        graph_drop_errors=graph_drop_errors,
+    )
