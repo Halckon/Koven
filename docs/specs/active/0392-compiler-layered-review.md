@@ -17140,12 +17140,12 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 ## 606. E5 双入口容器下标赋值与单文件插值/解构/普通赋值完成语义对齐
 
 沿 E5 前端控制流完成语义复审定位两类缺口：
-1. **Unit + Single 共同缺口**：多文件 `container_operations.rs::check_container_assignment` 与单文件 `container.rs::check_container_assignment` 均丢弃 `target` 的 `falls_through`，且未对右值使用 `check_loop_paths` 隔离死路径，导致 `arr[return 3] = 4` 与 `loop { arr[return 3] = break }` 在双入口均误报 `L0088`。
+1. **Unit + Single 共同缺口**：多文件 `assignment.rs::check_container_assignment` 与单文件 `container.rs::check_container_assignment` 均丢弃 `target` 的 `falls_through`，且未对右值使用 `check_loop_paths` 隔离死路径，导致 `arr[return 3] = 4` 与 `loop { arr[return 3] = break }` 在双入口均误报 `L0088`。
 2. **Single 缺口**：`pending_operands.rs::check_string_operands` 恒返 `falls_through: true` 且 `check_eager_binary_operands` / `check_pending_operand` 仅隔离待定恢复未隔离 `ordinary_break`；`destructuring.rs::check_local_destructuring` 丢弃初始化器 `falls_through`；`assignment.rs::check_assignment_expression` 回退路径恒返 `falls_through: true` 且未隔离死右值。
 
-修复在单文件 `pending_operands.rs` 引入 `ordinary_checked_exit` 与 `check_operand_flow`（统一经 `check_loop_paths` 隔离普通控制流与待定写回），同步更新 `check_string_operands`、`check_eager_binary_operands`、`check_pending_receiver_operand`、`destructuring.rs`、`assignment.rs` 与 `container.rs`，并同步修复多文件 `container_operations.rs::check_container_assignment`。
+修复在单文件 `pending_operands.rs` 引入 `ordinary_checked_exit` 与 `check_operand_flow`（统一经 `check_loop_paths` 隔离普通控制流与待定写回），同步更新 `check_string_operands`、`check_eager_binary_operands`、`check_pending_receiver_operand`、`destructuring.rs`、`assignment.rs` 与 `container.rs`，并同步修复多文件 `compilation_unit/bodies/checker/assignment.rs::check_container_assignment`。
 
-在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖发散字符串插值、插值/二元/下标赋值内的死 `break`、发散解构初始化器及正常可完成插值/解构的 `L0088` 负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（127）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 684 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`pending_operands.rs` 170 行、`destructuring.rs` 157 行、`assignment.rs` 147 行、`container.rs` 456 行、`container_operations.rs` 980 行、`flow.rs` 594 行（均 ≤ 1000 行）。
+在 `nominal_unit/flow.rs` 新增 2 项 Unit 双入口回归测试，并在 crate 内 `single_flow_parity_tests.rs` 同步保持单文件对等覆盖（覆盖发散字符串插值、插值/二元/下标赋值内的死 `break`、发散解构初始化器及正常可完成插值/解构的 `L0088` 负控）。合并 `main` 后当前行数：`assignment.rs`（Unit）405 行、`container_operations.rs` 954 行、`flow.rs` 868 行（均 ≤ 1000 行）。
 
 ## 607. E5 双入口 Map 与 MutableList 专用方法的死操作数隔离
 
@@ -17153,6 +17153,23 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 1. **Unit**：`container_operations.rs`（`MutableList.add`、`removeAt`、`insertAt`）与 `map.rs`（`get`、`contains`、`put`、`remove`、`[]`、`[] =`）均直接顺序调用 `check_expression`，未使用 `CallOperandFlow` 隔离前序接收者或实参发散后的死操作数，且只读 `Map[k] = v` 恒返 `falls_through: true`。由此导致 `loop { m.put(return 1, break) }`、`loop { m[return 2] = break }`、`loop { makeMap(return 3)[break] }`、`loop { makeMap(return 4).get(break) }`、`loop { xs.insertAt(return 5, break) }` 与 `loop { makeList(return 6).add(break) }` 均向所在循环泄漏 `ordinary_break` 并误报 `L0088`。
 2. **Single**：`map.rs`（`put`、`[]`、`[] =`）与 `container/mutation.rs`（`insertAt`）仍使用每次重置 `ordinary = true` 的 `check_pending_operand`，且只读 `Map[k] = v` 恒返 `falls_through: true`，复现同样的 `L0088` 泄漏。
 
-修复为多文件 `CallOperandFlow` 增加 `after(ordinary, pending, track_pending)` 接续接收者状态，并统一接入多文件 `container_operations.rs` / `map.rs` 与单文件 `container/mutation.rs` / `map.rs`（经 `check_operand_flow`），同时修复只读 `Map` 下标赋值分支的 `falls_through` 传播。
+修复在多文件侧沿用主干 `CallOperandFlow::after_receiver` 与 `record_completion` 统一接入 `container_operations.rs` / `map.rs`，单文件侧接入 `container/mutation.rs` / `map.rs`（经 `check_operand_flow`），并修复只读 `Map` 下标赋值分支的 `falls_through` 传播。
 
-在 `nominal_unit/flow.rs` 新增 2 项 Unit + Single 双入口回归测试（覆盖 6 种死 `break` 隔离场景及 2 种可达 `break` 仍报 `L0088` 的负控）。本机验证：`multifile_type_checking`（320）+ `type_checking`（129）+ `final_type_admission`（68）+ `multifile_ownership_checking`（169）共 686 项全部通过，`clippy -p lang-frontend --lib -- -D warnings`、`cargo fmt --all -- --check`、`check_docs.py` 通过；`call_operand_flow.rs` 58 行、`container_operations.rs` 997 行、`map.rs`（Unit）975 行、`container/mutation.rs` 498 行、`map.rs`（Single）852 行、`flow.rs` 782 行（均 ≤ 1000 行）。
+在 `nominal_unit/flow.rs` 新增 Unit 回归并在 `single_flow_parity_tests.rs` 保留 Single 对等覆盖。合并 `main` 后当前行数：`call_operand_flow.rs` 74 行、`container_operations.rs` 954 行、`map.rs`（Unit）998 行（均 ≤ 1000 行）。
+
+## 608. PR #515 审阅收敛、主干合并迁移及 `Map.requireValue`/`Map.withValue`/失败构造收口
+
+合并主干并基于 PR #515 多轮静态审阅完成以下收敛与修补：
+1. **前序两轮审阅与主干迁移（`49f690af`、`3cc0c26d`、`a02a4687`）**：
+   - 修复空控制体在 `expected_span == None`（例如 `Box`/`Rc` 上下文载荷）时的 `.expect(...)` 崩溃（`checker/item.rs`）；
+   - 收敛 `when` 多分支 `remaining_domain` 与布尔 `subject_pending_edges`、`if`/`while` / 嵌套 `&&`/`||` 布尔出口、不可达 `if` 臂窄化版本合流、重载与泛型构造的 `check_operand_flow` 隔离，以及 Unit 容器待定出口独立追踪；
+   - 按主干已收窄的 crate 边界，将原在外部集成测试中直接调用 `check_types` 的单文件对等验证迁入 crate 内 `crates/lang-frontend/src/type_checking/single_flow_parity_tests.rs`（`nominal_unit/constructions.rs` 275 行与 `nominal_unit/flow.rs` 868 行保留双 Unit 回归）。
+2. **`Map.requireValue` / `Map.withValue` 死操作数隔离与构造失败透传对齐**：
+   - 将 Unit `compilation_unit/bodies/checker/map_require.rs`（78 行）与 `map_with.rs`（95 行）接入 `CallOperandFlow::after_receiver` + `flow.record_completion`，并将 Single `checker/map_with.rs`（84 行）从重置 `ordinary` 的 `check_pending_operand` 改为 `check_operand_flow` + `note_pending_exit`，消除双端在接收者或 key 发散后的死 `break` 误报 `L0088` 分歧；
+   - 修复 Single `checker/container/construction.rs::finish_container_construction`（264 行）与 `checker/construction.rs::finish_construction`（838 行）在实参已报类型错且另一实参发散时硬编码 `falls_through: true` 的问题，统一透传已累计的 `falls_through`，避免级联误报 `L0088`；
+   - 在 `nominal_unit/flow.rs` 新增 `pr515_map_require_and_with_value_isolate_dead_breaks`，并在 `single_flow_parity_tests.rs`（249 行）补齐 `Map.requireValue`/`withValue`、失败构造透传与 §600/§602/§603/§606 的 Single 对等测试。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：8 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 135 + 71 + 169 = 695 passed、0 failed（总计 703 项全过）；
+- 全部修改 Rust 文件均 ≤ 1000 物理行（最大为 `map.rs` 998 行）。

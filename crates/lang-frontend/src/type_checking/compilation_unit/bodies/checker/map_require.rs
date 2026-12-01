@@ -1,12 +1,12 @@
 //! source-qualified 确定 Map 槽位查询。
-use super::super::{BodyChecker, ExpressionCheck};
+use super::super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
     name_resolution::SourceUnitId,
     parser::CallArgument,
     source::Span,
-    type_checking::{CompilationUnitTypeError, TypeCheckingError, UnitTypeId},
+    type_checking::{CompilationUnitTypeError, TypeCheckingError, UnitExpressionId, UnitTypeId},
 };
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -15,7 +15,7 @@ impl BodyChecker<'_> {
         source: SourceUnitId,
         expression: ExpressionId,
         receiver: ExpressionId,
-        receiver_falls_through: bool,
+        receiver_result: ExpressionCheck,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -33,13 +33,13 @@ impl BodyChecker<'_> {
             self.check_construction_operands(source, arguments, return_type)?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: receiver_falls_through,
+                falls_through: receiver_result.falls_through,
             });
         }
 
+        let mut flow = CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
         let arg = &arguments[0];
-        let arg_result =
-            self.check_expression(source, arg.value, Some(key_type), None, return_type)?;
+        let arg_result = flow.check(self, source, arg.value, Some(key_type), None, return_type)?;
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
             && !self.assignable(arg_result.ty, key_type)
@@ -56,12 +56,14 @@ impl BodyChecker<'_> {
                 key_type,
             )?;
         }
+        let expression_id = UnitExpressionId::new(source, expression);
+        flow.record_completion(self, expression_id);
 
         self.parts.map_descriptors.requires.push(
             super::super::super::map::UnitMapRequireValueDescriptor::new(
-                crate::type_checking::UnitExpressionId::new(source, expression),
-                crate::type_checking::UnitExpressionId::new(source, receiver),
-                crate::type_checking::UnitExpressionId::new(source, arg.value),
+                expression_id,
+                UnitExpressionId::new(source, receiver),
+                UnitExpressionId::new(source, arg.value),
                 key_type,
                 value_type,
                 marker_span,
@@ -70,7 +72,7 @@ impl BodyChecker<'_> {
         );
         Ok(ExpressionCheck {
             ty: value_type,
-            falls_through: receiver_falls_through && arg_result.falls_through,
+            falls_through: flow.falls_through(),
         })
     }
 }

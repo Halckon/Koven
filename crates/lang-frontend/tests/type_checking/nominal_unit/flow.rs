@@ -790,3 +790,79 @@ fn pr515_unit_container_pending_exits_do_not_record_dead_break_in_loop_recovery(
         ["L0088", "L0088", "L0088"]
     );
 }
+
+#[test]
+fn pr515_map_require_and_with_value_isolate_dead_breaks() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let ok = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+              fun makeHandler(x: Int): (borrow Int) -> Unit = { v -> }
+              fun requireDeadBreak(): Int {
+                  loop {
+                      val v = makeMap(return 1).requireValue(break)
+                  }
+              }
+              fun withValueReceiverDeadBreak(): Int {
+                  loop {
+                      val ok = makeMap(return 2).withValue(break, { v -> })
+                  }
+              }
+              fun withValueKeyDeadBreak(m: Map<Int, Int>): Int {
+                  loop {
+                      val ok = m.withValue(return 3, makeHandler(break))
+                  }
+              }";
+    let bad = "fun requireReachableBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val v = m.requireValue(break)
+                   }
+               }
+               fun requireReachableElseReceiverBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val v = (if (true) { return 4 } else { m }).requireValue(break)
+                   }
+               }
+               fun withValueReachableKeyBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       val ok = m.withValue(break, { v -> })
+                   }
+               }
+               fun withValueReachableLambda(m: Map<Int, Int>): Int {
+                   loop {
+                       val ok = m.withValue(1, { v -> })
+                       break
+                   }
+               }";
+    let check_map = |name, text| {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source(name, text).expect("source");
+        let parsed = super::super::parse_file_twice(&sources, source, name);
+        let (name_env, type_env) = map_environments();
+        let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+        let index = index_compilation_unit(&sources, &inputs).expect("index");
+        let unit_names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+            .expect("unit names")
+            .validate()
+            .expect("valid unit names");
+        check_compilation_unit_types(&sources, &inputs, &unit_names, &type_env).expect("unit")
+    };
+    let ok_typed = check_map("flow_map_req_with_ok.ko", ok);
+    assert!(
+        ok_typed.diagnostics().is_empty(),
+        "{:?}",
+        ok_typed.diagnostics()
+    );
+    assert!(ok_typed.validate().is_ok());
+
+    let bad_typed = check_map("flow_map_req_with_bad.ko", bad);
+    assert_eq!(
+        crate::codes(bad_typed.diagnostics()),
+        ["L0088", "L0088", "L0088", "L0088"]
+    );
+}

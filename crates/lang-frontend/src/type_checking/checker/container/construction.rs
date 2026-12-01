@@ -239,7 +239,7 @@ impl Checker<'_> {
         {
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: construction.falls_through,
             });
         }
         let constructor = Self::container_constructor(construction.container);

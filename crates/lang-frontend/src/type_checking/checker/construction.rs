@@ -549,7 +549,10 @@ impl Checker<'_> {
             ));
         }
         if !valid {
-            return Ok(self.failed_construction());
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            });
         }
         descriptors.sort_by_key(|(parameter_index, _)| *parameter_index);
         self.constructions.push(ConstructionDescriptor::new(

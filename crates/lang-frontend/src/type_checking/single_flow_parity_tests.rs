@@ -182,3 +182,68 @@ fn elvis_and_container_method_control_flow_parity() {
                }";
     assert_eq!(single_diagnostic_codes(bad), ["L0084", "L0088", "L0088"]);
 }
+
+#[test]
+fn map_require_with_and_failed_construction_parity() {
+    let ok = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+              fun makeHandler(x: Int): (borrow Int) -> Unit = { v -> }
+              fun requireDeadBreak(): Int {
+                  loop {
+                      val v = makeMap(return 1).requireValue(break)
+                  }
+              }
+              fun withValueReceiverDeadBreak(): Int {
+                  loop {
+                      val ok = makeMap(return 2).withValue(break, { v -> })
+                  }
+              }
+              fun withValueKeyDeadBreak(m: Map<Int, Int>): Int {
+                  loop {
+                      val ok = m.withValue(return 3, makeHandler(break))
+                  }
+              }
+              fun withValueReachableKeyBreak(m: Map<Int, Int>): Int {
+                  loop {
+                      val ok = m.withValue(break, { v -> })
+                  }
+              }";
+    assert_eq!(single_diagnostic_codes(ok), ["L0088"]);
+
+    let failed_constructions = "class P(val a: Int, val b: Int)
+                                fun invalidListDoesNotCascadeMissingReturn(): Int {
+                                    val xs: List<Int> = listOf(1, \"bad\", return 0)
+                                }
+                                fun invalidArrayDoesNotCascadeMissingReturn(): Int {
+                                    val arr: Array<Int> = Array<Int>(return 0, \"bad\")
+                                }
+                                fun invalidNominalDoesNotCascadeMissingReturn(): Int {
+                                    val p = P(\"bad\", return 0)
+                                }";
+    assert_eq!(
+        single_diagnostic_codes(failed_constructions),
+        ["L0084", "L0084", "L0084"]
+    );
+}
+
+#[test]
+fn contextual_box_rc_loop_construction_and_assignment_parity() {
+    let text = "enum class Maybe { Some(v: Int), None }
+                fun contextualBox(): Box<Maybe> = Box(Maybe.None)
+                fun contextualNullableRc(): Rc<Maybe>? = Rc(Maybe.None)
+                fun spinNothing(): Nothing { loop {} }
+                fun spinContinue(): Int { loop { continue } }
+                fun listDiverging(): Int {
+                    val xs: List<Int> = listOf(1, return 0)
+                }
+                fun interpAndIndexAssign(): Int {
+                    val s = \"head ${return 1}\"
+                }
+                fun deadBreakInIndexAssign(): Int {
+                    val xs: Array<Int> = Array<Int>(1, { i -> i })
+                    loop { xs[return 2] = break }
+                }
+                fun deadBreakInListConstruction(): Int {
+                    loop { val xs: List<Int> = listOf(return 3, break) }
+                }";
+    assert!(single_diagnostic_codes(text).is_empty());
+}
