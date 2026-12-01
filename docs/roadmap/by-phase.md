@@ -4,7 +4,7 @@
 
 <!-- 生成文件：请编辑 docs/roadmap/v1.json 后运行 python3 scripts/gen_roadmap.py，不要手改本页。 -->
 
-基线：488497a9 + SPEC-0392 F5/F7 未提交工作树（macOS 单宿主，非 main/PR CI）· Guide v0.47 · 更新：2026-11-11 · 其他视图：[按阶段](by-stage.md) · [按领域](by-area.md) · 维护规则见 [README](README.md)
+基线：5d979638 · Guide v0.47 · 更新：2026-11-30 · 其他视图：[按阶段](by-stage.md) · [按领域](by-area.md) · 维护规则见 [README](README.md)
 
 只列 v1 范围内条目；● 表示该条目需要在对应 Phase 产出或验收。Phase 定义见 [一致性与实施边界](../guide/15-conformance-and-staging.md)。
 
@@ -14,11 +14,11 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 2 | 0 | 1 | 2 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 24 | 8 | 3 | 24 | 0 | 0 | 59 |
-| Phase 3 所有权 | 18 | 7 | 3 | 10 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 22 | 9 | 3 | 18 | 0 | 0 | 52 |
+| Phase 2 名称/类型 | 24 | 7 | 4 | 24 | 0 | 0 | 59 |
+| Phase 3 所有权 | 18 | 6 | 4 | 10 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 22 | 8 | 4 | 18 | 0 | 0 | 52 |
 | Phase 5 标准库 | 2 | 0 | 1 | 9 | 0 | 0 | 12 |
-| Phase 6 工具 | 8 | 1 | 1 | 1 | 0 | 0 | 11 |
+| Phase 6 工具 | 8 | 1 | 2 | 0 | 0 | 0 | 11 |
 
 ## 矩阵
 
@@ -100,8 +100,8 @@
 | ☐ 未开始 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ☐ 未开始 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 需新增 |  |  | ● | ● | ● | ● |  |
 | ☐ 未开始 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
-| ☐ 未开始 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
-| ◐ 部分 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |
+| ▶ 进行中 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
+| ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 | — |  |  |  |  | ● |  |  |
 | ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | P5 | — |  |  |  |  | ● |  |  |
 | ◐ 部分 | V5 | README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子 | P5 | — |  |  |  |  |  |  |  |

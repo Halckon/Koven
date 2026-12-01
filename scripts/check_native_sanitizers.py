@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPORT_TEST = "native_sanitizer_tests::asan_instruments_generated_user_runtime_and_drop"
 PROVIDER_EXPORT_TEST = "native_sanitizer_tests::map_provider::map_provider_resource_histories_export_real_ir"
 MAP_EXPORT_TEST = "native_sanitizer_tests::map_sanitizer_program_exports_ir_and_runs_clean"
+CONFORMANCE_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_programs_export_verified_sanitizer_ir"
+CONFORMANCE_PROGRAMS = {"raii_state_machine": "Session.apply", "varint_codec": "Reader.next"}
 CASES = {"clean", "user", "runtime", "drop", "leak"}
 
 
@@ -242,19 +244,91 @@ def check_map(directory, map_dir, clang, symbolizer, asan_env, lsan_entry):
     functions = (map_dir / "map.functions").read_text().splitlines()
     if len(functions) < 4:
         raise AssertionError("Map fixture must instrument actual Koven callees and glue")
-    asan_exe = directory / "map-asan"
-    checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
-             map_dir / "map.asan.ll", "-o", asan_exe], directory, "build-map-asan")
-    assert_clean(run([asan_exe], directory, "run-map-asan", timeout=10, env=asan_env), expected)
-    raw = map_dir / "map.raw.ll"
-    assert_lsan_entry(raw.read_text())
-    lsan_exe = directory / "map-lsan"
-    checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=leak", "-pthread",
-             "-Wl,--wrap=main", raw, lsan_entry, "-o", lsan_exe], directory, "build-map-lsan")
-    options = f"detect_leaks=1:exitcode=87:external_symbolizer_path={symbolizer}"
-    assert_clean(run([lsan_exe], directory, "run-map-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
+    check_clean_llvm(directory, "map", map_dir / "map.raw.ll", map_dir / "map.asan.ll",
+                     expected, clang, symbolizer, asan_env, lsan_entry)
     return [f"ASan map: {len(functions)} Koven definitions instrumented; clean program, no sanitizer report",
             "LSan map: clean program, no leak report"]
+
+
+def check_clean_llvm(directory, name, raw, asan_input, expected, clang, symbolizer, asan_env, lsan_entry):
+    asan_exe = directory / f"{name}-asan"
+    checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
+             asan_input, "-o", asan_exe], directory, f"build-{name}-asan")
+    assert_clean(run([asan_exe], directory, f"run-{name}-asan", timeout=10, env=asan_env), expected)
+    assert_lsan_entry(raw.read_text())
+    lsan_exe = directory / f"{name}-lsan"
+    checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=leak", "-pthread",
+             "-Wl,--wrap=main", raw, lsan_entry, "-o", lsan_exe], directory, f"build-{name}-lsan")
+    options = f"detect_leaks=1:exitcode=87:external_symbolizer_path={symbolizer}"
+    assert_clean(run([lsan_exe], directory, f"run-{name}-lsan", timeout=10, env={"LSAN_OPTIONS": options}), expected)
+
+
+def conformance_identities(export):
+    # conformance_gate bootstraps the conformance modules when imported as a package.
+    if __package__:
+        from .conformance_gate import build_project_source
+    else:
+        from conformance_runner import build_project_source
+
+    labels = {f"{program}-{mode}" for program in CONFORMANCE_PROGRAMS for mode in ("single", "project")}
+    if {path.name for path in export.iterdir()} != labels:
+        raise AssertionError("expected exactly the four conformance program/mode exports")
+    identities = []
+    for program, method in CONFORMANCE_PROGRAMS.items():
+        fixture = ROOT / "conformance/programs" / program
+        original = (fixture / "main.ko").read_bytes()
+        expected = (fixture / "expected.txt").read_bytes()
+        project, transform = build_project_source(original)
+        # The rooted Unit exporter consumes the source layout and bytes only.
+        del transform["project_toml_sha256"]
+        for mode, source in (("single", original), ("project", project)):
+            label = f"{program}-{mode}"
+            case = export / label
+            for name, content in (("main.ko", source), ("expected.txt", expected)):
+                if (case / name).read_bytes() != content:
+                    raise AssertionError(f"{label}: exported {name} differs from the conformance input")
+            definitions = (case / "functions.txt").read_text().splitlines()
+            witnesses = [function for function in definitions
+                         if re.fullmatch(rf"f\d+\..+\.{re.escape(method)}\..+", function)]
+            if len(witnesses) != 1:
+                raise AssertionError(f"{label}: expected one emitted {method} definition, got {witnesses}")
+            identities.append(dict(case=label, fixture=str(fixture.relative_to(ROOT)),
+                                   mode=mode, entry="main" if mode == "single" else "app.main",
+                                   input_kind="rooted Unit", asan_witness=witnesses[0],
+                                   project_transform=transform if mode == "project" else None,
+                                   files={name: hashlib.sha256((case / name).read_bytes()).hexdigest()
+                                          for name in ("main.ko", "expected.txt", "raw.ll", "asan.ll", "functions.txt")}))
+    return identities
+
+
+def check_conformance(directory, clang, symbolizer, asan_env, lsan_entry):
+    export = directory / "conformance-fixtures"
+    result = checked(["bash", "scripts/run_codegen_default_tests.sh", "--offline",
+                      CONFORMANCE_EXPORT_TEST, "--", "--exact", "--nocapture"], directory, "export-conformance",
+                     timeout=900, env={"KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS": str(export)})
+    assert_export_ran(result.stdout.decode(), CONFORMANCE_EXPORT_TEST)
+    identities = conformance_identities(export)
+    (directory / "conformance-identities.json").write_text(json.dumps(identities, indent=2) + "\n")
+    summary = []
+    for identity in identities:
+        label = identity["case"]
+        case = export / label
+        marked = case / "asan.ll"
+        instrumented = case / "asan.instrumented.ll"
+        checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
+                 "-S", "-emit-llvm", marked, "-o", instrumented], case, "instrument-asan")
+        witness = identity["asan_witness"]
+        body = function_body(instrumented.read_text(), witness)
+        if not re.search(r"call void @__asan_report_(?:load|store)(?:\d+|_n)\(", body):
+            raise AssertionError(f"{label}: compiled ASan LLVM must check an access in {witness}")
+        # Compile the checked IR itself. The ASan flag is used again only to link its runtime.
+        asan_object = case / "asan.o"
+        checked([clang, "-O0", "-g", "-fno-omit-frame-pointer", "-c", instrumented, "-o", asan_object],
+                case, "build-asan-object")
+        check_clean_llvm(case, label, case / "raw.ll", asan_object, (case / "expected.txt").read_bytes(),
+                         clang, symbolizer, asan_env, lsan_entry)
+        summary.append(f"{label}: ASan and LSan exited 0, matched expected.txt byte for byte and had empty stderr")
+    return summary
 
 
 def check_linux(directory):
@@ -372,6 +446,7 @@ def check_linux(directory):
         output.mkdir()
         for result in check_map(output, artifacts, clang, symbolizer, asan_env, lsan_entry):
             summary.append(f"{label}: {result}")
+    summary.extend(check_conformance(directory, clang, symbolizer, asan_env, lsan_entry))
     (directory / "acceptance.txt").write_text("\n".join(summary) + "\nUBSan on Koven LLVM IR: NOT COVERED\n")
     print("\n".join(summary))
     print(f"Linux sanitizer artifacts: {directory}")
