@@ -1,4 +1,6 @@
 //! 同一份类型化输入分别交给 Rust 和 Python，各自与手写的可观察结果比对。
+mod flag_plan;
+
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
@@ -32,10 +34,12 @@ fn fixture(blocks: Vec<Block>) -> Input {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: false,
             },
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true,
             },
         ],
@@ -45,7 +49,11 @@ fn fixture(blocks: Vec<Block>) -> Input {
 }
 
 // JSON 只携带枚举标签、布尔值和数字。Python 从这些已解析的字段构造自己的图。
-fn fixture_json(input: &Input) -> String {
+fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String {
+    assert!(
+        input.locals.iter().all(|local| !local.scoped),
+        "此对照只处理根槽"
+    );
     let types = input
         .types
         .iter()
@@ -68,9 +76,14 @@ fn fixture_json(input: &Input) -> String {
         })
         .collect::<Vec<_>>();
     let mut blocks = Vec::new();
-    for block in &input.blocks {
+    for (id, block) in input.blocks.iter().enumerate() {
         let mut statements = Vec::new();
-        for stmt in &block.statements {
+        let mut writes = plan
+            .and_then(|p| p.writes.get(&id))
+            .into_iter()
+            .flatten()
+            .peekable();
+        for (index, stmt) in block.statements.iter().enumerate() {
             let op = match &stmt.op {
                 Op::CallUnit { callee, arguments } => {
                     let operands = arguments
@@ -79,11 +92,31 @@ fn fixture_json(input: &Input) -> String {
                         .collect::<Vec<_>>();
                     format!("\"CallUnit\",{callee},[{}]", operands.join(","))
                 }
+                Op::StorageLive(_) | Op::StorageDead(_) => panic!("根槽不支持显式存储边界"),
                 Op::Init(id) => format!("\"Init\",{id}"),
                 Op::Move(id) => format!("\"Move\",{id}"),
                 Op::Transfer { from, to } => format!("\"Transfer\",{from},{to}"),
             };
             statements.push(format!("[{},{},{}]", stmt.span.start, stmt.span.end, op));
+            while let Some(write) = writes.next_if(|w| w.statement == index) {
+                statements.push(format!(
+                    "[{0},{0},\"SetFlag\",{1},{2}]",
+                    stmt.span.end, write.owner, write.owned
+                ));
+            }
+        }
+        assert!(
+            writes.next().is_none(),
+            "块 {id} 的标志写入不在原语句序列内"
+        );
+        if let Some(slots) = plan.and_then(|p| p.returns.get(&id)) {
+            assert!(matches!(block.edge, Edge::Return));
+            for slot in slots {
+                statements.push(format!(
+                    "[{0},{0},\"Drop\",{1},{2}]",
+                    block.span.start, slot.owner, !slot.always_owned
+                ));
+            }
         }
         let edge = match block.edge {
             Edge::Return => "\"Return\"".to_owned(),
@@ -109,6 +142,10 @@ fn fixture_json(input: &Input) -> String {
 }
 
 fn python_result(input: &Input, query: &str) -> String {
+    python_fixture(&fixture_json(input, None), query)
+}
+
+fn python_fixture(fixture: &str, query: &str) -> String {
     let mut child = Command::new("python3")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
         .args([
@@ -125,7 +162,7 @@ fn python_result(input: &Input, query: &str) -> String {
         .stdin
         .take()
         .unwrap()
-        .write_all(fixture_json(input).as_bytes())
+        .write_all(fixture.as_bytes())
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success(), "Python 参考实现运行失败");
@@ -317,6 +354,32 @@ fn whole_value_replay_matches_python_and_handwritten_expectations() {
             )]),
             "reject MOVE_UNAVAILABLE 0 9..11 none",
         ),
+        (
+            "two failed transfers into the same empty slot are source errors",
+            fixture(vec![block(
+                &[(transfer.clone(), 9), (transfer.clone(), 21)],
+                Return,
+            )]),
+            "reject MOVE_UNAVAILABLE 0 9..11 none",
+        ),
+        (
+            "a maybe-empty source leaves the target maybe-empty",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 39), (Move(1), 21)],
+            ),
+            "reject MOVE_UNAVAILABLE 1 21..23 none",
+        ),
+        (
+            "the successful transfer path prevents reusing an occupied target",
+            fork(
+                &[(Move(0), 7)],
+                &[],
+                &[(transfer.clone(), 19), (transfer.clone(), 29)],
+            ),
+            "invalid-graph",
+        ),
         ("copyable local", copyable, "unsupported"),
     ] {
         assert_eq!(
@@ -402,6 +465,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     ]);
     input.locals.push(Local {
         ty: 0,
+        scoped: false,
         mutable: false,
     });
     let expected = "0/1/3 1 0/1\n0/2/3 1 0/1\n0/2/3 2 0/0";
@@ -433,6 +497,73 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
             .collect::<Vec<_>>(),
         [2, 1]
     );
+}
+
+#[test]
+fn cleanup_replay_counts_the_same_reachable_path_prefixes_as_rust() {
+    // 十个菱形有 4093 个前缀。相同目标的两条边只延长一块。
+    for (prefix, depth, over_budget) in [(3, 10, false), (4, 10, true), (0, 11, true)] {
+        let mut blocks = Vec::new();
+        for i in 0..prefix {
+            blocks.push(block(&[], Edge::Branch(i + 1, i + 1)));
+        }
+        for _ in 0..depth {
+            let i = blocks.len();
+            blocks.push(block(&[], Edge::Branch(i + 1, i + 2)));
+            blocks.push(block(&[], Edge::Goto(i + 3)));
+            blocks.push(block(&[], Edge::Goto(i + 3)));
+        }
+        blocks.push(block(&[(Op::Init(0), 1)], Edge::Return));
+        let mut input = fixture(blocks);
+        let python = python_result(&input, "cleanup");
+        let checked = ownership::analyze(graph::validate(input.clone()).unwrap()).unwrap();
+        if over_budget {
+            assert!(matches!(
+                cleanup::plan(&checked),
+                Err(Failure::Unsupported(_))
+            ));
+            assert!(
+                python == "unsupported PATH_PREFIX_BUDGET",
+                "Python returned {} lines",
+                python.lines().count()
+            );
+
+            input.blocks[0].statements =
+                block(&[(Op::Init(0), 1), (Op::Init(0), 3)], Edge::Return).statements;
+            assert_eq!(
+                python_result(&input, "cleanup"),
+                "invalid-graph INIT_OVERWRITE"
+            );
+            assert!(matches!(
+                ownership::analyze(graph::validate(input).unwrap()),
+                Err(Failure::Invalid(_))
+            ));
+        } else {
+            let plan = cleanup::plan(&checked).unwrap();
+            assert_eq!(plan.len(), 1024);
+            let mut expected = Vec::new();
+            for (path, actions) in plan {
+                let exit = *path.last().unwrap();
+                assert_eq!(actions.len(), 1);
+                assert_eq!(
+                    (
+                        actions[0].owner,
+                        actions[0].resource.block,
+                        actions[0].resource.init_index
+                    ),
+                    (0, exit, 0)
+                );
+                let key = path
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                expected.push(format!("{key} 0 {exit}/0"));
+            }
+            expected.sort();
+            assert_eq!(python, expected.join("\n"));
+        }
+    }
 }
 
 #[test]

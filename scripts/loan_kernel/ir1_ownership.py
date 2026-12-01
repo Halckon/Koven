@@ -21,6 +21,7 @@ class OwnershipResult:
     verdict: str
     diagnostics: tuple[OwnershipDiagnostic, ...] = ()
     detail: str = ""
+    structure_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -139,8 +140,7 @@ def _validate_slice(
                 if stmt.loan in loans:
                     return OwnershipResult("invalid-graph", detail=f"{name}: LoanBegin ID {stmt.loan} 重复声明")
                 fields = stmt.place.projections
-                projected_child = stmt.parent_loan is not None and stmt.loan_kind == "Exclusive"
-                if len(fields) > 1 or (fields and stmt.loan_kind != "Shared" and not projected_child):
+                if len(fields) > 1 or (fields and stmt.loan_kind == "Reserved"):
                     unsupported = unsupported or f"{name}: LoanBegin 超出同步借用切片"
                 local = graph.locals[stmt.place.root]
                 if stmt.loan_kind in ("Exclusive", "Reserved") and local.mutability not in ("Val", "Var"):
@@ -149,7 +149,17 @@ def _validate_slice(
                     unsupported = unsupported or f"{name}: Reserved 仅支持无父借用的可变整值中立槽"
                 mutable = local.mutability == "Var"
                 if fields:
-                    mutable = graph.ordinary_fields.get(local.ty, {}).get(fields[0]) == "Var"
+                    declared = graph.ordinary_fields.get(local.ty)
+                    field_mode = declared.get(fields[0]) if declared is not None else None
+                    if declared is not None and field_mode is None:
+                        unsupported = unsupported or f"{name}: LoanBegin 缺少所选字段的声明"
+                    if stmt.loan_kind == "Exclusive" and stmt.parent_loan is None:
+                        if not all(isinstance(key, str) and key for key in (stmt.place.root, local.name)):
+                            return OwnershipResult("invalid-graph", detail=f"{name}: 字段独占借用缺少根身份或绑定名")
+                        if local.mode != "Own" or local.is_temp or field_mode is None:
+                            unsupported = unsupported or f"{name}: 字段独占借用需要具名 owned 局部和普通 class 字段声明"
+                    # 普通 class 的字段可写性由字段声明决定，val 绑定仍可持有 var 字段。
+                    mutable = field_mode == "Var"
                 loans[stmt.loan] = _Loan(stmt.place, stmt.loan_kind, stmt.span, mutable, stmt.parent_loan)
                 continue
             if stmt.kind in ("LoanEnd", "LoanActivate", "LoanUse"):
@@ -267,7 +277,7 @@ def _transfer(
     incoming: _State,
     loans: dict[str, _Loan],
     children: dict[str, list[str]],
-    diagnostics: list[OwnershipDiagnostic] | None = None,
+    diagnostics: list[OwnershipDiagnostic] | None = None, *, require_empty_init: bool = False,
 ) -> _State:
     unavailable = set(incoming.unavailable)
     available = set(incoming.may_be_available)
@@ -314,6 +324,8 @@ def _transfer(
                 raise _InvalidGraph(f"{block.block_id}: StorageLive 可能重复开启局部 {name}")
             if stmt.kind != "StorageLive" and name in dead:
                 raise _InvalidGraph(f"{block.block_id}: {stmt.kind} 可能访问未开启的局部 {name}")
+            if require_empty_init and stmt.kind == "Init" and name in available:
+                raise _InvalidGraph(f"{block.block_id}: Init 可能覆盖 {name} 的现有资源")
             if stmt.kind == "LoanBegin" and (stmt.loan in active or stmt.loan in reserved):
                 raise _InvalidGraph(f"{block.block_id}: LoanBegin 可能重复开启借用 {stmt.loan}")
             if stmt.kind == "LoanBegin" and stmt.parent_loan in inactive:
@@ -344,8 +356,15 @@ def _transfer(
             continue
         if stmt.kind == "Transfer":
             destination = stmt.destination.root
-            unavailable.discard(destination)
-            available.add(destination)
+            # 目标只在源确实持值的路径上接收资源，错误恢复也保留合流处的两种可能。
+            if name in unavailable:
+                unavailable.add(destination)
+            else:
+                unavailable.discard(destination)
+            if name in available:
+                available.add(destination)
+            else:
+                available.discard(destination)
         elif stmt.kind == "StorageLive":
             live.add(name)
             dead.discard(name)
@@ -358,11 +377,11 @@ def _transfer(
                   frozenset(active), frozenset(reserved), frozenset(inactive))
 
 
-def analyze(graph: ir0_graph.OwnershipGraph) -> OwnershipResult:
+def analyze(graph: ir0_graph.OwnershipGraph, *, require_empty_init: bool = False) -> OwnershipResult:
     """在收敛后的可达状态上检查整值存储、转移、移动和同步借用。"""
     errors = ir0_graph.verify_structure(graph)
     if errors:
-        return OwnershipResult("invalid-graph", detail=errors[0])
+        return OwnershipResult("invalid-graph", detail=errors[0], structure_code=errors[0].partition(":")[0])
     blocks = _reachable_blocks(graph)
     loans: dict[str, _Loan] = {}
     invalid = _validate_slice(graph, blocks, loans)
@@ -403,7 +422,7 @@ def analyze(graph: ir0_graph.OwnershipGraph) -> OwnershipResult:
     diagnostics: list[OwnershipDiagnostic] = []
     try:
         for name, block in blocks.items():
-            outgoing = _transfer(block, incoming[name], loans, children, diagnostics)
+            outgoing = _transfer(block, incoming[name], loans, children, diagnostics, require_empty_init=require_empty_init)
             if block.terminator.kind == "Return":
                 remaining = outgoing.may_be_live & explicit
                 if remaining:

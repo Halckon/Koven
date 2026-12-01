@@ -257,6 +257,8 @@ class KernelDifferential(unittest.TestCase):
         })
         outcomes = [
             (1, out_of_scope, "OUT_OF_SCOPE"),
+            (1, json.dumps({**json.loads(out_of_scope), "version": True}), "ERROR"),
+            (1, json.dumps({**json.loads(out_of_scope), "version": 1.0}), "ERROR"),
             (1, warning, "OUT_OF_SCOPE"),
             (0, warning, "ERROR"),
             (1, "invalid json", "ERROR"),
@@ -266,11 +268,56 @@ class KernelDifferential(unittest.TestCase):
         ]
         for status, stderr, expected in outcomes:
             with self.subTest(status=status, stderr=stderr), patch.object(
-                subprocess, "run", return_value=subprocess.CompletedProcess([], status, "", stderr),
+                subprocess, "run", return_value=subprocess.CompletedProcess([], status, b"", stderr.encode("utf-8")),
             ):
                 self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], expected)
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("kovenc", 30)):
             self.assertEqual(differential.v1_check(Path("kovenc"), source)["verdict"], "TIMEOUT")
+
+    def test_json_lines_preserves_unicode_separators_inside_diagnostic_filenames(self):
+        source = Path("owner\u0085\u2028\u2029.ko")
+        error = {
+            "schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0131",
+            "primary": {"source": source.name},
+        }
+        warning = {**error, "severity": "warning", "code": "L0206"}
+        records = [warning, error]
+        lines = [json.dumps(record, ensure_ascii=False) for record in records]
+        for stderr in ("\n".join(lines), "\r\n".join(lines) + "\r\n"):
+            with self.subTest(stderr=stderr), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", stderr.encode("utf-8")),
+            ):
+                self.assertEqual({"verdict": "REJECT", "diagnostics": records},
+                                 differential.v1_check(Path("kovenc"), source))
+        frames = [line.encode("utf-8") for line in lines]
+        for separator in (b"\n\n", b"\r", "\u2028".encode("utf-8")):
+            with self.subTest(separator=separator), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", separator.join(frames)),
+            ):
+                self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), source)["verdict"])
+
+    def test_invalid_utf8_inside_a_json_string_is_a_protocol_error(self):
+        record = b'{"schema":"koven.diagnostic","version":1,"severity":"error","code":"L0131","message":"bad\xff"}'
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", record)):
+            self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), Path("owner.ko"))["verdict"])
+
+    def test_duplicate_diagnostic_keys_are_protocol_errors_at_every_depth(self):
+        header = b'{"schema":"koven.diagnostic","version":1,"severity":"error","code":"L0131"'
+        for extra in (
+            b',"code":"L0080"',
+            b',"code":"L0131"',
+            br',"\u0063ode":"L0131"',
+            b',"primary":{"byte_start":4,"byte_start":7}',
+            b',"details":[{"kind":"label","location":{"source":"a.ko","source":"b.ko"}}]',
+        ):
+            stderr = header + b'}\n' + header + extra + b'}'
+            with self.subTest(extra=extra), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", stderr),
+            ):
+                self.assertEqual("ERROR", differential.v1_check(Path("kovenc"), Path("owner.ko"))["verdict"])
+
+    def test_key_uniqueness_is_local_to_each_json_object(self):
+        self.assertEqual([{"start": 1}, {"start": 2}], differential.load_unique_json(b'[{"start":1},{"start":2}]'))
 
     def test_compiler_revision_changes_only_the_compiler_label(self):
         accepted = {"verdict": "ACCEPT", "diagnostics": []}
@@ -300,7 +347,7 @@ class KernelDifferential(unittest.TestCase):
         source = differential.CORPUS / "use-after-move.ko"
         diagnostic = {"schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0134"}
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 1, "", json.dumps(diagnostic),
+            [], 1, b"", json.dumps(diagnostic).encode("utf-8"),
         )):
             self.assertEqual("OUT_OF_SCOPE", differential.v1_check(Path("kovenc"), source)["verdict"])
             result = differential.v1_check(Path("kovenc"), source, ownership_codes=("L0134", "L0135"))
@@ -340,10 +387,48 @@ class KernelDifferential(unittest.TestCase):
                 "end": {"line": 2, "column": 12}, "byte_start": 14, "byte_end": 19,
             }
             self.assertTrue(differential.matches_v1_location(location, source, 2, token, b"move "))
+            # JSON 的整数、布尔和浮点是不同的线协议值，即使 Python 的 == 会接受等值替换。
+            for key in ("byte_start", "byte_end"):
+                malformed = {**location, key: float(location[key])}
+                self.assertFalse(differential.matches_v1_location(malformed, source, 2, token, b"move "))
+            for key in ("start", "end"):
+                for axis in ("line", "column"):
+                    malformed = {**location, key: {**location[key], axis: float(location[key][axis])}}
+                    self.assertFalse(differential.matches_v1_location(malformed, source, 2, token, b"move "))
             wrong_column = {**location, "end": {"line": 2, "column": 13}}
             self.assertFalse(differential.matches_v1_location(wrong_column, source, 2, token, b"move "))
             wrong_byte_end = {**location, "byte_end": 18}
             self.assertFalse(differential.matches_v1_location(wrong_byte_end, source, 2, token, b"move "))
+
+    def test_koven_lone_cr_in_a_block_comment_stays_on_the_same_source_line(self):
+        fixture = differential.CORPUS / "field-move-read-after-consume.ko"
+        raw = fixture.read_bytes().replace(b"number(pair.second)", "/*甲\r乙*/ number(pair.second)".encode())
+        for eol, start in ((b"\n", 246), (b"\r\n", 252)):
+            with self.subTest(eol=eol), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / fixture.name
+                source.write_bytes(raw.replace(b"\n", eol))
+                location = {"source": source.name, "start": {"line": 7, "column": 25},
+                            "end": {"line": 7, "column": 31}, "byte_start": start, "byte_end": start + 6}
+                self.assertTrue(differential.matches_v1_location(location, source, 7, b"second", b"pair."))
+                # 把注释中的 CR 当换行会伪造第 8 行的诊断，即使字节范围仍然正确。
+                wrong = {**location, "start": {"line": 8, "column": 17}, "end": {"line": 8, "column": 23}}
+                self.assertFalse(differential.matches_v1_location(wrong, source, 8, b"second", b"pair."))
+
+    def test_cr_only_reference_input_keeps_its_diagnostic_line_and_raw_graph_offset(self):
+        case = "use-after-move"
+        location = {"source": f"{case}.ko", "start": {"line": 6, "column": 12},
+                    "end": {"line": 6, "column": 20}, "byte_start": 123, "byte_end": 131}
+        v1 = {"verdict": "REJECT", "diagnostics": [{"severity": "error", "code": "L0131", "primary": location}]}
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Path(directory)
+            (corpus / location["source"]).write_bytes((differential.CORPUS / location["source"]).read_bytes())
+            raw = (differential.CORPUS / f"{case}.lk").read_bytes().replace(b"\n", b"\r")
+            (corpus / f"{case}.lk").write_bytes(raw)
+            with patch.object(differential, "CORPUS", corpus), patch.object(differential, "v1_check", return_value=v1):
+                report = differential.compare_case(case, Path("unused-kovenc"))
+        self.assertTrue(report["matched"], report["comparison_status"])
+        self.assertEqual(6, report["prototype"]["diagnostics"][0]["line"])
+        self.assertEqual(raw.rindex(b"move original"), report["graph"]["diagnostics"][0]["byte_start"])
 
     def test_disagreeing_verdicts_are_distinct_from_agreement_against_the_expectation(self):
         accepted = {"verdict": "ACCEPT", "diagnostics": []}

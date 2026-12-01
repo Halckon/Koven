@@ -101,6 +101,11 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         for statement in &block.statements {
             validate_span(statement.span, input.source_len)?;
             match statement.op {
+                Op::StorageLive(id) | Op::StorageDead(id) => {
+                    if !input.locals.get(id).is_some_and(|local| local.scoped) {
+                        return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
+                    }
+                }
                 Op::Init(id) | Op::Move(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
@@ -141,13 +146,21 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
 
 /// 交付无环所有权分析需要的可达拓扑序。
 pub fn validate(input: Input) -> Result<Validated, Failure> {
-    validate_input(&input)?;
-    let order = reachable_order(&input)?;
+    let order = dag_order(&input)?;
+    if order.iter().any(|&id| {
+        input.blocks[id]
+            .statements
+            .iter()
+            .any(|stmt| matches!(stmt.op, Op::StorageLive(_) | Op::StorageDead(_)))
+    }) {
+        return Err(Failure::Unsupported("DAG 返回清理不表示显式存储边界"));
+    }
     Ok(Validated { input, order })
 }
 
 /// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
-fn reachable_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    validate_input(input)?;
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,
@@ -194,6 +207,7 @@ mod tests {
             locals: vec![
                 Local {
                     ty: 0,
+                    scoped: false,
                     mutable: true
                 };
                 2

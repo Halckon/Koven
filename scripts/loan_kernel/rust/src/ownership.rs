@@ -1,8 +1,9 @@
-//! 整值所有权分析。无环入口交付清理资格，工作列表入口只交付可用性判定。
+//! 整值所有权分析。无环入口交付返回清理资格，工作列表入口检查存储寿命与值可用性。
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Block, Input, LocalId, Op, Span};
+use crate::input::{Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 #[derive(Debug)]
 pub struct Checked {
@@ -15,12 +16,61 @@ impl Checked {
     }
 }
 
-/// 槽在所有到达路径上均为空、均有值，或仅部分路径有值。
+/// 存储或其值在所有到达路径上均不存在、均存在，或仅部分路径存在。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Availability {
     Empty,
     Present,
     Maybe,
+}
+
+pub(super) type Slots = Rc<Vec<Availability>>;
+
+pub(super) fn set_slot(slots: &mut Slots, local: LocalId, value: Availability) {
+    if slots[local] != value {
+        Rc::make_mut(slots)[local] = value;
+    }
+}
+
+#[derive(Clone)]
+struct FlowState {
+    // 两种入口事实分别共享，写入其中一种时保留另一种的快照。
+    values: Slots,
+    storage: Slots,
+}
+
+impl FlowState {
+    fn entry(input: &Input) -> Self {
+        Self {
+            values: vec![Availability::Empty; input.locals.len()].into(),
+            storage: input
+                .locals
+                .iter()
+                .map(|local| {
+                    if local.scoped {
+                        Availability::Empty
+                    } else {
+                        Availability::Present
+                    }
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        }
+    }
+
+    fn check_storage(&self, op: &Op) -> Result<(), Failure> {
+        let open = |id: LocalId| self.storage[id] == Availability::Present;
+        let valid = match op {
+            Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
+            Op::StorageDead(id) | Op::Init(id) | Op::Move(id) => open(*id),
+            Op::Transfer { from, to } => open(*from) && open(*to),
+            Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
+        };
+        if !valid {
+            return Err(Failure::Invalid("局部的存储开闭状态不允许此操作"));
+        }
+        Ok(())
+    }
 }
 
 type Rejection = (Span, LocalId, &'static str, Option<Span>);
@@ -41,7 +91,7 @@ fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
 fn transfer_block(
     input: &Input,
     block: &Block,
-    slots: &mut [Availability],
+    state: &mut FlowState,
     mut first: Option<&mut Option<Rejection>>,
 ) -> Result<(), Failure> {
     let checking = first.is_some();
@@ -52,6 +102,10 @@ fn transfer_block(
         }
     };
     for stmt in &block.statements {
+        if checking {
+            state.check_storage(&stmt.op)?;
+        }
+        let slots = &mut state.values;
         if checking
             && let Op::Init(to) | Op::Transfer { to, .. } = stmt.op
             && slots[to] != Availability::Empty
@@ -64,6 +118,14 @@ fn transfer_block(
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
         }
         match &stmt.op {
+            Op::StorageLive(id) => {
+                set_slot(&mut state.storage, *id, Availability::Present);
+                set_slot(slots, *id, Availability::Empty);
+            }
+            Op::StorageDead(id) => {
+                set_slot(&mut state.storage, *id, Availability::Empty);
+                set_slot(slots, *id, Availability::Empty);
+            }
             Op::CallUnit { callee, arguments } => crate::loan::check_call(
                 &input.callees[*callee],
                 arguments,
@@ -71,51 +133,74 @@ fn transfer_block(
                 slots,
                 &mut reject,
             ),
-            Op::Init(to) => slots[*to] = Availability::Present,
-            Op::Move(from) => slots[*from] = Availability::Empty,
+            Op::Init(to) => set_slot(slots, *to, Availability::Present),
+            Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } => {
-                slots[*to] = slots[*from];
-                slots[*from] = Availability::Empty;
+                let value = slots[*from];
+                set_slot(slots, *to, value);
+                set_slot(slots, *from, Availability::Empty);
             }
         }
+    }
+    if checking
+        && matches!(block.edge, Edge::Return)
+        && input
+            .locals
+            .iter()
+            .zip(state.storage.iter())
+            .any(|(local, storage)| local.scoped && *storage != Availability::Empty)
+    {
+        return Err(Failure::Invalid("Return 可能遗留未关闭的显式寿命槽"));
     }
     Ok(())
 }
 
-// 首次到达与全空状态不同。同一入口的一个槽至多再从确定状态增长到 Maybe。
-fn merge(incoming: &mut Option<Vec<Availability>>, outgoing: &[Availability]) -> bool {
+// 首次到达与全空状态不同。同一入口的存储和值各自至多从确定状态增长到 Maybe。
+fn merge(incoming: &mut Option<FlowState>, outgoing: &FlowState) -> bool {
     let Some(previous) = incoming else {
-        *incoming = Some(outgoing.to_vec());
+        *incoming = Some(outgoing.clone());
         return true;
     };
     let mut changed = false;
-    for (slot, new) in previous.iter_mut().zip(outgoing) {
-        if *slot != *new && *slot != Availability::Maybe {
-            *slot = Availability::Maybe;
-            changed = true;
+    for (prior, next) in [
+        (&mut previous.values, &outgoing.values),
+        (&mut previous.storage, &outgoing.storage),
+    ] {
+        if Rc::ptr_eq(prior, next) {
+            continue;
+        }
+        for (index, &new) in next.iter().enumerate() {
+            if prior[index] != new && prior[index] != Availability::Maybe {
+                Rc::make_mut(prior)[index] = Availability::Maybe;
+                changed = true;
+            }
         }
     }
     changed
 }
 
 pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
-    let input = graph.input();
-    let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
-    let mut first = None;
-    for &id in graph.order() {
-        let mut slots = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
-        let block = &input.blocks[id];
-        transfer_block(input, block, &mut slots, Some(&mut first))?;
-        for successor in block.edge.successors() {
-            merge(&mut incoming[successor], &slots);
-        }
-    }
-    verdict(first)?;
+    check_dag(graph.input(), graph.order())?;
     Ok(Checked { graph })
 }
 
-/// 核对所有可达操作的整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
+// 调用者已验证结构与可达拓扑序。带显式存储的图仅向完整事件查询交付通过结论。
+pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
+    let mut incoming = vec![None; input.blocks.len()];
+    incoming[input.entry] = Some(FlowState::entry(input));
+    let mut first = None;
+    for &id in order {
+        let mut state = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
+        let block = &input.blocks[id];
+        transfer_block(input, block, &mut state, Some(&mut first))?;
+        for successor in block.edge.successors() {
+            merge(&mut incoming[successor], &state);
+        }
+    }
+    verdict(first)
+}
+
+/// 核对所有可达操作的存储寿命和整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。
 pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_flow_input(&input)
 }
@@ -123,17 +208,17 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
 pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
     crate::graph::validate_input(input)?;
     let mut incoming = vec![None; input.blocks.len()];
-    incoming[input.entry] = Some(vec![Availability::Empty; input.locals.len()]);
+    incoming[input.entry] = Some(FlowState::entry(input));
     let mut pending = VecDeque::from([input.entry]);
     let mut queued = vec![false; input.blocks.len()];
     queued[input.entry] = true;
     while let Some(id) = pending.pop_front() {
         queued[id] = false;
-        let mut slots = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
         let block = &input.blocks[id];
-        transfer_block(input, block, &mut slots, None)?;
+        transfer_block(input, block, &mut state, None)?;
         for successor in block.edge.successors() {
-            if merge(&mut incoming[successor], &slots) && !queued[successor] {
+            if merge(&mut incoming[successor], &state) && !queued[successor] {
                 queued[successor] = true;
                 pending.push_back(successor);
             }
@@ -141,9 +226,9 @@ pub(crate) fn check_flow_input(input: &Input) -> Result<(), Failure> {
     }
 
     let mut first = None;
-    for (id, slots) in incoming.into_iter().enumerate() {
-        if let Some(mut slots) = slots {
-            transfer_block(input, &input.blocks[id], &mut slots, Some(&mut first))?;
+    for (id, state) in incoming.into_iter().enumerate() {
+        if let Some(mut state) = state {
+            transfer_block(input, &input.blocks[id], &mut state, Some(&mut first))?;
         }
     }
     verdict(first)
@@ -209,7 +294,14 @@ mod tests {
         let graph = validate(Input {
             source_len: 100,
             types: vec![TypeClass::LexicalResource],
-            locals: vec![Local { ty: 0, mutable }; 2],
+            locals: vec![
+                Local {
+                    ty: 0,
+                    scoped: false,
+                    mutable
+                };
+                2
+            ],
             callees: signatures
                 .iter()
                 .map(|modes| {
@@ -223,6 +315,143 @@ mod tests {
             blocks,
         })?;
         analyze(graph)
+    }
+
+    // 根槽 0 默认开放，显式寿命槽 1 即便没有任何标记也从关闭状态进入。
+    fn scoped_input(blocks: Vec<Block>) -> Input {
+        Input {
+            source_len: 100,
+            types: vec![TypeClass::LexicalResource],
+            locals: vec![
+                Local {
+                    ty: 0,
+                    mutable: true,
+                    scoped: false,
+                },
+                Local {
+                    ty: 0,
+                    mutable: true,
+                    scoped: true,
+                },
+            ],
+            callees: vec![vec![
+                Parameter {
+                    ty: 0,
+                    mode: Mode::Shared
+                };
+                2
+            ]],
+            entry: 0,
+            blocks,
+        }
+    }
+
+    #[test]
+    fn joins_share_unchanged_facts_and_detach_only_when_the_lattice_grows() {
+        let input = scoped_input(vec![]);
+        let empty = FlowState::entry(&input);
+        let mut joined = None;
+        assert!(merge(&mut joined, &empty));
+        assert!(Rc::ptr_eq(&joined.as_ref().unwrap().values, &empty.values));
+        let mut full = empty.clone();
+        set_slot(&mut full.values, 0, Availability::Present);
+        assert!(merge(&mut joined, &full));
+        let stable = joined.as_ref().unwrap().clone();
+        assert!(stable.values[0] == Availability::Maybe);
+        assert!(empty.values[0] == Availability::Empty);
+        assert!(Rc::ptr_eq(&stable.storage, &empty.storage));
+        // 已吸收的分支再次进入队列时，保留原先共享的收敛结果。
+        assert!(!merge(&mut joined, &empty));
+        assert!(Rc::ptr_eq(&stable.values, &joined.unwrap().values));
+    }
+
+    #[test]
+    fn closed_storage_prohibits_each_operand_even_without_a_lifetime_marker() {
+        for access in [
+            Op::Init(1),
+            Op::Move(1),
+            Op::Transfer { from: 1, to: 0 },
+            Op::Transfer { from: 0, to: 1 },
+            call(0, &[(0, 31), (1, 32)]),
+        ] {
+            let ops = [(access, 30)];
+            let cfg = scoped_input(vec![block(&ops, Edge::Return)]);
+            assert!(
+                matches!(check_flow(cfg), Err(Failure::Invalid(_))),
+                "{ops:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_and_closed_empty_storage_at_a_join_does_not_authorize_access_or_return() {
+        for ops in [
+            vec![(Op::Init(1), 40), (Op::StorageDead(1), 41)],
+            vec![(Op::StorageLive(1), 40), (Op::StorageDead(1), 41)],
+            vec![(Op::StorageDead(1), 40)],
+            vec![],
+        ] {
+            let cfg = scoped_input(vec![
+                block(&[], Edge::Branch(1, 2)),
+                block(&[(Op::StorageLive(1), 10)], Edge::Goto(3)),
+                block(&[], Edge::Goto(3)),
+                block(&ops, Edge::Return),
+            ]);
+            assert!(
+                matches!(check_flow(cfg), Err(Failure::Invalid(_))),
+                "{ops:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn closing_an_open_maybe_initialized_slot_allows_each_loop_iteration_to_reopen_it() {
+        let cfg = scoped_input(vec![
+            block(&[], Edge::Branch(1, 4)),
+            block(&[(Op::StorageLive(1), 10)], Edge::Branch(2, 3)),
+            block(&[(Op::Init(1), 20)], Edge::Goto(3)),
+            block(&[(Op::StorageDead(1), 30)], Edge::Goto(0)),
+            block(&[], Edge::Return),
+        ]);
+        assert_eq!(check_flow(cfg), Ok(()));
+
+        // 首轮开启合法；该回边绕过关闭操作，第二轮会重复开启。
+        let missing_close = scoped_input(vec![
+            block(&[], Edge::Branch(1, 2)),
+            block(&[(Op::StorageLive(1), 10)], Edge::Goto(1)),
+            block(&[], Edge::Return),
+        ]);
+        assert!(matches!(
+            check_flow(missing_close),
+            Err(Failure::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn only_reachable_storage_markers_exceed_return_only_cleanup_profile() {
+        let life = [(Op::StorageLive(1), 10), (Op::StorageDead(1), 11)];
+        let cfg = scoped_input(vec![block(&life, Edge::Return)]);
+        assert!(matches!(
+            validate(cfg).and_then(analyze),
+            Err(Failure::Unsupported(_))
+        ));
+
+        let unreachable = scoped_input(vec![block(&[], Edge::Return), block(&life, Edge::Return)]);
+        assert!(validate(unreachable).and_then(analyze).is_ok());
+        // 非法引用和对根槽的边界操作在不可达块也属于输入结构错误。
+        for id in [0, 2] {
+            for marker in [Op::StorageLive(id), Op::StorageDead(id)] {
+                let cfg = scoped_input(vec![
+                    block(&life, Edge::Return),
+                    block(&[(marker, 20)], Edge::Return),
+                ]);
+                assert!(matches!(check_flow(cfg.clone()), Err(Failure::Invalid(_))));
+                assert!(matches!(
+                    validate(cfg).and_then(analyze),
+                    Err(Failure::Invalid(_))
+                ));
+            }
+        }
     }
 
     #[test]
