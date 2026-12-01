@@ -1,4 +1,6 @@
 //! 同一份类型化输入分别交给 Rust 和 Python，各自与手写的可观察结果比对。
+mod flag_plan;
+
 use koven_offline_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
@@ -47,7 +49,7 @@ fn fixture(blocks: Vec<Block>) -> Input {
 }
 
 // JSON 只携带枚举标签、布尔值和数字。Python 从这些已解析的字段构造自己的图。
-fn fixture_json(input: &Input) -> String {
+fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String {
     assert!(
         input.locals.iter().all(|local| !local.scoped),
         "此对照只处理根槽"
@@ -74,9 +76,14 @@ fn fixture_json(input: &Input) -> String {
         })
         .collect::<Vec<_>>();
     let mut blocks = Vec::new();
-    for block in &input.blocks {
+    for (id, block) in input.blocks.iter().enumerate() {
         let mut statements = Vec::new();
-        for stmt in &block.statements {
+        let mut writes = plan
+            .and_then(|p| p.writes.get(&id))
+            .into_iter()
+            .flatten()
+            .peekable();
+        for (index, stmt) in block.statements.iter().enumerate() {
             let op = match &stmt.op {
                 Op::CallUnit { callee, arguments } => {
                     let operands = arguments
@@ -91,6 +98,25 @@ fn fixture_json(input: &Input) -> String {
                 Op::Transfer { from, to } => format!("\"Transfer\",{from},{to}"),
             };
             statements.push(format!("[{},{},{}]", stmt.span.start, stmt.span.end, op));
+            while let Some(write) = writes.next_if(|w| w.statement == index) {
+                statements.push(format!(
+                    "[{0},{0},\"SetFlag\",{1},{2}]",
+                    stmt.span.end, write.owner, write.owned
+                ));
+            }
+        }
+        assert!(
+            writes.next().is_none(),
+            "块 {id} 的标志写入不在原语句序列内"
+        );
+        if let Some(slots) = plan.and_then(|p| p.returns.get(&id)) {
+            assert!(matches!(block.edge, Edge::Return));
+            for slot in slots {
+                statements.push(format!(
+                    "[{0},{0},\"Drop\",{1},{2}]",
+                    block.span.start, slot.owner, !slot.always_owned
+                ));
+            }
         }
         let edge = match block.edge {
             Edge::Return => "\"Return\"".to_owned(),
@@ -116,6 +142,10 @@ fn fixture_json(input: &Input) -> String {
 }
 
 fn python_result(input: &Input, query: &str) -> String {
+    python_fixture(&fixture_json(input, None), query)
+}
+
+fn python_fixture(fixture: &str, query: &str) -> String {
     let mut child = Command::new("python3")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
         .args([
@@ -132,7 +162,7 @@ fn python_result(input: &Input, query: &str) -> String {
         .stdin
         .take()
         .unwrap()
-        .write_all(fixture_json(input).as_bytes())
+        .write_all(fixture.as_bytes())
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success(), "Python 参考实现运行失败");

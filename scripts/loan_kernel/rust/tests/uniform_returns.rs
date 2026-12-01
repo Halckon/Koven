@@ -1,3 +1,4 @@
+mod return_flags;
 mod return_resources;
 
 use std::collections::BTreeMap;
@@ -33,7 +34,11 @@ fn checked(blocks: Vec<Block>) -> Checked {
 }
 
 fn checked_with_locals(blocks: Vec<Block>, locals: usize) -> Checked {
-    let input = Input {
+    analyze(validate(input_with_locals(blocks, locals)).unwrap()).unwrap()
+}
+
+fn input_with_locals(blocks: Vec<Block>, locals: usize) -> Input {
+    Input {
         source_len: 1,
         types: vec![TypeClass::LexicalResource],
         locals: vec![
@@ -49,8 +54,7 @@ fn checked_with_locals(blocks: Vec<Block>, locals: usize) -> Checked {
             .into(),
         entry: 0,
         blocks,
-    };
-    analyze(validate(input).unwrap()).unwrap()
+    }
 }
 
 fn call(callee: usize, local: usize) -> Op {

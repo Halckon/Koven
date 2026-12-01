@@ -23,7 +23,21 @@ def replay(fixture, query):
     for index, (statements, edge) in enumerate(fixture["blocks"]):
         ops = []
         name = str(index)
-        for pos, (start, end, kind, source, *destination) in enumerate(statements):
+        # 调用块和 loan 的编号取自原图中的语句位置，跳过计划插入的动作。
+        pos = 0
+        for start, end, kind, source, *destination in statements:
+            if query == "flag-plan" and kind in ("SetFlag", "Drop"):
+                value, = destination
+                owner, span = str(source), g.Span(start, end)
+                flag = f"owner/{owner}"
+                if kind == "SetFlag":
+                    ops.append(g.GraphStmt(kind, span, origin="ImplicitDrop",
+                                           drop_flag=flag, flag_value=value))
+                else:
+                    ops.append(g.GraphStmt(kind, span, origin="ImplicitDrop", place=g.Place(owner),
+                                           drop_policy=locals_by_name[owner].drop_policy,
+                                           drop_flag=flag if value else None))
+                continue
             if kind == "CallUnit":
                 operands, = destination
                 continuation = f"{index}/after/{pos}"
@@ -40,9 +54,10 @@ def replay(fixture, query):
                 blocks[name] = g.BasicBlock(name, tuple(ops), g.GraphTerminator(
                     "Call", g.Span(start, end), normal_bb=continuation))
                 name, ops = continuation, ends
-                continue
-            ops.append(g.GraphStmt(kind, g.Span(start, end), place=g.Place(str(source)),
-                                   destination=g.Place(str(destination[0])) if destination else None))
+            else:
+                ops.append(g.GraphStmt(kind, g.Span(start, end), place=g.Place(str(source)),
+                                       destination=g.Place(str(destination[0])) if destination else None))
+            pos += 1
         start, end, kind, *targets = edge
         term = g.GraphTerminator(kind, g.Span(start, end),
                                  target=str(targets[0]) if kind == "Goto" else None,
@@ -50,6 +65,8 @@ def replay(fixture, query):
         blocks[name] = g.BasicBlock(name, tuple(ops), term)
 
     graph = g.OwnershipGraph("replay", "Ok", locals_by_name, str(fixture["entry"]), blocks)
+    if query == "flag-plan":
+        return "\n".join(g.verify_ir2_invariants(graph)) or "accept"
     if query == "cleanup":
         # 对齐 Rust 全路径 plan 的预算；指定路径重放另有入口。
         result = ir1_cleanup.plan_cleanup(graph, max_path_prefixes=4096)
