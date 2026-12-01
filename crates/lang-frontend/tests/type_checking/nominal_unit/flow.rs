@@ -866,3 +866,26 @@ fn pr515_map_require_and_with_value_isolate_dead_breaks() {
         ["L0088", "L0088", "L0088", "L0088"]
     );
 }
+
+#[test]
+fn non_nullable_elvis_recovery_isolates_dead_break_in_both_unit_entries() {
+    let dead = "fun divergingNonNullableElvis(): Int {
+                    loop {
+                        val x = (return 1) ?: break
+                    }
+                }";
+    let (_, _, entries) = checked_entries(dead);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0085"]);
+    }
+
+    let reachable = "fun completingNonNullableElvis(): Int {
+                         loop {
+                             val x = 1 ?: break
+                         }
+                     }";
+    let (_, _, entries) = checked_entries(reachable);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0085", "L0088"]);
+    }
+}

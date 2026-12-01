@@ -17173,3 +17173,32 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：8 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 135 + 71 + 169 = 695 passed、0 failed（总计 703 项全过）；
 - 全部修改 Rust 文件均 ≤ 1000 物理行（最大为 `map.rs` 998 行）。
+
+## 609. E5 双入口 `replace`/`swap` 所有权原语的完成性传播与死操作数隔离
+
+沿 E5 复审定位 `replace` 与 `swap` 检查器中的两类缺口：
+1. **Single**（`crates/lang-frontend/src/type_checking/checker/ownership_primitives.rs`）：`check_intrinsic_replace_call` 与 `check_intrinsic_swap_call` 仍使用每次重置普通可达性的 `check_pending_operand`，未调用 `note_pending_exit`，且在正常返回与 `ownership_primitive_recovery` 均硬编码 `falls_through: true`，导致 `replace(&a, return 1)`、`loop { replace(&xs[return 2], break) }` 与 `loop { swap(&xs[return 3], &xs[break]) }` 误报 `L0088`。
+2. **Unit**（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/ownership_primitives.rs`）：合法路径已传播 `arg0_result.falls_through && arg1_result.falls_through`，但 `deferred_operand || !valid` 恢复路径硬编码 `falls_through: true`，导致 `replace(return 2, 3)` 与 `swap(return 3, &b)` 在报告模式/类型错误的同时级联误报 `L0088`。
+
+修复将 Single 侧切换为 `check_operand_flow` + `note_pending_exit` 并把 `ordinary` 透传至 `ownership_primitive_recovery` 与正常返回；Unit 侧将 `falls_through` 计算前移至 `deferred_operand || !valid` 恢复分支（保留既有参数个数错误 `L0121` 的保守恢复契约）。在 `tests/type_ownership_primitives.rs` 与 `single_flow_parity_tests.rs` 新增双端正反回归（含可达 `break` 必报 `L0088` 负控）。
+
+## 610. E5 双入口 `rangeView` 构造的完成性发布与非法源传播对齐
+
+沿 E5 复审定位 `rangeView` 范围构造检查器中的两类缺口：
+1. **Single**（`crates/lang-frontend/src/type_checking/checker/range_construction.rs`）：仍使用 `check_pending_operand` 且在非法源类型、`!valid` 与正常返回三处均硬编码 `falls_through: true`，未调用 `note_pending_exit`，导致 `rangeView(source, return 1, 2)` 与 `loop { rangeView(source, return 1, break) }` 在授权源中误报 `L0088`。
+2. **Unit**（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/range_construction.rs`）：已使用 `CallOperandFlow`，但缺少 `flow.record_completion`，且非法源类型分支硬编码 `falls_through: true`，导致 `rangeView(return 7, 0, 1)` 级联误报 `L0088`，且外层调用消费 `rangeView(...)` 时丢失 pending 完成事实。
+
+修复在 Single 侧切换为 `check_operand_flow` + `note_pending_exit` 并透传 `ordinary`；在 Unit 侧为非法源类型、校验失败与正常路径补齐 `flow.record_completion` 与 `flow.falls_through()`。在 `tests/type_range_construction.rs` 与 `single_flow_parity_tests.rs` 新增非法发散源、外层调用死 `break` 隔离及可达 `break` 负控回归。
+
+## 611. E5 非可空 Elvis 恢复隔离与 Single Map 方法待定完成性发布
+
+沿 E5 复审定位两处收口缺口：
+1. **Unit + Single `check_elvis` 非可空错误恢复**（`compilation_unit/bodies/checker/operators.rs`、`checker/flow.rs`）：左操作数非可空时，Unit 直接调用 `check_expression` 未做 `check_loop_paths` 隔离也未记录 `note_pending_exit`；Single 仅调用 `check_pending_path` 未隔离普通 `break` 且未记录 `note_pending_exit`。由此导致 `loop { val x = (return 1) ?: break }` 在报告 `L0085` 之余级联误报 `L0088`。
+2. **Single `Map` 方法调用**（`crates/lang-frontend/src/type_checking/checker/map.rs`）：`check_map_get_call`、`check_map_contains_call`、`check_map_put_call` 与 `check_map_remove_call` 检查完实参后未调用 `note_pending_exit`，使外层表达式在 pending 路径上丢失发散信息。
+
+修复将双端 `check_elvis` 非可空错误恢复分支统一改为 `check_loop_paths(left_result.falls_through, left_completes, ...)` + `note_pending_exit` 并透传 `left_result.falls_through`；为 Single `checker/map.rs` 四类方法补齐 `check_operand_flow` + `note_pending_exit`。在 `tests/type_checking/nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§609–§611 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib`：1199 passed、0 failed、14 ignored（含 `single_flow_parity_tests` 9/9 passed）；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_carrier --test type_range_construction`：71 + 169 + 320 + 136 + 20 + 22 + 7 + 10 = 755 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_ownership_primitives --test type_range_construction -- -D warnings`、`rustfmt --edition 2024 --check`（11 个改动 `.rs` 文件最大 920 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

@@ -247,3 +247,91 @@ fn contextual_box_rc_loop_construction_and_assignment_parity() {
                 }";
     assert!(single_diagnostic_codes(text).is_empty());
 }
+
+#[test]
+fn ownership_primitives_range_elvis_recovery_and_map_pending_parity() {
+    let primitives_ok = "fun divergingReplace(): Int {
+                             var a = 1
+                             replace(&a, return 1)
+                         }
+                         fun deadBreakReplace(): Int {
+                             val xs = arrayOf<Int>(1)
+                             loop { replace(&xs[return 2], break) }
+                         }
+                         fun deadBreakSwap(): Int {
+                             val xs = arrayOf<Int>(1, 2)
+                             loop { swap(&xs[return 3], &xs[break]) }
+                         }";
+    assert!(single_diagnostic_codes(primitives_ok).is_empty());
+
+    let primitives_bad = "fun reachableBreakReplace(): Int {
+                              var a = 1
+                              loop { replace(&a, break) }
+                          }
+                          fun reachableBreakSwap(): Int {
+                              val xs = arrayOf<Int>(1, 2)
+                              loop { swap(&xs[0], &xs[break]) }
+                          }";
+    assert_eq!(single_diagnostic_codes(primitives_bad), ["L0088", "L0088"]);
+
+    let elvis_dead = "fun divergingNonNullableElvis(): Int {
+                          loop { val x = (return 1) ?: break }
+                      }";
+    assert_eq!(single_diagnostic_codes(elvis_dead), ["L0085"]);
+
+    let elvis_reachable = "fun completingNonNullableElvis(): Int {
+                               loop { val x = 1 ?: break }
+                           }";
+    assert_eq!(single_diagnostic_codes(elvis_reachable), ["L0085", "L0088"]);
+
+    let map_nested = "fun sink(a: Int?, b: Int): Int = b
+                      fun deadBreakAfterMapGet(m: Map<Int, Int>): Int {
+                          loop { val n = sink(m.get(return 1), break) }
+                      }
+                      fun reachableBreakAfterMapGet(m: Map<Int, Int>): Int {
+                          loop { val n = sink(m.get(1), break) }
+                      }";
+    assert_eq!(single_diagnostic_codes(map_nested), ["L0088"]);
+
+    let mut sources = SourceMap::new();
+    let range_text = "fun take(v: View<Int>, x: Int): Int = x
+                      fun divergingRange(source: List<Int>): Int {
+                          borrow val v = rangeView(source, return 1, 2)
+                      }
+                      fun deadBreakInRange(source: List<Int>): Int {
+                          loop { rangeView(source, return 1, break) }
+                      }
+                      fun deadBreakAfterRange(source: List<Int>): Int {
+                          loop { val n = take(rangeView(source, return 1, 2), break) }
+                      }
+                      fun reachableBreakInRange(source: List<Int>): Int {
+                          loop { rangeView(source, 0, break) }
+                      }";
+    let source = sources
+        .add_source("single_range_parity.ko", range_text)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_range_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(codes, ["L0088"]);
+}

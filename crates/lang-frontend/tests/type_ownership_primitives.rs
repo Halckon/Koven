@@ -618,3 +618,60 @@ fn rejected_primitive_arity_keeps_unreachable_suffix_diagnostics() {
         }
     }
 }
+
+#[test]
+fn diverging_primitive_operands_and_recovery_propagate_completion_in_unit() {
+    let ok = "fun divergingReplaceValue(): Int {
+                  var a = 1
+                  replace(&a, return 1)
+              }
+              fun deadBreakInReplaceValue(): Int {
+                  val xs = arrayOf<Int>(1)
+                  loop { replace(&xs[return 2], break) }
+              }
+              fun deadBreakInSwapSecondOperand(): Int {
+                  val xs = arrayOf<Int>(1, 2)
+                  loop { swap(&xs[return 3], &xs[break]) }
+              }";
+    unit_with_contract(&[("flow_ok.ko", ok)], false, |typed| {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.clone().validate().is_ok());
+    });
+
+    let recovery = "fun invalidReplaceDivergingDoesNotCascade(): Int {
+                        val wrong = replace(return 2, 3)
+                    }
+                    fun invalidSwapDivergingDoesNotCascade(): Int {
+                        var b = 2
+                        swap(return 3, &b)
+                    }";
+    unit_with_contract(&[("flow_recovery.ko", recovery)], false, |typed| {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(
+            codes,
+            ["L0122", "L0122", "L0084", "L0122", "L0122", "L0084"],
+            "diverging primitive recovery must not cascade L0088: {codes:?}"
+        );
+    });
+
+    let bad = "fun reachableBreakInReplace(): Int {
+                   var a = 1
+                   loop { replace(&a, break) }
+               }
+               fun reachableBreakInSwap(): Int {
+                   val xs = arrayOf<Int>(1, 2)
+                   loop { swap(&xs[0], &xs[break]) }
+               }";
+    unit_with_contract(&[("flow_bad.ko", bad)], false, |typed| {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0088", "L0088"]);
+    });
+}

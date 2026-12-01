@@ -21,6 +21,7 @@ impl Checker<'_> {
         valid: bool,
         explicit_type: Option<TypeId>,
         operands: [(ExpressionId, TypeId); 2],
+        falls_through: bool,
     ) -> Option<ExprCheck> {
         let recoveries = operands.map(|(operand, ty)| self.call_operand_recovery(operand, ty));
         let deferred = explicit_type.is_some_and(|ty| self.is_deferred(ty))
@@ -48,7 +49,7 @@ impl Checker<'_> {
             } else {
                 self.error_type()
             },
-            falls_through: true,
+            falls_through,
         })
     }
 
@@ -188,8 +189,10 @@ impl Checker<'_> {
             )?;
             valid = false;
         }
+        let mut ordinary = true;
         let mut reachable = true;
-        let arg0_result = self.check_pending_operand(arg0.value, None, None, &mut reachable)?;
+        let arg0_result =
+            self.check_operand_flow(arg0.value, None, None, &mut ordinary, &mut reachable)?;
         if self.primitive_field_has_temporary_receiver(arg0.value)?
             || self.expression_categories[arg0.value.index()] != ExpressionCategory::Place
             || self.is_mutable_element_place(arg0.value) == Some(false)
@@ -238,12 +241,14 @@ impl Checker<'_> {
             )?;
             valid = false;
         }
-        let arg1_result = self.check_pending_operand(
+        let arg1_result = self.check_operand_flow(
             arg1.value,
             (!self.is_deferred(t)).then_some(t),
             None,
+            &mut ordinary,
             &mut reachable,
         )?;
+        self.note_pending_exit(expression, reachable);
         if !self.is_error(arg1_result.ty)
             && !self.is_deferred(arg1_result.ty)
             && !self.is_deferred(t)
@@ -263,6 +268,7 @@ impl Checker<'_> {
             valid,
             explicit_t,
             [(arg0.value, arg0_result.ty), (arg1.value, arg1_result.ty)],
+            ordinary,
         ) {
             return Ok(recovery);
         }
@@ -319,7 +325,7 @@ impl Checker<'_> {
             ));
         Ok(ExprCheck {
             ty: t,
-            falls_through: true,
+            falls_through: ordinary,
         })
     }
 
@@ -372,8 +378,10 @@ impl Checker<'_> {
             )?;
             valid = false;
         }
+        let mut ordinary = true;
         let mut reachable = true;
-        let arg0_result = self.check_pending_operand(arg0.value, None, None, &mut reachable)?;
+        let arg0_result =
+            self.check_operand_flow(arg0.value, None, None, &mut ordinary, &mut reachable)?;
         if self.expression_categories[arg0.value.index()] != ExpressionCategory::Place
             || self.is_mutable_element_place(arg0.value) == Some(false)
             || self.is_read_only_container_size(arg0.value)?
@@ -395,7 +403,9 @@ impl Checker<'_> {
             )?;
             valid = false;
         }
-        let arg1_result = self.check_pending_operand(arg1.value, None, None, &mut reachable)?;
+        let arg1_result =
+            self.check_operand_flow(arg1.value, None, None, &mut ordinary, &mut reachable)?;
+        self.note_pending_exit(expression, reachable);
         if self.expression_categories[arg1.value.index()] != ExpressionCategory::Place
             || self.is_mutable_element_place(arg1.value) == Some(false)
             || self.is_read_only_container_size(arg1.value)?
@@ -469,6 +479,7 @@ impl Checker<'_> {
             valid,
             explicit_t,
             [(arg0.value, arg0_result.ty), (arg1.value, arg1_result.ty)],
+            ordinary,
         ) {
             return Ok(recovery);
         }
@@ -525,7 +536,7 @@ impl Checker<'_> {
             ));
         Ok(ExprCheck {
             ty: unit,
-            falls_through: true,
+            falls_through: ordinary,
         })
     }
 }

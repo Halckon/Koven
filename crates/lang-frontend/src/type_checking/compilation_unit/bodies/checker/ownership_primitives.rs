@@ -308,6 +308,7 @@ impl BodyChecker<'_> {
             // block publication of the call even when the old value is known.
             self.replacement_values.insert(expression_id, old_pending);
         }
+        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if deferred_operand && !valid {
             return Ok(self.rejected_call_recovery(source, expression));
         }
@@ -317,12 +318,8 @@ impl BodyChecker<'_> {
             } else {
                 self.error_type()
             };
-            return Ok(ExpressionCheck {
-                ty,
-                falls_through: true,
-            });
+            return Ok(ExpressionCheck { ty, falls_through });
         }
-        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if pending_operands {
             self.note_pending_storage_value(expression_id, t);
             return Ok(ExpressionCheck {
@@ -622,6 +619,7 @@ impl BodyChecker<'_> {
                 }
             }
         }
+        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if deferred_operand && !valid {
             return Ok(self.rejected_call_recovery(source, expression));
         }
@@ -631,12 +629,8 @@ impl BodyChecker<'_> {
             } else {
                 self.error_type()
             };
-            return Ok(ExpressionCheck {
-                ty,
-                falls_through: true,
-            });
+            return Ok(ExpressionCheck { ty, falls_through });
         }
-        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if pending_operands {
             self.note_pending_storage_value(expression_id, unit);
             return Ok(ExpressionCheck {

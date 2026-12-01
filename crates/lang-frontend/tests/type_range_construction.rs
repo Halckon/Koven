@@ -345,3 +345,49 @@ fn rejected_range_arity_keeps_unreachable_suffix_diagnostics() {
         }
     }
 }
+
+#[test]
+fn invalid_diverging_range_source_does_not_cascade_missing_return() {
+    let text = "fun run(): Int {
+                    borrow val part = rangeView(return 7, 0, 1)
+                }";
+    let (_, document, rooted) = checked(text, true);
+    for typed in [&document, &rooted] {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0162"], "{text}: {codes:?}");
+    }
+}
+
+#[test]
+fn range_construction_publishes_pending_completion_to_outer_call() {
+    let ok = "fun take(v: View<Int>, x: Int): Int = x
+              fun deadBreakAfterRange(source: List<Int>): Int {
+                  loop {
+                      val n = take(rangeView(source, return 1, 2), break)
+                  }
+              }";
+    let (_, document, rooted) = checked(ok, true);
+    for typed in [&document, &rooted] {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+
+    let bad = "fun take(v: View<Int>, x: Int): Int = x
+               fun reachableBreakAfterRange(source: List<Int>): Int {
+                   loop {
+                       val n = take(rangeView(source, 0, 1), break)
+                   }
+               }";
+    let (_, document, rooted) = checked(bad, true);
+    for typed in [&document, &rooted] {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0088"]);
+    }
+}

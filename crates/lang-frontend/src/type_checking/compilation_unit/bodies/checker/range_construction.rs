@@ -124,9 +124,10 @@ impl BodyChecker<'_> {
                     "range source must be a compiler-bound List or View",
                     source_span,
                 )?;
+                flow.record_completion(self, UnitExpressionId::new(source, expression));
                 return Ok(Some(ExpressionCheck {
                     ty: self.error_type(),
-                    falls_through: true,
+                    falls_through: flow.falls_through(),
                 }));
             }
         };
@@ -144,6 +145,7 @@ impl BodyChecker<'_> {
                 && !self.is_error(value.ty)
                 && !self.is_deferred(value.ty);
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         if !valid {
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),

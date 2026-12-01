@@ -138,9 +138,11 @@ impl Checker<'_> {
             TypeKind::Error => (None, false),
             TypeKind::Deferred(_) => (None, true),
             _ => {
-                let right_result = self.check_pending_path(left_completes, |checker| {
-                    checker.check_expression(right, expected, expected_span)
-                })?;
+                let right_result =
+                    self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
+                        checker.check_expression(right, expected, expected_span)
+                    })?;
+                self.note_pending_exit(expression, left_completes);
                 self.emit_binary_operand_error(
                     operator_span,
                     left,
@@ -150,7 +152,7 @@ impl Checker<'_> {
                 )?;
                 return Ok(ExprCheck {
                     ty: self.error_type(),
-                    falls_through: left_completes,
+                    falls_through: left_result.falls_through,
                 });
             }
         };

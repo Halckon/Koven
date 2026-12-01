@@ -404,7 +404,16 @@ impl Checker<'_> {
         }
 
         let arg = &arguments[0];
-        let arg_result = self.check_pending_receiver_operand(receiver, arg.value, key_type)?;
+        let mut ordinary = receiver_falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
+        let arg_result = self.check_operand_flow(
+            arg.value,
+            Some(key_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        self.note_pending_exit(call_expression, reachable);
         let key_mismatch = !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
             && !self.assignable(arg_result.ty, key_type);
@@ -510,7 +519,16 @@ impl Checker<'_> {
         }
 
         let arg = &arguments[0];
-        let arg_result = self.check_pending_receiver_operand(receiver, arg.value, key_type)?;
+        let mut ordinary = receiver_falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
+        let arg_result = self.check_operand_flow(
+            arg.value,
+            Some(key_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        self.note_pending_exit(call_expression, reachable);
         if !self.is_error(arg_result.ty)
             && !self.is_deferred(arg_result.ty)
             && !self.assignable(arg_result.ty, key_type)
@@ -579,6 +597,7 @@ impl Checker<'_> {
             &mut ordinary,
             &mut reachable,
         )?;
+        self.note_pending_exit(call_expression, reachable);
 
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
@@ -647,7 +666,16 @@ impl Checker<'_> {
         }
 
         let key_arg = &arguments[0];
-        let key_result = self.check_pending_receiver_operand(receiver, key_arg.value, key_type)?;
+        let mut ordinary = receiver_falls_through;
+        let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
+        let key_result = self.check_operand_flow(
+            key_arg.value,
+            Some(key_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        self.note_pending_exit(call_expression, reachable);
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
             && !self.assignable(key_result.ty, key_type)
