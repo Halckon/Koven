@@ -124,6 +124,16 @@ P0 复审确认历史重放须固定独立图源码，轮换时报告须记录�
 
 从上述三份源码分别选择同根或异根实参，并重放原名及改名加中文注释两种写法，共 12 例。异根 Own 传参后改为归还仍持有的接收者。离线宿主接受 8 例，另 4 例的诊断主区间和接收者区间与三份固定编译器逐项相同。固定编译器对 move 例另有 Own 形参标签，当前内核只返回前两个区间。为 8 个接受实例加入读取返回对象字段的入口，三份编译器共执行 24 次，退出码均为 0、stderr 为空，stdout 给出相应返回根的字段值。跨块预留、字段接收者及不透明方法体仍待验证。
 
+在仓库根目录运行以下命令可复现这 12 份源码的静态差分。将 `KOVENC` 指向待比对的固定编译器，每次轮换只需改变这一个路径。
+
+```sh
+cargo build --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --example receiver_check
+python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler "$KOVENC" \
+  --phase2-host scripts/loan_kernel/phase2_replay/target/debug/examples/receiver_check
+```
+
+报告记录两个可执行文件、模板和实际输入的 SHA-256。每行独立核对 v1 的冲突原因、源码区间和标签，以及离线宿主的冲突类别与区间。退出码 0 表示 12 个不同输入均一致，1 表示完整比对发现分歧，2 表示输入、工具或可比结果不完整。单侧失败时仍保留另一侧的判定。上述 24 次原生执行是独立的既有证据。
+
 固定宿主 `2d983a8a26f1eb5f49b7ca84c76b3f0206030429` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `3ade40a35266b790d56b90112f50001049a35e5d` 运行上述基线轮换脚本，各通过 9 项字段、5 项接收者和 9 项源码清理测试，零跳过。
 
 ## P2 控制流测量

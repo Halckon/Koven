@@ -1,9 +1,17 @@
 """验证中立图按两阶段调用证据分开保留、实参和激活。"""
 
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
+from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from scripts.loan_kernel import checker, ir0_graph, ir1_ownership, ir1_receiver_calls as calls
+from scripts.loan_kernel import receiver_differential as diff
+from scripts.loan_kernel.receiver_matrix import cases
 
 
 class ReceiverCallTests(unittest.TestCase):
@@ -18,3 +26,81 @@ class ReceiverCallTests(unittest.TestCase):
                 if fixture.conflict:
                     diagnostic, = result.diagnostics
                     self.assertGreater(diagnostic.span.start, diagnostic.conflict_span.start)
+
+
+class ReceiverMatrixTests(unittest.TestCase):
+    def test_same_sources_keep_independent_expectations_and_original_byte_spans(self):
+        matrix = list(cases())
+        self.assertEqual(12, len({row.source for row in matrix}))
+        self.assertEqual(8, sum(row.conflict is None for row in matrix))
+        for row in matrix:
+            if row.conflict:
+                name = b"selected" if row.name.endswith("-renamed") else b"worker"
+                self.assertEqual(name, row.source[slice(*row.primary)])
+                self.assertEqual(name, row.source[slice(*row.origin)])
+                self.assertLess(row.origin[0], row.primary[0])
+                if row.conflict == "LOAN_CONFLICT":
+                    self.assertEqual(b"own item: Counter", row.source[slice(*row.parameter)])
+                else:
+                    self.assertIsNone(row.parameter)
+        move = next(row for row in matrix if row.name.endswith("move-same-original"))
+        self.assertEqual(((306, 312), (284, 290), (170, 187)), (move.primary, move.origin, move.parameter))
+
+    def test_host_requires_a_single_complete_record_and_valid_utf8_coordinates(self):
+        source = "中文".encode()
+        reject = b'{"verdict":"REJECT","code":"LOAN_CONFLICT","primary":[0,3],"origin":[3,6]}\n'
+        accept = b'{"verdict":"ACCEPT"}'
+        records = [
+            (reject, "REJECT"), (accept + b"\n", "ACCEPT"), (accept, "ERROR"),
+            (accept + b"\x0b", "ERROR"), (accept + b"\x1c\n", "ERROR"),
+            (b'{"verdict":"ERROR","verdict":"ACCEPT"}\n', "ERROR"),
+            (reject.replace(b"[0,3]", b"[false,3]"), "ERROR"),
+            (reject.replace(b"[0,3]", b"[0,2]"), "ERROR"),
+            (accept + b"\n" + accept + b"\n", "ERROR"),
+        ]
+        for raw, verdict in records:
+            with self.subTest(raw=raw), patch.object(
+                diff.subprocess, "run", return_value=CompletedProcess([], 0, raw, b""),
+            ):
+                result = diff._host_check(Path("host"), Path("input.ko"), source)
+                self.assertEqual(verdict, result["verdict"])
+
+    def test_missing_tool_preserves_other_engine_disagreement(self):
+        data = io.StringIO()
+        with patch.object(diff.tdv, "v1_check", return_value={"verdict": "ERROR", "reason": "missing tool"}), \
+             patch.object(diff, "_host_check", return_value={"verdict": "ACCEPT"}), redirect_stdout(data):
+            self.assertEqual(2, diff.run(Path(__file__), Path(__file__)))
+        report = json.loads(data.getvalue())
+        self.assertEqual((12, 0, 0), (report["total"], report["comparable"], report["matched"]))
+        self.assertEqual(4, sum(row["host_matches"] is False for row in report["rows"]))
+        self.assertTrue(all(row["v1_matches"] is None for row in report["rows"]))
+
+    def test_matrix_requires_named_variants_with_distinct_sources(self):
+        original = list(cases())
+        first, second = original[:2]
+        for altered in (replace(first, name=second.name), replace(first, name="spare"),
+                        replace(first, source=second.source)):
+            with self.subTest(name=altered.name), patch.object(diff, "cases", return_value=[altered, *original[1:]]):
+                output = io.StringIO()
+                with patch.object(diff.tdv, "v1_check", return_value={"verdict": "ACCEPT"}), patch.object(
+                    diff, "_host_check", return_value={"verdict": "ACCEPT"},
+                ), redirect_stdout(output):
+                    self.assertEqual(2, diff.run(Path(__file__), Path(__file__)))
+                self.assertFalse(json.loads(output.getvalue())["matrix_complete"])
+
+    def test_host_receives_original_bytes_after_compiler_modifies_its_copy(self):
+        def change_file(compiler, source, **kwargs):
+            source.write_bytes(b"different compiler input after check")
+            return {"verdict": "ACCEPT", "diagnostics": [{"extra": chr(0xD800)}]}
+
+        def observe(host, source, expected):
+            self.assertEqual(expected, source.read_bytes())
+            return {"verdict": "ACCEPT"}
+
+        output = io.StringIO()
+        with patch.object(diff.tdv, "v1_check", side_effect=change_file), patch.object(
+            diff, "_host_check", side_effect=observe,
+        ), redirect_stdout(output):
+            self.assertEqual(1, diff.run(Path(__file__), Path(__file__)))
+        encoded = output.getvalue().encode("utf-8")
+        self.assertEqual(chr(0xD800), json.loads(encoded)["rows"][0]["v1"]["diagnostics"][0]["extra"])
