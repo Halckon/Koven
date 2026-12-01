@@ -324,7 +324,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 [Phase 2 宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped.rs)从已解析的 Boolean 形参、名义资源构造和局部声明生成无环图。每个嵌套声明进入当前词法作用域。正常离域时按声明逆序关闭本层槽，提前返回时由内向外关闭当时已开放的槽。根资源由返回处清理。切片接受单个无 else 的提前返回分支以及直接打印字符串常量的内建调用。
 
-[回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。宿主核对资源事件，普通打印与析构的完整交错另由原生执行观察。
+[回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_exits.rs)通过 `trace::all_returns` 枚举正常与提前返回两条路径，以构造语句的源码区间识别资源实例，再核对每个关闭点和动作次序。原例正常路径依次析构 `d, c, tail, b, a, root`，提前路径依次析构 `d, c, b, a, root`。在提前臂声明 `arm` 时，只有提前路径多出第一次析构 `arm`。此项回归核对资源事件。普通打印与析构的完整交错由下节另行重放。
 
 以[固定源码](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)分别交换外层 `a/b` 和内层 `c/d` 的声明顺序，包含原例共四份。另两份分别让内层声明遮蔽外层同名槽、在提前臂增加资源。三份固定编译器分别执行这六份源码的 `check` 与 `run`。18 次原生运行的 stdout 均逐字节符合预期，前五份各 15 行，分支局部资源一份 16 行，stderr 均为空。将宿主的关闭顺序改为声明正序时，原例及声明交换回归都失败。[原例预期](../../scripts/loan_kernel/differential_cases/nested-lexical-exits.stdout)
 
@@ -334,3 +334,26 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a bff0be0eef54f5d18b2581f1d2ee5301ee609570
 scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a7366c589a 6c54720616bfd6d5936f198bc7d61dd856d9f0b8
 ```
+
+### 对照普通打印与析构的执行次序
+
+[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/cleanup_input/scoped/output.rs)把每次普通打印的实参区间记在所在块的下一条所有权操作之前。同一位置的打印保留源码次序。宿主沿内核实际选出的清理路径，将每次析构关联到被释放实例的构造实参，再依执行顺序给出所有输出字面量的区间。把原例的 `fallthrough` 移出内层块后，正常路径从 `fallthrough, d, c` 变为 `d, c, fallthrough`。提前路径的输出相同。[顺序回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/scoped_output.rs)
+
+[重放示例](../../scripts/loan_kernel/phase2_replay/examples/scoped_print_witness.rs)按参数指定的 Boolean 调用顺序生成只含 `println` 的 Koven 对照程序。每个字面量直接取自已验证的原始字节区间，转义交由同一个固定编译器处理。调用顺序由执行者从入口确认，原例为 `false true`。在仓库根目录设置 `KOVENC` 为固定工件的绝对路径，以下命令比较同一工件上两份程序的退出结果和输出。
+
+```sh
+(
+  set -e
+  source_file=scripts/loan_kernel/differential_cases/nested-lexical-exits.ko
+  replay_dir=$(mktemp -d)
+  cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+    --example scoped_print_witness -- "$source_file" observe false true > "$replay_dir/witness.ko"
+  "$KOVENC" run "$source_file" > "$replay_dir/original.stdout"
+  "$KOVENC" run "$replay_dir/witness.ko" > "$replay_dir/witness.stdout"
+  cmp "$replay_dir/original.stdout" "$replay_dir/witness.stdout"
+)
+```
+
+六组源码分别覆盖原例、移动打印、连续同值打印、Unicode 与转义、提前臂局部资源、倒序调用。三份固定 macOS arm64 工件各执行六对原例和生成程序。18 对均退出 0、stderr 为空，stdout 逐字节相同且与各变体预期吻合。此切片沿用上一节的类型和控制流范围。
+
+固定宿主与示例提交为 `997c816d23555a5e642518fe130da4b061f676de`。用上节轮换脚本分别选择前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `b8fd9bcd5157ac9d7091819ff96159434fa155bb`，两次独立构建各通过 9 项字段测试和 17 项源码清理测试。
