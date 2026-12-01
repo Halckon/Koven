@@ -146,8 +146,7 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
 
 /// 交付无环所有权分析需要的可达拓扑序。
 pub fn validate(input: Input) -> Result<Validated, Failure> {
-    validate_input(&input)?;
-    let order = reachable_order(&input)?;
+    let order = dag_order(&input)?;
     if order.iter().any(|&id| {
         input.blocks[id]
             .statements
@@ -160,7 +159,8 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
 }
 
 /// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
-fn reachable_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    validate_input(input)?;
     #[derive(Clone, Copy)]
     enum Visit {
         Unseen,

@@ -1,7 +1,7 @@
 //! 对一条有限正常返回轨迹，记录整值资源每次构造后的交付及返回处的本地清理义务。
 use std::collections::BTreeMap;
 
-use super::{ResourceId, check_effects, replay_events, validate_path};
+use super::{ResourceId, check_effects, replay_events, validate_path, visit_returns};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
 use crate::ownership::check_flow_input;
@@ -39,21 +39,56 @@ pub struct Event {
 pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
     check_flow_input(input)?;
     validate_path(input, path)?;
-    let mut owners = BTreeMap::new();
+    let mut state = TraceState::default();
     let mut visits = vec![0; input.blocks.len()];
-    let mut events = Vec::new();
     for (step, &id) in path.iter().enumerate() {
-        let block = &input.blocks[id];
-        check_effects(input, block)?;
+        check_effects(input, &input.blocks[id])?;
         visits[id] += 1;
-        let occurrence = visits[id];
+        state.visit(input, step, id, visits[id])?;
+    }
+    Ok(state.finish(input, path))
+}
+
+/// 枚举预算内每条完整的无环返回路径，保留途中交付、显式离域和返回事件，以及无事件路径。
+pub fn all_returns(input: &Input) -> Result<BTreeMap<Vec<BlockId>, Vec<Event>>, Failure> {
+    let order = crate::graph::dag_order(input)?;
+    crate::ownership::check_dag(input, &order)?;
+    let mut traces = BTreeMap::new();
+    visit_returns(
+        input,
+        &order,
+        TraceState::default(),
+        |step, id, state| state.visit(input, step, id, 1),
+        |path, state| {
+            let events = state.finish(input, &path);
+            traces.insert(path, events);
+            Ok(())
+        },
+    )?;
+    Ok(traces)
+}
+
+#[derive(Clone, Default)]
+struct TraceState {
+    owners: BTreeMap<LocalId, Instance>,
+    events: Vec<Event>,
+}
+
+impl TraceState {
+    fn visit(
+        &mut self,
+        input: &Input,
+        step: usize,
+        id: BlockId,
+        occurrence: usize,
+    ) -> Result<(), Failure> {
         replay_events(
             input,
             id,
-            &mut owners,
+            &mut self.owners,
             |site| Instance { site, occurrence },
             |statement, disposition, owner, instance| {
-                events.push(Event {
+                self.events.push(Event {
                     step,
                     statement,
                     owner,
@@ -61,20 +96,23 @@ pub fn replay(input: &Input, path: &[BlockId]) -> Result<Vec<Event>, Failure> {
                     disposition,
                 });
             },
-        )?;
+        )
     }
-    let step = path.len() - 1;
-    let statement = input.blocks[path[step]].statements.len();
-    for (owner, instance) in owners.into_iter().rev() {
-        events.push(Event {
-            step,
-            statement,
-            owner,
-            instance,
-            disposition: Disposition::Return,
-        });
+
+    fn finish(mut self, input: &Input, path: &[BlockId]) -> Vec<Event> {
+        let step = path.len() - 1;
+        let statement = input.blocks[path[step]].statements.len();
+        for (owner, instance) in self.owners.into_iter().rev() {
+            self.events.push(Event {
+                step,
+                statement,
+                owner,
+                instance,
+                disposition: Disposition::Return,
+            });
+        }
+        self.events
     }
-    Ok(events)
 }
 
 /// 同一实例的交付地点、所在轮次、持有者及动作次序都必须与候选一致。
