@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 from dataclasses import replace
 import unittest
 from unittest.mock import patch
@@ -49,6 +52,78 @@ class BorrowReturnTests(unittest.TestCase):
                     self.assertEqual((ownership.OwnershipDiagnostic(
                         "LOAN_CONFLICT", "source", G.Span(*primary), G.Span(423, 429),
                     ),), result.diagnostics)
+
+    def test_three_way_requires_all_owners_and_the_exact_arm_for_every_witness(self):
+        case = "arm-local"
+        source = probes.CORPUS / f"caller-{case}.ko"
+        end = source.read_bytes().index(b"println(view)") + len(b"println(view)")
+        accepted = {"kind": "borrow", "local": 0, "field": 0, "end": end, "verdict": "ACCEPT"}
+        owners = [{"kind": "owner", "local": i, "verdict": verdict}
+                  for i, verdict in enumerate(("TRANSFERRED", "RETAINED"))]
+        row = {"index": 0, "status": "OK", "then": [accepted], "else": owners}
+        self.assertTrue(branches.matches_rust(case, source, row))
+        for changed in (dict(row, then=owners, **{"else": [accepted]}),
+                        dict(row, **{"else": owners[:1]}), dict(row, then=[dict(accepted, end=end - 1)])):
+            self.assertFalse(branches.matches_rust(case, source, changed))
+        case = "both-use-before-move"
+        source = probes.CORPUS / f"caller-{case}.ko"
+        conflict = {"kind": "borrow", "local": 0, "verdict": "REJECT", "code": "L0135",
+                    "primary": [529, 535], "origin": [423, 429], "parameter": [43, 56]}
+        row = {"index": 2, "status": "OK", "then": [conflict], "else": [conflict]}
+        self.assertTrue(branches.matches_rust(case, source, row))
+        for key in ("primary", "origin", "parameter"):
+            self.assertFalse(branches.matches_rust(case, source, dict(row, then=[dict(conflict, **{key: [1, 2]})])))
+
+    def test_three_way_reports_incomplete_tools_separately_from_semantic_mismatch(self):
+        # 全部引擎在各自阶段读取同一份临时快照。这里用本文件充当只读编译器身份。
+        seen = []
+        def observe(sources):
+            seen.extend(sources)
+            return "OK", [{"index": i, "status": "HOST_ERROR"} for i in range(len(sources))]
+        def native(_compiler, source, **kwargs):
+            self.assertIn(source, seen)
+            self.assertNotEqual(source.parent, probes.CORPUS)
+            self.assertEqual((probes.CORPUS / source.name).read_bytes(), source.read_bytes())
+            return {"verdict": "ACCEPT", "diagnostics": []}
+        with patch.object(branches.caller_rust_replay, "run", side_effect=observe), patch.object(
+                branches.diff, "v1_check", side_effect=native), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(2, branches.main(["--compiler", __file__, "--rust-replay"]))
+        rows = json.loads(output.getvalue())["cases"]
+        self.assertEqual(4, len(rows))
+        self.assertTrue(all(not row["matched"] and row["rust"]["status"] == "HOST_ERROR" for row in rows))
+        with patch.object(branches, "TemporaryDirectory", side_effect=OSError("no temp")), patch.object(
+                branches.caller_rust_replay, "run", side_effect=AssertionError("legacy ran cargo")), patch.object(
+                branches.diff, "v1_check", return_value={"verdict": "ACCEPT", "diagnostics": []}), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(1, branches.main(["--compiler", __file__]))
+        self.assertTrue(all("rust" not in row for row in json.loads(output.getvalue())["cases"]))
+
+    def test_incomplete_observations_and_valid_rust_disagreements_have_distinct_exit_codes(self):
+        # 这些假观测仅用来验证 CLI 对不同结果的分类。
+        rows = [{"index": i, "status": "OK"} for i in range(4)]
+        for transport, outcomes, native, rust_matches, expected in (
+            ("TIMEOUT", [], "ACCEPT", False, 2),
+            ("OK", rows, "OUT_OF_SCOPE", True, 2),
+            ("OK", rows, "ACCEPT", False, 1),
+            ("OK", rows, "ACCEPT", True, 0),
+        ):
+            with self.subTest(transport=transport, native=native, rust_matches=rust_matches), patch.object(
+                    branches.caller_rust_replay, "run", return_value=(transport, outcomes)), patch.object(
+                    branches.diff, "v1_check", return_value={"verdict": native}), patch.object(
+                    branches, "matches", return_value=native == "ACCEPT"), patch.object(
+                    branches, "matches_rust", return_value=rust_matches), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(expected, branches.main(["--compiler", __file__, "--rust-replay"]))
+                self.assertEqual([expected == 0] * 4, [row["matched"] for row in json.loads(output.getvalue())["cases"]])
+
+    def test_scope_or_invalid_python_graph_cannot_be_a_semantic_disagreement(self):
+        source = probes.CORPUS / "caller-arm-local.ko"
+        valid = ownership.analyze(branches.build_graph("arm-local", source))
+        rows = [{"index": i, "status": "OK"} for i in range(4)]
+        for verdict in ("invalid-graph", "unsupported"):
+            with self.subTest(verdict=verdict), patch.object(
+                    branches.ownership, "analyze", return_value=replace(valid, verdict=verdict)), patch.object(
+                    branches.caller_rust_replay, "run", return_value=("OK", rows)), patch.object(
+                    branches.diff, "v1_check", return_value={"verdict": "ACCEPT"}), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(2, branches.main(["--compiler", __file__, "--rust-replay"]))
 
     def test_caller_can_end_each_arm_after_its_own_last_use(self):
         case = "both-use-before-move"
