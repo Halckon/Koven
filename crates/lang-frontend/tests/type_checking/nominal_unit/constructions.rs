@@ -427,3 +427,54 @@ fn intrinsic_and_container_construction_arity_recovery_propagates_completion_in_
         );
     }
 }
+
+#[test]
+fn ownership_primitive_recovery_propagates_completion_and_isolates_dead_breaks_in_both_unit_entries()
+ {
+    let diverging = "fun replaceBadArity(): Int {
+                         replace(return 1)
+                     }
+                     fun swapBadArity(): Int {
+                         swap(return 2)
+                     }
+                     fun replaceBadMode(): Int {
+                         var x = 1
+                         replace(x, return 3)
+                     }
+                     fun swapBadPlace(): Int {
+                         var y = 1
+                         swap(&(return 4), &y)
+                     }
+                     fun replaceDeadBreak(): Int {
+                         loop { replace(return 5, break, 0) }
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging ownership primitive recovery must not cascade L0088: {diag_codes:?}"
+        );
+    }
+
+    let completing = "fun replaceBadArityCompleting(): Int {
+                          replace(1)
+                      }
+                      fun swapBadModeCompleting(): Int {
+                          var x = 1
+                          var y = 2
+                          swap(x, &y)
+                      }
+                      fun replaceReachableBreak(): Int {
+                          loop { replace(1, break, 0) }
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(
+            diag_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+            3,
+            "{diag_codes:?}"
+        );
+    }
+}

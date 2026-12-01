@@ -17248,3 +17248,30 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：11 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map`：71 + 169 + 320 + 138 + 22 = 720 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_map -- -D warnings`、`rustfmt --edition 2024 --check`（15 个改动 `.rs` 文件最大 984 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 627. E5 双入口 `rangeView` 构造错误恢复与 Single 正常路径的控制流传播
+
+沿 E5 复审定位双端 `rangeView` 构造（Unit `compilation_unit/bodies/checker/range_construction.rs` 与 Single `checker/range_construction.rs`）的完成性缺口：
+1. **Unit**：在 `arguments.len() != 3` 与非法 `source` 分支硬编码 `falls_through: true` 且缺失 `flow.record_completion`，导致 `rangeView(return 1)` 与 `rangeView(return 2, 0, 1)` 级联误报 `L0088`。
+2. **Single**：在 `arguments.len() != 3`、非法 `source`、`!valid` 与正常返回路径均硬编码 `falls_through: true` 且缺失 `note_pending_exit`，导致 `rangeView(xs, return 1, 2)` 与 `loop { rangeView(return 4, break) }` 均误报 `L0088`。
+
+修复在双端统一经 `CallOperandFlow` + `record_completion`（Unit）与 `check_operand_flow` + `note_pending_exit`（Single）透传 `falls_through` 与 pending 退出；同步将 `tests/type_range_construction.rs` 中拒绝恢复断言从固定 `Some(true)` 收紧为逐用例精确 `expected_falls_through` 并新增正反回归。
+
+## 628. E5 双入口 `replace`/`swap` 所有权原语错误恢复与 Single 正常路径控制流传播
+
+沿 E5 复审定位双端 `replace`/`swap`（Unit `compilation_unit/bodies/checker/ownership_primitives.rs` 与 Single `checker/ownership_primitives.rs`）的完成性缺口：
+1. **Unit**：`arguments.len() != 2` 与 `deferred_operand || !valid` 路径均硬编码 `falls_through: true`（在 `falls_through = arg0_result.falls_through && arg1_result.falls_through` 计算之前返回），导致 `replace(return 1)`、`replace(x, return 3)`、`swap(return 2)` 级联误报 `L0088`。
+2. **Single**：`arguments.len() != 2`、`ownership_primitive_recovery` 与正常返回路径全部硬编码 `falls_through: true` 且未调用 `note_pending_exit`，导致 `replace(&x, return 1)` 与 `loop { replace(return 4, break, 0) }` 误报 `L0088`。
+
+修复在双端统一透传操作数 `falls_through` 并记录表达式 pending 退出；同步将 `tests/type_ownership_primitives.rs` 拒绝恢复断言收紧为逐用例精确 `expected_falls_through`，并在 `tests/type_checking/nominal_unit/constructions.rs` 与 `single_flow_parity_tests.rs` 补充正反回归。
+
+## 629. E5 双入口 `Map.consume` 与 `MutableList` 修改方法错误恢复的接收者死实参隔离
+
+沿 E5 复审定位双端 `Map.consume`（Unit/Single `map_consume.rs`）与 `MutableList` 六个修改方法（Unit `container_operations.rs` 与 Single `checker/container/mutation.rs` 的只读容器拒绝、多余类型实参与 `map_arguments` 失败分支）：所有错误恢复路径均直接检查实参且仅返回接收者 `falls_through`，既未按发散接收者隔离后续死 `break`（如 `loop { makeRo(return 1).consume(break) }`、`loop { makeList(return 5).add(break, 2) }` 误报 `L0088`），也未在正常接收者加发散恢复实参（如 `xs.add(return 8, 2)`）时透传 `falls_through: false`。
+
+修复在 Unit 统一复用 `CallOperandFlow::check_rejected_after_receiver`，在 Single 统一复用 `check_rejected_map_method_operands`。在 `tests/type_map.rs` 与 `single_flow_parity_tests.rs` 新增双端正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§627–§629 合并，分支 `fix/spec-0392-batch-618`）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：12 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 139 + 23 + 21 + 9 = 752 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction -- -D warnings`、`rustfmt --edition 2024 --check`（13 个改动 `.rs` 文件最大 `container_operations.rs` 1000 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

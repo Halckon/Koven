@@ -426,3 +426,112 @@ fn box_rc_map_method_and_container_construction_recovery_parity() {
         "{comp_codes:?}"
     );
 }
+
+#[test]
+fn range_view_ownership_primitives_consume_and_mutable_list_recovery_parity() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                     fun makeRoList(x: Int): List<Int> = listOf<Int>()
+                     fun replaceNormalDiv(): Int {
+                         var x = 1
+                         replace(&x, return 1)
+                     }
+                     fun replaceBadModeDiv(): Int {
+                         var x = 1
+                         replace(x, return 2)
+                     }
+                     fun swapBadArityDiv(): Int {
+                         swap(return 3)
+                     }
+                     fun replaceDeadBreak(): Int {
+                         loop { replace(return 4, break, 0) }
+                     }
+                     fun deadConsumeRo(): Int {
+                         loop { val m = makeRo(return 5).consume(break) }
+                     }
+                     fun deadConsumeArity(): Int {
+                         loop { val m = makeMap(return 6).consume(break) }
+                     }
+                     fun deadAddRo(): Int {
+                         loop { makeRoList(return 7).add(break) }
+                     }
+                     fun deadAddArity(): Int {
+                         loop { makeList(return 8).add(break, 2) }
+                     }
+                     fun deadRemoveLastArity(): Int {
+                         loop { val x = makeList(return 9).removeLast(break) }
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging primitive/consume/MutableList must not cascade L0088: {diag_codes:?}"
+    );
+
+    let completing = "fun replaceBadArityCompleting(): Int {
+                          replace(1)
+                      }
+                      fun reachableConsumeBreak(m: MutableMap<Int, Int>): Int {
+                          loop { val r = m.consume(break) }
+                      }
+                      fun reachableAddArityBreak(xs: MutableList<Int>): Int {
+                          loop { xs.add(1, break) }
+                      }";
+    let comp_codes = single_diagnostic_codes(completing);
+    assert_eq!(
+        comp_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        3,
+        "{comp_codes:?}"
+    );
+
+    let mut sources = SourceMap::new();
+    let range_text = "fun rangeNormalDiv(xs: List<Int>): Int {
+                          val v = rangeView(xs, return 1, 2)
+                      }
+                      fun rangeBadArityDiv(): Int {
+                          val v = rangeView(return 2)
+                      }
+                      fun rangeBadSourceDiv(): Int {
+                          val v = rangeView(return 3, 0, 1)
+                      }
+                      fun rangeDeadBreak(): Int {
+                          loop { val v = rangeView(return 4, break) }
+                      }
+                      fun rangeBadArityCompleting(): Int {
+                          val v = rangeView(1)
+                      }
+                      fun rangeReachableBreak(): Int {
+                          loop { val v = rangeView(1, break) }
+                      }";
+    let source = sources
+        .add_source("single_range_recovery.ko", range_text)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_range_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let range_codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(
+        range_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        2,
+        "{range_codes:?}"
+    );
+}
