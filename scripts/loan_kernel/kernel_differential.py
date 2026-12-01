@@ -60,6 +60,19 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def load_unique_json(line: bytes):
+    """解码一个 UTF-8 JSON 值，每个对象内的字段名必须唯一。"""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON field: {key!r}")
+            result[key] = value
+        return result
+
+    return json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
+
+
 def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
     try:
         result = subprocess.run(
@@ -78,7 +91,7 @@ def v1_check(compiler, source, *, ownership_codes=("L0131", "L0135")):
 
     try:
         # JSON Lines 以 LF 分隔，诊断中的文件名和消息可含 Unicode 行分隔符。
-        records = [json.loads(line.decode("utf-8")) for line in io.BytesIO(result.stderr)]
+        records = [load_unique_json(line) for line in io.BytesIO(result.stderr)]
     except ValueError:
         return {"verdict": "ERROR", "reason": "invalid kovenc diagnostic JSON Lines"}
     if any(
