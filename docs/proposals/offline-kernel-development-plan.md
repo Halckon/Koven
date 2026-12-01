@@ -364,6 +364,19 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 
 [故障测试](../../scripts/loan_kernel/rust/tests/finite_trace.rs)覆盖跨轮转移、错轮身份、错 owner、遗漏、重复、同次调用的多个 Own 实参和空路径错误优先级。独立解释器另核对了 511 条分支轨迹和 8,705 个动态实例。指定轨迹的结论只覆盖本次执行路径。
 
+### 有限轨迹核验的峰值内存
+
+`verify` 按执行次序将实际事件与候选逐条比较。候选失配后继续检查所选路径，因此路径后段遇到不透明 Inout 时仍报告该操作超出范围。调用者持有候选和路径，每次核验还保存块访问次数与当前持有的实例。`replay` 仍返回完整的事件序列。
+
+[测量样例](../../scripts/loan_kernel/rust/examples/measure_trace_verify.rs)使用三个块、一个根，每轮构造并移交一次。样例按轮次独立构造候选事件。用提交 `e15a4283f31f65132e789b293f51cd0c55bd6938` 的同一份样例分别链接旧内核 `38fe8c6777b50ef1fd0dc6169819e17f5f546e5b` 和该提交的内核。在 macOS 26.6.2 arm64、Rust 1.96.0 release 上，每格取七个独立进程的中位数。计时只覆盖已准备的 `Replay::verify`，峰值 RSS 包含整个进程及候选、路径。
+
+| 轮次 / 事件数 | 旧核验耗时 | 逐事件核验耗时 | 旧峰值 RSS | 逐事件峰值 RSS |
+|---:|---:|---:|---:|---:|
+| 100,000 | 7.70 ms | 5.01 ms | 16.67 MiB | 8.44 MiB |
+| 1,000,000 | 82.53 ms | 49.20 ms | 133.42 MiB | 70.25 MiB |
+
+从独立 Rust package 目录运行 `cargo build --release --locked --offline --example measure_trace_verify`，再运行 `/usr/bin/time -l target/release/examples/measure_trace_verify 1000000`。旧基线需从上述样例提交复制这一个示例文件，再用同一构建命令。此组数值只覆盖成功返回的单根循环。
+
 ## 循环体内的显式存储寿命
 
 Rust 中立输入用 `Local.scoped` 区分根槽和显式寿命槽。根槽从函数入口开放，显式槽从关闭状态开始。整图工作列表独立合并存储开闭和值的可用性。每个操作数都要求存储已开放，显式槽在正常返回前必须关闭。这样即使一条分支上的槽开放但仍为空，而另一条上从未开放，也能在合流后的访问处发现错图。仅某一臂初始化时，两个分支都可以关闭已开放的存储，只有实际持值的分支产生析构义务。
