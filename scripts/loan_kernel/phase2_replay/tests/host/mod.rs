@@ -42,6 +42,16 @@ pub(super) fn type_class(
 
 pub(super) fn function<'a>(
     names: &'a CompilationUnitNames,
+    name: &str,
+) -> Result<&'a UnitDeclaration, String> {
+    let [user] = names.index().source_units() else {
+        return Err("function lookup requires a single source unit".into());
+    };
+    function_in_source(names, user.source_id(), name)
+}
+
+pub(super) fn function_in_source<'a>(
+    names: &'a CompilationUnitNames,
     user: SourceId,
     name: &str,
 ) -> Result<&'a UnitDeclaration, String> {
@@ -57,7 +67,6 @@ pub(super) fn function<'a>(
     Ok(decl)
 }
 
-#[cfg(test)]
 pub(super) fn with_source<T>(
     source: &str,
     project: impl FnOnce(&SyntaxAst, &CompilationUnitNames, &CompilationUnitTypes) -> Result<T, String>,
