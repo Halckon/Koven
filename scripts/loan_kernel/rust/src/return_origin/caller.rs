@@ -1,5 +1,5 @@
-//! 同源、直线正常返回流中的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
-use super::Proof;
+//! wrapper 文件中直线正常返回流的一个 Shared 结果绑定。宿主提供全部用途及完整语句边界。
+use super::{Proof, UnitLengths};
 use crate::Failure;
 use crate::input::{Argument, Mode, Span, TypeClass};
 
@@ -79,10 +79,15 @@ impl Input {
     }
 
     /// 校验完整事件流后才发布语义拒绝，防止错误的提前结束掩盖后续使用。
-    fn validate(&self, proof: &Proof<'_>, order: ArgumentOrder) -> Result<usize, Failure> {
+    fn validate<S>(
+        &self,
+        proof: &Proof<'_, S>,
+        order: ArgumentOrder,
+        source_len: usize,
+    ) -> Result<usize, Failure> {
         let source = Span {
             start: 0,
-            end: proof.input.source_len,
+            end: source_len,
         };
         let types = &proof.input.types;
         if self.owners.iter().any(|&ty| ty >= types.len())
@@ -191,7 +196,25 @@ pub fn check_with_order(
     input: &Input,
     order: ArgumentOrder,
 ) -> Result<Outcome, Failure> {
-    let end = input.validate(proof, order)?;
+    check_caller(proof, input, order, proof.input.source_len)
+}
+
+/// 宿主须将 caller、消费形参及全部事件取自 wrapper 文件，所选字段仍属于 leaf。
+pub fn check_in_wrapper(
+    proof: &Proof<'_, UnitLengths>,
+    input: &Input,
+    order: ArgumentOrder,
+) -> Result<Outcome, Failure> {
+    check_caller(proof, input, order, proof.input.source_len.wrapper)
+}
+
+fn check_caller<S>(
+    proof: &Proof<'_, S>,
+    input: &Input,
+    order: ArgumentOrder,
+    source_len: usize,
+) -> Result<Outcome, Failure> {
+    let end = input.validate(proof, order, source_len)?;
     let source = input.arguments[proof.source_parameter()];
     let mut live = true;
     let mut moved = vec![None; input.owners.len()];
@@ -240,6 +263,10 @@ mod tests {
     }
 
     fn callee() -> return_origin::Input {
+        callee_with_len(500)
+    }
+
+    fn callee_with_len<S>(source_len: S) -> return_origin::Input<S> {
         let formal = |start| Formal {
             ty: 0,
             mode: Mode::Shared,
@@ -251,7 +278,7 @@ mod tests {
             result: 1,
         };
         return_origin::Input {
-            source_len: 500,
+            source_len,
             types: vec![
                 TypeClass::PureMoveOnly,
                 TypeClass::Copyable,
@@ -275,6 +302,49 @@ mod tests {
                 span: span(40, 50),
             }],
         }
+    }
+
+    #[test]
+    fn wrapper_caller_keeps_leaf_field_identity_and_bounds_all_events_by_the_wrapper() {
+        let mut callee = callee_with_len(return_origin::UnitLengths {
+            leaf: 500,
+            wrapper: 155,
+        });
+        callee.fields[0].span = span(420, 424);
+        let proof = return_origin::prove_units(&callee).unwrap();
+        assert!(std::ptr::eq(proof.field_declaration(), &callee.fields[0]));
+        let mut caller = input(vec![consume(1, 120), use_view(145), Event::End { at: 155 }]);
+        caller.arguments[0].span = span(110, 111);
+        caller.arguments[1].span = span(104, 105);
+        assert_eq!(
+            check_in_wrapper(&proof, &caller, ArgumentOrder::Reversed),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 1,
+                primary: span(125, 126),
+                origin: span(104, 105),
+                parameter: span(60, 70),
+            })
+        );
+        // 即使已有冲突，后续越过 wrapper 而仍在 leaf 长度内的事件也须先判为无效。
+        caller.events.push(consume(0, 156));
+        assert!(matches!(
+            check_in_wrapper(&proof, &caller, ArgumentOrder::Reversed),
+            Err(Failure::Invalid(_))
+        ));
+
+        callee.source_len.leaf = 25;
+        callee.fields[0].span = span(1, 2);
+        let proof = return_origin::prove_units(&callee).unwrap();
+        let caller = input(vec![use_view(145), Event::End { at: 155 }]);
+        assert_eq!(
+            check_in_wrapper(&proof, &caller, ArgumentOrder::Declaration),
+            Ok(Outcome::Accepted {
+                source: 1,
+                field: 0,
+                end: 155
+            })
+        );
     }
 
     fn use_view(start: usize) -> Event {
