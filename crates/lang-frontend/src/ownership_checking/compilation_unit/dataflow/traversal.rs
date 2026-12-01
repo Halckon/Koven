@@ -1,4 +1,6 @@
 //! Parser AST 与保守控制流遍历；所有权效果仍由父模块统一执行。
+mod field_mutability;
+pub(super) use field_mutability::collect_field_mutability;
 
 use crate::{
     ast::{ExpressionId, ItemId, StatementId},
@@ -19,51 +21,6 @@ mod range_join;
 pub(super) use range_join::RangeJoinArm;
 mod range_join_independent;
 pub(super) use range_join_independent::IndependentRangeArm;
-
-/// Collect declaration-owned permissions once; callers may project fields from any source.
-pub(super) fn collect_field_mutability(
-    inputs: &[super::SourceUnitInput<'_>],
-    names: &super::CompilationUnitNames,
-) -> Result<
-    std::collections::BTreeMap<super::UnitSymbolId, super::VariableKind>,
-    OwnershipCheckingError,
-> {
-    let mut fields = std::collections::BTreeMap::new();
-    for source in names.source_units() {
-        let parsed = inputs
-            .iter()
-            .find(|input| input.source_id() == source.resolution().source_id())
-            .ok_or(OwnershipCheckingError::InvalidUnitSource {
-                source_unit: source.source_unit().index(),
-            })?
-            .parsed();
-        let symbols: std::collections::BTreeMap<_, _> = source
-            .resolution()
-            .symbols()
-            .iter()
-            .map(|symbol| (super::span_key(symbol.span()), symbol.id()))
-            .collect();
-        // The AST arena includes nested/modified classifiers; each declaration is visited once.
-        for (_, item) in parsed.ast().items().iter() {
-            let Item::Classifier(classifier) = item.payload() else {
-                continue;
-            };
-            if let Some(constructor) = &classifier.primary_constructor {
-                for field in &constructor.fields {
-                    if let super::NameMarker::Present(span) = field.name
-                        && let Some(&symbol) = symbols.get(&super::span_key(span))
-                    {
-                        fields.insert(
-                            super::UnitSymbolId::new(source.source_unit(), symbol),
-                            field.kind,
-                        );
-                    }
-                }
-            }
-        }
-    }
-    Ok(fields)
-}
 
 impl Checker<'_> {
     pub(super) fn is_constant_use(&self, expression: ExpressionId) -> bool {
