@@ -38,6 +38,7 @@ fn diamonds(depth: usize, back_edge: bool) -> Input {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: false
             };
             2
