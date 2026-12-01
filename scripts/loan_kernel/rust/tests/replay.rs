@@ -32,10 +32,12 @@ fn fixture(blocks: Vec<Block>) -> Input {
         locals: vec![
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: false,
             },
             Local {
                 ty: 0,
+                scoped: false,
                 mutable: true,
             },
         ],
@@ -46,6 +48,10 @@ fn fixture(blocks: Vec<Block>) -> Input {
 
 // JSON 只携带枚举标签、布尔值和数字。Python 从这些已解析的字段构造自己的图。
 fn fixture_json(input: &Input) -> String {
+    assert!(
+        input.locals.iter().all(|local| !local.scoped),
+        "此对照只处理根槽"
+    );
     let types = input
         .types
         .iter()
@@ -79,6 +85,7 @@ fn fixture_json(input: &Input) -> String {
                         .collect::<Vec<_>>();
                     format!("\"CallUnit\",{callee},[{}]", operands.join(","))
                 }
+                Op::StorageLive(_) | Op::StorageDead(_) => panic!("根槽不支持显式存储边界"),
                 Op::Init(id) => format!("\"Init\",{id}"),
                 Op::Move(id) => format!("\"Move\",{id}"),
                 Op::Transfer { from, to } => format!("\"Transfer\",{from},{to}"),
@@ -402,6 +409,7 @@ fn conditional_cleanup_matches_python_paths_owners_and_original_init_sites() {
     ]);
     input.locals.push(Local {
         ty: 0,
+        scoped: false,
         mutable: false,
     });
     let expected = "0/1/3 1 0/1\n0/2/3 1 0/1\n0/2/3 2 0/0";

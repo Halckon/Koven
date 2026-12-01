@@ -225,7 +225,27 @@ class Ir1CleanupTests(unittest.TestCase):
             cleanup.CleanupAction(("entry",), 4, "moved", cleanup.ResourceId("entry", 0)),
             cleanup.CleanupAction(("entry",), 5, "unrelated", cleanup.ResourceId("entry", 1)),
         ), planned.actions)
+        # 同块的多个边界共享快照，避免在每个动作里保留整条路径的副本。
+        self.assertIs(planned.actions[0].path, planned.actions[1].path)
         self.assertEqual("accept", cleanup.verify_cleanup(graph, planned.actions).verdict)
+
+    def test_cleanup_before_a_fork_keeps_its_shorter_path_and_each_arm_owns_its_cleanup(self):
+        graph = _graph(
+            _block("entry", _stmt("StorageLive", "moved"), _stmt("Init", "moved"),
+                   _stmt("Init", "original"), kind="Goto", target="fork"),
+            _block("fork", _stmt("StorageDead", "moved"), kind="Branch", targets=("left", "right")),
+            _block("left", kind="Goto", target="exit"),
+            _block("right", kind="Goto", target="exit"),
+            _block("exit"),
+            scopes={"moved": 1},
+        )
+        expected = (
+            cleanup.CleanupAction(("entry", "fork"), 0, "moved", cleanup.ResourceId("entry", 1)),
+            cleanup.CleanupAction(("entry", "fork", "left", "exit"), 0, "original", cleanup.ResourceId("entry", 2)),
+            cleanup.CleanupAction(("entry", "fork", "right", "exit"), 0, "original", cleanup.ResourceId("entry", 2)),
+        )
+        self.assertEqual(cleanup.CleanupResult("accept", expected), cleanup.plan_cleanup(graph))
+        self.assertEqual("accept", cleanup.verify_cleanup(graph, expected).verdict)
 
     def test_same_owner_at_a_join_cannot_swap_distinct_init_identities(self):
         graph = _graph(

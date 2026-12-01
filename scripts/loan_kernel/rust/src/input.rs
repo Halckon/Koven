@@ -1,4 +1,4 @@
-//! 单个 Unit 返回函数的中立输入。局部均为具名、根作用域的 Own 槽。
+//! 单个 Unit 返回函数的中立输入。局部均为具名的 Own 槽。
 //! 类型表来自类型化输入；槽按声明顺序编号，字节区间相对同一份输入源。
 pub type LocalId = usize;
 pub type BlockId = usize;
@@ -22,6 +22,8 @@ pub enum TypeClass {
 pub struct Local {
     pub ty: usize,
     pub mutable: bool,
+    /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
+    pub scoped: bool,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -47,6 +49,8 @@ pub struct Argument {
 
 #[derive(Clone, Debug)]
 pub enum Op {
+    StorageLive(LocalId),
+    StorageDead(LocalId),
     Init(LocalId),
     Move(LocalId),
     Transfer {

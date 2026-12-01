@@ -1,0 +1,30 @@
+class Resource(val id: Int) {
+    deinit() {
+        println("drop")
+        println(this.id.toString())
+    }
+}
+
+fun sink(own item: Resource): Unit {
+    println("took")
+    println(item.id.toString())
+}
+
+fun observe(limit: Int): Unit {
+    val spare = Resource(0)
+    var round: Int = 0
+    while (round < limit) {
+        round = round + 1
+        val fresh = Resource(round)
+        val moved = fresh
+        sink(moved)
+        println("back")
+    }
+    println("exit")
+}
+
+fun main(): Unit {
+    observe(0)
+    observe(1)
+    observe(2)
+}

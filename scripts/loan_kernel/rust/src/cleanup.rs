@@ -5,7 +5,7 @@ use crate::Failure;
 use crate::input::{Block, BlockId, Edge, Input, LocalId, Mode, Op};
 use crate::ownership::Checked;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResourceId {
     pub block: BlockId,
     pub init_index: usize,
@@ -20,7 +20,10 @@ pub struct Action {
 /// 每条可达的完整返回路径都占一项，即使该路径没有资源需要析构。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+mod origins;
+pub mod trace;
 mod uniform;
+pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
 
 type Owners = BTreeMap<LocalId, ResourceId>;
@@ -29,13 +32,11 @@ type Owners = BTreeMap<LocalId, ResourceId>;
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
 const MAX_PATH_PREFIXES: usize = 4096;
 
-fn check_profile(checked: &Checked) -> Result<(), Failure> {
-    let graph = checked.graph();
-    let input = graph.input();
+fn check_profile(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut paths = vec![0; input.blocks.len()];
     paths[input.entry] = 1;
     let mut budget = MAX_PATH_PREFIXES;
-    for &id in graph.order() {
+    for &id in order {
         let count = paths[id];
         budget = budget.checked_sub(count).ok_or(Failure::Unsupported(
             "cleanup exceeds the 4096 reachable path-prefix budget",
@@ -67,21 +68,46 @@ fn replay_block<T: From<ResourceId>>(
     id: BlockId,
     owners: &mut BTreeMap<LocalId, T>,
 ) -> Result<(), Failure> {
+    replay_events(input, id, owners, T::from, |_, _, _, _| {})
+}
+
+// 回调保留交付或离开作用域的语句、动作、持有槽及该次资源身份。
+fn replay_events<T>(
+    input: &Input,
+    id: BlockId,
+    owners: &mut BTreeMap<LocalId, T>,
+    mut init: impl FnMut(ResourceId) -> T,
+    mut emit: impl FnMut(usize, trace::Disposition, LocalId, T),
+) -> Result<(), Failure> {
     let block = &input.blocks[id];
     for (init_index, stmt) in block.statements.iter().enumerate() {
         match &stmt.op {
+            // 存储开闭已经过整图验证。关闭空槽（包括移交后的槽）没有析构义务。
+            Op::StorageLive(_) => {}
+            Op::StorageDead(local) => {
+                if let Some(resource) = owners.remove(local) {
+                    emit(
+                        init_index,
+                        trace::Disposition::StorageDead,
+                        *local,
+                        resource,
+                    );
+                }
+            }
             Op::Init(local) => {
                 owners.insert(
                     *local,
-                    ResourceId {
+                    init(ResourceId {
                         block: id,
                         init_index,
-                    }
-                    .into(),
+                    }),
                 );
             }
             Op::Move(local) => {
-                owners.remove(local);
+                let resource = owners
+                    .remove(local)
+                    .ok_or(Failure::Invalid("checked move has no source resource"))?;
+                emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::Transfer { from, to } => {
                 let resource = owners
@@ -90,9 +116,19 @@ fn replay_block<T: From<ResourceId>>(
                 owners.insert(*to, resource);
             }
             Op::CallUnit { callee, arguments } => {
-                for (param, arg) in input.callees[*callee].iter().zip(arguments) {
+                for (index, (param, arg)) in
+                    input.callees[*callee].iter().zip(arguments).enumerate()
+                {
                     if param.mode == Mode::Own {
-                        owners.remove(&arg.local);
+                        let resource = owners
+                            .remove(&arg.local)
+                            .ok_or(Failure::Invalid("checked own argument has no resource"))?;
+                        emit(
+                            init_index,
+                            trace::Disposition::Own { argument: index },
+                            arg.local,
+                            resource,
+                        );
                     }
                 }
             }
@@ -102,30 +138,45 @@ fn replay_block<T: From<ResourceId>>(
 }
 
 /// 逐路径重放已检查的操作。在分支处分离持有状态，单后继直接沿用当前路径和状态。
-fn visit_returns(
-    checked: &Checked,
-    mut at_return: impl FnMut(&[BlockId], &Owners) -> Result<(), Failure>,
+fn visit_returns<S: Clone>(
+    input: &Input,
+    order: &[BlockId],
+    entry: S,
+    mut visit_block: impl FnMut(usize, BlockId, &mut S) -> Result<(), Failure>,
+    mut at_return: impl FnMut(Vec<BlockId>, S) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    check_profile(checked)?;
-    let input = checked.graph().input();
-    let mut pending = vec![(input.entry, Vec::new(), Owners::new())];
-    while let Some((mut id, mut path, mut owners)) = pending.pop() {
+    check_profile(input, order)?;
+    let mut pending = vec![(input.entry, Vec::new(), entry)];
+    while let Some((mut id, mut path, mut state)) = pending.pop() {
         loop {
+            visit_block(path.len(), id, &mut state)?;
             path.push(id);
-            let block = &input.blocks[id];
-            replay_block(input, id, &mut owners)?;
-            let mut successors = block.edge.successors();
+            let mut successors = input.blocks[id].edge.successors();
             let Some(next) = successors.next() else {
-                at_return(&path, &owners)?;
+                at_return(path, state)?;
                 break;
             };
             if let Some(other) = successors.next() {
-                pending.push((other, path.clone(), owners.clone()));
+                pending.push((other, path.clone(), state.clone()));
             }
             id = next;
         }
     }
     Ok(())
+}
+
+fn visit_return_owners(
+    checked: &Checked,
+    at_return: impl FnMut(Vec<BlockId>, Owners) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let graph = checked.graph();
+    visit_returns(
+        graph.input(),
+        graph.order(),
+        Owners::new(),
+        |_, id, owners| replay_block(graph.input(), id, owners),
+        at_return,
+    )
 }
 
 fn return_actions(owners: &Owners) -> Vec<Action> {
@@ -136,15 +187,12 @@ fn return_actions(owners: &Owners) -> Vec<Action> {
         .collect()
 }
 
-/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
-/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
-pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
-    let input = checked.graph().input();
+fn validate_path(input: &Input, path: &[BlockId]) -> Result<(), Failure> {
     let mut current = input.entry;
     if path.first() != Some(&current) {
         return Err(Failure::Invalid("path must start at the entry"));
     }
-    // 先验证整条路径。后继均由 Validated 保证存在，只有通过边检查后才使用其索引。
+    // 先验证整条路径。整图结构校验保证后继存在，只有通过边检查后才使用其索引。
     for &next in &path[1..] {
         if !input.blocks[current].edge.successors().any(|id| id == next) {
             return Err(Failure::Invalid("path does not follow a CFG edge"));
@@ -155,6 +203,14 @@ pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Fai
         return Err(Failure::Invalid("path must end at a return"));
     }
 
+    Ok(())
+}
+
+/// 仅重放指定的完整入口至 Return 路径。调用者可借此取得该路径的义务，
+/// 全图预算及其他分支的调用效果由全图 plan/verify 单独检查。
+pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Failure> {
+    let input = checked.graph().input();
+    validate_path(input, path)?;
     let mut owners = Owners::new();
     for &id in path {
         check_effects(input, &input.blocks[id])?;
@@ -165,8 +221,8 @@ pub fn plan_path(checked: &Checked, path: &[BlockId]) -> Result<Vec<Action>, Fai
 
 pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
     let mut plan = Plan::new();
-    visit_returns(checked, |path, owners| {
-        plan.insert(path.to_vec(), return_actions(owners));
+    visit_return_owners(checked, |path, owners| {
+        plan.insert(path, return_actions(&owners));
         Ok(())
     })?;
     Ok(plan)
@@ -175,9 +231,9 @@ pub fn plan(checked: &Checked) -> Result<Plan, Failure> {
 /// 从 Checked 重建每个出口的 owner 表，直接验证候选动作与该路径的义务。
 pub fn verify(checked: &Checked, candidate: &Plan) -> Result<(), Failure> {
     let mut verified_paths = 0;
-    visit_returns(checked, |path, owners| {
+    visit_return_owners(checked, |path, owners| {
         let actions = candidate
-            .get(path)
+            .get(&path)
             .ok_or(Failure::Invalid("missing return path"))?;
         if actions.len() != owners.len() {
             return Err(Failure::Invalid("incorrect cleanup count on return path"));
@@ -233,6 +289,7 @@ mod tests {
             locals: vec![
                 Local {
                     ty: 0,
+                    scoped: false,
                     mutable: true
                 };
                 3
