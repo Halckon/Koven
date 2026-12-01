@@ -99,6 +99,47 @@ fn conditional_consume_keeps_unrelated_cleanup_on_both_arms() {
         &graph,
         BTreeMap::from([(3, vec![Always(action(1, 0, 1)), IfOwned(action(0, 0, 0))])]),
     );
+
+    // .lk 生成图含调用失败边。这里只对齐共同正常出口，owner 名称跨图稳定。
+    let names = ["original", "unrelated"];
+    let mut guards = vec!["guards"];
+    for guarded in &conditional_returns(&graph).unwrap()[&3] {
+        let (kind, action) = match guarded {
+            Always(action) => ("always", action),
+            IfOwned(action) => ("if_owned", action),
+        };
+        guards.extend([kind, names[action.owner]]);
+    }
+    let mut expected = vec![guards.join(" ")];
+    for (label, arm) in [("consume", 1), ("retain", 2)] {
+        let mut line = vec![label];
+        for action in koven_offline_kernel::cleanup::plan_path(&graph, &[0, arm, 3]).unwrap() {
+            line.push(names[action.owner]);
+        }
+        expected.push(line.join(" "));
+    }
+    let generated = std::process::Command::new("python3")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+        .env_remove("PYTHONOPTIMIZE")
+        .args([
+            "-B",
+            "-m",
+            "scripts.loan_kernel.rust.tests.generated_drop_oracle",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(generated.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
 
 #[test]
