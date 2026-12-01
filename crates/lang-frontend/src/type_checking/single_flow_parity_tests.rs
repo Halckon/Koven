@@ -388,3 +388,26 @@ fn container_pending_failed_call_and_builtin_member_recovery_parity() {
         ["L0121", "L0121", "L0121", "L0088", "L0121", "L0088"]
     );
 }
+
+#[test]
+fn rc_share_map_consume_and_mutable_list_recovery_parity() {
+    let dead = "fun makeRc(x: Int): Rc<Int> = Rc(x)
+                fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                fun takeInt(a: Int, b: Int): Int = b
+                fun deadRcShare(): Int { loop { val r = makeRc(return 1).share(break) } }
+                fun deadMapConsume(): Int { loop { val m = makeMap(return 2).consume(break) } }
+                fun deadListClear(): Int { loop { makeList(return 3).clear(break) } }
+                fun deadAfterRemoveLast(): Int {
+                    loop { val n = takeInt(makeList(return 4).removeLast(), break) }
+                }";
+    assert_eq!(single_diagnostic_codes(dead), ["L0121", "L0121", "L0121"]);
+
+    let reachable = "fun reachableRcShare(r: Rc<Int>): Int { loop { val x = r.share(break) } }
+                     fun reachableMapConsume(m: MutableMap<Int, Int>): Int { loop { val x = m.consume(break) } }
+                     fun reachableListClear(xs: MutableList<Int>): Int { loop { xs.clear(break) } }";
+    assert_eq!(
+        single_diagnostic_codes(reachable),
+        ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
+    );
+}

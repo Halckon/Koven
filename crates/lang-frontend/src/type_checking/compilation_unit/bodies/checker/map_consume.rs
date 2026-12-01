@@ -1,5 +1,5 @@
 //! source-qualified 消费式 Map 类型移交；不把非空读取改写为源 storage。
-use super::super::{BodyChecker, ExpressionCheck};
+use super::super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
@@ -28,13 +28,20 @@ impl BodyChecker<'_> {
         name_span: Span,
         return_type: UnitTypeId,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            receiver_exits,
+        );
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
                 codes::INVALID_CONTAINER_MEMBER,
                 "read-only Map does not support 'consume'",
                 name_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(source, arguments, return_type)
+            })?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -46,7 +53,9 @@ impl BodyChecker<'_> {
                 "MutableMap.consume expects no arguments",
                 call_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(source, arguments, return_type)
+            })?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,

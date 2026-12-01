@@ -24,13 +24,17 @@ impl Checker<'_> {
         call_span: Span,
         name_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
+        let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
                 self.invalid_container_member_code,
                 "read-only Map does not support 'consume'",
                 name_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -42,7 +46,9 @@ impl Checker<'_> {
                 "MutableMap.consume expects no arguments",
                 call_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_loop_paths(receiver_result.falls_through, receiver_exits, |checker| {
+                checker.check_construction_operands(arguments)
+            })?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,

@@ -2,6 +2,18 @@
 use super::*;
 
 impl Checker<'_> {
+    fn check_receiver_recovery_operands(
+        &mut self,
+        receiver: ExpressionId,
+        falls_through: bool,
+        arguments: &[CallArgument],
+    ) -> Result<(), TypeCheckingError> {
+        let receiver_exits = self.pending_expression_exit(receiver, falls_through);
+        self.check_loop_paths(falls_through, receiver_exits, |checker| {
+            checker.check_construction_operands(arguments)
+        })
+    }
+
     fn prepare_mutable_list_call(
         &mut self,
         callee: ExpressionId,
@@ -32,7 +44,11 @@ impl Checker<'_> {
                 &format!("sequential container does not support '{expected_name}'"),
                 name_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(
+                receiver,
+                receiver_result.falls_through,
+                arguments,
+            )?;
             return Ok(Some((
                 receiver,
                 self.error_type(),
@@ -46,7 +62,11 @@ impl Checker<'_> {
                 &format!("MutableList.{expected_name} accepts no type arguments"),
                 name_span,
             )?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(
+                receiver,
+                receiver_result.falls_through,
+                arguments,
+            )?;
             return Ok(Some((
                 receiver,
                 self.error_type(),
@@ -90,7 +110,7 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through,
@@ -167,7 +187,7 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through,
@@ -226,7 +246,7 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through,
@@ -305,7 +325,7 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
             return Ok(Some((
                 receiver,
                 self.error_type(),
@@ -436,7 +456,7 @@ impl Checker<'_> {
         let mapping = self.map_arguments(&parameters, arguments, call_span)?;
         if let Err(error) = mapping {
             self.emit_mapping_error(error)?;
-            self.check_construction_operands(arguments)?;
+            self.check_receiver_recovery_operands(receiver, falls_through, arguments)?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
                 falls_through,

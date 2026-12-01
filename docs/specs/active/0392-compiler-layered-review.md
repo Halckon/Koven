@@ -17227,3 +17227,28 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 137 + 20 + 22 + 10 = 749 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`、`rustfmt --edition 2024`（12 个改动 `.rs` 文件最大 943 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 615. E5 双入口 `Rc.share` 错误恢复隔离与待定完成性发布
+
+沿 E5 复审定位 `Rc.share` 检查器中的双端共享缺口：Unit `compilation_unit/bodies/checker/rc.rs` 与 Single `checker/rc.rs` 在多余类型实参与多余值实参两个错误恢复分支中均直接检查 `arguments`，未使用 `check_loop_paths(receiver_result.falls_through, receiver_exits, ...)` 隔离死实参，也未调用 `note_pending_exit`。由此导致 `loop { makeRc(return 1).share(break) }` 在报告 `L0121` 之余向循环泄漏死 `break` 并级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`、补齐 `note_pending_exit`，并对两处错误恢复分支经 `check_loop_paths` 隔离多余实参。
+
+## 616. E5 双入口 `Map.consume` 错误恢复隔离与待定完成性发布
+
+沿 E5 复审定位 `Map.consume` 检查器中的双端共享缺口：Unit `compilation_unit/bodies/checker/map_consume.rs` 与 Single `checker/map_consume.rs` 在只读 `Map` 拒绝分支与多余实参拒绝分支中均直接调用 `check_construction_operands`，未使用 `check_loop_paths` 隔离死实参，也未调用 `note_pending_exit`，导致 `loop { makeMap(return 2).consume(break) }` 在报告 `L0121` 之余级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`、补齐 `note_pending_exit`，并对两处错误恢复分支经 `check_loop_paths` 隔离多余实参。
+
+## 617. E5 双入口 `MutableList` 方法错误恢复隔离与无参方法待定完成性发布
+
+沿 E5 复审定位 `MutableList` 变更方法中的双端共享缺口：
+1. Unit `compilation_unit/bodies/checker/container_operations.rs` 与 Single `checker/container/mutation.rs` 在 `prepare_mutable_list_*` 拒绝分支及 `add`/`clear`/`removeAt`/`removeLast`/`removeFirst`/`insertAt` 参数映射失败分支均直接检查 `arguments`，未按接收者完成性隔离死实参，导致 `loop { makeList(return 3).clear(break) }` 级联误报 `L0088`。
+2. Unit 侧无参变更方法 `clear`、`removeLast`、`removeFirst` 缺少 `note_pending_exit`，使外层调用（如 `takeInt(makeList(return 4).removeLast(), break)`）丢失 pending 退出事实。
+
+修复在双端提取接收者恢复实参隔离辅助方法（`check_receiver_recovery_arguments` / `check_receiver_recovery_operands`），在 Unit 侧为 `clear`/`removeLast`/`removeFirst` 补齐 `record_receiver_completion`，并将 `container_operations.rs` 中的成员与可变位置判定迁出至兄弟子模块 `container_members.rs`（`container_operations.rs` 887 行、`container_members.rs` 185 行，均 ≤ 1000 行）。在 `nominal_unit/flow.rs`（993 行）与 `single_flow_parity_tests.rs`（413 行）新增 §615–§617 双端正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§615–§617 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：11 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 138 + 20 + 22 + 10 = 750 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`、`rustfmt --edition 2024`（9 个改动/新增 `.rs` 文件最大 993 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

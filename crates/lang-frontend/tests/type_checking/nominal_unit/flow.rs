@@ -941,3 +941,53 @@ fn failed_unique_call_and_builtin_member_recovery_preserve_completion_in_both_un
         );
     }
 }
+
+#[test]
+fn rc_share_map_consume_and_mutable_list_recovery_isolate_dead_breaks_in_unit() {
+    use lang_frontend::{
+        name_resolution::{
+            SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
+        },
+        source::SourceMap,
+        type_checking::check_compilation_unit_types,
+    };
+
+    let rc_text = "fun makeRc(x: Int): Rc<Int> = Rc(x)
+                   fun deadRcShare(): Int { loop { val r = makeRc(return 1).share(break) } }
+                   fun reachableRcShare(r: Rc<Int>): Int { loop { val x = r.share(break) } }";
+    let (_, _, entries) = checked_entries(rc_text);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            crate::codes(typed.diagnostics()),
+            ["L0121", "L0121", "L0088"]
+        );
+    }
+
+    let map_list_text = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                         fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                         fun takeInt(a: Int, b: Int): Int = b
+                         fun deadMapConsume(): Int { loop { val m = makeMap(return 2).consume(break) } }
+                         fun deadListClear(): Int { loop { makeList(return 3).clear(break) } }
+                         fun deadAfterRemoveLast(): Int {
+                             loop { val n = takeInt(makeList(return 4).removeLast(), break) }
+                         }
+                         fun reachableMapConsume(m: MutableMap<Int, Int>): Int { loop { val x = m.consume(break) } }
+                         fun reachableListClear(xs: MutableList<Int>): Int { loop { xs.clear(break) } }";
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source("flow_rc_map_list.ko", map_list_text)
+        .expect("source");
+    let parsed = super::super::parse_file_twice(&sources, source, "flow_rc_map_list");
+    let (name_env, type_env) = map_environments();
+    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
+    let index = index_compilation_unit(&sources, &inputs).expect("index");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &name_env)
+        .expect("names")
+        .validate()
+        .expect("valid names");
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_env).expect("unit");
+    assert_eq!(
+        crate::codes(typed.diagnostics()),
+        ["L0121", "L0121", "L0121", "L0088", "L0121", "L0088"]
+    );
+}
