@@ -7,6 +7,7 @@ pub mod graph;
 pub mod input;
 mod loan;
 pub mod ownership;
+pub mod receiver;
 pub mod return_origin;
 
 use input::{LocalId, Span};
