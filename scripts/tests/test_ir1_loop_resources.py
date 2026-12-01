@@ -197,6 +197,40 @@ class LoopResourceTests(TestCase):
                 self.assertEqual({block: 1 for block in blocks}, evaluations)
                 self.assertEqual((3 + 3 * diamonds, 2, 0, len(blocks)), (enqueued, peak, growth, checks))
 
+    def test_long_trace_validates_the_original_graph_once_and_keeps_each_instance(self):
+        graph = fixture()
+        with patch.object(ir1_ownership, "analyze", wraps=ir1_ownership.analyze) as analyze:
+            result = loop.replay(graph, path(128))
+        self.assertEqual("accept", result.verdict, result.detail)
+        self.assertEqual(tuple(range(1, 129)), tuple(drop.resource.occurrence for drop in result.drops))
+        self.assertEqual(1, analyze.call_count)
+        self.assertIs(graph, analyze.call_args.args[0])
+
+    def test_reinitializing_the_transfer_source_keeps_two_distinct_sites_each_round(self):
+        graph = fixture()
+        body = graph.blocks["body"]
+        body = replace(body, stmts=(*body.stmts[:4], body.stmts[1], *body.stmts[4:]))
+        graph = replace(graph, blocks={**graph.blocks, "body": body})
+        result = loop.replay(graph, path(2))
+        expected = tuple(
+            loop.Drop(step, index, owner, loop.Resource("body", site, visit))
+            for visit, step in ((1, 1), (2, 3))
+            for index, owner, site in ((5, "moved", 1), (6, "fresh", 4))
+        )
+        self.assertEqual(("accept", expected), (result.verdict, result.drops))
+
+    def test_overwrite_on_a_selected_iteration_requires_a_complete_path(self):
+        graph = fixture()
+        body = graph.blocks["body"]
+        # 再构造一次 fresh 会覆盖存活实例；零轮路径不会执行这条语句。
+        body = replace(body, stmts=(*body.stmts[:2], body.stmts[1], *body.stmts[2:]))
+        graph = replace(graph, blocks={**graph.blocks, "body": body})
+        self.assertEqual("accept", loop.replay(graph, path(0)).verdict)
+        self.assertEqual("invalid-path", loop.replay(graph, ("head", "body")).verdict)
+        result = loop.replay(graph, path(1))
+        self.assertEqual(("invalid-graph", ()), (result.verdict, result.drops))
+        self.assertIn("fresh", result.detail)
+
     def test_nested_exits_match_native_drop_order_on_each_path(self):
         source = CORPUS / "nested-lexical-exits.dp"
         types, functions = drop_plan.parse(source.read_text(encoding="utf-8"))
