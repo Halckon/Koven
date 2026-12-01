@@ -21,9 +21,9 @@ def _receiver_access(kind, root="worker"):
     return IR0.GraphStmt(kind, S, place=P(root), drop_policy=policy)
 
 
-def _begin(loan, kind, root="worker", *, parent=None):
+def _begin(loan, kind, root="worker", *, parent=None, projections=()):
     origin = "TwoPhaseReceiver" if kind == "Reserved" else "Direct"
-    return IR0.GraphStmt("LoanBegin", S, origin, place=P(root), loan=loan, loan_kind=kind, parent_loan=parent)
+    return IR0.GraphStmt("LoanBegin", S, origin, place=P(root, projections), loan=loan, loan_kind=kind, parent_loan=parent)
 
 
 def _activate(loan):
@@ -93,8 +93,60 @@ class Ir2ReceiverReservationTests(unittest.TestCase):
             with self.subTest(opening=opening):
                 self.assertEqual(["LOAN_ACTIVATE_KIND"], self.verify(*opening, _activate("loan"), _end("loan")))
 
+    def test_reopening_a_live_id_preserves_its_original_reservation(self):
+        reserve, shared = _begin("r", "Reserved"), _begin("r", "Shared", "other")
+        self.assertEqual(["LOAN_BEGIN_ACTIVE"], self.verify(reserve, shared, _activate("r"), _end("r")))
+        self.assertEqual([], self.verify(reserve, _activate("r"), _end("r"), shared, _end("r")))
+
+    def test_reborrow_needs_its_parent_live_at_the_begin_point(self):
+        parent = _begin("p", "Shared")
+        child = _begin("c", "Shared", parent="p")
+        for operations in ((child, parent, _end("p")), (parent, _end("p"), child)):
+            with self.subTest(operations=operations):
+                self.assertEqual(["LOAN_PARENT_MISSING"], self.verify(*operations))
+        self.assertEqual([], self.verify(parent, child, _end("c"), _end("p")))
+
+    def test_reborrow_place_must_be_contained_in_parent_place(self):
+        parent = _begin("p", "Shared", projections=("left",))
+        for root, path, valid in (("worker", ("left",), True), ("worker", ("left", "value"), True),
+                                  ("worker", (), False), ("worker", ("right",), False),
+                                  ("other", ("left",), False)):
+            with self.subTest(root=root, path=path):
+                child = _begin("c", "Shared", root, parent="p", projections=path)
+                if valid:
+                    self.assertEqual([], self.verify(parent, child, _end("c"), _end("p")))
+                else:
+                    self.assertEqual(["LOAN_PARENT_PLACE"], self.verify(parent, child, _end("p")))
+
+    def test_early_end_preserves_the_receiver_until_activation(self):
+        self.assertEqual(["LOAN_END_RESERVED"], self.verify(
+            _begin("r", "Reserved"), _end("r"), _activate("r"), _end("r"),
+        ))
+
+    def test_end_requires_an_active_id_at_that_point(self):
+        begin, end = _begin("loan", "Shared"), _end("loan")
+        for operations in ((end, begin, end), (begin, end, end)):
+            with self.subTest(operations=operations):
+                self.assertEqual(["LOAN_END_MISSING"], self.verify(*operations))
+
+    def test_parent_survives_a_premature_end_until_its_child_ends(self):
+        parent = _begin("p", "Exclusive")
+        child = _begin("c", "Shared", parent="p")
+        self.assertEqual(["LOAN_END_WITH_CHILD"], self.verify(parent, child, _end("p"), _end("c"), _end("p")))
+        self.assertEqual([], self.verify(parent, child, _end("c"), _end("p")))
+
 
 class Ir0GraphTests(unittest.TestCase):
+    def test_missing_place_cannot_hide_a_second_loan_begin(self):
+        malformed = IR0.GraphStmt("LoanBegin", S, loan="receiver", loan_kind="Shared")
+        block = IR0.BasicBlock("entry", (_begin("receiver", "Reserved"), malformed, _end("receiver")),
+                               IR0.GraphTerminator("Return", S))
+        graph = IR0.OwnershipGraph("missing_operand", "Ok", {"worker": IR0.LocalDecl("worker", "Cell")},
+                                   "entry", {"entry": block})
+        faults = IR0.verify_structure(graph)
+        self.assertEqual(["STRUCT_LOAN"], [error.partition(":")[0] for error in faults])
+        self.assertEqual(faults, IR0.verify_ir2_invariants(graph))
+
     def test_layer1_rejects_poisoned_and_structural_faults(self):
         """IR0 §2.5 #1 + #3：拒绝 Poisoned 图、悬空块/局部/loan、非法 Span/Origin 与带后继的 FatalAbort。"""
         base_locals = {"x": IR0.LocalDecl("x", "File")}

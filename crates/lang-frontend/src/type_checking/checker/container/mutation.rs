@@ -421,9 +421,15 @@ impl Checker<'_> {
             }));
         }
         let index_arg = &arguments[0];
+        let mut ordinary = falls_through;
         let mut reachable = self.pending_expression_exit(receiver, falls_through);
-        let index_result =
-            self.check_pending_operand(index_arg.value, Some(int_type), None, &mut reachable)?;
+        let index_result = self.check_operand_flow(
+            index_arg.value,
+            Some(int_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
         if !self.is_error(index_result.ty)
             && !self.is_deferred(index_result.ty)
             && !self.assignable(index_result.ty, int_type)
@@ -436,10 +442,11 @@ impl Checker<'_> {
             )?;
         }
         let element_arg = &arguments[1];
-        let element_result = self.check_pending_operand(
+        let element_result = self.check_operand_flow(
             element_arg.value,
             Some(element_type),
             None,
+            &mut ordinary,
             &mut reachable,
         )?;
         if !self.is_error(element_result.ty)

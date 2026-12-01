@@ -80,6 +80,29 @@ class Ir1CleanupTests(unittest.TestCase):
                          planned.actions)
         self.assertEqual("accept", cleanup.verify_cleanup(graph, planned.actions).verdict)
 
+    def test_equal_numeric_values_do_not_substitute_for_integer_cleanup_coordinates(self):
+        graph = _graph(_block("entry", _stmt("Init", "original")))
+        action, = cleanup.plan_cleanup(graph).actions
+        self.assertEqual("accept", cleanup.verify_cleanup(graph, (action,)).verdict)
+        for candidate in (
+            replace(action, statement_index=True),
+            replace(action, statement_index=1.0),
+            replace(action, resource=replace(action.resource, init_index=False)),
+            replace(action, resource=replace(action.resource, init_index=0.0)),
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertEqual("invalid-plan", cleanup.verify_cleanup(graph, (candidate,)).verdict)
+
+    def test_malformed_candidate_does_not_hide_an_earlier_graph_error(self):
+        graph = _graph(_block("entry", _stmt("Init", "original"), _stmt("Init", "original")))
+        action = cleanup.CleanupAction(("entry",), 2, "original", cleanup.ResourceId("entry", False))
+        result = cleanup.verify_cleanup(graph, (action,))
+        self.assertEqual(("invalid-graph", "INIT_OVERWRITE"), (result.verdict, result.code))
+
+        graph = _graph(_block("entry", _stmt("Init", "original")))
+        wrong_owner = replace(action, owner="moved", statement_index=1.0)
+        self.assertEqual("WRONG_OWNER", cleanup.verify_cleanup(graph, (wrong_owner,)).code)
+
     def test_outbound_move_consumes_the_transferred_resource(self):
         graph = _graph(_block(
             "entry", _stmt("Init", "original"), _stmt("Transfer", "original", destination=G.Place("moved")),

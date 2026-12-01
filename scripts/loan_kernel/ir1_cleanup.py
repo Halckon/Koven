@@ -121,6 +121,7 @@ def _walk(
         return blocks
     candidate = None
     if actions is not None:
+        actions = tuple(actions)
         candidate = defaultdict(list)
         for action in actions:
             candidate[(action.path, action.statement_index)].append(action)
@@ -175,4 +176,11 @@ def plan_cleanup(graph: ir0_graph.OwnershipGraph, *, max_path_prefixes: int | No
 
 def verify_cleanup(graph: ir0_graph.OwnershipGraph, actions: tuple[CleanupAction, ...]) -> CleanupResult:
     """执行候选清理动作并检查资源归属与清理次数。"""
-    return _walk(graph, actions)
+    result = _walk(graph, actions)
+    if result.verdict == "accept":
+        # 位置信息可能以数值相等命中边界和资源。先保留错图、错 owner、重复动作等既有诊断。
+        for action in result.actions:
+            if type(action.statement_index) is not int or type(action.resource.init_index) is not int:
+                return CleanupResult("invalid-plan", code="INVALID_COORDINATE",
+                                     detail="清理边界与初始化位置必须是整数")
+    return result

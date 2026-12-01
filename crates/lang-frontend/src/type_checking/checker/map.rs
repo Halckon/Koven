@@ -563,11 +563,22 @@ impl Checker<'_> {
 
         let key_arg = &arguments[0];
         let val_arg = &arguments[1];
+        let mut ordinary = receiver_falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_falls_through);
-        let key_result =
-            self.check_pending_operand(key_arg.value, Some(key_type), None, &mut reachable)?;
-        let val_result =
-            self.check_pending_operand(val_arg.value, Some(value_type), None, &mut reachable)?;
+        let key_result = self.check_operand_flow(
+            key_arg.value,
+            Some(key_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
+        let val_result = self.check_operand_flow(
+            val_arg.value,
+            Some(value_type),
+            None,
+            &mut ordinary,
+            &mut reachable,
+        )?;
 
         if !self.is_error(key_result.ty)
             && !self.is_deferred(key_result.ty)
@@ -683,9 +694,10 @@ impl Checker<'_> {
             return Ok(None);
         };
 
+        let mut ordinary = receiver_result.falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_result.falls_through);
         let index_result =
-            self.check_pending_operand(index, Some(key_type), None, &mut reachable)?;
+            self.check_operand_flow(index, Some(key_type), None, &mut ordinary, &mut reachable)?;
         self.note_pending_exit(expression, reachable);
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
@@ -771,6 +783,7 @@ impl Checker<'_> {
             return Ok(None);
         };
 
+        let mut ordinary = receiver_result.falls_through;
         let mut reachable = self.pending_expression_exit(receiver, receiver_result.falls_through);
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
@@ -778,12 +791,12 @@ impl Checker<'_> {
                 "cannot mutate read-only Map; use MutableMap",
                 operator_span,
             )?;
-            self.check_pending_operand(index, Some(key_type), None, &mut reachable)?;
+            self.check_operand_flow(index, Some(key_type), None, &mut ordinary, &mut reachable)?;
             self.note_pending_exit(target, reachable);
-            self.check_pending_operand(value, Some(value_type), None, &mut reachable)?;
+            self.check_operand_flow(value, Some(value_type), None, &mut ordinary, &mut reachable)?;
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
 
@@ -796,7 +809,7 @@ impl Checker<'_> {
         }
 
         let index_result =
-            self.check_pending_operand(index, Some(key_type), None, &mut reachable)?;
+            self.check_operand_flow(index, Some(key_type), None, &mut ordinary, &mut reachable)?;
         self.note_pending_exit(target, reachable);
         if !self.assignable(index_result.ty, key_type)
             && !self.is_error(index_result.ty)
@@ -810,7 +823,7 @@ impl Checker<'_> {
         }
 
         let val_result =
-            self.check_pending_operand(value, Some(value_type), None, &mut reachable)?;
+            self.check_operand_flow(value, Some(value_type), None, &mut ordinary, &mut reachable)?;
         if !self.assignable(val_result.ty, value_type)
             && !self.is_error(val_result.ty)
             && !self.is_deferred(val_result.ty)

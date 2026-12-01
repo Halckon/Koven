@@ -68,6 +68,7 @@ jobs:
             scripts.tests.test_ir0_graph \
             scripts.tests.test_ir0_roadmap_schema \
             scripts.tests.test_ir1_borrow_returns \
+            scripts.tests.test_cleanup_drift_replay \
             scripts.tests.test_ir1_cleanup \
             scripts.tests.test_ir1_exclusive_calls \
             scripts.tests.test_ir1_field_moves \
@@ -111,6 +112,8 @@ jobs:
         with:
           toolchain: '1.96.0'
       - run: cargo test --locked --offline
+      - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
+        run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
       - name: Replay finite resource handoffs against the native observation
         shell: bash
         run: |
