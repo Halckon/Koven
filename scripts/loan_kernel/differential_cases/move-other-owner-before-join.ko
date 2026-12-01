@@ -1,0 +1,10 @@
+class Resource(val id: Int)
+
+fun transfer(flag: Boolean): Resource {
+    val original = Resource(1)
+    val unrelated = Resource(2)
+    if (flag) {
+        val moved = unrelated
+    }
+    return original
+}

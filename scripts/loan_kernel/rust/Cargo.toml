@@ -1,0 +1,13 @@
+[package]
+name = "koven-offline-kernel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[[example]]
+name = "measure_flow"
+test = true
+
+[workspace]
+resolver = "3"

@@ -1,0 +1,12 @@
+class Holder(val name: String)
+
+fun nameOf(borrow source: Holder, borrow second: Holder): borrow String from source = source.name
+fun consume(own h: Holder): Unit { println(h.name) }
+
+fun main(): Unit {
+    val source = Holder("borrowed")
+    val other = Holder("other")
+    borrow val view = nameOf(source, other)
+    consume(source)
+    println(view)
+}

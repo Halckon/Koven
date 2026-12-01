@@ -1,0 +1,7 @@
+class Resource(val id: Int)
+
+fun transfer(): Resource {
+    val original = Resource(1)
+    val moved = original
+    return moved
+}

@@ -1,0 +1,415 @@
+//! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
+use crate::Failure;
+use crate::input::{Argument, BlockId, Edge, Input, Op, Span, TypeClass};
+
+#[derive(Debug)]
+pub struct Validated {
+    input: Input,
+    order: Vec<BlockId>,
+}
+
+impl Validated {
+    pub fn input(&self) -> &Input {
+        &self.input
+    }
+
+    pub fn order(&self) -> &[BlockId] {
+        &self.order
+    }
+}
+
+impl Edge {
+    /// 按声明顺序返回不同的后继，合并指向同一块的分支边。
+    pub fn successors(self) -> impl Iterator<Item = BlockId> {
+        match self {
+            Self::Return => [None, None],
+            Self::Goto(target) => [Some(target), None],
+            Self::Branch(left, right) => [Some(left), (right != left).then_some(right)],
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
+fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
+    if span.start > span.end || span.end > source_len {
+        return Err(Failure::Invalid("invalid source span"));
+    }
+    Ok(())
+}
+
+fn validate_call(
+    input: &Input,
+    callee: usize,
+    args: &[Argument],
+    span: Span,
+) -> Result<(), Failure> {
+    let params = input
+        .callees
+        .get(callee)
+        .ok_or(Failure::Invalid("invalid callee"))?;
+    if params.len() != args.len() {
+        return Err(Failure::Invalid(
+            "call argument count differs from signature",
+        ));
+    }
+    let mut previous_end = span.start;
+    for (param, arg) in params.iter().zip(args) {
+        let local = input
+            .locals
+            .get(arg.local)
+            .ok_or(Failure::Invalid("invalid argument local"))?;
+        if local.ty != param.ty {
+            return Err(Failure::Invalid("argument type differs from parameter"));
+        }
+        if arg.span.start < previous_end
+            || arg.span.start >= arg.span.end
+            || arg.span.end > span.end
+        {
+            return Err(Failure::Invalid("invalid argument span or source order"));
+        }
+        previous_end = arg.span.end;
+    }
+    Ok(())
+}
+
+/// 检查全部块的结构、引用、源码位置及当前支持的类型能力。
+pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
+    if input.entry >= input.blocks.len() {
+        return Err(Failure::Invalid("invalid entry block"));
+    }
+    if input
+        .locals
+        .iter()
+        .any(|local| local.ty >= input.types.len())
+    {
+        return Err(Failure::Invalid("invalid local type"));
+    }
+    if input
+        .callees
+        .iter()
+        .flatten()
+        .any(|param| param.ty >= input.types.len())
+    {
+        return Err(Failure::Invalid("invalid parameter type"));
+    }
+    for block in &input.blocks {
+        validate_span(block.span, input.source_len)?;
+        if block.edge.successors().any(|id| id >= input.blocks.len()) {
+            return Err(Failure::Invalid("invalid successor block"));
+        }
+        for statement in &block.statements {
+            validate_span(statement.span, input.source_len)?;
+            match statement.op {
+                Op::StorageLive(id) | Op::StorageDead(id) => {
+                    if !input.locals.get(id).is_some_and(|local| local.scoped) {
+                        return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
+                    }
+                }
+                Op::Init(id) | Op::Move(id) => {
+                    if id >= input.locals.len() {
+                        return Err(Failure::Invalid("invalid local"));
+                    }
+                }
+                Op::Transfer { from, to } => {
+                    let (Some(source), Some(target)) =
+                        (input.locals.get(from), input.locals.get(to))
+                    else {
+                        return Err(Failure::Invalid("invalid transfer local"));
+                    };
+                    if from == to || source.ty != target.ty {
+                        return Err(Failure::Invalid(
+                            "transfer requires distinct locals of the same type",
+                        ));
+                    }
+                }
+                Op::CallUnit {
+                    callee,
+                    ref arguments,
+                } => {
+                    validate_call(input, callee, arguments, statement.span)?;
+                }
+            }
+        }
+    }
+    if input
+        .locals
+        .iter()
+        .any(|local| input.types[local.ty] != TypeClass::LexicalResource)
+    {
+        return Err(Failure::Unsupported(
+            "only lexical resource locals are supported",
+        ));
+    }
+    Ok(())
+}
+
+/// 交付无环所有权分析需要的可达拓扑序。
+pub fn validate(input: Input) -> Result<Validated, Failure> {
+    let order = dag_order(&input)?;
+    if order.iter().any(|&id| {
+        input.blocks[id]
+            .statements
+            .iter()
+            .any(|stmt| matches!(stmt.op, Op::StorageLive(_) | Op::StorageDead(_)))
+    }) {
+        return Err(Failure::Unsupported("DAG 返回清理不表示显式存储边界"));
+    }
+    Ok(Validated { input, order })
+}
+
+/// 显式 DFS 栈保存当前路径的后继迭代器。逆后序保证前驱先于合流块。
+pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
+    validate_input(input)?;
+    #[derive(Clone, Copy)]
+    enum Visit {
+        Unseen,
+        Active,
+        Done,
+    }
+    let mut visits = vec![Visit::Unseen; input.blocks.len()];
+    let mut stack = vec![(input.entry, input.blocks[input.entry].edge.successors())];
+    visits[input.entry] = Visit::Active;
+    let mut order = Vec::new();
+    while let Some((id, successors)) = stack.last_mut() {
+        match successors.next() {
+            Some(next) => match visits[next] {
+                Visit::Active => return Err(Failure::Unsupported("reachable cycle")),
+                Visit::Done => {}
+                Visit::Unseen => {
+                    visits[next] = Visit::Active;
+                    stack.push((next, input.blocks[next].edge.successors()));
+                }
+            },
+            None => {
+                visits[*id] = Visit::Done;
+                order.push(*id);
+                stack.pop();
+            }
+        }
+    }
+    order.reverse();
+    Ok(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{Block, Local, Mode, Parameter, Statement};
+
+    const END: Span = Span { start: 8, end: 8 };
+
+    fn graph(edges: &[Edge]) -> Input {
+        Input {
+            source_len: END.end,
+            types: vec![TypeClass::LexicalResource],
+            callees: vec![],
+            locals: vec![
+                Local {
+                    ty: 0,
+                    scoped: false,
+                    mutable: true
+                };
+                2
+            ],
+            entry: 0,
+            blocks: edges
+                .iter()
+                .map(|&edge| Block {
+                    statements: vec![],
+                    edge,
+                    span: END,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn entry_and_both_branch_targets_must_exist_even_off_path() {
+        assert!(matches!(validate(graph(&[])), Err(Failure::Invalid(_))));
+        for edge in [Edge::Goto(2), Edge::Branch(2, 0), Edge::Branch(0, 2)] {
+            assert!(matches!(
+                validate(graph(&[Edge::Return, edge])),
+                Err(Failure::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn every_statement_needs_existing_operands_and_compatible_transfer_slots() {
+        for op in [
+            Op::Init(2),
+            Op::Move(2),
+            Op::Transfer { from: 2, to: 0 },
+            Op::Transfer { from: 0, to: 2 },
+            Op::Transfer { from: 0, to: 0 },
+            Op::Transfer { from: 0, to: 1 },
+        ] {
+            let mut input = graph(&[Edge::Return, Edge::Return]);
+            input.types.push(TypeClass::LexicalResource);
+            input.locals[1].ty = 1;
+            input.blocks[1].statements.push(Statement {
+                op: op.clone(),
+                span: END,
+            });
+            assert!(
+                matches!(validate(input), Err(Failure::Invalid(_))),
+                "{op:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_and_statement_spans_must_fit_source_even_off_path() {
+        for span in [Span { start: 7, end: 6 }, Span { start: 8, end: 9 }] {
+            let mut input = graph(&[Edge::Return, Edge::Return]);
+            input.blocks[1].statements.push(Statement {
+                op: Op::Init(0),
+                span,
+            });
+            assert!(matches!(validate(input.clone()), Err(Failure::Invalid(_))));
+            input.blocks[1].statements.clear();
+            input.blocks[1].span = span;
+            assert!(matches!(validate(input), Err(Failure::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn local_type_identity_and_capability_are_checked_even_when_unused() {
+        let mut input = graph(&[Edge::Return]);
+        input.locals[1].ty = 1;
+        assert!(matches!(validate(input.clone()), Err(Failure::Invalid(_))));
+        for class in [
+            TypeClass::PureMoveOnly,
+            TypeClass::Copyable,
+            TypeClass::Unknown,
+            TypeClass::Error,
+        ] {
+            input.types.truncate(1);
+            input.types.push(class);
+            assert!(matches!(
+                validate(input.clone()),
+                Err(Failure::Unsupported(_))
+            ));
+        }
+        input.locals[1].ty = 0;
+        assert!(validate(input).is_ok());
+    }
+
+    #[test]
+    fn reachable_order_visits_each_block_once_after_all_of_its_predecessors() {
+        let mut input = graph(&[
+            Edge::Return,
+            Edge::Goto(0),
+            Edge::Branch(3, 1),
+            Edge::Branch(1, 1),
+            Edge::Goto(4),
+        ]);
+        input.entry = 2;
+        input.blocks[1].statements.push(Statement {
+            op: Op::Transfer { from: 1, to: 0 },
+            span: END,
+        });
+        let checked = validate(input).unwrap();
+        assert_eq!(checked.order(), &[2, 3, 1, 0]);
+        assert_eq!(checked.input().entry, 2);
+        assert_eq!(Edge::Branch(1, 1).successors().collect::<Vec<_>>(), [1]);
+        assert_eq!(Edge::Branch(3, 1).successors().collect::<Vec<_>>(), [3, 1]);
+    }
+
+    #[test]
+    fn a_reachable_back_edge_is_outside_the_dag_profile() {
+        for input in [
+            graph(&[Edge::Goto(0)]),
+            graph(&[Edge::Goto(1), Edge::Branch(2, 0), Edge::Return]),
+        ] {
+            assert_eq!(validate_input(&input), Ok(()));
+            assert!(matches!(validate(input), Err(Failure::Unsupported(_))));
+        }
+    }
+
+    #[test]
+    fn unreachable_invalid_reference_precedes_reachable_cycle_and_type_profile() {
+        let mut input = graph(&[Edge::Goto(0), Edge::Goto(2)]);
+        input.types[0] = TypeClass::Unknown;
+        assert!(matches!(validate_input(&input), Err(Failure::Invalid(_))));
+        assert!(matches!(validate(input), Err(Failure::Invalid(_))));
+    }
+
+    fn call_graph(callee: usize, arguments: Vec<Argument>) -> Input {
+        let mut input = graph(&[Edge::Return, Edge::Return]);
+        input.callees = vec![vec![
+            Parameter {
+                ty: 0,
+                mode: Mode::Shared
+            };
+            2
+        ]];
+        input.blocks[1].statements.push(Statement {
+            op: Op::CallUnit { callee, arguments },
+            span: Span { start: 1, end: 7 },
+        });
+        input
+    }
+
+    fn arg(local: usize, start: usize, end: usize) -> Argument {
+        Argument {
+            local,
+            span: Span { start, end },
+        }
+    }
+
+    #[test]
+    fn calls_require_resolved_signatures_and_typed_positional_arguments_even_off_path() {
+        let args = vec![arg(1, 1, 2), arg(0, 2, 7)];
+        assert!(validate(call_graph(0, args.clone())).is_ok());
+        assert!(matches!(
+            validate(call_graph(1, args.clone())),
+            Err(Failure::Invalid(_))
+        ));
+        for bad in [
+            vec![],
+            vec![arg(0, 2, 3)],
+            vec![arg(0, 2, 3), arg(0, 3, 4), arg(0, 4, 5)],
+            vec![arg(0, 2, 3), arg(2, 4, 5)],
+        ] {
+            assert!(matches!(
+                validate(call_graph(0, bad)),
+                Err(Failure::Invalid(_))
+            ));
+        }
+        let mut input = call_graph(0, args);
+        input.types.push(TypeClass::LexicalResource);
+        input.callees[0][0].ty = 1;
+        assert!(matches!(validate(input.clone()), Err(Failure::Invalid(_))));
+        input.locals[1].ty = 1;
+        assert!(validate(input.clone()).is_ok());
+        input.callees.push(vec![Parameter {
+            ty: 2,
+            mode: Mode::Own,
+        }]);
+        assert!(matches!(validate(input), Err(Failure::Invalid(_))));
+    }
+
+    #[test]
+    fn direct_argument_spans_locate_distinct_operands_in_call_evaluation_order() {
+        for (first, second) in [
+            ((0, 2), (3, 4)),
+            ((1, 2), (7, 8)),
+            ((1, 2), (3, 9)),
+            ((3, 2), (4, 5)),
+            ((2, 2), (3, 4)),
+            ((4, 6), (2, 3)),
+            ((1, 4), (3, 6)),
+        ] {
+            let args = vec![arg(0, first.0, first.1), arg(1, second.0, second.1)];
+            assert!(
+                matches!(validate(call_graph(0, args)), Err(Failure::Invalid(_))),
+                "{first:?} {second:?}"
+            );
+        }
+        let mut input = call_graph(0, vec![]);
+        input.callees[0].clear();
+        assert!(validate(input).is_ok());
+    }
+}

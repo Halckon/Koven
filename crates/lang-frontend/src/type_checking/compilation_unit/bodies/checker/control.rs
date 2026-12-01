@@ -269,25 +269,32 @@ impl BodyChecker<'_> {
         let then_versions = self.flow_versions.clone();
         let then_falls =
             then_reachable && self.has_pending_statement_exit(source, then_branch, then_result);
+        let then_falls_through = ordinary_then && then_result.falls_through;
         let Some(else_branch) = else_branch else {
-            if then_result.falls_through {
-                let false_path = restored_false_path.unwrap_or_else(|| {
-                    baseline.with_conditions(self.signatures.types(), &false_facts)
-                });
-                self.flow_facts = self.flow_facts.intersect(&false_path);
-            } else if let Some(false_path) = restored_false_path {
-                self.flow_facts = false_path;
-            } else {
-                // Release the then facts before applying the false-edge
-                // conditions to the baseline.
-                self.flow_facts = baseline;
-                self.flow_facts
-                    .apply_conditions(self.signatures.types(), &false_facts);
+            match (then_falls_through, ordinary_else) {
+                (true, true) => {
+                    let false_path = restored_false_path.unwrap_or_else(|| {
+                        baseline.with_conditions(self.signatures.types(), &false_facts)
+                    });
+                    self.flow_facts = self.flow_facts.intersect(&false_path);
+                }
+                (true, false) => {}
+                (false, true) => {
+                    if let Some(false_path) = restored_false_path {
+                        self.flow_facts = false_path;
+                    } else {
+                        self.flow_facts = baseline;
+                        self.flow_facts
+                            .apply_conditions(self.signatures.types(), &false_facts);
+                    }
+                }
+                (false, false) => self.flow_facts = baseline,
             }
-            self.flow_versions = if then_result.falls_through {
-                merge_flow_versions(&then_versions, &false_versions)
-            } else {
-                false_versions
+            self.flow_versions = match (then_falls_through, ordinary_else) {
+                (true, true) => merge_flow_versions(&then_versions, &false_versions),
+                (true, false) => then_versions.clone(),
+                (false, true) => false_versions,
+                (false, false) => baseline_versions,
             };
             let then_pending = then_falls.then(|| then_versions.pending_keys());
             self.flow_versions.set_pending_keys(
@@ -360,13 +367,14 @@ impl BodyChecker<'_> {
                     .flatten(),
             )
             .collect();
-        self.flow_facts = match (then_result.falls_through, else_result.falls_through) {
+        let else_falls_through = ordinary_else && else_result.falls_through;
+        self.flow_facts = match (then_falls_through, else_falls_through) {
             (true, true) => then_facts.intersect(&else_facts),
             (true, false) => then_facts,
             (false, true) => else_facts,
             (false, false) => baseline,
         };
-        self.flow_versions = match (then_result.falls_through, else_result.falls_through) {
+        self.flow_versions = match (then_falls_through, else_falls_through) {
             (true, true) => merge_flow_versions(&then_versions, &else_versions),
             (true, false) => then_versions,
             (false, true) => else_versions,

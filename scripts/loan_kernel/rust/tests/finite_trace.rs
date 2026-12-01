@@ -1,0 +1,260 @@
+use koven_offline_kernel::Failure;
+use koven_offline_kernel::cleanup::ResourceId;
+use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, Replay, replay, verify};
+use koven_offline_kernel::input::{
+    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Span, Statement, TypeClass,
+};
+
+const SITE: Span = Span { start: 0, end: 4 };
+
+fn block(ops: impl IntoIterator<Item = Op>, edge: Edge) -> Block {
+    Block {
+        statements: ops
+            .into_iter()
+            .map(|op| Statement { op, span: SITE })
+            .collect(),
+        edge,
+        span: SITE,
+    }
+}
+
+fn input(blocks: Vec<Block>) -> Input {
+    Input {
+        source_len: SITE.end,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                mutable: true
+            };
+            3
+        ],
+        callees: [vec![Mode::Shared, Mode::Own, Mode::Own], vec![Mode::Inout]]
+            .map(|modes| {
+                modes
+                    .into_iter()
+                    .map(|mode| Parameter { ty: 0, mode })
+                    .collect()
+            })
+            .into(),
+        entry: 0,
+        blocks,
+    }
+}
+
+fn call(callee: usize, locals: &[usize]) -> Op {
+    Op::CallUnit {
+        callee,
+        arguments: locals
+            .iter()
+            .enumerate()
+            .map(|(i, &local)| Argument {
+                local,
+                span: Span {
+                    start: i,
+                    end: i + 1,
+                },
+            })
+            .collect(),
+    }
+}
+
+fn instance(block: usize, init_index: usize, occurrence: usize) -> Instance {
+    Instance {
+        site: ResourceId { block, init_index },
+        occurrence,
+    }
+}
+
+fn event(
+    step: usize,
+    statement: usize,
+    owner: usize,
+    instance: Instance,
+    disposition: Disposition,
+) -> Event {
+    Event {
+        step,
+        statement,
+        owner,
+        instance,
+        disposition,
+    }
+}
+
+// 本轮构造的 0 经回边进入下一轮；Transfer 后，Move 由 1 交付该实例。
+fn loop_input() -> Input {
+    input(vec![
+        block([Op::Init(0), Op::Init(2)], Edge::Goto(1)),
+        block([], Edge::Branch(2, 3)),
+        block(
+            [Op::Transfer { from: 0, to: 1 }, Op::Move(1), Op::Init(0)],
+            Edge::Goto(1),
+        ),
+        block([], Edge::Return),
+    ])
+}
+
+#[test]
+fn finite_loops_keep_per_site_identity_across_the_backedge() {
+    use Disposition::{Move, Return};
+    let cfg = loop_input();
+    let prepared = Replay::new(&cfg).unwrap();
+    // 同一份整图资格按不同次序重放，第二次两轮仍从第一次 Init 计数。
+    for rounds in [2, 0, 1, 2] {
+        let mut path = vec![0, 1];
+        let mut expected = vec![];
+        let mut carried = instance(0, 0, 1);
+        for round in 1..=rounds {
+            path.extend([2, 1]);
+            expected.push(event(2 * round, 1, 1, carried, Move));
+            carried = instance(2, 2, round);
+        }
+        let exit = path.len();
+        path.push(3);
+        expected.extend([
+            event(exit, 0, 2, instance(0, 1, 1), Return),
+            event(exit, 0, 0, carried, Return),
+        ]);
+        assert_eq!(replay(&cfg, &path), Ok(expected.clone()));
+        assert_eq!(prepared.replay(&path).unwrap(), expected);
+        assert_eq!(verify(&cfg, &path, &expected), Ok(()));
+        assert_eq!(prepared.verify(&path, &expected), Ok(()));
+    }
+}
+
+#[test]
+fn verification_rejects_wrong_iteration_owner_location_multiplicity_and_order() {
+    let cfg = loop_input();
+    let prepared = Replay::new(&cfg).unwrap();
+    let path = [0, 1, 2, 1, 2, 1, 3];
+    let good = replay(&cfg, &path).unwrap();
+    let invalid = |candidate: &[Event]| {
+        let result = verify(&cfg, &path, candidate);
+        assert!(matches!(result, Err(Failure::Invalid(_))));
+        assert_eq!(prepared.verify(&path, candidate), result);
+    };
+    let mut changed = good.clone();
+    changed[3].instance.occurrence = 1;
+    invalid(&changed);
+    changed = good.clone();
+    changed[0].owner = 0;
+    invalid(&changed);
+    changed = good.clone();
+    changed[1].step = 2;
+    invalid(&changed);
+    changed = good.clone();
+    changed[1].statement = 0;
+    invalid(&changed);
+    invalid(&good[1..]);
+    changed = good.clone();
+    changed.extend_from_slice(&good[..1]);
+    invalid(&changed);
+    changed = good;
+    changed.swap(2, 3);
+    invalid(&changed);
+}
+
+#[test]
+fn own_events_preserve_argument_indices_and_return_uses_end_of_block() {
+    use Disposition::{Own, Return};
+    let cfg = input(vec![block(
+        [Op::Init(0), Op::Init(1), Op::Init(2), call(0, &[1, 2, 0])],
+        Edge::Return,
+    )]);
+    let mut expected = vec![
+        event(0, 3, 2, instance(0, 2, 1), Own { argument: 1 }),
+        event(0, 3, 0, instance(0, 0, 1), Own { argument: 2 }),
+        event(0, 4, 1, instance(0, 1, 1), Return),
+    ];
+    assert_eq!(replay(&cfg, &[0]), Ok(expected.clone()));
+    assert_eq!(verify(&cfg, &[0], &expected), Ok(()));
+    expected[0].disposition = Own { argument: 0 };
+    assert!(matches!(
+        verify(&cfg, &[0], &expected),
+        Err(Failure::Invalid(_))
+    ));
+}
+
+#[test]
+fn whole_graph_flow_rejects_an_unselected_bad_arm() {
+    let cfg = input(vec![
+        block([], Edge::Branch(1, 2)),
+        block([], Edge::Return),
+        block([Op::Move(1)], Edge::Return),
+    ]);
+    let error = Failure::Reject {
+        code: "MOVE_UNAVAILABLE",
+        local: 1,
+        span: SITE,
+        conflict: None,
+    };
+    assert_eq!(Replay::new(&cfg).err(), Some(error.clone()));
+    for path in [&[0, 1][..], &[]] {
+        assert_eq!(replay(&cfg, path), Err(error.clone()));
+        assert_eq!(verify(&cfg, path, &[]), Err(error.clone()));
+    }
+}
+
+#[test]
+fn complete_path_validation_precedes_selected_inout() {
+    let cfg = input(vec![
+        block([Op::Init(0), Op::Init(1), Op::Move(1)], Edge::Branch(1, 2)),
+        block([call(1, &[0])], Edge::Goto(3)),
+        block([], Edge::Return),
+        block([], Edge::Return),
+    ]);
+    let prepared = Replay::new(&cfg).unwrap();
+    let expected = [
+        event(0, 2, 1, instance(0, 1, 1), Disposition::Move),
+        event(1, 0, 0, instance(0, 0, 1), Disposition::Return),
+    ];
+    assert_eq!(replay(&cfg, &[0, 2]), Ok(expected.to_vec()));
+    assert_eq!(verify(&cfg, &[0, 2], &expected), Ok(()));
+    let opaque = [0, 1, 3];
+    let result = replay(&cfg, &opaque);
+    assert_eq!(
+        result,
+        Err(Failure::Unsupported("opaque inout may replace a resource"))
+    );
+    assert_eq!(prepared.replay(&opaque), result);
+    // 第一个块已发出 Move。即使候选缺失或第一项就错误，也必须走到后续 Inout。
+    let opaque_error = result.map(|_| ());
+    for candidate in [&[][..], &expected[1..]] {
+        assert_eq!(prepared.verify(&opaque, candidate), opaque_error);
+        assert_eq!(verify(&cfg, &opaque, candidate), opaque_error);
+    }
+    for path in [
+        &[][..],
+        &[1, 3],
+        &[0, 1],
+        &[0, 1, 2],
+        &[0, 1, 3, 2],
+        &[0, 1, usize::MAX],
+    ] {
+        let result = replay(&cfg, path);
+        assert!(matches!(result, Err(Failure::Invalid(_))), "{path:?}");
+        assert_eq!(prepared.replay(path), result, "{path:?}");
+        let path_error = result.map(|_| ());
+        assert_eq!(verify(&cfg, path, &[]), path_error, "{path:?}");
+        assert_eq!(prepared.verify(path, &[]), path_error, "{path:?}");
+    }
+    // 失败查询后继续选择安全臂；另一个分支的不透明效果不影响这条路径。
+    assert_eq!(prepared.replay(&[0, 2]), Ok(expected.to_vec()));
+    assert_eq!(prepared.verify(&[0, 2], &expected), Ok(()));
+}
+
+#[test]
+fn an_eventless_path_accepts_only_an_empty_candidate() {
+    let cfg = input(vec![block([], Edge::Return)]);
+    let prepared = Replay::new(&cfg).unwrap();
+    let extra = [event(0, 0, 0, instance(0, 0, 1), Disposition::Return)];
+    assert_eq!(prepared.verify(&[0], &[]), Ok(()));
+    assert_eq!(
+        prepared.verify(&[0], &extra),
+        Err(Failure::Invalid(
+            "resource trace does not match the selected path"
+        ))
+    );
+}

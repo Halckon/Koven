@@ -1,0 +1,95 @@
+//! 单个 Unit 返回函数的中立输入。局部均为具名的 Own 槽。
+//! 类型表来自类型化输入；槽按声明顺序编号，字节区间相对同一份输入源。
+pub type LocalId = usize;
+pub type BlockId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeClass {
+    LexicalResource,
+    PureMoveOnly,
+    Copyable,
+    Unknown,
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub ty: usize,
+    pub mutable: bool,
+    /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
+    pub scoped: bool,
+}
+
+/// Phase 2 已解析的形参传递模式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Shared,
+    Inout,
+    Own,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Parameter {
+    pub ty: usize,
+    pub mode: Mode,
+}
+
+/// 直接局部实参及其在调用表达式中的源码区间。
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    pub local: LocalId,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Op {
+    StorageLive(LocalId),
+    StorageDead(LocalId),
+    Init(LocalId),
+    Move(LocalId),
+    Transfer {
+        from: LocalId,
+        to: LocalId,
+    },
+    CallUnit {
+        callee: usize,
+        arguments: Vec<Argument>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Statement {
+    pub op: Op,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Edge {
+    Return,
+    Goto(BlockId),
+    Branch(BlockId, BlockId),
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub statements: Vec<Statement>,
+    pub edge: Edge,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Input {
+    pub source_len: usize,
+    pub types: Vec<TypeClass>,
+    pub locals: Vec<Local>,
+    /// Phase 2 已解析的直接同步、无失败、返回 Unit 的函数签名，按形参顺序排列。
+    pub callees: Vec<Vec<Parameter>>,
+    pub entry: BlockId,
+    pub blocks: Vec<Block>,
+}

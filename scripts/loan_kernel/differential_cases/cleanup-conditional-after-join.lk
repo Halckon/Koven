@@ -1,0 +1,10 @@
+class Resource(n: Int) deinit
+fun consume(own resource: Resource): Unit trusted
+
+fun atJoin(): Unit {
+    val original = Resource(1)
+    val unrelated = Resource(2)
+    if (*) {
+        consume(move original)
+    }
+}

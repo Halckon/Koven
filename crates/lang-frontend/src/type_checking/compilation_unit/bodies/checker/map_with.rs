@@ -1,5 +1,5 @@
 //! 同步作用域 Map 访问的预期 Borrow V callback 类型。
-use super::super::{BodyChecker, ExpressionCheck};
+use super::super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
@@ -18,7 +18,7 @@ impl BodyChecker<'_> {
         source: SourceUnitId,
         expression: ExpressionId,
         receiver: ExpressionId,
-        receiver_falls_through: bool,
+        receiver_result: ExpressionCheck,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
         arguments: &[CallArgument],
@@ -34,7 +34,7 @@ impl BodyChecker<'_> {
             self.check_construction_operands(source, arguments, return_type)?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: receiver_falls_through,
+                falls_through: receiver_result.falls_through,
             });
         }
         let unit = self.builtin(BuiltinType::Unit);
@@ -46,11 +46,16 @@ impl BodyChecker<'_> {
             )],
             return_type: unit,
         });
-        let mut falls_through = receiver_falls_through;
+        let mut flow = CallOperandFlow::after_receiver(self, source, receiver, receiver_result)?;
         for (argument, expected) in arguments.iter().zip([key_type, action_type]) {
-            let result =
-                self.check_expression(source, argument.value, Some(expected), None, return_type)?;
-            falls_through &= result.falls_through;
+            let result = flow.check(
+                self,
+                source,
+                argument.value,
+                Some(expected),
+                None,
+                return_type,
+            )?;
             if !self.is_error(result.ty)
                 && !self.is_deferred(result.ty)
                 && !self.assignable(result.ty, expected)
@@ -68,11 +73,13 @@ impl BodyChecker<'_> {
                 )?;
             }
         }
+        let expression_id = UnitExpressionId::new(source, expression);
+        flow.record_completion(self, expression_id);
         self.parts
             .map_descriptors
             .with_values
             .push(MapWithValueDescriptor::new(
-                UnitExpressionId::new(source, expression),
+                expression_id,
                 UnitExpressionId::new(source, receiver),
                 UnitExpressionId::new(source, arguments[0].value),
                 UnitExpressionId::new(source, arguments[1].value),
@@ -82,7 +89,7 @@ impl BodyChecker<'_> {
             ));
         Ok(ExpressionCheck {
             ty: self.builtin(BuiltinType::Boolean),
-            falls_through,
+            falls_through: flow.falls_through(),
         })
     }
 }

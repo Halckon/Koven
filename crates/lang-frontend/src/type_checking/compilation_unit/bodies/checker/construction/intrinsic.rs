@@ -77,10 +77,16 @@ impl BodyChecker<'_> {
         let deferred = self.deferred_facts.len();
         let payload = match type_arguments {
             [] => {
-                let inferred = self
-                    .check_expression(source, operand, None, None, return_type)?
-                    .ty;
-                self.widen_inferred_storage_type(inferred)
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, constructor)
+                {
+                    expected_payload
+                } else {
+                    let inferred = self
+                        .check_expression(source, operand, None, None, return_type)?
+                        .ty;
+                    self.widen_inferred_storage_type(inferred)
+                }
             }
             [type_ref] => self.resolve_body_type_ref(source, *type_ref)?,
             _ => {
@@ -257,6 +263,33 @@ impl BodyChecker<'_> {
             },
             _ => ty,
         }
+    }
+
+    fn expected_intrinsic_payload(
+        &self,
+        expected: Option<UnitTypeId>,
+        constructor: IntrinsicTypeConstructor,
+    ) -> Option<UnitTypeId> {
+        if self.candidate_local_expected {
+            return None;
+        }
+        let expected = expected.map(|ty| match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        })?;
+        let Some(UnitTypeKind::Intrinsic {
+            constructor: expected_constructor,
+            arguments,
+        }) = self.signatures.types().get(expected)
+        else {
+            return None;
+        };
+        if *expected_constructor != constructor || arguments.len() != 1 {
+            return None;
+        }
+        let payload = arguments[0];
+        self.complete_construction_expected(payload)
+            .then_some(payload)
     }
 
     fn is_concrete_boxable(&self, ty: UnitTypeId) -> bool {

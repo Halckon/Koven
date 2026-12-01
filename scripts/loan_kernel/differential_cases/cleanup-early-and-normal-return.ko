@@ -1,0 +1,26 @@
+class Resource(val name: String) {
+    deinit() { println("drop"); println(this.name) }
+}
+
+fun transfer(flag: Boolean): Resource {
+    val original = Resource("original")
+    val unrelated = Resource("unrelated")
+    if (flag) {
+        val moved = original
+        return moved
+    }
+    return unrelated
+}
+
+fun observe(flag: Boolean): Unit {
+    val returned = transfer(flag)
+    println("returned")
+    println(returned.name)
+}
+
+fun main(): Unit {
+    println("early")
+    observe(true)
+    println("normal")
+    observe(false)
+}

@@ -427,11 +427,17 @@ impl BodyChecker<'_> {
         if let Some(pending) = &rhs_pending {
             self.flow_versions.set_pending_keys(pending.iter().copied());
         }
+        let (left_yes, left_no) =
+            self.parts
+                .structural_boolean_outcomes_at(source, self.file(source), left);
+        let ordinary_reaches_right = if operator == BinaryOperator::LogicalAnd {
+            left_yes
+        } else {
+            left_no
+        };
         let mut right_writes = None;
-        let right_result = self.check_loop_paths(
-            left_result.falls_through,
-            rhs_pending.is_some(),
-            |checker| {
+        let right_result =
+            self.check_loop_paths(ordinary_reaches_right, rhs_pending.is_some(), |checker| {
                 checker.check_expression_with_normal_writes(
                     source,
                     right,
@@ -440,8 +446,7 @@ impl BodyChecker<'_> {
                     return_type,
                     Some(&mut right_writes),
                 )
-            },
-        );
+            });
         let right_versions = std::mem::replace(&mut self.flow_versions, baseline_versions);
         if let Some(baseline) = baseline {
             self.flow_facts = baseline;
@@ -759,8 +764,18 @@ impl BodyChecker<'_> {
                 super::ExpressionExpected::Canonical(ty)
             }
         });
-        let bypass =
-            left_can_bypass_right.then(|| (self.flow_facts.clone(), self.flow_versions.clone()));
+        let bypass = left_can_bypass_right.then(|| {
+            let mut facts = self.flow_facts.clone();
+            if let Some(inner) = right_expected
+                && !self.is_error(inner)
+                && !self.is_deferred(inner)
+                && let Some(key) = self.stable_flow_key(source, left)
+            {
+                let additions = std::collections::BTreeMap::from([(key, inner)]);
+                facts = facts.with_conditions(self.signatures.types(), &additions);
+            }
+            (facts, self.flow_versions.clone())
+        });
         let left_completes = self.has_pending_expression_exit(source, left, left_result)?;
         let right_result =
             self.check_loop_paths(left_result.falls_through, left_completes, |checker| {
