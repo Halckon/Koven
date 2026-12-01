@@ -227,6 +227,22 @@ pub fn check_in_wrapper(
     check_caller(proof, input, order, proof.input.source_len.wrapper, None)
 }
 
+/// caller 的路径、词法作用域和结束事件均以 wrapper 文件为坐标。
+pub fn check_in_wrapper_at_scope_exit(
+    proof: &Proof<'_, UnitLengths>,
+    input: &Input,
+    order: ArgumentOrder,
+    scope: Span,
+) -> Result<Outcome, Failure> {
+    check_caller(
+        proof,
+        input,
+        order,
+        proof.input.source_len.wrapper,
+        Some(scope),
+    )
+}
+
 /// 核对宿主给定词法作用域及其中一条完整正常路径的显式结束事件。
 pub fn check_at_scope_exit(
     proof: &Proof<'_>,
@@ -375,6 +391,32 @@ mod tests {
                 end: 155
             })
         );
+    }
+
+    #[test]
+    fn a_wrapper_scope_must_end_in_its_own_file_even_when_a_move_already_conflicts() {
+        let callee = callee_with_len(UnitLengths {
+            leaf: 500,
+            wrapper: 155,
+        });
+        let proof = return_origin::prove_units(&callee).unwrap();
+        let order = ArgumentOrder::Declaration;
+        let scope = span(90, 155);
+        let valid = input(vec![consume(1, 120), Event::End { at: 155 }]);
+        assert!(matches!(
+            check_in_wrapper_at_scope_exit(&proof, &valid, order, scope),
+            Ok(Outcome::Rejected { code: "L0135", .. })
+        ));
+        let beyond = input(vec![consume(1, 120), Event::End { at: 156 }]);
+        assert_eq!(
+            check_in_wrapper_at_scope_exit(&proof, &beyond, order, span(90, 156)),
+            Err(Failure::Invalid("invalid borrow binding scope"))
+        );
+        let last_use = input(vec![use_view(125), Event::End { at: 135 }]);
+        assert!(matches!(
+            check_in_wrapper_at_scope_exit(&proof, &last_use, order, scope),
+            Err(Failure::Invalid(_))
+        ));
     }
 
     fn use_view(start: usize) -> Event {
