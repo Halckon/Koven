@@ -230,6 +230,10 @@ Rust 的 `return_origin::check` 从 leaf 实际返回的稳定字段出发，核
 
 两份固定编译器都复现了上文两例 L0162 的主区间与关联区间。修正第二个分支后，两者与离线内核都接受。只将第一个分支改为具名实参并重排，两者与内核都将错误调用定位到 `310..330`，关联声明仍为 `151..157`。两份含 caller 的源码各自获得相同的被调方证明；编译器检查完整文件时，last-use 通过，live-source 在调用方的 `436..442` 报 L0135。
 
+调用方初始化来源的重放提交为 `00aba9c6fa49c961286c3c62e8fbdb9cd762a82a`，沿用以上 `--test origins` 命令。对指定的 `borrow val`，宿主在同一快照中核对被调方证明、初始化调用目标、两个局部实参与它们绑定的形参。last-use 和 live-source 都选中声明 `320..326` 的局部、实参 `409..415` 和字段声明 `17..21`。具名实参换序或两实参指向同一局部时，仍能保留被选中那一次出现的位置。查询限于二实参和当前块内先前声明的普通局部；三实参 guard、调用方最后一次使用与原生执行各自保留独立的验证边界。
+
+以 live-source 为种子，分别改变 wrapper 声明且实际返回的来源形参、两具名实参的先后、每个实参选用的局部，以及读取结果前移动的局部。这五个二值选择组成 32 份源码。初始化查询均指向实际选中的局部和对应实参位置。两份固定编译器各接受 16 例、拒绝 16 例。每个 L0135 的起借标签均与该次查询返回的实参区间相同。
+
 用 P0 两份固定 `kovenc` 重放以下命令，静态差分各 4/4。另将 [last-use 正例](../../scripts/loan_kernel/differential_cases/wrapper-origin-last-use.ko)复制至临时目录分别执行 `kovenc run wrapper-origin-last-use.ko`，两者均退出 2、stdout 为空，报 `native object UnsupportedSource: frontend lowering failed with UnsupportedNode`。此样例的原生输出和执行时来源仍是缺口。
 
 ```sh
