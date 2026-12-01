@@ -98,14 +98,15 @@ pub(crate) fn from_project(
             leaf: leaf_len,
             wrapper: wrapper_len,
         };
+        let (input, _) = assemble(
+            &leaf_source,
+            &leaf_fn,
+            &wrapper_source,
+            &wrapper_fn,
+            lengths,
+        )?;
         Ok(ProjectInput {
-            input: assemble(
-                &leaf_source,
-                &leaf_fn,
-                &wrapper_source,
-                &wrapper_fn,
-                lengths,
-            )?,
+            input,
             leaf_path: leaf.0.to_owned(),
             wrapper_path: wrapper.0.to_owned(),
         })

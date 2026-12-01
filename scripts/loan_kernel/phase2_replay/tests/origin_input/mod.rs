@@ -1,13 +1,15 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod caller;
 mod initializer;
 mod project;
+pub(super) use caller::caller_outcome;
 pub(super) use initializer::initializer_origin;
 pub(super) use project::from_project;
 
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
     input::Mode,
-    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature},
+    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature, caller::ArgumentOrder},
 };
 use lang_frontend::{
     ast::{AstNode, ExpressionId, ItemId, StatementId},
@@ -25,6 +27,11 @@ use lang_frontend::{
         UnitTypeId, UnitTypeKind,
     },
 };
+
+struct BoundArguments {
+    by_parameter: [(UnitSymbolId, Span); 2],
+    order: ArgumentOrder,
+}
 
 struct Source<'a> {
     ast: &'a SyntaxAst,
@@ -320,7 +327,7 @@ impl<'a> Source<'a> {
         &self,
         id: ExpressionId,
         target: &Callee<'_>,
-    ) -> Result<[(UnitSymbolId, Span); 2], String> {
+    ) -> Result<BoundArguments, String> {
         let Expression::Call {
             callee, arguments, ..
         } = self.expression(id)?.payload()
@@ -356,7 +363,7 @@ impl<'a> Source<'a> {
                 .get_mut(arg.parameter_index())
                 .ok_or("invalid parameter index")?;
             if slot
-                .replace((sym, self.expression(actual)?.span()))
+                .replace(((sym, self.expression(actual)?.span()), arg.argument_index()))
                 .is_some()
                 || arg.mode() != ParameterMode::Borrow
                 || self.typed.symbol_type(sym) != Some(arg.parameter_type())
@@ -364,10 +371,18 @@ impl<'a> Source<'a> {
                 return Err("requires a unique exact typed Shared argument mapping".into());
             }
         }
-        let [Some(first), Some(second)] = mapping else {
+        let [Some((first, first_index)), Some((second, second_index))] = mapping else {
             return Err("unmapped Shared argument".into());
         };
-        Ok([first, second])
+        let order = match (first_index, second_index) {
+            (0, 1) => ArgumentOrder::Declaration,
+            (1, 0) => ArgumentOrder::Reversed,
+            _ => return Err("each formal must bind its own source argument".into()),
+        };
+        Ok(BoundArguments {
+            by_parameter: [first, second],
+            order,
+        })
     }
 
     fn forward(
@@ -376,7 +391,7 @@ impl<'a> Source<'a> {
         leaf: &Callee<'_>,
         wrapper_roles: &[UnitSymbolId; 2],
     ) -> Result<Forward, String> {
-        let [first, second] = self.direct_arguments(id, leaf)?;
+        let [first, second] = self.direct_arguments(id, leaf)?.by_parameter;
         let role = |symbol| {
             wrapper_roles
                 .iter()
@@ -397,7 +412,7 @@ fn assemble<S>(
     wrapper_source: &Source<'_>,
     wrapper: &Callee<'_>,
     source_len: S,
-) -> Result<Input<S>, String> {
+) -> Result<(Input<S>, Vec<UnitTypeId>), String> {
     if leaf.signature.return_type() != wrapper.signature.return_type() {
         return Err("wrapper and leaf must return the same type".into());
     }
@@ -410,25 +425,26 @@ fn assemble<S>(
         .into_iter()
         .map(|id| wrapper_source.forward(id, leaf, &wrapper_roles))
         .collect::<Result<_, _>>()?;
-    Ok(Input {
+    let input = Input {
         source_len,
         types: types
-            .into_iter()
-            .map(|ty| type_class(leaf_source.typed, ty))
+            .iter()
+            .map(|&ty| type_class(leaf_source.typed, ty))
             .collect::<Result<_, _>>()?,
         fields: vec![field],
         leaf: leaf_sig,
         returned,
         wrapper: wrapper_sig,
         exits,
-    })
+    };
+    Ok((input, types))
 }
 
 fn with_origin<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
-    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input, Vec<UnitTypeId>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let leaf_decl = function(names, leaf)?;
@@ -444,12 +460,12 @@ fn with_origin<T>(
         };
         let leaf = facts.callee(leaf_decl)?;
         let wrapper = facts.callee(wrapper_decl)?;
-        let input = assemble(&facts, &leaf, &facts, &wrapper, source.len())?;
-        project(&facts, &wrapper, input)
+        let (input, types) = assemble(&facts, &leaf, &facts, &wrapper, source.len())?;
+        project(&facts, &wrapper, input, types)
     })
 }
 
 /// 仅提取两个具名函数的来源，与调用方借用存活期无关。
 pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
-    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
+    with_origin(source, leaf, wrapper, |_, _, input, _| Ok(input))
 }
