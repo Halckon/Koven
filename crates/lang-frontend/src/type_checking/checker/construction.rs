@@ -71,13 +71,16 @@ impl Checker<'_> {
             return Ok(None);
         };
         if matches!(target, Target::Invalid) {
-            self.check_construction_operands(arguments)?;
+            let falls_through = self.check_construction_operands(arguments)?;
             self.emit(
                 self.invalid_construction_target_code,
                 "this type identity cannot be constructed",
                 self.ast().expressions().get(callee)?.span(),
             )?;
-            return Ok(Some(self.failed_construction()));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         }
         if let Target::Box = target {
             return self
@@ -117,8 +120,11 @@ impl Checker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_construction_operands(arguments)?;
-                return Ok(Some(self.failed_construction()));
+                let falls_through = self.check_construction_operands(arguments)?;
+                return Ok(Some(ExprCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                }));
             }
         };
         let Some(instance) = self.infer_construction_instance(
@@ -132,7 +138,13 @@ impl Checker<'_> {
             expected,
         )?
         else {
-            return Ok(Some(self.failed_construction()));
+            let falls_through = arguments
+                .iter()
+                .all(|argument| self.ordinary_checked_exit(argument.value));
+            return Ok(Some(ExprCheck {
+                ty: self.error_type(),
+                falls_through,
+            }));
         };
         let result_type = self.substitute_type(shape.result_template, &instance.substitutions)?;
         self.finish_construction(
@@ -766,13 +778,13 @@ impl Checker<'_> {
     pub(super) fn check_construction_operands(
         &mut self,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         let mut ordinary = true;
         let mut reachable = true;
         for argument in arguments {
             self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
         }
-        Ok(())
+        Ok(ordinary)
     }
 
     fn failed_construction(&mut self) -> ExprCheck {

@@ -90,11 +90,7 @@ impl Checker<'_> {
                     "cannot infer Map key and value types without type arguments or contextual type",
                     call.span,
                 )?;
-                self.check_construction_operands(call.arguments)?;
-                return Ok(ExprCheck {
-                    ty: self.error_type(),
-                    falls_through: true,
-                });
+                return self.failed_map_construction(call.expression, call.arguments);
             }
         } else {
             self.emit(
@@ -102,19 +98,11 @@ impl Checker<'_> {
                 "map construction accepts exactly two type arguments",
                 call.span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         };
 
         if self.is_error(key_type) || self.is_error(value_type) {
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !self.is_hashable_type(key_type) {
@@ -128,11 +116,7 @@ impl Checker<'_> {
                 "Map key type must be Hashable",
                 key_span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !self.is_structurally_storable_type(value_type) {
@@ -146,11 +130,7 @@ impl Checker<'_> {
                 "container value type is not structurally storable",
                 val_span,
             )?;
-            self.check_construction_operands(call.arguments)?;
-            return Ok(ExprCheck {
-                ty: self.error_type(),
-                falls_through: true,
-            });
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         if !call.arguments.is_empty() {
@@ -159,7 +139,7 @@ impl Checker<'_> {
                 "mapOf and mutableMapOf do not accept arguments in v1",
                 call.span,
             )?;
-            self.check_construction_operands(call.arguments)?;
+            return self.failed_map_construction(call.expression, call.arguments);
         }
 
         let map_ty = self.types.intern(TypeKind::Intrinsic {
@@ -180,6 +160,23 @@ impl Checker<'_> {
         Ok(ExprCheck {
             ty: map_ty,
             falls_through: true,
+        })
+    }
+
+    fn failed_map_construction(
+        &mut self,
+        expression: ExpressionId,
+        arguments: &[CallArgument],
+    ) -> Result<ExprCheck, TypeCheckingError> {
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+        }
+        self.note_pending_exit(expression, reachable);
+        Ok(ExprCheck {
+            ty: self.error_type(),
+            falls_through: ordinary,
         })
     }
 

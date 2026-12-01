@@ -170,7 +170,8 @@ impl Checker<'_> {
     ) -> Result<(), TypeCheckingError> {
         let deferred = self.deferred(DeferredReason::Call);
         self.set_expression(callee, deferred);
-        self.check_construction_operands(arguments)
+        self.check_construction_operands(arguments)?;
+        Ok(())
     }
 
     pub(super) fn check_container_index(

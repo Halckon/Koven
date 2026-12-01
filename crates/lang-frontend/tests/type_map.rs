@@ -610,3 +610,38 @@ fn map_size_is_not_an_assignment_place() {
         }
     }
 }
+
+#[test]
+fn map_factory_recovery_propagates_completion_and_isolates_dead_breaks() {
+    let diverging = "fun badMapArgs(): Int {
+                         val m = mapOf<Int, Int>(return 1)
+                     }
+                     fun deadBreakMapArgs(): Int {
+                         loop { val m = mutableMapOf<Int, Int>(return 2, break) }
+                     }";
+    let (_, entries) = checked_entries(diverging);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0121"]);
+    }
+
+    let completing = "fun badMapArgsCompleting(): Int {
+                          val m = mapOf<Int, Int>(1)
+                      }
+                      fun reachableBreakMapArgs(): Int {
+                          loop { val m = mutableMapOf<Int, Int>(1, break) }
+                      }";
+    let (_, entries) = checked_entries(completing);
+    for typed in entries {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0121", "L0088", "L0121", "L0088"]);
+    }
+}

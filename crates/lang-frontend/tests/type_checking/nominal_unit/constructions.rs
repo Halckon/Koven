@@ -311,3 +311,56 @@ fn construction_pending_box_rc_recovery_and_bottom_non_null_assert_match_in_both
         assert_eq!(diag_codes, ["L0117", "L0125", "L0117", "L0088"]);
     }
 }
+
+#[test]
+fn failed_calls_constructions_and_map_factory_propagate_completion_in_both_unit_entries() {
+    let diverging = "value class Point(val x: Int)
+                     fun one(a: Int): Int = a
+                     fun over(a: Int, b: Int): Int = a + b
+                     fun over(a: String, b: String): Int = 0
+                     fun <T> id(x: T): T = x
+                     fun badCallee(): Int {
+                         val x = 1
+                         x(return 1)
+                     }
+                     fun badArity(): Int {
+                         one(return 1, 2)
+                     }
+                     fun badOverload(): Int {
+                         over(return 1, true)
+                     }
+                     fun badGenericArity(): Int {
+                         id<Int, Int>(return 1)
+                     }
+                     fun badCtorTarget(): Int {
+                         Int(return 1)
+                     }
+                     fun badCtorArity(): Int {
+                         Point(return 1, 2)
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging error recovery must not cascade L0088: {diag_codes:?}"
+        );
+        assert_eq!(diag_codes.len(), 6, "{diag_codes:?}");
+    }
+
+    let completing = "value class Point(val x: Int)
+                      fun one(a: Int): Int = a
+                      fun badArityCompleting(): Int {
+                          one(1, 2)
+                      }
+                      fun badCtorArityCompleting(): Int {
+                          Point(1, 2)
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            codes(typed.diagnostics()),
+            ["L0121", "L0088", "L0121", "L0088"]
+        );
+    }
+}

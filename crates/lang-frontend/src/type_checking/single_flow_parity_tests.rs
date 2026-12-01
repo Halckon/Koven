@@ -318,3 +318,56 @@ fn construction_recovery_bottom_non_null_assert_and_text_primitive_recovery_pari
         .collect();
     assert_eq!(codes, ["L0121", "L0091", "L0121", "L0088"]);
 }
+
+#[test]
+fn failed_calls_constructions_and_map_factory_recovery_parity() {
+    let diverging = "value class Point(val x: Int)
+                     fun one(a: Int): Int = a
+                     fun over(a: Int, b: Int): Int = a + b
+                     fun over(a: String, b: String): Int = 0
+                     fun <T> id(x: T): T = x
+                     fun badCallee(): Int {
+                         val x = 1
+                         x(return 1)
+                     }
+                     fun badArity(): Int {
+                         one(return 1, 2)
+                     }
+                     fun badOverload(): Int {
+                         over(return 1, true)
+                     }
+                     fun badGenericArity(): Int {
+                         id<Int, Int>(return 1)
+                     }
+                     fun badCtorTarget(): Int {
+                         Int(return 1)
+                     }
+                     fun badCtorArity(): Int {
+                         Point(return 1, 2)
+                     }
+                     fun badMapArgs(): Int {
+                         val m = mapOf<Int, Int>(return 1)
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging error recovery must not cascade L0088: {diag_codes:?}"
+    );
+    assert_eq!(diag_codes.len(), 7, "{diag_codes:?}");
+
+    let completing = "value class Point(val x: Int)
+                      fun one(a: Int): Int = a
+                      fun badArityCompleting(): Int {
+                          one(1, 2)
+                      }
+                      fun badCtorArityCompleting(): Int {
+                          Point(1, 2)
+                      }
+                      fun badMapArgsCompleting(): Int {
+                          val m = mapOf<Int, Int>(1)
+                      }";
+    assert_eq!(
+        single_diagnostic_codes(completing),
+        ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
+    );
+}

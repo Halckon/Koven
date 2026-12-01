@@ -239,7 +239,11 @@ impl BodyChecker<'_> {
                     }
                     Ok(ExpressionCheck {
                         ty: self.error_type(),
-                        falls_through: true,
+                        falls_through: self.call_operands_fall_through(
+                            site.source,
+                            site.callee,
+                            site.arguments,
+                        )?,
                     })
                 }
                 Err(_) => self.reject_overload_before_context(&site),
@@ -305,7 +309,10 @@ impl BodyChecker<'_> {
                 Ok(self.unresolved_call())
             }
             _ if argument_types.iter().all(Option::is_some) => {
-                self.overload_failure(site.callee_span, false)
+                let mut failure = self.overload_failure(site.callee_span, false)?;
+                failure.falls_through =
+                    self.call_operands_fall_through(site.source, site.callee, site.arguments)?;
+                Ok(failure)
             }
             _ => self.select_lambda_overload(&site, applicable, inference_types, checked, pending),
         }
@@ -329,7 +336,11 @@ impl BodyChecker<'_> {
         }
         Ok(ExpressionCheck {
             ty: self.error_type(),
-            falls_through: true,
+            falls_through: self.call_operands_fall_through(
+                site.source,
+                site.callee,
+                site.arguments,
+            )?,
         })
     }
 
@@ -338,7 +349,9 @@ impl BodyChecker<'_> {
         site: &CallSite<'_>,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let uncommitted = self.recover_untyped_call_arguments(site)?;
-        let failure = self.overload_failure(site.callee_span, true)?;
+        let mut failure = self.overload_failure(site.callee_span, true)?;
+        failure.falls_through =
+            self.call_operands_fall_through(site.source, site.callee, site.arguments)?;
         if uncommitted {
             Ok(self.rejected_call_recovery(site.source, site.expression))
         } else {
