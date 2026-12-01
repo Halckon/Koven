@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，534 份）"]
+subgraph Garchive["已完成（archive，540 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -543,6 +543,12 @@ subgraph Garchive["已完成（archive，534 份）"]
   S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
   S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
   S0566["S0566<br/>F6 第六十四片 declaration_index 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明"]
+  S0577["S0577<br/>F6 lang-lsp/definition 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明"]
+  S0578["S0578<br/>F6 lang-lsp/navigation_extras 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明"]
+  S0579["S0579<br/>F6 lang-lsp/ide_features 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明"]
+  S0580["S0580<br/>F6 lang-lsp/completion Snippet 插入决策、成员与顶层可见性门禁及补全种类映射双轨证明"]
+  S0581["S0581<br/>F6 lang-lsp/unit_session Overlay 生命周期门禁与已关闭文档磁盘新鲜度路由双轨证明"]
+  S0582["S0582<br/>F6 lang-lsp/server 同步模式能力、全量变更守卫、单元通知路由与定义响应形态双轨证明"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -555,9 +561,6 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0577["S0577<br/>F6 lang-lsp/definition 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明"]
-  S0578["S0578<br/>F6 lang-lsp/navigation_extras 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明"]
-  S0579["S0579<br/>F6 lang-lsp/ide_features 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1695,6 +1698,9 @@ S0565 --> S0566
 S0566 --> S0577
 S0577 --> S0578
 S0578 --> S0579
+S0579 --> S0580
+S0580 --> S0581
+S0581 --> S0582
 ```
 
 ## 节点链接
@@ -2235,6 +2241,12 @@ S0578 --> S0579
 | SPEC-0564 | archive | [0564-f6-constant-evaluation-machine-proof.md](0564-f6-constant-evaluation-machine-proof.md) |
 | SPEC-0565 | archive | [0565-f6-map-iteration-machine-proof.md](0565-f6-map-iteration-machine-proof.md) |
 | SPEC-0566 | archive | [0566-f6-declaration-index-machine-proof.md](0566-f6-declaration-index-machine-proof.md) |
+| SPEC-0577 | archive | [0577-f6-lsp-definition-machine-proof.md](0577-f6-lsp-definition-machine-proof.md) |
+| SPEC-0578 | archive | [0578-f6-lsp-navigation-extras-machine-proof.md](0578-f6-lsp-navigation-extras-machine-proof.md) |
+| SPEC-0579 | archive | [0579-f6-lsp-ide-features-machine-proof.md](0579-f6-lsp-ide-features-machine-proof.md) |
+| SPEC-0580 | archive | [0580-f6-lsp-completion-machine-proof.md](0580-f6-lsp-completion-machine-proof.md) |
+| SPEC-0581 | archive | [0581-f6-lsp-unit-session-machine-proof.md](0581-f6-lsp-unit-session-machine-proof.md) |
+| SPEC-0582 | archive | [0582-f6-lsp-server-machine-proof.md](0582-f6-lsp-server-machine-proof.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2245,9 +2257,6 @@ S0578 --> S0579
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0577 | active | [0577-f6-lsp-definition-machine-proof.md](../../specs/active/0577-f6-lsp-definition-machine-proof.md) |
-| SPEC-0578 | active | [0578-f6-lsp-navigation-extras-machine-proof.md](../../specs/active/0578-f6-lsp-navigation-extras-machine-proof.md) |
-| SPEC-0579 | active | [0579-f6-lsp-ide-features-machine-proof.md](../../specs/active/0579-f6-lsp-ide-features-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

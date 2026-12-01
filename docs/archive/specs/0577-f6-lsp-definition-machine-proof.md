@@ -1,19 +1,19 @@
 # SPEC-0577：F6 `lang-lsp/definition` 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 `lang-lsp/definition` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收 `lang-lsp/definition` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-lsp` 形式化验证（轨道 B 剩余内核批） |
-| 前置 Spec | [SPEC-0566](../../archive/specs/0566-f6-declaration-index-machine-proof.md) |
+| 前置 Spec | [SPEC-0566](0566-f6-declaration-index-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0566](../../archive/specs/0566-f6-declaration-index-machine-proof.md) 确立的双轨路线，对 `crates/lang-lsp/src/definition.rs` 的定义索引严格左闭右开匹配、右边界回退匹配、引用声明过滤与重命名目标基数门禁提取零堆分配共享纯内核 `crates/lang-lsp/src/definition_kernel.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。不改变任何现有跳转定义、引用查找或重命名规划行为。
+沿 [SPEC-0566](0566-f6-declaration-index-machine-proof.md) 确立的双轨路线，对 `crates/lang-lsp/src/definition.rs` 的定义索引严格左闭右开匹配、右边界回退匹配、引用声明过滤与重命名目标基数门禁提取零堆分配共享纯内核 `crates/lang-lsp/src/definition_kernel.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。不改变任何现有跳转定义、引用查找或重命名规划行为。
 
 ### 1.1 证明对象与源码对应
 
@@ -44,4 +44,4 @@
 
 - [x] `formal/parser/f6_lsp_definition/F6LspDefinition.lean` 在 Lean 4 `v4.14.0` 下通过 `lake build` 与 `lake env lean -DwarningAsError=true F6LspDefinition.lean`（6 条定理：5 `unbounded` + 1 `complete finite domain`，零 `sorry`、零警告）；`#print axioms` 实测：`shouldIncludeReference_nonDecl_always` 零公理依赖，`classifyRenameArity_empty_iff` 仅依赖 `[propext]`，`strict_and_right_disjoint`、`empty_span_never_matches` 与 `classifyRenameArity_sharedOverload_iff` 仅依赖 `[propext, Quot.sound]`，`classifyRenameArity_single_iff` 仅依赖 `[propext, Classical.choice, Quot.sound]`
 - [x] `crates/lang-lsp/src/definition_kernel_tests.rs` 与 `definition::tests`、`cargo clippy -p lang-lsp --all-targets -- -D warnings`、`cargo fmt --check` 及本机 Kani 0.68.0 验证通过
-- [ ] 接入 `parser-formal-f6.yml`，待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 已接入 `parser-formal-f6.yml`，双轨本地验证通过并随本批归档至 `docs/archive/specs/`

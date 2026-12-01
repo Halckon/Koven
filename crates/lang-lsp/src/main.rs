@@ -3,6 +3,11 @@
 mod analysis;
 mod code_actions;
 mod completion;
+mod completion_kernel;
+#[cfg(kani)]
+mod completion_kernel_kani;
+#[cfg(test)]
+mod completion_kernel_tests;
 mod definition;
 mod definition_kernel;
 #[cfg(kani)]
@@ -28,11 +33,21 @@ mod rename;
 mod scope_query;
 mod semantic_tokens;
 mod server;
+mod server_kernel;
+#[cfg(kani)]
+mod server_kernel_kani;
+#[cfg(test)]
+mod server_kernel_tests;
 mod signature_help;
 mod source_set;
 mod symbols;
 mod unit_analysis_snapshot;
 mod unit_session;
+mod unit_session_kernel;
+#[cfg(kani)]
+mod unit_session_kernel_kani;
+#[cfg(test)]
+mod unit_session_kernel_tests;
 mod workspace_manifest;
 
 use std::error::Error;

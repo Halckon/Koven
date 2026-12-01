@@ -1,6 +1,12 @@
 # 完成 Specs
 
 - [SPEC-0566](0566-f6-declaration-index-machine-proof.md)：F6 第六十四片 `declaration_index` 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
+- [0577 F6 `lang-lsp/definition` 半开/右边界匹配互斥、重命名基数门禁与引用声明过滤双轨证明](0577-f6-lsp-definition-machine-proof.md)（done）
+- [0578 F6 `lang-lsp/navigation_extras` 折叠尾行裁剪、连续行注释归并与最内层表达式偏序双轨证明](0578-f6-lsp-navigation-extras-machine-proof.md)（done）
+- [0579 F6 `lang-lsp/ide_features` 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明](0579-f6-lsp-ide-features-machine-proof.md)（done）
+- [0580 F6 `lang-lsp/completion` Snippet 插入决策、成员与顶层可见性门禁及补全种类映射双轨证明](0580-f6-lsp-completion-machine-proof.md)（done）
+- [0581 F6 `lang-lsp/unit_session` Overlay 生命周期门禁与已关闭文档磁盘新鲜度路由双轨证明](0581-f6-lsp-unit-session-machine-proof.md)（done）
+- [0582 F6 `lang-lsp/server` 同步模式能力、全量变更守卫、单元通知路由与定义响应形态双轨证明](0582-f6-lsp-server-machine-proof.md)（done）
 - [SPEC-0565](0565-f6-map-iteration-machine-proof.md)：F6 第六十三片 `type_checking/map_iteration` 与 `map_iteration_validation` 构造器双射、来源一致性及分量校验双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0564](0564-f6-constant-evaluation-machine-proof.md)：F6 第六十二片 `type_checking/constant_evaluation` 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。
 - [SPEC-0563](0563-f6-callable-provenance-machine-proof.md)：F6 第六十一片 `ownership_checking/callable_provenance/graph` 平坦来源半格、高度界与均匀合并折叠双轨证明，经 PR #511 双轨 CI（`f765de87`）与合并 `main@5d979638` 复验归档（待推送后合并树远端 CI 复验）。

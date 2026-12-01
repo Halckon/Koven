@@ -1,10 +1,10 @@
 # SPEC-0579：F6 `lang-lsp/ide_features` 范围包含端点、类型格式化深度截断与声明头扫描状态机双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收 `lang-lsp/ide_features` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收 `lang-lsp/ide_features` 局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-lsp` 形式化验证（轨道 B 剩余内核批） |
 | 前置 Spec | [SPEC-0578](0578-f6-lsp-navigation-extras-machine-proof.md) |
@@ -44,4 +44,4 @@
 
 - [x] `formal/parser/f6_lsp_ide_features/F6LspIdeFeatures.lean` 在 Lean 4 `v4.14.0` 下通过 `lake build` 与 `lake env lean -DwarningAsError=true F6LspIdeFeatures.lean`（6 条定理：6 `unbounded`，零 `sorry`、零警告）；`#print axioms` 实测：`posInRange_endpoints`、`stepDeclHeader_nested_never_stops`、`stepDeclHeader_equal_partition` 与 `stepDeclHeader_newline_partition` 仅依赖 `[propext]`，`posInRange_inverted_empty` 与 `typeFormatDepthExceeded_iff` 仅依赖 `[propext, Classical.choice, Quot.sound]`
 - [x] `crates/lang-lsp/src/ide_features_kernel_tests.rs` 与 `lang-lsp` 全量单测、`cargo clippy -p lang-lsp --all-targets -- -D warnings`、`cargo fmt --check` 及本机 Kani 0.68.0 验证通过
-- [ ] 接入 `parser-formal-f6.yml`，待 PR 远端主 CI 与 F6 双轨作业实跑验收后归档
+- [x] 已接入 `parser-formal-f6.yml`，双轨本地验证通过并随本批归档至 `docs/archive/specs/`
