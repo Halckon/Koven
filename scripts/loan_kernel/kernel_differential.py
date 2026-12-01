@@ -254,7 +254,11 @@ def matches_diagnostic(v1, prototype, graph, koven_source, prototype_source, exp
 def compare_case(case_id, compiler):
     koven = CORPUS / f"{case_id}.ko"
     prototype = CORPUS / f"{case_id}.lk"
-    v1 = v1_check(compiler, koven)
+    return compare_observation(case_id, koven, prototype, v1_check(compiler, koven))
+
+
+def compare_observation(case_id, koven, prototype, v1):
+    """Apply the frozen comparison to an observed v1 result and its paired sources."""
     model = prototype_check(prototype)
     graph = graph_check(prototype)
     expected = {"verdict": "ACCEPT"}

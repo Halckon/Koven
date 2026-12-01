@@ -196,6 +196,16 @@ A06 的 [独立构图器](../../scripts/loan_kernel/ir1_straight_line.py) 直接
 缺少语料文件或固定参考哈希不符时，运行器以配置错误退出。
 [变异回归](../../scripts/tests/test_kernel_differential.py)覆盖移除 `LoanEnd`、错绑 owner 和调换诊断位置。
 
+另可运行 `python3 -m scripts.loan_kernel.ir1_move_witness_replay --compiler "$KOVENC"`，核对上述十例中三个 L0131 拒例的先前消费位置。此命令单列结果。三方均可核对失效变量名；先前消费的字节范围由 v1 的 `value was moved here` 标签和独立图分别给出，K8 消息只提供变量名。#518 原 D2 仍按五项及其原有字段重放。
+
+| 源码对 | 图上先前消费 → 本次访问（.lk） | v1 先前消费 → 本次访问（.ko） |
+|---|---|---|
+| `use-after-move` | `99..112 → 124..137` | `103..111 → 123..131` |
+| `use-after-conditional-move` | `148..161 → 179..192` | `168..176 → 194..202` |
+| `use-after-loop-backedge` | `180..193 → 180..193` | `200..208 → 200..208` |
+
+以上均为各自产物中的半开 UTF-8 字节区间。在四份固定编译器上各三例吻合。循环中同一条转移语句可以在上一次迭代成功、本次失败。查询只在严格整值图恰有一个 `MOVE_UNAVAILABLE` 时追踪该根，从入口沿未发生失败的前缀传播，按块与语句序号区分消费点。合流中部分路径仍持值时，只有实际失败的路径参与来源比较。不同消费点、未初始化分支或重新开启的存储使来源不能唯一确定时，单列为未比较。可运行 `python3 -m unittest scripts.tests.test_ir1_move_witness scripts.tests.test_ir1_move_witness_replay` 复验；移除、改写或重复 v1 标签，以及将图来源换成错误位置均能触发差异。
+
 ### 2.8 A09 架构裁决候选
 
 本候选以 [ADR-0032](../adr/accepted/0032-ownership-refinement-layer.md) 的细化与 SSA 构造边界为基线。
