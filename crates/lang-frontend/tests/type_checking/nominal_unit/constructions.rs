@@ -273,3 +273,41 @@ fn completing_container_and_intrinsic_constructions_still_report_missing_return_
         assert_eq!(codes(typed.diagnostics()), ["L0088", "L0088"]);
     }
 }
+
+#[test]
+fn construction_pending_box_rc_recovery_and_bottom_non_null_assert_match_in_both_unit_entries() {
+    let ok = "value class Point(val x: Int)
+              fun takePoint(p: Point, n: Int): Int = n
+              fun takeInt(a: Int, b: Int): Int = b
+              fun deadBreakAfterNominal(): Int {
+                  loop { val n = takePoint(Point(return 1), break) }
+              }
+              fun deadBreakAfterBottomAssert(): Int {
+                  val x: Nothing? = null
+                  loop { val n = takeInt(x!!, break) }
+              }
+              fun bottomAssertDiverges(): Int {
+                  val x: Nothing? = null
+                  val v = x!!
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let box_rc_recovery = "fun invalidBoxDiverging(): Int {
+                               val b = Box(return 1)
+                           }
+                           fun invalidRcDiverging(): Int {
+                               val r = Rc(return 2)
+                           }
+                           fun invalidBoxCompleting(): Int {
+                               val b = Box(1)
+                           }";
+    let (_, _, entries) = checked_entries(box_rc_recovery);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(diag_codes, ["L0117", "L0125", "L0117", "L0088"]);
+    }
+}

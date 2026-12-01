@@ -17173,3 +17173,30 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：8 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 135 + 71 + 169 = 695 passed、0 failed（总计 703 项全过）；
 - 全部修改 Rust 文件均 ≤ 1000 物理行（最大为 `map.rs` 998 行）。
+
+## 618. E5 双入口 `text_primitive` 错误恢复实参检查与完成性传播
+
+沿 E5 复审定位文本存储原语检查器（Unit `compilation_unit/bodies/checker/calls/text_primitive.rs` 与 Single `checker/callable/special_call/text_primitive.rs`）的共享缺口：未授权源码、多余类型实参、参数映射失败三个恢复分支均跳过 `arguments` 检查并硬编码 `falls_through: true`，导致 `loop { val n = textByteLength(return 1, break) }` 与 `loop { val n = textByteLength<Int>(return 2) }` 丢失实参发散事实或泄漏死 `break`。
+
+修复在 Unit 侧经 `CallOperandFlow` 按序检查实参并调用 `flow.record_completion`，在 Single 侧经 `check_operand_flow` + `note_pending_exit` 按序检查实参，三处恢复分支均透传实参完成性。在 `tests/type_text_extension.rs` 与 `single_flow_parity_tests.rs` 新增双端正反回归（发散实参仅报 `L0121`/`L0091`，可达 `break` 必报 `L0121` + `L0088`）。
+
+## 619. E5 双入口 `Box`/`Rc`/名义构造待定完成性发布与失败路径透传
+
+沿 E5 复审定位构造检查器中的两类缺口：
+1. **待定完成性发布缺失**：Unit `compilation_unit/bodies/checker/construction.rs::finish_construction` 缺少 `flow.record_completion`，Single `checker/construction.rs::finish_construction` 缺少 `note_pending_exit`，Unit `construction/intrinsic.rs::finish_intrinsic_construction` 也未发布 `note_pending_exit`，导致外层调用（如 `loop { val n = takePoint(Point(return 1), break) }`）在 pending 路径上丢失发散信息。
+2. **`Box`/`Rc` 载荷失败硬编码 `falls_through: true`**：双端在 `Box(return 1)`（无效 `Box` 载荷 `L0117`）与 `Rc(return 2)`（不可存储载荷 `L0125`）失败路径均返回 `failed_construction()`（硬编码 `falls_through: true`），级联误报 `L0088`。
+
+修复补齐双端构造的 `record_completion` / `note_pending_exit`，并在 `Box`/`Rc` 载荷与类型错误恢复路径透传操作数的 `falls_through` 与 pending 退出状态。
+
+## 620. E5 双入口 `Nothing?!!` 非空断言完成性与待定退出对齐
+
+沿 E5 复审定位 Single 与 Unit 在 `Nothing?!!`（如 `val x: Nothing? = null; x!!`）上的语义分歧：
+1. **Single**（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_non_null_assertion`）：仅返回 `checked.falls_through`，未排除解包结果为 `Nothing` 的情况也未调用 `note_pending_exit`，导致 `val x: Nothing? = null; val v = x!!` 误报 `L0088`，且 `loop { val n = takeInt(x!!, break) }` 向循环泄漏死 `break`。
+2. **Unit**（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/postfix.rs::check_non_null_assert`）：已计算 `falls_through && !is_builtin(ty, Nothing)`，但缺少 `note_pending_exit`，pending 路径在 `takeInt(x!!, break)` 场景下丢失非完成标记。
+
+修复在双端统一按 `!is_builtin(ty, BuiltinType::Nothing)` 计算普通与 pending 退出并调用 `note_pending_exit`。在 `tests/type_checking/nominal_unit/constructions.rs` 与 `single_flow_parity_tests.rs` 新增 §619–§620 双端回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§618–§620 合并，基于 `main` `954692a5` 独立分支 `fix/spec-0392-batch-618`）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：9 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_text_extension`：71 + 169 + 320 + 136 + 11 = 707 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_text_extension -- -D warnings`、`rustfmt --edition 2024 --check`（10 个改动 `.rs` 文件最大 972 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。

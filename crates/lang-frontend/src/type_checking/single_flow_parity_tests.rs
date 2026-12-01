@@ -247,3 +247,74 @@ fn contextual_box_rc_loop_construction_and_assignment_parity() {
                 }";
     assert!(single_diagnostic_codes(text).is_empty());
 }
+
+#[test]
+fn construction_recovery_bottom_non_null_assert_and_text_primitive_recovery_parity() {
+    let ok = "value class Point(val x: Int)
+              fun takePoint(p: Point, n: Int): Int = n
+              fun takeInt(a: Int, b: Int): Int = b
+              fun deadBreakAfterNominal(): Int {
+                  loop { val n = takePoint(Point(return 1), break) }
+              }
+              fun deadBreakAfterBottomAssert(): Int {
+                  val x: Nothing? = null
+                  loop { val n = takeInt(x!!, break) }
+              }
+              fun bottomAssertDiverges(): Int {
+                  val x: Nothing? = null
+                  val v = x!!
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let recovery = "fun invalidBoxDiverging(): Int {
+                        val b = Box(return 1)
+                    }
+                    fun invalidRcDiverging(): Int {
+                        val r = Rc(return 2)
+                    }
+                    fun invalidBoxCompleting(): Int {
+                        val b = Box(1)
+                    }";
+    assert_eq!(
+        single_diagnostic_codes(recovery),
+        ["L0117", "L0125", "L0117", "L0088"]
+    );
+
+    let mut sources = SourceMap::new();
+    let text_prim = "fun deadBreakArity(): Int {
+                         loop { val n = textByteLength(return 1, break) }
+                     }
+                     fun deadBreakTypeArgs(): Int {
+                         loop { val n = textByteLength<Int>(return 2) }
+                     }
+                     fun reachableBreakArity(): Int {
+                         loop { val n = textByteLength(\"ok\", break) }
+                     }";
+    let source = sources
+        .add_source("single_text_prim.ko", text_prim)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_text_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(codes, ["L0121", "L0091", "L0121", "L0088"]);
+}

@@ -15,6 +15,7 @@ use crate::{
     },
 };
 
+use super::super::while_flow::PendingControlSite;
 use super::{BodyChecker, ExpressionCheck, Target};
 
 impl BodyChecker<'_> {
@@ -100,9 +101,15 @@ impl BodyChecker<'_> {
                 return Ok(self.failed_construction());
             }
         };
+        let expression_id = UnitExpressionId::new(source, expression);
         if self.construction_type_contains_poison(payload) {
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let operand_span = self
             .file(source)
@@ -117,8 +124,13 @@ impl BodyChecker<'_> {
                 "Box type argument must be a concrete value class or enum class instance",
                 operand_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if matches!(target, Target::Rc) && !self.is_structurally_storable_type(payload) {
             self.emit(
@@ -126,8 +138,13 @@ impl BodyChecker<'_> {
                 "Rc payload type is not structurally storable",
                 operand_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
             constructor,
@@ -177,6 +194,11 @@ impl BodyChecker<'_> {
             None,
             return_type,
         )?;
+        let operand_exits = self.has_pending_expression_exit(source, argument.value, checked)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            operand_exits,
+        );
         if already_checked
             && !self.is_error(checked.ty)
             && !self.is_deferred(checked.ty)
@@ -194,12 +216,18 @@ impl BodyChecker<'_> {
                 "expression type does not match the expected type",
                 primary,
             )?;
-            return Ok(self.failed_construction());
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if self.construction_type_contains_poison(checked.ty)
             || self.diagnostics.len() != diagnostics
         {
-            return Ok(self.failed_construction());
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let expression_span = self
             .file(source)

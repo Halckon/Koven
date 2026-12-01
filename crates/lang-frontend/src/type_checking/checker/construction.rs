@@ -548,6 +548,7 @@ impl Checker<'_> {
                 ),
             ));
         }
+        self.note_pending_exit(expression, reachable);
         if !valid {
             return Ok(ExprCheck {
                 ty: self.error_type(),
@@ -648,7 +649,13 @@ impl Checker<'_> {
                 "Box type argument must be a concrete value class or enum class instance",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Box,
@@ -720,10 +727,22 @@ impl Checker<'_> {
                 "Rc payload type is not structurally storable",
                 self.ast().expressions().get(arguments[0].value)?.span(),
             )?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if self.is_error(payload) || self.is_deferred(payload) {
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(arguments[0].value, None, None)?;
+            let exits = self.pending_expression_exit(arguments[0].value, checked.falls_through);
+            self.note_pending_exit(expression, exits);
+            return Ok(ExprCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.types.intern(TypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Rc,

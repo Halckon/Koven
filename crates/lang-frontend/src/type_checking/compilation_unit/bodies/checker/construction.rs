@@ -870,6 +870,7 @@ impl BodyChecker<'_> {
                 },
             ));
         }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
         let falls_through = flow.falls_through();
         if !valid || self.diagnostics.len() != diagnostics {
             return Ok(ExpressionCheck {
