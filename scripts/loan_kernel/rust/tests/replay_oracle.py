@@ -72,7 +72,8 @@ def replay(fixture, query):
     if query == "flag-plan":
         return "\n".join(g.verify_ir2_invariants(graph)) or "accept"
     if query == "cleanup":
-        result = ir1_cleanup.plan_cleanup(graph)
+        # 对齐 Rust 全路径 plan 的预算；指定路径重放另有入口。
+        result = ir1_cleanup.plan_cleanup(graph, max_path_prefixes=4096)
         if result.verdict != "accept":
             return f"{result.verdict} {result.code}"
         return "\n".join(sorted(f"{'/'.join(a.path)} {a.owner} {a.resource.block}/{a.resource.init_index}"

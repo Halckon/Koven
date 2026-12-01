@@ -1,7 +1,7 @@
 //! 整值所有权分析。无环入口交付返回清理资格，工作列表入口检查存储寿命与值可用性。
 use crate::Failure;
 use crate::graph::Validated;
-use crate::input::{Block, Edge, Input, LocalId, Op, Span};
+use crate::input::{Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::{HashSet, VecDeque};
 
 #[derive(Debug)]
@@ -217,12 +217,17 @@ fn checked_verdict(
 }
 
 pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
-    let input = graph.input();
+    check_dag(graph.input(), graph.order())?;
+    Ok(Checked { graph })
+}
+
+// 调用者已验证结构与可达拓扑序。带显式存储的图仅向完整事件查询交付通过结论。
+pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
     let mut first = None;
     let mut needs_witness = false;
-    for &id in graph.order() {
+    for &id in order {
         let mut state = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
         let block = &input.blocks[id];
         needs_witness |= transfer_block(input, block, &mut state, Some(&mut first))?;
@@ -230,8 +235,7 @@ pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
             merge(&mut incoming[successor], &state);
         }
     }
-    checked_verdict(input, first, needs_witness)?;
-    Ok(Checked { graph })
+    checked_verdict(input, first, needs_witness)
 }
 
 /// 核对所有可达操作的存储寿命和整值可用性，包括可达回边；成功不交付析构所需的动态资源身份。

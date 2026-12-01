@@ -1,0 +1,199 @@
+//! 单次同步 inout 方法调用的整值接收者。宿主给出已初始化的 Own 根与已解析的实参效果。
+//! 进入调用时两根均无既有活跃借用，实参只产生一个效果。
+use crate::Failure;
+use crate::input::{Argument, Span};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedEnd {
+    /// 内层只读调用正常返回，在外层接收者激活前释放。
+    InnerReturn(Span),
+    /// 实参借用持续到外层方法正常返回。
+    CallReturn,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Effect {
+    Move,
+    Shared(SharedEnd),
+}
+
+pub struct Input<'a> {
+    pub source_len: usize,
+    /// 以 LocalId 索引的可变性事实。
+    pub root_mutability: &'a [bool],
+    pub receiver: Argument,
+    pub operand: Argument,
+    pub effect: Effect,
+    /// 外层调用实参求值完成的位置。
+    pub activation: Span,
+}
+
+/// 核对整值接收者预留期间的实参求值，以及所有实参求值完毕时的激活。
+pub fn check(input: &Input<'_>) -> Result<(), Failure> {
+    let receiver = input.receiver;
+    let operand = input.operand;
+    let Some(&mutable) = input.root_mutability.get(receiver.local) else {
+        return Err(Failure::Invalid("invalid receiver root"));
+    };
+    if operand.local >= input.root_mutability.len() {
+        return Err(Failure::Invalid("invalid operand root"));
+    }
+    let inner_end = match input.effect {
+        Effect::Shared(SharedEnd::InnerReturn(span)) => Some(span),
+        _ => None,
+    };
+    let mut previous_end = 0;
+    for span in [
+        Some(receiver.span),
+        Some(operand.span),
+        inner_end,
+        Some(input.activation),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if span.start < previous_end || span.start >= span.end || span.end > input.source_len {
+            return Err(Failure::Invalid(
+                "invalid receiver event span or source order",
+            ));
+        }
+        previous_end = span.end;
+    }
+    if !mutable {
+        return Err(Failure::Unsupported("requires a mutable receiver root"));
+    }
+    if receiver.local != operand.local {
+        return Ok(());
+    }
+    let code = match input.effect {
+        Effect::Move => "LOAN_CONFLICT",
+        Effect::Shared(SharedEnd::CallReturn) => "LOAN_ACTIVATION_CONFLICT",
+        Effect::Shared(SharedEnd::InnerReturn(_)) => return Ok(()),
+    };
+    Err(Failure::Reject {
+        code,
+        local: receiver.local,
+        span: operand.span,
+        conflict: Some(receiver.span),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const INNER_RETURN: Span = Span { start: 10, end: 11 };
+
+    fn call(effect: Effect) -> Input<'static> {
+        Input {
+            source_len: 12,
+            root_mutability: &[true, false],
+            receiver: Argument {
+                local: 0,
+                span: Span { start: 1, end: 4 },
+            },
+            operand: Argument {
+                local: 0,
+                span: Span { start: 7, end: 10 },
+            },
+            effect,
+            activation: Span { start: 11, end: 12 },
+        }
+    }
+
+    #[test]
+    fn moving_the_reserved_root_conflicts_during_argument_evaluation() {
+        let input = call(Effect::Move);
+        assert_eq!(
+            check(&input),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                local: 0,
+                span: input.operand.span,
+                conflict: Some(input.receiver.span),
+            })
+        );
+    }
+
+    #[test]
+    fn moving_the_shared_end_across_activation_changes_the_same_call() {
+        let mut input = call(Effect::Shared(SharedEnd::InnerReturn(INNER_RETURN)));
+        input.root_mutability = &[false, true];
+        input.receiver.local = 1;
+        input.operand.local = 1;
+        assert_eq!(check(&input), Ok(()));
+        input.effect = Effect::Shared(SharedEnd::CallReturn);
+        assert_eq!(
+            check(&input),
+            Err(Failure::Reject {
+                code: "LOAN_ACTIVATION_CONFLICT",
+                local: 1,
+                span: input.operand.span,
+                conflict: Some(input.receiver.span),
+            })
+        );
+    }
+
+    #[test]
+    fn a_distinct_operand_root_is_available_during_both_phases() {
+        for effect in [Effect::Move, Effect::Shared(SharedEnd::CallReturn)] {
+            let mut input = call(effect);
+            input.operand.local = 1;
+            assert_eq!(check(&input), Ok(()));
+        }
+    }
+
+    #[test]
+    fn invalid_roots_and_operand_positions_precede_receiver_admission() {
+        let mut input = call(Effect::Move);
+        input.receiver.local = 1;
+        assert!(matches!(check(&input), Err(Failure::Unsupported(_))));
+        input.operand.local = 2;
+        assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        input.operand.local = 0;
+        for (receiver, operand) in [
+            ((1, 1), (7, 10)),
+            ((1, 4), (7, 7)),
+            ((1, 4), (8, 7)),
+            ((1, 4), (3, 6)),
+            ((1, 4), (8, 13)),
+        ] {
+            input.receiver.span = Span {
+                start: receiver.0,
+                end: receiver.1,
+            };
+            input.operand.span = Span {
+                start: operand.0,
+                end: operand.1,
+            };
+            assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        }
+        input.receiver.local = 2;
+        input.receiver.span = Span { start: 1, end: 4 };
+        input.operand.span = Span { start: 4, end: 5 };
+        assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        input.receiver.local = 0;
+        input.effect = Effect::Shared(SharedEnd::InnerReturn(INNER_RETURN));
+        assert_eq!(check(&input), Ok(()));
+    }
+
+    #[test]
+    fn nested_return_must_follow_the_read_and_complete_before_activation() {
+        for inner in [
+            Span { start: 9, end: 10 },
+            Span { start: 10, end: 10 },
+            Span { start: 11, end: 12 },
+        ] {
+            let input = call(Effect::Shared(SharedEnd::InnerReturn(inner)));
+            assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        }
+        let mut input = call(Effect::Move);
+        for activation in [
+            Span { start: 8, end: 9 },
+            Span { start: 12, end: 12 },
+            Span { start: 12, end: 13 },
+        ] {
+            input.activation = activation;
+            assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        }
+    }
+}
