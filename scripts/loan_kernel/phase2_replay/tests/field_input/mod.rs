@@ -245,7 +245,7 @@ impl Replay<'_> {
 
 pub(super) fn from_source(source: &str, selected_name: &str) -> Result<Input, String> {
     with_source(source, |ast, names, typed| {
-        let decl = function(names, selected_name)?;
+        let decl = function(names, ast.source_id(), selected_name)?;
         let signature = typed
             .signatures()
             .declaration(decl.id())
