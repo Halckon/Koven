@@ -52,6 +52,20 @@ class Ir1TransferTests(unittest.TestCase):
                 self.assertEqual("reject", result.verdict)
                 self.assertEqual((expected,), result.diagnostics)
 
+    def test_failed_transfer_keeps_both_source_and_target_witnesses_after_a_join(self):
+        graph = _graph(
+            _block("entry", kind="Branch", targets=("left", "right")),
+            _block("left", _place_op("Init", "original", 1), kind="Goto", target="join"),
+            _block("right", kind="Goto", target="join"),
+            _block("join", _transfer(start=20), _place_op("Move", "moved", 8)),
+        )
+        result = own.analyze(graph)
+        self.assertEqual("reject", result.verdict)
+        self.assertEqual((
+            own.OwnershipDiagnostic("MOVE_UNAVAILABLE", "moved", _span(8)),
+            own.OwnershipDiagnostic("MOVE_UNAVAILABLE", "original", _span(20)),
+        ), result.diagnostics)
+
     def test_destination_cannot_hold_another_resource_on_any_predecessor(self):
         graph = _graph(
             _block("entry", _place_op("Init", "original", 1), kind="Branch", targets=("left", "right")),

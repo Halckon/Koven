@@ -278,6 +278,39 @@ class Ir1CleanupTests(unittest.TestCase):
                 self.assertEqual("invalid-plan", result.verdict)
                 self.assertEqual(reason, result.code)
 
+    def test_requested_budget_excludes_the_whole_plan_before_enumerating_paths(self):
+        graph = _graph(
+            _block("entry", _stmt("Init", "original"), kind="Branch", targets=("left", "right")),
+            _block("left"), _block("right"), _block("unused"),
+        )
+        with patch.object(cleanup, "_at_boundary", side_effect=AssertionError("超限时已经枚举路径")):
+            result = cleanup.plan_cleanup(graph, max_path_prefixes=2)
+        self.assertEqual(("unsupported", "PATH_PREFIX_BUDGET", ()), (result.verdict, result.code, result.actions))
+        self.assertEqual(cleanup.plan_cleanup(graph), cleanup.plan_cleanup(graph, max_path_prefixes=3))
+
+    def test_budget_cannot_hide_an_overwrite_on_one_predecessor(self):
+        graph = _graph(
+            _block("entry", kind="Branch", targets=("left", "right")),
+            _block("left", _stmt("Init", "original"), kind="Goto", target="join"),
+            _block("right", kind="Goto", target="join"), _block("join", _stmt("Init", "original")),
+        )
+        for budget in (1, 5):
+            with self.subTest(budget=budget):
+                result = cleanup.plan_cleanup(graph, max_path_prefixes=budget)
+                self.assertEqual(("invalid-graph", "INIT_OVERWRITE"), (result.verdict, result.code))
+
+    def test_budget_preserves_existing_slice_and_ownership_error_classifications(self):
+        loop = _graph(_block("entry", _stmt("Init", "original"), kind="Goto", target="entry"))
+        name = "INIT_OVERWRITE"
+        invalid_transfer = _graph(
+            _block("entry", _stmt("Init", "original"), _stmt("Init", "moved"), kind="Goto", target=name),
+            _block(name, _stmt("Transfer", "original", destination=G.Place("moved"))),
+        )
+        for graph, expected in ((loop, "CYCLIC_GRAPH"), (invalid_transfer, "OWNERSHIP_INPUT")):
+            with self.subTest(expected=expected):
+                self.assertEqual(expected, cleanup.plan_cleanup(graph, max_path_prefixes=0).code)
+                self.assertEqual(expected, cleanup.plan_cleanup(graph).code)
+
     def test_does_not_use_a_static_init_id_to_model_multiple_loop_iterations(self):
         graph = _graph(
             _block("entry", kind="Goto", target="head"),
@@ -305,6 +338,16 @@ class Ir1CleanupTests(unittest.TestCase):
         self.assertEqual(("invalid-graph", "INIT_OVERWRITE"), (result.verdict, result.code))
         self.assertFalse(result.actions)
 
+    def test_block_named_after_a_structure_code_keeps_its_actual_error(self):
+        name = "STRUCT_BLOCK_ID"
+        graph = _graph(
+            _block("entry", _stmt("Init", "original"), _stmt("Init", "moved"), kind="Goto", target=name),
+            _block(name, _stmt("Transfer", "original", destination=G.Place("moved"))),
+        )
+        result = cleanup.plan_cleanup(graph)
+        self.assertEqual(("invalid-graph", "OWNERSHIP_INPUT"), (result.verdict, result.code))
+        self.assertIn("Transfer", result.detail)
+
     def test_distinct_cfg_keys_cannot_report_one_init_identity(self):
         graph = _graph(
             _block("entry", _stmt("Init", "original"), kind="Goto", target="next"),
@@ -313,4 +356,5 @@ class Ir1CleanupTests(unittest.TestCase):
         conflicting = {name: replace(block, block_id="reused") for name, block in graph.blocks.items()}
         result = cleanup.plan_cleanup(replace(graph, blocks=conflicting))
         self.assertEqual("invalid-graph", result.verdict)
+        self.assertEqual("BLOCK_ID_MISMATCH", result.code)
         self.assertFalse(result.actions)
