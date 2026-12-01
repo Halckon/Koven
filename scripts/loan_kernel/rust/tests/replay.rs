@@ -1,5 +1,6 @@
 //! 同一份类型化输入分别交给 Rust 和 Python，各自与手写的可观察结果比对。
 mod flag_plan;
+mod prior_move;
 #[path = "support/python_replay.rs"]
 mod python_replay;
 
