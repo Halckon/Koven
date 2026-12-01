@@ -21,6 +21,7 @@ class OwnershipResult:
     verdict: str
     diagnostics: tuple[OwnershipDiagnostic, ...] = ()
     detail: str = ""
+    structure_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -351,7 +352,7 @@ def analyze(graph: ir0_graph.OwnershipGraph) -> OwnershipResult:
     """在收敛后的可达状态上检查整值存储、转移、移动和同步借用。"""
     errors = ir0_graph.verify_structure(graph)
     if errors:
-        return OwnershipResult("invalid-graph", detail=errors[0])
+        return OwnershipResult("invalid-graph", detail=errors[0], structure_code=errors[0].partition(":")[0])
     blocks = _reachable_blocks(graph)
     loans: dict[str, _Loan] = {}
     invalid = _validate_slice(graph, blocks, loans)

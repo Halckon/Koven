@@ -38,7 +38,7 @@ def _reachable_dag(
     if ownership.verdict != "accept":
         detail = ownership.detail or "所有权分析拒绝了输入图"
         code = "OWNERSHIP_REJECT" if ownership.verdict == "reject" else "OWNERSHIP_INPUT"
-        if ownership.verdict == "invalid-graph" and detail.startswith("STRUCT_BLOCK_ID:"):
+        if ownership.structure_code == "STRUCT_BLOCK_ID":
             code = "BLOCK_ID_MISMATCH"
         return CleanupResult(ownership.verdict, code=code, detail=detail)
 

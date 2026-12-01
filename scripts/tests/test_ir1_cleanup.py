@@ -305,6 +305,16 @@ class Ir1CleanupTests(unittest.TestCase):
         self.assertEqual(("invalid-graph", "INIT_OVERWRITE"), (result.verdict, result.code))
         self.assertFalse(result.actions)
 
+    def test_block_named_after_a_structure_code_keeps_its_actual_error(self):
+        name = "STRUCT_BLOCK_ID"
+        graph = _graph(
+            _block("entry", _stmt("Init", "original"), _stmt("Init", "moved"), kind="Goto", target=name),
+            _block(name, _stmt("Transfer", "original", destination=G.Place("moved"))),
+        )
+        result = cleanup.plan_cleanup(graph)
+        self.assertEqual(("invalid-graph", "OWNERSHIP_INPUT"), (result.verdict, result.code))
+        self.assertIn("Transfer", result.detail)
+
     def test_distinct_cfg_keys_cannot_report_one_init_identity(self):
         graph = _graph(
             _block("entry", _stmt("Init", "original"), kind="Goto", target="next"),
