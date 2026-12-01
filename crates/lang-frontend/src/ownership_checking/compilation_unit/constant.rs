@@ -288,10 +288,10 @@ mod tests {
 
     #[test]
     fn prepared_resource_is_not_a_constant_capability_even_without_raw_marker() {
-        let owned = analyze(
+        let ordinary = super::super::formed_tests::Fixture::standard_source(
+            "a/resource.ko",
             r#"
 package a
-const val N = 1
 class Guard() { deinit() { println("drop") } }
 fun sink(own item: Guard): Unit { println("move") }
 fun run(flag: Boolean): Unit {
@@ -301,21 +301,25 @@ fun run(flag: Boolean): Unit {
     println("join")
     return
 }
-fun read(): Int = N
 "#,
-        );
-        assert_eq!(owned.prepared_partial_resources.len(), 1);
-        assert!(owned.constant_materializations.is_some());
-        assert!(owned.short_circuits.is_some());
+            true,
+        )
+        .shared();
+        assert_eq!(ordinary.prepared_partial_resources.len(), 1);
+        assert_eq!(ordinary.deferred().len(), 1);
+
+        let mut constant = analyze("package a\nconst val N = 1\nfun read(): Int = N");
         assert!(
-            CompilationUnitConstantOwnership(owned.clone())
+            CompilationUnitConstantOwnership(constant.clone())
                 .validate()
-                .is_err()
+                .is_ok()
         );
-        let mut without_marker = owned;
-        without_marker.deferred.clear();
+        assert!(constant.deferred().is_empty());
+        // Fault-inject only the ordinary receipt. Constant analysis does not
+        // produce this receipt, and no deferred marker can account for rejection.
+        constant.prepared_partial_resources = ordinary.prepared_partial_resources;
         assert!(
-            CompilationUnitConstantOwnership(without_marker)
+            CompilationUnitConstantOwnership(constant)
                 .validate()
                 .is_err()
         );

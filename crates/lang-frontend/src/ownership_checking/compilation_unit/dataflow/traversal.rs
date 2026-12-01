@@ -741,8 +741,7 @@ impl Checker<'_> {
                             copy_to_nullable,
                             next,
                             member,
-                            pending_pair.as_mut(),
-                            pending_mixed.as_mut(),
+                            (pending_pair.as_mut(), pending_mixed.as_mut()),
                             index,
                         )?;
                     } else if let Some(staged) = staged_use.as_ref().filter(|_| index == 0) {

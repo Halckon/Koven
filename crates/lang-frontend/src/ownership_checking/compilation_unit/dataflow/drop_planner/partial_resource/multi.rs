@@ -70,9 +70,7 @@ impl Preparation {
         control: UnitExpressionId,
         [first, second]: [UnitExpressionId; 2],
         site: Site,
-        arms: [StatementId; 2],
-        incoming: &ValueState,
-        states: &[ValueState],
+        (arms, incoming, states): ([StatementId; 2], &ValueState, &[ValueState]),
         facts_written: usize,
     ) {
         if checker.constant_control || !checker.diagnostics.is_empty() {
@@ -116,7 +114,8 @@ impl Preparation {
         {
             return;
         }
-        let Some(edge) = partial_edges(checker, control, arms, incoming, states, call, root, None)
+        let Some(edge) =
+            partial_edges(checker, control, (arms, incoming, states), call, root, None)
         else {
             return;
         };

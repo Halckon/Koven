@@ -3,6 +3,7 @@ use super::*;
 
 #[test]
 fn conformance_p46_caller_retires_the_constructed_owner_after_its_final_borrow() {
+    #[cfg(target_os = "macos")]
     use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
     const SOURCE: &str =
         include_str!("../../../../../conformance/probes/p46_string_field_class.ko");
@@ -272,6 +273,7 @@ fn conformance_x03_observer_uses_imported_string_loan_without_reopening_or_endin
 
 #[test]
 fn conformance_p11_caller_borrows_constructed_owner_to_static_generic_instance() {
+    #[cfg(target_os = "macos")]
     use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
     const SOURCE: &str = include_str!("../../../../../conformance/probes/p11_interface_bound.ko");
     let unit = UnitSource::analyze_rooted("p11_interface_bound.ko", SOURCE).unwrap();

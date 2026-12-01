@@ -144,9 +144,7 @@ fn settled(state: &ValueState) -> bool {
 fn partial_edges(
     checker: &Checker<'_>,
     control: UnitExpressionId,
-    arms: [StatementId; 2],
-    incoming: &ValueState,
-    continuations: &[ValueState],
+    (arms, incoming, continuations): ([StatementId; 2], &ValueState, &[ValueState]),
     call: UnitExpressionId,
     root: UnitSymbolId,
     reinit: Option<PartialResourceReinitEdge>,
@@ -362,10 +360,10 @@ impl Preparation {
         let [original, _] = state.values.as_slice() else {
             return;
         };
-        if !checker
+        if checker
             .typed
             .symbol_type(original.symbol)
-            .is_some_and(|ty| checker.typed.is_resource_type(ty) == Some(true))
+            .is_none_or(|ty| checker.typed.is_resource_type(ty) != Some(true))
         {
             return;
         }
@@ -423,8 +421,8 @@ impl Preparation {
             )
             || !matches!((place(*outer_condition), place(*condition)),
                 (Some(outer), Some(inner)) if outer.root() != inner.root())
-            || !arm_expression(checker, arms[1 - moving_arm])
-                .is_some_and(|expression| static_output(checker, expression.expression()).is_some())
+            || arm_expression(checker, arms[1 - moving_arm])
+                .is_none_or(|expression| static_output(checker, expression.expression()).is_none())
             || observe_normal_resource_move(checker, call, original.symbol).is_none()
         {
             return;
@@ -517,9 +515,7 @@ impl Preparation {
                 control,
                 [first, second],
                 site,
-                arms,
-                incoming,
-                states,
+                (arms, incoming, states),
                 facts_written,
             );
             return;
@@ -595,8 +591,14 @@ impl Preparation {
             };
             (call, None)
         };
-        let Some(edge) = partial_edges(checker, control, arms, incoming, states, call, root, inner)
-        else {
+        let Some(edge) = partial_edges(
+            checker,
+            control,
+            (arms, incoming, states),
+            call,
+            root,
+            inner,
+        ) else {
             return;
         };
         self.pending = Some(ReturnCandidate {

@@ -195,19 +195,17 @@ impl Checker<'_> {
         if self.diagnostics.len() == diagnostic_count
             && let Some(state) = flows.next.as_mut()
             && self.access_place(&element, AccessKind::Read, span, None, state)?
-        {
-            if self
+            && self
                 .indexed_copy_reads
                 .insert(member, element.root())
                 .is_some()
-            {
-                self.indexed_copy_reads.remove(&member);
-                self.checker_deferred
-                    .push(super::super::UnitOwnershipDeferredFact::new(
-                        member,
-                        crate::ownership_checking::OwnershipDeferredReason::IndexPlace,
-                    ));
-            }
+        {
+            self.indexed_copy_reads.remove(&member);
+            self.checker_deferred
+                .push(super::super::UnitOwnershipDeferredFact::new(
+                    member,
+                    crate::ownership_checking::OwnershipDeferredReason::IndexPlace,
+                ));
         }
         Ok(flows)
     }

@@ -153,18 +153,16 @@ impl Watch {
         let Some(call) = arm_expression(checker, arms[moving_arm]) else {
             return;
         };
-        if !arm_expression(checker, arms[1 - moving_arm])
+        if arm_expression(checker, arms[1 - moving_arm])
             .and_then(|output| static_output(checker, output.expression()))
-            .is_some()
+            .is_none()
         {
             return;
         }
         self.edge = partial_edges(
             checker,
             self.control,
-            arms,
-            incoming,
-            states,
+            (arms, incoming, states),
             call,
             self.root,
             None,

@@ -132,9 +132,9 @@ impl PreparedLoopResource {
             || typed.is_resource_type(self.resource) != Some(true)
             || typed.ordinary_boolean_outcomes(self.condition) != (true, true)
             || !is_runtime_guard_shape(parsed, self.condition.expression())
-            || !typed
+            || typed
                 .construction(self.formed)
-                .is_some_and(|desc| desc.result_type() == self.resource)
+                .is_none_or(|desc| desc.result_type() != self.resource)
         {
             return false;
         }

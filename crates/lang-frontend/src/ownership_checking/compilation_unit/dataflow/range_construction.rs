@@ -99,9 +99,9 @@ impl StagedSameBackingPair {
                 && edge.argument().source_unit() == source)
                 .then_some(edge.call())
         };
-        if !upstream(first)
+        if upstream(first)
             .zip(upstream(second))
-            .is_some_and(|(left, right)| left != right)
+            .is_none_or(|(left, right)| left == right)
         {
             return false;
         }
@@ -450,8 +450,10 @@ impl Checker<'_> {
         copy_to_nullable: bool,
         next: &mut State,
         member: PendingRangeMember,
-        pair: Option<&mut PendingDirectRangePair>,
-        mixed: Option<&mut PendingMixedRangePair>,
+        (pair, mixed): (
+            Option<&mut PendingDirectRangePair>,
+            Option<&mut PendingMixedRangePair>,
+        ),
         index: usize,
     ) -> Result<(), OwnershipCheckingError> {
         let diagnostics = self.diagnostics.len();

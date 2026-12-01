@@ -567,10 +567,10 @@ fn conformance_q16_receiver_and_produced_string_retire_as_distinct_owners() {
 
 #[test]
 fn conformance_p44b_caller_retires_receiver_before_scalar_branch() {
+    #[cfg(target_os = "macos")]
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
     use crate::{
-        native_tests::boxed_enum_tests::{
-            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
-        },
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
         ssa::{
             model::{ComparisonOperator, EntityId, LoanKind, Operation, TerminatorKind},
             refine::observe_routing,
@@ -858,10 +858,10 @@ fn conformance_p29_qualified_super_concat_uses_exact_static_targets_and_owner_or
 
 #[test]
 fn conformance_x01_explicit_return_reads_the_existing_imported_class_loan() {
+    #[cfg(target_os = "macos")]
+    use crate::native_tests::boxed_enum_tests::{assert_success, run_counted_allocations_in_order};
     use crate::{
-        native_tests::boxed_enum_tests::{
-            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
-        },
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
         ssa::{
             model::{EntityId, EntityType, LoanKind, Operation, TerminatorKind},
             refine::observe_routing,

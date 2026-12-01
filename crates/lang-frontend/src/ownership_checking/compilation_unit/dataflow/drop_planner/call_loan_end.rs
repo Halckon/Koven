@@ -370,7 +370,8 @@ impl DropPlanner<'_, '_> {
             {
                 continue;
             }
-            if let Some(root) = self.named_string_print_root(loan)
+            let named_print_root = self.named_string_print_root(loan);
+            if let Some(root) = named_print_root
                 && (state.position(root).is_none()
                     || !self.is_asap_owner(root, state)
                     || self.liveness.expression_after[call.index()].contains(&root))
@@ -383,13 +384,22 @@ impl DropPlanner<'_, '_> {
                 self.observe_alias_view_end(PlannerDropPoint::CallReturn(call), loan);
                 #[cfg(any(test, feature = "d10-catalog-experiment"))]
                 if let Some(probe) = &mut self.origin_probe {
-                    probe.push(
-                        super::owner_transport::origin_probe::Event::DirectBorrowEnded {
+                    use super::owner_transport::origin_probe::Event;
+                    // The normal cleanup can now publish this exact End, but
+                    // the named print is still a pending-operand retirement
+                    // in the owner-transport trace, not an ordinary DirectCall.
+                    probe.push(if named_print_root.is_some() {
+                        Event::PendingBorrowRemoved {
+                            loan: loan.clone(),
+                            call: loan.call(),
+                        }
+                    } else {
+                        Event::DirectBorrowEnded {
                             loan: loan.clone(),
                             point: PlannerDropPoint::CallReturn(call)
                                 .into_unit(self.checker.source_unit),
-                        },
-                    );
+                        }
+                    });
                 }
                 self.iteration_actions.observe_multi_auxiliary_return(
                     loan,
