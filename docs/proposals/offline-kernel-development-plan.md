@@ -271,6 +271,26 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 本轮本地验收在 macOS arm64 上通过 Rust 25 项单元测试、5 项宿主集成测试、rustfmt 和全 target Clippy。专用工作流列出的 Python 39 组测试在 3.9.6 和 3.12.13 上各通过 360 项，均无跳过。以上为本地结果。
 
+### 跨文件返回借用的原生观察
+
+在[双文件项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)的临时副本根目录运行以下命令。`Observe.ko` 放在源根之外，追加到包装函数所在文件后，项目仍只有两个源码单元。两个入口以相同顺序构造保存 `"first"` 和 `"second"` 的对象，固定布尔值为 `true`，只交换传给观察函数的两个对象实参。观察函数先消费无关对象，打印借用结果，再消费来源对象。
+
+```sh
+cat Observe.ko >> src/app/Wrap.ko
+"$KOVENC" check --project project.toml
+"$KOVENC" run --project project.toml --entry app.observeFirst
+"$KOVENC" run --project project.toml --entry app.observeSecond
+```
+
+先保留原有 `nameOf` 的两个返回出口。再在相同副本上仅将 `nameOf` 的整个块函数体替换为 `= leaf(second, source)`，保留三个形参和调用点，重跑后三条命令。P0 三份固定编译器的观测一致。
+
+| 包装函数体 | 静态检查 | 两个入口分别执行的结果 |
+|---|---|---|
+| 带条件的两个返回出口 | 退出 0、无输出 | 均在构建阶段退出 1，stdout 为空，报告 `frontend lowering failed with UnsupportedNode`。 |
+| 直接返回叶函数的借用 | 退出 0、无输出 | 均退出 0，stderr 为空。第一个入口依次输出 `taken`、`first`、`taken`，第二个入口中间一行为 `second`。每行以 LF 结束。 |
+
+这个对照覆盖表达式体的跨包原生返回。带条件的包装函数仍缺原生运行证据。[观察入口源码](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/Observe.ko)
+
 ## 普通可变资源槽的覆盖赋值对照
 
 [原生样例](../../scripts/loan_kernel/differential_cases/cleanup-live-replacement.ko)区分三个正常执行路径。覆盖活槽时，右值工厂先打印 `evaluate fresh`，旧实例随后在 `join` 前析构。跳过赋值时，旧实例保留到共同出口，在后声明的 `sibling` 之后析构。第三条路径的右值把目标旧实例交给 Own 参数，旧实例在 `consume` 与 `handoff finished` 之间析构一次，出口只回收 sibling 和替代实例。[Guide 的赋值与析构规则](../guide/10-ownership-borrowing-drop.md)
