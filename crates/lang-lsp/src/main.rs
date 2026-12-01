@@ -5,13 +5,33 @@ mod code_actions;
 mod completion;
 mod definition;
 mod diagnostic_adapter;
+mod diagnostic_adapter_kernel;
+#[cfg(kani)]
+mod diagnostic_adapter_kernel_kani;
+#[cfg(test)]
+mod diagnostic_adapter_kernel_tests;
 mod formatting;
 mod ide_features;
 mod navigation_extras;
 mod position_adapter;
+mod position_adapter_kernel;
+#[cfg(kani)]
+mod position_adapter_kernel_kani;
+#[cfg(test)]
+mod position_adapter_kernel_tests;
 mod rename;
+mod rename_kernel;
+#[cfg(kani)]
+mod rename_kernel_kani;
+#[cfg(test)]
+mod rename_kernel_tests;
 mod scope_query;
 mod semantic_tokens;
+mod semantic_tokens_kernel;
+#[cfg(kani)]
+mod semantic_tokens_kernel_kani;
+#[cfg(test)]
+mod semantic_tokens_kernel_tests;
 mod server;
 mod signature_help;
 mod source_set;

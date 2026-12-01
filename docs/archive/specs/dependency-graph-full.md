@@ -555,6 +555,10 @@ subgraph Gactive["现行 active"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0567["S0567<br/>F6 第六十五片 lang-lsp/position_adapter 行边界扫描、UTF-16 列步进与变更范围双轨证明"]
+  S0568["S0568<br/>F6 第六十六片 lang-lsp/semantic_tokens 增量 Delta 编码、差异窗口缩放与符号分类双轨证明"]
+  S0569["S0569<br/>F6 第六十七片 lang-lsp/rename 偏移平移短路、编辑区间非重叠与切片边界双轨证明"]
+  S0570["S0570<br/>F6 第六十八片 lang-lsp/diagnostic_adapter 严重度双射、源码片段准入与关联标签路由双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1689,6 +1693,10 @@ S0562 --> S0563
 S0563 --> S0564
 S0564 --> S0565
 S0565 --> S0566
+S0566 --> S0567
+S0567 --> S0568
+S0568 --> S0569
+S0569 --> S0570
 ```
 
 ## 节点链接
@@ -2239,6 +2247,10 @@ S0565 --> S0566
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
+| SPEC-0567 | active | [0567-f6-lsp-position-adapter-machine-proof.md](../../specs/active/0567-f6-lsp-position-adapter-machine-proof.md) |
+| SPEC-0568 | active | [0568-f6-lsp-semantic-tokens-machine-proof.md](../../specs/active/0568-f6-lsp-semantic-tokens-machine-proof.md) |
+| SPEC-0569 | active | [0569-f6-lsp-rename-machine-proof.md](../../specs/active/0569-f6-lsp-rename-machine-proof.md) |
+| SPEC-0570 | active | [0570-f6-lsp-diagnostic-adapter-machine-proof.md](../../specs/active/0570-f6-lsp-diagnostic-adapter-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
