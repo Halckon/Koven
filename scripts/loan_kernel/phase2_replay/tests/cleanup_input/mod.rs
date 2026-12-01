@@ -1,100 +1,29 @@
 //! 将一个 Boolean 条件下根资源的直接构造、移交和重新初始化投影到正常返回图。
 mod resource;
 mod roots;
+#[path = "../host/source.rs"]
+mod source;
+use source::Source;
 
-use crate::host::{bytes, function, message, with_source};
+use crate::host::{bytes, function, with_source};
 use koven_offline_kernel::input::{
     Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
 };
 use lang_frontend::{
-    ast::{AstNode, ExpressionId, ItemId, StatementId},
-    name_resolution::{
-        CompilationUnitNames, DeclarationId, SourceUnitId, SymbolKind, UnitDeclaration,
-        UnitReferenceTarget, UnitSymbolId,
-    },
+    ast::{ExpressionId, StatementId},
+    name_resolution::{DeclarationId, SymbolKind, UnitDeclaration, UnitSymbolId},
     parser::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        StringPart, SyntaxAst,
+        StringPart,
     },
-    source::Span as SourceSpan,
     type_checking::{
-        BuiltinType, CallableResultSource, CompilationUnitTypes, ParameterMode, UnitCallDescriptor,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeRefId,
+        BuiltinType, CallableResultSource, ParameterMode, UnitCallDescriptor, UnitCallTarget,
+        UnitTypeId, UnitTypeRefId,
     },
 };
 use roots::Slots;
 
-struct Source<'a> {
-    ast: &'a SyntaxAst,
-    names: &'a CompilationUnitNames,
-    typed: &'a CompilationUnitTypes,
-    unit: SourceUnitId,
-}
-
 impl<'a> Source<'a> {
-    fn id(&self, expr: ExpressionId) -> UnitExpressionId {
-        UnitExpressionId::new(self.unit, expr)
-    }
-
-    fn item(&self, mut item: ItemId) -> Result<&'a Item, String> {
-        loop {
-            match self.ast.items().get(item).map_err(message)?.payload() {
-                Item::Modified { declaration, .. } => item = *declaration,
-                payload => return Ok(payload),
-            }
-        }
-    }
-
-    fn expression(&self, expr: ExpressionId) -> Result<&'a AstNode<Expression>, String> {
-        self.ast.expressions().get(expr).map_err(message)
-    }
-
-    fn statement(&self, id: StatementId) -> Result<&'a AstNode<Statement>, String> {
-        self.ast.statements().get(id).map_err(message)
-    }
-
-    fn block(&self, id: StatementId) -> Result<&'a [StatementId], String> {
-        match self.statement(id)?.payload() {
-            Statement::Block { elements } => Ok(elements),
-            _ => Err("expected a function block".into()),
-        }
-    }
-
-    fn expr_statement(&self, id: StatementId) -> Result<ExpressionId, String> {
-        match self.statement(id)?.payload() {
-            Statement::Expression { expression } => Ok(*expression),
-            _ => Err("requires a direct expression statement".into()),
-        }
-    }
-
-    fn builtin(&self, kind: BuiltinType) -> Result<UnitTypeId, String> {
-        self.typed
-            .types()
-            .builtin(kind)
-            .ok_or_else(|| format!("missing {kind:?} type"))
-    }
-
-    fn symbol_at(&self, name: SourceSpan, kind: SymbolKind) -> Result<UnitSymbolId, String> {
-        self.names.source_units()[self.unit.index()]
-            .resolution()
-            .symbols()
-            .iter()
-            .find(|s| s.span() == name && s.kind() == kind)
-            .map(|s| UnitSymbolId::new(self.unit, s.id()))
-            .ok_or_else(|| format!("missing {kind:?} declaration"))
-    }
-
-    fn named_symbol(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
-        let node = self.expression(expr)?;
-        if matches!(node.payload(), Expression::Name)
-            && let [r] = self.names.references_at(self.unit, node.span())
-            && let UnitReferenceTarget::Symbol(symbol) = r.target()
-        {
-            return Ok(*symbol);
-        }
-        Err("expected a resolved direct local name".into())
-    }
-
     /// caller 与 sink 都必须是已解析、非泛型、单形参的顶层 Unit 块函数。
     fn unary_body(
         &self,
