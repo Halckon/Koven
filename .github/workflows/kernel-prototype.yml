@@ -112,6 +112,9 @@ jobs:
         with:
           toolchain: '1.96.0'
       - run: cargo test --locked --offline
+      - name: Replay the six frozen whole-value graphs with their declared capabilities
+        working-directory: .
+        run: python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay
       - name: Replay fields and wrapper return origins from single-file Phase 2 snapshots
         run: cargo test --locked --offline --manifest-path ../phase2_replay/Cargo.toml
       - name: Replay finite resource handoffs against the native observation
