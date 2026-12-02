@@ -200,6 +200,19 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 
 对 #519 原件分别变换假臂（省略、空块、单次字面量打印）和共同出口（隐式、显式无值 `return`），六种写法得到同一组按路径的析构动作。显式假臂取对应臂的源码范围，显式返回取 `return` 关键字范围。省略时分别取真臂或函数体末尾的零宽位置。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test source_cleanup explicit_exit` 可核对源码位置和两条清理路径。#593 编译器上仅显式假臂配合显式返回的两例原生通过，其他四例仍报 deferred。[六格回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/explicit_exit.rs) · [原生基线记录](https://github.com/Halckon/Koven/pull/612)
 
+宿主 `f2a1989873f3f8652060380eb5beb9e37409c76a` 从同一份 Phase 2 快照读取实际 `main` 的调用顺序、Boolean 实参和被选中的消费函数体。只有确认该函数接收一个 Own 参数、正常返回且仅打印字符串字面量，才能将其打印和该实例的析构放在调用方继续执行之前。空函数体也析构参数。普通打印、构造实参和析构均保留原始源码字面量。相同宿主配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `0f4f642ac8ec702af4e371ea91a38713b6ba46c7` 分别通过 42 项测试。[输出回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)
+
+分别以显式空假臂和单次打印假臂、共同出口含尾部 `return` 的源码作为 `SOURCE`，以临时目录中的新 `.ko` 文件作为 `WITNESS`。在临时目录保存运行输出。生成程序复用原始字面量，包括转义。在 #593 的固定编译器上，显式空假臂的原件与见证均输出 9 行、71 字节，打印假臂均输出 10 行、82 字节。两组都与独立预期逐字节相同。改名、含重复文本和制表符的多次打印、空函数体、入口调换和重复调用四个控制也匹配。将 Own 参数继续转交另一函数的原程序可执行，宿主会拒绝生成见证。#519 原件与另三种 deferred 写法仍保留原生缺口。[原生编译器与六格基线](https://github.com/Halckon/Koven/pull/612)
+
+```sh
+set -eu
+cargo run --quiet --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+  --example scoped_print_witness -- "$SOURCE" atJoin --guarded-main > "$WITNESS"
+"$KOVENC" run "$SOURCE" > "$WITNESS.original.stdout"
+"$KOVENC" run "$WITNESS" > "$WITNESS.stdout"
+cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
+```
+
 宿主提交 `e496c7bf9ecc91adc39a04fdbf99a82b4fe68fb7` 分别配合前端 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 和 `7ef825c1a5ca9c07f7d51dc4504a80542627b966` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml`，各通过字段 9 项、源码清理 7 项。两份 P0 编译器对重初始化例及其改名变体均输出冻结的 10 行，原始条件消费例的 `check` 和 `run` 仍报 `deferred codegen facts`。[重初始化源码](../../scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.ko) · [冻结的原生输出](https://github.com/Halckon/Koven/blob/dc1dfd8405be99af148323038d7c5f9419266964/scripts/loan_kernel/differential_cases/cleanup-reinitialized-after-join.stdout)
 
 两项跨语言回归把同一批源码生成的 Rust 出口计划交给 Python IR2 析构检查器。两份原计划均通过。删除条件消费臂的标志清除后，检查器在共同出口报告槽 0 的 `DOUBLE_DROP`。删除重初始化例中槽 0 的出口析构后，检查器在同一出口报告 `LEAK_ON_RETURN`。[差分测试](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
