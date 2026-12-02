@@ -19,6 +19,14 @@ use crate::type_checking::{
 /// }
 /// ```
 pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
+    /// Exact ordinary indexed Copy field receiver; other providers cannot mint it.
+    fn indexed_copy_field_owner(
+        &self,
+        _member: UnitExpressionId,
+    ) -> Option<crate::name_resolution::UnitSymbolId> {
+        None
+    }
+
     /// Source-qualified handoff present only on a fully validated ordinary Unit.
     fn nested_range_binding(
         &self,

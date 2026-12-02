@@ -155,3 +155,46 @@ loan 身份：`run` 只把导入的共享 loan 传给方法，不建立或释放
 在双 Unit 布局证明先取得接收者共享 loan，后求出 `1` 并送入独立的标量参数槽；
 方法返回该参数，调用返回后结束 loan 并释放原 owner。外层 native 包装转交
 同一分配，实际只释放一次，不增加 Refine 准入。
+
+## 临时 Int Array 循环的值返回（2026-11-30，本地）
+
+在 `f6f3e103`，由字面量构造的临时 `Array<Int>` 循环可组合实际的 `continue`、
+`break` 与返回当前元素。普通 Refine 先读取活跃元素再结束本层借用和释放同一 provider，
+不会将兼容实现原本可运行的源码改义。两种 Unit 布局 SSA/LLVM、Mac 原生的值返回、跳出和耗尽，
+以及换成其他返回操作数仍走 Compatibility 的
+[独立对照](../../crates/lang-codegen/src/ssa/refine_subset_tests/temporary_sequential_for/literal_array_value_return.rs)
+均通过；不移除兼容入口，未运行 Linux 或远端 CI。
+
+同日续验：本地 `ccab47c5` 的直接 Array 工厂可按独立实参短借用证明处理三个位置实参，
+移除先前的两参数上限；`6d3fbbef` 进一步用同一证明接入工厂结果的当前 `Int` 元素返回。
+工厂短借用在迭代打开前结束；元素和 provider 在复制返回值后清理。
+[工厂循环回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/temporary_sequential_for/factory_array_unit_return.rs)
+及上面的值返回测试分别核对两种布局的 SSA/LLVM、Mac 原生和具名实参 Compatibility 对照。
+
+本地 `377b7db5` 的[共享接收者回归](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/imported_value_argument.rs)
+把同一源限定入口借用上的 `node.other(); node.touch(7)` 从 Compatibility 迁到 Refine；
+两布局继续核对实际调用顺序、`own Int` 传参、函数内不主动结束继承借用及外层唯一释放。
+当时相邻三次调用仍走 Compatibility；当前边界以下节为准。未运行远端 CI。
+
+## 入口 Shared 借用转发的兼容消费者
+
+| 结构元组 | 已证路由与剩余依赖 |
+| --- | --- |
+| 单 Shared 根、直线、无参／一个位置 Int | `07b1eabf` 按实际调用点独立验证，不限调用数量；`c199b822` 验证 `node.touch(next())` 的无输入普通 Int 生产者，从实际 SSA 定义到消费；两布局及 Mac 原生确认 `other/next/touch/other`。其他计算、带实参生产者并未因此放行。 |
+| 两个活动 Shared 根、直线、至多一个带位置 Int 的调用点 | `20d85eb9` 验证无参，`674f60ad` 验证精确单实参点；[两根回归](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/two_imported_roots.rs)区分 left/right/left 的真实入口 loan、实际 Value ABI，外层分别结束与释放。两个实参调用点、三个根、投影均不在此凭据内。 |
+| 具名实参 | [单根](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/imported_value_argument.rs)和[两根](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/two_imported_roots.rs)都有只改为单个具名标量的原样对照：实际走 Compatibility，输出与清理不变。[额外形参控制](../../crates/lang-codegen/src/ssa/loan_receipt_tests.rs)也仍走 Compatibility。 |
+| 分支、非普通实参及清理 | [提前退出](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/member_argument_return.rs)另有具体子 loan 的提前／正常结束凭据；直线准入不能代替。已有拥有式 receiver 的 `1 + 0` Compatibility 对照，入口 Borrow 的对应计算只识别到准入排除，未动态复验。 |
+
+单具名标量已有词法序号 0、形参槽 0 的类型映射，且仍可要求原来的 Value、Int、完成求值和
+无实参借用条件。[Refine 发射](../../crates/lang-codegen/src/ssa/refine/build/expression/call.rs)
+依词法实参序号求值，再写入实际形参槽；单实参不可能重排。但仅移除具名门禁只会迁移两个
+控制，不能删除 [Compatibility receiver 发射](../../crates/lang-codegen/src/ssa/unit_lower/receiver.rs)
+或通用实参发射。保留该对照及无关的无 receiver 实验审计。
+
+`9fc0a94a` 已验证 [逆序具名双标量](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/reversed_named_operands.rs)
+走普通 Refine：源序 B→A，ABI 实际值 A/B，入口 loan 不换手。只让 `nextB` 自带一个
+值实参会保留实际 Compatibility；已有双布局 SSA／LLVM 和 Mac 原生对照。
+下一依赖不是开放新拼写，而是给带资源的实际实参证明求值／清理边界：
+[`nextB(Token())` 对照](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/mapped_operand_cleanup.rs)
+要求确切 Token loan 在 A 之前结束、原 Token 在 A 之前释放、B 的 Int 仍传给正确槽，
+并在两种布局核对。同一片仍未运行该探针，不据此退役通用发射。

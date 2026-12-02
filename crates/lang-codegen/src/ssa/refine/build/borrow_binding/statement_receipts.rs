@@ -146,6 +146,7 @@ impl Builder<'_, '_> {
         let result = self.statement_inner(statement)?;
         let point = UnitDropPoint::AfterStatement(id);
         if result != Lowered::Diverged {
+            self.finish_loop_resource_body(point)?;
             self.drops(point)?;
         } else {
             self.unreachable_drop_points.push(point);

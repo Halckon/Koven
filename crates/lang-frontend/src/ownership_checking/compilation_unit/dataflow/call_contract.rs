@@ -26,6 +26,76 @@ impl Checker<'_> {
         copy_to_nullable: bool,
         state: &mut State,
     ) -> Result<(), OwnershipCheckingError> {
+        self.apply_contract_with_member_child(contract, copy_to_nullable, state, None)
+    }
+
+    pub(super) fn apply_contract_with_member_child(
+        &mut self,
+        contract: UnitCallArgumentOwnershipContract,
+        copy_to_nullable: bool,
+        state: &mut State,
+        staged: Option<&super::borrow_call_use::StagedBorrowCallUse>,
+    ) -> Result<(), OwnershipCheckingError> {
+        self.apply_contract_with_pending_borrow(contract, copy_to_nullable, state, staged, None)
+    }
+
+    pub(super) fn apply_contract_with_range_member(
+        &mut self,
+        contract: UnitCallArgumentOwnershipContract,
+        copy_to_nullable: bool,
+        state: &mut State,
+        member: &super::range_construction::PendingRangeMember,
+    ) -> Result<(), OwnershipCheckingError> {
+        self.apply_contract_with_pending_borrow(
+            contract,
+            copy_to_nullable,
+            state,
+            None,
+            Some(member),
+        )
+    }
+
+    fn apply_contract_with_pending_borrow(
+        &mut self,
+        contract: UnitCallArgumentOwnershipContract,
+        copy_to_nullable: bool,
+        state: &mut State,
+        staged: Option<&super::borrow_call_use::StagedBorrowCallUse>,
+        range: Option<&super::range_construction::PendingRangeMember>,
+    ) -> Result<(), OwnershipCheckingError> {
+        let pending_range = if let Some(range) = range {
+            let valid = (!copy_to_nullable)
+                .then(|| range.live_root(self, contract, state))
+                .flatten();
+            let Some(root) = valid else {
+                return self.emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "paired Range argument has no exact live source transport",
+                    contract.argument_span(),
+                );
+            };
+            Some(root)
+        } else {
+            None
+        };
+        let member_child = if let Some(staged) = staged {
+            if contract.kind() != UnitCallArgumentOwnershipKind::SharedLoan || copy_to_nullable {
+                return Err(OwnershipCheckingError::InvalidUnitArgumentType {
+                    source_unit: contract.call().source_unit().index(),
+                    expression: contract.argument().expression().index(),
+                });
+            }
+            Some(
+                staged
+                    .member_child_use(contract.call(), contract.argument())
+                    .ok_or(OwnershipCheckingError::InvalidUnitArgumentType {
+                        source_unit: contract.call().source_unit().index(),
+                        expression: contract.argument().expression().index(),
+                    })?,
+            )
+        } else {
+            None
+        };
         match contract.kind() {
             UnitCallArgumentOwnershipKind::Value => {
                 let Some((kind, source)) = self.value_delivery(contract, state)? else {
@@ -75,10 +145,12 @@ impl Checker<'_> {
                 }
                 let borrow_use = (kind == LoanKind::Shared)
                     .then(|| {
-                        self.borrow_call_use(
-                            contract.call().expression(),
-                            contract.argument().expression(),
-                        )
+                        member_child.or_else(|| {
+                            self.borrow_call_use(
+                                contract.call().expression(),
+                                contract.argument().expression(),
+                            )
+                        })
                     })
                     .flatten();
                 let copied_borrow = borrow_use.is_some_and(|fact| {
@@ -87,32 +159,35 @@ impl Checker<'_> {
                             contract.argument(),
                         )
                 });
-                let range_root = (kind == LoanKind::Shared)
-                    .then(|| {
-                        borrow_use
-                            .filter(|_| !copied_borrow)
-                            .map(|fact| fact.origin().clone())
-                            .or_else(|| {
-                                self.inline_range
-                                    .as_ref()
-                                    .filter(|scope| {
-                                        scope.carrier == contract.call().expression()
-                                            && scope.producer == contract.argument().expression()
-                                    })
-                                    .and_then(|scope| scope.loan.as_ref())
-                                    .map(|loan| loan.target.clone())
-                            })
-                            .or_else(|| {
-                                crate::ownership_checking::borrow_result::borrow_result_call(
-                                    self.parsed,
-                                    contract.argument().expression(),
-                                    |actual| self.range_use(actual).is_some(),
-                                )
-                                .and_then(|actual| self.range_use(actual))
+                let range_root = pending_range.or_else(|| {
+                    (kind == LoanKind::Shared)
+                        .then(|| {
+                            borrow_use
+                                .filter(|_| !copied_borrow)
                                 .map(|fact| fact.origin().clone())
-                            })
-                    })
-                    .flatten();
+                                .or_else(|| {
+                                    self.inline_range
+                                        .as_ref()
+                                        .filter(|scope| {
+                                            scope.carrier == contract.call().expression()
+                                                && scope.producer
+                                                    == contract.argument().expression()
+                                        })
+                                        .and_then(|scope| scope.loan.as_ref())
+                                        .map(|loan| loan.target.clone())
+                                })
+                                .or_else(|| {
+                                    crate::ownership_checking::borrow_result::borrow_result_call(
+                                        self.parsed,
+                                        contract.argument().expression(),
+                                        |actual| self.range_use(actual).is_some(),
+                                    )
+                                    .and_then(|actual| self.range_use(actual))
+                                    .map(|fact| fact.origin().clone())
+                                })
+                        })
+                        .flatten()
+                });
                 let range_root = range_root.or_else(|| {
                     (kind == LoanKind::Shared)
                         .then(|| {

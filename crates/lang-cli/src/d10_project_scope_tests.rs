@@ -44,8 +44,8 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
         )
         .unwrap();
         let object = d.0.join("entry.o");
-        let (snapshot, types) =
-            crate::project_build::prepare_project_unit(&manifest, &[&object]).unwrap();
+        let prepared = crate::project_build::prepare_project_unit(&manifest, &[&object]).unwrap();
+        let (snapshot, types) = (prepared.snapshot, prepared.types);
         let inputs = snapshot.inputs();
         assert_eq!(inputs.len(), PROJECT_SOURCE_COUNT);
         let checked = check_unit_frontend(&snapshot, &types).unwrap();
@@ -236,7 +236,10 @@ fn real_project_keeps_standard_facts_outside_the_split_envelope() {
             (5, 71, 67, 0, 1, 8, 2)
         );
         let entry = select_unit_entry(
-            UnitEntrySelection::Project(&["app".to_owned(), "entry".to_owned()]),
+            UnitEntrySelection::Project {
+                selector: &["app".to_owned(), "entry".to_owned()],
+                user_pair: None,
+            },
             &inputs,
             checked.names,
             typed.types(),

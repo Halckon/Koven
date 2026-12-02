@@ -1,5 +1,7 @@
 //! Real source inputs only. No forged analysis identities or execution.
 #![cfg(feature = "d10-catalog-experiment")]
+#[path = "support/d10_named_entry_ends.rs"]
+mod d10_named_entry_ends;
 use lang_frontend::{
     lexer::lex,
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
@@ -195,7 +197,14 @@ fn named_after_child_wrapper_keeps_actual_order_and_final_owned() {
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(unit.ownership().loans(), expected_loans);
-                assert_eq!(unit.ownership().direct_call_loan_ends(), bound.ends());
+                d10_named_entry_ends::assert_ends(
+                    &sources,
+                    &names,
+                    std::slice::from_ref(&parsed),
+                    unit.ownership(),
+                    bound.ends(),
+                    entry_node.span().start() < callee_node.span().start(),
+                );
                 assert_eq!(bound.loans()[0], *bound.ends()[1].loan());
                 assert_eq!(bound.loans()[1], *bound.ends()[0].loan());
                 assert_ne!(

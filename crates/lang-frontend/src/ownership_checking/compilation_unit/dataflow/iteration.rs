@@ -22,12 +22,54 @@ struct IterationSeed {
     symbols: Vec<UnitSymbolId>,
     span: Span,
     errors: usize,
+    pending_range: Option<Box<PendingRangeIteration>>,
+    named_transfer_guard: Option<super::super::iteration::NamedRangeTransferGuard>,
+}
+
+struct PendingRangeIteration {
+    staged: StagedRangeIteration,
+    guard: super::inline_range_custody::IterationGuard,
+    source: ExpressionId,
+    loan_start: usize,
+    call_use_start: usize,
 }
 
 enum IterationPrefix {
     Complete(Flows),
     Recovery { prefix: Flows, errors: usize },
     Ready(IterationSeed),
+}
+
+/// Candidate-local Range metadata. Deriving the source and changing local
+/// flow custody must not make this pair visible to the planner prematurely.
+pub(super) struct StagedRangeIteration {
+    pub(super) range: super::range_construction::StagedRangeUse,
+    pub(super) plan: UnitIterationOwnershipPlan,
+    pub(super) required_guard: Option<crate::type_checking::UnitExpressionId>,
+}
+
+impl StagedRangeIteration {
+    pub(super) fn publish(
+        self,
+        checker: &mut Checker<'_>,
+        proof: Option<super::neutral_guard::NeutralGuard>,
+    ) -> bool {
+        let descriptor = self.plan.descriptor();
+        let statement = descriptor.statement();
+        if !self.required_guard.is_none_or(|guard| {
+            guard.source_unit() == statement.source_unit()
+                && proof.is_some_and(|proof| proof.proves(guard))
+        }) || self.range.expression() != descriptor.source()
+            && self.plan.range_source_call != Some(self.range.expression())
+            || self.plan.source() != Some(self.range.origin())
+            || self.range.site() != crate::ownership_checking::RangeUseSite::Iteration
+        {
+            return false;
+        }
+        checker.publish_range_use(self.range);
+        checker.iterations.insert(statement, self.plan);
+        true
+    }
 }
 
 impl Checker<'_> {
@@ -74,10 +116,64 @@ impl Checker<'_> {
         }
         let fresh = super::fresh_list_body::begin(self, statement, body, &next);
         self.fresh_list_body.enter(fresh);
-        let body_flows = self.check_statement(body, next.clone());
+        let pending = seed.pending_range.take();
+        let named_guard = seed.named_transfer_guard.take();
+        let (body_flows, proof) = if let Some(pending) = &pending {
+            match self.with_exact_guard(pending.guard.control, pending.guard.condition, |checker| {
+                checker.check_statement(body, next.clone())
+            }) {
+                Ok((flows, proof)) => (Ok(flows), proof),
+                Err(error) => (Err(error), None),
+            }
+        } else if let Some(guard) = named_guard {
+            match self.with_exact_guard(guard.control, guard.condition, |checker| {
+                checker.check_statement(body, next.clone())
+            }) {
+                Ok((flows, proof)) => (Ok(flows), proof),
+                Err(error) => (Err(error), None),
+            }
+        } else {
+            (self.check_statement(body, next.clone()), None)
+        };
         super::fresh_list_body::finish(self, fresh, &next, &body_flows);
-        let body_flows = body_flows?;
-        self.finish_iteration(seed, body, next, &headers, body_flows, witness)
+        let errors = seed.errors;
+        let finished = body_flows.and_then(|body_flows| {
+            self.finish_iteration(seed, body, next, &headers, body_flows, witness)
+        });
+        if let Some(guard) = named_guard {
+            if finished.is_ok()
+                && self.diagnostics.len() == errors
+                && proof.is_some_and(|proof| proof.proves(guard.condition))
+                && let Some(plan) = self.iterations.get_mut(&statement)
+            {
+                plan.named_range_transfer_guard = Some(guard);
+            }
+            return finished;
+        }
+        if let Some(pending) = pending {
+            let PendingRangeIteration {
+                staged,
+                source,
+                loan_start,
+                call_use_start,
+                ..
+            } = *pending;
+            if finished.is_err() || self.diagnostics.len() != errors || !staged.publish(self, proof)
+            {
+                self.loans.truncate(loan_start);
+                #[cfg(feature = "d10-catalog-experiment")]
+                self.loan_producers.rollback(loan_start);
+                self.borrow_results.call_uses.truncate(call_use_start);
+                if finished.is_ok() && self.diagnostics.len() == errors {
+                    self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "inline Range guard custody is not proven on both exits",
+                        self.parsed.ast().expressions().get(source)?.span(),
+                    )?;
+                }
+            }
+        }
+        finished
     }
 
     // Descriptor resolution and registration do not recurse into the iteration
@@ -128,10 +224,13 @@ impl Checker<'_> {
         if let Some(actual) = range {
             self.allowed_borrow_call = Some(actual);
         }
-        let previous_inline = range
-            .and_then(|carrier| self.inline_range_iteration_scope(statement, source, carrier, body))
-            .map(|scope| self.inline_range.replace(scope));
+        let inline = range.and_then(|carrier| {
+            self.inline_range_iteration_scope(statement, source, carrier, body)
+        });
+        let guarded = inline.as_ref().and_then(|(_, guard)| *guard);
+        let previous_inline = inline.map(|(scope, _)| self.inline_range.replace(scope));
         let loan_start = self.loans.len();
+        let call_use_start = self.borrow_results.call_uses.len();
         let checked = if map_descriptor.is_some() {
             self.check_map_iteration_source(source, state)
         } else {
@@ -149,17 +248,19 @@ impl Checker<'_> {
         };
         self.allowed_borrow_call = previous;
         let mut checked = checked;
+        let mut staged_range = None;
         if let Ok(prefix) = &mut checked
             && let Some(actual) = range
             && prefix.next.is_some()
             && self.diagnostics.len() == errors
-            && let Some(handoff) = self.record_range_use(
+            && let Some((fact, handoff)) = self.stage_range_use(
                 actual,
                 crate::ownership_checking::RangeUseSite::Iteration,
                 loan_start,
             )
         {
             handoff.continue_to(ActiveLoanOwner::IterationSource(statement_id), prefix);
+            staged_range = Some(fact);
         }
         if let Some(previous) = previous_inline {
             self.inline_range = previous;
@@ -191,10 +292,13 @@ impl Checker<'_> {
             None
         };
         let actual_source = range.unwrap_or(source);
+        let range_fact = staged_range
+            .as_ref()
+            .or_else(|| self.range_use(actual_source));
         let target = if numeric {
             None
         } else {
-            Some(if let Some(fact) = self.range_use(actual_source) {
+            Some(if let Some(fact) = range_fact {
                 fact.origin().clone()
             } else if let Some(place) = self.place(source)? {
                 let place = if map_descriptor.is_some() {
@@ -304,6 +408,8 @@ impl Checker<'_> {
                 );
             }
         }
+        let mut pending_range = None;
+        let mut named_transfer_guard = None;
         if let Some(descriptor) = map_descriptor {
             let origin = target.ok_or(OwnershipCheckingError::InvalidMapIteration {
                 source_unit: Some(self.source_unit.index()),
@@ -347,27 +453,53 @@ impl Checker<'_> {
                 );
             }
         } else if let Some(descriptor) = descriptor {
-            self.iterations.insert(
-                statement,
-                UnitIterationOwnershipPlan {
-                    descriptor,
-                    fresh_local_borrow: None,
-                    range_source_call: range
-                        .filter(|actual| self.range_use(*actual).is_some())
-                        .map(|actual| self.unit_expression(actual)),
-                    source: target.map_or_else(
-                        || {
-                            crate::ownership_checking::IterationSource::OwnedSnapshot(
-                                self.unit_expression(source),
-                            )
-                        },
-                        crate::ownership_checking::IterationSource::BorrowedSource,
-                    ),
-                    source_access,
-                    bindings,
-                    exits: Vec::new(),
-                },
-            );
+            let plan = UnitIterationOwnershipPlan {
+                descriptor,
+                fresh_local_borrow: None,
+                named_range_transfer_guard: None,
+                range_source_call: range
+                    .filter(|actual| staged_range.is_some() || self.range_use(*actual).is_some())
+                    .map(|actual| self.unit_expression(actual)),
+                source: target.map_or_else(
+                    || {
+                        crate::ownership_checking::IterationSource::OwnedSnapshot(
+                            self.unit_expression(source),
+                        )
+                    },
+                    crate::ownership_checking::IterationSource::BorrowedSource,
+                ),
+                source_access,
+                bindings,
+                exits: Vec::new(),
+            };
+            if let Some(range) = staged_range {
+                let staged_source = range
+                    .upstream_source_loan()
+                    .map_or(source, |upstream| upstream.call().expression());
+                let staged = StagedRangeIteration {
+                    range,
+                    plan,
+                    required_guard: guarded.map(|guard| guard.condition),
+                };
+                if let Some(guard) = guarded {
+                    pending_range = Some(Box::new(PendingRangeIteration {
+                        staged,
+                        guard,
+                        source: staged_source,
+                        loan_start,
+                        call_use_start,
+                    }));
+                } else if !staged.publish(self, None) {
+                    return Err(OwnershipCheckingError::InvalidUnitArgumentType {
+                        source_unit: self.source_unit.index(),
+                        expression: source.index(),
+                    });
+                }
+            } else if guarded.is_none() {
+                named_transfer_guard =
+                    self.named_transfer_guard_candidate(source, body, base, &plan);
+                self.iterations.insert(statement, plan);
+            }
         }
         Ok(IterationPrefix::Ready(IterationSeed {
             prefix,
@@ -375,7 +507,130 @@ impl Checker<'_> {
             symbols,
             span,
             errors,
+            pending_range,
+            named_transfer_guard,
         }))
+    }
+
+    fn named_transfer_guard_candidate(
+        &self,
+        source: ExpressionId,
+        body: StatementId,
+        state: &State,
+        plan: &UnitIterationOwnershipPlan,
+    ) -> Option<super::super::iteration::NamedRangeTransferGuard> {
+        use crate::{
+            ownership_checking::{BorrowBindingStorage, NamedRangeLoopTransfer},
+            parser::{Expression, Statement},
+            type_checking::IterationProvider,
+        };
+        if plan.descriptor().provider() != IterationProvider::RangeView
+            || plan.source_access() != UnitIterationSourceAccess::Shared
+        {
+            return None;
+        }
+        let ast = self.parsed.ast();
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [read_stmt, guard_stmt] = elements.as_slice() else {
+            return None;
+        };
+        let expression = |stmt| match ast.statements().get(stmt).ok()?.payload() {
+            Statement::Expression { expression } => Some(*expression),
+            _ => None,
+        };
+        let control = expression(*guard_stmt)?;
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = ast.expressions().get(control).ok()?.payload()
+        else {
+            return None;
+        };
+        let guard = self.exact_true_comparison_guard(*condition)?;
+        let Statement::ControlBody { elements } =
+            ast.statements().get(*then_branch).ok()?.payload()
+        else {
+            return None;
+        };
+        let [terminal] = elements.as_slice() else {
+            return None;
+        };
+        let (jump, lexical_block) = match ast.statements().get(*terminal).ok()?.payload() {
+            // The additional scope has no declarations or preceding effects.
+            Statement::Block { elements } => {
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                (expression(*only)?, true)
+            }
+            _ => (expression(*terminal)?, false),
+        };
+        let transfer = match ast.expressions().get(jump).ok()?.payload() {
+            Expression::Continue { .. } if !lexical_block => {
+                NamedRangeLoopTransfer::Continue(self.unit_expression(jump))
+            }
+            Expression::Break { .. } if !lexical_block => {
+                NamedRangeLoopTransfer::Break(self.unit_expression(jump))
+            }
+            Expression::Return { value: None, .. } => {
+                NamedRangeLoopTransfer::Return(self.unit_expression(jump))
+            }
+            _ => return None,
+        };
+        let [element] = plan.bindings() else {
+            return None;
+        };
+        let Expression::Call { arguments, .. } = ast
+            .expressions()
+            .get(expression(*read_stmt)?)
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let [read] = arguments.as_slice() else {
+            return None;
+        };
+        let subject = self.place(read.value).ok()??;
+        if !subject.is_root() || subject.root() != element.symbol() {
+            return None;
+        }
+        let child = self.place(source).ok()??;
+        if !child.is_root()
+            || !matches!(plan.source(), Some(UnitLoanTarget::Place(place)) if *place == child)
+        {
+            return None;
+        }
+        let origin = state.borrow_bindings.get(&child.root())?;
+        let fact = self
+            .borrow_results
+            .bindings
+            .iter()
+            .rev()
+            .find(|row| row.binding() == child.root())?;
+        let edge = fact.source_loan()?;
+        if fact.storage() != BorrowBindingStorage::NewRangeDescriptor
+            || edge.call() != fact.initializer()
+            || edge.argument().source_unit() != self.source_unit
+        {
+            return None;
+        }
+        let parent = self.place(edge.argument().expression()).ok()??;
+        if !parent.is_root()
+            || parent == child
+            || state.borrow_bindings.get(&parent.root()) != Some(origin)
+        {
+            return None;
+        }
+        Some(super::super::iteration::NamedRangeTransferGuard {
+            control: self.unit_expression(control),
+            condition: guard.guard,
+            transfer,
+        })
     }
 
     // Commit/exhaustion bookkeeping is only live after recursion returns.
@@ -398,6 +653,8 @@ impl Checker<'_> {
             symbols,
             span,
             errors,
+            pending_range: _,
+            named_transfer_guard: _,
         } = seed;
         if let Some(chosen) = self
             .test_state

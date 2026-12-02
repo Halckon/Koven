@@ -268,13 +268,7 @@ impl BodyChecker<'_> {
                 "list-form container construction accepts at most one type argument",
                 call.span,
             )?;
-            self.check_rejected_construction_operands(
-                call.source,
-                call.type_arguments,
-                call.arguments,
-                call.return_type,
-            )?;
-            return Ok(self.failed_construction());
+            return self.failed_container_construction(call);
         }
         let invalid_shape = call
             .arguments
@@ -412,13 +406,7 @@ impl BodyChecker<'_> {
                 "core container construction requires exactly one type argument",
                 call.span,
             )?;
-            self.check_rejected_construction_operands(
-                call.source,
-                call.type_arguments,
-                call.arguments,
-                call.return_type,
-            )?;
-            return Ok(self.failed_construction());
+            return self.failed_container_construction(call);
         }
         let element = self.resolve_body_type_ref(call.source, call.type_arguments[0])?;
         let mut valid = self.validate_container_element(element, call.span)?;
@@ -438,7 +426,16 @@ impl BodyChecker<'_> {
                 "core container construction has the wrong number of arguments",
                 call.span,
             )?;
-            self.check_container_operands(call)?;
+            for argument in call.arguments {
+                flow.check(
+                    self,
+                    call.source,
+                    argument.value,
+                    None,
+                    None,
+                    call.return_type,
+                )?;
+            }
             valid = false;
         } else {
             let int = self.builtin(BuiltinType::Int);
@@ -562,11 +559,29 @@ impl BodyChecker<'_> {
         })
     }
 
-    fn check_container_operands(
+    fn failed_container_construction(
         &mut self,
         call: ContainerCall<'_>,
-    ) -> Result<(), CompilationUnitTypeError> {
-        self.check_construction_operands(call.source, call.arguments, call.return_type)
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        for &type_ref in call.type_arguments {
+            self.resolve_body_type_ref(call.source, type_ref)?;
+        }
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+        for argument in call.arguments {
+            flow.check(
+                self,
+                call.source,
+                argument.value,
+                None,
+                None,
+                call.return_type,
+            )?;
+        }
+        flow.record_completion(self, UnitExpressionId::new(call.source, call.expression));
+        Ok(ExpressionCheck {
+            ty: self.error_type(),
+            falls_through: flow.falls_through(),
+        })
     }
 
     fn validate_container_element(

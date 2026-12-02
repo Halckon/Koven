@@ -87,7 +87,7 @@ pub(in crate::ssa) fn validate_declarations(
                     || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
                     || !indexed_entry && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
-                            && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.element().is_none())
+                            && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some())
                     })
                 {
                     return Err(lowering_error(
@@ -112,7 +112,10 @@ fn has_dedicated_binding_path(
     let UnitLoanTarget::Place(place) = fact.origin() else {
         return Ok(false);
     };
-    if fact.storage() != BorrowBindingStorage::BorrowedStorage || place.element().is_some() {
+    let Some(fields) = place.as_field_path() else {
+        return Ok(false);
+    };
+    if fact.storage() != BorrowBindingStorage::BorrowedStorage {
         return Ok(false);
     }
     let source_unit = fact.binding().source_unit();
@@ -180,7 +183,7 @@ fn has_dedicated_binding_path(
                 .is_some_and(|projection| {
                     matches!(projection.receiver(), UnitAggregateProjectionReceiver::Expression(receiver)
                         if receiver.source_unit() == source_unit)
-                        && place.fields().last() == Some(&projection.field())
+                        && fields.last() == Some(&projection.field())
                 }));
     }
     let root = place.root();
@@ -715,7 +718,7 @@ fn validate_binding<'facts>(
             })
         },
     )?;
-    if !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.element().is_none()) {
+    if !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some()) {
         return Err(lowering_error(
             LoweringErrorKind::UnsupportedNode,
             fact.marker_span(),

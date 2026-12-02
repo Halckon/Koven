@@ -917,3 +917,6 @@ fn single_resource_deinit_control_body_return_uses_only_transfer_cleanup() {
     render_verified_program(&unit.program)
         .expect("diverging branches retain their transfer cleanup");
 }
+
+#[path = "lower_frontend_resource_deinit_tests_prepared_partial_resource.rs"]
+mod prepared_partial_resource;
