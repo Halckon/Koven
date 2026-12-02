@@ -1,6 +1,31 @@
 //! E5 控制流完成性传播与死操作数隔离的 Unit 双入口回归测试（SPEC-0392 §635+）。
 
+use lang_frontend::{
+    name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
+    type_checking::{CompilationUnitTypes, check_compilation_unit_types, standard_environments},
+};
+
 use super::checked_entries;
+
+fn checked_standard_entries(text: &str) -> [CompilationUnitTypes; 2] {
+    let (sources, file) = crate::parse(text);
+    let (environment, types) = standard_environments();
+    [false, true].map(|rooted| {
+        let input = if rooted {
+            SourceUnitInput::new("root", "types.ko", file.source_id(), &file)
+        } else {
+            SourceUnitInput::memory_document(file.source_id(), &file)
+        };
+        let inputs = [input];
+        let index = index_compilation_unit(&sources, &inputs).expect("unit index");
+        assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .expect("unit names");
+        assert!(names.diagnostics().is_empty(), "{:?}", names.diagnostics());
+        let names = names.validate().expect("valid unit names");
+        check_compilation_unit_types(&sources, &inputs, &names, &types).expect("raw unit types")
+    })
+}
 
 #[test]
 fn prefix_type_test_nothing_and_diverging_write_isolation_match_in_unit() {
@@ -373,5 +398,102 @@ fn callable_boundary_lambda_suppression_and_when_diverging_versions_match_in_uni
             .map(|diagnostic| diagnostic.code().to_string())
             .collect();
         assert_eq!(codes, ["L0113", "L0084"]);
+    }
+}
+
+#[test]
+fn type_test_lhs_non_short_circuit_when_group_null_and_map_for_match_in_unit() {
+    let ok = "fun pred(x: Int): Boolean = x > 0
+              fun useInt(x: Int): Int = x
+              fun makeMap(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+              fun andNonShortCircuitLhsKeepsRhsFalseNarrowing(flag: Boolean, x: Int?): Int {
+                  if ((flag || pred(return 0)) && x == null) {
+                      return 1
+                  } else {
+                      return useInt(x)
+                  }
+              }
+              fun andNonShortCircuitLhsWithoutElseKeepsNarrowing(flag: Boolean, x: Int?): Int {
+                  if ((flag || pred(return 0)) && x == null) {
+                      return 1
+                  }
+                  return useInt(x)
+              }
+              fun orNonShortCircuitLhsKeepsRhsTrueNarrowing(flag: Boolean, x: Int?): Int {
+                  if ((flag && pred(return 0)) || x != null) {
+                      return useInt(x)
+                  } else {
+                      return 1
+                  }
+              }
+              fun combinedDivergingLhsAndRhsKeepsBothNarrowings(x: Int?, y: Int?): Int {
+                  if (((x == null) && pred(return 0)) || y != null) {
+                      return useInt(x) + useInt(y)
+                  } else {
+                      return 1
+                  }
+              }
+              fun whenGroupedNullNarrowsElse(x: Int?): Int = when (x) {
+                  (null) -> 0
+                  else -> useInt(x)
+              }
+              fun mapForDivergingSourceDeadBreak(): Int {
+                  loop {
+                      for ((k, v) in makeMap(return 1)) {
+                          break
+                      }
+                      break
+                  }
+              }";
+    for typed in checked_standard_entries(ok) {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+
+    let neg = "class Boxed(val v: Int)
+               fun pred(x: Int): Boolean = x > 0
+               fun useInt(x: Int): Int = x
+               fun invalidTypeTestDoesNotCascadeMismatch(x: Int): Int {
+                   if (x is Boxed) {
+                       val y: Int = x
+                       return y
+                   }
+                   return 0
+               }
+               fun andShortCircuitableLhsStillNeedsNullCheck(flag: Boolean, x: Int?): Int {
+                   if ((flag || pred(1)) && x == null) {
+                       return 1
+                   } else {
+                       return useInt(x)
+                   }
+               }
+               fun orShortCircuitableLhsStillNeedsNullCheck(flag: Boolean, x: Int?): Int {
+                   if ((flag && pred(1)) || x != null) {
+                       return useInt(x)
+                   } else {
+                       return 1
+                   }
+               }
+               fun invalidWhenTypeTestDoesNotNarrow(x: Int?): Int = when (x) {
+                   is Boxed -> useInt(x)
+                   else -> 0
+               }
+               fun mapForCompletingSourceBreak(m: Map<Int, Int>): Int {
+                   loop {
+                       for ((k, v) in m) {
+                           break
+                       }
+                       break
+                   }
+               }";
+    for typed in checked_standard_entries(neg) {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect();
+        assert_eq!(
+            codes,
+            ["L0106", "L0084", "L0084", "L0106", "L0084", "L0088"]
+        );
     }
 }

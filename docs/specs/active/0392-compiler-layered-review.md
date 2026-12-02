@@ -17391,3 +17391,36 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 145 + 29 = 734 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 647. E5 Single `condition_facts` 拦截无效 `TypeTest` 误收窄（与 Unit 对等）
+
+沿 E5 控制流复审定位 Single 相对 Unit 的 `TypeTest` 误收窄缺口：Unit `compilation_unit/bodies/checker/flow.rs::atomic_condition_facts` 仅在 `valid_type_test_relation(actual, target)` 成立时记录正向收窄，而 Single `crates/lang-frontend/src/type_checking/checker/flow.rs::condition_facts`（661 行）未核验操作数实际类型与 `valid_type_test_relation`，导致非法类型测试（如 `if (x is Boxed) { val y: Int = x }`，其中 `x: Int`）在报告 `L0106` 后继续将 `x` 误收窄为 `Boxed` 并级联误报 `L0084`。
+
+修复在 Single `condition_facts` 同步校验 `actual` 非错误/非延后且满足 `valid_type_test_relation(actual, target)`，与 Unit 保持完全一致。
+
+## 648. E5 双入口逻辑左式不可短路时的右式收窄证明保留
+
+沿 E5 复审补齐 `§643` 的对称缺口：Unit `compilation_unit/bodies/checker/flow.rs::join_logical_condition_facts`（686 行，及 `operators.rs` 935 行左链调用点）与 Single `checker/flow.rs::condition_facts`（661 行）此前仅按右操作数的 `right_no`/`right_yes` 过滤交集；当左操作数因结构性发散无法短路到对应布尔结果时（例如 `if ((flag || pred(return 0)) && x == null)` 中左侧无法为 `false`，或 `if ((flag && pred(return 0)) || x != null)` 中左侧无法为 `true`），空左旁路仍与右路径求交，抹除右侧非空收窄事实并误报 `L0084`。
+
+修复在双入口按 `(left_no, right_no)`（对 `&&` 的 `when_false`）与 `(left_yes, right_yes)`（对 `||` 的 `when_true`）执行完整四态归约（仍沿用不折叠字面量的普通完成合同），并在可短路左式上保留 `L0084` 负控。
+
+## 649. E5 Single `when` 括号 `null` 条件与错误类型 `TypeTest` 有效性对等
+
+沿 E5 复审定位 Single `crates/lang-frontend/src/type_checking/checker/when.rs::check_when_condition`（968 行）与 Unit `when/selector.rs` 的两处边界差异：
+- `WhenCondition::Expression` 未解包 `Expression::Group` 识别 `(null)` 字面量，导致 `when (x) { (null) -> 0; else -> useInt(x) }` 在 Single 中缺失预期可空类型上下文且误算 `non_null`；
+- `WhenCondition::Expression` 与 `WhenCondition::TypeTest` 在 `result.ty`/`target` 为 `Error` 或 `Deferred` 时未将 `valid` 置为 `false`，导致无效/错误 `TypeTest` 目标仍误触发 `non_null` 收窄。
+
+修复在 Single `check_when_condition` 中解包 `Expression::Group` 识别 `is_null` 并同步 `valid && !is_error && !is_deferred` 守卫，与 Unit `when/selector.rs` 对齐。
+
+## 650. E5 双入口 Map `for` 循环源发散时的 `ordinary`/`pending` 路径隔离
+
+沿 E5 控制流复审补齐 Map `for` 与顺序 `for` 的路径抑制对称性：Unit `compilation_unit/bodies/checker/iteration.rs::check_for_statement`（429 行）的 Map 分支改用 `check_loop_paths(checked.falls_through, source_exits, ...)` 替代仅抑制 pending 的 `check_loop_reachable`；Single `crates/lang-frontend/src/type_checking/checker/iteration.rs::check_sequential_iteration`（356 行）的 Map 分支外包 `check_loop_paths(checked.falls_through, reaches_body, ...)`（不触碰 `map_iteration.rs`），确保发散 Map 源（如 `for ((k, v) in makeMap(return 1)) { break }`）的循环体路径隔离与顺序 `for` 一致。
+
+新增 Single 旁路测试模块 `crates/lang-frontend/src/type_checking/single_flow_parity_e5_tests.rs`（124 行，于 `type_checking/mod.rs` 612 行注册，保持 `single_flow_parity_tests.rs` 不超过 1000 行）并在 `tests/type_checking/nominal_unit/flow_e5.rs`（499 行）同步补齐 `§647`–`§650` 双入口正反回归测试。
+
+本批（`§647`–`§650`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改/新增 `.rs` 文件均 ≤ 1000 行（最大为 `checker/when.rs` 968 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity`：19 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 146 + 29 = 735 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

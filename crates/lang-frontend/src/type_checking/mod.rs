@@ -71,6 +71,8 @@ pub(crate) use final_admission::complete_file_types;
 #[cfg(test)]
 mod short_circuit_cost_tests;
 #[cfg(test)]
+mod single_flow_parity_e5_tests;
+#[cfg(test)]
 mod single_flow_parity_tests;
 pub use final_admission::{
     FinalCompilationUnitTypes, FinalTypeAdmissionError, FinalTypeAdmissionInternalError,

@@ -296,7 +296,8 @@ impl BodyChecker<'_> {
             if bypassed.is_none() || last_matched != Some(matched) {
                 restored = None;
             }
-            let (id, operator, right) = (node.expression, node.operator, node.right);
+            let (id, left, operator, right) =
+                (node.expression, node.left, node.operator, node.right);
             let (result, mut writes) = self.check_logical_binary_after_left(
                 source,
                 node,
@@ -337,6 +338,7 @@ impl BodyChecker<'_> {
                 left_facts = self.join_logical_condition_facts(
                     source,
                     operator,
+                    left,
                     left_facts,
                     right,
                     right_facts,

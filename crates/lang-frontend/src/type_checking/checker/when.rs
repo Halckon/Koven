@@ -531,15 +531,18 @@ impl Checker<'_> {
     ) -> Result<WhenConditionCheck, TypeCheckingError> {
         match condition {
             WhenCondition::Expression(expression) => {
-                let expected = subject.filter(|ty| {
-                    matches!(
-                        self.ast()
-                            .expressions()
-                            .get(*expression)
-                            .map(|node| node.payload()),
-                        Ok(Expression::Literal(LiteralKind::Null))
-                    ) && matches!(self.kind(*ty), TypeKind::Nullable(_))
-                });
+                let mut ungrouped = *expression;
+                while let Expression::Group { expression: inner } =
+                    self.ast().expressions().get(ungrouped)?.payload()
+                {
+                    ungrouped = *inner;
+                }
+                let is_null = matches!(
+                    self.ast().expressions().get(ungrouped)?.payload(),
+                    Expression::Literal(LiteralKind::Null)
+                );
+                let expected =
+                    subject.filter(|ty| is_null && matches!(self.kind(*ty), TypeKind::Nullable(_)));
                 let result = self.check_expression(*expression, expected, None)?;
                 let valid = if let Some(subject) = subject {
                     self.assignable(result.ty, subject) || self.assignable(subject, result.ty)
@@ -553,6 +556,7 @@ impl Checker<'_> {
                         self.ast().expressions().get(*expression)?.span(),
                     )?;
                 }
+                let valid = valid && !self.is_error(result.ty) && !self.is_deferred(result.ty);
                 let coverage = if subject.is_some() && valid {
                     self.coverage_for_expression(*expression)?
                         .into_iter()
@@ -563,10 +567,8 @@ impl Checker<'_> {
                 let facts = self.facts_for_single_case(subject, subject_key, &coverage)?;
                 Ok(WhenConditionCheck {
                     non_null: valid
-                        && !matches!(
-                            self.kind(result.ty),
-                            TypeKind::Nullable(_) | TypeKind::Error | TypeKind::Deferred(_)
-                        ),
+                        && !is_null
+                        && !matches!(self.kind(result.ty), TypeKind::Nullable(_)),
                     coverage,
                     facts,
                     valid,
@@ -607,6 +609,7 @@ impl Checker<'_> {
                         "invalid type-test target",
                     )?;
                 }
+                let valid = valid && !self.is_error(target) && !self.is_deferred(target);
                 let mut coverage = match self.kind(target) {
                     TypeKind::EnumCase { case, .. } if valid => vec![CoverageAtom::Case(*case)],
                     _ => Vec::new(),
