@@ -278,6 +278,19 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 11 例在完整编译器中另有第二条 L0134。Rust 接口只交付首条拒绝。本片验收限于静态判定和来源位置；字段写入及条件析构的原生效果分别保留原有验证缺口。
 
+### 从 Phase 2 源码快照重放整值借用与交付
+
+从 #518 的 `move-after-shared-call.ko` 和 `move-during-shared-call.ko` 取得已通过名称和类型检查的源码快照。宿主按声明符号标识两个直接构造的局部，按所选二元 `Unit` 函数的形参和源码实参生成一次 Shared/Own 调用，将直接返回名称投影为该局部的最后一次 Move。这里只检验调用者中的局部可用性。可运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test whole_calls` 重放。 [宿主与回归](../../scripts/loan_kernel/phase2_replay/tests/whole_calls.rs)
+
+| 源码中的操作 | 独立内核与固定 v1 工件的观测 |
+|---|---|
+| 借用 original、交付 unrelated，再返回 original | 接受。 |
+| 借用 original、交付 original | 两者分别报 `LOAN_CONFLICT` 和 `L0135`，主区间 `209..217`，借用区间 `199..207`。v1 另外提供所选形参的声明区间 `65..85`。 |
+| 正例只将返回名改为 unrelated | 两者分别报 `MOVE_UNAVAILABLE` 和 `L0131`，主区间 `231..240`。v1 的先前移动标签位于 `209..218`。 |
+| 交换调用的两个局部，再返回仍可用的 unrelated | 接受。在可执行对照中读取返回值的 id，得到第二个构造值 2；原正例得到第一个构造值 1。 |
+
+四份固定编译器逐一检查原例、改名、不同名义类和反转交付等八个输入，32 次静态对照吻合。每份工件另对四个接受输入加上读取返回字段的 main，16 次原生运行均按返回身份输出。宿主范围为同文件、整值局部、直接位置实参和空的同步被调函数。投影到字段的借用另有专项验收。
+
 ### 从 Phase 2 源码快照取得字段重借输入
 
 固定提交 `24a92099fae9e6b3f238a064ce116e0352e3d739` 后，运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test field_reborrow`。九项[定向测试](../../scripts/loan_kernel/phase2_replay/tests/field_reborrow.rs)在同一份已通过名称和基础类型检查的快照中解析父形参、普通 class、两个实参和所选形参。宿主用字段符号和声明名称区间定位主构造器中的 `val` 或 `var`，用已解析投影的类型处理具体泛型实例。隐式 `borrow`、交换读写次序、多字节前缀和字段改名均有回归。
