@@ -290,6 +290,40 @@ output=$(mktemp)
 
 在原始 `.lk` 的参考生成图上，沿两个调用的正常边分别重放消费臂与保留臂，按实际 `SetFlag` 写入决定每条 `Drop` 是否执行。Rust 回归将共同出口的守卫、动作顺序及两臂的实际 owner 序列与生成图逐项比较。消费臂只有 `unrelated`，保留臂依次为 `unrelated`、`original`。交换出口两条 `Drop` 后，旧 IR2 校验器仍接受，但顺序对照会失败。调用失败边和原生运行各自保留独立的验收范围。 [生成图观察器](../../scripts/loan_kernel/rust/tests/generated_drop_oracle.py) · [Rust 对照](../../scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
+#### 两个 owner 在同一出口的清理
+
+在同一份 `atJoin` 源码中，只更换 `if` 的两臂，保留两个带名析构输出的资源和公共的 `println("join")`。四份[已固定的 v1 工件](offline-kernel-development-plan.md)分别运行以下三组 `kovenc check` 和 `kovenc run`，同组结论一致。表中列出输入 SHA-256 的前 12 位，左右分别对应 `atJoin(true)` 与 `atJoin(false)`。
+
+| 两臂交付的资源（按顺序） | 控制流 | 输入 SHA-256 前缀 | v1 观测 |
+|---|---|---|---|
+| original ／ unrelated | 公共出口 | `95cda3dbdfd7` | 两个命令均退出 2，stdout 为空，各自报告原例的 deferred codegen facts。 |
+| original ／ unrelated | 左臂打印 join 后提前返回 | `715d516b20ba` | 两个命令均成功。左臂在 join 后析构 unrelated，右臂在 join 后析构 original。 |
+| original、unrelated ／ unrelated、original | 公共出口 | `47d5cd2c407f` | 两个命令均成功。每次 consume 后立即打印对应资源名，顺序随分支反转。两次 join 后均无额外析构。 |
+
+第一组两臂的消费次数相同，到达出口时留下的资源身份不同。第二组给出了这两个资源各自的实际析构输出。第一组公共出口的原生析构次序仍待验证。第三组保留公共出口且消费顺序不同，在两臂都已交付全部资源时能实际运行。
+
+[Rust 回归](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)在两张手写中立图上检查四条路径的初始化身份、Own 实参交付顺序以及出口留下的资源。第一组的公共出口按 unrelated、original 的逆声明序分别检查两个持有标志；第三组的公共出口没有清理动作。两份标志计划也通过 Python IR2 核验。可用 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test replay joined_calls_distinguish` 复验。
+
+用下列片段从仓库根目录生成三份控制源码，随后在输出目录对各文件运行固定工件的 `check` 和 `run`。文件使用 LF 换行。
+
+```python
+from pathlib import Path
+from tempfile import mkdtemp
+
+src = Path("scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko").read_bytes()
+old = b"    if (flag) {\n        consume(original)\n    }"
+assert src.count(old) == 1
+out = Path(mkdtemp())
+for name, left, right in [
+    ("split", "consume(original)", "consume(unrelated)"),
+    ("early", 'consume(original)\n        println("join")\n        return', "consume(unrelated)"),
+    ("empty", "consume(original)\n        consume(unrelated)", "consume(unrelated)\n        consume(original)"),
+]:
+    arms = f"    if (flag) {{\n        {left}\n    }} else {{\n        {right}\n    }}"
+    (out / (name + ".ko")).write_bytes(src.replace(old, arms.encode()))
+print(out)
+```
+
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 
 按[演进总纲之十三](evolution-13-implementation-roadmap.md) §6（2026-11-11 用户决定：v1 之后每个阶段各用一份路线图文件，在该阶段入口条件满足时建立），现行 `scripts/gen_roadmap.py` 只读取单一 `docs/roadmap/v1.json`。未来立 Spec 扩展该脚本时固定以下约束：
