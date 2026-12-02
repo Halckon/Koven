@@ -1,5 +1,7 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod caller;
 mod initializer;
+pub(super) use caller::caller_outcome;
 pub(super) use initializer::initializer_origin;
 
 use crate::host::{bytes, function, message, type_class, with_source};
@@ -389,7 +391,7 @@ fn with_origin<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
-    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input, Vec<UnitTypeId>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let leaf_decl = function(names, leaf)?;
@@ -420,7 +422,8 @@ fn with_origin<T>(
         let input = Input {
             source_len: source.len(),
             types: types
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|ty| type_class(typed, ty))
                 .collect::<Result<_, _>>()?,
             fields: vec![field],
@@ -429,11 +432,11 @@ fn with_origin<T>(
             wrapper: wrapper_sig,
             exits,
         };
-        project(&facts, &wrapper, input)
+        project(&facts, &wrapper, input, types)
     })
 }
 
 /// 仅提取两个具名函数的来源，与调用方借用存活期无关。
 pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
-    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
+    with_origin(source, leaf, wrapper, |_, _, input, _| Ok(input))
 }
