@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::{Namespace, SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
+    name_resolution::{SourceUnitId, SymbolKind as FrontSymbolKind, UnitDeclaration},
     parser::{Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap, Span},
     type_checking::{CompilationUnitTypes, UnitCallableSignature, UnitFieldSignature},
@@ -25,11 +25,10 @@ fn deduplicated_declarations(declarations: &[UnitDeclaration]) -> Vec<&UnitDecla
             decl.name_span().start(),
             decl.name_span().end(),
         );
-        match by_span.get(&key) {
-            Some(existing) if existing.namespace() == Namespace::Type => {}
-            _ => {
-                by_span.insert(key, decl);
-            }
+        if crate::symbols_kernel::should_replace_declaration(
+            by_span.get(&key).map(|existing| existing.namespace()),
+        ) {
+            by_span.insert(key, decl);
         }
     }
     by_span.into_values().collect()
@@ -295,7 +294,7 @@ pub(crate) fn workspace_symbols(
             .find(|p| p.source_id() == decl.name_span().source_id())
         {
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
-                if matches!(kind, SymbolKind::METHOD | SymbolKind::ENUM_MEMBER)
+                if crate::symbols_kernel::is_workspace_fallback_member_kind(kind)
                     && matches_query(&name, &needle)
                 {
                     let range = span_range(sources, sel)?;
@@ -355,7 +354,8 @@ fn find_member_item_span(parsed: &ParsedFile, name_span: Span) -> Option<Span> {
         if matches {
             let span = node.span();
             // Prefer the outer `Item::Modified` span when present (strictly larger span).
-            if best.is_none_or(|b| span.len() > b.len()) {
+            if crate::symbols_kernel::should_replace_member_span(best.map(|b| b.len()), span.len())
+            {
                 best = Some(span);
             }
         }
@@ -518,14 +518,5 @@ pub(crate) fn format_callable_detail(
 }
 
 fn map_symbol_kind(kind: FrontSymbolKind) -> SymbolKind {
-    match kind {
-        FrontSymbolKind::Function => SymbolKind::FUNCTION,
-        FrontSymbolKind::Constant => SymbolKind::CONSTANT,
-        FrontSymbolKind::Variable => SymbolKind::VARIABLE,
-        FrontSymbolKind::Field => SymbolKind::FIELD,
-        FrontSymbolKind::EnumVariant => SymbolKind::ENUM_MEMBER,
-        FrontSymbolKind::Classifier => SymbolKind::CLASS,
-        FrontSymbolKind::TypeParameter => SymbolKind::TYPE_PARAMETER,
-        _ => SymbolKind::OBJECT,
-    }
+    crate::symbols_kernel::map_symbol_kind(kind)
 }

@@ -3,13 +3,13 @@ mod entry;
 
 use koven_offline_kernel::input::{Span, TypeClass};
 use lang_frontend::{
-    analysis::{UnitSourceDescriptor, analyze_unit_names},
+    analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration},
     parser::SyntaxAst,
     source::{SourceId, SourceMap, Span as SourceSpan},
     type_checking::{
-        CompilationUnitTypes, Copyability, UnitTypeId, check_compilation_unit_types,
-        standard_environments,
+        CompilationUnitTypes, Copyability, TypeEnvironment, UnitTypeId,
+        check_compilation_unit_types, standard_environments,
     },
 };
 use std::path::Path;
@@ -83,26 +83,47 @@ pub(super) fn with_source_at<T>(
     let id = sources
         .add_source("phase2-replay.ko", source)
         .map_err(message)?;
-    let (name_env, type_env) = standard_environments();
-    let snap = match entry_path {
-        Some(path) => entry::snapshot(sources, id, path, name_env)?,
-        None => analyze_unit_names(
-            sources,
-            vec![UnitSourceDescriptor::memory_document(id)],
-            name_env,
-        )
-        .map_err(message)?,
+    let project_user = |snap: &UnitNameSnapshot, typed: &CompilationUnitTypes| {
+        let parsed = snap
+            .parsed_files()
+            .iter()
+            .find(|p| p.source_id() == id)
+            .ok_or("missing user source in the analyzed snapshot")?;
+        project(parsed.ast(), snap.names(), typed)
     };
+    if let Some(path) = entry_path {
+        let (name_env, type_env) = standard_environments();
+        let snap = entry::snapshot(sources, id, path, name_env)?;
+        return with_validated_types(snap, &type_env, project_user);
+    }
+    with_snapshot(
+        sources,
+        vec![UnitSourceDescriptor::memory_document(id)],
+        project_user,
+    )
+}
+
+/// 在同一组文件上取得已验证的名称和基础类型，所有表达式身份均来自这份快照。
+pub(super) fn with_snapshot<T>(
+    sources: SourceMap,
+    descriptors: Vec<UnitSourceDescriptor>,
+    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
+    let (name_env, type_env) = standard_environments();
+    let snap = analyze_unit_names(sources, descriptors, name_env).map_err(message)?;
+    with_validated_types(snap, &type_env, project)
+}
+
+fn with_validated_types<T>(
+    snap: UnitNameSnapshot,
+    type_env: &TypeEnvironment,
+    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
     for parsed in snap.parsed_files() {
         if !parsed.diagnostics().is_empty() {
             return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
         }
     }
-    let parsed = snap
-        .parsed_files()
-        .iter()
-        .find(|p| p.source_id() == id)
-        .ok_or("missing user source in the analyzed snapshot")?;
     let names = snap.names();
     if !names.diagnostics().is_empty() {
         return Err(format!("source diagnostics: {:?}", names.diagnostics()));
@@ -111,7 +132,7 @@ pub(super) fn with_source_at<T>(
         snap.sources(),
         &snap.inputs(),
         snap.validated_names().ok_or("names did not validate")?,
-        &type_env,
+        type_env,
     )
     .map_err(message)?;
     if !typed.diagnostics().is_empty() {
@@ -120,7 +141,5 @@ pub(super) fn with_source_at<T>(
     let validated = typed
         .validate()
         .map_err(|_| "incomplete basic Phase 2 facts")?;
-    let typed = validated.types();
-
-    project(parsed.ast(), names, typed)
+    project(&snap, validated.types())
 }

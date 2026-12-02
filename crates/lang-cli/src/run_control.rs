@@ -15,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const REPEATED: usize = 1 << 16;
 const POLL: Duration = Duration::from_millis(10);
 const GRACE: Duration = Duration::from_millis(500);
 static SIGNAL: AtomicUsize = AtomicUsize::new(0);
@@ -25,11 +24,10 @@ extern "C" fn record_signal(signal: libc::c_int) {
     // AtomicUsize is lock-free on both supported native hosts. The handler only
     // records intent; process-group operations belong to the controlling thread.
     let _ = SIGNAL.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |state| {
-        Some(if state == 0 {
-            signal as usize
-        } else {
-            state | REPEATED
-        })
+        Some(lang_cli_kernel::run_control::record_signal_state(
+            state,
+            signal as usize,
+        ))
     });
 }
 
@@ -121,8 +119,8 @@ impl RunControl {
     }
 
     pub(super) fn cancelled(&self) -> Option<i32> {
-        let signal = SIGNAL.load(Ordering::Relaxed) & !REPEATED;
-        (signal != 0).then_some(signal as i32)
+        lang_cli_kernel::run_control::extract_cancelled_signal(SIGNAL.load(Ordering::Relaxed))
+            .map(|signal| signal as i32)
     }
 
     pub(super) fn output(&self, executable: &Path, args: &[OsString]) -> io::Result<RunOutcome> {
@@ -178,17 +176,27 @@ impl RunControl {
                     signal_group(child, signal)?;
                     forwarded = Some(Instant::now());
                 }
-                if !killed
-                    && (SIGNAL.load(Ordering::Relaxed) & REPEATED != 0
-                        || forwarded.is_some_and(|start| start.elapsed() >= GRACE))
-                {
+                let repeated = lang_cli_kernel::run_control::is_repeated_signal(
+                    SIGNAL.load(Ordering::Relaxed),
+                );
+                let grace_elapsed = forwarded.is_some_and(|start| start.elapsed() >= GRACE);
+                if lang_cli_kernel::run_control::should_escalate_sigkill(
+                    killed,
+                    repeated,
+                    grace_elapsed,
+                ) {
                     signal_group(child, libc::SIGKILL)?;
                     killed = true;
                 }
             }
             // Do not reap while descendants may still hold pipes. The unreaped
             // leader reserves the process-group ID until the last possible kill.
-            if out.is_some() && err.is_some() && (forwarded.is_none() || killed) {
+            if lang_cli_kernel::run_control::can_reap_child(
+                out.is_some(),
+                err.is_some(),
+                forwarded.is_some(),
+                killed,
+            ) {
                 match child.try_wait() {
                     Ok(Some(status)) => {
                         return Ok(Output {

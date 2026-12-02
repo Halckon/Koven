@@ -183,3 +183,26 @@ fn unsupported_later_parameter_precedes_an_earlier_source_rejection() {
         assert!(matches!(check(&cfg), Err(Failure::Unsupported(_))));
     }
 }
+
+#[test]
+fn both_consumers_can_share_the_selected_parameter_and_its_full_span() {
+    use koven_offline_kernel::{input as neutral, return_origin::caller};
+
+    let declaration = Span { start: 10, end: 24 };
+    let selected: neutral::ValueParameter = caller::ValueParameter {
+        ty: PAYLOAD,
+        mode: Mode::Own,
+        span: declaration,
+    };
+    let mut cfg = input(vec![usage(Some(1), PAYLOAD, 30)]);
+    cfg.parameters[PAYLOAD] = selected;
+    assert_eq!(
+        check(&cfg),
+        Ok(Outcome::Rejected {
+            code: "L0132",
+            primary: span(30),
+            origin: span(4),
+            parameter: declaration,
+        })
+    );
+}
