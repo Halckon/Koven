@@ -76,6 +76,7 @@ jobs:
             scripts.tests.test_ir1_loans \
             scripts.tests.test_ir1_move_witness \
             scripts.tests.test_ir1_move_witness_replay \
+            scripts.tests.test_ir1_shared_conflict_replay \
             scripts.tests.test_ir1_loop_resources \
             scripts.tests.test_ir1_ownership \
             scripts.tests.test_field_matrix_host \

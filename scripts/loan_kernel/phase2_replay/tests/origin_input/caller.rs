@@ -297,10 +297,8 @@ pub(crate) fn caller_outcome(
             }
             let proof =
                 return_origin::check(&origin).map_err(|e| format!("callee origin: {e:?}"))?;
-            let [first, second] = facts.binding_arguments(wrapper, &binding)?;
-            if first.1.end() > second.1.start() {
-                return Err("reordered argument evaluation is outside the caller input".into());
-            }
+            let actuals = facts.binding_arguments(wrapper, &binding)?;
+            let [first, second] = actuals.by_parameter;
             let argument = |(symbol, span)| -> Result<Argument, String> {
                 let name = facts.symbol_span(symbol)?;
                 let local = owners
@@ -342,7 +340,8 @@ pub(crate) fn caller_outcome(
                 }
             }
             input.events.insert(end.0, Event::End { at: end.1 });
-            caller::check(&proof, &input).map_err(|e| format!("caller: {e:?}"))
+            caller::check_with_order(&proof, &input, actuals.order)
+                .map_err(|e| format!("caller: {e:?}"))
         },
     )
 }
