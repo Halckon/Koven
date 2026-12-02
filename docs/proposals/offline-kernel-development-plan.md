@@ -422,6 +422,8 @@ kovenc check cleanup-live-replacement.ko &&
 
 同一可变根接受新构造值（`ReplaceFresh`）后，先前移动查询从新值继续追踪。给另一根赋值时，原根的消费位置仍然有效。合流处若只有一路消费，则报告这一路的消费实参；若两路在不同位置消费，则返回 `None`。四对源码各用末尾再消费一次构造反例，并逐个检查主区间和先前消费区间。[源码回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)
 
+固定编译器 `5d979638`、`728508a6`、`7c90d95c` 各重放上述八份源码。四个反例均报 L0131，三个有唯一原因的反例均命中内核指出的实参。两臂消费点不同的一例，编译器标出其中一个。四个正例中，替换其他根、替换后在臂内消费两例原生输出分别为 73、81 字节；合流后共同替换和仅在一臂恢复持值两例均因待补全的 codegen facts 退出 2。
+
 从 `scripts/loan_kernel/differential_cases/` 对下列文件运行 `<kovenc> --message-format=json check <文件名>`。用 P0 的两份固定二进制分别重放，二者结果相同。Rust/Python 测试各自检查同一份手写控制流，借用源码位置只用于诊断锚点。档位限于具名词法资源、整值消费和同步 Unit 调用；fresh 样例的循环局部仅抽取每次初始化和同轮消费。
 
 | 输入 | Rust 与 Python 可用性 | 固定编译器的实际结果 |
