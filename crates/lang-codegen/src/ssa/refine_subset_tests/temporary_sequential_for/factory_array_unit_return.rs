@@ -57,7 +57,7 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
 }
 
 #[test]
-fn factory_array_mixed_return_closes_each_of_two_distinct_argument_loans() {
+fn factory_array_mixed_return_closes_each_distinct_argument_loan() {
     const SOURCE: &str = r#"fun make(seed: Int, next: Int): Array<Int> {
     return arrayOf(seed, next, 9)
 }
@@ -74,14 +74,20 @@ fun f(stop: Boolean): Unit {
         .replace("next: Int)", "next: Int, third: Int)")
         .replace("seed, next, 9", "seed, next, third")
         .replace("make(7, 8)", "make(7, 8, 9)");
-    let (lowered, refined) = super::route(&third_argument);
-    assert!(!refined, "three borrowed arguments are outside this slice");
-    crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility control")).unwrap();
+    assert_factory_array_return(&third_argument, true, 3);
+
+    let named = third_argument.replace("make(7, 8, 9)", "make(7, 8, third = 9)");
+    assert_ne!(named, third_argument);
+    assert_factory_array_return(&named, true, 3);
+
+    let reordered = third_argument.replace("make(7, 8, 9)", "make(third = 9, seed = 7, next = 8)");
+    assert_ne!(reordered, third_argument);
+    assert_factory_array_return_with_mapping(&reordered, true, 3, None, Some(&[2, 0, 1]));
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn factory_array_two_borrowed_arguments_emit_once_and_free_on_each_actual_exit() {
+fn factory_array_three_borrowed_arguments_emit_once_and_free_on_each_actual_exit() {
     use crate::{
         native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
@@ -90,31 +96,39 @@ fn factory_array_two_borrowed_arguments_emit_once_and_free_on_each_actual_exit()
     };
     use lang_frontend::name_resolution::SymbolKind;
 
-    const SOURCE: &str = r#"fun make(seed: Int, next: Int): Array<Int> {
+    const SOURCE: &str = r#"fun make(seed: Int, next: Int, third: Int): Array<Int> {
     println("make")
-    return arrayOf(seed, next, 9)
+    return arrayOf(seed, next, third)
 }
 fun f(stop: Boolean): Unit {
-    for (item in make(7, 8)) {
+    for (item in make(third = 9, seed = 7, next = 8)) {
         if (item == 7) { continue }
         if (stop) { return }
-        println("visit")
+        if (item == 8) { println("eight") }
+        if (item == 9) { println("nine") }
     }
 }
 fun main(): Unit { f(true); println("between"); f(false) }"#;
 
-    let unit = UnitSource::analyze("array-two-borrow-arguments-native.ko", SOURCE).unwrap();
-    unit.assert_frontend_clean();
-    let main = unit.declaration("main", SymbolKind::Function);
-    let (lowered, refined) = observe_routing(|| unit.lower_entry(main));
-    assert!(
-        refined.iter().any(|name| name.contains(".f.")),
-        "native proof must execute the ordinary Refine worker: {refined:?}"
-    );
-    let (program, entry) = lowered.unwrap();
-    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-    let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
-    assert_success(&run, b"make\nbetween\nmake\nvisit\nvisit\n");
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("array-three-borrow-arguments-native.ko", SOURCE)
+        } else {
+            UnitSource::analyze("array-three-borrow-arguments-native.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (lowered, refined) = observe_routing(|| unit.lower_entry(main));
+        assert!(
+            refined.iter().any(|name| name.contains(".f.")),
+            "native proof must execute the ordinary Refine worker: {refined:?}"
+        );
+        let (program, entry) = lowered.unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
+        assert_success(&run, b"make\nbetween\nmake\neight\nnine\n");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -217,11 +231,189 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
     assert!(!llvm.is_empty());
 }
 
+#[test]
+fn factory_array_scalar_value_argument_preserves_only_its_real_shared_loan() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource, ssa::refine::observe_routing,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun make(seed: Int, own next: Int): Array<Int> {
+    println("make")
+    return arrayOf(seed, next, 9)
+}
+fun f(stop: Boolean): Unit {
+    for (item in make(7, 8)) {
+        if (item == 7) { continue }
+        if (stop) { return }
+        if (item == 8) { println("eight") }
+        if (item == 9) { println("nine") }
+    }
+}
+fun main(): Unit { f(true); println("between"); f(false) }"#;
+
+    assert_factory_array_return_with_value(SOURCE, true, 2, Some((1, 8)));
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("factory-array-value-argument.ko", SOURCE)
+        } else {
+            UnitSource::analyze("factory-array-value-argument.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = observe_routing(|| unit.lower_entry(main));
+        assert!(routes.iter().any(|name| name.contains(".f.")), "{routes:?}");
+        let (program, entry) = lowered.unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            use crate::native_tests::boxed_enum_tests::{
+                assert_success, run_counted_allocations_in_order,
+            };
+            let run = run_counted_allocations_in_order(&llvm, &[0, 1]);
+            assert_success(&run, b"make\nbetween\nmake\neight\nnine\n");
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert!(!llvm.is_empty());
+    }
+
+    let computed = format!(
+        "fun pick(): Int = 8\n{}",
+        SOURCE.replace("make(7, 8)", "make(7, pick())")
+    );
+    let (lowered, refined) = super::route(&computed);
+    assert!(refined, "the actual closed Value producer migrates");
+    crate::ssa::verify::verify_program(&lowered.unwrap()).unwrap();
+
+    let observed = computed.replace(
+        "fun pick(): Int = 8",
+        r#"fun pick(): Int { println("pick"); return 8 }"#,
+    );
+    assert_ne!(observed, computed);
+    let unit = UnitSource::analyze("factory-array-computed-argument.ko", &observed).unwrap();
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (lowered, routes) = observe_routing(|| unit.lower_entry(main));
+    let (program, entry) = lowered.unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let find = |stem: &str| {
+        module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(stem))
+            .unwrap()
+    };
+    let (worker, pick, factory) = (find(".f."), find(".pick."), find(".make."));
+    assert!(routes.contains(&worker.name), "{routes:?}");
+    use crate::ssa::model::{EntityId, LoanKind, Operation};
+    let calls =
+        |target| {
+            worker.instructions.iter().filter(|i| {
+        matches!(i.operation, Operation::DirectCall { callee, .. } if callee == target)
+    }).collect::<Vec<_>>()
+        };
+    let producers = calls(pick.id);
+    let factories = calls(factory.id);
+    let ([produce], [dispatch]) = (producers.as_slice(), factories.as_slice()) else {
+        panic!("no re-evaluation of scalar producer or array factory");
+    };
+    let Operation::DirectCall { arguments, .. } = &dispatch.operation else {
+        unreachable!()
+    };
+    let [EntityId::Loan(seed), value @ EntityId::Value(_)] = arguments.as_slice() else {
+        panic!("exact Borrow and Value formal ABI");
+    };
+    assert_eq!(produce.results.as_slice(), [*value]);
+    assert_eq!(produce.block, dispatch.block);
+    let sequence = worker
+        .block(dispatch.block)
+        .unwrap()
+        .instructions
+        .iter()
+        .map(|&id| worker.instruction(id).unwrap())
+        .collect::<Vec<_>>();
+    let position = |id| sequence.iter().position(|i| i.id == id).unwrap();
+    let begin = sequence
+        .iter()
+        .position(|i| {
+            matches!(
+                i.operation,
+                Operation::BorrowBegin {
+                    kind: LoanKind::Shared,
+                    ..
+                }
+            ) && i.results.as_slice() == [EntityId::Loan(*seed)]
+        })
+        .unwrap();
+    let end = sequence
+        .iter()
+        .enumerate()
+        .filter_map(|(n, i)| (i.operation == Operation::BorrowEnd { loan: *seed }).then_some(n))
+        .collect::<Vec<_>>();
+    assert_eq!(end.len(), 1);
+    assert!(
+        begin < position(produce.id)
+            && position(produce.id) < position(dispatch.id)
+            && position(dispatch.id) < end[0]
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        use crate::native_tests::boxed_enum_tests::{
+            assert_success, run_counted_allocations_in_order,
+        };
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0, 1]),
+            b"pick\nmake\nbetween\npick\nmake\neight\nnine\n",
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    assert!(!llvm.is_empty());
+
+    let opaque = computed.replace(
+        "fun pick(): Int = 8",
+        "fun other(): Int = 8\nfun pick(): Int = other()",
+    );
+    assert_ne!(opaque, computed);
+    let (lowered, refined) = super::route(&opaque);
+    assert!(
+        !refined,
+        "a nested unknown producer is outside the closed scalar proof"
+    );
+    crate::ssa::verify::verify_program(&lowered.expect("valid Compatibility control")).unwrap();
+}
+
 fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: usize) {
+    assert_factory_array_return_with_value(source_text, mixed, argument_count, None);
+}
+
+fn assert_factory_array_return_with_value(
+    source_text: &str,
+    mixed: bool,
+    argument_count: usize,
+    value_argument: Option<(usize, i128)>,
+) {
+    assert_factory_array_return_with_mapping(
+        source_text,
+        mixed,
+        argument_count,
+        value_argument,
+        None,
+    );
+}
+
+fn assert_factory_array_return_with_mapping(
+    source_text: &str,
+    mixed: bool,
+    argument_count: usize,
+    value_argument: Option<(usize, i128)>,
+    lexical_to_formal: Option<&[usize]>,
+) {
     use super::super::routing::from_same_producer;
     use crate::ssa::{
         borrow_memory_test_support::borrowed_cleanup_carrier::instructions,
-        model::{EntityId, LoanKind, Operation, TerminatorKind},
+        model::{EntityId, LoanKind, Operation, ScalarConstant, TerminatorKind},
         refine::observe_routing,
         unit_lower::lower_scalar_unit_with_entry,
         unit_lower_test_support::{analyze, declaration, parsed},
@@ -256,15 +448,42 @@ fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: u
         panic!("actual factory application");
     };
     assert_eq!(arguments.len(), argument_count);
+    if let Some(expected) = lexical_to_formal {
+        let mut actual = typed
+            .types()
+            .call(provider)
+            .unwrap()
+            .arguments()
+            .iter()
+            .map(|argument| (argument.argument_index(), argument.parameter_index()))
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            expected.iter().copied().enumerate().collect::<Vec<_>>()
+        );
+    }
     let end_facts: Vec<_> = owned
         .ownership()
         .direct_call_loan_ends()
         .iter()
         .filter(|end| end.point() == UnitDropPoint::CallReturn(provider))
         .collect();
-    assert_eq!(end_facts.len(), argument_count);
-    for argument in arguments {
+    let loan_count = argument_count - usize::from(value_argument.is_some());
+    assert_eq!(end_facts.len(), loan_count);
+    for (ordinal, argument) in arguments.iter().enumerate() {
         let id = UnitExpressionId::new(provider.source_unit(), argument.value);
+        if value_argument.is_some_and(|(slot, _)| slot == ordinal) {
+            assert!(end_facts.iter().all(|end| end.loan().argument() != id));
+            assert!(
+                owned
+                    .ownership()
+                    .loans()
+                    .iter()
+                    .all(|loan| { loan.call() != provider || loan.argument() != id })
+            );
+            continue;
+        }
         let [end] = end_facts
             .iter()
             .copied()
@@ -385,17 +604,56 @@ fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: u
         unreachable!()
     };
     assert_eq!(arguments.len(), argument_count);
-    let argument_loans: Vec<_> = arguments
-        .iter()
-        .map(|argument| match argument {
-            EntityId::Loan(loan) => *loan,
-            _ => panic!("real short Borrow argument"),
-        })
-        .collect();
-    let distinct: std::collections::BTreeSet<_> = argument_loans.iter().copied().collect();
-    assert_eq!(distinct.len(), argument_count);
     let prefix = instructions(f, call.block).unwrap();
     let dispatch = prefix.iter().position(|inst| inst.id == call.id).unwrap();
+    let mut argument_loans = Vec::new();
+    for (ordinal, argument) in arguments.iter().enumerate() {
+        if let Some((_, expected)) = value_argument.filter(|(slot, _)| *slot == ordinal) {
+            assert!(matches!(argument, EntityId::Value(_)));
+            let [provided] = prefix[..dispatch]
+                .iter()
+                .filter(|inst| inst.results.as_slice() == [*argument])
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual Value operand before dispatch");
+            };
+            assert_eq!(
+                provided.operation,
+                Operation::Constant(ScalarConstant::Integer(expected))
+            );
+        } else {
+            let EntityId::Loan(loan) = *argument else {
+                panic!("real short Borrow argument");
+            };
+            argument_loans.push(loan);
+        }
+    }
+    if let Some(expected) = lexical_to_formal {
+        let emitted = prefix[..dispatch]
+            .iter()
+            .filter_map(|instruction| {
+                match (&instruction.operation, instruction.results.as_slice()) {
+                    (
+                        Operation::BorrowBegin {
+                            kind: LoanKind::Shared,
+                            ..
+                        },
+                        [EntityId::Loan(loan)],
+                    ) if argument_loans.contains(loan) => Some(*loan),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            emitted,
+            expected
+                .iter()
+                .map(|&formal| argument_loans[formal])
+                .collect::<Vec<_>>()
+        );
+    }
+    let distinct: std::collections::BTreeSet<_> = argument_loans.iter().copied().collect();
+    assert_eq!(distinct.len(), loan_count);
     let (open, root) = prefix
         .iter()
         .enumerate()

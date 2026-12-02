@@ -176,7 +176,6 @@ impl Source<'_> {
         target: ExpressionId,
         value: ExpressionId,
         slots: &Slots,
-        prior: &[Step],
     ) -> Result<Op, String> {
         let assignment = self
             .typed
@@ -193,23 +192,7 @@ impl Source<'_> {
         {
             return Err("requires a direct same-type replacement on a root slot".into());
         }
-        // Init 不能表示覆盖仍存活值时的旧值析构。只接受同块内该槽最后一次操作是 Own 移交的赋值。
-        let handed_off = prior.iter().rev().find_map(|step| match &step.op {
-            Op::Init(owner) if *owner == local => Some(false),
-            Op::CallUnit { callee, arguments }
-                if arguments.iter().any(|arg| arg.local == local) =>
-            {
-                Some(slots.callees[*callee].1.mode == Mode::Own)
-            }
-            _ => None,
-        });
-        if handed_off != Some(true) {
-            return Err(
-                "replacement requires a preceding Own handoff of this slot in the same block"
-                    .into(),
-            );
-        }
-        Ok(Op::Init(local))
+        Ok(Op::ReplaceFresh(local))
     }
 
     fn call_step(&self, expr: ExpressionId, slots: &mut Slots) -> Result<Option<Op>, String> {
@@ -272,7 +255,7 @@ impl Source<'_> {
                     operator: AssignmentOperator::Assign,
                     value,
                     ..
-                } => Some(self.assign(*expression, *target, *value, slots, steps)?),
+                } => Some(self.assign(*expression, *target, *value, slots)?),
                 Expression::Call { .. } => self.call_step(*expression, slots)?,
                 _ => return Err("unsupported expression in a normal cleanup path".into()),
             },

@@ -3,6 +3,7 @@
 #[allow(dead_code, unused_imports)]
 #[path = "../tests/cleanup_input/mod.rs"]
 mod cleanup_input;
+#[allow(dead_code, reason = "示例与集成测试复用宿主，测试还会单独调用快照入口")]
 #[path = "../tests/host/mod.rs"]
 mod host;
 
@@ -37,7 +38,7 @@ fn witness() -> Result<String, String> {
     let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut program = String::from("fun main(): Unit {\n");
     if from_main {
-        let spans = cleanup_input::scoped_main_output_literals(&source, &function)?;
+        let spans = cleanup_input::scoped_main_output_literals(&source, &path, &function)?;
         append_literals(&mut program, &source, &spans)?;
     } else {
         let paths = cleanup_input::scoped_output_literals(&source, &function)?;

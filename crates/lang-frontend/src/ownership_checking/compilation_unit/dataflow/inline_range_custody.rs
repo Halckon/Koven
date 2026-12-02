@@ -34,6 +34,15 @@ pub(super) struct Upstream {
     pub(super) begin: Span,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct IterationGuard {
+    pub(super) control: UnitExpressionId,
+    pub(super) condition: UnitExpressionId,
+    pub(super) span: Span,
+}
+
+type IterationJump = (Span, Span, Option<ExpressionId>, Option<IterationGuard>);
+
 impl Checker<'_> {
     pub(super) fn inline_range_scope(
         &self,
@@ -250,7 +259,7 @@ impl Checker<'_> {
         source: ExpressionId,
         carrier: ExpressionId,
         body: StatementId,
-    ) -> Option<Scope> {
+    ) -> Option<(Scope, Option<IterationGuard>)> {
         use crate::{
             parser::{ForBinding, Statement},
             type_checking::{IterationProvider, UnitSequentialIterationBinding, UnitStatementId},
@@ -318,7 +327,7 @@ impl Checker<'_> {
                 self.is_nothing_expression(self.unit_expression(expr))
             })
         });
-        let valued_tail = if let Some((_, _, Some(value))) = stop {
+        let valued_tail = if let Some((_, _, Some(value), _)) = stop {
             let tail = index.valued_iteration_tail(statement)?;
             if self
                 .typed
@@ -364,23 +373,25 @@ impl Checker<'_> {
             || !index.allows_direct_iteration(
                 ast.expressions().get(carrier).ok()?.span(),
                 statement_node.span(),
-                stop.map(|(choice, jump, _)| (choice, jump)),
+                stop.map(|(choice, jump, _, _)| (choice, jump)),
                 valued_tail,
+                stop.and_then(|(_, _, _, guard)| guard.map(|guard| guard.span)),
             )
         {
             return None;
         }
-        self.inline_range_carrier(carrier, Destination::Iteration, None)
+        let scope = self.inline_range_carrier(carrier, Destination::Iteration, None)?;
+        Some((scope, stop.and_then(|(_, _, _, guard)| guard)))
     }
 
-    // The existing tail jump may break, continue, or return. The only supported
-    // prefix jump is a bare continue with no else before the proved consumer.
-    // Both require a typed Boolean name and no other branch evaluation.
+    // A tail jump may break, continue, or return. Before the consumer, only
+    // bare continue or bare return is admitted, without an else.
+    // The prefix bare return can also use a proved Boolean comparison.
     fn inline_range_iteration_jump(
         &self,
         statement: StatementId,
-        prefix_continue: bool,
-    ) -> Option<(Span, Span, Option<ExpressionId>)> {
+        prefix_jump: bool,
+    ) -> Option<IterationJump> {
         use crate::parser::Statement;
         let ast = self.parsed.ast();
         let Statement::Expression { expression } = ast.statements().get(statement).ok()?.payload()
@@ -397,19 +408,36 @@ impl Checker<'_> {
         else {
             return None;
         };
-        let condition_node = ast.expressions().get(*condition).ok()?;
+        let control = *expression;
         let condition_ty = self
             .typed
             .expression_type(self.unit_expression(*condition))?;
-        if !matches!(condition_node.payload(), Expression::Name)
-            || self.reference_symbol(condition_node.span()).is_none()
-            || self.typed.types().get(condition_ty)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
-        {
-            return None;
+        // Resolve the actual name, but keep the authored If and jump spans
+        // below: those still select the original iteration cleanup edge.
+        let mut condition_node = ast.expressions().get(*condition).ok()?;
+        while let Expression::Group { expression } = condition_node.payload() {
+            condition_node = ast.expressions().get(*expression).ok()?;
         }
+        let named = matches!(condition_node.payload(), Expression::Name)
+            && self.reference_symbol(condition_node.span()).is_some()
+            && self.typed.types().get(condition_ty)
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean));
+        let guard = if named {
+            None
+        } else {
+            if !prefix_jump {
+                return None;
+            }
+            let candidate = self.exact_true_comparison_guard(*condition)?;
+            let condition_node = ast.expressions().get(*condition).ok()?;
+            Some(IterationGuard {
+                control: self.unit_expression(control),
+                condition: candidate.guard,
+                span: condition_node.span(),
+            })
+        };
         let jump_arm = if let Some(other) = else_branch {
-            if prefix_continue
+            if prefix_jump
                 || !matches!(ast.statements().get(*then_branch).ok()?.payload(),
                 Statement::ControlBody { elements } if elements.is_empty())
             {
@@ -431,7 +459,15 @@ impl Checker<'_> {
             return None;
         };
         let jump = ast.expressions().get(*expression).ok()?;
-        if prefix_continue && !matches!(jump.payload(), Expression::Continue { .. }) {
+        if guard.is_some() && !matches!(jump.payload(), Expression::Return { value: None, .. }) {
+            return None;
+        }
+        if prefix_jump
+            && !matches!(
+                jump.payload(),
+                Expression::Continue { .. } | Expression::Return { value: None, .. }
+            )
+        {
             return None;
         }
         let valued = match jump.payload() {
@@ -450,7 +486,7 @@ impl Checker<'_> {
             | Expression::Continue { .. } => None,
             _ => return None,
         };
-        Some((choice.span(), jump.span(), valued))
+        Some((choice.span(), jump.span(), valued, guard))
     }
 
     fn inline_range_int_entry_parameter(

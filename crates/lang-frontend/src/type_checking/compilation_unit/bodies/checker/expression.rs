@@ -2,13 +2,14 @@
 
 use crate::{
     ast::ExpressionId,
-    diagnostic::codes,
+    diagnostic::{Diagnostic, Severity, codes},
     name_resolution::SourceUnitId,
     parser::{Expression, LiteralKind, StringPart},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitCallableSignature,
-        UnitDisplayTarget, UnitInterpolationPart, UnitTypeId, UnitTypeKind, display,
+        BuiltinType, CompilationUnitTypeError, ExpressionUse, TypeCheckingError,
+        UnitCallableSignature, UnitDisplayTarget, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
+        display,
     },
 };
 
@@ -34,6 +35,30 @@ impl BodyChecker<'_> {
             ty,
             self.names.builtin_display_declaration(),
         )
+    }
+
+    pub(super) fn is_builtin_result_value(&self, ty: UnitTypeId) -> bool {
+        let types = self.signatures.types();
+        let root = match types.get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => types.get(*root),
+            other => other,
+        };
+        matches!(root, Some(UnitTypeKind::Nominal { declaration, .. })
+            if Some(*declaration) == self.names.builtin_result_declaration())
+    }
+
+    fn emit_discarded_result(&mut self, span: Span) -> Result<(), CompilationUnitTypeError> {
+        let code = codes::catalog()?.resolve(codes::DISCARDED_RESULT)?;
+        let mut diagnostic = Diagnostic::new(
+            self.sources,
+            Severity::Error,
+            code,
+            "Result value must be used",
+            span,
+        )?;
+        diagnostic.add_help("propagate with `?`, handle with `when`, or bind to a local `val`")?;
+        self.diagnostics.push(diagnostic);
+        Ok(())
     }
 
     fn display_target(
@@ -198,6 +223,13 @@ impl BodyChecker<'_> {
             Some(expectation) => expectation.context_for(self, &payload)?,
             None => None,
         };
+        // Group and control arms carry the discard context to their result expressions.
+        let check_discard = !matches!(
+            payload,
+            Expression::Group { .. } | Expression::If { .. } | Expression::When { .. }
+        ) && (self.expression_use(source, expression)
+            == ExpressionUse::Statement
+            || matches!(expectation, Some(ExpressionExpected::UnitLambdaTail(_))));
         // A grouped operand forwards the same context without keeping another
         // full payload dispatch frame on the stack.
         let mut result = if let Expression::Group { expression: inner } = payload {
@@ -226,6 +258,10 @@ impl BodyChecker<'_> {
             )?
         };
         // A non-completing expression retains its static shape but delivers no value.
+        if result.falls_through && check_discard && self.is_builtin_result_value(result.ty) {
+            self.emit_discarded_result(span)?;
+            result.ty = self.error_type();
+        }
         if result.falls_through
             && let Some(expectation) = expected.map(ExpressionExpected::Canonical).or(expectation)
         {
@@ -383,6 +419,7 @@ impl BodyChecker<'_> {
                 expected_span,
                 return_type,
                 normal_writes,
+                matches!(expectation, Some(ExpressionExpected::UnitLambdaTail(_))),
             )?,
             Expression::If {
                 condition,
@@ -399,6 +436,7 @@ impl BodyChecker<'_> {
                 expected,
                 expected_span,
                 return_type,
+                matches!(expectation, Some(ExpressionExpected::UnitLambdaTail(_))),
             )?,
             Expression::When {
                 keyword_span,
@@ -413,6 +451,7 @@ impl BodyChecker<'_> {
                 expected,
                 expected_span,
                 return_type,
+                matches!(expectation, Some(ExpressionExpected::UnitLambdaTail(_))),
             )?,
             Expression::Lambda {
                 move_span,

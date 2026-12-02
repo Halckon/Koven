@@ -37,11 +37,19 @@ pub(super) fn allow(context: Context<'_, '_>) {
         )
     {
         controls.insert(shape.control.index());
+        if let Some(control) = shape
+            .preceding
+            .and_then(|first| first.break_)
+            .map(|row| row.control)
+        {
+            controls.insert(control.index());
+        }
     }
 }
 
 #[derive(Clone, Copy)]
 struct Shape {
+    preceding: Option<PrecedingProvider>,
     scope: StatementId,
     iteration: StatementId,
     body: StatementId,
@@ -50,6 +58,22 @@ struct Shape {
     condition: ExpressionId,
     reads: [ExpressionId; 3],
     tail_continue: Option<ExpressionId>,
+}
+
+#[derive(Clone, Copy)]
+struct PrecedingProvider {
+    break_: Option<PrecedingBreak>,
+    iteration: StatementId,
+    body: StatementId,
+    source: ExpressionId,
+    read: ExpressionId,
+}
+
+#[derive(Clone, Copy)]
+struct PrecedingBreak {
+    control: ExpressionId,
+    condition: ExpressionId,
+    jump: ExpressionId,
 }
 
 fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape> {
@@ -61,8 +85,10 @@ fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape>
     let Statement::Block { elements } = ast.statements().get(scope).ok()?.payload() else {
         return None;
     };
-    let [binder, iteration, later] = elements.as_slice() else {
-        return None;
+    let (binder, preceding, iteration, later) = match elements.as_slice() {
+        [binder, iteration, later] => (binder, None, iteration, later),
+        [binder, first, iteration, later] => (binder, Some(*first), iteration, later),
+        _ => return None,
     };
     if local_if::binding_marker(file, *binder) != Some(fact.marker_span()) {
         return None;
@@ -106,7 +132,65 @@ fn shape(file: &ParsedFile, scope: StatementId, fact: &Binding) -> Option<Shape>
     };
     let (yes, tail_continue) = arm(*then_branch, true)?;
     let (no, _) = arm(*no, false)?;
+    let preceding = if let Some(iteration) = preceding {
+        let Statement::For { source, body, .. } = ast.statements().get(iteration).ok()?.payload()
+        else {
+            return None;
+        };
+        let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let (observed, break_) = match elements.as_slice() {
+            [observed] => (*observed, None),
+            [observed, control] => {
+                let control = read(*control)?;
+                let Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: None,
+                    ..
+                } = ast.expressions().get(control).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Statement::ControlBody { elements } =
+                    ast.statements().get(*then_branch).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                let jump = read(*only)?;
+                if !matches!(
+                    ast.expressions().get(jump).ok()?.payload(),
+                    Expression::Break { .. }
+                ) {
+                    return None;
+                }
+                (
+                    *observed,
+                    Some(PrecedingBreak {
+                        control,
+                        condition: *condition,
+                        jump,
+                    }),
+                )
+            }
+            _ => return None,
+        };
+        Some(PrecedingProvider {
+            break_,
+            iteration,
+            body: *body,
+            source: *source,
+            read: read(observed)?,
+        })
+    } else {
+        None
+    };
     Some(Shape {
+        preceding,
         scope,
         iteration: *iteration,
         body: *body,
@@ -231,10 +315,75 @@ fn admitted(
                 return None;
             }
         }
-        let proof = index
+        let evidence = index
             .loop_evidence
-            .get_or_init(|| owned.named_range_observer_continuations())
-            .get(&stmt(shape.iteration))?;
+            .get_or_init(|| owned.named_range_observer_continuations());
+        let proof = evidence.get(&stmt(shape.iteration))?;
+        if let Some(first) = shape.preceding {
+            // A shared descriptor does not make these the same provider.
+            // The first Break and second Continue are each certified below.
+            if first.source == shape.source {
+                return None;
+            }
+            symbol(first.source, fact.binding())?;
+            if let Some(branch) = first.break_
+                && (typed
+                    .expression_type(id(branch.condition))
+                    .and_then(|ty| typed.types().get(ty))
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+                    || typed
+                        .expression_type(id(branch.control))
+                        .and_then(|ty| typed.types().get(ty))
+                        != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                    || !matches!(
+                        ast.expressions().get(branch.condition).ok()?.payload(),
+                        Expression::Name
+                    ))
+            {
+                return None;
+            }
+            let element = evidence
+                .get(&stmt(first.iteration))?
+                .preceding_provider_element(
+                    fact.binding(),
+                    id(first.source),
+                    stmt(first.body),
+                    stmt(shape.scope),
+                    ast.statements().get(shape.scope).ok()?.span(),
+                    first.break_.map(|branch| id(branch.jump)),
+                )?;
+            let Expression::Call { arguments, .. } =
+                ast.expressions().get(first.read).ok()?.payload()
+            else {
+                return None;
+            };
+            let [source] = arguments.as_slice() else {
+                return None;
+            };
+            symbol(source.value, element)?;
+            let call = typed.call(id(first.read))?;
+            let [arg] = call.arguments() else {
+                return None;
+            };
+            if call.aborts()
+                || call.receiver().is_some()
+                || !matches!(call.target(), UnitCallTarget::Declaration(_))
+                || call.result_source() != CallableResultSource::Owned
+                || typed.types().get(call.return_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || typed.types().get(arg.parameter_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                || typed.expression_type(id(source.value)) != Some(arg.parameter_type())
+                || arg.argument_index() != 0
+                || arg.parameter_index() != 0
+                || !matches!(arg.mode(), ParameterMode::Borrow | ParameterMode::Value)
+                || arg.crosses_thread()
+                || source.mode_marker.is_some()
+                || source.named_prefix.is_some()
+            {
+                return None;
+            }
+        }
         proof
             .matches(
                 fact.binding(),

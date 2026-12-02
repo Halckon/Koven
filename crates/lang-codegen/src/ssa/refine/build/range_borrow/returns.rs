@@ -110,15 +110,7 @@ impl Builder<'_, '_> {
                     })
                 });
                 let source = forwarded_entry
-                    .or_else(|| {
-                        self.inputs
-                            .owned
-                            .borrow_results()
-                            .forwarded_source_loans()
-                            .iter()
-                            .find(|source| source.call() == id)
-                            .copied()
-                    })
+                    .or_else(|| self.inputs.forwarded_source(id).copied())
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, node_span))?;
                 let entry_loan = if forwarded_entry.is_some() {
                     Some(

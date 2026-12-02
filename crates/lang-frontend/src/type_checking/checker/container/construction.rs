@@ -21,10 +21,10 @@ impl Checker<'_> {
                 "list-form container construction accepts at most one type argument",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            let falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through,
             });
         }
         if let Some(invalid) = arguments
@@ -57,6 +57,7 @@ impl Checker<'_> {
                 .map(|(_, element)| element)
         });
         let mut reachable = true;
+        let mut falls_through = true;
         let element = if let Some(element) = explicit.or(contextual) {
             element
         } else if let Some(first) = arguments.first() {
@@ -75,6 +76,7 @@ impl Checker<'_> {
             } else {
                 self.check_pending_operand(first.value, None, None, &mut reachable)?
             };
+            falls_through &= first_result.falls_through;
             if self.is_builtin(first_result.ty, BuiltinType::Nothing)
                 || matches!(self.kind(first_result.ty), TypeKind::Nullable(inner) if self.is_builtin(*inner, BuiltinType::Nothing))
             {
@@ -102,9 +104,11 @@ impl Checker<'_> {
                 valid &= !self.is_error(element);
                 continue;
             }
-            valid &= !self
-                .check_pending_operand(argument.value, Some(element), None, &mut reachable)
-                .map(|result| self.is_error(result.ty))?;
+            let result = self.check_loop_paths(falls_through, true, |checker| {
+                checker.check_pending_operand(argument.value, Some(element), None, &mut reachable)
+            })?;
+            falls_through &= result.falls_through;
+            valid &= !self.is_error(result.ty);
         }
         if arguments
             .iter()
@@ -112,6 +116,7 @@ impl Checker<'_> {
         {
             valid = false;
         }
+        self.note_pending_exit(call.expression, reachable);
         self.finish_container_construction(
             call,
             CheckedConstruction {
@@ -120,6 +125,7 @@ impl Checker<'_> {
                 element,
                 modes: vec![ParameterMode::Value; arguments.len()],
                 valid,
+                falls_through,
             },
         )
     }
@@ -142,10 +148,10 @@ impl Checker<'_> {
                 "core container construction requires exactly one type argument",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            let falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through,
             });
         }
         let element = self.resolve_type_ref(type_arguments[0])?;
@@ -159,13 +165,14 @@ impl Checker<'_> {
                 (ContainerConstructionKind::EmptyMutableList, Vec::new())
             }
         };
+        let mut falls_through = true;
         if arguments.len() != modes.len() {
             self.emit(
                 self.invalid_container_construction_code,
                 "core container construction has the wrong number of arguments",
                 call_span,
             )?;
-            self.check_call_operands(callee, arguments)?;
+            falls_through = self.check_call_operands(call.expression, callee, arguments)?;
             valid = false;
         } else {
             let int = self.builtin(BuiltinType::Int);
@@ -194,10 +201,18 @@ impl Checker<'_> {
                     valid = false;
                 }
                 let expected = if index == 0 { int } else { initializer };
-                valid &= !self
-                    .check_pending_operand(argument.value, Some(expected), None, &mut reachable)
-                    .map(|result| self.is_error(result.ty))?;
+                let result = self.check_loop_paths(falls_through, true, |checker| {
+                    checker.check_pending_operand(
+                        argument.value,
+                        Some(expected),
+                        None,
+                        &mut reachable,
+                    )
+                })?;
+                falls_through &= result.falls_through;
+                valid &= !self.is_error(result.ty);
             }
+            self.note_pending_exit(call.expression, reachable);
         }
         self.finish_container_construction(
             call,
@@ -207,6 +222,7 @@ impl Checker<'_> {
                 element,
                 modes,
                 valid,
+                falls_through,
             },
         )
     }
@@ -225,7 +241,7 @@ impl Checker<'_> {
         {
             return Ok(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: construction.falls_through,
             });
         }
         let constructor = Self::container_constructor(construction.container);
@@ -244,7 +260,7 @@ impl Checker<'_> {
             ));
         Ok(ExprCheck {
             ty: container_type,
-            falls_through: true,
+            falls_through: construction.falls_through,
         })
     }
 }

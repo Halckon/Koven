@@ -1,6 +1,9 @@
 use super::python_replay::verify_flags;
 use super::{block, fixture};
-use koven_offline_kernel::cleanup::{FlagWrite, ReturnFlagPlan, return_flags};
+use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
+use koven_offline_kernel::cleanup::{
+    FlagWrite, OwnerResources, ResourceId, ReturnFlagPlan, return_flags,
+};
 use koven_offline_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span};
 use koven_offline_kernel::{graph, ownership};
 
@@ -115,4 +118,142 @@ fn the_ir2_verifier_reports_its_transfer_boundary() {
         verify_flags(&input, &generate(&input)),
         "IR2_UNSUPPORTED_TRANSFER: 旧析构校验器尚不支持 Transfer"
     );
+}
+
+#[test]
+fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
+    let consume = |local, start| {
+        let span = Span {
+            start,
+            end: start + 1,
+        };
+        (
+            Op::CallUnit {
+                callee: 0,
+                arguments: vec![Argument { local, span }],
+            },
+            start,
+        )
+    };
+    let mut input = fixture(vec![
+        block(&[(Op::Init(0), 1), (Op::Init(1), 5)], Edge::Branch(1, 2)),
+        block(&[consume(0, 10)], Edge::Goto(3)),
+        block(&[consume(1, 30)], Edge::Goto(3)),
+        block(&[], Edge::Return),
+    ]);
+    input.callees.push(vec![Parameter {
+        ty: 0,
+        mode: Mode::Own,
+    }]);
+
+    let site = |owner| ResourceId {
+        block: 0,
+        init_index: owner,
+    };
+    let event = |step, statement, owner, disposition| Event {
+        step,
+        statement,
+        owner,
+        disposition,
+        instance: Instance {
+            site: site(owner),
+            occurrence: 1,
+        },
+    };
+    let own = |statement, owner| event(1, statement, owner, Disposition::Own { argument: 0 });
+    let at_return = |owner| event(2, 0, owner, Disposition::Return);
+    let check = |input: &Input, left, right, optional: &[usize]| {
+        assert_eq!(
+            all_returns(input).unwrap(),
+            [(vec![0, 1, 3], left), (vec![0, 2, 3], right)].into()
+        );
+        let plan = generate(input);
+        let guards = optional
+            .iter()
+            .map(|&owner| OwnerResources {
+                owner,
+                always_owned: false,
+                origins: [site(owner)].into(),
+            })
+            .collect();
+        assert_eq!(plan.returns, [(3, guards)].into());
+        assert_eq!(plan.flags, optional.iter().copied().collect());
+        assert_eq!(verify_flags(input, &plan), "accept");
+    };
+
+    // 每臂只交付一个。共同出口逆声明序检查两个条件槽，每条路径只清理剩下的一个。
+    check(
+        &input,
+        vec![own(0, 0), at_return(1)],
+        vec![own(0, 1), at_return(0)],
+        &[1, 0],
+    );
+
+    // 两臂都交付两个。共同出口都为空，只有完整事件序列能区分两次调用的次序。
+    input.blocks[1] = block(&[consume(0, 10), consume(1, 20)], Edge::Goto(3));
+    input.blocks[2] = block(&[consume(1, 30), consume(0, 40)], Edge::Goto(3));
+    check(
+        &input,
+        vec![own(0, 0), own(1, 1)],
+        vec![own(0, 1), own(1, 0)],
+        &[],
+    );
+}
+
+#[test]
+fn joined_old_origins_and_post_replacement_flag_survive_later_branches() {
+    let input = fixture(vec![
+        block(&[(Op::Init(1), 1)], Edge::Branch(1, 2)),
+        block(&[(Op::ReplaceFresh(1), 4)], Edge::Goto(3)),
+        block(&[], Edge::Goto(3)),
+        block(&[(Op::ReplaceFresh(1), 10)], Edge::Branch(4, 5)),
+        block(&[(Op::Move(1), 16)], Edge::Goto(5)),
+        block(&[(Op::ReplaceFresh(1), 20)], Edge::Branch(6, 7)),
+        block(&[(Op::Move(1), 24)], Edge::Goto(7)),
+        block(&[], Edge::Return),
+    ]);
+    let site = |block| ResourceId {
+        block,
+        init_index: 0,
+    };
+    let mut plan = generate(&input);
+    let old = &plan.overwrites[&(3, 0)];
+    assert!(old.always_owned);
+    assert_eq!(old.origins, [site(0), site(1)].into());
+    let later = &plan.overwrites[&(5, 0)];
+    assert!(!later.always_owned);
+    assert_eq!(later.origins, [site(3)].into());
+    let returned = &plan.returns[&7][0];
+    assert!(!returned.always_owned);
+    assert_eq!(returned.origins, [site(5)].into());
+    assert_eq!(verify_flags(&input, &plan), "accept");
+    assert_eq!(
+        plan.writes.remove(&5).unwrap(),
+        [FlagWrite {
+            statement: 0,
+            owner: 1,
+            owned: true
+        }]
+    );
+    assert_eq!(
+        verify_flags(&input, &plan),
+        "LEAK_ON_RETURN: 7 返回时 MoveOnly 局部 1 未消费也未析构"
+    );
+}
+
+#[test]
+fn the_ir2_bridge_rejects_an_extra_drop_outside_any_replacement_site() {
+    let input = fixture(vec![block(
+        &[(Op::Init(1), 1), (Op::ReplaceFresh(1), 8)],
+        Edge::Return,
+    )]);
+    for key in [(0, 2), (99, 0), (0, 0)] {
+        let mut plan = generate(&input);
+        plan.overwrites
+            .insert(key, plan.overwrites[&(0, 1)].clone());
+        assert!(
+            std::panic::catch_unwind(|| verify_flags(&input, &plan)).is_err(),
+            "{key:?}"
+        );
+    }
 }

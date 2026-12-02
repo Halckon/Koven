@@ -27,7 +27,7 @@ pub(in super::super) fn scoped_output_literals(
 }
 
 fn project(source: &str, target: &str) -> Result<(Input, Outputs), String> {
-    with_guarded_body(source, target, |facts, _, guard, body| {
+    with_guarded_body(source, None, target, |facts, _, guard, body| {
         project_body(facts, guard, body, source.len())
     })
 }

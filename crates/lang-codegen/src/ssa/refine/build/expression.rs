@@ -189,6 +189,9 @@ impl Builder<'_, '_> {
             .map(Some);
         }
         if typed.aggregate_projection(id).is_some() {
+            if self.inputs.indexed_copy_field(id).is_some() {
+                return self.lower_indexed_copy_field(expression, span).map(Some);
+            }
             if self.is_enum_projection(expression) {
                 return self.enum_projection(expression, span).map(Some);
             }
