@@ -249,6 +249,294 @@ fn contextual_box_rc_loop_construction_and_assignment_parity() {
 }
 
 #[test]
+fn construction_recovery_bottom_non_null_assert_and_text_primitive_recovery_parity() {
+    let ok = "value class Point(val x: Int)
+              fun takePoint(p: Point, n: Int): Int = n
+              fun takeInt(a: Int, b: Int): Int = b
+              fun deadBreakAfterNominal(): Int {
+                  loop { val n = takePoint(Point(return 1), break) }
+              }
+              fun deadBreakAfterBottomAssert(): Int {
+                  val x: Nothing? = null
+                  loop { val n = takeInt(x!!, break) }
+              }
+              fun bottomAssertDiverges(): Int {
+                  val x: Nothing? = null
+                  val v = x!!
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let recovery = "fun invalidBoxDiverging(): Int {
+                        val b = Box(return 1)
+                    }
+                    fun invalidRcDiverging(): Int {
+                        val r = Rc(return 2)
+                    }
+                    fun invalidBoxCompleting(): Int {
+                        val b = Box(1)
+                    }";
+    assert_eq!(
+        single_diagnostic_codes(recovery),
+        ["L0117", "L0125", "L0117", "L0088"]
+    );
+
+    let mut sources = SourceMap::new();
+    let text_prim = "fun deadBreakArity(): Int {
+                         loop { val n = textByteLength(return 1, break) }
+                     }
+                     fun deadBreakTypeArgs(): Int {
+                         loop { val n = textByteLength<Int>(return 2) }
+                     }
+                     fun reachableBreakArity(): Int {
+                         loop { val n = textByteLength(\"ok\", break) }
+                     }";
+    let source = sources
+        .add_source("single_text_prim.ko", text_prim)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_text_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(codes, ["L0121", "L0091", "L0121", "L0088"]);
+}
+
+#[test]
+fn failed_calls_constructions_and_map_factory_recovery_parity() {
+    let diverging = "value class Point(val x: Int)
+                     fun one(a: Int): Int = a
+                     fun over(a: Int, b: Int): Int = a + b
+                     fun over(a: String, b: String): Int = 0
+                     fun <T> id(x: T): T = x
+                     fun badCallee(): Int {
+                         val x = 1
+                         x(return 1)
+                     }
+                     fun badArity(): Int {
+                         one(return 1, 2)
+                     }
+                     fun badOverload(): Int {
+                         over(return 1, true)
+                     }
+                     fun badGenericArity(): Int {
+                         id<Int, Int>(return 1)
+                     }
+                     fun badCtorTarget(): Int {
+                         Int(return 1)
+                     }
+                     fun badCtorArity(): Int {
+                         Point(return 1, 2)
+                     }
+                     fun badMapArgs(): Int {
+                         val m = mapOf<Int, Int>(return 1)
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging error recovery must not cascade L0088: {diag_codes:?}"
+    );
+    assert_eq!(diag_codes.len(), 7, "{diag_codes:?}");
+
+    let completing = "value class Point(val x: Int)
+                      fun one(a: Int): Int = a
+                      fun badArityCompleting(): Int {
+                          one(1, 2)
+                      }
+                      fun badCtorArityCompleting(): Int {
+                          Point(1, 2)
+                      }
+                      fun badMapArgsCompleting(): Int {
+                          val m = mapOf<Int, Int>(1)
+                      }";
+    assert_eq!(
+        single_diagnostic_codes(completing),
+        ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
+    );
+}
+
+#[test]
+fn box_rc_map_method_and_container_construction_recovery_parity() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun boxDeadBreak(): Int {
+                         loop { val b = Box(return 1, break) }
+                     }
+                     fun rcBadTypeArgs(): Int {
+                         val r = Rc<Int, Int>(return 2)
+                     }
+                     fun mapDeadGetArity(): Int {
+                         loop { val v = makeMap(return 3).get(break, 2) }
+                     }
+                     fun mapDeadReadOnlyPut(): Int {
+                         loop { makeRo(return 4).put(break, 1) }
+                     }
+                     fun mapDeadTypeArgs(): Int {
+                         loop { val v = makeMap(return 5).get<Int>(break) }
+                     }
+                     fun mapDeadRequireArity(): Int {
+                         loop { val v = makeMap(return 6).requireValue(break, 1) }
+                     }
+                     fun mapDeadWithArity(): Int {
+                         loop { val ok = makeMap(return 7).withValue(break) }
+                     }
+                     fun listDeadBreak(): Int {
+                         loop { val xs = listOf<Int, Int>(return 8, break) }
+                     }
+                     fun mutableListDeadBreak(): Int {
+                         loop { val xs = MutableList<Int>(return 9, break) }
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging recovery must not cascade L0088: {diag_codes:?}"
+    );
+    assert_eq!(diag_codes.len(), 9, "{diag_codes:?}");
+
+    let completing = "fun boxBadArityCompleting(): Int {
+                          val b = Box(1, 2)
+                      }
+                      fun mapReachableGetArityBreak(m: Map<Int, Int>): Int {
+                          loop { val v = m.get(1, break) }
+                      }
+                      fun mutableListReachableBreak(): Int {
+                          loop { val xs = MutableList<Int>(1, break) }
+                      }";
+    let comp_codes = single_diagnostic_codes(completing);
+    assert_eq!(
+        comp_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        3,
+        "{comp_codes:?}"
+    );
+}
+
+#[test]
+fn range_view_ownership_primitives_consume_and_mutable_list_recovery_parity() {
+    let diverging = "fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                     fun makeRo(x: Int): Map<Int, Int> = mapOf<Int, Int>()
+                     fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                     fun makeRoList(x: Int): List<Int> = listOf<Int>()
+                     fun replaceNormalDiv(): Int {
+                         var x = 1
+                         replace(&x, return 1)
+                     }
+                     fun replaceBadModeDiv(): Int {
+                         var x = 1
+                         replace(x, return 2)
+                     }
+                     fun swapBadArityDiv(): Int {
+                         swap(return 3)
+                     }
+                     fun replaceDeadBreak(): Int {
+                         loop { replace(return 4, break, 0) }
+                     }
+                     fun deadConsumeRo(): Int {
+                         loop { val m = makeRo(return 5).consume(break) }
+                     }
+                     fun deadConsumeArity(): Int {
+                         loop { val m = makeMap(return 6).consume(break) }
+                     }
+                     fun deadAddRo(): Int {
+                         loop { makeRoList(return 7).add(break) }
+                     }
+                     fun deadAddArity(): Int {
+                         loop { makeList(return 8).add(break, 2) }
+                     }
+                     fun deadRemoveLastArity(): Int {
+                         loop { val x = makeList(return 9).removeLast(break) }
+                     }";
+    let diag_codes = single_diagnostic_codes(diverging);
+    assert!(
+        !diag_codes.iter().any(|c| c == "L0088"),
+        "diverging primitive/consume/MutableList must not cascade L0088: {diag_codes:?}"
+    );
+
+    let completing = "fun replaceBadArityCompleting(): Int {
+                          replace(1)
+                      }
+                      fun reachableConsumeBreak(m: MutableMap<Int, Int>): Int {
+                          loop { val r = m.consume(break) }
+                      }
+                      fun reachableAddArityBreak(xs: MutableList<Int>): Int {
+                          loop { xs.add(1, break) }
+                      }";
+    let comp_codes = single_diagnostic_codes(completing);
+    assert_eq!(
+        comp_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        3,
+        "{comp_codes:?}"
+    );
+
+    let mut sources = SourceMap::new();
+    let range_text = "fun rangeNormalDiv(xs: List<Int>): Int {
+                          val v = rangeView(xs, return 1, 2)
+                      }
+                      fun rangeBadArityDiv(): Int {
+                          val v = rangeView(return 2)
+                      }
+                      fun rangeBadSourceDiv(): Int {
+                          val v = rangeView(return 3, 0, 1)
+                      }
+                      fun rangeDeadBreak(): Int {
+                          loop { val v = rangeView(return 4, break) }
+                      }
+                      fun rangeBadArityCompleting(): Int {
+                          val v = rangeView(1)
+                      }
+                      fun rangeReachableBreak(): Int {
+                          loop { val v = rangeView(1, break) }
+                      }";
+    let source = sources
+        .add_source("single_range_recovery.ko", range_text)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_range_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let range_codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(
+        range_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+        2,
+        "{range_codes:?}"
+    );
+}
+
+#[test]
 fn for_nothing_source_and_mismatched_lambda_boundary_parity() {
     let ok = "class Boxed(val v: Int)
               fun fail(): Nothing = fail()

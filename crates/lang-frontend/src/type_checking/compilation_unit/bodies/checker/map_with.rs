@@ -31,11 +31,15 @@ impl BodyChecker<'_> {
                 "Map.withValue expects exactly 2 arguments",
                 span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                receiver_result,
+                arguments,
+                return_type,
+            );
         }
         let unit = self.builtin(BuiltinType::Unit);
         let action_type = self.signatures.types_mut().intern(UnitTypeKind::Function {

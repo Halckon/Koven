@@ -296,7 +296,7 @@ impl BodyChecker<'_> {
         self.current_return_span = return_span;
         self.callable_loop_bases.push(self.loop_depth);
         let body_diagnostics = self.diagnostics.len();
-        let result = self.check_value_body(source, body, expected, return_span, return_type);
+        let result = self.check_lambda_value_body(source, body, expected, return_span, return_type);
         if let (Some(origin), Ok(checked)) = (writeback_origin, &result)
             && !self.is_error(checked.ty)
         {

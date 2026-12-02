@@ -47,3 +47,18 @@ backing owner，且没有外层调用；正常边调用 consumer、结束同一�
 后续调用。caller 按源限定调用 ID 索引，不按每个匹配调用重扫文件根；相邻调用方的退出证明
 互相独立。本地 `bd2f8e34` 另外打通具名外来共享 Reader 的单借用实参正常调用；两根三借用使用真实同次清理凭据。本地 `310b1e32` 又以普通路径通过一个受限提前返回组合：第二实参对应显式 `own Int`，真实提前边不派发，在三借用结束后释放原 List；正常边真实调用后移交原 List。`c329b68d` 在同一窄形态支持共享 `Int`：正常边实际形成且首先结束标量借用，提前边没有这第四条借用；其他模式与控制流不扩大。进一步边界见
 [同步 Borrow 实参](synchronous-borrow-result-arguments.md#本地候选后序实参裸-return)。
+
+2026-11-30 本地 `1a5aadc9`：具名 Shared Reader 的后序实参继续臂可使用精确的受检
+`Int` 字面量加法（`1 + 0`）；修复前同一源码先缺前端凭据，补齐后仍在 SSA 报
+`UnsupportedNode`。准入要求同一调用、源与临时借用的正常边收据，不把加法改成常量或
+将其移到提前返回边。双布局普通 SSA 和 Mac 原生
+[定向回归](../../crates/lang-codegen/src/ssa/loan_receipt_borrowed_tests/member_argument_return.rs)
+通过：正常路径仅成功后开始标量借用并实际调用，提前路径不形成标量借用且按原合同清理。
+此证据不推广至任意计算式、跳转或循环；未运行远端 CI。
+
+本地续验：`ccab47c5` 的 8／16 个真实 Refine 调用者规模测试确认，可空形参中的临时
+Shared 借用只建一次 Unit 索引；准入与发射各查询一次，保留存在性与唯一性检查的区别。
+`6d3fbbef` 与 `377b7db5` 的[直接 Range 迭代回归](../../crates/lang-codegen/src/ssa/borrow_result_contract_tests/range_custody_leaf_reference/direct_iteration.rs)
+验证布尔绑定的透明括号，以及观察元素前的有条件裸 `return`。两布局中，正常路径仍先观察再结束
+元素借用，提前路径跳过观察并依凭据结束绑定、元素、迭代及上游借用，再唯一释放 backing List；
+带计算的条件、有 `else` 或带值的前置跳转不由这两片放行。定向 SSA 和 Mac 原生通过，未运行远端 CI。

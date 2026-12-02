@@ -394,6 +394,9 @@ impl Builder<'_, '_> {
             .bindings
             .get(&symbol)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        // Capture the local before the RHS can reassign it on a branch.
+        let current = self.body.slot(self.body.slots[binding.0]);
+        self.push(ROp::Alias { source: binding }, vec![current], span)?;
         let Some(right) = self.required(value)? else {
             return Ok(Lowered::Diverged);
         };
@@ -412,7 +415,7 @@ impl Builder<'_, '_> {
         self.push(
             ROp::CheckedArithmetic {
                 operator,
-                left: binding,
+                left: current,
                 right,
             },
             vec![result, failed],

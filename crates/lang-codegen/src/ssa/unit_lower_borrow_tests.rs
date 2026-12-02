@@ -352,12 +352,11 @@ mod nullable_temporary_tests {
                 crate::native_tests::emit_link_and_run("nullable_early_return.ko", &text, "main")
             });
             crate::native_tests::boxed_enum_tests::assert_success(&output, b"accepted\nfinished\n");
-            assert_eq!(
+            assert!(
                 routes
                     .iter()
                     .any(|name| name.split('.').any(|part| part == "exercise")),
-                anchor,
-                "{routes:?}"
+                "copyable nullable borrow with anchor={anchor}: {routes:?}"
             );
         }
     }

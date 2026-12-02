@@ -350,6 +350,7 @@ impl AdmissionIndex {
         statement: Span,
         stop: Option<(Span, Span)>,
         tail: Option<Span>,
+        exact_guard: Option<Span>,
     ) -> bool {
         let Some(function) = self.functions.enclosing(source, || self.visit()) else {
             return false;
@@ -364,6 +365,7 @@ impl AdmissionIndex {
                 .iter()
                 .any(|&(start, end)| {
                     end <= function.end()
+                        && exact_guard.is_none_or(|guard| (start, end) != is_exact(guard))
                         && tail.is_none_or(|tail| (start, end) != is_exact(tail))
                         && stop.is_none_or(|(choice, jump)| {
                             (start, end) != is_exact(choice) && (start, end) != is_exact(jump)

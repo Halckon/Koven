@@ -15,7 +15,10 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
+use super::{
+    BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow,
+    while_flow::PendingControlSite,
+};
 
 impl BodyChecker<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -154,10 +157,14 @@ impl BodyChecker<'_> {
                 "intrinsic 'replace' requires exactly 2 arguments",
                 call_span,
             )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+            for argument in arguments {
+                flow.check(self, source, argument.value, None, None, return_type)?;
+            }
+            flow.record_completion(self, UnitExpressionId::new(source, expression));
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             });
         }
         for argument in arguments {
@@ -308,8 +315,11 @@ impl BodyChecker<'_> {
             // block publication of the call even when the old value is known.
             self.replacement_values.insert(expression_id, old_pending);
         }
+        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if deferred_operand && !valid {
-            return Ok(self.rejected_call_recovery(source, expression));
+            let mut recovery = self.rejected_call_recovery(source, expression);
+            recovery.falls_through = falls_through;
+            return Ok(recovery);
         }
         if deferred_operand || !valid {
             let ty = if deferred_operand {
@@ -317,12 +327,8 @@ impl BodyChecker<'_> {
             } else {
                 self.error_type()
             };
-            return Ok(ExpressionCheck {
-                ty,
-                falls_through: true,
-            });
+            return Ok(ExpressionCheck { ty, falls_through });
         }
-        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if pending_operands {
             self.note_pending_storage_value(expression_id, t);
             return Ok(ExpressionCheck {
@@ -422,10 +428,14 @@ impl BodyChecker<'_> {
                 "intrinsic 'swap' requires exactly 2 arguments",
                 call_span,
             )?;
-            self.check_call_arguments_without_expected(source, arguments, return_type)?;
+            let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+            for argument in arguments {
+                flow.check(self, source, argument.value, None, None, return_type)?;
+            }
+            flow.record_completion(self, UnitExpressionId::new(source, expression));
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             });
         }
         for argument in arguments {
@@ -622,8 +632,11 @@ impl BodyChecker<'_> {
                 }
             }
         }
+        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if deferred_operand && !valid {
-            return Ok(self.rejected_call_recovery(source, expression));
+            let mut recovery = self.rejected_call_recovery(source, expression);
+            recovery.falls_through = falls_through;
+            return Ok(recovery);
         }
         if deferred_operand || !valid {
             let ty = if deferred_operand {
@@ -631,12 +644,8 @@ impl BodyChecker<'_> {
             } else {
                 self.error_type()
             };
-            return Ok(ExpressionCheck {
-                ty,
-                falls_through: true,
-            });
+            return Ok(ExpressionCheck { ty, falls_through });
         }
-        let falls_through = arg0_result.falls_through && arg1_result.falls_through;
         if pending_operands {
             self.note_pending_storage_value(expression_id, unit);
             return Ok(ExpressionCheck {

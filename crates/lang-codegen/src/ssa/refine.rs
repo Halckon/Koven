@@ -4,7 +4,9 @@
 //! During migration `lower_owned_unit_with_entry` routes a function instance here only
 //! when [`accepts`] proves its whole body lies inside the migrated subset. Once routed,
 //! a failure is an error; there is no fallback to the per-family lowering.
+mod type_inputs;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+pub(in crate::ssa) use type_inputs::{RefineTypes, prepare_types};
 pub(crate) mod arm_loop_receipt;
 mod body;
 pub(in crate::ssa) mod build;
@@ -167,8 +169,26 @@ pub(in crate::ssa) struct WhileScopes(
 );
 
 /// Everything one function or lambda thunk instance needs; all facts come from the same unit.
+/// Crate-internal lowering input; it must be derived from a signed frontend
+/// receipt at an explicit Refine-only intake, never reconstructed from the AST.
+#[derive(Clone, Copy)]
+pub(in crate::ssa) struct PartialResourceInput {
+    pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
+    pub(in crate::ssa) resource: UnitTypeId,
+    pub(in crate::ssa) edge: build::partial_resource::PartialResourceEdgeContract,
+    pub(in crate::ssa) additional_control: Option<lang_frontend::type_checking::UnitExpressionId>,
+    pub(in crate::ssa) additional: Option<(
+        UnitTypeId,
+        build::partial_resource::PartialResourceEdgeContract,
+    )>,
+    pub(in crate::ssa) reinit: Option<build::partial_resource::ReinitResourceInput>,
+    pub(in crate::ssa) early: Option<build::partial_resource::PartialResourceEarlyInput>,
+}
+
 pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) sources: &'a SourceMap,
+    pub(in crate::ssa) partial_resource: Option<PartialResourceInput>,
+    pub(in crate::ssa) loop_resource: Option<build::partial_resource::LoopResourceInput>,
     pub(in crate::ssa) parsed: &'a ParsedFile,
     pub(in crate::ssa) while_scopes: &'a WhileScopes,
     pub(in crate::ssa) source_unit: SourceUnitId,
@@ -235,6 +255,33 @@ pub(in crate::ssa) struct RefineInputs<'a> {
 }
 
 impl RefineInputs<'_> {
+    pub(super) fn indexed_copy_field(
+        &self,
+        member: lang_frontend::type_checking::UnitExpressionId,
+    ) -> Option<(
+        UnitSymbolId,
+        lang_frontend::type_checking::UnitAggregateProjectionDescriptor,
+        lang_frontend::type_checking::UnitElementPlaceDescriptor,
+        Option<lang_frontend::type_checking::UnitAggregateProjectionDescriptor>,
+    )> {
+        use lang_frontend::type_checking::ParameterMode;
+        let owner = self.owned.indexed_copy_field_owner(member)?;
+        if member.source_unit() != self.source_unit
+            || owner.source_unit() != self.source_unit
+            || self.receiver.is_some()
+            || !self.substitutions.is_empty()
+            || !self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(&formal, mode)| formal == owner && *mode == ParameterMode::Value)
+        {
+            return None;
+        }
+        let (address, intermediate, field) = self.typed.bounded_indexed_copy_field_path(member)?;
+        Some((owner, field, address, intermediate))
+    }
+
     fn synchronous_borrow_use(
         &self,
         call: UnitExpressionId,
@@ -723,53 +770,6 @@ impl RefineInputs<'_> {
             })
             .collect()
     }
-}
-
-/// Intern the source types and the SSA-only storage for conditionally formed Rc owners.
-pub(in crate::ssa) fn prepare_types(
-    inputs: &RefineInputs<'_>,
-    types: &mut super::unit_lower::type_lower::UnitTypeLowering,
-    module: &mut super::model::Module,
-) -> Result<(), LoweringError> {
-    for ty in subset::type_demands(inputs) {
-        types.intern(module, inputs.typed, ty, inputs.span)?;
-    }
-    for id in inputs.conditional_temporary_ids() {
-        // A nested callable's generic arguments may not be bound in the current instance.
-        let Some(ty) = inputs
-            .typed
-            .expression_type(id)
-            .and_then(|ty| inputs.concrete(ty))
-        else {
-            continue;
-        };
-        let owner = types.intern(module, inputs.typed, ty, inputs.span)?;
-        module.add_nullable_handle_type(owner).map_err(|_| {
-            super::lowering_support::error(
-                super::lowering_support::LoweringErrorKind::InvalidModel,
-                inputs.span,
-            )
-        })?;
-    }
-    Ok(())
-}
-
-/// The unit's interned type identities, filled in after [`prepare_types`].
-pub(in crate::ssa) struct RefineTypes<'t> {
-    pub(in crate::ssa) type_ids: &'t BTreeMap<UnitTypeId, SsaTypeId>,
-    /// Class owner type to its payload aggregate.
-    pub(in crate::ssa) heap_payloads: &'t BTreeMap<SsaTypeId, SsaTypeId>,
-    /// (owner type, field symbol) to payload field index; enum roots index case payloads.
-    pub(in crate::ssa) field_indices: &'t BTreeMap<(UnitTypeId, UnitSymbolId), usize>,
-    /// (tagged union type, case value or type symbol) to (variant, payload aggregate).
-    pub(in crate::ssa) enum_payloads: &'t BTreeMap<(SsaTypeId, UnitSymbolId), (usize, SsaTypeId)>,
-    /// Registered `$map.result.tX` aggregate types mapped to their payload SSA types.
-    pub(in crate::ssa) map_results: &'t BTreeMap<SsaTypeId, SsaTypeId>,
-    /// Registered nullable map handle types mapped to their inner `MapContainer` SSA types.
-    pub(in crate::ssa) nullable_maps: &'t BTreeMap<SsaTypeId, SsaTypeId>,
-    /// Frozen module SSA type table.
-    pub(in crate::ssa) ssa_types: &'t [super::model::SsaTypeKind],
-    pub(in crate::ssa) scoped_owner_type: Option<SsaTypeId>,
 }
 
 /// Lowers an accepted function body into `function`, whose `entry` block holds

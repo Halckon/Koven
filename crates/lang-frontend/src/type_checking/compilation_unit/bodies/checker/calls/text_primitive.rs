@@ -50,9 +50,16 @@ impl BodyChecker<'_> {
                 "text storage operation requires an authorized standard source",
                 span,
             )?;
+            let mut flow = super::super::call_operand_flow::CallOperandFlow::new(
+                self.tracks_pending_call_flow(),
+            );
+            for argument in arguments {
+                flow.check(self, source, argument.value, None, None, return_type)?;
+            }
+            flow.record_completion(self, UnitExpressionId::new(source, expression));
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             }));
         }
         if !type_arguments.is_empty() {
@@ -61,9 +68,16 @@ impl BodyChecker<'_> {
                 "text storage operation has no type parameters",
                 span,
             )?;
+            let mut flow = super::super::call_operand_flow::CallOperandFlow::new(
+                self.tracks_pending_call_flow(),
+            );
+            for argument in arguments {
+                flow.check(self, source, argument.value, None, None, return_type)?;
+            }
+            flow.record_completion(self, UnitExpressionId::new(source, expression));
             return Ok(Some(ExpressionCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: flow.falls_through(),
             }));
         }
         let (parameters, result) = kind.signature();
@@ -81,9 +95,16 @@ impl BodyChecker<'_> {
                 Ok(mapping) => mapping,
                 Err(error) => {
                     self.emit_mapping_error(error)?;
+                    let mut flow = super::super::call_operand_flow::CallOperandFlow::new(
+                        self.tracks_pending_call_flow(),
+                    );
+                    for argument in arguments {
+                        flow.check(self, source, argument.value, None, None, return_type)?;
+                    }
+                    flow.record_completion(self, UnitExpressionId::new(source, expression));
                     return Ok(Some(ExpressionCheck {
                         ty: self.error_type(),
-                        falls_through: true,
+                        falls_through: flow.falls_through(),
                     }));
                 }
             };
