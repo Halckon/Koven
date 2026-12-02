@@ -2,7 +2,7 @@
 use crate::Failure;
 use crate::graph::Validated;
 use crate::input::{Argument, Block, BlockId, Edge, Input, LocalId, Op, Span};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 mod prior_move;
@@ -20,7 +20,7 @@ impl Checked {
 }
 
 /// 存储或其值在所有到达路径上均不存在、均存在，或仅部分路径存在。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Availability {
     Empty,
     Present,
@@ -35,7 +35,7 @@ pub(super) fn set_slot(slots: &mut Slots, local: LocalId, value: Availability) {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct FlowState {
     // 两种入口事实分别共享，写入其中一种时保留另一种的快照。
     values: Slots,
@@ -67,6 +67,7 @@ impl FlowState {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
             Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
             Op::Transfer { from, to } => open(*from) && open(*to),
+            Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
@@ -95,13 +96,14 @@ fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
     }
 }
 
-// None 仅用于计算状态，不对尚未收敛的入口发布诊断。
+// None 仅用于计算状态。返回是否遇到需要联合路径见证的赋值，只在入口状态收敛后采纳。
 fn transfer_block(
     input: &Input,
     block: &Block,
     state: &mut FlowState,
     mut report: Option<&mut dyn FnMut(Rejection)>,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
+    let mut needs_witness = false;
     let checking = report.is_some();
     let mut reject = |code, local, span, conflict| {
         if let Some(report) = report.as_deref_mut() {
@@ -148,6 +150,22 @@ fn transfer_block(
                 callee, arguments, ..
             } => call(*callee, arguments),
             Op::Init(to) | Op::ReplaceFresh(to) => set_slot(slots, *to, Availability::Present),
+            Op::ReplaceFrom { source, to } => {
+                let rhs = slots[source.local];
+                if rhs != Availability::Present {
+                    reject("MOVE_UNAVAILABLE", source.local, source.span, None);
+                }
+                if source.local != *to {
+                    // 两槽都为 Maybe 时，逐槽合流不能证明存在两槽同时为空的路径。
+                    needs_witness |=
+                        rhs == Availability::Maybe && slots[*to] == Availability::Maybe;
+                    // RHS 不可用的路径保留旧目标；成功路径移交原实例。
+                    if rhs == Availability::Present || slots[*to] == Availability::Empty {
+                        set_slot(slots, *to, rhs);
+                    }
+                    set_slot(slots, source.local, Availability::Empty);
+                }
+            }
             Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } => {
                 let value = slots[*from];
@@ -166,7 +184,7 @@ fn transfer_block(
     {
         return Err(Failure::Invalid("Return 可能遗留未关闭的显式寿命槽"));
     }
-    Ok(())
+    Ok(needs_witness)
 }
 
 // 首次到达与全空状态不同。同一入口的存储和值各自至多从确定状态增长到 Maybe。
@@ -193,6 +211,40 @@ fn merge(incoming: &mut Option<FlowState>, outgoing: &FlowState) -> bool {
     changed
 }
 
+// 占用的存在性对赋值保持精确：目标在某条路径持有等价于源或旧目标在某条路径持有。
+// 因此 Init/Transfer 的非空目标仍足以直接报告 Invalid。只有“可能为空”需要联合路径见证。
+fn checked_verdict(
+    input: &Input,
+    first: Option<Rejection>,
+    needs_witness: bool,
+) -> Result<(), Failure> {
+    if !needs_witness {
+        return verdict(first);
+    }
+    // 每个不同的 (块, 入口状态) 按槽数计费，限制错误恢复在分支和回边上的存储开销。
+    const MAX_RECOVERY_SLOTS: usize = 4096;
+    let max_states = MAX_RECOVERY_SLOTS / input.locals.len().max(1);
+    let mut seen = HashSet::new();
+    let mut pending = VecDeque::from([(input.entry, FlowState::entry(input))]);
+    let mut first = None;
+    while let Some((id, mut state)) = pending.pop_front() {
+        if !seen.insert((id, state.clone())) {
+            continue;
+        }
+        if seen.len() > max_states {
+            return Err(Failure::Unsupported(
+                "赋值诊断超出具体入口状态的 4096 槽预算",
+            ));
+        }
+        let block = &input.blocks[id];
+        transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
+        for successor in block.edge.successors() {
+            pending.push_back((successor, state.clone()));
+        }
+    }
+    verdict(first)
+}
+
 pub fn analyze(graph: Validated) -> Result<Checked, Failure> {
     check_dag(graph.input(), graph.order())?;
     Ok(Checked { graph })
@@ -203,15 +255,17 @@ pub(crate) fn check_dag(input: &Input, order: &[BlockId]) -> Result<(), Failure>
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
     let mut first = None;
+    let mut needs_witness = false;
     for &id in order {
         let mut state = incoming[id].take().expect("可达块在拓扑遍历时已有入口状态");
         let block = &input.blocks[id];
-        transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
+        needs_witness |=
+            transfer_block(input, block, &mut state, Some(&mut keep_first(&mut first)))?;
         for successor in block.edge.successors() {
             merge(&mut incoming[successor], &state);
         }
     }
-    verdict(first)
+    checked_verdict(input, first, needs_witness)
 }
 
 /// 检查 PureMoveOnly 和词法资源的存储与整值可用性，支持回边。
@@ -235,17 +289,17 @@ fn validate_flow_input(input: &Input) -> Result<(), Failure> {
 
 pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
     let mut first = None;
-    inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |block, state| {
         transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
     })?;
-    verdict(first)
+    checked_verdict(input, first, needs_witness)
 }
 
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。
 fn inspect_flow(
     input: &Input,
-    mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+    mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
+) -> Result<bool, Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(FlowState::entry(input));
     let mut pending = VecDeque::from([input.entry]);
@@ -264,12 +318,13 @@ fn inspect_flow(
         }
     }
 
+    let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {
         if let Some(mut state) = state {
-            inspect(&input.blocks[id], &mut state)?;
+            needs_witness |= inspect(&input.blocks[id], &mut state)?;
         }
     }
-    Ok(())
+    Ok(needs_witness)
 }
 
 #[cfg(test)]
