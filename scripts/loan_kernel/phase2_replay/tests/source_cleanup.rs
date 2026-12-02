@@ -34,7 +34,7 @@ fn action(owner: usize, block: usize, init_index: usize) -> Action {
 fn origin_text<'a>(source: &'a str, graph: &ownership::Checked, action: Action) -> &'a str {
     let id = action.resource;
     let stmt = &graph.graph().input().blocks[id.block].statements[id.init_index];
-    assert!(matches!(stmt.op, Op::Init(_)));
+    assert!(matches!(stmt.op, Op::Init(_) | Op::ReplaceFresh(_)));
     &source[stmt.span.start..stmt.span.end]
 }
 
@@ -95,7 +95,7 @@ fn the_mutable_root_has_two_actual_constructors_and_needs_no_exit_flag() {
     assert!(input.locals[0].mutable);
     let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
     let plan = cleanup::return_flags(&checked).unwrap();
-    assert!(plan.flags.is_empty() && plan.writes.is_empty());
+    assert!(plan.flags.is_empty() && plan.writes.is_empty() && plan.overwrites.is_empty());
     let slot = &plan.returns[&3][1];
     assert!(slot.owner == 0 && slot.always_owned);
     assert_eq!(
@@ -171,19 +171,60 @@ fn declaration_order_and_resolved_identities_control_the_written_flag() {
 }
 
 #[test]
-fn an_assignment_to_a_still_owned_root_cannot_manufacture_an_implicit_move() {
-    for source in [
-        REINITIALIZED.replace("        consume(original)\n", ""),
-        REINITIALIZED.replace("consume(original)", "consume(unrelated)"),
-        REINITIALIZED.replace(
+fn each_live_replacement_drops_the_previous_instance_exactly_once() {
+    use cleanup::trace::{Disposition, replay};
+    let source = REINITIALIZED
+        .replace("        consume(original)\n", "")
+        .replace(
             "        original = Resource(\"replacement\")",
             "        original = Resource(\"first\")\n        original = Resource(\"replacement\")",
-        ),
-    ] {
+        );
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let events = replay(input, &[0, 1, 3]).unwrap();
+    let sites = events
+        .iter()
+        .map(|event| {
+            let action = Action {
+                owner: event.owner,
+                resource: event.instance.site,
+            };
+            (event.disposition, origin_text(&source, &checked, action))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sites,
+        [
+            (
+                Disposition::Overwrite,
+                "var original = Resource(\"original\")"
+            ),
+            (Disposition::Overwrite, "original = Resource(\"first\")"),
+            (
+                Disposition::Return,
+                "val unrelated = Resource(\"unrelated\")"
+            ),
+            (Disposition::Return, "original = Resource(\"replacement\")"),
+        ]
+    );
+    let plan = cleanup::return_flags(&checked).unwrap();
+    assert!(plan.flags.is_empty());
+    assert_eq!(plan.overwrites.len(), 2);
+    assert!(plan.overwrites.values().all(|slot| slot.always_owned));
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    for rhs in ["original", "factory()", "passing(original)"] {
+        let source = REINITIALIZED
+            .replace("        consume(original)\n", "")
+            .replace(
+                "original = Resource(\"replacement\")",
+                &format!("original = {rhs}"),
+            )
+            + "\nfun factory(): Resource { return Resource(\"new\") }\nfun passing(own previous: Resource): Resource { return previous }\n";
         host::with_source(&source, |_, _, _| Ok(())).unwrap();
-        assert_eq!(
-            cleanup_input::from_source(&source, "atJoin").unwrap_err(),
-            "replacement requires a preceding Own handoff of this slot in the same block"
+        assert!(
+            cleanup_input::from_source(&source, "atJoin").is_err(),
+            "{rhs}"
         );
     }
     let immutable = REINITIALIZED.replace("var original", "val original");
@@ -279,5 +320,38 @@ fn the_ir2_checker_requires_the_reinitialized_owner_at_the_common_return() {
     assert_eq!(
         python_replay::verify_flags(input, &plan),
         "LEAK_ON_RETURN: 3 返回时 MoveOnly 局部 0 未消费也未析构"
+    );
+}
+
+#[test]
+fn replacing_after_the_join_drops_only_the_path_still_holding_the_old_value() {
+    let source = CONDITIONAL.replace("val original", "var original").replace(
+        "    println(\"join\")",
+        "    original = Resource(\"replacement\")\n    println(\"join\")",
+    );
+    let input = cleanup_input::from_source(&source, "atJoin").unwrap();
+    let checked = ownership::analyze(graph::validate(input).unwrap()).unwrap();
+    let input = checked.graph().input();
+    let mut plan = cleanup::return_flags(&checked).unwrap();
+    assert_eq!(plan.flags.iter().copied().collect::<Vec<_>>(), [0]);
+    assert_eq!(plan.overwrites.len(), 1);
+    let slot = &plan.overwrites[&(3, 0)];
+    assert_eq!((slot.owner, slot.always_owned), (0, false));
+    assert_eq!(
+        plan.returns[&3][1].origins,
+        [action(0, 3, 0).resource].into()
+    );
+    assert!(plan.returns[&3][1].always_owned);
+    assert_eq!(python_replay::verify_flags(input, &plan), "accept");
+    let mut old = plan.overwrites.remove(&(3, 0)).unwrap();
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "OVERWRITE_WITHOUT_DROP: 3 Assign 覆盖未先析构的 0"
+    );
+    old.always_owned = true;
+    plan.overwrites.insert((3, 0), old);
+    assert_eq!(
+        python_replay::verify_flags(input, &plan),
+        "DOUBLE_DROP: 3 对状态为 Moved 的 0 执行重复析构"
     );
 }
