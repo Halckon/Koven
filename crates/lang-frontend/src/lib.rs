@@ -36,3 +36,8 @@ pub mod type_checking;
 
 /// Syntax-only top-level declaration views for documentation consumers.
 pub mod declaration_index;
+mod declaration_index_kernel;
+#[cfg(kani)]
+mod declaration_index_kernel_kani;
+#[cfg(test)]
+mod declaration_index_kernel_tests;

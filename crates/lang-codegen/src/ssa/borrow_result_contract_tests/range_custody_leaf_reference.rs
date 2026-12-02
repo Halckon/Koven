@@ -931,3 +931,38 @@ fn bound_anonymous_derived_range_rejects_moving_the_still_borrowed_root() {
 mod synchronous_pair;
 
 mod historical_alias_replacement;
+
+fn assert_iteration_guard(
+    body: &crate::ssa::model::Function,
+    condition: crate::ssa::model::ValueId,
+    equality: bool,
+    read: impl Fn(crate::ssa::model::ValueId) -> bool,
+) {
+    use crate::ssa::model::{ComparisonOperator, EntityId, Operation, ScalarConstant};
+    if !equality {
+        assert!(read(condition));
+        return;
+    }
+    let actual = body
+        .instructions
+        .iter()
+        .find(|inst| inst.results.as_slice() == [EntityId::Value(condition)])
+        .unwrap();
+    let Operation::Compare {
+        operator: ComparisonOperator::Equal,
+        left,
+        right,
+    } = actual.operation
+    else {
+        panic!("the authored boolean equality must remain a real SSA comparison");
+    };
+    assert!(read(left));
+    assert!(
+        body.instructions
+            .iter()
+            .any(
+                |constant| constant.results.as_slice() == [EntityId::Value(right)]
+                    && constant.operation == Operation::Constant(ScalarConstant::Boolean(true))
+            )
+    );
+}

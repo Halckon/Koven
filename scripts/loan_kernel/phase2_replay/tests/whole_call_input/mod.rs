@@ -119,12 +119,7 @@ impl<'a> Source<'a> {
             name: NameMarker::Present(name),
             initializer,
             ..
-        } = self
-            .ast
-            .items()
-            .get(*declaration)
-            .map_err(message)?
-            .payload()
+        } = self.item(*declaration)?
         else {
             return Err("expected a named immutable owning local".into());
         };

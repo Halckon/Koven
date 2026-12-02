@@ -1,4 +1,6 @@
 //! Ordered operand checking retains suffix diagnostics without publishing unreachable exits.
+use crate::parser::CallArgument;
+
 use super::{
     BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionId, SourceUnitId, Span,
     UnitExpressionId, UnitTypeId, while_flow::PendingControlSite,
@@ -70,5 +72,26 @@ impl CallOperandFlow {
                     || checker.has_pending_expression_exit(source, expression, result)?);
         }
         Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_rejected_after_receiver(
+        checker: &mut BodyChecker<'_>,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        receiver_result: ExpressionCheck,
+        arguments: &[CallArgument],
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let mut flow = Self::after_receiver(checker, source, receiver, receiver_result)?;
+        for argument in arguments {
+            flow.check(checker, source, argument.value, None, None, return_type)?;
+        }
+        flow.record_completion(checker, UnitExpressionId::new(source, expression));
+        Ok(ExpressionCheck {
+            ty: checker.error_type(),
+            falls_through: flow.falls_through(),
+        })
     }
 }

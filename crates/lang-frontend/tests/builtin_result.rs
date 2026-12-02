@@ -312,3 +312,113 @@ fn bare_case_type_test_without_an_enum_subject_is_an_arity_error() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn discarding_result_is_diagnosed_at_the_discarded_value() {
+    for (body, discarded) in [
+        ("make(); 1", vec!["make()"]),
+        ("make()", vec!["make()"]),
+        ("(make())", vec!["make()"]),
+        ("if (flag) { make() }", vec!["make()"]),
+        (
+            "if (flag) { make() } else { make() }",
+            vec!["make()", "make()"],
+        ),
+        ("when (flag) { true -> make() }", vec!["make()"]),
+        (
+            "val callback: () -> Unit = { make(); 1; return }",
+            vec!["make()"],
+        ),
+        ("val callback: () -> Unit = { make() }", vec!["make()"]),
+        (
+            "val callback: () -> Unit = { Ok<Int, String>(1) }",
+            vec!["Ok<Int, String>(1)"],
+        ),
+        (
+            "val absent: Nothing? = null; val callback: () -> Unit = { absent ?: make() }",
+            vec!["make()"],
+        ),
+        (
+            "val callback: () -> Unit = { if (flag) make() else make() }",
+            vec!["make()", "make()"],
+        ),
+        (
+            "val callback: () -> Unit = { when (flag) { true -> make(); false -> make() } }",
+            vec!["make()", "make()"],
+        ),
+    ] {
+        let text = format!(
+            "package app\nfun make(): Result<Int, String> = Ok(1)\nfun test(flag: Boolean) {{ {body} }}\n"
+        );
+        let fixture = Fixture::new(&[("app/Main.ko", &text)]);
+        let names = fixture.resolve().validate().unwrap();
+        let types = check_compilation_unit_types(
+            &fixture.sources,
+            &fixture.inputs(),
+            &names,
+            &fixture.types,
+        )
+        .unwrap();
+        assert_eq!(
+            codes(types.diagnostics()),
+            vec!["L0171"; discarded.len()],
+            "{body}: {:?}",
+            types.diagnostics(),
+        );
+        for (diagnostic, value) in types.diagnostics().iter().zip(&discarded) {
+            assert_eq!(fixture.sources.slice(diagnostic.primary_span()), Ok(*value));
+            let [lang_frontend::diagnostic::DiagnosticDetail::Help(help)] = diagnostic.details()
+            else {
+                panic!("expected a recovery hint for {body}");
+            };
+            for option in ["?", "when", "val"] {
+                assert!(help.as_str().contains(option), "{help:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn result_consumers_and_unrelated_expression_statements_keep_their_types() {
+    let fixture = Fixture::new(&[(
+        "app/Main.ko",
+        r#"package app
+fun make(): Result<Int, String> = Ok(1)
+fun pass(): Result<Int, String> { return make() }
+fun accept(value: Result<Int, String>) {}
+fun test() {
+    val intentionallyIgnored = make()
+    accept(make())
+    accept(if (true) make() else make())
+    when (make()) {
+        is Ok -> 1
+        is Err -> 2
+    }
+    val inferred = { make() }
+    val explicit: () -> Result<Int, String> = { make() }
+    42
+}
+"#,
+    )]);
+    assert_eq!(fixture.type_diagnostics(), Vec::<String>::new());
+}
+
+#[test]
+fn overload_trials_keep_only_result_discards_shared_by_every_failure() {
+    for (first_parameter, return_type, expected_codes) in [
+        ("Int", "Unit", vec!["L0171"]),
+        ("Result<Int, String>", "Unit", vec!["L0171"]),
+        ("Int", "Result<Int, String>", vec![]),
+    ] {
+        let text = format!(
+            r#"package app
+fun make(): Result<Int, String> = Ok(1)
+fun accept(callback: ({first_parameter}) -> Unit) {{}}
+fun accept(callback: (String) -> {return_type}) {{}}
+fun use() {{ accept {{ input -> input; make() }} }}
+"#
+        );
+        let fixture = Fixture::new(&[("app/Main.ko", &text)]);
+        assert_eq!(fixture.type_diagnostics(), expected_codes, "{text}");
+    }
+}

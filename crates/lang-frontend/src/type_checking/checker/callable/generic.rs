@@ -266,23 +266,33 @@ impl Checker<'_> {
         candidate_count: usize,
         failure: Option<InstantiationFailure>,
     ) -> Result<ExprCheck, TypeCheckingError> {
-        if candidate_count == 1 {
-            if matches!(failure, Some(InstantiationFailure::Arity { .. })) {
-                self.check_pending_untyped_arguments(callee, arguments)?;
-            }
+        let falls_through = if candidate_count == 1 {
+            let falls_through = if matches!(failure, Some(InstantiationFailure::Arity { .. })) {
+                self.check_pending_untyped_arguments(callee, arguments)?
+            } else {
+                self.ordinary_call_receiver_exit(callee)?
+                    && arguments
+                        .iter()
+                        .all(|argument| self.ordinary_checked_exit(argument.value))
+            };
             if let Some(failure) = failure {
                 self.emit_instantiation_failure(failure)?;
             }
+            falls_through
         } else {
             self.emit(
                 self.no_matching_overload_code,
                 "no overload matches the call arguments",
                 self.ast().expressions().get(callee)?.span(),
             )?;
-        }
+            self.ordinary_call_receiver_exit(callee)?
+                && arguments
+                    .iter()
+                    .all(|argument| self.ordinary_checked_exit(argument.value))
+        };
         Ok(ExprCheck {
             ty: self.error_type(),
-            falls_through: true,
+            falls_through,
         })
     }
 
