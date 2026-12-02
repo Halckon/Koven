@@ -59,6 +59,11 @@ pub enum Op {
         from: LocalId,
         to: LocalId,
     },
+    /// 正常进入被调函数时，把调用方的整值实参移入刚开放的 Own 形参槽。
+    BindOwn {
+        from: LocalId,
+        to: LocalId,
+    },
     CallUnit {
         callee: usize,
         arguments: Vec<Argument>,

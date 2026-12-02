@@ -65,7 +65,7 @@ pub fn return_flags(checked: &Checked) -> Result<ReturnFlagPlan, Failure> {
             match &stmt.op {
                 Op::Init(owner) | Op::ReplaceFresh(owner) => write(*owner, true),
                 Op::Move(owner) | Op::StorageDead(owner) => write(*owner, false),
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     write(*from, false);
                     write(*to, true);
                 }

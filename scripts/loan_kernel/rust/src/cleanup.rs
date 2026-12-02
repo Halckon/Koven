@@ -116,7 +116,7 @@ fn replay_events<T>(
                     .ok_or(Failure::Invalid("checked move has no source resource"))?;
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
-            Op::Transfer { from, to } => {
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                 let resource = owners
                     .remove(from)
                     .ok_or(Failure::Invalid("checked transfer has no source resource"))?;

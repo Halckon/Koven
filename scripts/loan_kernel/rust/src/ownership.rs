@@ -63,7 +63,7 @@ impl FlowState {
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
             Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
-            Op::Transfer { from, to } => open(*from) && open(*to),
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
         if !valid {
@@ -107,12 +107,12 @@ fn transfer_block(
         }
         let slots = &mut state.values;
         if checking
-            && let Op::Init(to) | Op::Transfer { to, .. } = stmt.op
+            && let Op::Init(to) | Op::Transfer { to, .. } | Op::BindOwn { to, .. } = stmt.op
             && slots[to] != Availability::Empty
         {
             return Err(Failure::Invalid("目标局部可能仍持有资源"));
         }
-        if let Op::Move(from) | Op::Transfer { from, .. } = stmt.op
+        if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op
             && slots[from] != Availability::Present
         {
             reject("MOVE_UNAVAILABLE", from, stmt.span, None);
@@ -135,8 +135,13 @@ fn transfer_block(
             ),
             Op::Init(to) | Op::ReplaceFresh(to) => set_slot(slots, *to, Availability::Present),
             Op::Move(from) => set_slot(slots, *from, Availability::Empty),
-            Op::Transfer { from, to } => {
-                let value = slots[*from];
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => {
+                // 被调体只能在实参成功移交后进入。失败仍归因到调用点，不派生形参不可用。
+                let value = if matches!(stmt.op, Op::BindOwn { .. }) {
+                    Availability::Present
+                } else {
+                    slots[*from]
+                };
                 set_slot(slots, *to, value);
                 set_slot(slots, *from, Availability::Empty);
             }

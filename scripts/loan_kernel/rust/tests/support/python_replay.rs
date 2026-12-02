@@ -86,7 +86,9 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                         .collect::<Vec<_>>();
                     format!("\"CallUnit\",{callee},[{}]", operands.join(","))
                 }
-                Op::StorageLive(_) | Op::StorageDead(_) => panic!("根槽不支持显式存储边界"),
+                Op::StorageLive(_) | Op::StorageDead(_) | Op::BindOwn { .. } => {
+                    panic!("根槽不支持显式存储边界")
+                }
                 Op::Init(id) => format!("\"Init\",{id}"),
                 Op::ReplaceFresh(id) => format!("\"Assign\",{id}"),
                 Op::Move(id) => format!("\"Move\",{id}"),

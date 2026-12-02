@@ -98,7 +98,7 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         if block.edge.successors().any(|id| id >= input.blocks.len()) {
             return Err(Failure::Invalid("invalid successor block"));
         }
-        for statement in &block.statements {
+        for (index, statement) in block.statements.iter().enumerate() {
             validate_span(statement.span, input.source_len)?;
             match statement.op {
                 Op::StorageLive(id) | Op::StorageDead(id) => {
@@ -116,12 +116,21 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("资源替换要求已声明的可变局部"));
                     }
                 }
-                Op::Transfer { from, to } => {
+                Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     let (Some(source), Some(target)) =
                         (input.locals.get(from), input.locals.get(to))
                     else {
                         return Err(Failure::Invalid("invalid transfer local"));
                     };
+                    if matches!(statement.op, Op::BindOwn { .. })
+                        && (target.mutable
+                            || !target.scoped
+                            || !matches!(
+                            block.statements[..index].last().map(|s| &s.op),
+                            Some(Op::StorageLive(local)) if *local == to))
+                    {
+                        return Err(Failure::Invalid("Own 形参须在绑定前直接打开不可变词法槽"));
+                    }
                     if from == to || source.ty != target.ty {
                         return Err(Failure::Invalid(
                             "transfer requires distinct locals of the same type",
