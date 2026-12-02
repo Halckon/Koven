@@ -1,7 +1,7 @@
 //! 在无环图上按返回块汇总所有可达路径的资源义务。
 use std::collections::BTreeMap;
 
-use super::{Action, ResourceId, check_effects, replay_block};
+use super::{Action, ResourceId, check_effects, replay_events, trace::Disposition};
 use crate::Failure;
 use crate::input::{BlockId, Edge, LocalId};
 use crate::ownership::Checked;
@@ -61,28 +61,37 @@ fn merge<S: ReturnSlot>(existing: &mut BTreeMap<LocalId, S>, other: &BTreeMap<Lo
 
 /// 验证每个 Return 的所有可达路径都具有同一份清理动作。
 pub fn uniform_returns(checked: &Checked) -> Result<BTreeMap<BlockId, Vec<Action>>, Failure> {
-    summarize(checked, |owner, slot| match slot {
-        Slot::Known(resource) => Ok(Action { owner, resource }),
-        _ => Err(Failure::Unsupported("return cleanup depends on the path")),
-    })
+    summarize(
+        checked,
+        |_, _, _, _| {},
+        |owner, slot| match slot {
+            Slot::Known(resource) => Ok(Action { owner, resource }),
+            _ => Err(Failure::Unsupported("return cleanup depends on the path")),
+        },
+    )
 }
 
 /// 汇总所有前驱，只在持有路径均指向同一个 Init 时给出条件清理。
 pub fn conditional_returns(
     checked: &Checked,
 ) -> Result<BTreeMap<BlockId, Vec<GuardedAction>>, Failure> {
-    summarize(checked, |owner, slot| match slot {
-        Slot::Known(resource) => Ok(GuardedAction::Always(Action { owner, resource })),
-        Slot::MaybeOwned(resource) => Ok(GuardedAction::IfOwned(Action { owner, resource })),
-        Slot::Multiple => Err(Failure::Unsupported(
-            "return has multiple resource identities for an owner",
-        )),
-    })
+    summarize(
+        checked,
+        |_, _, _, _| {},
+        |owner, slot| match slot {
+            Slot::Known(resource) => Ok(GuardedAction::Always(Action { owner, resource })),
+            Slot::MaybeOwned(resource) => Ok(GuardedAction::IfOwned(Action { owner, resource })),
+            Slot::Multiple => Err(Failure::Unsupported(
+                "return has multiple resource identities for an owner",
+            )),
+        },
+    )
 }
 
 // 遍历中就检查每个出口，保留各查询原有的错误次序。
 pub(super) fn summarize<S: ReturnSlot, T>(
     checked: &Checked,
+    mut at_overwrite: impl FnMut(BlockId, usize, LocalId, S),
     at_return: impl Fn(LocalId, S) -> Result<T, Failure>,
 ) -> Result<BTreeMap<BlockId, Vec<T>>, Failure> {
     let graph = checked.graph();
@@ -94,7 +103,17 @@ pub(super) fn summarize<S: ReturnSlot, T>(
         let mut owners = incoming[id].take().expect("可达块在拓扑遍历时已有前驱状态");
         let block = &input.blocks[id];
         check_effects(input, block)?;
-        replay_block(input, id, &mut owners)?;
+        replay_events(
+            input,
+            id,
+            &mut owners,
+            S::from,
+            |index, kind, owner, slot| {
+                if kind == Disposition::Overwrite {
+                    at_overwrite(id, index, owner, slot);
+                }
+            },
+        )?;
         if matches!(block.edge, Edge::Return) {
             let actions = owners
                 .into_iter()

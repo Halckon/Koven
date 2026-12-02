@@ -190,3 +190,86 @@ fn nested_same_nominal_generics_still_reject_invalid_bounds_and_cycles_in_both_u
         );
     }
 }
+
+#[test]
+fn expected_type_seeds_intrinsic_box_and_rc_constructions_in_both_unit_entries() {
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                fun boxNone(): Box<Maybe<Int>> = Box(Maybe.None)
+                fun nullableBoxNone(): Box<Maybe<Int>>? = Box(Maybe.None)
+                fun boxHolderByte(): Box<Holder<Byte>> = Box(Holder(1))
+                fun rcEmptyList(): Rc<List<Int>> = Rc(listOf())
+                fun rcNull(): Rc<Int?> = Rc(null)
+                fun rcByte(): Rc<Byte> = Rc(1)
+                fun nullableRcByte(): Rc<Byte>? = Rc(1)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 10);
+        assert_eq!(typed.container_constructions().len(), 1);
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn expected_type_seeded_intrinsic_rc_rejects_bad_arguments_in_both_unit_entries() {
+    let text = "fun wrongType(): Rc<Int> = Rc(\"hi\")
+                fun overflowByte(): Rc<Byte> = Rc(128)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0084", "L0090"]);
+    }
+}
+
+#[test]
+fn diverging_arguments_propagate_completion_through_container_and_intrinsic_constructions_in_both_unit_entries()
+ {
+    let text = "value class Point(val x: Int)
+                enum class Maybe<T> { Some(item: T), None }
+                fun listDiv(): Int {
+                    val xs: List<Int> = listOf(1, return 0)
+                }
+                fun arrayDiv(): Int {
+                    val xs: Array<Int> = Array<Int>(return 0, { i -> i })
+                }
+                fun forListDiv(): Int {
+                    for (item in listOf<Int>(return 1)) { val ignored = item }
+                }
+                fun nominalDiv(): Int {
+                    val p = Point(return 2)
+                }
+                fun enumDiv(): Int {
+                    val m: Maybe<Int> = Maybe.Some(return 3)
+                }
+                fun boxDiv(): Int {
+                    val b: Box<Point> = Box(return 4)
+                }
+                fun rcDiv(): Int {
+                    val r: Rc<Int> = Rc(return 5)
+                }
+                fun deadBreakInList(): Int {
+                    loop {
+                        val xs: List<Int> = listOf(return 6, break)
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn completing_container_and_intrinsic_constructions_still_report_missing_return_in_both_unit_entries()
+ {
+    let text = "fun listMissing(): Int {
+                    val xs: List<Int> = listOf(1)
+                }
+                fun rcMissing(): Int {
+                    val r: Rc<Int> = Rc(1)
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+}

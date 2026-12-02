@@ -176,6 +176,85 @@ class Ir1ReborrowTests(unittest.TestCase):
                 self.assertEqual(() if expect == "accept" else (own.OwnershipDiagnostic(
                     expect, "value", _span(7), _span(5) if expect == "LOAN_CONFLICT" else None),), result.diagnostics)
 
+    def test_owned_field_write_uses_the_field_declaration_for_both_binding_kinds(self):
+        field = G.Place("value", ("target",))
+        for binding in ("Val", "Var"):
+            for declaration in ("Val", "Var"):
+                with self.subTest(binding=binding, declaration=declaration):
+                    graph = _graph(
+                        _block("entry", _access("Init", 1), _begin("write", "Exclusive", 3, place=field),
+                               kind="Call", normal_bb="ret"),
+                        _block("ret", _end("write", 5), _access("Move", 7)),
+                    )
+                    local = replace(graph.locals["value"], mutability=binding)
+                    graph = replace(graph, locals={"value": local}, ordinary_fields={"Resource": {"target": declaration}})
+                    expected = (own.OwnershipResult("accept") if declaration == "Var" else own.OwnershipResult(
+                        "reject", (own.OwnershipDiagnostic("LOAN_IMMUTABLE", "value", _span(3)),)))
+                    self.assertEqual(expected, own.analyze(graph))
+
+    def test_owned_field_call_detects_overlaps_in_argument_order(self):
+        fields = {"Resource": {"left": "Var", "right": "Var"}}
+        for first, second in (("Shared", "Exclusive"), ("Exclusive", "Shared")):
+            for path in (("right",), ("left",), ()):
+                with self.subTest(first=first, second=second, path=path):
+                    # 整值与字段的前缀重叠要从两个实参方向核验，独占实参始终是字段。
+                    target = G.Place("value", ("left",))
+                    other = G.Place("value", path)
+                    a, b = (other, target) if first == "Shared" else (target, other)
+                    graph = _graph(
+                        _block("entry", _access("Init", 1), _begin("first", first, 3, place=a),
+                               _begin("second", second, 5, place=b), kind="Call", normal_bb="ret"),
+                        _block("ret", _end("second", 7), _end("first", 9), _access("Move", 11)),
+                    )
+                    expected = (own.OwnershipResult("accept") if path == ("right",) else own.OwnershipResult(
+                        "reject", (own.OwnershipDiagnostic("LOAN_CONFLICT", "value", _span(5), _span(3)),)))
+                    self.assertEqual(expected, own.analyze(replace(graph, ordinary_fields=fields)))
+
+    def test_owned_field_loan_requires_an_available_owner_and_blocks_whole_owner_moves(self):
+        write = _begin("write", "Exclusive", 5, place=G.Place("value", ("target",)))
+        for statements, diagnostic in (
+            ((_access("Move", 3), write, _end("write", 9)),
+             own.OwnershipDiagnostic("LOAN_UNAVAILABLE", "value", _span(5))),
+            ((write, _access("Move", 7), _end("write", 9)),
+             own.OwnershipDiagnostic("LOAN_CONFLICT", "value", _span(7), _span(5))),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                graph = _graph(_block("entry", _access("Init", 1), *statements))
+                graph = replace(graph, ordinary_fields={"Resource": {"target": "Var"}})
+                self.assertEqual(own.OwnershipResult("reject", (diagnostic,)), own.analyze(graph))
+
+    def test_parentless_field_write_requires_a_stable_owned_class_and_a_resolved_field(self):
+        owner = G.LocalDecl("value", "Resource", mutability="Var")
+        declared = {"Resource": {"target": "Var"}}
+        field = ("target",)
+        for local, fields, path, kind in (
+            (owner, {}, field, "Exclusive"),
+            (owner, {"Other": {"target": "Var"}}, field, "Exclusive"),
+            (owner, declared, ("unknown",), "Exclusive"),
+            (replace(owner, mode="Borrow"), declared, field, "Exclusive"),
+            (replace(owner, mode="Inout"), declared, field, "Exclusive"),
+            (replace(owner, is_temp=True), declared, field, "Exclusive"),
+            (replace(owner, move_only=False), declared, field, "Exclusive"),
+            (owner, declared, ("target", "nested"), "Exclusive"),
+            (owner, declared, field, "Reserved"),
+        ):
+            with self.subTest(local=local, fields=fields, path=path, kind=kind):
+                graph = _graph(_block("entry", _access("Init", 1),
+                                      _begin("write", kind, 3, place=G.Place("value", path)), _end("write", 5)))
+                result = own.analyze(replace(graph, locals={"value": local}, ordinary_fields=fields))
+                self.assertEqual("unsupported", result.verdict)
+                self.assertFalse(result.diagnostics)
+
+    def test_direct_field_write_requires_both_slot_identity_and_binding_name(self):
+        for slot, name in (("", "held"), ("slot", ""), ("slot", "id²")):
+            with self.subTest(slot=slot, name=name):
+                init = G.GraphStmt("Init", _span(1), place=G.Place(slot))
+                write = _begin("write", "Exclusive", 3, place=G.Place(slot, ("right",)))
+                graph = _graph(_block("entry", init, write, _end("write", 5)))
+                graph = replace(graph, locals={slot: G.LocalDecl(name, "Holder")},
+                                ordinary_fields={"Holder": {"right": "Var"}})
+                self.assertEqual("accept" if slot and name else "invalid-graph", own.analyze(graph).verdict)
+
     def test_projected_fixture_graphs_preserve_the_original_diagnostic_offsets(self):
         for name, diagnostic in (
             ("distinct-fields", None),
@@ -290,7 +369,26 @@ def compare_native(compiler):
             print(f"{parent} -> {child}: {verdict['verdict']}")
 
 
+def compare_owned_field_writeback(compiler):
+    """在静态接受后观测两个独立对象，读实参、兄弟字段和写回目标均须命中。"""
+    compiler = compiler.resolve(strict=True)
+    fixture = diff.CORPUS / "owned-field-writeback.ko"
+    expected = b"left-one\nleft-one\nnew\nleft-two\nleft-two\nnew\n"
+    with TemporaryDirectory() as directory:
+        source = Path(directory) / fixture.name
+        source.write_bytes(fixture.read_bytes())
+        verdict = diff.v1_check(compiler, source)
+        if verdict["verdict"] != "ACCEPT":
+            raise AssertionError(verdict)
+        ran = subprocess.run([str(compiler), "run", source.name], cwd=directory, capture_output=True, timeout=60)
+        if (ran.returncode, ran.stdout, ran.stderr) != (0, expected, b""):
+            raise AssertionError((ran.returncode, ran.stdout, ran.stderr))
+    print(f"{fixture.name}: {expected!r}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=compare_native.__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
-    compare_native(parser.parse_args().compiler)
+    compiler = parser.parse_args().compiler
+    compare_native(compiler)
+    compare_owned_field_writeback(compiler)

@@ -3,6 +3,7 @@ use crate::Failure;
 use crate::graph::Validated;
 use crate::input::{Block, BlockId, Edge, Input, LocalId, Op, Span};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 #[derive(Debug)]
 pub struct Checked {
@@ -23,16 +24,25 @@ pub(super) enum Availability {
     Maybe,
 }
 
+pub(super) type Slots = Rc<Vec<Availability>>;
+
+pub(super) fn set_slot(slots: &mut Slots, local: LocalId, value: Availability) {
+    if slots[local] != value {
+        Rc::make_mut(slots)[local] = value;
+    }
+}
+
 #[derive(Clone)]
 struct FlowState {
-    values: Vec<Availability>,
-    storage: Vec<Availability>,
+    // 两种入口事实分别共享，写入其中一种时保留另一种的快照。
+    values: Slots,
+    storage: Slots,
 }
 
 impl FlowState {
     fn entry(input: &Input) -> Self {
         Self {
-            values: vec![Availability::Empty; input.locals.len()],
+            values: vec![Availability::Empty; input.locals.len()].into(),
             storage: input
                 .locals
                 .iter()
@@ -43,7 +53,8 @@ impl FlowState {
                         Availability::Present
                     }
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
 
@@ -51,7 +62,7 @@ impl FlowState {
         let open = |id: LocalId| self.storage[id] == Availability::Present;
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
-            Op::StorageDead(id) | Op::Init(id) | Op::Move(id) => open(*id),
+            Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
             Op::Transfer { from, to } => open(*from) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
         };
@@ -108,12 +119,12 @@ fn transfer_block(
         }
         match &stmt.op {
             Op::StorageLive(id) => {
-                state.storage[*id] = Availability::Present;
-                slots[*id] = Availability::Empty;
+                set_slot(&mut state.storage, *id, Availability::Present);
+                set_slot(slots, *id, Availability::Empty);
             }
             Op::StorageDead(id) => {
-                state.storage[*id] = Availability::Empty;
-                slots[*id] = Availability::Empty;
+                set_slot(&mut state.storage, *id, Availability::Empty);
+                set_slot(slots, *id, Availability::Empty);
             }
             Op::CallUnit { callee, arguments } => crate::loan::check_call(
                 &input.callees[*callee],
@@ -122,11 +133,12 @@ fn transfer_block(
                 slots,
                 &mut reject,
             ),
-            Op::Init(to) => slots[*to] = Availability::Present,
-            Op::Move(from) => slots[*from] = Availability::Empty,
+            Op::Init(to) | Op::ReplaceFresh(to) => set_slot(slots, *to, Availability::Present),
+            Op::Move(from) => set_slot(slots, *from, Availability::Empty),
             Op::Transfer { from, to } => {
-                slots[*to] = slots[*from];
-                slots[*from] = Availability::Empty;
+                let value = slots[*from];
+                set_slot(slots, *to, value);
+                set_slot(slots, *from, Availability::Empty);
             }
         }
     }
@@ -135,7 +147,7 @@ fn transfer_block(
         && input
             .locals
             .iter()
-            .zip(&state.storage)
+            .zip(state.storage.iter())
             .any(|(local, storage)| local.scoped && *storage != Availability::Empty)
     {
         return Err(Failure::Invalid("Return 可能遗留未关闭的显式寿命槽"));
@@ -154,9 +166,12 @@ fn merge(incoming: &mut Option<FlowState>, outgoing: &FlowState) -> bool {
         (&mut previous.values, &outgoing.values),
         (&mut previous.storage, &outgoing.storage),
     ] {
-        for (slot, new) in prior.iter_mut().zip(next) {
-            if *slot != *new && *slot != Availability::Maybe {
-                *slot = Availability::Maybe;
+        if Rc::ptr_eq(prior, next) {
+            continue;
+        }
+        for (index, &new) in next.iter().enumerate() {
+            if prior[index] != new && prior[index] != Availability::Maybe {
+                Rc::make_mut(prior)[index] = Availability::Maybe;
                 changed = true;
             }
         }
@@ -329,6 +344,25 @@ mod tests {
             entry: 0,
             blocks,
         }
+    }
+
+    #[test]
+    fn joins_share_unchanged_facts_and_detach_only_when_the_lattice_grows() {
+        let input = scoped_input(vec![]);
+        let empty = FlowState::entry(&input);
+        let mut joined = None;
+        assert!(merge(&mut joined, &empty));
+        assert!(Rc::ptr_eq(&joined.as_ref().unwrap().values, &empty.values));
+        let mut full = empty.clone();
+        set_slot(&mut full.values, 0, Availability::Present);
+        assert!(merge(&mut joined, &full));
+        let stable = joined.as_ref().unwrap().clone();
+        assert!(stable.values[0] == Availability::Maybe);
+        assert!(empty.values[0] == Availability::Empty);
+        assert!(Rc::ptr_eq(&stable.storage, &empty.storage));
+        // 已吸收的分支再次进入队列时，保留原先共享的收敛结果。
+        assert!(!merge(&mut joined, &empty));
+        assert!(Rc::ptr_eq(&stable.values, &joined.unwrap().values));
     }
 
     #[test]

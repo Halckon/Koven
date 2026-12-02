@@ -10,7 +10,8 @@ use scoped_loop::{SITE, block, loop_input, path};
 #[test]
 fn each_iteration_drops_at_the_current_owner_before_the_backedge() {
     let cfg = loop_input();
-    for rounds in 0..=2 {
+    let prepared = trace::Replay::new(&cfg).unwrap();
+    for rounds in [2, 0, 1, 2] {
         let path = path(rounds);
         let expected: Vec<_> = (1..=rounds)
             .map(|round| Event {
@@ -28,12 +29,14 @@ fn each_iteration_drops_at_the_current_owner_before_the_backedge() {
             })
             .collect();
         assert_eq!(trace::replay(&cfg, &path), Ok(expected.clone()));
+        assert_eq!(prepared.replay(&path).unwrap(), expected);
+        assert_eq!(prepared.verify(&path, &expected), Ok(()));
         assert_eq!(trace::verify(&cfg, &path, &expected), Ok(()));
         if rounds == 2 {
             let mut previous_iteration = expected;
             previous_iteration[1].instance = previous_iteration[0].instance;
             assert!(matches!(
-                trace::verify(&cfg, &path, &previous_iteration),
+                prepared.verify(&path, &previous_iteration),
                 Err(Failure::Invalid(_))
             ));
         }

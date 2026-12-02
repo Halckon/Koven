@@ -137,3 +137,39 @@ fn caller_prints_resume_after_the_owned_argument_is_released() {
         ]
     );
 }
+
+#[test]
+fn repeated_fresh_assignments_drop_only_the_instance_live_before_each_write() {
+    let source = REINITIALIZED
+        .replace("        original = Resource(\"replacement\")\n", "")
+        .replace(
+            "    println(\"join\")",
+            r#"    println("before")
+    original = Resource("first")
+    println("between")
+    original = Resource("last")
+    println("join")"#,
+        );
+    assert_eq!(
+        lines(&source),
+        [
+            "moved",
+            "consume",
+            "original",
+            "before",
+            "between",
+            "first",
+            "join",
+            "unrelated",
+            "last",
+            "retained",
+            "before",
+            "original",
+            "between",
+            "first",
+            "join",
+            "unrelated",
+            "last",
+        ]
+    );
+}

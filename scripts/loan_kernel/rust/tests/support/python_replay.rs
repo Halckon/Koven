@@ -9,6 +9,18 @@ pub(super) fn verify_flags(input: &Input, plan: &ReturnFlagPlan) -> String {
         assert!(block < input.blocks.len());
         assert!(writes.iter().all(|w| plan.flags.contains(&w.owner)));
     }
+    for (&(block, index), old) in &plan.overwrites {
+        let statement = input
+            .blocks
+            .get(block)
+            .and_then(|b| b.statements.get(index));
+        assert!(
+            statement
+                .is_some_and(|s| matches!(s.op, Op::ReplaceFresh(owner) if owner == old.owner)),
+            "覆盖动作未指向相同槽的赋值"
+        );
+        assert!(old.always_owned || plan.flags.contains(&old.owner));
+    }
     for (&block, slots) in &plan.returns {
         assert!(matches!(input.blocks[block].edge, Edge::Return));
         assert!(
@@ -60,6 +72,12 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
             .flatten()
             .peekable();
         for (index, stmt) in block.statements.iter().enumerate() {
+            if let Some(old) = plan.and_then(|p| p.overwrites.get(&(id, index))) {
+                statements.push(format!(
+                    "[{0},{0},\"Drop\",{1},{2}]",
+                    stmt.span.end, old.owner, !old.always_owned
+                ));
+            }
             let op = match &stmt.op {
                 Op::CallUnit { callee, arguments } => {
                     let operands = arguments
@@ -70,6 +88,7 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                 }
                 Op::StorageLive(_) | Op::StorageDead(_) => panic!("根槽不支持显式存储边界"),
                 Op::Init(id) => format!("\"Init\",{id}"),
+                Op::ReplaceFresh(id) => format!("\"Assign\",{id}"),
                 Op::Move(id) => format!("\"Move\",{id}"),
                 Op::Transfer { from, to } => format!("\"Transfer\",{from},{to}"),
             };
