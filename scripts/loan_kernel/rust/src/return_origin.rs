@@ -44,9 +44,35 @@ pub struct Forward {
     pub span: Span,
 }
 
+/// 两个源码文件的字节长度。宿主须将所有字段声明取自 leaf 所在文件。
+#[derive(Clone, Copy, Debug)]
+pub struct UnitLengths {
+    pub leaf: usize,
+    pub wrapper: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OriginUnit {
+    Leaf,
+    Wrapper,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnitFailure {
+    Invalid(&'static str),
+    Unsupported(&'static str),
+    /// L0162：实际来源形参的下标、返回表达式和声明的来源形参名均属于 unit。
+    Mismatch {
+        unit: OriginUnit,
+        local: usize,
+        span: Span,
+        declared: Span,
+    },
+}
+
 #[derive(Debug)]
-pub struct Input {
-    pub source_len: usize,
+pub struct Input<S = usize> {
+    pub source_len: S,
     pub types: Vec<TypeClass>,
     pub fields: Vec<Field>,
     pub leaf: Signature,
@@ -80,59 +106,57 @@ impl Proof<'_> {
     }
 }
 
-impl Input {
+impl<S> Input<S> {
     /// 先核对全部已解析身份；任一出口输入损坏就不能对函数给出语义判定。
-    fn validate(&self) -> Result<&Field, Failure> {
+    fn validate(&self, lengths: UnitLengths) -> Result<&Field, UnitFailure> {
         let type_exists = |ty: usize| ty < self.types.len();
-        let valid_span = |span: Span| span.start < span.end && span.end <= self.source_len;
-        for signature in [&self.leaf, &self.wrapper] {
+        let valid_span = |span: Span, len: usize| span.start < span.end && span.end <= len;
+        for (signature, len) in [(&self.leaf, lengths.leaf), (&self.wrapper, lengths.wrapper)] {
             if signature.from >= signature.parameters.len()
                 || !type_exists(signature.result)
                 || signature
                     .parameters
                     .iter()
-                    .any(|p| !type_exists(p.ty) || !valid_span(p.span))
+                    .any(|p| !type_exists(p.ty) || !valid_span(p.span, len))
             {
-                return Err(Failure::Invalid("invalid borrow-return signature"));
+                return Err(UnitFailure::Invalid("invalid borrow-return signature"));
             }
         }
-        if self
-            .fields
-            .iter()
-            .any(|f| !type_exists(f.owner) || !type_exists(f.ty) || !valid_span(f.span))
-        {
-            return Err(Failure::Invalid("invalid field declaration"));
+        if self.fields.iter().any(|f| {
+            !type_exists(f.owner) || !type_exists(f.ty) || !valid_span(f.span, lengths.leaf)
+        }) {
+            return Err(UnitFailure::Invalid("invalid field declaration"));
         }
         let field = self
             .fields
             .get(self.returned.field)
-            .ok_or(Failure::Invalid("unknown returned field"))?;
+            .ok_or(UnitFailure::Invalid("unknown returned field"))?;
         let root = self
             .leaf
             .parameters
             .get(self.returned.root)
-            .ok_or(Failure::Invalid("unknown leaf return root"))?;
-        if !valid_span(self.returned.span)
+            .ok_or(UnitFailure::Invalid("unknown leaf return root"))?;
+        if !valid_span(self.returned.span, lengths.leaf)
             || field.owner != root.ty
             || field.ty != self.leaf.result
             || self.leaf.result != self.wrapper.result
         {
-            return Err(Failure::Invalid(
+            return Err(UnitFailure::Invalid(
                 "return projection or result type mismatch",
             ));
         }
         for exit in &self.exits {
-            if !valid_span(exit.span) {
-                return Err(Failure::Invalid("invalid wrapper return span"));
+            if !valid_span(exit.span, lengths.wrapper) {
+                return Err(UnitFailure::Invalid("invalid wrapper return span"));
             }
             for (actual, formal) in exit.arguments.iter().zip(self.leaf.parameters) {
                 let parameter = self
                     .wrapper
                     .parameters
                     .get(*actual)
-                    .ok_or(Failure::Invalid("unknown wrapper argument"))?;
+                    .ok_or(UnitFailure::Invalid("unknown wrapper argument"))?;
                 if parameter.ty != formal.ty {
-                    return Err(Failure::Invalid(
+                    return Err(UnitFailure::Invalid(
                         "argument differs from instantiated formal type",
                     ));
                 }
@@ -142,20 +166,19 @@ impl Input {
     }
 }
 
-fn mismatch(signature: &Signature, actual: usize, span: Span) -> Failure {
-    Failure::Reject {
-        code: "L0162",
+fn mismatch(unit: OriginUnit, signature: &Signature, actual: usize, span: Span) -> UnitFailure {
+    UnitFailure::Mismatch {
+        unit,
         local: actual,
         span,
-        conflict: Some(signature.parameters[signature.from].span),
+        declared: signature.parameters[signature.from].span,
     }
 }
 
-/// 只有实际 leaf 返回与每个正常转发出口都符合各自的 from 声明才交付证明。
-pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
-    let field = input.validate()?;
+fn check_origins<S>(input: &Input<S>, lengths: UnitLengths) -> Result<(), UnitFailure> {
+    let field = input.validate(lengths)?;
     if !(1..=2).contains(&input.exits.len()) || !field.stable {
-        return Err(Failure::Unsupported(
+        return Err(UnitFailure::Unsupported(
             "requires a stable field and one or two normal exits",
         ));
     }
@@ -167,14 +190,19 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
                 .iter()
                 .any(|p| p.mode != Mode::Shared || !resolved(p.ty))
         {
-            return Err(Failure::Unsupported(
+            return Err(UnitFailure::Unsupported(
                 "requires resolved Shared formals and result",
             ));
         }
     }
     let root = input.returned.root;
     if root != input.leaf.from {
-        return Err(mismatch(&input.leaf, root, input.returned.span));
+        return Err(mismatch(
+            OriginUnit::Leaf,
+            &input.leaf,
+            root,
+            input.returned.span,
+        ));
     }
     // 同一份输入的出口可按 CFG 任意顺序排列；诊断取源码中最早的不匹配。
     if let Some((span, actual)) = input
@@ -184,8 +212,37 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
         .filter(|(_, actual)| *actual != input.wrapper.from)
         .min()
     {
-        return Err(mismatch(&input.wrapper, actual, span));
+        return Err(mismatch(OriginUnit::Wrapper, &input.wrapper, actual, span));
     }
+    Ok(())
+}
+
+/// 以各自文件的字节区间核对 leaf 和 wrapper 的返回来源。
+pub fn check_units(input: &Input<UnitLengths>) -> Result<(), UnitFailure> {
+    check_origins(input, input.source_len)
+}
+
+/// 只有同源的实际 leaf 返回与每个正常转发出口都符合各自的 from 声明才交付证明。
+pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
+    let lengths = UnitLengths {
+        leaf: input.source_len,
+        wrapper: input.source_len,
+    };
+    check_origins(input, lengths).map_err(|error| match error {
+        UnitFailure::Invalid(reason) => Failure::Invalid(reason),
+        UnitFailure::Unsupported(reason) => Failure::Unsupported(reason),
+        UnitFailure::Mismatch {
+            local,
+            span,
+            declared,
+            ..
+        } => Failure::Reject {
+            code: "L0162",
+            local,
+            span,
+            conflict: Some(declared),
+        },
+    })?;
     Ok(Proof { input })
 }
 

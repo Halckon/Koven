@@ -1,6 +1,9 @@
-//! 将一个 Boolean 条件下根资源的直接构造、移交和重新初始化投影到正常返回图。
+//! 从已验证的 Phase 2 事实投影根槽移交、重初始化或嵌套词法域退出。
 mod resource;
 mod roots;
+mod scoped;
+
+pub(super) use scoped::scoped_from_source;
 
 use crate::host::{bytes, function, message, with_source};
 use koven_offline_kernel::input::{
@@ -93,6 +96,12 @@ impl<'a> Source<'a> {
             return Ok(*symbol);
         }
         Err("expected a resolved direct local name".into())
+    }
+
+    fn is_guard(&self, condition: ExpressionId, guard: UnitSymbolId) -> Result<bool, String> {
+        Ok(self.named_symbol(condition)? == guard
+            && self.typed.expression_type(self.id(condition))
+                == Some(self.builtin(BuiltinType::Boolean)?))
     }
 
     /// caller 与 sink 都必须是已解析、非泛型、单形参的顶层 Unit 块函数。
@@ -256,7 +265,11 @@ fn at_end(span: Span) -> Span {
     }
 }
 
-pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+fn with_guarded_body(
+    source: &str,
+    target: &str,
+    project: impl FnOnce(&Source<'_>, UnitSymbolId, StatementId) -> Result<Input, String>,
+) -> Result<Input, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, target)?;
         let facts = Source {
@@ -267,6 +280,12 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
         };
         let boolean = facts.builtin(BuiltinType::Boolean)?;
         let (guard, body) = facts.unary_body(decl, ParameterMode::Borrow, boolean)?;
+        project(&facts, guard, body)
+    })
+}
+
+pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
+    with_guarded_body(source, target, |facts, guard, body| {
         let mut slots = Slots::default();
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -282,8 +301,7 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
             {
                 if branch.is_some()
                     || else_branch.is_some()
-                    || facts.named_symbol(*condition)? != guard
-                    || typed.expression_type(facts.id(*condition)) != Some(boolean)
+                    || !facts.is_guard(*condition, guard)?
                 {
                     return Err("requires one if on the selected Boolean guard without else".into());
                 }
@@ -315,17 +333,9 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
             }
         }
         let (condition, then_block, false_edge) = branch.ok_or("missing caller branch")?;
-        Ok(Input {
-            source_len: source.len(),
-            entry: 0,
-            types: slots.types.into_iter().map(|(_, class)| class).collect(),
-            locals: slots.locals.into_iter().map(|(_, local)| local).collect(),
-            callees: slots
-                .callees
-                .into_iter()
-                .map(|(_, parameter)| vec![parameter])
-                .collect(),
-            blocks: vec![
+        Ok(slots.into_input(
+            source.len(),
+            vec![
                 Block {
                     statements: before,
                     edge: Edge::Branch(1, 2),
@@ -343,6 +353,6 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     span: at_end(bytes(facts.statement(body)?.span())),
                 },
             ],
-        })
+        ))
     })
 }

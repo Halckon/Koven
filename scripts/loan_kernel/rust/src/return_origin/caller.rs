@@ -25,13 +25,20 @@ pub enum Event {
     End { at: usize },
 }
 
+/// 两个已绑定实参在源码中的求值顺序。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArgumentOrder {
+    Declaration,
+    Reversed,
+}
+
 pub struct Input {
     /// 所有具名、已初始化的根 owner 的实例化类型，沿用来源证明的类型表。
     pub owners: Vec<usize>,
     pub parameters: Vec<ValueParameter>,
     pub initializer: Span,
     pub call: Span,
-    /// wrapper 的两个 Shared 实参，按签名位置与调用求值顺序排列。
+    /// wrapper 的两个 Shared 实参，始终按形参声明顺序排列。
     pub arguments: [Argument; 2],
     pub events: Vec<Event>,
 }
@@ -72,7 +79,7 @@ impl Input {
     }
 
     /// 校验完整事件流后才发布语义拒绝，防止错误的提前结束掩盖后续使用。
-    fn validate(&self, proof: &Proof<'_>) -> Result<usize, Failure> {
+    fn validate(&self, proof: &Proof<'_>, order: ArgumentOrder) -> Result<usize, Failure> {
         let source = Span {
             start: 0,
             end: proof.input.source_len,
@@ -86,9 +93,14 @@ impl Input {
         {
             return Err(Failure::Invalid("invalid caller declaration"));
         }
+        let [first, second] = self.arguments.map(|arg| arg.span);
+        let in_order = match order {
+            ArgumentOrder::Declaration => first.end <= second.start,
+            ArgumentOrder::Reversed => second.end <= first.start,
+        };
         if !contains(source, self.initializer)
             || !contains(self.initializer, self.call)
-            || self.arguments[0].span.end > self.arguments[1].span.start
+            || !in_order
         {
             return Err(Failure::Invalid(
                 "invalid borrow initializer or call operand order",
@@ -170,7 +182,16 @@ impl Input {
 
 /// 正常返回时只延续所选实参及其结果；提供的 End 必须与全部用途算出的边界一致。
 pub fn check(proof: &Proof<'_>, input: &Input) -> Result<Outcome, Failure> {
-    let end = input.validate(proof)?;
+    check_with_order(proof, input, ArgumentOrder::Declaration)
+}
+
+/// 按宿主给出的求值顺序校验实参位置；类型与来源按形参身份核对。
+pub fn check_with_order(
+    proof: &Proof<'_>,
+    input: &Input,
+    order: ArgumentOrder,
+) -> Result<Outcome, Failure> {
+    let end = input.validate(proof, order)?;
     let source = input.arguments[proof.source_parameter()];
     let mut live = true;
     let mut moved = vec![None; input.owners.len()];
@@ -295,6 +316,80 @@ mod tests {
                 },
             ],
             events,
+        }
+    }
+
+    #[test]
+    fn reversed_operands_keep_formal_types_and_the_selected_source_occurrence() {
+        let mut callee = callee();
+        callee.leaf.parameters[0].ty = 2;
+        callee.wrapper.parameters[0].ty = 2;
+        let proof = return_origin::check(&callee).unwrap();
+        let mut cfg = input(vec![consume(1, 120), use_view(145), Event::End { at: 155 }]);
+        cfg.owners[0] = 2;
+        cfg.arguments[0].span = span(110, 111);
+        cfg.arguments[1].span = span(104, 105);
+        assert_eq!(
+            check_with_order(&proof, &cfg, ArgumentOrder::Reversed),
+            Ok(Outcome::Rejected {
+                code: "L0135",
+                local: 1,
+                primary: span(125, 126),
+                origin: span(104, 105),
+                parameter: span(60, 70),
+            })
+        );
+        assert_eq!(
+            check(&proof, &cfg),
+            Err(Failure::Invalid(
+                "invalid borrow initializer or call operand order"
+            ))
+        );
+        cfg.owners.swap(0, 1);
+        assert_eq!(
+            check_with_order(&proof, &cfg, ArgumentOrder::Reversed),
+            Err(Failure::Invalid(
+                "incorrect owner type or argument location"
+            ))
+        );
+    }
+
+    #[test]
+    fn either_order_requires_disjoint_nonempty_operands_within_the_call() {
+        let callee = callee();
+        let proof = return_origin::check(&callee).unwrap();
+        let mut cfg = input(vec![Event::End { at: 116 }]);
+        for order in [ArgumentOrder::Declaration, ArgumentOrder::Reversed] {
+            for (first, second, valid) in [
+                (span(100, 105), span(105, 115), true),
+                (span(105, 115), span(100, 105), false),
+                (span(101, 108), span(107, 111), false),
+                (span(103, 107), span(103, 107), false),
+                (span(103, 103), span(106, 108), false),
+                (span(103, 104), span(106, 106), false),
+                (span(99, 101), span(106, 109), false),
+                (span(101, 104), span(114, 116), false),
+            ] {
+                let spans = match order {
+                    ArgumentOrder::Declaration => [first, second],
+                    ArgumentOrder::Reversed => [second, first],
+                };
+                for (argument, span) in cfg.arguments.iter_mut().zip(spans) {
+                    argument.span = span;
+                }
+                let result = check_with_order(&proof, &cfg, order);
+                if valid {
+                    assert!(
+                        matches!(result, Ok(Outcome::Accepted { .. })),
+                        "{order:?} {spans:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(result, Err(Failure::Invalid(_))),
+                        "{order:?} {spans:?}"
+                    );
+                }
+            }
         }
     }
 

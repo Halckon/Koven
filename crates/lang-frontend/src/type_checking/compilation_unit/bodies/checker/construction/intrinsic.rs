@@ -15,6 +15,7 @@ use crate::{
     },
 };
 
+use super::super::{call_operand_flow::CallOperandFlow, while_flow::PendingControlSite};
 use super::{BodyChecker, ExpressionCheck, Target};
 
 impl BodyChecker<'_> {
@@ -63,13 +64,13 @@ impl BodyChecker<'_> {
             Ok(mapping) => mapping,
             Err(error) => {
                 self.emit_mapping_error(error)?;
-                self.check_rejected_construction_operands(
+                return self.failed_intrinsic_construction(
                     source,
+                    expression,
                     type_arguments,
                     arguments,
                     return_type,
-                )?;
-                return Ok(self.failed_construction());
+                );
             }
         };
         let operand = arguments[0].value;
@@ -77,10 +78,16 @@ impl BodyChecker<'_> {
         let deferred = self.deferred_facts.len();
         let payload = match type_arguments {
             [] => {
-                let inferred = self
-                    .check_expression(source, operand, None, None, return_type)?
-                    .ty;
-                self.widen_inferred_storage_type(inferred)
+                if let Some(expected_payload) =
+                    self.expected_intrinsic_payload(expected, constructor)
+                {
+                    expected_payload
+                } else {
+                    let inferred = self
+                        .check_expression(source, operand, None, None, return_type)?
+                        .ty;
+                    self.widen_inferred_storage_type(inferred)
+                }
             }
             [type_ref] => self.resolve_body_type_ref(source, *type_ref)?,
             _ => {
@@ -90,13 +97,24 @@ impl BodyChecker<'_> {
                     "Rc constructor accepts at most one type argument"
                 };
                 self.emit(codes::TYPE_ARGUMENT_ARITY, message, callee_span)?;
-                self.check_construction_operands(source, arguments, return_type)?;
-                return Ok(self.failed_construction());
+                return self.failed_intrinsic_construction(
+                    source,
+                    expression,
+                    type_arguments,
+                    arguments,
+                    return_type,
+                );
             }
         };
+        let expression_id = UnitExpressionId::new(source, expression);
         if self.construction_type_contains_poison(payload) {
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let operand_span = self
             .file(source)
@@ -111,8 +129,13 @@ impl BodyChecker<'_> {
                 "Box type argument must be a concrete value class or enum class instance",
                 operand_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if matches!(target, Target::Rc) && !self.is_structurally_storable_type(payload) {
             self.emit(
@@ -120,8 +143,13 @@ impl BodyChecker<'_> {
                 "Rc payload type is not structurally storable",
                 operand_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(self.failed_construction());
+            let checked = self.check_expression(source, operand, None, None, return_type)?;
+            let exits = self.has_pending_expression_exit(source, operand, checked)?;
+            self.note_pending_exit(PendingControlSite::Expression(expression_id), exits);
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let result_type = self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
             constructor,
@@ -171,6 +199,11 @@ impl BodyChecker<'_> {
             None,
             return_type,
         )?;
+        let operand_exits = self.has_pending_expression_exit(source, argument.value, checked)?;
+        self.note_pending_exit(
+            PendingControlSite::Expression(UnitExpressionId::new(source, expression)),
+            operand_exits,
+        );
         if already_checked
             && !self.is_error(checked.ty)
             && !self.is_deferred(checked.ty)
@@ -188,12 +221,18 @@ impl BodyChecker<'_> {
                 "expression type does not match the expected type",
                 primary,
             )?;
-            return Ok(self.failed_construction());
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         if self.construction_type_contains_poison(checked.ty)
             || self.diagnostics.len() != diagnostics
         {
-            return Ok(self.failed_construction());
+            return Ok(ExpressionCheck {
+                ty: self.error_type(),
+                falls_through: checked.falls_through,
+            });
         }
         let expression_span = self
             .file(source)
@@ -243,6 +282,28 @@ impl BodyChecker<'_> {
         })
     }
 
+    fn failed_intrinsic_construction(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        type_arguments: &[TypeRefId],
+        arguments: &[CallArgument],
+        return_type: UnitTypeId,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        for &type_ref in type_arguments {
+            self.resolve_body_type_ref(source, type_ref)?;
+        }
+        let mut flow = CallOperandFlow::new(self.tracks_pending_call_flow());
+        for argument in arguments {
+            flow.check(self, source, argument.value, None, None, return_type)?;
+        }
+        flow.record_completion(self, UnitExpressionId::new(source, expression));
+        Ok(ExpressionCheck {
+            ty: self.error_type(),
+            falls_through: flow.falls_through(),
+        })
+    }
+
     pub(in super::super) fn widen_inferred_storage_type(&mut self, ty: UnitTypeId) -> UnitTypeId {
         match self.signatures.types().get(ty) {
             Some(UnitTypeKind::EnumCase { root, .. }) => *root,
@@ -257,6 +318,33 @@ impl BodyChecker<'_> {
             },
             _ => ty,
         }
+    }
+
+    fn expected_intrinsic_payload(
+        &self,
+        expected: Option<UnitTypeId>,
+        constructor: IntrinsicTypeConstructor,
+    ) -> Option<UnitTypeId> {
+        if self.candidate_local_expected {
+            return None;
+        }
+        let expected = expected.map(|ty| match self.signatures.types().get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        })?;
+        let Some(UnitTypeKind::Intrinsic {
+            constructor: expected_constructor,
+            arguments,
+        }) = self.signatures.types().get(expected)
+        else {
+            return None;
+        };
+        if *expected_constructor != constructor || arguments.len() != 1 {
+            return None;
+        }
+        let payload = arguments[0];
+        self.complete_construction_expected(payload)
+            .then_some(payload)
     }
 
     fn is_concrete_boxable(&self, ty: UnitTypeId) -> bool {

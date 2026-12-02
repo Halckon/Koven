@@ -851,3 +851,6 @@ fn unit_container_element_storage_accessor_has_no_unknown_or_opaque_fallback() {
         ));
     }
 }
+
+#[path = "unit_storage_tests_indexed_heap_field.rs"]
+mod indexed_heap_field;

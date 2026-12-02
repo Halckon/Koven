@@ -1,0 +1,439 @@
+//! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod initializer;
+pub(super) use initializer::initializer_origin;
+
+use crate::host::{bytes, function, message, type_class, with_source};
+use koven_offline_kernel::{
+    input::Mode,
+    return_origin::{Field, FieldReturn, Formal, Forward, Input, Signature},
+};
+use lang_frontend::{
+    ast::{AstNode, ExpressionId, ItemId, StatementId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnitId, UnitDeclaration, UnitReferenceTarget, UnitSymbolId,
+    },
+    parser::{
+        Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement, SyntaxAst,
+        VariableKind,
+    },
+    source::Span,
+    type_checking::{
+        BorrowReturnOrigin, BuiltinType, CompilationUnitTypes, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableSignature, UnitExpressionId,
+        UnitTypeId, UnitTypeKind,
+    },
+};
+
+struct Source<'a> {
+    ast: &'a SyntaxAst,
+    names: &'a CompilationUnitNames,
+    typed: &'a CompilationUnitTypes,
+    unit: SourceUnitId,
+}
+
+fn type_index(types: &mut Vec<UnitTypeId>, ty: UnitTypeId) -> usize {
+    types
+        .iter()
+        .position(|&found| found == ty)
+        .unwrap_or_else(|| {
+            types.push(ty);
+            types.len() - 1
+        })
+}
+
+struct Callee<'a> {
+    declaration: &'a UnitDeclaration,
+    signature: &'a UnitCallableSignature,
+    body: FunctionBody,
+}
+
+impl<'a> Source<'a> {
+    fn item(&self, mut id: ItemId) -> Result<&'a Item, String> {
+        loop {
+            match self.ast.items().get(id).map_err(message)?.payload() {
+                Item::Modified { declaration, .. } => id = *declaration,
+                item => return Ok(item),
+            }
+        }
+    }
+
+    fn expression(&self, id: ExpressionId) -> Result<&AstNode<Expression>, String> {
+        self.ast.expressions().get(id).map_err(message)
+    }
+
+    fn statement(&self, id: StatementId) -> Result<&Statement, String> {
+        Ok(self.ast.statements().get(id).map_err(message)?.payload())
+    }
+
+    fn callee(&self, decl: &'a UnitDeclaration) -> Result<Callee<'a>, String> {
+        let Item::Function {
+            form: FunctionForm::Explicit { body, .. },
+            extension_receiver: None,
+            ..
+        } = self.item(decl.root())?
+        else {
+            return Err("requires an ordinary function with an explicit result".into());
+        };
+        let signature = self
+            .typed
+            .signatures()
+            .declaration(decl.id())
+            .and_then(|d| d.callable())
+            .ok_or("missing function signature")?;
+        if !signature.type_parameters().is_empty()
+            || signature.receiver().is_some()
+            || signature.borrow_return().is_none()
+        {
+            return Err("requires a concrete top-level borrow-return function".into());
+        }
+        Ok(Callee {
+            declaration: decl,
+            signature,
+            body: *body,
+        })
+    }
+
+    fn symbol(&self, expr: ExpressionId) -> Result<UnitSymbolId, String> {
+        let node = self.expression(expr)?;
+        if let Expression::Name = node.payload()
+            && let [reference] = self.names.references_at(self.unit, node.span())
+            && let UnitReferenceTarget::Symbol(symbol) = reference.target()
+        {
+            return Ok(*symbol);
+        }
+        Err("operand must be a resolved name".into())
+    }
+
+    fn symbol_span(&self, symbol: UnitSymbolId) -> Result<Span, String> {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|unit| unit.resolution().symbols().get(symbol.symbol().index()))
+            .map(|s| s.span())
+            .ok_or_else(|| "missing symbol declaration".into())
+    }
+
+    fn signature(
+        &self,
+        callee: &Callee<'_>,
+        flag: Option<UnitSymbolId>,
+        types: &mut Vec<UnitTypeId>,
+    ) -> Result<(Signature, [UnitSymbolId; 2]), String> {
+        let s = callee.signature;
+        let Some(BorrowReturnOrigin::Parameter(from)) = s.borrow_return().map(|c| c.origin())
+        else {
+            return Err("borrow result must declare a parameter source".into());
+        };
+        let declared = s
+            .parameters()
+            .get(from)
+            .and_then(|p| p.symbol())
+            .ok_or("missing declared source")?;
+        // Proof 和诊断沿用源码形参下标，只有尾部 guard 可从内核签名省略。
+        if let Some(guard) = flag
+            && s.parameters().get(2).and_then(|p| p.symbol()) != Some(guard)
+        {
+            return Err("requires the guard after both origin parameters".into());
+        }
+        let mut roles = Vec::new();
+        let mut formals = Vec::new();
+        for p in s.parameters() {
+            let sym = p.symbol().ok_or("missing formal symbol")?;
+            if p.mode() != ParameterMode::Borrow {
+                return Err("requires Shared parameters".into());
+            }
+            if Some(sym) == flag {
+                if Some(p.ty()) != self.typed.types().builtin(BuiltinType::Boolean) {
+                    return Err("guard parameter must have Boolean type".into());
+                }
+                continue;
+            }
+            roles.push(sym);
+            formals.push(Formal {
+                mode: Mode::Shared,
+                ty: type_index(types, p.ty()),
+                span: bytes(self.symbol_span(sym)?),
+            });
+        }
+        if s.parameters().len() != 2 + usize::from(flag.is_some()) {
+            return Err("requires two origin parameters and only the selected guard".into());
+        }
+        let from = roles
+            .iter()
+            .position(|&sym| sym == declared)
+            .ok_or("declared origin is not an operand parameter")?;
+        Ok((
+            Signature {
+                parameters: formals
+                    .try_into()
+                    .map_err(|_| "expected two Shared operands")?,
+                from,
+                result: type_index(types, s.return_type()),
+            },
+            roles
+                .try_into()
+                .map_err(|_| "expected two source symbols")?,
+        ))
+    }
+
+    fn leaf_field(
+        &self,
+        leaf: &Callee<'_>,
+        roles: &[UnitSymbolId; 2],
+        types: &mut Vec<UnitTypeId>,
+    ) -> Result<(Field, FieldReturn), String> {
+        let FunctionBody::Expression { expression, .. } = leaf.body else {
+            return Err("leaf must return one field expression".into());
+        };
+        let node = self.expression(expression)?;
+        let Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } = node.payload()
+        else {
+            return Err("leaf must return an ordinary field".into());
+        };
+        let sym = self.symbol(*receiver)?;
+        let root = roles
+            .iter()
+            .position(|&p| p == sym)
+            .ok_or("field root must be a leaf parameter")?;
+        let receiver = UnitExpressionId::new(self.unit, *receiver);
+        let owner = self
+            .typed
+            .expression_type(receiver)
+            .ok_or("unresolved field owner")?;
+        let projection = self
+            .typed
+            .aggregate_projection(UnitExpressionId::new(self.unit, expression))
+            .ok_or("missing resolved field projection")?;
+        if projection.receiver() != UnitAggregateProjectionReceiver::Expression(receiver)
+            || projection.ty() != leaf.signature.return_type()
+        {
+            return Err("requires an exact receiver and result type".into());
+        }
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = self.typed.types().get(owner) else {
+            return Err("requires a nominal field owner".into());
+        };
+        let owner_decl = self
+            .names
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.id() == *declaration)
+            .ok_or("missing owner declaration")?;
+        let Item::Classifier(owner_ast) = self.item(owner_decl.root())? else {
+            return Err("missing classifier syntax".into());
+        };
+        let field_name = self.symbol_span(projection.field())?;
+        let field = owner_ast
+            .primary_constructor
+            .as_ref()
+            .and_then(|ctor| {
+                ctor.fields
+                    .iter()
+                    .find(|f| f.name == NameMarker::Present(field_name))
+            })
+            .ok_or("not a constructor field of the resolved owner")?;
+        let stable = match field.kind {
+            VariableKind::Val => true,
+            VariableKind::Var => false,
+            VariableKind::BorrowVal(_) => return Err("unexpected field mode".into()),
+        };
+        Ok((
+            Field {
+                owner: type_index(types, owner),
+                ty: type_index(types, projection.ty()),
+                stable,
+                span: bytes(field_name),
+            },
+            FieldReturn {
+                root,
+                field: 0,
+                span: bytes(node.span()),
+            },
+        ))
+    }
+
+    fn statement_expression(&self, id: StatementId) -> Result<&Expression, String> {
+        let Statement::Expression { expression } = self.statement(id)? else {
+            return Err("expected expression statement".into());
+        };
+        Ok(self.expression(*expression)?.payload())
+    }
+
+    fn returned_value(&self, id: StatementId) -> Result<ExpressionId, String> {
+        let Expression::Return {
+            value: Some(value), ..
+        } = self.statement_expression(id)?
+        else {
+            return Err("expected explicit value return".into());
+        };
+        Ok(*value)
+    }
+
+    fn wrapper_exits(
+        &self,
+        body: FunctionBody,
+    ) -> Result<(Option<UnitSymbolId>, Vec<ExpressionId>), String> {
+        match body {
+            FunctionBody::Expression { expression, .. } => Ok((None, vec![expression])),
+            FunctionBody::Block(block) => {
+                let Statement::Block { elements } = self.statement(block)? else {
+                    return Err("missing wrapper block".into());
+                };
+                let [guard, last] = elements[..] else {
+                    return Err("expected guarded return followed by final return".into());
+                };
+                let Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: None,
+                    ..
+                } = self.statement_expression(guard)?
+                else {
+                    return Err("expected if without else".into());
+                };
+                let Statement::ControlBody { elements } = self.statement(*then_branch)? else {
+                    return Err("missing guard body".into());
+                };
+                let [early] = elements[..] else {
+                    return Err("guard must contain exactly one return".into());
+                };
+                Ok((
+                    Some(self.symbol(*condition)?),
+                    vec![self.returned_value(early)?, self.returned_value(last)?],
+                ))
+            }
+            FunctionBody::Absent => Err("missing wrapper body".into()),
+        }
+    }
+
+    /// 按形参顺序保留每个实际名称及其本次出现位置，两个位置可绑定同一 symbol。
+    fn direct_arguments(
+        &self,
+        id: ExpressionId,
+        target: &Callee<'_>,
+    ) -> Result<[(UnitSymbolId, Span); 2], String> {
+        let Expression::Call {
+            callee, arguments, ..
+        } = self.expression(id)?.payload()
+        else {
+            return Err("expected a direct borrow-return call".into());
+        };
+        let call = self
+            .typed
+            .call(UnitExpressionId::new(self.unit, id))
+            .ok_or("missing selected call")?;
+        if !matches!(self.expression(*callee)?.payload(), Expression::Name)
+            || call.receiver().is_some()
+            || call.target() != UnitCallTarget::Declaration(target.declaration.id())
+            || call.borrow_return() != target.signature.borrow_return()
+            || call.return_type() != target.signature.return_type()
+        {
+            return Err("expected a direct call to the selected borrow-return function".into());
+        }
+        if target.signature.parameters().len() != 2
+            || arguments.len() != 2
+            || call.arguments().len() != 2
+        {
+            return Err("expected two Shared arguments".into());
+        }
+        let mut mapping = [None; 2];
+        for arg in call.arguments() {
+            let actual = arguments
+                .get(arg.argument_index())
+                .ok_or("missing source argument")?
+                .value;
+            let sym = self.symbol(actual)?;
+            let slot = mapping
+                .get_mut(arg.parameter_index())
+                .ok_or("invalid parameter index")?;
+            if slot
+                .replace((sym, self.expression(actual)?.span()))
+                .is_some()
+                || arg.mode() != ParameterMode::Borrow
+                || self.typed.symbol_type(sym) != Some(arg.parameter_type())
+            {
+                return Err("requires a unique exact typed Shared argument mapping".into());
+            }
+        }
+        let [Some(first), Some(second)] = mapping else {
+            return Err("unmapped Shared argument".into());
+        };
+        Ok([first, second])
+    }
+
+    fn forward(
+        &self,
+        id: ExpressionId,
+        leaf: &Callee<'_>,
+        wrapper_roles: &[UnitSymbolId; 2],
+    ) -> Result<Forward, String> {
+        let [first, second] = self.direct_arguments(id, leaf)?;
+        let role = |symbol| {
+            wrapper_roles
+                .iter()
+                .position(|&p| p == symbol)
+                .ok_or("forwarded argument must be a wrapper origin parameter")
+        };
+        Ok(Forward {
+            arguments: [role(first.0)?, role(second.0)?],
+            span: bytes(self.expression(id)?.span()),
+        })
+    }
+}
+
+fn with_origin<T>(
+    source: &str,
+    leaf: &str,
+    wrapper: &str,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+) -> Result<T, String> {
+    with_source(source, |ast, names, typed| {
+        let leaf_decl = function(names, leaf)?;
+        let wrapper_decl = function(names, wrapper)?;
+        if leaf_decl.id() == wrapper_decl.id() {
+            return Err("leaf and wrapper must be distinct".into());
+        }
+        let facts = Source {
+            ast,
+            names,
+            typed,
+            unit: leaf_decl.source_unit(),
+        };
+        let leaf = facts.callee(leaf_decl)?;
+        let wrapper = facts.callee(wrapper_decl)?;
+        if leaf.signature.return_type() != wrapper.signature.return_type() {
+            return Err("wrapper and leaf must return the same type".into());
+        }
+        let (flag, exit_ids) = facts.wrapper_exits(wrapper.body)?;
+        let mut types = Vec::new();
+        let (leaf_sig, leaf_roles) = facts.signature(&leaf, None, &mut types)?;
+        let (wrapper_sig, wrapper_roles) = facts.signature(&wrapper, flag, &mut types)?;
+        let (field, returned) = facts.leaf_field(&leaf, &leaf_roles, &mut types)?;
+        let exits = exit_ids
+            .into_iter()
+            .map(|id| facts.forward(id, &leaf, &wrapper_roles))
+            .collect::<Result<_, _>>()?;
+        let input = Input {
+            source_len: source.len(),
+            types: types
+                .into_iter()
+                .map(|ty| type_class(typed, ty))
+                .collect::<Result<_, _>>()?,
+            fields: vec![field],
+            leaf: leaf_sig,
+            returned,
+            wrapper: wrapper_sig,
+            exits,
+        };
+        project(&facts, &wrapper, input)
+    })
+}
+
+/// 仅提取两个具名函数的来源，与调用方借用存活期无关。
+pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
+    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
+}

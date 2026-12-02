@@ -7,10 +7,7 @@ mod result_auxiliary;
 
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::{
-        ClosureCaptureEffect, ClosureCaptureMode, LoanKind as FrontendLoanKind, UnitDropPoint,
-        UnitLoanTarget,
-    },
+    ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitDropPoint},
     parser::Expression,
     source::Span,
     type_checking::{
@@ -116,12 +113,7 @@ impl Builder<'_, '_> {
         let parameter = self.c(parameter);
         if self.copyability_of(payload) != Copyability::Copyable
             || !matches!(self.inputs.typed.types().get(parameter), Some(UnitTypeKind::Nullable(inner)) if *inner == payload)
-            || !self.inputs.owned.loans().iter().any(|loan| {
-                loan.call() == call
-                    && loan.argument() == argument_id
-                    && loan.kind() == FrontendLoanKind::Shared
-                    && loan.target() == &UnitLoanTarget::Temporary(argument_id)
-            })
+            || !self.inputs.has_shared_argument_temporary(call, argument_id)
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
@@ -241,12 +233,9 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         if self.copyability_of(self.expression_type(operand)?) == Copyability::Copyable
-            && self.inputs.owned.loans().iter().any(|fact| {
-                fact.call() == self.unit(call)
-                    && fact.argument() == operand_id
-                    && fact.kind() == FrontendLoanKind::Shared
-                    && fact.target() == &UnitLoanTarget::Temporary(operand_id)
-            })
+            && self
+                .inputs
+                .has_shared_argument_temporary(self.unit(call), operand_id)
         {
             // The ordinary argument path reads through the source loan before wrapping the copy.
             Ok(None)

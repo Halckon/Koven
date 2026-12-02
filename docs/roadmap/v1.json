@@ -1,39 +1,35 @@
 {
   "meta": {
     "title": "Koven v1",
-    "updated": "2026-11-11",
-    "baseline": "488497a9 + SPEC-0392 F5/F7 未提交工作树（macOS 单宿主，非 main/PR CI）· Guide v0.47",
+    "updated": "2026-11-30",
+    "baseline": "5d979638 · Guide v0.47",
     "scope_source": "2026-10-13 v1 范围评审（未入库）",
     "v1_definition": "能写真实命令行工具的语言：单进程、同步 IO；被接受的程序内存安全、资源确定性释放；合法程序要么正确运行，要么得到明确的“未实现”诊断；AArch64 macOS 与 x86_64 Linux glibc。",
     "metrics": {
-      "measured": "2026-11-07 · 488497a9 + SPEC-0392 F5/F7 未提交工作树 · macOS arm64 · 154 probe + 6 验收程序（single/project）",
+      "measured": "2026-11-30 · main 5d979638 · CI 双宿主 macOS arm64 / Linux x86_64 · 164 probe + 10 验收程序（single/project）",
       "rows": [
         [
-          "74 个合法基础程序（v0.44 同口径）：project / 单文件 / 两种模式都可",
-          "58 / 58 / 58；P2 的 ≥70 门槛未满足"
+          "P2 固定 A 组，两种模式都可运行",
+          "62 / 74（P2 门槛 ≥70）"
         ],
         [
-          "应拒绝程序（基础 8 个 / 全集 14 个）：两种模式都得到预期前端诊断",
-          "8 / 8（全集 14 / 14）"
+          "应拒绝探针，两种模式都得到预期前端诊断",
+          "18 / 18，其中 P2 固定 B 组 7 / 7"
         ],
         [
-          "154 probe：project / 单文件可运行（含 121 pass_run + 3 pass_abort）",
-          "124 / 124；能力通过 138 / 154，其余 16 个 known_unimplemented"
+          "164 probe：成功运行 / 前端拒绝 / 预期 abort",
+          "127 / 18 / 3，能力通过 148 / 164，另有 16 个 known_unimplemented"
         ],
         [
-          "154 probe + 6 程序：两种模式结果不一致",
-          "0"
+          "164 probe + 10 程序：两模式差异、内部错误、基线回归或错误输出",
+          "均为 0，两宿主比较一致"
         ],
         [
-          "154 probe + 6 程序 × 2：内部错误、回归、错误输出",
-          "均为 0"
-        ],
-        [
-          "六个验收程序可运行",
-          "0 / 6；全部为两模式一致的 known_unimplemented"
+          "十个验收程序可运行",
+          "2 / 10（raii_state_machine、varint_codec），剩余 8 个 known_unimplemented"
         ]
       ],
-      "note": "本轮复用 scripts/conformance_gate.py 强 oracle，gate 通过允许已登记的 known_unimplemented，不等于全部能力通过。工具身份与 SHA256、命令及边界见 SPEC-0392；原始 evidence 在仓外，尚无本轮持久 PR/CI 来源。Linux、sanitizer 与发布验收未运行，不以本机结果替代双宿主 CI。旧 2026-10-27 main 8b656340 的 137/154 为历史双宿主基线；跨提交与宿主的差异不能归因于本轮修复，不改旧验收原义。"
+      "note": "SPEC-0567 对主干 CI 46340044170 的原始双宿主包逐条离线复验。回归门禁允许已登记的未实现项，v1 发布能力与整矩阵 Linux ASan/LSan 仍待闭环。此前 137/154 双宿主与 138/154 单宿主来自不同提交和语料范围。"
     }
   },
   "stages": [
@@ -70,7 +66,7 @@
     {
       "id": "P5",
       "title": "验收与发布",
-      "goal": "六个验收程序、conformance 矩阵、sanitizer 门禁与文档按实测重写，发布 v1.0。"
+      "goal": "十个验收程序、conformance 矩阵、sanitizer 门禁与文档按实测重写，发布 v1.0。"
     },
     {
       "id": "X",
@@ -1459,8 +1455,8 @@
       "stage": "P3",
       "area": "errors",
       "priority": "must",
-      "status": "todo",
-      "guide": "needed",
+      "status": "active",
+      "guide": "enabled",
       "phases": [
         2
       ],
@@ -1733,20 +1729,23 @@
       "stage": "P5",
       "area": "release",
       "priority": "must",
-      "status": "todo",
+      "status": "active",
       "guide": "none",
       "phases": [
         6
       ],
       "title": "十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净",
-      "note": "源码与 expected.txt 已入库并接入 scripts/conformance_gate.py 强 oracle；当前目录登记 2 / 10 为 run_ok，其余 8 项仍为 known_unimplemented，与 conformance/README.md 保持同一 V1 验收范围。"
+      "note": "主干双宿主已有 2 / 10 运行证据，八个程序的阻塞与首败阶段见 SPEC-0567。全部程序的运行与 sanitizer 尚待验收。",
+      "specs": [
+        "0567"
+      ]
     },
     {
       "id": "V2",
       "stage": "P5",
       "area": "release",
       "priority": "must",
-      "status": "partial",
+      "status": "active",
       "guide": "none",
       "phases": [
         2,
@@ -1754,9 +1753,12 @@
         4
       ],
       "title": "Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE",
-      "note": "以下 137/154 是 2026-10-27 历史基线；2026-11-07 本机 138/154 与宿主边界见 meta.metrics。V2 前六片已落地：conformance/expectations.json + conformance/ORACLE_AUDIT.md + scripts/conformance_gate.py + scripts/tests/test_conformance_gate.py 已接入 scripts/check_docs.py 结构门禁与 .github/workflows/ci.yml 双宿主（macos-14 / ubuntu-24.04）回归门禁，覆盖 Guide 01–13 全部 13 个规范章节归属映射（guide_chapter）、逐探针语义推导账本（oracle_derivation）、前端错误码目录（diagnostic.rs）交叉核验，以及全部 17 个 known_unimplemented probe 与 6 个验收程序的路线图阻塞项（roadmap_blockers: N01–N08, L1, L2, L7, S6, T1）实测双向对账校验（154 probe 能力通过 137/154，两模式差异 0，内部错误 0）。本轮后续待清零 16 个 known_unimplemented probe 并补齐每章正反例；此前 17 个仅为历史口径。",
+      "note": "回归门禁覆盖 Guide 01–13，主干双宿主 148 / 164 能力通过，离线全语料对账见 SPEC-0567。剩余 16 个探针需逐项解封，按 D16 Z9 分离目标期望与未实现登记。",
       "links": [
         "proposals/v1-freeze-decisions.md"
+      ],
+      "specs": [
+        "0567"
       ]
     },
     {
@@ -1772,7 +1774,8 @@
       "title": "Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序",
       "specs": [
         "0266"
-      ]
+      ],
+      "note": "已有 Linux ASan/LSan 控制、Map 与 12 个 provider/入口组合。raii_state_machine 和 varint_codec 的两种 rooted Unit 输入已通过 Linux ASan/LSan，见 SPEC-0567。全矩阵及其余八个程序仍待覆盖。"
     },
     {
       "id": "V4",

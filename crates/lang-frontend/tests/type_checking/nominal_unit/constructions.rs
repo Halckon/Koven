@@ -190,3 +190,291 @@ fn nested_same_nominal_generics_still_reject_invalid_bounds_and_cycles_in_both_u
         );
     }
 }
+
+#[test]
+fn expected_type_seeds_intrinsic_box_and_rc_constructions_in_both_unit_entries() {
+    let text = "enum class Maybe<T> { Some(item: T), None }
+                value class Holder<T>(val item: T)
+                fun boxNone(): Box<Maybe<Int>> = Box(Maybe.None)
+                fun nullableBoxNone(): Box<Maybe<Int>>? = Box(Maybe.None)
+                fun boxHolderByte(): Box<Holder<Byte>> = Box(Holder(1))
+                fun rcEmptyList(): Rc<List<Int>> = Rc(listOf())
+                fun rcNull(): Rc<Int?> = Rc(null)
+                fun rcByte(): Rc<Byte> = Rc(1)
+                fun nullableRcByte(): Rc<Byte>? = Rc(1)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 10);
+        assert_eq!(typed.container_constructions().len(), 1);
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn expected_type_seeded_intrinsic_rc_rejects_bad_arguments_in_both_unit_entries() {
+    let text = "fun wrongType(): Rc<Int> = Rc(\"hi\")
+                fun overflowByte(): Rc<Byte> = Rc(128)";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0084", "L0090"]);
+    }
+}
+
+#[test]
+fn diverging_arguments_propagate_completion_through_container_and_intrinsic_constructions_in_both_unit_entries()
+ {
+    let text = "value class Point(val x: Int)
+                enum class Maybe<T> { Some(item: T), None }
+                fun listDiv(): Int {
+                    val xs: List<Int> = listOf(1, return 0)
+                }
+                fun arrayDiv(): Int {
+                    val xs: Array<Int> = Array<Int>(return 0, { i -> i })
+                }
+                fun forListDiv(): Int {
+                    for (item in listOf<Int>(return 1)) { val ignored = item }
+                }
+                fun nominalDiv(): Int {
+                    val p = Point(return 2)
+                }
+                fun enumDiv(): Int {
+                    val m: Maybe<Int> = Maybe.Some(return 3)
+                }
+                fun boxDiv(): Int {
+                    val b: Box<Point> = Box(return 4)
+                }
+                fun rcDiv(): Int {
+                    val r: Rc<Int> = Rc(return 5)
+                }
+                fun deadBreakInList(): Int {
+                    loop {
+                        val xs: List<Int> = listOf(return 6, break)
+                    }
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+}
+
+#[test]
+fn completing_container_and_intrinsic_constructions_still_report_missing_return_in_both_unit_entries()
+ {
+    let text = "fun listMissing(): Int {
+                    val xs: List<Int> = listOf(1)
+                }
+                fun rcMissing(): Int {
+                    val r: Rc<Int> = Rc(1)
+                }";
+    let (_, _, entries) = checked_entries(text);
+    for (_, _, typed) in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0088", "L0088"]);
+    }
+}
+
+#[test]
+fn construction_pending_box_rc_recovery_and_bottom_non_null_assert_match_in_both_unit_entries() {
+    let ok = "value class Point(val x: Int)
+              fun takePoint(p: Point, n: Int): Int = n
+              fun takeInt(a: Int, b: Int): Int = b
+              fun deadBreakAfterNominal(): Int {
+                  loop { val n = takePoint(Point(return 1), break) }
+              }
+              fun deadBreakAfterBottomAssert(): Int {
+                  val x: Nothing? = null
+                  loop { val n = takeInt(x!!, break) }
+              }
+              fun bottomAssertDiverges(): Int {
+                  val x: Nothing? = null
+                  val v = x!!
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let box_rc_recovery = "fun invalidBoxDiverging(): Int {
+                               val b = Box(return 1)
+                           }
+                           fun invalidRcDiverging(): Int {
+                               val r = Rc(return 2)
+                           }
+                           fun invalidBoxCompleting(): Int {
+                               val b = Box(1)
+                           }";
+    let (_, _, entries) = checked_entries(box_rc_recovery);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(diag_codes, ["L0117", "L0125", "L0117", "L0088"]);
+    }
+}
+
+#[test]
+fn failed_calls_constructions_and_map_factory_propagate_completion_in_both_unit_entries() {
+    let diverging = "value class Point(val x: Int)
+                     fun one(a: Int): Int = a
+                     fun over(a: Int, b: Int): Int = a + b
+                     fun over(a: String, b: String): Int = 0
+                     fun <T> id(x: T): T = x
+                     fun badCallee(): Int {
+                         val x = 1
+                         x(return 1)
+                     }
+                     fun badArity(): Int {
+                         one(return 1, 2)
+                     }
+                     fun badOverload(): Int {
+                         over(return 1, true)
+                     }
+                     fun badGenericArity(): Int {
+                         id<Int, Int>(return 1)
+                     }
+                     fun badCtorTarget(): Int {
+                         Int(return 1)
+                     }
+                     fun badCtorArity(): Int {
+                         Point(return 1, 2)
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging error recovery must not cascade L0088: {diag_codes:?}"
+        );
+        assert_eq!(diag_codes.len(), 6, "{diag_codes:?}");
+    }
+
+    let completing = "value class Point(val x: Int)
+                      fun one(a: Int): Int = a
+                      fun badArityCompleting(): Int {
+                          one(1, 2)
+                      }
+                      fun badCtorArityCompleting(): Int {
+                          Point(1, 2)
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        assert_eq!(
+            codes(typed.diagnostics()),
+            ["L0121", "L0088", "L0121", "L0088"]
+        );
+    }
+}
+
+#[test]
+fn intrinsic_and_container_construction_arity_recovery_propagates_completion_in_both_unit_entries()
+{
+    let diverging = "fun boxBadArity(): Int {
+                         val b = Box(return 1, 2)
+                     }
+                     fun rcBadTypeArgs(): Int {
+                         val r = Rc<Int, Int>(return 2)
+                     }
+                     fun boxDeadBreak(): Int {
+                         loop { val b = Box(return 3, break) }
+                     }
+                     fun listBadTypeArgs(): Int {
+                         val xs = listOf<Int, Int>(return 4)
+                     }
+                     fun arrayBadTypeArgs(): Int {
+                         val xs = Array<Int, Int>(return 5)
+                     }
+                     fun arrayBadArity(): Int {
+                         val xs = Array<Int>(return 6)
+                     }
+                     fun listDeadBreak(): Int {
+                         loop { val xs = listOf<Int, Int>(return 7, break) }
+                     }
+                     fun mutableListDeadBreak(): Int {
+                         loop { val xs = MutableList<Int>(return 8, break) }
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging construction recovery must not cascade L0088: {diag_codes:?}"
+        );
+        assert_eq!(diag_codes.len(), 8, "{diag_codes:?}");
+    }
+
+    let completing = "fun boxBadArityCompleting(): Int {
+                          val b = Box(1, 2)
+                      }
+                      fun rcBadTypeArgsCompleting(): Int {
+                          val r = Rc<Int, Int>(1)
+                      }
+                      fun listBadTypeArgsCompleting(): Int {
+                          val xs = listOf<Int, Int>(1)
+                      }
+                      fun arrayBadArityCompleting(): Int {
+                          val xs = Array<Int>(1)
+                      }
+                      fun mutableListReachableBreak(): Int {
+                          loop { val xs = MutableList<Int>(1, break) }
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(
+            diag_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+            5,
+            "{diag_codes:?}"
+        );
+    }
+}
+
+#[test]
+fn ownership_primitive_recovery_propagates_completion_and_isolates_dead_breaks_in_both_unit_entries()
+ {
+    let diverging = "fun replaceBadArity(): Int {
+                         replace(return 1)
+                     }
+                     fun swapBadArity(): Int {
+                         swap(return 2)
+                     }
+                     fun replaceBadMode(): Int {
+                         var x = 1
+                         replace(x, return 3)
+                     }
+                     fun swapBadPlace(): Int {
+                         var y = 1
+                         swap(&(return 4), &y)
+                     }
+                     fun replaceDeadBreak(): Int {
+                         loop { replace(return 5, break, 0) }
+                     }";
+    let (_, _, entries) = checked_entries(diverging);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert!(
+            !diag_codes.iter().any(|c| c == "L0088"),
+            "diverging ownership primitive recovery must not cascade L0088: {diag_codes:?}"
+        );
+    }
+
+    let completing = "fun replaceBadArityCompleting(): Int {
+                          replace(1)
+                      }
+                      fun swapBadModeCompleting(): Int {
+                          var x = 1
+                          var y = 2
+                          swap(x, &y)
+                      }
+                      fun replaceReachableBreak(): Int {
+                          loop { replace(1, break, 0) }
+                      }";
+    let (_, _, entries) = checked_entries(completing);
+    for (_, _, typed) in entries {
+        let diag_codes = codes(typed.diagnostics());
+        assert_eq!(
+            diag_codes.iter().filter(|c| c.as_str() == "L0088").count(),
+            3,
+            "{diag_codes:?}"
+        );
+    }
+}

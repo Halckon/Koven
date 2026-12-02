@@ -377,6 +377,48 @@ impl Builder<'_, '_> {
         }
         let mut controls =
             BTreeSet::from([control.expression().index(), exit.expression().index()]);
+        if let Some(guard) = retirement.member_guard() {
+            let (Expression::If { condition, .. }, _) = self.node(control.expression())? else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            if retirement.member_receiver().is_none()
+                || guard != self.unit(condition)
+                || !controls.insert(guard.expression().index())
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+        }
+        // The independently published List retirement cannot authorize the
+        // mixed guard by itself. Borrow that one control from the same sealed
+        // mixed receipt used to admit the right Range, and match our left chain.
+        if let Some(proof) = self.inputs.function_item.and_then(|item| {
+            self.inputs
+                .owned
+                .same_backing_range(lang_frontend::type_checking::UnitItemId::new(
+                    self.inputs.source_unit,
+                    item,
+                ))
+        }) && proof.consumer() == call
+            && let Some(guard) = proof.guard()
+            && let Some(([list_source, list_child], [_, _, range_child])) = proof.mixed_chains()
+        {
+            let (Expression::Call { arguments, .. }, _) = self.node(call.expression())? else {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            };
+            if list_source != transported
+                || list_child != consumer
+                || proof.control() != control
+                || proof.early_point() != UnitDropPoint::ControlTransfer(exit)
+                || proof.owner_drop() != retirement.owner_drop()
+                || self
+                    .inputs
+                    .selected_same_backing_range(call, range_child.argument(), &arguments, None)
+                    .is_none()
+                || !controls.insert(guard.expression().index())
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+        }
         if let Some(tail) = retirement.normal_tail() {
             use lang_frontend::{
                 parser::{IntegerLiteralKind, LiteralKind},
@@ -404,6 +446,19 @@ impl Builder<'_, '_> {
             {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
+        }
+        // The ordinary result frontier treats binary expressions as controls.
+        // Exempt only the computed leaf independently sealed for this member
+        // transaction; its normal checked lowering still emits both edges.
+        if retirement.member_receiver().is_some()
+            && let Some(leaf) = self
+                .inputs
+                .receiver_normal_member_borrow(call)
+                .and_then(|proof| proof.computed_scalar)
+            && (leaf.source_unit() != control.source_unit()
+                || !controls.insert(leaf.expression().index()))
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
         }
         Ok(Some(controls))
     }

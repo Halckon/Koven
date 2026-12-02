@@ -27,6 +27,7 @@ pub(in crate::ssa::refine) struct Counts {
     pub(in crate::ssa::refine) invariant_loop_queries: usize,
     pub(in crate::ssa::refine) exact_call_loan_index_rows: usize,
     pub(in crate::ssa::refine) exact_call_loan_queries: usize,
+    pub(in crate::ssa::refine) temporary_shared_call_loan_queries: usize,
     pub(in crate::ssa::refine) shared_operand_rows: usize,
     pub(in crate::ssa::refine) shared_operand_queries: usize,
     pub(in crate::ssa::refine) route_bindings: usize,
@@ -244,6 +245,7 @@ fn default_single_receiver_receipt_scan_work_8_and_16() {
                 shared_operand_queries: 0,
                 exact_call_loan_index_rows: 0,
                 exact_call_loan_queries: 0,
+                temporary_shared_call_loan_queries: 0,
                 route_bindings: callers,
                 route_ends: callers,
                 route_drops: callers,
@@ -379,7 +381,10 @@ fn imported_receiver_admission_indexes_unit_rows_once_at_8_and_16_callers() {
 
 #[test]
 fn repeated_imported_receiver_route_indexes_unit_rows_once_at_8_and_16_callers() {
-    assert_imported_receiver_index_growth(2, "node.touch(); node.touch()");
+    assert_imported_receiver_index_growth(
+        4,
+        "node.touch(); node.touch(); node.touch(); node.touch()",
+    );
 }
 
 // This checks lookup work only, not wall-clock time or full compiler work.
@@ -862,13 +867,16 @@ fn invariant_loop_emission_admits_each_binding_row_once() {
 
 #[test]
 fn named_class_double_borrow_builds_one_exact_loan_index_and_rejects_duplicates() {
-    fn measure(n: usize) -> (usize, Counts) {
+    fn measure(n: usize, borrows: usize) -> (usize, Counts) {
         let mut text = String::from("class Node {}\nfun inspect(node: Node): Unit {}\n");
+        text.push_str("fun marker(): Unit {}\n");
         for i in 0..n.max(1) {
             let statements = if n == 0 {
-                "inspect(node); inspect(node); inspect(node)"
+                // The final operation is not a borrow of the same owner:
+                // this must not enroll the function in the bounded sequence.
+                "inspect(node); inspect(node); marker()".to_owned()
             } else {
-                "inspect(node); inspect(node)"
+                vec!["inspect(node)"; borrows].join("; ")
             };
             writeln!(text, "fun run{i}(own node: Node): Unit {{ {statements} }}").unwrap();
         }
@@ -926,19 +934,19 @@ fn named_class_double_borrow_builds_one_exact_loan_index_and_rejects_duplicates(
         (loans.len(), counts)
     }
 
-    let (_, none) = measure(0);
+    let (_, none) = measure(0, 0);
     assert_eq!(none.exact_call_loan_index_rows, 0);
     assert_eq!(none.exact_call_loan_queries, 0);
-    for n in [8, 16] {
-        let (loans, counts) = measure(n);
+    for (n, borrows) in [(8, 2), (16, 2), (8, 3)] {
+        let (loans, counts) = measure(n, borrows);
         assert_eq!(
             counts.exact_call_loan_index_rows, loans,
             "one Unit index build"
         );
         assert_eq!(
             counts.exact_call_loan_queries,
-            2 * n,
-            "two exact lookups per function"
+            borrows * n,
+            "one lookup per actual borrow"
         );
     }
 }
