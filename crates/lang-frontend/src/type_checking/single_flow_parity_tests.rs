@@ -857,3 +857,94 @@ fn dead_write_scan_and_diverging_rhs_condition_narrowing_parity() {
                }";
     assert_eq!(single_diagnostic_codes(neg), ["L0084", "L0084"]);
 }
+
+#[test]
+fn callable_boundary_lambda_suppression_and_when_diverging_versions_parity() {
+    let ok = "fun useInt(x: Int): Int = x
+              enum class Maybe {
+                  None,
+                  Some(value: Int);
+
+                  fun first(): Int {
+                      if (this !is Some) {
+                          return 0
+                      }
+                      return value
+                  }
+              }
+              fun lambdaInUnreachablePathTracksLocalLoopBreak(input: Int?): Int {
+                  if (false) {
+                      val f = {
+                          var x = input
+                          if (x != null) {
+                              while (true) {
+                                  break
+                              }
+                              val y = useInt(x)
+                          }
+                          0
+                      }
+                  }
+                  return 1
+              }
+              fun outerWhenKeepsNarrowingWhenInnerWhenArmDiverges(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  return when (x) {
+                      when (flag) {
+                          true -> {
+                              x = null
+                              return 0
+                          }
+                          false -> 1
+                      } -> 0
+                      null -> 0
+                      else -> useInt(x)
+                  }
+              }
+              fun compositeAlwaysTrueIfInPendingFlow(flag: Boolean, input: Int?): Int {
+                  var x = input
+                  if (x != null) {
+                      val cond = flag && if (flag || true) {
+                          return useInt(x)
+                      } else {
+                          x = null
+                          true
+                      }
+                      return useInt(x)
+                  }
+                  return 0
+              }";
+    assert!(single_diagnostic_codes(ok).is_empty());
+
+    let neg = "fun useInt(x: Int): Int = x
+               enum class Maybe {
+                   None,
+                   Some(value: Int);
+
+                   fun first(): Int {
+                       if (this !is Some) {
+                           return 0
+                       }
+                       return value
+                   }
+
+                   fun second(): Int {
+                       return value
+                   }
+               }
+               fun outerWhenInvalidatesWhenInnerWhenArmCompletes(flag: Boolean, input: Int?): Int {
+                   var x = input
+                   return when (x) {
+                       when (flag) {
+                           true -> {
+                               x = null
+                               1
+                           }
+                           false -> 2
+                       } -> 0
+                       null -> 0
+                       else -> useInt(x)
+                   }
+               }";
+    assert_eq!(single_diagnostic_codes(neg), ["L0113", "L0084"]);
+}

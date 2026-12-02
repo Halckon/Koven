@@ -17364,3 +17364,30 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 144 + 29 = 733 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 644. E5 Single `pending_boolean_edges` 复合语法布尔回退对等
+
+沿 E5 控制流复审定位 Single 相对 Unit 的控制流对等缺口：`crates/lang-frontend/src/type_checking/checker/pending_boolean.rs::pending_boolean_edges`（111 行）在未命中 `boolean_edges` 时仅特判 `Expression::Literal(LiteralKind::Boolean(value))`，其余表达式一律回退到 `PendingBooleanEdges::unknown`，落后于 Unit `while_flow.rs::boolean_pending_edges` 对 `syntactic_boolean_outcomes.rhs_is_required(expression, LogicalAnd/LogicalOr)` 的复合语法布尔回退。
+
+修复将 Single `pending_boolean_edges` 改为在剥离括号与 `!` 后先查 `boolean_edges`，未命中时统一按 `syntactic_boolean_outcomes.rhs_is_required` 构造单侧/双侧 `PendingBooleanEdges`，与 Unit 逻辑完全对齐。
+
+## 645. E5 Single 可调用体边界流状态隔离与不可达路径内 Lambda `suppressed` 重置
+
+沿 E5 控制流复审定位两处 Single 相对 Unit 的可调用体隔离缺口：
+- `crates/lang-frontend/src/type_checking/checker/item.rs`（738 行）的 `check_function` 与 `Item::Deinit` 未隔离 `flow_facts`、`flow_versions` 与 `iteration_recovery.suppressed`，导致前一个方法对 `FlowKey::This` 等稳定键的收窄事实（如 `enum class` 内 `first()` 中的 `if (this !is Some) { return 0 }`）泄漏到同作用域下一个方法 `second()`，漏报 `L0113`；
+- `crates/lang-frontend/src/type_checking/checker/expression/lambda.rs::check_lambda`（189 行）进入不可达/受抑制路径中创建的 lambda 体时未重置 `iteration_recovery.suppressed = false`（Unit `lambda.rs` 会重置 `body_path_reachable = true`），导致 lambda 内部局部循环的 `break`/`continue` 被误记为不可达跳转。
+
+修复在 `check_function` 与 `Item::Deinit` 边界保存、清空并在退出时恢复 `flow_facts`、`flow_versions`、`iteration_recovery.bindings` 与 `iteration_recovery.suppressed`，并在 `check_lambda` 中重置并恢复 `iteration_recovery.suppressed`。
+
+## 646. E5 Single `when` 死分支与发散分支的 `flow_versions` 隔离
+
+沿 E5 控制流复审定位 Single 相对 Unit 的 `when` 出口版本污染缺口：`crates/lang-frontend/src/type_checking/checker/when.rs::check_when`（965 行）在合并 `exit_versions` 时对 `subject.is_some()` 分支无条件合并每条 arm 的 `flow_versions`，且仅在 `subject.is_none()` 时跟踪 `entry_versions`，导致外层 `when (x)` 条件中内嵌 `when (flag)` 的发散分支（如 `true -> { x = null; return 0 }`）误抬高 `x` 的版本号并破坏外层 `else` 分支对 `x` 的非空收窄。
+
+修复与 Unit `compilation_unit/bodies/checker/when.rs` 对齐：统一维护 `entry_versions`，仅将普通可达且落出的分支 `(flow_facts, flow_versions)` 与非穷尽落出的 `(remaining_facts, remaining_versions)` 加入 `exits`，归约得到出口 `(flow_facts, flow_versions)`（无出口时回退 `(baseline, baseline_versions)`）。在 `tests/type_checking/nominal_unit/flow_e5.rs`（377 行）与 `single_flow_parity_tests.rs`（950 行）补齐 `§644`–`§646` 双入口正反回归测试。
+
+本批（`§644`–`§646`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `checker/when.rs` 965 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：18 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 145 + 29 = 734 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。
