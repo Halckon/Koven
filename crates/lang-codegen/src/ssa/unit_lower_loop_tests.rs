@@ -312,14 +312,22 @@ fn bare_loop_break_reaches_the_following_function_exit_without_a_fake_condition(
             .count(),
         0
     );
-    assert_eq!(
-        stop.blocks
-            .iter()
-            .filter_map(|block| block.terminator.as_ref())
-            .filter(|terminator| matches!(terminator.kind, TerminatorKind::Branch(_)))
-            .count(),
-        1
-    );
+    // An empty break edge can be coalesced, but entry must still reach Return
+    // without inventing a condition or forming a cycle.
+    let mut target = stop.entry_block().expect("stop has an entry block");
+    for _ in 0..stop.blocks.len() {
+        match &stop
+            .block(target)
+            .and_then(|block| block.terminator.as_ref())
+            .expect("reachable stop block has a terminator")
+            .kind
+        {
+            TerminatorKind::Return { .. } => return,
+            TerminatorKind::Branch(edge) => target = edge.target,
+            other => panic!("unexpected terminator before stop returns: {other:?}"),
+        }
+    }
+    panic!("bare loop break must reach the following function return");
 }
 
 #[test]

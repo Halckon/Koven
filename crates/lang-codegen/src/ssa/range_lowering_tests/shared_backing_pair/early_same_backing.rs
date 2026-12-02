@@ -47,11 +47,30 @@ fn ordinary_same_backing_pair_early_return_moves_or_frees_the_one_list() {
         (true, "exact"),
         (false, "same-provider"),
         (false, "wrong-count"),
+        (false, "exact-comparison"),
+        (true, "exact-comparison"),
+        (false, "grouped-comparison"),
+        (true, "wrong-comparison"),
+        (false, "comparison-wrong-count"),
+        (false, "comparison-extra"),
+        (false, "effectful-guard"),
         (false, "unrelated"),
     ] {
+        let comparison = APP.replace("if (stop)", "if (stop == true)");
         let source = match variant {
             "same-provider" => APP.replace("drop(id(xs), n)", "take(id(xs), n)"),
             "wrong-count" => APP.replace("drop(id(xs), n)", "drop(id(xs), 1)"),
+            "exact-comparison" => comparison,
+            "grouped-comparison" => APP.replace("if (stop)", "if ((stop == true))"),
+            "wrong-comparison" => APP.replace("if (stop)", "if (stop != false)"),
+            "comparison-wrong-count" => comparison.replace("drop(id(xs), n)", "drop(id(xs), 1)"),
+            "comparison-extra" => comparison
+                .replace("own flag: Int)", "own flag: Int, own excess: Int)")
+                .replace("{ return } else 1)", "{ return } else 1, 2)"),
+            "effectful-guard" => {
+                APP.replace("if (stop)", "if (guardEffect(stop))")
+                    + "\nfun guardEffect(flag: Boolean): Boolean { println(\"guard\"); return flag }"
+            }
             _ => APP.to_owned(),
         };
         let mut sources = SourceMap::new();
@@ -105,8 +124,18 @@ fn ordinary_same_backing_pair_early_return_moves_or_frees_the_one_list() {
         let run = UnitItemId::new(unit, run.root());
         let owned =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if variant != "exact" {
+        if !matches!(variant, "exact" | "exact-comparison") {
             assert!(owned.same_backing_range(run).is_none());
+            if matches!(
+                variant,
+                "grouped-comparison"
+                    | "wrong-comparison"
+                    | "effectful-guard"
+                    | "comparison-extra"
+                    | "comparison-wrong-count"
+            ) {
+                assert_unsealed_pair_guard(&owned, &sources, &app, unit, variant);
+            }
             let code = if variant == "unrelated" {
                 "L0131"
             } else {
@@ -128,6 +157,9 @@ fn ordinary_same_backing_pair_early_return_moves_or_frees_the_one_list() {
             .ownership()
             .same_backing_range(run)
             .expect("selected actual ordinary receipt");
+        let expected_guard = (variant == "exact-comparison")
+            .then(|| UnitExpressionId::new(unit, lookup("stop == true")));
+        assert_eq!(pair.guard(), expected_guard);
         let move_call = app.ast().expressions().get(lookup("consume(xs)")).unwrap();
         let Expression::Call { arguments, .. } = move_call.payload() else {
             panic!("actual owning argument");
@@ -163,6 +195,50 @@ fn ordinary_same_backing_pair_early_return_moves_or_frees_the_one_list() {
             span(exit),
             true,
         );
+        if expected_guard.is_some() {
+            use crate::ssa::model::{ComparisonOperator, EntityId, Operation, ScalarConstant};
+            let module = program.module(entry.module()).unwrap();
+            let main = module.function(entry).unwrap();
+            let carrier_spans = pair
+                .chains()
+                .unwrap()
+                .each_ref()
+                .map(|chain| span(chain[2].argument()));
+            let runs = main
+                .instructions
+                .iter()
+                .filter_map(|inst| {
+                    let Operation::DirectCall { callee, .. } = inst.operation else {
+                        return None;
+                    };
+                    let body = module.function(callee)?;
+                    carrier_spans
+                        .iter()
+                        .all(|&source| {
+                            body.instructions.iter().any(|instruction| {
+                                instruction.origin.span() == source
+                                    && matches!(instruction.operation, Operation::RangeCall { .. })
+                            })
+                        })
+                        .then_some(callee)
+                })
+                .collect::<Vec<_>>();
+            let [early_run, normal_run] = runs.as_slice() else {
+                panic!("both authored run calls reach the actual two Range carriers");
+            };
+            assert_eq!(early_run, normal_run);
+            let run = module.function(*early_run).unwrap();
+            let [compare] = run.instructions.iter().filter(|inst| {
+                matches!(inst.operation, Operation::Compare { operator: ComparisonOperator::Equal, right, .. }
+                    if run.instructions.iter().any(|c| c.results.as_slice() == [EntityId::Value(right)]
+                        && c.operation == Operation::Constant(ScalarConstant::Boolean(true))))
+            }).collect::<Vec<_>>()[..] else { panic!("one actual checked Boolean equality") };
+            let [EntityId::Value(condition)] = compare.results.as_slice() else {
+                panic!("actual Boolean guard");
+            };
+            assert!(run.blocks.iter().filter_map(|block| block.terminator.as_ref()).any(|term|
+                matches!(term.kind, crate::ssa::model::TerminatorKind::Conditional { condition: actual, .. } if actual == *condition)));
+        }
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         use crate::native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations_in_order,

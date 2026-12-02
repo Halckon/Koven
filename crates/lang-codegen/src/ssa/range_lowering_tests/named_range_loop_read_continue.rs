@@ -234,7 +234,7 @@ fn ordinary_named_range_read_continue_keeps_root_through_both_backedges() {
         crate::ssa::verify::verify_program(&program).unwrap();
         let span =
             |id: UnitExpressionId| app.ast().expressions().get(id.expression()).unwrap().span();
-        assert_physical_edges(&program, entry, span(control), span(jump));
+        assert_physical_edges(&program, entry, span(control), span(jump), None);
         let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         let expected = if count == 0 {
             b"read\nowner\nread\nowner\n".as_slice()
@@ -277,11 +277,12 @@ fn ordinary_named_range_read_continue_keeps_root_through_both_backedges() {
     }
 }
 
-fn assert_physical_edges(
+pub(super) fn assert_physical_edges(
     program: &crate::ssa::model::Program,
     entry: crate::ssa::model::FunctionId,
     control: lang_frontend::source::Span,
     jump: lang_frontend::source::Span,
+    provider: Option<lang_frontend::source::Span>,
 ) {
     use crate::ssa::model::{EntityId, Operation, TerminatorKind};
     use std::collections::{BTreeMap, BTreeSet};
@@ -311,6 +312,7 @@ fn assert_physical_edges(
     let element = scan
         .instructions
         .iter()
+        .filter(|instruction| provider.is_none_or(|span| instruction.origin.span() == span))
         .find_map(
             |instruction| match (&instruction.operation, instruction.results.as_slice()) {
                 (Operation::RangeElementPlace { .. }, [EntityId::Place(place)]) => Some(*place),

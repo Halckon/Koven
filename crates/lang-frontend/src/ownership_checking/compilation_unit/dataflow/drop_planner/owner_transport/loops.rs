@@ -791,6 +791,21 @@ impl DropPlanner<'_, '_> {
             };
             self.advance_loop_invariant_observation(&mut loop_lineage, &body_state, 1, true);
             self.no_carry_exit_begin(id, body, &body_state);
+            let watch = if self.loop_boundaries.is_empty() {
+                super::super::partial_resource::fresh_loop::Watch::begin(
+                    self.checker,
+                    id,
+                    condition,
+                    body,
+                    self.scope_depth,
+                    &body_state,
+                )
+                .map(Box::new)
+            } else {
+                None
+            };
+            let outer = std::mem::replace(&mut self.partial_resource.fresh_loop, watch);
+            let frontier = self.facts.len();
             self.loop_boundaries.push(self.scope_depth);
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_while(
@@ -798,6 +813,21 @@ impl DropPlanner<'_, '_> {
                 super::origin_probe::WhileRole::BodyEnter,
             );
             let continued = self.statement(body, &mut body_state);
+            let watch = std::mem::replace(&mut self.partial_resource.fresh_loop, outer);
+            if matches!(continued, Ok(true))
+                && let Some(receipt) = watch.and_then(|watch| {
+                    watch.seal(
+                        self.checker,
+                        &body_state,
+                        &self.facts[frontier..],
+                        &self.resource_deferred,
+                    )
+                })
+            {
+                self.partial_resource
+                    .loop_receipts
+                    .insert(receipt.control, receipt);
+            }
             #[cfg(any(test, feature = "d10-catalog-experiment"))]
             self.origin_while(
                 UnitStatementId::new(self.checker.source_unit, id),

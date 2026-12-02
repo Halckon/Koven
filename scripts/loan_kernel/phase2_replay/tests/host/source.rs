@@ -1,11 +1,11 @@
-//! 在同一份已通过 Phase 2 的快照中读取 AST、名称、类型和原始源码位置。
+//! 在通过 Phase 2 的同一源单元中读取语法节点及解析身份。
 use crate::host::message;
 use lang_frontend::{
-    ast::{AstNode, ExpressionId, StatementId},
+    ast::{AstNode, ExpressionId, ItemId, StatementId},
     name_resolution::{
         CompilationUnitNames, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId,
     },
-    parser::{Expression, Statement, SyntaxAst},
+    parser::{Expression, Item, Statement, SyntaxAst},
     source::Span as SourceSpan,
     type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeId},
 };
@@ -20,6 +20,15 @@ pub(super) struct Source<'a> {
 impl<'a> Source<'a> {
     pub(super) fn id(&self, expr: ExpressionId) -> UnitExpressionId {
         UnitExpressionId::new(self.unit, expr)
+    }
+
+    pub(super) fn item(&self, mut item: ItemId) -> Result<&'a Item, String> {
+        loop {
+            match self.ast.items().get(item).map_err(message)?.payload() {
+                Item::Modified { declaration, .. } => item = *declaration,
+                payload => return Ok(payload),
+            }
+        }
     }
 
     pub(super) fn expression(&self, expr: ExpressionId) -> Result<&'a AstNode<Expression>, String> {

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Control {
     control: UnitExpressionId,
     jump: Option<UnitExpressionId>,
+    guard: Option<UnitExpressionId>,
 }
 
 #[derive(Default)]
@@ -118,6 +119,9 @@ pub(super) fn allow(
         controls.insert(control.control.expression().index());
         if let Some(jump) = control.jump {
             controls.insert(jump.expression().index());
+        }
+        if let Some(guard) = control.guard {
+            controls.insert(guard.expression().index());
         }
     }
 }
@@ -308,22 +312,40 @@ fn prove<'a>(
     else {
         return None;
     };
-    if !builtin(*condition, BuiltinType::Boolean)
-        || !matches!(
-            ast.expressions().get(*condition).ok()?.payload(),
-            Expression::Name
-        )
-    {
+    if !builtin(*condition, BuiltinType::Boolean) {
         return None;
     }
+    let named = matches!(
+        ast.expressions().get(*condition).ok()?.payload(),
+        Expression::Name
+    );
+    let condition = id(*condition);
     let Statement::ControlBody { elements } = ast.statements().get(*then_branch).ok()?.payload()
     else {
         return None;
     };
-    let [jump] = elements.as_slice() else {
+    let [terminal] = elements.as_slice() else {
         return None;
     };
-    let jump = id(expression(*jump)?);
+    let jump = id(match ast.statements().get(*terminal).ok()?.payload() {
+        Statement::Block { elements } => {
+            // This block owns no locals and has exactly the actual bare Return.
+            // The independent arm check and FE ordered retirement below still
+            // authenticate the same source-qualified jump.
+            let [only] = elements.as_slice() else {
+                return None;
+            };
+            let jump = expression(*only)?;
+            if !matches!(
+                ast.expressions().get(jump).ok()?.payload(),
+                Expression::Return { value: None, .. }
+            ) {
+                return None;
+            }
+            jump
+        }
+        _ => expression(*terminal)?,
+    });
     let transfer = match ast.expressions().get(jump.expression()).ok()?.payload() {
         Expression::Break { .. } => NamedRangeLoopTransfer::Break(jump),
         Expression::Continue { .. } => NamedRangeLoopTransfer::Continue(jump),
@@ -399,7 +421,14 @@ fn prove<'a>(
         Some(parent.origin()),
     )?;
     let (consume, operand) = inspect(*consume, root.root(), Some(ParameterMode::Value), None)?;
+    let mut guard = None;
     let element = if let Some(proof) = returned {
+        if !named {
+            if !proof.exact_return_guard(id(control), condition, jump) {
+                return None;
+            }
+            guard = Some(condition);
+        }
         proof.element_for(
             id(*source),
             stmt(*body),
@@ -409,19 +438,25 @@ fn prove<'a>(
             (consume, operand),
         )?
     } else {
-        facts
+        let continuation = facts
             .loop_evidence
             .get_or_init(|| owned.named_range_observer_continuations())
-            .get(&loop_id)?
-            .jump_element(
-                child.binding(),
-                id(*source),
-                stmt(*body),
-                stmt(*child_scope),
-                transfer,
-                consume,
-                operand,
-            )?
+            .get(&loop_id)?;
+        if !named {
+            if !continuation.exact_transfer_guard(id(control), condition, transfer) {
+                return None;
+            }
+            guard = Some(condition);
+        }
+        continuation.jump_element(
+            child.binding(),
+            id(*source),
+            stmt(*body),
+            stmt(*child_scope),
+            transfer,
+            consume,
+            operand,
+        )?
     };
     let (_, item) = inspect(*read_item, element, None, None)?;
     if !builtin(item.expression(), BuiltinType::Int) {
@@ -433,6 +468,7 @@ fn prove<'a>(
         Control {
             control: id(control),
             jump: returned.map(|_| jump),
+            guard,
         },
         returned.map(|proof| (jump, proof)),
     ))

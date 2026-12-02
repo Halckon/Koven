@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，496 份）"]
+subgraph Garchive["已完成（archive，534 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -505,18 +505,6 @@ subgraph Garchive["已完成（archive，496 份）"]
   S0526["S0526<br/>F6 第二十六片 boundary 起始集层级、NameContext 停止一致性与修饰符/恢复映射双轨证明"]
   S0527["S0527<br/>DWARF 函数参数与局部变量调试信息"]
   S0528["S0528<br/>DWARF String 调试类型与参数/局部变量信息"]
-end
-subgraph Gactive["现行 active"]
-  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
-  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
-  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
-  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
-  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
-  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
-  S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0529["S0529<br/>F6 第二十七片 when_boundary/compound 复合选择器栈扫描、分组延续与元素动作双轨证明"]
   S0530["S0530<br/>F6 第二十八片 recovery 声明主恢复循环与 trial/recovery 类型列表闭合双轨证明"]
   S0531["S0531<br/>F6 第二十九片 lexer 模式栈、插值花括号深度、转义分类与字符字面量闭合双轨证明"]
@@ -550,6 +538,25 @@ subgraph Gactive["现行 active"]
   S0559["S0559<br/>F6 第五十七片 type_checking/range_type_uses N1a 使用位置门禁与短路求值双轨证明"]
   S0560["S0560<br/>F6 第五十八片 analysis/unit_recovery 与 unit_basic_ownership 恢复分流及短路门禁双轨证明"]
   S0561["S0561<br/>F6 第五十九片 type_checking/canonical 规范化类型表槽位规划、后缀截断计数与索引边界双轨证明"]
+  S0562["S0562<br/>F6 第六十片 ownership_checking/cleanup_condition 多路决策 DAG 代数化简、均匀折叠与分支边界双轨证明"]
+  S0563["S0563<br/>F6 第六十一片 ownership_checking/callable_provenance/graph 平坦来源半格、高度界与均匀合并折叠双轨证明"]
+  S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
+  S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
+  S0566["S0566<br/>F6 第六十四片 declaration_index 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明"]
+end
+subgraph Gactive["现行 active"]
+  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
+  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
+  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
+  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
+  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
+  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
+  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
+  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
+  S0392["S0392<br/>编译器分层复审与前端合同修复"]
+  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0570["S0570<br/>Result 丢弃诊断"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1624,6 +1631,7 @@ S0331 --> S0341
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
+S0349 --> S0570
 S0354 --> S0349
 S0366 --> S0367
 S0451 --> S0456
@@ -1679,6 +1687,11 @@ S0557 --> S0558
 S0558 --> S0559
 S0559 --> S0560
 S0560 --> S0561
+S0561 --> S0562
+S0562 --> S0563
+S0563 --> S0564
+S0564 --> S0565
+S0565 --> S0566
 ```
 
 ## 节点链接
@@ -2181,6 +2194,44 @@ S0560 --> S0561
 | SPEC-0526 | archive | [0526-f6-boundary-machine-proof.md](0526-f6-boundary-machine-proof.md) |
 | SPEC-0527 | archive | [0527-dwarf-local-variables-and-parameters.md](0527-dwarf-local-variables-and-parameters.md) |
 | SPEC-0528 | archive | [0528-dwarf-string-variables.md](0528-dwarf-string-variables.md) |
+| SPEC-0529 | archive | [0529-f6-when-compound-machine-proof.md](0529-f6-when-compound-machine-proof.md) |
+| SPEC-0530 | archive | [0530-f6-declaration-recovery-machine-proof.md](0530-f6-declaration-recovery-machine-proof.md) |
+| SPEC-0531 | archive | [0531-f6-lexer-modes-machine-proof.md](0531-f6-lexer-modes-machine-proof.md) |
+| SPEC-0532 | archive | [0532-f6-lexer-numeric-words-machine-proof.md](0532-f6-lexer-numeric-words-machine-proof.md) |
+| SPEC-0533 | archive | [0533-f6-source-index-machine-proof.md](0533-f6-source-index-machine-proof.md) |
+| SPEC-0534 | archive | [0534-f6-formatting-machine-proof.md](0534-f6-formatting-machine-proof.md) |
+| SPEC-0535 | archive | [0535-f6-diagnostic-machine-proof.md](0535-f6-diagnostic-machine-proof.md) |
+| SPEC-0536 | archive | [0536-f6-name-resolution-machine-proof.md](0536-f6-name-resolution-machine-proof.md) |
+| SPEC-0537 | archive | [0537-f6-argument-mapping-machine-proof.md](0537-f6-argument-mapping-machine-proof.md) |
+| SPEC-0538 | archive | [0538-f6-literal-value-machine-proof.md](0538-f6-literal-value-machine-proof.md) |
+| SPEC-0539 | archive | [0539-f6-capture-rules-machine-proof.md](0539-f6-capture-rules-machine-proof.md) |
+| SPEC-0540 | archive | [0540-f6-integer-range-machine-proof.md](0540-f6-integer-range-machine-proof.md) |
+| SPEC-0541 | archive | [0541-f6-constant-value-machine-proof.md](0541-f6-constant-value-machine-proof.md) |
+| SPEC-0542 | archive | [0542-f6-place-overlap-machine-proof.md](0542-f6-place-overlap-machine-proof.md) |
+| SPEC-0543 | archive | [0543-f6-borrow-return-machine-proof.md](0543-f6-borrow-return-machine-proof.md) |
+| SPEC-0544 | archive | [0544-f6-loan-conflict-machine-proof.md](0544-f6-loan-conflict-machine-proof.md) |
+| SPEC-0545 | archive | [0545-f6-expression-use-machine-proof.md](0545-f6-expression-use-machine-proof.md) |
+| SPEC-0546 | archive | [0546-f6-source-authority-machine-proof.md](0546-f6-source-authority-machine-proof.md) |
+| SPEC-0547 | archive | [0547-f6-flow-effects-machine-proof.md](0547-f6-flow-effects-machine-proof.md) |
+| SPEC-0548 | archive | [0548-f6-nullable-when-machine-proof.md](0548-f6-nullable-when-machine-proof.md) |
+| SPEC-0549 | archive | [0549-f6-when-prefix-jumps-machine-proof.md](0549-f6-when-prefix-jumps-machine-proof.md) |
+| SPEC-0550 | archive | [0550-f6-result-source-machine-proof.md](0550-f6-result-source-machine-proof.md) |
+| SPEC-0551 | archive | [0551-f6-handoff-gate-machine-proof.md](0551-f6-handoff-gate-machine-proof.md) |
+| SPEC-0552 | archive | [0552-f6-constant-graph-machine-proof.md](0552-f6-constant-graph-machine-proof.md) |
+| SPEC-0553 | archive | [0553-f6-loop-no-carry-machine-proof.md](0553-f6-loop-no-carry-machine-proof.md) |
+| SPEC-0554 | archive | [0554-f6-borrow-last-use-machine-proof.md](0554-f6-borrow-last-use-machine-proof.md) |
+| SPEC-0555 | archive | [0555-f6-element-index-machine-proof.md](0555-f6-element-index-machine-proof.md) |
+| SPEC-0556 | archive | [0556-f6-extension-binding-machine-proof.md](0556-f6-extension-binding-machine-proof.md) |
+| SPEC-0557 | archive | [0557-f6-final-admission-machine-proof.md](0557-f6-final-admission-machine-proof.md) |
+| SPEC-0558 | archive | [0558-f6-display-completion-machine-proof.md](0558-f6-display-completion-machine-proof.md) |
+| SPEC-0559 | archive | [0559-f6-range-type-uses-machine-proof.md](0559-f6-range-type-uses-machine-proof.md) |
+| SPEC-0560 | archive | [0560-f6-unit-recovery-machine-proof.md](0560-f6-unit-recovery-machine-proof.md) |
+| SPEC-0561 | archive | [0561-f6-canonical-table-machine-proof.md](0561-f6-canonical-table-machine-proof.md) |
+| SPEC-0562 | archive | [0562-f6-cleanup-condition-machine-proof.md](0562-f6-cleanup-condition-machine-proof.md) |
+| SPEC-0563 | archive | [0563-f6-callable-provenance-machine-proof.md](0563-f6-callable-provenance-machine-proof.md) |
+| SPEC-0564 | archive | [0564-f6-constant-evaluation-machine-proof.md](0564-f6-constant-evaluation-machine-proof.md) |
+| SPEC-0565 | archive | [0565-f6-map-iteration-machine-proof.md](0565-f6-map-iteration-machine-proof.md) |
+| SPEC-0566 | archive | [0566-f6-declaration-index-machine-proof.md](0566-f6-declaration-index-machine-proof.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -2191,39 +2242,8 @@ S0560 --> S0561
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
-| SPEC-0529 | active | [0529-f6-when-compound-machine-proof.md](../../specs/active/0529-f6-when-compound-machine-proof.md) |
-| SPEC-0530 | active | [0530-f6-declaration-recovery-machine-proof.md](../../specs/active/0530-f6-declaration-recovery-machine-proof.md) |
-| SPEC-0531 | active | [0531-f6-lexer-modes-machine-proof.md](../../specs/active/0531-f6-lexer-modes-machine-proof.md) |
-| SPEC-0532 | active | [0532-f6-lexer-numeric-words-machine-proof.md](../../specs/active/0532-f6-lexer-numeric-words-machine-proof.md) |
-| SPEC-0533 | active | [0533-f6-source-index-machine-proof.md](../../specs/active/0533-f6-source-index-machine-proof.md) |
-| SPEC-0534 | active | [0534-f6-formatting-machine-proof.md](../../specs/active/0534-f6-formatting-machine-proof.md) |
-| SPEC-0535 | active | [0535-f6-diagnostic-machine-proof.md](../../specs/active/0535-f6-diagnostic-machine-proof.md) |
-| SPEC-0536 | active | [0536-f6-name-resolution-machine-proof.md](../../specs/active/0536-f6-name-resolution-machine-proof.md) |
-| SPEC-0537 | active | [0537-f6-argument-mapping-machine-proof.md](../../specs/active/0537-f6-argument-mapping-machine-proof.md) |
-| SPEC-0538 | active | [0538-f6-literal-value-machine-proof.md](../../specs/active/0538-f6-literal-value-machine-proof.md) |
-| SPEC-0539 | active | [0539-f6-capture-rules-machine-proof.md](../../specs/active/0539-f6-capture-rules-machine-proof.md) |
-| SPEC-0540 | active | [0540-f6-integer-range-machine-proof.md](../../specs/active/0540-f6-integer-range-machine-proof.md) |
-| SPEC-0541 | active | [0541-f6-constant-value-machine-proof.md](../../specs/active/0541-f6-constant-value-machine-proof.md) |
-| SPEC-0542 | active | [0542-f6-place-overlap-machine-proof.md](../../specs/active/0542-f6-place-overlap-machine-proof.md) |
-| SPEC-0543 | active | [0543-f6-borrow-return-machine-proof.md](../../specs/active/0543-f6-borrow-return-machine-proof.md) |
-| SPEC-0544 | active | [0544-f6-loan-conflict-machine-proof.md](../../specs/active/0544-f6-loan-conflict-machine-proof.md) |
-| SPEC-0545 | active | [0545-f6-expression-use-machine-proof.md](../../specs/active/0545-f6-expression-use-machine-proof.md) |
-| SPEC-0546 | active | [0546-f6-source-authority-machine-proof.md](../../specs/active/0546-f6-source-authority-machine-proof.md) |
-| SPEC-0547 | active | [0547-f6-flow-effects-machine-proof.md](../../specs/active/0547-f6-flow-effects-machine-proof.md) |
-| SPEC-0548 | active | [0548-f6-nullable-when-machine-proof.md](../../specs/active/0548-f6-nullable-when-machine-proof.md) |
-| SPEC-0549 | active | [0549-f6-when-prefix-jumps-machine-proof.md](../../specs/active/0549-f6-when-prefix-jumps-machine-proof.md) |
-| SPEC-0550 | active | [0550-f6-result-source-machine-proof.md](../../specs/active/0550-f6-result-source-machine-proof.md) |
-| SPEC-0551 | active | [0551-f6-handoff-gate-machine-proof.md](../../specs/active/0551-f6-handoff-gate-machine-proof.md) |
-| SPEC-0552 | active | [0552-f6-constant-graph-machine-proof.md](../../specs/active/0552-f6-constant-graph-machine-proof.md) |
-| SPEC-0553 | active | [0553-f6-loop-no-carry-machine-proof.md](../../specs/active/0553-f6-loop-no-carry-machine-proof.md) |
-| SPEC-0554 | active | [0554-f6-borrow-last-use-machine-proof.md](../../specs/active/0554-f6-borrow-last-use-machine-proof.md) |
-| SPEC-0555 | active | [0555-f6-element-index-machine-proof.md](../../specs/active/0555-f6-element-index-machine-proof.md) |
-| SPEC-0556 | active | [0556-f6-extension-binding-machine-proof.md](../../specs/active/0556-f6-extension-binding-machine-proof.md) |
-| SPEC-0557 | active | [0557-f6-final-admission-machine-proof.md](../../specs/active/0557-f6-final-admission-machine-proof.md) |
-| SPEC-0558 | active | [0558-f6-display-completion-machine-proof.md](../../specs/active/0558-f6-display-completion-machine-proof.md) |
-| SPEC-0559 | active | [0559-f6-range-type-uses-machine-proof.md](../../specs/active/0559-f6-range-type-uses-machine-proof.md) |
-| SPEC-0560 | active | [0560-f6-unit-recovery-machine-proof.md](../../specs/active/0560-f6-unit-recovery-machine-proof.md) |
-| SPEC-0561 | active | [0561-f6-canonical-table-machine-proof.md](../../specs/active/0561-f6-canonical-table-machine-proof.md) |
+| SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
+| SPEC-0570 | active | [0570-result-must-use.md](../../specs/active/0570-result-must-use.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -165,8 +165,13 @@ impl DropPlanner<'_, '_> {
             }
         }
         let ends = self.direct_call_loan_ends();
-        let [q_actual, p_actual] = ends.as_slice() else {
-            return None;
+        // The callee's two named print returns also publish real Ends. Check
+        // the wrapper's contiguous pair here; the final validator separately
+        // authenticates both callee Ends and rejects any extra rows.
+        let (q_actual, p_actual) = match (root_order, ends.as_slice()) {
+            (NamedRootOrder::CalleeFirst, [_, _, q_end, p_end])
+            | (NamedRootOrder::EntryFirst, [q_end, p_end, _, _]) => (q_end, p_end),
+            _ => return None,
         };
         if q_actual.loan() != q
             || p_actual.loan() != p

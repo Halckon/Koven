@@ -293,6 +293,14 @@ impl Builder<'_, '_> {
         self.bridge_suffix_emitted(suffix, Some(binding), span)?;
         self.bridge_entry_emitted(entry, binding, span)?;
         self.bindings.insert(symbol, binding);
+        self.form_loop_resource_binding(
+            self.unit(initializer),
+            symbol,
+            name_span,
+            value,
+            binding,
+            span,
+        )?;
         if let Ok(name) = self.inputs.sources.slice(name_span)
             && !name.is_empty()
             && name != "_"

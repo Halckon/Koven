@@ -1,5 +1,5 @@
 //! source-qualified 消费式 Map 类型移交；不把非空读取改写为源 storage。
-use super::super::{BodyChecker, ExpressionCheck};
+use super::super::{BodyChecker, ExpressionCheck, call_operand_flow::CallOperandFlow};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
@@ -34,11 +34,15 @@ impl BodyChecker<'_> {
                 "read-only Map does not support 'consume'",
                 name_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                receiver_result,
+                arguments,
+                return_type,
+            );
         }
         if !arguments.is_empty() {
             self.emit(
@@ -46,11 +50,15 @@ impl BodyChecker<'_> {
                 "MutableMap.consume expects no arguments",
                 call_span,
             )?;
-            self.check_construction_operands(source, arguments, return_type)?;
-            return Ok(ExpressionCheck {
-                ty: self.error_type(),
-                falls_through: receiver_result.falls_through,
-            });
+            return CallOperandFlow::check_rejected_after_receiver(
+                self,
+                source,
+                expression,
+                receiver,
+                receiver_result,
+                arguments,
+                return_type,
+            );
         }
         let result_type = self.signatures.types_mut().intern(UnitTypeKind::Intrinsic {
             constructor: IntrinsicTypeConstructor::Map,
