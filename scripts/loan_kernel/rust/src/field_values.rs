@@ -1,15 +1,9 @@
 //! 已初始化的单个 MoveOnly 参数在直线代码中的普通字段值用途。类型与声明均由宿主解析。
 use crate::Failure;
+pub use crate::input::ValueParameter;
 use crate::input::{Mode, Span, TypeClass};
 
 pub use crate::input::Field;
-
-#[derive(Clone, Copy)]
-pub struct ValueParameter {
-    pub ty: usize,
-    pub mode: Mode,
-    pub span: Span,
-}
 
 #[derive(Clone, Copy)]
 pub struct ValueUse {

@@ -165,12 +165,19 @@ impl Checker<'_> {
 
     fn check_call_operands(
         &mut self,
+        expression: ExpressionId,
         callee: ExpressionId,
         arguments: &[CallArgument],
-    ) -> Result<(), TypeCheckingError> {
+    ) -> Result<bool, TypeCheckingError> {
         let deferred = self.deferred(DeferredReason::Call);
         self.set_expression(callee, deferred);
-        self.check_construction_operands(arguments)
+        let mut ordinary = true;
+        let mut reachable = true;
+        for argument in arguments {
+            self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+        }
+        self.note_pending_exit(expression, reachable);
+        Ok(ordinary)
     }
 
     pub(super) fn check_container_index(

@@ -35,6 +35,10 @@ LSP 使用独立 adapter 将 scalar column 转为 UTF-16 range；它不复用 CL
 对应覆盖位于 frontend 的 `diagnostic_model` integration suite 和 CLI 的
 `machine_diagnostic_renderer` 模块测试；命令选择见[开发测试指南](../development/testing.md)。
 
+Phase 2 用宿主授权的内建 Result 声明识别 L0171。语句结果及 Unit lambda 尾值的丢弃
+沿分组和 if/when 的结果分支检查。值用途保持原有 expected type 与诊断，见
+[SPEC-0570](../specs/active/0570-result-must-use.md)。
+
 ## Fixture harness
 
 `crates/lang-frontend/tests/fixtures.rs` 是 Cargo 自动发现的 fixture runner。fixture 位于

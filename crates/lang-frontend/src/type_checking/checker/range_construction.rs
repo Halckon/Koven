@@ -77,10 +77,15 @@ impl Checker<'_> {
                 "range construction requires source, begin and end",
                 span,
             )?;
-            self.check_construction_operands(arguments)?;
+            let mut ordinary = true;
+            let mut reachable = true;
+            for argument in arguments {
+                self.check_operand_flow(argument.value, None, None, &mut ordinary, &mut reachable)?;
+            }
+            self.note_pending_exit(expression, reachable);
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
         for argument in arguments {
@@ -95,9 +100,10 @@ impl Checker<'_> {
         }
         let source = arguments[0].value;
         let source_span = self.ast().expressions().get(source)?.span();
+        let mut ordinary = true;
         let mut reachable = true;
         let source_type = self
-            .check_pending_operand(source, None, None, &mut reachable)?
+            .check_operand_flow(source, None, None, &mut ordinary, &mut reachable)?
             .ty;
         let (kind, element) = match self.kind(source_type) {
             TypeKind::Intrinsic {
@@ -114,24 +120,31 @@ impl Checker<'_> {
                     "range source must be a compiler-bound List or View",
                     source_span,
                 )?;
+                self.note_pending_exit(expression, reachable);
                 return Ok(Some(ExprCheck {
                     ty: self.error_type(),
-                    falls_through: true,
+                    falls_through: ordinary,
                 }));
             }
         };
         let int = self.builtin(BuiltinType::Int);
         for argument in &arguments[1..] {
-            let value =
-                self.check_pending_operand(argument.value, Some(int), Some(span), &mut reachable)?;
+            let value = self.check_operand_flow(
+                argument.value,
+                Some(int),
+                Some(span),
+                &mut ordinary,
+                &mut reachable,
+            )?;
             valid &= self.assignable(value.ty, int)
                 && !self.is_error(value.ty)
                 && !self.is_deferred(value.ty);
         }
+        self.note_pending_exit(expression, reachable);
         if !valid {
             return Ok(Some(ExprCheck {
                 ty: self.error_type(),
-                falls_through: true,
+                falls_through: ordinary,
             }));
         }
         let view = self.types.intern(TypeKind::Intrinsic {
@@ -200,7 +213,7 @@ impl Checker<'_> {
         );
         Ok(Some(ExprCheck {
             ty: view,
-            falls_through: true,
+            falls_through: ordinary,
         }))
     }
 }

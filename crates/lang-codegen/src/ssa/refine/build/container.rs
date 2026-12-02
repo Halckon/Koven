@@ -10,7 +10,10 @@ use lang_frontend::{
     type_checking::{ContainerConstructionKind, UnitTypeId},
 };
 
-use super::{Builder, Lowered, callable::LentArgument};
+use super::{
+    Builder, Lowered,
+    callable::{LentArgument, ProjectionLoan},
+};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
@@ -402,7 +405,13 @@ impl Builder<'_, '_> {
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
         {
-            self.field_projection_loan(receiver, receiver_span)?
+            let root = self.ungrouped_expr(receiver)?;
+            if self.is_enum_projection(root) {
+                self.borrowed_string_field_loan(receiver, container_ty, receiver_span)?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, receiver_span))?
+            } else {
+                self.field_projection_loan(receiver, receiver_span)?
+            }
         } else if let Some(loan) = self.this_receiver_loan(receiver)? {
             (loan, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
@@ -558,7 +567,7 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         parameter: UnitTypeId,
         span: Span,
-    ) -> Result<Option<LentArgument>, LoweringError> {
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
         let mut root = expression;
         while let (Expression::Group { expression: inner }, _) = self.node(root)? {
             root = inner;
@@ -571,19 +580,33 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         let receiver = descriptor.receiver().expression();
-        let owner = if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            self.borrowed
+        let receiver_root = self.ungrouped_expr(receiver)?;
+        let (owner, mut created, mut reads) = if self.is_enum_projection(receiver_root) {
+            let container_ty = self.expression_type(receiver)?;
+            let (owner, created, mut reads) = self
+                .borrowed_string_field_loan(receiver, container_ty, span)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            reads.push(receiver);
+            (owner, created, reads)
+        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            let owner = self
+                .borrowed
                 .get(&symbol)
                 .or_else(|| self.bindings.get(&symbol))
                 .copied()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            (owner, Vec::new(), Vec::new())
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
             };
-            owner
+            (owner, Vec::new(), Vec::new())
         };
-        let Some(index) = self.required(descriptor.index().expression())? else {
+        let outer_loans = self.index_receiver_loans.len();
+        self.index_receiver_loans.extend(created.iter().copied());
+        let index = self.required(descriptor.index().expression());
+        self.index_receiver_loans.truncate(outer_loans);
+        let Some(index) = index? else {
             return Ok(None);
         };
         let element = self.ssa_type(parameter, span)?;
@@ -604,7 +627,9 @@ impl Builder<'_, '_> {
             },
             arg_span,
         )?;
-        Ok(Some((loan, vec![loan], Some(expression))))
+        created.push(loan);
+        reads.push(expression);
+        Ok(Some((loan, created, reads)))
     }
 
     pub(super) fn is_element_target(&self, target: ExpressionId) -> bool {

@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     ast::ExpressionId,
     name_resolution::SourceUnitId,
-    parser::{BinaryOperator, Expression, ParsedFile},
-    type_checking::flow_effects::{
-        SyntacticBooleanOutcomes, logical_rhs_is_required, structural_outcomes,
+    parser::{BinaryOperator, Expression, IntegerLiteralKind, LiteralKind, ParsedFile},
+    type_checking::{
+        BuiltinType, ExpressionCategory, UnitTypeKind,
+        flow_effects::{SyntacticBooleanOutcomes, logical_rhs_is_required, structural_outcomes},
     },
 };
 
@@ -54,6 +55,56 @@ impl CompilationUnitTypes {
     #[must_use]
     pub fn expression_falls_through(&self, expression: UnitExpressionId) -> Option<bool> {
         self.expression_falls_through.get(&expression).copied()
+    }
+
+    /// The bounded normal operand accepted by a continuation-scoped shared scalar
+    /// loan: a checked Int addition of two directly typed Int literals.
+    /// This proves the operand shape and classifies the actual result, not a
+    /// folded replacement value or a loan on the overflow edge.
+    #[must_use]
+    pub fn is_checked_int_literal_addition(
+        &self,
+        source: SourceUnitId,
+        parsed: &ParsedFile,
+        expression: ExpressionId,
+    ) -> bool {
+        let Some(int) = self.types().builtin(BuiltinType::Int) else {
+            return false;
+        };
+        if self.types().get(int) != Some(&UnitTypeKind::Builtin(BuiltinType::Int)) {
+            return false;
+        }
+        let expressions = parsed.ast().expressions();
+        let checked_int_temporary = |expression| {
+            let id = UnitExpressionId::new(source, expression);
+            self.expression_type(id) == Some(int)
+                && self.expression_category(id) == Some(ExpressionCategory::Temporary)
+                && self.expression_falls_through(id) == Some(true)
+        };
+        let Ok(addition) = expressions.get(expression) else {
+            return false;
+        };
+        let Expression::Binary {
+            operator: BinaryOperator::Add,
+            left,
+            right,
+            ..
+        } = addition.payload()
+        else {
+            return false;
+        };
+        checked_int_temporary(expression)
+            && [*left, *right].into_iter().all(|operand| {
+                checked_int_temporary(operand)
+                    && expressions.get(operand).is_ok_and(|node| {
+                        matches!(
+                            node.payload(),
+                            Expression::Literal(LiteralKind::Integer(
+                                IntegerLiteralKind::Unsuffixed
+                            ))
+                        )
+                    })
+            })
     }
 
     /// Reports possible normal Boolean outcomes (true, false) without folding constants.

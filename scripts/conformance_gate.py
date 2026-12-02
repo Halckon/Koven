@@ -762,6 +762,11 @@ def main(argv: list[str] | None = None) -> int:
         help="verify two evidence bundle directories and assert cross-host parity across all probes and programs",
     )
     parser.add_argument(
+        "--require-complete",
+        action="store_true",
+        help="require all probes and programs in offline evidence; comparison also requires distinct host systems",
+    )
+    parser.add_argument(
         "--check-matrix",
         type=Path,
         default=None,
@@ -773,6 +778,13 @@ def main(argv: list[str] | None = None) -> int:
         help="verify corpus expectations + docs sync and emit deterministic JSON audit summary without running compiler",
     )
     args = parser.parse_args(argv)
+    if args.require_complete and (
+        sum(mode is not None for mode in (args.verify_evidence, args.compare_evidence)) != 1
+        or args.audit_summary
+        or args.init_expectations
+        or args.check_matrix is not None
+    ):
+        parser.error("--require-complete requires exactly one offline evidence verification mode")
 
     if args.audit_summary:
         try:
@@ -831,6 +843,7 @@ def main(argv: list[str] | None = None) -> int:
                 corpus_root=args.corpus,
                 baseline_path=args.baseline,
                 strict_unreviewed=not args.allow_unreviewed,
+                require_complete=args.require_complete,
             )
         except (ValueError, OSError) as exc:
             print(f"conformance: error: {exc}", file=sys.stderr)
@@ -853,6 +866,8 @@ def main(argv: list[str] | None = None) -> int:
                 corpus_root=args.corpus,
                 baseline_path=args.baseline,
                 strict_unreviewed=not args.allow_unreviewed,
+                require_distinct_systems=args.require_complete,
+                require_complete=args.require_complete,
             )
         except (ValueError, OSError) as exc:
             print(f"conformance: error: {exc}", file=sys.stderr)

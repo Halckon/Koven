@@ -1,6 +1,10 @@
 //! 从 leaf 的字段与 wrapper 的全部返回读取来源。第三个布尔形参只能作为分支条件。
+mod caller;
 mod initializer;
+mod project;
+pub(super) use caller::caller_outcome;
 pub(super) use initializer::initializer_origin;
+pub(super) use project::from_project;
 
 use crate::host::{bytes, function, message, type_class, with_source};
 use koven_offline_kernel::{
@@ -223,6 +227,9 @@ impl<'a> Source<'a> {
             .iter()
             .find(|d| d.id() == *declaration)
             .ok_or("missing owner declaration")?;
+        if owner_decl.source_unit() != self.unit || projection.field().source_unit() != self.unit {
+            return Err("field owner and field must be declared in the leaf source unit".into());
+        }
         let Item::Classifier(owner_ast) = self.item(owner_decl.root())? else {
             return Err("missing classifier syntax".into());
         };
@@ -385,11 +392,46 @@ impl<'a> Source<'a> {
     }
 }
 
+/// 共享类型表按同一快照的类型身份编号，表达式与声明从各自函数的语法树读取。
+fn assemble<S>(
+    leaf_source: &Source<'_>,
+    leaf: &Callee<'_>,
+    wrapper_source: &Source<'_>,
+    wrapper: &Callee<'_>,
+    source_len: S,
+) -> Result<(Input<S>, Vec<UnitTypeId>), String> {
+    if leaf.signature.return_type() != wrapper.signature.return_type() {
+        return Err("wrapper and leaf must return the same type".into());
+    }
+    let (flag, exit_ids) = wrapper_source.wrapper_exits(wrapper.body)?;
+    let mut types = Vec::new();
+    let (leaf_sig, leaf_roles) = leaf_source.signature(leaf, None, &mut types)?;
+    let (wrapper_sig, wrapper_roles) = wrapper_source.signature(wrapper, flag, &mut types)?;
+    let (field, returned) = leaf_source.leaf_field(leaf, &leaf_roles, &mut types)?;
+    let exits = exit_ids
+        .into_iter()
+        .map(|id| wrapper_source.forward(id, leaf, &wrapper_roles))
+        .collect::<Result<_, _>>()?;
+    let input = Input {
+        source_len,
+        types: types
+            .iter()
+            .map(|&ty| type_class(leaf_source.typed, ty))
+            .collect::<Result<_, _>>()?,
+        fields: vec![field],
+        leaf: leaf_sig,
+        returned,
+        wrapper: wrapper_sig,
+        exits,
+    };
+    Ok((input, types))
+}
+
 fn with_origin<T>(
     source: &str,
     leaf: &str,
     wrapper: &str,
-    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input) -> Result<T, String>,
+    project: impl FnOnce(&Source<'_>, &Callee<'_>, Input, Vec<UnitTypeId>) -> Result<T, String>,
 ) -> Result<T, String> {
     with_source(source, |ast, names, typed| {
         let leaf_decl = function(names, leaf)?;
@@ -405,35 +447,12 @@ fn with_origin<T>(
         };
         let leaf = facts.callee(leaf_decl)?;
         let wrapper = facts.callee(wrapper_decl)?;
-        if leaf.signature.return_type() != wrapper.signature.return_type() {
-            return Err("wrapper and leaf must return the same type".into());
-        }
-        let (flag, exit_ids) = facts.wrapper_exits(wrapper.body)?;
-        let mut types = Vec::new();
-        let (leaf_sig, leaf_roles) = facts.signature(&leaf, None, &mut types)?;
-        let (wrapper_sig, wrapper_roles) = facts.signature(&wrapper, flag, &mut types)?;
-        let (field, returned) = facts.leaf_field(&leaf, &leaf_roles, &mut types)?;
-        let exits = exit_ids
-            .into_iter()
-            .map(|id| facts.forward(id, &leaf, &wrapper_roles))
-            .collect::<Result<_, _>>()?;
-        let input = Input {
-            source_len: source.len(),
-            types: types
-                .into_iter()
-                .map(|ty| type_class(typed, ty))
-                .collect::<Result<_, _>>()?,
-            fields: vec![field],
-            leaf: leaf_sig,
-            returned,
-            wrapper: wrapper_sig,
-            exits,
-        };
-        project(&facts, &wrapper, input)
+        let (input, types) = assemble(&facts, &leaf, &facts, &wrapper, source.len())?;
+        project(&facts, &wrapper, input, types)
     })
 }
 
 /// 仅提取两个具名函数的来源，与调用方借用存活期无关。
 pub(super) fn from_source(source: &str, leaf: &str, wrapper: &str) -> Result<Input, String> {
-    with_origin(source, leaf, wrapper, |_, _, input| Ok(input))
+    with_origin(source, leaf, wrapper, |_, _, input, _| Ok(input))
 }

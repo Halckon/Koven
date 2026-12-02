@@ -64,6 +64,21 @@ impl Fixture {
         )
     }
 
+    /// Load the same rooted app and real standard provider used by ordinary
+    /// paired Range lowering; only the provider receives host authorization.
+    pub(super) fn paired_range_sources(app: &str, provider: &str) -> Self {
+        Self::with_range_setup(
+            &[
+                ("app/main.ko", app),
+                ("koven/algorithms/ranges.ko", provider),
+            ],
+            &[1],
+            &[1],
+            Some("root"),
+            standard_environments(),
+        )
+    }
+
     pub(super) fn standard_source(path: &str, text: &str, rooted: bool) -> Self {
         Self::with_setup(
             &[(path, text)],

@@ -1,11 +1,15 @@
 //! Narrow same-owner receiver sequence route; independent of optional observer and single-call receipts.
 use super::{Checker, RefineBody};
 use lang_frontend::{
-    ownership_checking::{UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget},
-    parser::{Expression, Item, ParameterModeMarker, Statement},
+    ownership_checking::{UnitDropPoint, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget},
+    parser::{
+        CallArgument, Expression, IntegerLiteralKind, Item, LiteralKind, ParameterModeMarker,
+        Statement,
+    },
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget, UnitTypeKind,
+        UnitCallArgumentDescriptor, UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget,
+        UnitExpressionId, UnitTypeKind,
     },
 };
 
@@ -102,14 +106,13 @@ impl Checker<'_, '_> {
             let UnitCallTarget::Symbol(member) = call.target() else {
                 return None;
             };
-            if !arguments.is_empty()
+            if !self.owned_receiver_sequence_value_operand(id, arguments, call.arguments())
                 || !matches!(
                     ast.expressions().get(binding).ok()?.payload(),
                     Expression::Name
                 )
                 || self.reference(binding) != Some(*symbol)
                 || call.aborts()
-                || !call.arguments().is_empty()
                 || !call.instance().type_arguments().is_empty()
                 || call.result_source() != CallableResultSource::Owned
                 || self.kind(self.c(call.return_type()))
@@ -161,5 +164,63 @@ impl Checker<'_, '_> {
         sequence_facts
             .validates(inputs.owned, *symbol, &checks[..elements.len()])
             .then_some(())
+    }
+
+    /// A checked Value scalar shares no caller lifetime with the receiver.
+    /// Borrowed or computing operands need a separate cleanup/order proof.
+    fn owned_receiver_sequence_value_operand(
+        &self,
+        call: UnitExpressionId,
+        actual: &[CallArgument],
+        mapped: &[UnitCallArgumentDescriptor],
+    ) -> bool {
+        let (argument, mapping) = match (actual, mapped) {
+            ([], []) => return true,
+            ([argument], [mapping]) => (argument, mapping),
+            _ => return false,
+        };
+        let inputs = self.inputs;
+        let id = self.id(argument.value);
+        let ty = self.c(mapping.parameter_type());
+        if argument.named_prefix.is_some()
+            || argument.mode_marker.is_some()
+            || mapping.argument_index() != 0
+            || mapping.parameter_index() != 0
+            || mapping.mode() != ParameterMode::Value
+            || mapping.category() != ExpressionCategory::Temporary
+            || mapping.crosses_thread()
+            || self.kind(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || self.expression_type_of(id) != Some(ty)
+            || inputs.typed.expression_falls_through(id) != Some(true)
+            || !inputs.owned.call_argument_completed(id)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+            || !inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(argument.value)
+                .is_ok_and(|node| {
+                    matches!(
+                        node.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                })
+        {
+            return false;
+        }
+        let Some(index) = inputs.drop_index else {
+            return false;
+        };
+        let ends = inputs.owned.direct_call_loan_ends();
+        index.call_loan_count(call, inputs.owned.loans()) == 0
+            && index
+                .direct_call_end_rows(UnitDropPoint::CallReturn(call), ends)
+                .is_empty()
+            && index
+                .direct_call_end_rows(UnitDropPoint::AfterExpression(id), ends)
+                .is_empty()
+            && index
+                .emission_rows(UnitDropPoint::AfterExpression(id), inputs.owned.drops())
+                .is_empty()
     }
 }
