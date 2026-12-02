@@ -4,6 +4,7 @@ use koven_offline_kernel::input::{
     Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Span, Statement as Step,
     TypeClass,
 };
+use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
@@ -28,7 +29,24 @@ struct Root {
     field: UnitSymbolId,
 }
 
+struct FieldSpans {
+    declaration: Span,
+    name: Span,
+}
+
+struct FieldUse {
+    argument: Argument,
+    name: Span,
+}
+
+struct Projection {
+    input: Input,
+    parameters: [Span; 2],
+    fields: Vec<FieldUse>,
+}
+
 struct SourceCall {
+    field_use: Option<FieldUse>,
     op: Op,
     target: DeclarationId,
     shared_ty: usize,
@@ -243,9 +261,10 @@ impl<'a> Source<'a> {
         expr: ExpressionId,
         roots: &[Root; 2],
         expected: UnitTypeId,
-    ) -> Result<(usize, Option<Span>), String> {
+    ) -> Result<(usize, Option<FieldSpans>), String> {
         let Expression::Member {
             receiver,
+            name_span,
             safe: false,
             ..
         } = self.expression(expr)?.payload()
@@ -272,7 +291,13 @@ impl<'a> Source<'a> {
             .symbols()
             .get(field.symbol().index())
             .ok_or("missing field declaration")?;
-        Ok((local, Some(bytes(decl.span()))))
+        Ok((
+            local,
+            Some(FieldSpans {
+                declaration: bytes(decl.span()),
+                name: bytes(*name_span),
+            }),
+        ))
     }
 
     fn call(
@@ -312,7 +337,7 @@ impl<'a> Source<'a> {
                 return Err("expected synchronous positional Borrow then Own arguments".into());
             }
         }
-        let (borrowed, field_span) =
+        let (borrowed, field_spans) =
             self.borrowed_place(first.value, roots, shared.parameter_type())?;
         let consumed = self.local(second.value, roots)?;
         if roots[consumed].ty != own.parameter_type() {
@@ -328,12 +353,12 @@ impl<'a> Source<'a> {
                 span: bytes(self.expression(second.value)?.span()),
             },
         ];
-        let (op, shared_ty) = if let Some(span) = field_span {
+        let (op, shared_ty, field_use) = if let Some(sites) = field_spans {
             // 两个根均为 PureMoveOnly；这个 Int 字段是本切片中唯一新增的实参类型。
             let field = Field {
                 owner: locals[borrowed].ty,
                 ty: field_ty,
-                span,
+                span: sites.declaration,
             };
             (
                 Op::CallSharedFieldOwn {
@@ -342,6 +367,10 @@ impl<'a> Source<'a> {
                     field,
                 },
                 field_ty,
+                Some(FieldUse {
+                    argument: arguments[0],
+                    name: sites.name,
+                }),
             )
         } else {
             (
@@ -350,9 +379,11 @@ impl<'a> Source<'a> {
                     arguments: arguments.to_vec(),
                 },
                 locals[borrowed].ty,
+                None,
             )
         };
         Ok(SourceCall {
+            field_use,
             op,
             target,
             shared_ty,
@@ -362,7 +393,7 @@ impl<'a> Source<'a> {
 }
 
 pub(super) fn project(source: &str, function_name: &str) -> Result<Input, String> {
-    project_with_parameters(source, function_name).map(|(input, _)| input)
+    projection(source, function_name).map(|p| p.input)
 }
 
 /// 中立参数没有声明区间；用同一快照中被选声明的形参为诊断提供第三个锚点。
@@ -370,6 +401,38 @@ pub(super) fn project_with_parameters(
     source: &str,
     function_name: &str,
 ) -> Result<(Input, [Span; 2]), String> {
+    projection(source, function_name).map(|p| (p.input, p.parameters))
+}
+
+/// 保留原始内核结论；仅为同一快照中读取已移出根的字段提供 v1 主区间。
+pub(super) fn check_with_field_location(
+    source: &str,
+    function_name: &str,
+) -> Result<(Result<(), Failure>, Option<Span>), String> {
+    let projection = projection(source, function_name)?;
+    let verdict = check_flow(projection.input);
+    let native_primary = match &verdict {
+        Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            local,
+            span,
+            ..
+        }) => {
+            let mut matches = projection
+                .fields
+                .iter()
+                .filter(|field| field.argument.local == *local && field.argument.span == *span);
+            match (matches.next(), matches.next()) {
+                (Some(field), None) => Some(field.name),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Ok((verdict, native_primary))
+}
+
+fn projection(source: &str, function_name: &str) -> Result<Projection, String> {
     with_source(source, |ast, names, typed| {
         let decl = function(names, function_name)?;
         let facts = Source {
@@ -433,6 +496,7 @@ pub(super) fn project_with_parameters(
         {
             return Err("expected the exact owned result type".into());
         }
+        let mut fields: Vec<_> = selected.field_use.into_iter().collect();
         let mut statements = vec![
             Step {
                 op: Op::Init(0),
@@ -456,6 +520,7 @@ pub(super) fn project_with_parameters(
             if next.target != selected.target || !matches!(next.op, Op::CallSharedFieldOwn { .. }) {
                 return Err("expected a repeated field call to the same declaration".into());
             }
+            fields.extend(next.field_use);
             statements.push(Step {
                 op: next.op,
                 span: bytes(facts.expression(expr)?.span()),
@@ -494,9 +559,10 @@ pub(super) fn project_with_parameters(
                 span: bytes(facts.statement(ret)?.span()),
             }],
         };
-        Ok((
+        Ok(Projection {
             input,
-            [bytes(first_formal.span()), bytes(second_formal.span())],
-        ))
+            parameters: [bytes(first_formal.span()), bytes(second_formal.span())],
+            fields,
+        })
     })
 }
