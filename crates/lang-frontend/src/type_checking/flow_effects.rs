@@ -225,6 +225,15 @@ impl<'a> SyntacticBooleanOutcomes<'a> {
             _ => false,
         }
     }
+
+    pub(super) fn rhs_is_required(&self, left: ExpressionId, operator: BinaryOperator) -> bool {
+        let outcomes = self.possible_results(left);
+        match operator {
+            BinaryOperator::LogicalAnd => !outcomes.1,
+            BinaryOperator::LogicalOr => !outcomes.0,
+            _ => false,
+        }
+    }
 }
 
 pub(super) fn structural_outcomes(

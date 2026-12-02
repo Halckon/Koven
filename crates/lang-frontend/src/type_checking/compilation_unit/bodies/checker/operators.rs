@@ -10,9 +10,8 @@ use crate::{
     type_checking::{BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitTypeId},
 };
 
-use crate::type_checking::flow_effects::{
-    logical_rhs_is_required,
-    result_edges::{BooleanResultWrites, splits_boolean_writes},
+use crate::type_checking::flow_effects::result_edges::{
+    BooleanResultWrites, splits_boolean_writes,
 };
 
 use super::{
@@ -362,7 +361,7 @@ impl BodyChecker<'_> {
         let baseline_versions = self.flow_versions.clone();
         let ast = self.file(source).ast();
         let rhs_required =
-            logical_rhs_is_required(ast, left, operator).map_err(TypeCheckingError::from)?;
+            self.syntactic_boolean_outcomes[source.index()].rhs_is_required(left, operator);
         let rhs_bypassed =
             self.syntactic_boolean_outcomes[source.index()].rhs_is_bypassed(left, operator);
         let left_edges = if self.has_pending_expression_exit(source, left, left_result)? {

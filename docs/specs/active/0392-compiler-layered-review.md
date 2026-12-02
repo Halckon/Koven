@@ -17197,3 +17197,22 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：9 passed、0 failed；
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 136 passed、0 failed）；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过。
+
+## 633. E5 复合布尔左式 `rhs_is_required` 必达传播
+
+沿 E5 控制流传播复审定位共享缺口：`flow_effects.rs` 原有的 `logical_rhs_is_required` 仅识别 `Group`、`Not` 与 `Literal(Boolean)` 形式的左侧条件，导致 `(flag || true) && pred(return 1)`、`!(flag && false) && pred(return 3)` 或 `(flag && false) || pred(return 2)` 等复合静态常真/常假左式在右操作数发散时无法判定整个逻辑表达式必然发散。
+
+修复在 `crates/lang-frontend/src/type_checking/flow_effects.rs`（989 行）为 `SyntacticBooleanOutcomes` 新增 `rhs_is_required(&self, left: ExpressionId, operator: BinaryOperator) -> bool`（基于 `self.possible_results(left)` 判断 `LogicalAnd` 左侧无法取 `false` 或 `LogicalOr` 左侧无法取 `true`），并将 Unit `compilation_unit/bodies/checker/operators.rs`（916 行）、Unit `compilation_unit/bodies/checker/while_flow.rs`（437 行）及 Single `checker/expression.rs`（977 行）统一切换到 `syntactic_boolean_outcomes.rhs_is_required`；同时保留 `compilation_unit/bodies/control_flow.rs::record_boolean_outcomes` 的 `ordinary_rhs_required` 契约，不改变 `lang-codegen` Basic/Refine lowering 边界。
+
+## 634. E5 Single `check_value_body` 与 `check_expression` 发散值分支归一化
+
+沿 E5 复审定位 Single 缺口：Unit `control.rs` 在 `check_value_body` 对 `!result.falls_through && !self.is_error(result.ty)` 归一化 `result.ty = Nothing`，并在 `bodies/checker/expression.rs::check_expression` 用 `if result.falls_through` 守卫 `expected` 类型匹配检查；Single `checker/item.rs::check_value_body`（720 行）与 `checker/expression.rs::check_expression` 缺少这两项约束，导致发散值分支在 `if`/`when` 汇总或带期望类型上下文时保留未归一化的静态类型并可能误报类型不匹配。
+
+修复在 Single `checker/item.rs::check_value_body` 同步归一化发散分支类型为 `BuiltinType::Nothing`，并在 `checker/expression.rs::check_expression` 增加 `result.falls_through` 守卫。在 `nominal_unit/flow.rs`（963 行）与 `single_flow_parity_tests.rs`（330 行）同步补齐 `§633` 复合布尔必达 RHS 与 `§634` 发散值分支合流正例，以及 `L0088`/`L0089` 负控。
+
+本批（`§633`–`§634`）本机 Apple Silicon macOS（LLVM 21.1.8）验收：
+- `rustfmt --edition 2024 --check` 通过；所有修改 `.rs` 文件均 ≤ 1000 行（最大为 `flow_effects.rs` 989 行）；
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：全部通过（其中 `type_checking` 137 passed、0 failed）；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
+- `python3 scripts/check_docs.py`：通过。

@@ -3,7 +3,6 @@ use super::{flow::FlowKey, *};
 use crate::parser::{BinaryOperator, PrefixOperator};
 use crate::type_checking::flow_effects::{
     collect_normal_expression_mutation_targets, collect_repeating_mutation_targets,
-    logical_rhs_is_required,
 };
 
 #[derive(Clone, Default)]
@@ -169,10 +168,9 @@ impl BodyChecker<'_> {
         {
             edges.clone()
         } else {
-            let is_true = logical_rhs_is_required(ast, expression, BinaryOperator::LogicalAnd)
-                .map_err(TypeCheckingError::from)?;
-            let is_false = logical_rhs_is_required(ast, expression, BinaryOperator::LogicalOr)
-                .map_err(TypeCheckingError::from)?;
+            let outcomes = &self.syntactic_boolean_outcomes[source.index()];
+            let is_true = outcomes.rhs_is_required(expression, BinaryOperator::LogicalAnd);
+            let is_false = outcomes.rhs_is_required(expression, BinaryOperator::LogicalOr);
             PendingBooleanEdges {
                 yes: (!is_false).then(|| flow.pending_keys().collect()),
                 no: (!is_true).then(|| flow.pending_keys().collect()),

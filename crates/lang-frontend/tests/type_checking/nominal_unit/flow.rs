@@ -919,3 +919,45 @@ fn pending_unary_postfix_for_nothing_and_mismatched_lambda_boundary_match_in_uni
         );
     }
 }
+
+#[test]
+fn composite_boolean_required_rhs_and_diverging_value_branch_join_match_in_unit() {
+    let ok = "fun pred(x: Int): Boolean = x > 0
+              fun makeInt(x: Int): Int = x
+              fun alwaysTrueAndReturn(flag: Boolean): Int {
+                  val b = (flag || true) && pred(return 1)
+              }
+              fun alwaysFalseOrReturn(flag: Boolean): Int {
+                  val b = (flag && false) || pred(return 2)
+              }
+              fun negatedFalseAndReturn(flag: Boolean): Int {
+                  val b = !(flag && false) && pred(return 3)
+              }
+              fun ifDivergingCallJoinsString(flag: Boolean): String =
+                  if (flag) { makeInt(return \"early\") } else { \"ok\" }
+              fun ifInfiniteLoopJoinsString(flag: Boolean): String =
+                  if (flag) { loop {} } else { \"ok\" }
+              fun whenDivergingCallJoinsString(flag: Boolean): String = when (flag) {
+                  true -> makeInt(return \"early\")
+                  false -> \"ok\"
+              }";
+    let (_, _, entries) = checked_entries(ok);
+    for (_, _, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert!(typed.validate().is_ok());
+    }
+
+    let neg = "fun pred(x: Int): Boolean = x > 0
+               fun makeInt(x: Int): Int = x
+               fun optionalRhsStillNeedsReturn(flag: Boolean): Int {
+                   val b = (flag || false) && pred(return 1)
+               }
+               fun ifCompletingIntMismatch(flag: Boolean): String {
+                   val s = if (flag) { makeInt(1) } else { \"ok\" }
+                   return s
+               }";
+    let (_, _, entries) = checked_entries(neg);
+    for (_, _, typed) in entries {
+        assert_eq!(crate::codes(typed.diagnostics()), ["L0088", "L0089"]);
+    }
+}

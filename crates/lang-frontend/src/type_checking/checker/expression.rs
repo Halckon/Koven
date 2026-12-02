@@ -7,9 +7,8 @@ use crate::{
 };
 
 use super::{flow::extend_facts, *};
-use crate::type_checking::flow_effects::{
-    logical_rhs_is_required,
-    result_edges::{bypassed_result_writes, restore_bypassed_writes, splits_boolean_writes},
+use crate::type_checking::flow_effects::result_edges::{
+    bypassed_result_writes, restore_bypassed_writes, splits_boolean_writes,
 };
 
 struct LambdaSyntax {
@@ -229,7 +228,8 @@ impl Checker<'_> {
                 .ordinary_abrupt_expressions
                 .insert(id.index());
         }
-        if let Some(expected) = expected
+        if result.falls_through
+            && let Some(expected) = expected
             && !self.assignable(result.ty, expected)
             && !self.is_deferred(result.ty)
         {
@@ -745,7 +745,9 @@ impl Checker<'_> {
                 &left_false
             };
             self.flow_facts = extend_facts(&self.types, &baseline, right_entry);
-            let rhs_required = logical_rhs_is_required(self.ast(), left, operator)?;
+            let rhs_required = self
+                .syntactic_boolean_outcomes
+                .rhs_is_required(left, operator);
             let mut baseline_versions = self.flow_versions.clone();
             if let Some((facts, versions)) = before
                 && self.is_builtin(left_result.ty, BuiltinType::Boolean)
