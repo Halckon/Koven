@@ -298,7 +298,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 再把两个源文件分别改名为 `src/app/Same.ko` 和 `src/lib/Same.ko`，在各自干净副本重放三例。负例各产生一条诊断，主位置和标签均指向对应包内的完整相对路径，字节区间与表中一致。使用 P0 记录的三份编译器工件（SHA-256 前缀依次为 `4b907093`、`f277132a`、`f581b8de`），每份六次，共 18 次项目静态检查。
 
-离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。
+离线 Rust 查询 `return_origin::check_units` 接受两份源码长度和已解析的声明、实参绑定及返回位置。它按所属文件验证每个区间。错叶函数时主区间与来源标签属于 leaf，错实参时两者属于 wrapper。宿主负责把这两个角色映射到文件身份，并确保字段声明来自 leaf 文件。原单文件入口仍为后续调用方查询交付借用证明。 双文件调用方可用 `prove_units` 取得绑定到同一份已校验输入的证明，再用 `caller::check_in_wrapper` 验证与 wrapper 同文件的调用方事件及消费形参。叶函数字段位置属于 leaf，调用方的位置均以 wrapper 长度为界。原 `check_units` 继续提供仅判定的入口。
 
 在仓库根目录运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test cross_unit_origins`。测试手工提供双文件项目的类型与绑定事实，核对上述正反例、两文件中的相同数字区间，以及在另一文件长度内有效的越界区间。跨文件 Phase 2 投影和按完整逻辑路径呈现诊断是下一步。
 
