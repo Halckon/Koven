@@ -233,6 +233,64 @@ fn a_field_call_and_fresh_assignment_preserve_the_returned_roots_availability() 
 }
 
 #[test]
+fn moving_a_root_after_field_handoff_preserves_the_rhs_and_return_diagnostic_sites() {
+    let names = ["original", "unrelated"];
+    for owned in 0..2 {
+        let call = format!("inspect({}.id, {})", names[1 - owned], names[owned]);
+        for (from, rhs) in names.iter().enumerate() {
+            for (to, target) in names.iter().enumerate() {
+                let assignment = format!("{target} = {rhs}");
+                for (returned, name) in names.iter().enumerate() {
+                    let source = AFTER_FIELD
+                        .replace("inspect(original.id, unrelated)", &call)
+                        .replace(&format!("val {target} ="), &format!("var {target} ="))
+                        .replace(
+                            "return original",
+                            &format!("{assignment}\n    return {name}"),
+                        );
+                    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
+                    let steps = &input.blocks[0].statements;
+                    assert_eq!(steps.len(), 5);
+                    let assignment_end = source.find(&assignment).unwrap() + assignment.len();
+                    let rhs_span = site(assignment_end - rhs.len(), assignment_end);
+                    assert_eq!(
+                        steps[3].span,
+                        site(assignment_end - assignment.len(), assignment_end)
+                    );
+                    let Op::ReplaceFrom {
+                        source: arg,
+                        to: dest,
+                    } = &steps[3].op
+                    else {
+                        panic!("expected a move from the resolved RHS in {source}");
+                    };
+                    assert_eq!((arg.local, arg.span, *dest), (from, rhs_span, to));
+
+                    // 已交付的 RHS 在赋值处失败，包括自赋值。成功后仅目标仍持有实例。
+                    let failure = if from == owned {
+                        Some((from, rhs_span))
+                    } else if returned != to {
+                        let start = source.rfind(name).unwrap();
+                        Some((returned, site(start, start + name.len())))
+                    } else {
+                        None
+                    };
+                    let expected = failure.map_or(Ok(()), |(local, span)| {
+                        Err(Failure::Reject {
+                            code: "MOVE_UNAVAILABLE",
+                            local,
+                            span,
+                            conflict: None,
+                        })
+                    });
+                    assert_eq!(check_flow(input), expected, "{source}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
     let source = DURING_FIELD
         .replace("val original =", "var original =")
@@ -240,14 +298,16 @@ fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
             "return unrelated",
             "original = Resource(3)\n    return unrelated",
         );
-    let (input, _) = project_with_parameters(&source, "transfer").unwrap();
-    assert!(matches!(
-        check_flow(input),
-        Err(Failure::Reject {
-            code: "LOAN_CONFLICT",
-            ..
-        })
-    ));
+    for source in [&source, &source.replace("Resource(3)", "unrelated")] {
+        let (input, _) = project_with_parameters(source, "transfer").unwrap();
+        assert!(matches!(
+            check_flow(input),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                ..
+            })
+        ));
+    }
 
     let source = AFTER_FIELD
         .replace("val unrelated =", "var unrelated =")
@@ -274,7 +334,10 @@ fn replacement_does_not_erase_a_loan_conflict_or_hide_an_unprojected_effect() {
         source
             .replace("class Resource(val id:", "class Resource(var id:")
             .replace("unrelated = Resource(3)", "original.id = 3"),
-        source.replace("Resource(3)", "original"),
+        other_class.replace("Packet(3)", "original"),
+        source.replace("unrelated = Resource(3)", "original.id = unrelated.id"),
+        source.replace("Resource(3)", "(original)"),
+        source.replace("Resource(3)", "if (true) { original } else { unrelated }"),
         source.replace("Resource(3)", "Resource(original.id)"),
         source.replace("Resource(3)", "Resource(id = 3)"),
         source.replace("Resource(3)", "make()") + "\nfun make(): Resource = Resource(3)",
