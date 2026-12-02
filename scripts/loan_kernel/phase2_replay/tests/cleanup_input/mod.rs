@@ -63,6 +63,15 @@ impl<'a> Source<'a> {
         }
     }
 
+    fn control_arm<'s>(&'s self, id: &'s StatementId) -> Result<(&'s [StatementId], Span), String> {
+        let node = self.statement(*id)?;
+        let elements = match node.payload() {
+            Statement::ControlBody { elements } => elements.as_slice(),
+            _ => std::slice::from_ref(id),
+        };
+        Ok((elements, bytes(node.span())))
+    }
+
     fn expr_statement(&self, id: StatementId) -> Result<ExpressionId, String> {
         match self.statement(id)?.payload() {
             Statement::Expression { expression } => Ok(*expression),
@@ -300,7 +309,19 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let mut branch = None;
-        for &id in facts.block(body)? {
+        let statements = facts.block(body)?;
+        let (statements, exit) = if let [prefix @ .., tail] = statements
+            && let Statement::Expression { expression } = facts.statement(*tail)?.payload()
+            && let Expression::Return {
+                keyword_span,
+                value: None,
+            } = facts.expression(*expression)?.payload()
+        {
+            (prefix, bytes(*keyword_span))
+        } else {
+            (statements, at_end(bytes(facts.statement(body)?.span())))
+        };
+        for &id in statements {
             if let Statement::Expression { expression } = facts.statement(id)?.payload()
                 && let Expression::If {
                     condition,
@@ -309,29 +330,36 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                     ..
                 } = facts.expression(*expression)?.payload()
             {
-                if branch.is_some()
-                    || else_branch.is_some()
-                    || !facts.is_guard(*condition, guard)?
-                {
-                    return Err("requires one if on the selected Boolean guard without else".into());
+                if branch.is_some() || !facts.is_guard(*condition, guard)? {
+                    return Err("requires one if on the selected Boolean guard".into());
                 }
-                let arm_node = facts.statement(*then_branch)?;
-                let elements = match arm_node.payload() {
-                    Statement::ControlBody { elements } => elements.as_slice(),
-                    _ => std::slice::from_ref(then_branch),
-                };
+                let (elements, then_span) = facts.control_arm(then_branch)?;
                 let mut arm = Vec::new();
                 for &id in elements {
                     facts.project_statement(id, false, &mut slots, &mut arm)?;
                 }
+                let false_span = if let Some(id) = else_branch {
+                    let (elements, span) = facts.control_arm(id)?;
+                    match elements {
+                        [] => {}
+                        [print] => {
+                            let operand = facts.print_operand(facts.expr_statement(*print)?)?;
+                            facts.literal_text(operand)?;
+                        }
+                        _ => return Err("else requires an empty arm or one literal println".into()),
+                    }
+                    span
+                } else {
+                    at_end(bytes(facts.expression(*expression)?.span()))
+                };
                 branch = Some((
                     bytes(facts.expression(*condition)?.span()),
                     Block {
                         statements: arm,
                         edge: Edge::Goto(3),
-                        span: bytes(arm_node.span()),
+                        span: then_span,
                     },
-                    at_end(bytes(facts.expression(*expression)?.span())),
+                    false_span,
                 ));
             } else {
                 let steps = if branch.is_some() {
@@ -360,7 +388,7 @@ pub(super) fn from_source(source: &str, target: &str) -> Result<Input, String> {
                 Block {
                     statements: after,
                     edge: Edge::Return,
-                    span: at_end(bytes(facts.statement(body)?.span())),
+                    span: exit,
                 },
             ],
         ))
