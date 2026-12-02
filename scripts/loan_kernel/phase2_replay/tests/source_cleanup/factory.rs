@@ -312,3 +312,15 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
         assert!(output(&candidate).is_err());
     }
 }
+
+#[test]
+fn moving_a_sibling_after_a_factory_retires_the_factory_instance_once() {
+    let source = guarded_source().replace(
+        "original = fresh()",
+        "original = fresh()\n        original = sibling",
+    );
+    assert_eq!(
+        output(&source).unwrap(),
+        "overwrite\nevaluate fresh\nold\nfresh result\njoin\nsibling\nretain\njoin\nsibling\nold\n"
+    );
+}

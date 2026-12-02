@@ -250,6 +250,26 @@ impl Source<'_> {
                 } => {
                     let (local, ty) =
                         self.replacement_target(*expression, *target, *value, slots)?;
+                    if matches!(self.expression(*value)?.payload(), Expression::Name) {
+                        let (from, rhs_type) = self.local(*value, slots)?;
+                        if rhs_type != ty
+                            || self.typed.expression_category(self.id(*value))
+                                != Some(ExpressionCategory::Place)
+                        {
+                            return Err("requires a root place of the target resource type".into());
+                        }
+                        steps.push(Step {
+                            op: Op::ReplaceFrom {
+                                source: Argument {
+                                    local: from,
+                                    span: bytes(self.expression(*value)?.span()),
+                                },
+                                to: local,
+                            },
+                            span,
+                        });
+                        return Ok(());
+                    }
                     let (constructed_ty, literal) =
                         if self.typed.construction(self.id(*value)).is_some() {
                             self.constructor(*value)?
