@@ -24,6 +24,8 @@ impl Checker<'_> {
         call_span: Span,
         name_span: Span,
     ) -> Result<ExprCheck, TypeCheckingError> {
+        let receiver_exits = self.pending_expression_exit(receiver, receiver_result.falls_through);
+        self.note_pending_exit(expression, receiver_exits);
         if constructor != IntrinsicTypeConstructor::MutableMap {
             self.emit(
                 self.invalid_container_member_code,

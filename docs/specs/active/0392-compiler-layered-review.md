@@ -17174,6 +17174,85 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking`：320 + 135 + 71 + 169 = 695 passed、0 failed（总计 703 项全过）；
 - 全部修改 Rust 文件均 ≤ 1000 物理行（最大为 `map.rs` 998 行）。
 
+## 609. E5 双入口 `replace`/`swap` 所有权原语的完成性传播与死操作数隔离
+
+沿 E5 复审定位 `replace` 与 `swap` 检查器中的两类缺口：
+1. **Single**（`crates/lang-frontend/src/type_checking/checker/ownership_primitives.rs`）：`check_intrinsic_replace_call` 与 `check_intrinsic_swap_call` 仍使用每次重置普通可达性的 `check_pending_operand`，未调用 `note_pending_exit`，且在正常返回与 `ownership_primitive_recovery` 均硬编码 `falls_through: true`，导致 `replace(&a, return 1)`、`loop { replace(&xs[return 2], break) }` 与 `loop { swap(&xs[return 3], &xs[break]) }` 误报 `L0088`。
+2. **Unit**（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/ownership_primitives.rs`）：合法路径已传播 `arg0_result.falls_through && arg1_result.falls_through`，但 `deferred_operand || !valid` 恢复路径硬编码 `falls_through: true`，导致 `replace(return 2, 3)` 与 `swap(return 3, &b)` 在报告模式/类型错误的同时级联误报 `L0088`。
+
+修复将 Single 侧切换为 `check_operand_flow` + `note_pending_exit` 并把 `ordinary` 透传至 `ownership_primitive_recovery` 与正常返回；Unit 侧将 `falls_through` 计算前移至 `deferred_operand || !valid` 恢复分支（保留既有参数个数错误 `L0121` 的保守恢复契约）。在 `tests/type_ownership_primitives.rs` 与 `single_flow_parity_tests.rs` 新增双端正反回归（含可达 `break` 必报 `L0088` 负控）。
+
+## 610. E5 双入口 `rangeView` 构造的完成性发布与非法源传播对齐
+
+沿 E5 复审定位 `rangeView` 范围构造检查器中的两类缺口：
+1. **Single**（`crates/lang-frontend/src/type_checking/checker/range_construction.rs`）：仍使用 `check_pending_operand` 且在非法源类型、`!valid` 与正常返回三处均硬编码 `falls_through: true`，未调用 `note_pending_exit`，导致 `rangeView(source, return 1, 2)` 与 `loop { rangeView(source, return 1, break) }` 在授权源中误报 `L0088`。
+2. **Unit**（`crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/range_construction.rs`）：已使用 `CallOperandFlow`，但缺少 `flow.record_completion`，且非法源类型分支硬编码 `falls_through: true`，导致 `rangeView(return 7, 0, 1)` 级联误报 `L0088`，且外层调用消费 `rangeView(...)` 时丢失 pending 完成事实。
+
+修复在 Single 侧切换为 `check_operand_flow` + `note_pending_exit` 并透传 `ordinary`；在 Unit 侧为非法源类型、校验失败与正常路径补齐 `flow.record_completion` 与 `flow.falls_through()`。在 `tests/type_range_construction.rs` 与 `single_flow_parity_tests.rs` 新增非法发散源、外层调用死 `break` 隔离及可达 `break` 负控回归。
+
+## 611. E5 非可空 Elvis 恢复隔离与 Single Map 方法待定完成性发布
+
+沿 E5 复审定位两处收口缺口：
+1. **Unit + Single `check_elvis` 非可空错误恢复**（`compilation_unit/bodies/checker/operators.rs`、`checker/flow.rs`）：左操作数非可空时，Unit 直接调用 `check_expression` 未做 `check_loop_paths` 隔离也未记录 `note_pending_exit`；Single 仅调用 `check_pending_path` 未隔离普通 `break` 且未记录 `note_pending_exit`。由此导致 `loop { val x = (return 1) ?: break }` 在报告 `L0085` 之余级联误报 `L0088`。
+2. **Single `Map` 方法调用**（`crates/lang-frontend/src/type_checking/checker/map.rs`）：`check_map_get_call`、`check_map_contains_call`、`check_map_put_call` 与 `check_map_remove_call` 检查完实参后未调用 `note_pending_exit`，使外层表达式在 pending 路径上丢失发散信息。
+
+修复将双端 `check_elvis` 非可空错误恢复分支统一改为 `check_loop_paths(left_result.falls_through, left_completes, ...)` + `note_pending_exit` 并透传 `left_result.falls_through`；为 Single `checker/map.rs` 四类方法补齐 `check_operand_flow` + `note_pending_exit`。在 `tests/type_checking/nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§609–§611 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib`：1199 passed、0 failed、14 ignored（含 `single_flow_parity_tests` 9/9 passed）；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_carrier --test type_range_construction`：71 + 169 + 320 + 136 + 20 + 22 + 7 + 10 = 755 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking --test type_ownership_primitives --test type_range_construction -- -D warnings`、`rustfmt --edition 2024 --check`（11 个改动 `.rs` 文件最大 920 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 612. E5 Single 顺序容器构造、变更方法与 `Map.requireValue` 待定完成性收口
+
+沿 E5 复审清除 Single 检查器中最后残留的 `check_pending_operand` 与缺失的 `note_pending_exit`：
+1. `crates/lang-frontend/src/type_checking/checker/container/construction.rs`：`check_list_form_construction` 与 `check_named_container_construction` 先前套用外层硬编码 `pending = true` 的 `check_loop_paths` 并调用重置 `ordinary` 的 `check_pending_operand`，且未记录 `note_pending_exit`，使 `listOf(return 1, 2)` 或 `Array<Int>(return 1, { i -> i })` 嵌套在外层表达式时丢失 pending 退出事实。
+2. `crates/lang-frontend/src/type_checking/checker/container/mutation.rs` 与 `checker/map_require.rs`：`add`、`clear`、`removeAt`、`removeLast`、`removeFirst`、`insertAt` 与 `Map.requireValue` 检查完操作数后均未调用 `note_pending_exit`。
+
+修复统一改用 `check_operand_flow` + `note_pending_exit`，移除已无调用方的 `check_pending_operand`（`checker/pending_operands.rs`），并在 `single_flow_parity_tests.rs` 新增外层调用死 `break` 隔离与可达 `break` 负控回归。
+
+## 613. E5 双入口失败唯一调用（`finish_candidate` / `finish_unique_call`）的完成性传播
+
+沿 E5 复审定位双端对称缺口：Unit `compilation_unit/bodies/checker/calls.rs::finish_candidate` 在 `!valid || has_argument_errors_since(argument_start)` 非 `uncommitted_context` 恢复路径、以及 Single `checker/callable/pending_arguments.rs::finish_unique_call` 在 `deferred || !valid` 恢复路径均硬编码 `falls_through: true` 且未发布 pending 退出，导致 `sink("bad", return 1)` 在报告 `L0084` 之余级联误报 `L0088`。
+
+修复在 Unit 侧透传 `call_operands_fall_through(source, callee, arguments)?` 并在 `track_arguments && !arguments_exit` 时记录 `note_pending_exit`；在 Single 侧记录 `note_pending_exit(expression, reaches_argument)` 并透传 `ordinary_falls_through`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增发散失败调用（仅 `L0084`）与可完成失败调用（`L0084` + `L0088`）双端对照回归。
+
+## 614. E5 双入口 `String.clone` 与整数内建操作错误恢复隔离及完成性发布
+
+沿 E5 复审定位双端共享缺口：Unit `compilation_unit/bodies/checker/string.rs` / `integer.rs` 与 Single `checker/string.rs` / `integer.rs` 在非法接收者类型、多余类型实参、多余值实参三个错误恢复分支中均直接检查 `arguments`，未使用 `check_loop_paths(receiver_result.falls_through, receiver_exits, ...)` 隔离死操作数，也未调用 `note_pending_exit`。由此导致 `loop { makeStr(return 1).clone(break) }` 与 `loop { makeInt(return 1).toLong(break) }` 在报告 `L0121` 之余向循环泄漏死 `break` 并级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`，对三个错误恢复分支均经 `check_loop_paths` 隔离多余实参，并补齐 `note_pending_exit`。在 `nominal_unit/flow.rs` 与 `single_flow_parity_tests.rs` 新增死 `break` 隔离、外层调用 pending 退出传播及可达 `break`（`L0121` + `L0088`）负控回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§612–§614 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：10 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 137 + 20 + 22 + 10 = 749 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`、`rustfmt --edition 2024`（12 个改动 `.rs` 文件最大 943 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
+## 615. E5 双入口 `Rc.share` 错误恢复隔离与待定完成性发布
+
+沿 E5 复审定位 `Rc.share` 检查器中的双端共享缺口：Unit `compilation_unit/bodies/checker/rc.rs` 与 Single `checker/rc.rs` 在多余类型实参与多余值实参两个错误恢复分支中均直接检查 `arguments`，未使用 `check_loop_paths(receiver_result.falls_through, receiver_exits, ...)` 隔离死实参，也未调用 `note_pending_exit`。由此导致 `loop { makeRc(return 1).share(break) }` 在报告 `L0121` 之余向循环泄漏死 `break` 并级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`、补齐 `note_pending_exit`，并对两处错误恢复分支经 `check_loop_paths` 隔离多余实参。
+
+## 616. E5 双入口 `Map.consume` 错误恢复隔离与待定完成性发布
+
+沿 E5 复审定位 `Map.consume` 检查器中的双端共享缺口：Unit `compilation_unit/bodies/checker/map_consume.rs` 与 Single `checker/map_consume.rs` 在只读 `Map` 拒绝分支与多余实参拒绝分支中均直接调用 `check_construction_operands`，未使用 `check_loop_paths` 隔离死实参，也未调用 `note_pending_exit`，导致 `loop { makeMap(return 2).consume(break) }` 在报告 `L0121` 之余级联误报 `L0088`。
+
+修复在双端统一计算 `receiver_exits`、补齐 `note_pending_exit`，并对两处错误恢复分支经 `check_loop_paths` 隔离多余实参。
+
+## 617. E5 双入口 `MutableList` 方法错误恢复隔离与无参方法待定完成性发布
+
+沿 E5 复审定位 `MutableList` 变更方法中的双端共享缺口：
+1. Unit `compilation_unit/bodies/checker/container_operations.rs` 与 Single `checker/container/mutation.rs` 在 `prepare_mutable_list_*` 拒绝分支及 `add`/`clear`/`removeAt`/`removeLast`/`removeFirst`/`insertAt` 参数映射失败分支均直接检查 `arguments`，未按接收者完成性隔离死实参，导致 `loop { makeList(return 3).clear(break) }` 级联误报 `L0088`。
+2. Unit 侧无参变更方法 `clear`、`removeLast`、`removeFirst` 缺少 `note_pending_exit`，使外层调用（如 `takeInt(makeList(return 4).removeLast(), break)`）丢失 pending 退出事实。
+
+修复在双端提取接收者恢复实参隔离辅助方法（`check_receiver_recovery_arguments` / `check_receiver_recovery_operands`），在 Unit 侧为 `clear`/`removeLast`/`removeFirst` 补齐 `record_receiver_completion`，并将 `container_operations.rs` 中的成员与可变位置判定迁出至兄弟子模块 `container_members.rs`（`container_operations.rs` 887 行、`container_members.rs` 185 行，均 ≤ 1000 行）。在 `nominal_unit/flow.rs`（993 行）与 `single_flow_parity_tests.rs`（413 行）新增 §615–§617 双端正反回归。
+
+本机 Apple Silicon macOS（LLVM 21.1.8）验收（§615–§617 合并）：
+- `cargo test --locked --offline -p lang-frontend --lib single_flow_parity_tests`：11 passed、0 failed；
+- `cargo test --locked --offline -p lang-frontend --test final_type_admission --test multifile_ownership_checking --test multifile_type_checking --test type_checking --test type_map --test type_ownership_primitives --test type_range_construction`：71 + 169 + 320 + 138 + 20 + 22 + 10 = 750 passed、0 failed；
+- `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`、`rustfmt --edition 2024`（9 个改动/新增 `.rs` 文件最大 993 行，全部 ≤ 1000 行）与 `python3 scripts/check_docs.py` 通过。未执行双宿主远端 CI、全量 conformance 或 Linux sanitizer；暂不推送。
+
 ## 618. E5 双入口 `text_primitive` 错误恢复实参检查与完成性传播
 
 沿 E5 复审定位文本存储原语检查器（Unit `compilation_unit/bodies/checker/calls/text_primitive.rs` 与 Single `checker/callable/special_call/text_primitive.rs`）的共享缺口：未授权源码、多余类型实参、参数映射失败三个恢复分支均跳过 `arguments` 检查并硬编码 `falls_through: true`，导致 `loop { val n = textByteLength(return 1, break) }` 与 `loop { val n = textByteLength<Int>(return 2) }` 丢失实参发散事实或泄漏死 `break`。

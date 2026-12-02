@@ -249,6 +249,94 @@ fn contextual_box_rc_loop_construction_and_assignment_parity() {
 }
 
 #[test]
+fn ownership_primitives_range_elvis_recovery_and_map_pending_parity() {
+    let primitives_ok = "fun divergingReplace(): Int {
+                             var a = 1
+                             replace(&a, return 1)
+                         }
+                         fun deadBreakReplace(): Int {
+                             val xs = arrayOf<Int>(1)
+                             loop { replace(&xs[return 2], break) }
+                         }
+                         fun deadBreakSwap(): Int {
+                             val xs = arrayOf<Int>(1, 2)
+                             loop { swap(&xs[return 3], &xs[break]) }
+                         }";
+    assert!(single_diagnostic_codes(primitives_ok).is_empty());
+
+    let primitives_bad = "fun reachableBreakReplace(): Int {
+                              var a = 1
+                              loop { replace(&a, break) }
+                          }
+                          fun reachableBreakSwap(): Int {
+                              val xs = arrayOf<Int>(1, 2)
+                              loop { swap(&xs[0], &xs[break]) }
+                          }";
+    assert_eq!(single_diagnostic_codes(primitives_bad), ["L0088", "L0088"]);
+
+    let elvis_dead = "fun divergingNonNullableElvis(): Int {
+                          loop { val x = (return 1) ?: break }
+                      }";
+    assert_eq!(single_diagnostic_codes(elvis_dead), ["L0085"]);
+
+    let elvis_reachable = "fun completingNonNullableElvis(): Int {
+                               loop { val x = 1 ?: break }
+                           }";
+    assert_eq!(single_diagnostic_codes(elvis_reachable), ["L0085", "L0088"]);
+
+    let map_nested = "fun sink(a: Int?, b: Int): Int = b
+                      fun deadBreakAfterMapGet(m: Map<Int, Int>): Int {
+                          loop { val n = sink(m.get(return 1), break) }
+                      }
+                      fun reachableBreakAfterMapGet(m: Map<Int, Int>): Int {
+                          loop { val n = sink(m.get(1), break) }
+                      }";
+    assert_eq!(single_diagnostic_codes(map_nested), ["L0088"]);
+
+    let mut sources = SourceMap::new();
+    let range_text = "fun take(v: View<Int>, x: Int): Int = x
+                      fun divergingRange(source: List<Int>): Int {
+                          borrow val v = rangeView(source, return 1, 2)
+                      }
+                      fun deadBreakInRange(source: List<Int>): Int {
+                          loop { rangeView(source, return 1, break) }
+                      }
+                      fun deadBreakAfterRange(source: List<Int>): Int {
+                          loop { val n = take(rangeView(source, return 1, 2), break) }
+                      }
+                      fun reachableBreakInRange(source: List<Int>): Int {
+                          loop { rangeView(source, 0, break) }
+                      }";
+    let source = sources
+        .add_source("single_range_parity.ko", range_text)
+        .expect("source");
+    let lexed = lex(&sources, source).expect("lex");
+    let parsed = parse_file(&sources, &lexed).expect("parse");
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let (name_env, mut type_env) = standard_environments();
+    type_env
+        .authorize_range_source(&sources, source)
+        .expect("authorize");
+    let resolution = resolve_names(&sources, &parsed, &name_env).expect("resolve");
+    assert!(
+        resolution.diagnostics().is_empty(),
+        "{:?}",
+        resolution.diagnostics()
+    );
+    let typed = check_types(&sources, &parsed, &resolution, &type_env).expect("check_types");
+    let codes: Vec<_> = typed
+        .diagnostics()
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    assert_eq!(codes, ["L0088"]);
+}
+
+#[test]
 fn construction_recovery_bottom_non_null_assert_and_text_primitive_recovery_parity() {
     let ok = "value class Point(val x: Int)
               fun takePoint(p: Point, n: Int): Int = n
@@ -533,5 +621,81 @@ fn range_view_ownership_primitives_consume_and_mutable_list_recovery_parity() {
         range_codes.iter().filter(|c| c.as_str() == "L0088").count(),
         2,
         "{range_codes:?}"
+    );
+}
+
+#[test]
+fn container_pending_failed_call_and_builtin_member_recovery_parity() {
+    let container_ok = "fun takeList(xs: List<Int>, n: Int): Int = n
+                        fun takeInt(a: Int, b: Int): Int = b
+                        fun deadBreakAfterListForm(): Int {
+                            loop { val n = takeList(listOf(return 1, 2), break) }
+                        }
+                        fun deadBreakAfterRemoveAt(xs: MutableList<Int>): Int {
+                            loop { val n = takeInt(xs.removeAt(return 1), break) }
+                        }
+                        fun deadBreakAfterRequireValue(m: Map<Int, Int>): Int {
+                            loop { val n = takeInt(m.requireValue(return 1), break) }
+                        }";
+    assert!(single_diagnostic_codes(container_ok).is_empty());
+
+    let container_bad = "fun takeList(xs: List<Int>, n: Int): Int = n
+                         fun reachableBreakAfterListForm(): Int {
+                             loop { val n = takeList(listOf(1, 2), break) }
+                         }";
+    assert_eq!(single_diagnostic_codes(container_bad), ["L0088"]);
+
+    let failed_call = "fun sink(a: Int, b: Int): Int = a + b
+                       fun badArgWithReturn(): Int {
+                           val n = sink(\"bad\", return 1)
+                       }
+                       fun badArgCompleting(): Int {
+                           val n = sink(\"bad\", 1)
+                       }";
+    assert_eq!(
+        single_diagnostic_codes(failed_call),
+        ["L0084", "L0084", "L0088"]
+    );
+
+    let builtin_recovery = "fun makeStr(x: Int): String = \"ok\"
+                            fun makeInt(x: Int): Int = x
+                            fun deadBreakStringClone(): Int {
+                                loop { val s = makeStr(return 1).clone(break) }
+                            }
+                            fun deadBreakIntToLong(): Int {
+                                loop { val n = makeInt(return 1).toLong(break) }
+                            }
+                            fun reachableStringCloneBreak(): Int {
+                                loop { val s = \"ok\".clone(break) }
+                            }
+                            fun reachableIntToLongBreak(): Int {
+                                loop { val n = 1.toLong(break) }
+                            }";
+    assert_eq!(
+        single_diagnostic_codes(builtin_recovery),
+        ["L0121", "L0121", "L0121", "L0088", "L0121", "L0088"]
+    );
+}
+
+#[test]
+fn rc_share_map_consume_and_mutable_list_recovery_parity() {
+    let dead = "fun makeRc(x: Int): Rc<Int> = Rc(x)
+                fun makeMap(x: Int): MutableMap<Int, Int> = mutableMapOf<Int, Int>()
+                fun makeList(x: Int): MutableList<Int> = mutableListOf<Int>()
+                fun takeInt(a: Int, b: Int): Int = b
+                fun deadRcShare(): Int { loop { val r = makeRc(return 1).share(break) } }
+                fun deadMapConsume(): Int { loop { val m = makeMap(return 2).consume(break) } }
+                fun deadListClear(): Int { loop { makeList(return 3).clear(break) } }
+                fun deadAfterRemoveLast(): Int {
+                    loop { val n = takeInt(makeList(return 4).removeLast(), break) }
+                }";
+    assert_eq!(single_diagnostic_codes(dead), ["L0121", "L0121", "L0121"]);
+
+    let reachable = "fun reachableRcShare(r: Rc<Int>): Int { loop { val x = r.share(break) } }
+                     fun reachableMapConsume(m: MutableMap<Int, Int>): Int { loop { val x = m.consume(break) } }
+                     fun reachableListClear(xs: MutableList<Int>): Int { loop { xs.clear(break) } }";
+    assert_eq!(
+        single_diagnostic_codes(reachable),
+        ["L0121", "L0088", "L0121", "L0088", "L0121", "L0088"]
     );
 }
