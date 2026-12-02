@@ -262,9 +262,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         finish_run_cleanup(output, directory.cleanup())
     })();
     if let Err(error) = control.finish() {
-        if output.status == 0 {
-            output.status = 2;
-        }
+        output.status =
+            lang_cli_kernel::native_args::status_after_run_cleanup(output.status, false);
         if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
             output.stderr.push(b'\n');
         }
@@ -278,9 +277,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
 /// 清理失败不能丢弃程序输出或覆盖已有非零退出状态。
 fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> CommandOutput {
     if let Err(error) = cleanup {
-        if output.status == 0 {
-            output.status = 2;
-        }
+        output.status =
+            lang_cli_kernel::native_args::status_after_run_cleanup(output.status, false);
         if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
             output.stderr.push(b'\n');
         }
@@ -294,17 +292,14 @@ fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> Com
 /// `kovenc run` exit status for the finished program (Guide v0.46 D9): its own exit code,
 /// or `128 + signal` when a signal such as SIGABRT ended it, like a POSIX shell.
 pub(super) fn child_exit_status(status: std::process::ExitStatus) -> u8 {
-    if let Some(code) = status.code() {
-        return u8::try_from(code).unwrap_or(1);
-    }
     #[cfg(unix)]
-    {
+    let signal = {
         use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return u8::try_from(128 + signal).unwrap_or(u8::MAX);
-        }
-    }
-    1
+        status.signal()
+    };
+    #[cfg(not(unix))]
+    let signal = None;
+    lang_cli_kernel::native_args::child_exit_status_from_raw(status.code(), signal)
 }
 
 fn render_error(error: BootstrapError, message_format: MessageFormat) -> CommandOutput {

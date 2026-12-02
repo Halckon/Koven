@@ -27,6 +27,9 @@
   <path d="M 788 624 C 788 656, 788 656, 788 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 788 780 C 788 812, 788 812, 788 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 788 936 C 788 968, 788 968, 788 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 788 1092 C 788 1124, 788 1124, 788 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 788 1248 C 788 1280, 788 1280, 788 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 788 1404 C 788 1436, 788 1436, 788 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1580 92, 1580 257, 2860 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1752 92, 1752 266, 3204 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -204,6 +207,21 @@
   <text x="788" y="1041" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
   <text x="788" y="1059" text-anchor="middle" font-size="13">rnel/check_arg</text>
   <text x="788" y="1077" text-anchor="middle" font-size="13">s 检查子命令参数分类与退…</text>
+  <rect x="668" y="1156" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="788" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-0589</text>
+  <text x="788" y="1197" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="788" y="1215" text-anchor="middle" font-size="13">rnel/native_ar</text>
+  <text x="788" y="1233" text-anchor="middle" font-size="13">gs 单文件子进程退出码映…</text>
+  <rect x="668" y="1312" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="788" y="1335" text-anchor="middle" font-size="13" font-weight="600">SPEC-0590</text>
+  <text x="788" y="1353" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="788" y="1371" text-anchor="middle" font-size="13">rnel/project_a</text>
+  <text x="788" y="1389" text-anchor="middle" font-size="13">rgs 项目构建/运行固定…</text>
+  <rect x="668" y="1468" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="788" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0591</text>
+  <text x="788" y="1509" text-anchor="middle" font-size="13">F6 lang-cli-ke</text>
+  <text x="788" y="1527" text-anchor="middle" font-size="13">rnel/doc_and_s</text>
+  <text x="788" y="1545" text-anchor="middle" font-size="13">ource_set 文档导…</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，534 份</text>

@@ -40,3 +40,21 @@ pub mod project_manifest;
 mod project_manifest_kani;
 #[cfg(test)]
 mod project_manifest_tests;
+
+pub mod doc_and_source_set;
+#[cfg(kani)]
+mod doc_and_source_set_kani;
+#[cfg(test)]
+mod doc_and_source_set_tests;
+
+pub mod native_args;
+#[cfg(kani)]
+mod native_args_kani;
+#[cfg(test)]
+mod native_args_tests;
+
+pub mod project_args;
+#[cfg(kani)]
+mod project_args_kani;
+#[cfg(test)]
+mod project_args_tests;

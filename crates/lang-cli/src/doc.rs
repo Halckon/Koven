@@ -13,16 +13,25 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::Path};
 
 pub(super) fn execute(arguments: &[OsString], format: MessageFormat) -> CommandOutput {
-    let [path] = arguments else {
-        return CommandOutput::error(
-            "error: expected one source path\nusage: kovenc doc <path>\n".into(),
-        );
-    };
-    if path.to_string_lossy().starts_with('-') {
-        return CommandOutput::error(
-            "error: unknown doc option\nusage: kovenc doc <path>\n".into(),
-        );
+    match lang_cli_kernel::doc_and_source_set::classify_doc_args(
+        arguments.len(),
+        arguments
+            .first()
+            .is_some_and(|path| path.to_string_lossy().starts_with('-')),
+    ) {
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::SourcePath => {}
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::ExpectedOnePath => {
+            return CommandOutput::error(
+                "error: expected one source path\nusage: kovenc doc <path>\n".into(),
+            );
+        }
+        lang_cli_kernel::doc_and_source_set::DocArgsKind::UnknownOption => {
+            return CommandOutput::error(
+                "error: unknown doc option\nusage: kovenc doc <path>\n".into(),
+            );
+        }
     }
+    let path = &arguments[0];
     match extract(Path::new(path), format) {
         Ok(output) => output,
         Err(error) => CommandOutput::error(format!("error: {error}\n")),

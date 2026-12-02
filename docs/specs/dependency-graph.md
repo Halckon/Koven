@@ -38,6 +38,9 @@ subgraph Gactive["现行 active"]
   S0586["S0586<br/>F6 lang-cli-kernel/project_manifest 项目名字符集、Windows 盘符前缀与源码根校验双轨证明"]
   S0587["S0587<br/>F6 lang-cli-kernel/format_args 格式化子命令参数分类与 --check/输出退出码决策双轨证明"]
   S0588["S0588<br/>F6 lang-cli-kernel/check_args 检查子命令参数分类与退出码双射双轨证明"]
+  S0589["S0589<br/>F6 lang-cli-kernel/native_args 单文件子进程退出码映射与清理状态守卫双轨证明"]
+  S0590["S0590<br/>F6 lang-cli-kernel/project_args 项目构建/运行固定参数分类与清理状态守卫双轨证明"]
+  S0591["S0591<br/>F6 lang-cli-kernel/doc_and_source_set 文档导出与 source-set 参数分类及 ADR-0021 路径守卫双轨证明"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -65,6 +68,9 @@ S0584 --> S0585
 S0585 --> S0586
 S0586 --> S0587
 S0587 --> S0588
+S0588 --> S0589
+S0589 --> S0590
+S0590 --> S0591
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -112,6 +118,9 @@ ARCH --> S0583
 | SPEC-0586 | active | [0586-f6-cli-project-manifest-machine-proof.md](active/0586-f6-cli-project-manifest-machine-proof.md) |
 | SPEC-0587 | active | [0587-f6-cli-format-args-machine-proof.md](active/0587-f6-cli-format-args-machine-proof.md) |
 | SPEC-0588 | active | [0588-f6-cli-check-args-machine-proof.md](active/0588-f6-cli-check-args-machine-proof.md) |
+| SPEC-0589 | active | [0589-f6-cli-native-args-machine-proof.md](active/0589-f6-cli-native-args-machine-proof.md) |
+| SPEC-0590 | active | [0590-f6-cli-project-args-machine-proof.md](active/0590-f6-cli-project-args-machine-proof.md) |
+| SPEC-0591 | active | [0591-f6-cli-doc-source-set-machine-proof.md](active/0591-f6-cli-doc-source-set-machine-proof.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

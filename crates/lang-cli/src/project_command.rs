@@ -30,34 +30,32 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    let (manifest, selector, executable) = match arguments {
-        [
-            project_flag,
-            manifest,
-            entry_flag,
-            selector,
-            output_flag,
-            executable,
-        ] if project_flag == "--project"
-            && entry_flag == "--entry"
-            && output_flag == "-o"
-            && !is_option(manifest)
-            && !is_option(selector)
-            && !is_option(executable) =>
+    let (manifest, selector, executable) =
+        if lang_cli_kernel::project_args::classify_project_build_args(
+            arguments.len(),
+            arguments.first().is_some_and(|a| a == "--project"),
+            arguments.get(1).is_some_and(|a| !is_option(a)),
+            arguments.get(2).is_some_and(|a| a == "--entry"),
+            arguments.get(3).is_some_and(|a| !is_option(a)),
+            arguments.get(4).is_some_and(|a| a == "-o"),
+            arguments.get(5).is_some_and(|a| !is_option(a)),
+        ) == lang_cli_kernel::project_args::ProjectBuildArgsKind::Valid
         {
-            let selector = match parse_selector(selector) {
+            let selector = match parse_selector(&arguments[3]) {
                 Ok(selector) => selector,
                 Err(message) => return usage(BUILD_USAGE, message),
             };
-            (PathBuf::from(manifest), selector, PathBuf::from(executable))
-        }
-        _ => {
+            (
+                PathBuf::from(&arguments[1]),
+                selector,
+                PathBuf::from(&arguments[5]),
+            )
+        } else {
             return usage(
                 BUILD_USAGE,
                 "expected fixed `--project`, `--entry` and `-o` arguments",
             );
-        }
-    };
+        };
     if manifest == executable {
         return operational("project manifest and final executable paths overlap");
     }
@@ -97,25 +95,24 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         Some(separator) => (&arguments[..separator], &arguments[separator + 1..]),
         None => (arguments, &[][..]),
     };
-    let (manifest, selector) = match compiler_arguments {
-        [project_flag, manifest, entry_flag, selector]
-            if project_flag == "--project"
-                && entry_flag == "--entry"
-                && !is_option(manifest)
-                && !is_option(selector) =>
-        {
-            let selector = match parse_selector(selector) {
-                Ok(selector) => selector,
-                Err(message) => return usage(RUN_USAGE, message),
-            };
-            (PathBuf::from(manifest), selector)
-        }
-        _ => {
-            return usage(
-                RUN_USAGE,
-                "expected fixed `--project` and `--entry` arguments",
-            );
-        }
+    let (manifest, selector) = if lang_cli_kernel::project_args::classify_project_run_args(
+        compiler_arguments.len(),
+        compiler_arguments.first().is_some_and(|a| a == "--project"),
+        compiler_arguments.get(1).is_some_and(|a| !is_option(a)),
+        compiler_arguments.get(2).is_some_and(|a| a == "--entry"),
+        compiler_arguments.get(3).is_some_and(|a| !is_option(a)),
+    ) == lang_cli_kernel::project_args::ProjectRunArgsKind::Valid
+    {
+        let selector = match parse_selector(&compiler_arguments[3]) {
+            Ok(selector) => selector,
+            Err(message) => return usage(RUN_USAGE, message),
+        };
+        (PathBuf::from(&compiler_arguments[1]), selector)
+    } else {
+        return usage(
+            RUN_USAGE,
+            "expected fixed `--project` and `--entry` arguments",
+        );
     };
     let control = match crate::run_control::RunControl::install() {
         Ok(control) => control,
@@ -165,9 +162,8 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         finish_run_cleanup(output, directory.cleanup())
     })();
     if let Err(error) = control.finish() {
-        if output.status == 0 {
-            output.status = 1;
-        }
+        output.status =
+            lang_cli_kernel::project_args::status_after_project_cleanup(output.status, false);
         if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
             output.stderr.push(b'\n');
         }
@@ -186,9 +182,8 @@ fn finish_run_cleanup(mut output: CommandOutput, cleanup: io::Result<()>) -> Com
 }
 
 fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
-    if output.status == 0 {
-        output.status = 1;
-    }
+    output.status =
+        lang_cli_kernel::project_args::status_after_project_cleanup(output.status, false);
     if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
         output.stderr.push(b'\n');
     }
