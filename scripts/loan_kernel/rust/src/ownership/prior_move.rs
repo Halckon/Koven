@@ -46,15 +46,15 @@ impl Entry {
     }
 }
 
-/// 对已验证的整值操作查询先前移动；同步调用交付的值定位到具体 Own 实参。
+/// 对已验证的整值操作查询先前移动；调用交付定位到 Own 实参，异根赋值定位到 RHS。
 /// 多个失败操作、多个来源或从未持有值均返回 None。
-/// 输入含不支持的可达操作或不符合结构、存储合同，返回相应 Failure。
+/// 输入含不支持的可达操作、需要联合路径恢复或不符合结构、存储合同，返回相应 Failure。
 pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
     let mut failure = None;
     let mut multiple = false;
     let mut supported = true;
-    inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |block, state| {
         supported &= block.statements.iter().all(|stmt| {
             matches!(
                 stmt.op,
@@ -62,6 +62,7 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
                     | Op::StorageDead(_)
                     | Op::Init(_)
                     | Op::ReplaceFresh(_)
+                    | Op::ReplaceFrom { .. }
                     | Op::Move(_)
                     | Op::Transfer { .. }
                     | Op::CallUnit { .. }
@@ -80,6 +81,11 @@ pub fn unique_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
     if !supported {
         return Err(Failure::Unsupported(
             "prior move requires whole-value storage, moves or calls",
+        ));
+    }
+    if needs_witness {
+        return Err(Failure::Unsupported(
+            "prior move does not support correlated assignment recovery",
         ));
     }
     match failure {
@@ -115,8 +121,20 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     state = State::Unknown;
                     continue;
                 }
-                // 全图唯一失败属于当前根，从另一根转入时该源已经通过可用性检查。
-                Op::Init(to) | Op::ReplaceFresh(to) | Op::Transfer { to, .. } if *to == local => {
+                Op::ReplaceFrom { source, to } if source.local == local => {
+                    let access = consume(source.span);
+                    if *to == local && access.is_continue() {
+                        state = State::Available; // 成功的自赋值仍保留原实例。
+                    }
+                    access
+                }
+                // 转入当前根时，另一根 RHS 必已成功，否则全图唯一失败就不会属于当前根。
+                Op::Init(to)
+                | Op::ReplaceFresh(to)
+                | Op::Transfer { to, .. }
+                | Op::ReplaceFrom { to, .. }
+                    if *to == local =>
+                {
                     state = State::Available;
                     continue;
                 }
